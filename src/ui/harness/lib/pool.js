@@ -5,7 +5,7 @@
 // — and always an order: a row holds no count; what caps it is each model's limit at its provider, where one is set, and
 // what its provider showed — no number caps a chat (the owner's word of 11-05). Without a document. The rules a launch
 // follows are the server's (core/pool.js); what a row takes now is asked of it (POST /api/subagents/seats).
-import { AGENT_LEVELS, levelWords, prettyModel } from "./families.js";
+import { AGENT_LEVELS, levelWords, codexSpeedName, prettyModel } from "./families.js";
 import { makerOf } from "./makers.js";
 
 /** How many rows a pool holds at most (core/pool.js's). */
@@ -16,7 +16,7 @@ export const DEFAULT_POOL = Object.freeze([Object.freeze({ model: "" })]);
 export const MAIN_ROW = "Your chat's model";
 
 /**
- * @typedef {{ model: string, seats: number, effort?: string }} PoolRow  `model`: a routed name, "" for the main agent's
+ * @typedef {{ model: string, seats: number, effort?: string, codexSpeed?: string }} PoolRow  `model`: a routed name, "" for the main agent's
  *   model; `effort`: how hard its agents think on it (the owner's word of 11-05: rows are model · account · effort) —
  *   "model" its model's own, none the default: the main agent's
  */
@@ -39,6 +39,8 @@ const nameOf = (name) => String(name ?? "").trim().replace(/^agent\//, "");
 const ROW_EFFORTS = Object.freeze(["model", ...AGENT_LEVELS]);
 /** A row's effort as kept: one a row may say, else none. @param {unknown} e */
 const effortOf = (e) => (typeof e === "string" && ROW_EFFORTS.includes(e) ? { effort: e } : {});
+/** Omission follows the chat, explicit Inherit leaves the choice to Codex. @param {unknown} speed */
+export const workerSpeedOf = (speed) => typeof speed === "string" && ["inherit", "standard", "fast"].includes(speed) ? { codexSpeed: speed } : {};
 /** Whether a stored value is a list of rows: an old row's seats, whatever they say, are none of it (core/pool.js's). @param {unknown} v */
 const isRows = (v) => Array.isArray(v) && v.length > 0 && v.every((r) => r && typeof r === "object" && typeof r.model === "string");
 
@@ -48,21 +50,21 @@ const isRows = (v) => Array.isArray(v) && v.length > 0 && v.every((r) => r && ty
  * @param {unknown} v @returns {PoolRow[]}
  */
 export function poolRows(v) {
-  return (isRows(v) ? /** @type {any[]} */ (v) : DEFAULT_POOL).map((r) => ({ model: nameOf(r.model), seats: Infinity, ...effortOf(r.effort) }));
+  return (isRows(v) ? /** @type {any[]} */ (v) : DEFAULT_POOL).map((r) => ({ model: nameOf(r.model), seats: Infinity, ...effortOf(r.effort), ...workerSpeedOf(r.codexSpeed) }));
 }
 /** A chat's list as a write patches it (U13-D15): an order. @param {Record<string, any>} _flat @param {PoolRow[]} rows */
 export function poolPatch(_flat, rows) {
   return { subagents: { pool: orderOf(rows) } };
 }
 /** The rows as an order (U13-D12): each its model and the effort it says, no count. @param {PoolRow[]} rows */
-export const orderOf = (rows) => rows.map((r) => ({ model: r.model, ...effortOf(r.effort) }));
+export const orderOf = (rows) => rows.map((r) => ({ model: r.model, ...effortOf(r.effort), ...workerSpeedOf(r.codexSpeed) }));
 /** Whether a list is the one every session starts from, as an order: the main agent's model alone. @param {PoolRow[]} rows */
 export const isMainOnly = (rows) => rows.length === 1 && !rows[0].model;
 
 /** Whether two lists are the same order, each row at the same effort. @param {PoolRow[]} a @param {PoolRow[]} b */
-export const samePool = (a, b) => a.length === b.length && a.every((r, i) => r.model === b[i].model && (r.effort || "") === (b[i].effort || ""));
+export const samePool = (a, b) => a.length === b.length && a.every((r, i) => r.model === b[i].model && r.codexSpeed === b[i].codexSpeed && (r.effort || "") === (b[i].effort || ""));
 /** Whether a list is the one every session starts from: your chat's model alone. @param {PoolRow[]} rows */
-export const isDefaultPool = (rows) => isMainOnly(rows);
+export const isDefaultPool = (rows) => isMainOnly(rows) && !rows[0].codexSpeed;
 
 /** A row's effort in words: "The model's own", "High". @param {string} e */
 const effortWords = (e) => (e === "model" ? "The model's own" : levelWords(e));
@@ -73,7 +75,7 @@ const effortWords = (e) => (e === "model" ? "The model's own" : levelWords(e));
  * @param {PoolRow[]} rows @param {string} [main]
  */
 export function poolLine(rows, main = "") {
-  return rows.map((r) => `${r.model ? prettyModel(r.model) : main ? prettyModel(main) : MAIN_ROW}${r.effort ? ` (${effortWords(r.effort)})` : ""}`).join(" · ");
+  return rows.map((r) => `${r.model ? prettyModel(r.model) : main ? prettyModel(main) : MAIN_ROW}${r.effort ? ` (${effortWords(r.effort)})` : ""}${r.codexSpeed ? ` · Speed ${codexSpeedName(r.codexSpeed)}` : ""}`).join(" · ");
 }
 
 /**
@@ -135,12 +137,16 @@ export function withEffort(rows, i, level) {
   const r = rows[i];
   const e = effortOf(level).effort || "";
   if (!r || (r.effort || "") === e) return rows;
-  return rows.map((x, k) => (k === i ? { model: x.model, seats: x.seats, ...effortOf(e) } : x));
+  return rows.map((x, k) => (k === i ? { model: x.model, seats: x.seats, ...effortOf(e), ...workerSpeedOf(x.codexSpeed) } : x));
+}
+/** @param {PoolRow[]} rows @param {number} i @param {string} speed */
+export function withSpeed(rows, i, speed) {
+  return rows.map((r, k) => k === i ? { model: r.model, seats: r.seats, ...effortOf(r.effort), ...workerSpeedOf(speed) } : r);
 }
 /** A row's model changed for another the list does not hold, its effort kept. @param {PoolRow[]} rows @param {number} i @param {string} model */
 export function withModel(rows, i, model) {
   const name = nameOf(model);
-  return rows[i] && rows[i].model !== name && !rows.some((r) => r.model === name) ? rows.map((r, k) => (k === i ? { ...r, model: name } : r)) : rows;
+  return rows[i] && rows[i].model !== name && !rows.some((r) => r.model === name) ? rows.map((r, k) => (k === i ? { model: name, seats: r.seats, ...effortOf(r.effort) } : r)) : rows;
 }
 
 // ---- a row's words ------------------------------------------------------------------------------------------------------

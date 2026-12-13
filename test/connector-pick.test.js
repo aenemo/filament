@@ -99,6 +99,15 @@ describe("the words", () => {
       ["Connected · 2 tools", "Connected · 3 tools: 1 only read", "The server refused: 401."]);
   });
 
+  // (fails before: #31 — setup promised a local launch even for a Desktop-only connector)
+  test("the picker and setup explain a host requirement before Test", () => {
+    const words = "Requires the desktop host.";
+    const servers = [{ remote: false, host: "", runs: "node", readiness: { blocked: true, kind: "host", words } }];
+    const item = { title: "Notes", needs: [], servers };
+    assert.equal(rowWords(item), words);
+    assert.equal(setupWords(item, "all chats", "local"), words);
+  });
+
   test("an address's host: a default read in, one a value you give makes said as none; a name from its marketplace's own words", () => {
     assert.deepEqual([hostOf("https://mcp.linear.app/mcp"), hostOf("${LOGFIRE_URL:-https://logfire-us.pydantic.dev/mcp}"), hostOf("${SOURCEGRAPH_ENDPOINT}/.api/mcp"), hostOf("not an address")],
       ["mcp.linear.app", "logfire-us.pydantic.dev", "", ""]);
@@ -150,7 +159,7 @@ describe("the catalogue", () => {
       list: () => installed,
       get: (/** @type {string} */ id) => ({ id, title: "Linear", parts: { servers: [{ name: "linear", as: "linear", runs: "https://mcp.linear.app/mcp", remote: true }] } }),
       install: async (/** @type {any} */ x) => { installs.push(x); installed.push({ id: `${x.name}@claude-plugins-official`, name: x.name, parts: { servers: [{}] } }); return { id: `${x.name}@claude-plugins-official` }; },
-      needsAt: () => [],
+      setupAt: () => ({ on: new Set(["linear"]), needs: [] }),
     };
     const places = {
       turn: (/** @type {string} */ id, /** @type {any} */ x) => { turns.push({ id, ...x }); return {}; },
@@ -199,13 +208,12 @@ describe("the catalogue", () => {
     assert.deepEqual([kept.reading, kept.connectors.map((r) => r.title), again.looked.filter((l) => l.entry.source.kind !== "path").length], [0, ["Figma", "GitHub", "Linear"], 0], "kept: not looked at again");
   });
 
-  // (changed with the owner's of 12-10: Library redesign — the looks kept are of shape 2, which counts language servers
-  // and only the hooks Filament runs)
+  // A fresh failure in the current format still delays a retry even when older looks are discarded.
   test("a failed look waits an hour, then is looked at again", async () => {
     const withFailed = (/** @type {number} */ ago) => {
       const dataDir = tmp("looks-failed");
       mkdirSync(join(dataDir, "plugins"), { recursive: true });
-      writeFileSync(join(dataDir, "plugins", "looks.json"), JSON.stringify({ version: 2, looks: { "github:acme/linear#@abc123": { at: Date.now() - ago, error: "It could not be fetched: timed out" } } }));
+      writeFileSync(join(dataDir, "plugins", "looks.json"), JSON.stringify({ version: 3, looks: { "github:acme/linear#@abc123": { at: Date.now() - ago, error: "It could not be fetched: timed out" } } }));
       return withCatalogue({ dataDir });
     };
     const fresh = withFailed(30 * 60_000);
@@ -259,14 +267,21 @@ describe("the catalogue", () => {
     assert.deepEqual([figma?.on, figma?.onIn], ["all", "Work"]);
     // The program a server runs, found where the PATH Filament starts it with has it.
     const bin = tmp("bin");
-    writeFileSync(join(bin, process.platform === "win32" ? "npx.cmd" : "npx"), "");
+    const file = join(bin, process.platform === "win32" ? "npx.cmd" : "npx");
     const found = withCatalogue({ env: { PATH: bin, PATHEXT: ".EXE;.CMD" } });
+    const missing = (await found.cat.list({})).connectors.find((r) => r.name === "figma")?.servers[0];
+    assert.equal(missing?.missing, true);
+    assert.equal(missing?.readiness?.kind, "launcher");
+    writeFileSync(file, "");
+    chmodSync(file, 0o755);
     assert.deepEqual((await found.cat.list({})).connectors.find((r) => r.name === "figma")?.servers.map((s) => [s.program, s.missing]), [["Node.js", false]]);
   });
 
   test("a server's program by the name a person knows; a path or a value in it is not looked for", () => {
-    const none = () => false;
-    assert.deepEqual([programOf({ command: "uvx", args: [] }, none), programOf({ command: "php" }, none), programOf({ command: "C:\\tools\\x.exe" }, none), programOf({ command: "${CLAUDE_PLUGIN_ROOT}/run" }, none), programOf({ url: "https://x.dev" }, none), programOf({ command: "cmd.exe" }, () => true)], [
+    const none = { env: { PATH: "/bin" }, isFile: () => false };
+    const programs = [programOf({ command: "uvx", args: [] }, none), programOf({ command: "php" }, none), programOf({ command: "C:\\tools\\x.exe" }, none), programOf({ command: "${CLAUDE_PLUGIN_ROOT}/run" }, none), programOf({ url: "https://x.dev" }, none), programOf({ command: "cmd.exe" }, { ...none, isFile: () => true })];
+    assert.deepEqual(programs.map((p) => p.readiness?.kind), ["launcher", "launcher", "unknown", "unknown", undefined, "unknown"]);
+    assert.deepEqual(programs.map(({ program, missing }) => ({ program, missing })), [
       { program: "uv", missing: true }, { program: "PHP", missing: true }, { program: "x", missing: false }, { program: "run", missing: false }, { program: "", missing: false }, { program: "cmd", missing: false },
     ]);
   });
@@ -334,12 +349,11 @@ describe("the catalogue", () => {
     assert.deepEqual([again.reading, again.plugins.map((/** @type {any} */ p) => [p.name, p.brings?.skills ?? null, !!p.reading])], [1, [["superpowers", 14, false], ["frontend-design", null, true]]]);
   });
 
-  // (fails before: yes — a look kept before 12-10 counted every hook its plugin names and no language server, so a card
-  // would say a hook Filament never runs)
-  test("a look kept in the shape before is looked at again", async () => {
+  // (fails before: yes — #31, a pinned look that lost a switch was trusted indefinitely)
+  for (const version of [1, 2]) test(`a look in format ${version} is looked at again`, async () => {
     const dataDir = tmp("looks-old");
     mkdirSync(join(dataDir, "plugins"), { recursive: true });
-    writeFileSync(join(dataDir, "plugins", "looks.json"), JSON.stringify({ version: 1, looks: { "github:acme/linear#@abc123": { at: Date.now(), look: lookOf({ hooks: 3 }) } } }));
+    writeFileSync(join(dataDir, "plugins", "looks.json"), JSON.stringify({ version, looks: { "github:acme/linear#@abc123": { at: Date.now(), look: lookOf({ hooks: 3 }) } } }));
     const t = withCatalogue({ dataDir });
     const read = await t.cat.list({});
     assert.deepEqual([read.reading, t.looked.filter((l) => l.entry.source.kind !== "path").length], [1, 1]);
@@ -419,10 +433,10 @@ describe("a value a server reads", () => {
     const p = await plugins.install({ from: "claude/official", name: "github" });
     const one = () => plugins.serversAt([{ id: p.id }])[0];
     assert.deepEqual([one().spec, one().waits, one().only], [null, ["Personal access token"], true]);
-    assert.deepEqual(plugins.needsAt(p.id, "all").map((a) => a.key), ["GITHUB_PERSONAL_ACCESS_TOKEN"]);
+    assert.deepEqual(plugins.setupAt(p.id, "all").needs.map((a) => a.key), ["GITHUB_PERSONAL_ACCESS_TOKEN"]);
     env.GITHUB_PERSONAL_ACCESS_TOKEN = "from-env";
     assert.equal(one().spec?.headers?.Authorization, "Bearer from-env");
-    assert.deepEqual(plugins.needsAt(p.id, "all"), []);
+    assert.deepEqual(plugins.setupAt(p.id, "all").needs, []);
     plugins.setValues(p.id, "all", { GITHUB_PERSONAL_ACCESS_TOKEN: "ghp_set" });
     assert.equal(one().spec?.headers?.Authorization, "Bearer ghp_set");
     assert.equal(plugins.valuesAt(p.id, "all").values.GITHUB_PERSONAL_ACCESS_TOKEN, "__SECRET__", "a secret never goes back to the page");
@@ -435,20 +449,22 @@ describe("where a plugin is on, for Finish setup…", () => {
     /** @type {{ defaults: any, projects: Record<string, any>, chats: Record<string, any> }} */
     const st = { defaults: { plugins: { on: [{ id: "github@o" }, { id: "linear@o" }] } }, projects: { p1: { plugins: { on: [{ id: "linear@o" }, { id: "figma@o" }] } } }, chats: { c1: { plugins: { on: [{ id: "github@o", enabled: false }] } } } };
     const places = createPluginPlaces({
-      sessions: { launchInfo: (/** @type {string} */ id) => (st.chats[id] ? { projectId: "p1" } : null) },
-      memory: { archive: { getProject: (/** @type {string} */ id) => (st.projects[id] ? { id, name: "Work" } : null), projectSettings: (/** @type {string} */ id) => st.projects[id], chainSettings: (/** @type {string} */ id) => st.chats[id] } },
+      sessions: { launchInfo: (/** @type {string} */ id) => (st.chats[id] ? { projectId: "p1", cwd: "/work/chat" } : null) },
+      memory: { archive: { getProject: (/** @type {string} */ id) => (st.projects[id] ? { id, name: "Work", cwd: "/work" } : null), projectSettings: (/** @type {string} */ id) => st.projects[id], chainSettings: (/** @type {string} */ id) => st.chats[id] } },
       config: { get: () => ({ sessions: { defaults: st.defaults } }) },
     });
     assert.deepEqual(["github@o", "linear@o", "figma@o", "none@o"].map((id) => places.placeOn(id, "chat:c1")), [null, "project:p1", "project:p1", null]);
     assert.deepEqual(["github@o", "linear@o"].map((id) => places.placeOn(id, "project:p1")), ["all", "project:p1"]);
-    assert.deepEqual([places.projectOf("chat:c1"), places.projectOf("all")], ["p1", null], "a chat's values are read over its project's");
+    assert.deepEqual(["chat:c1", "project:p1", "all"].map((p) => places.contextOf(p)), [
+      { project: "p1", cwd: "/work/chat" }, { project: "p1", cwd: "/work" }, { project: null, cwd: "" },
+    ], "a chat reads its project’s values and uses its own folder");
   });
 });
 
 describe("the sheet on the fake DOM", () => {
   /**
    * The sheet with a recording server, dialog and menu.
-   * @param {{ answer?: any, reply?: (path: string, method: string, body: any) => any, at?: string, finish?: string, rows?: any[], start?: any, move?: boolean, setUp?: boolean, q?: string,
+   * @param {{ answer?: any, reply?: (path: string, method: string, body: any) => any, at?: string, finish?: string, server?: string, rows?: any[], start?: any, move?: boolean, setUp?: boolean, q?: string,
    *   refuse?: (client: any) => Error | undefined, h?: typeof fakeH }} [o]  `refuse`: the list's sign-in throws back what it answers;
    *   `h`: the page's elements made another way (one that keeps where the focus is)
    */
@@ -501,7 +517,7 @@ describe("the sheet on the fake DOM", () => {
           if (no) throw no;
         },
         backAt: () => "http://127.0.0.1:20300/api/mcp-servers/sign-in/back", open: (url) => void opened.push(url),
-        watch: (fn) => { watchers.add(fn); return () => void watchers.delete(fn); }, ...(o.finish ? { finish: o.finish, finishTitle: "GitHub" } : {}), ...(o.start ? { start: o.start } : {}), ...(o.q ? { q: o.q } : {}),
+        watch: (fn) => { watchers.add(fn); return () => void watchers.delete(fn); }, ...(o.finish ? { finish: o.finish, finishTitle: "GitHub", server: o.server } : {}), ...(o.start ? { start: o.start } : {}), ...(o.q ? { q: o.q } : {}),
         ...(o.move ? { movePlace: (scope, q) => void moves.push([scope, q]) } : {}), ...(o.setUp ? { setUp: (place, plugin, title) => void setUps.push([place, plugin, title]) } : {}) },
       /** @type {any} */ ({ h: o.h || fakeH, api, dialog: (/** @type {any} */ x) => { const rec = { ...x, closed: false, close() { rec.closed = true; } }; dialogs.push(rec); return rec; }, menu: (/** @type {any[]} */ items, /** @type {any} */ opts) => void menus.push({ items, opts }),
         pluginSheet: (/** @type {any} */ x) => sheets.push(x), later: (/** @type {() => void} */ fn) => { timers.push(fn); return {}; }, now: () => 1_000_000 }),
@@ -727,7 +743,7 @@ describe("the sheet on the fake DOM", () => {
     await flush();
     assert.ok(t.calls.some((c) => c.path === "/plugins/connectors/setup?id=figma%40openai&place=project%3Ap1"), "what it still needs, read for that place");
     assert.deepEqual([t.dialogs.at(-1).title, t.dialogs.at(-1).description], ["Finish setting up Figma", "Added for Work · each chat in it has it from its next message"]);
-    assert.deepEqual(t.calls.find((c) => c.path === "/mcp-servers/test")?.body, { scope: "project:p1", server: { name: "figma", plugin: true } });
+    assert.deepEqual(t.calls.find((c) => c.path === "/mcp-servers/test")?.body, { scope: "project:p1", server: { name: "figma", plugin: true, owner: "figma@openai", ifOn: true } });
     assert.match(textOf(t.top()), /^Added\|›\|Tested\|Connected · 1 tool\|\. Figma works in every chat in Work from its next message\.\|Done$/);
     const paged = sheetWith({ setUp: true, answer: listAnswer([figma]) });
     await flush();
@@ -763,7 +779,7 @@ describe("the sheet on the fake DOM", () => {
     button(t.top(), "Save and test").dispatch("click");
     await flush();
     assert.deepEqual(t.calls.find((c) => c.method === "POST" && c.path === "/plugins/installed/github%40official/values")?.body, { place: "all", values: { OTHER: "__SECRET__", GITHUB_PERSONAL_ACCESS_TOKEN: "ghp_x" } });
-    assert.deepEqual(t.calls.find((c) => c.path === "/mcp-servers/test")?.body, { scope: "all", server: { name: "github", plugin: true } });
+    assert.deepEqual(t.calls.find((c) => c.path === "/mcp-servers/test")?.body, { scope: "all", server: { name: "github", plugin: true, owner: "github@official", ifOn: true } });
     assert.match(textOf(t.top()), /^Added\|›\|Your token\|›\|Tested\|/);
     assert.match(textOf(t.top()), /Connected · 3 tools: 1 only read\|\. GitHub works in every chat from its next message\.\|Done$/);
   });
@@ -813,7 +829,7 @@ describe("the sheet on the fake DOM", () => {
     assert.match(textOf(asks.top()), /Signed in on mcp\.linear\.app: testing…/, "the row's test is not its own");
     assert.equal(asks.watchers.size, 0, "signed in: it hears no more");
     await flush();
-    assert.deepEqual(asks.calls.filter((c) => c.path === "/mcp-servers/test").at(-1)?.body, { scope: "all", server: { name: "linear", plugin: true } });
+    assert.deepEqual(asks.calls.filter((c) => c.path === "/mcp-servers/test").at(-1)?.body, { scope: "all", server: { name: "linear", plugin: true, owner: "linear@official", ifOn: true } });
     assert.equal(textOf(asks.top()), "Added|›|Sign in|›|Tested|Signed in on mcp.linear.app · 23 tools. Tested just now.| Linear works in every chat from its next message.|Done");
     assert.equal(asks.refreshed(), refreshed + 1, "the list read again, its row with the test");
     // (fails before: yes — the review of 12-10: where no test followed the sign-in, it said "testing…" for good)
@@ -926,6 +942,14 @@ describe("the sheet on the fake DOM", () => {
     assert.equal(textOf(kf.querySelector("cpick-said")), "Linear may let only apps it has approved sign in.| Linear answered: “HTTP 403”");
   });
 
+  // (fails before: yes — #31, setup offered Test even with every connector off)
+  test("Add leaves a plugin with no selected connector idle", async () => {
+    const t = sheetWith({ start: crow(), answer: listAnswer([crow()]), reply: (p) => p === "/plugins/connectors/add" ? { ...linearSetup, servers: [] } : undefined });
+    await flush();
+    assert.equal(t.calls.some((c) => c.path === "/mcp-servers/test"), false);
+    assert.match(textOf(t.top()), /no connector is on/i);
+  });
+
   // (fails before: yes — Product's redesign of 12-10: a suggested service's Add on the first visit had no sheet to start in)
   test("started on a row already picked: added at once, as its own Add would, the list read behind it; one that brings more opens its plugin's sheet", async () => {
     const t = sheetWith({ start: crow(), answer: listAnswer([crow()]), reply: (p) => (p === "/plugins/connectors/add" ? linearSetup : p === "/mcp-servers/test" ? { ok: true, tools: [{}] } : undefined) });
@@ -935,6 +959,21 @@ describe("the sheet on the fake DOM", () => {
     const more = sheetWith({ start: crow({ name: "sentry", title: "Sentry", more: { skills: 2, hooks: 0, commands: 0, agents: 0 } }), answer: listAnswer([]) });
     await flush();
     assert.deepEqual([more.sheets.length, more.sheets[0]?.name, more.dialogs[0].closed], [1, "sentry", true]);
+  });
+
+  // (fails before: yes — #31, the first remote connector could answer for an unrelated sibling)
+  test("Finish setup sends the selected server to setup and tests it alone", async () => {
+    const t = sheetWith({ at: "project", finish: "sample@official", server: "sample-second", reply: (p) => {
+      if (p.startsWith("/plugins/connectors/setup")) {
+        const name = new URL(p, "http://local").searchParams.get("server") || "sample-first";
+        return { plugin: "sample@official", title: "Sample", place: "project:p1", label: "Work", on: true,
+          servers: [{ name, remote: true, host: "example.test", runs: "" }], needs: [] };
+      }
+      if (p === "/mcp-servers/test") return { ok: true, tools: [] };
+    } });
+    await flush();
+    assert.deepEqual(t.calls.filter((c) => c.path === "/mcp-servers/test").map((c) => c.body),
+      [{ scope: "project:p1", server: { name: "sample-second", plugin: true, owner: "sample@official", ifOn: true } }]);
   });
 
   // (changed with the owner's of 12-10: Library redesign — Finish setup… opens the same sheet as Add's setup, once what

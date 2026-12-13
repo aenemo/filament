@@ -94,7 +94,7 @@ function isMetaModelRef(m, lookup) {
  *   what the agent sees when it is asked: the session's finished turns by a view, the turn running now, a change
  * @typedef {{ name: string, load: typeof CARD_SKILL_LOADS[number] }} CardSkill
  *   a skill of the Library the agent carries wherever it runs, by its name, and how it reaches the agent
- * @typedef {{ models: string[], efforts: Record<string, string>, byCard: Record<string, { model: string, effort?: string }[]>, ask: string[] | null, parallelize: boolean }} CardWorkers
+ * @typedef {{ models: string[], efforts: Record<string, string>, byCard: Record<string, ReturnType<typeof poolKept>>, ask: string[] | null, parallelize: boolean }} CardWorkers
  *   how an orchestrator (`meta: true`) configures its delegated workers: default worker priority models and efforts,
  *   per-card overrides, which saved worker cards it may ask (null = chat/global default, [] = none), and whether
  *   parallel file-editing workers run without a confirmation card
@@ -608,12 +608,12 @@ function workersOf(v, { selfTag = "", lookup = null, lenient = false, base = nul
     const rawEfforts = lenient ? storedEfforts(w.efforts) : w.efforts;
     efforts = w.models !== undefined ? { ...efforts, ...effortsOf(rawEfforts, models) } : effortsOf(rawEfforts, models);
   }
-  /** @type {Record<string, { model: string, effort?: string }[]>} */
+  /** @type {Record<string, ReturnType<typeof poolKept>>} */
   let byCard = base ? Object.fromEntries(Object.entries(base.byCard).map(([t, rows]) => [t, rows.map((r) => ({ ...r }))])) : {};
   if (w.byCard === null) {
     byCard = {};
   } else if (w.byCard !== undefined) {
-    if (typeof w.byCard !== "object" || Array.isArray(w.byCard)) throw refused(400, "workers.byCard must be { tag: [{ model, effort? }] }: the models each worker runs on, in order.");
+    if (typeof w.byCard !== "object" || Array.isArray(w.byCard)) throw refused(400, "workers.byCard must be { tag: [{ model, effort?, codexSpeed? }] }: the models each worker runs on, in order.");
     /** @type {Record<string, unknown>} */
     const normalized = {};
     for (const [rawTag, rows] of Object.entries(w.byCard)) {

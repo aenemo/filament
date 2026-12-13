@@ -9,7 +9,7 @@
 // send at its next step (fast mode) waits for the next turn; one that would set another mode is said it cannot.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ import { startApp } from "./helpers/app.js";
 import { readEvents, removeDirs, until } from "./helpers/wait.js";
 import { agentFollowsInTurn } from "../src/core/catalogues.js";
 import { switchedInTurnLine } from "../src/app/sessions/switch-question.js";
+import { runShow } from "../src/cli/set.js";
 
 const FAKE_CODEX = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-codex-app-server.mjs");
 
@@ -31,19 +32,23 @@ describe("Codex follows a change of the chat's model or effort inside its runnin
   const calls = join(root, "codex-calls.jsonl");
   /** Where a test says Codex's next call comes (FAKE_CODEX_TICK_DIR). */
   const ticks = join(root, "ticks");
-  before(async () => {
-    mkdirSync(projDir);
-    mkdirSync(ticks);
-    shim = await startApp({
+  /** @param {string} [dataDir] */
+  const start = (dataDir) =>
+    startApp({
+      dataDir,
       memory: true,
       keep: true,
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: calls, FAKE_CODEX_TICK_DIR: ticks }, cwdDefault: projDir, permissions: "allow-all" } }];
+        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: calls, FAKE_CODEX_TICK_DIR: ticks, FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "switch", FAKE_CODEX_THREAD_TIER: "priority" }, cwdDefault: projDir, permissions: "allow-all" } }];
         cfg.routes = [{ match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
         cfg.memory.engine = { ...(cfg.memory.engine || {}), autoInstall: false };
       },
     });
+  before(async () => {
+    mkdirSync(projDir);
+    mkdirSync(ticks);
+    shim = await start();
   });
   after(async () => {
     await shim.stop();
@@ -117,6 +122,170 @@ describe("Codex follows a change of the chat's model or effort inside its runnin
       .slice(since)
       .filter((c) => c.method === "turn/start" || c.method === "turn/interrupt")
       .map((c) => (c.method === "turn/start" ? { start: c.params.threadId, model: c.params.model ?? null, effort: c.params.effort ?? null, text: c.params.input?.[0]?.text ?? "" } : { interrupt: c.params.threadId }));
+
+  /** @param {string} runId @param {string} text */
+  const note = async (runId, text, picture = false) => {
+    const images = picture ? [{ name: "one.png", mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" }] : [];
+    const res = await shim.api(`/api/runs/${encodeURIComponent(runId)}/steer`, { method: "POST", body: { kind: "note", text, from: "harness", images } });
+    assert.equal(res.status, 200, await res.clone().text());
+    return String((await res.json()).message.id);
+  };
+  /** @param {boolean} enabled */
+  const confirmation = async (enabled) => {
+    const r = await shim.api("/api/config/fields", { method: "PATCH", body: { set: { "experimental.askHandoff": enabled } } });
+    assert.equal(r.status, 200, await r.clone().text());
+  };
+
+  test("a steer alone still reaches the running Codex turn at its next tool", async () => {
+    const { id } = await newChat("codex/gpt-6-astra");
+    const since = lines(calls).length;
+    const { runId, reply, said } = await turn(id, "~steer");
+    await working(runId);
+    const key = await note(runId, "alone-marker");
+    await tick();
+    await reply;
+    assert.ok(said().includes("heard:alone-marker"), said());
+    assert.equal(asked(since).length, 1);
+    assert.deepEqual((await runEvents(runId)).filter((e) => e.type === "steer-read").flatMap((e) => e.ids), [key]);
+  });
+
+  // (fails before: yes — tool start released the person's note into the old turn and marked it read
+  // before the hook ended, and the new model's first input contained only the switch line)
+  for (const ask of [true, false]) for (const early of [false, true]) {
+    test(`pending steer ${early ? "before" : "after"} a switch reaches the selected Codex model once (ask: ${ask})`, async () => {
+      const phases = ["tool", "hook", "interrupt", "start"];
+      const release = (/** @type {string} */ phase) => rmSync(join(ticks, "hold-" + phase), { force: true });
+      const reached = (/** @type {string} */ phase) => until(() => existsSync(join(ticks, "at-" + phase)), "Codex at " + phase);
+      /** @type {Awaited<ReturnType<typeof turn>> | null} */
+      let run = null;
+      if (!ask) await confirmation(false);
+      try {
+        const { at, id } = await newChat("codex/gpt-6-astra");
+        const since = lines(calls).length;
+        run = await turn(id, "~steer");
+        const { runId, reply } = run;
+        await working(runId);
+        const marker = "~again marker-first";
+        const first = early ? await note(runId, marker) : null;
+        await settings(at, { model: { name: "codex/gpt-5.6-terra" } });
+        const choice = (await switchOf(at)).pending;
+        assert.equal(choice.asks, ask);
+        if (ask) assert.equal((await step(at)).status, 200);
+        const now = (await switchOf(at)).pending;
+        assert.deepEqual([now.id, now.follows], [choice.id, true]);
+        const ids = [first ?? await note(runId, marker), await note(runId, "~again marker-second", early)];
+        const wire = () => lines(calls).slice(since).filter((c) => c.method?.startsWith("turn/"));
+        const read = (/** @type {any[]} */ events) => events.filter((e) => e.type === "steer-read").flatMap((e) => e.ids);
+        const before = [];
+        for (const phase of phases) writeFileSync(join(ticks, "hold-" + phase), "");
+        await tick();
+        for (const phase of phases) {
+          if (phase === "interrupt") {
+            await until(async () => existsSync(join(ticks, "at-interrupt")) || read(await runEvents(runId)).length, "the switch or an early read");
+            const premature = read(await runEvents(runId));
+            assert.deepEqual(premature, [], JSON.stringify({ change: choice.id, ids, premature, methods: wire().map((c) => c.method) }));
+          }
+          await reached(phase);
+          if (phase === "tool" || phase === "hook") {
+            const type = phase === "tool" ? "tool-start" : "tool-end";
+            await until(async () => (await runEvents(runId)).some((e) => e.type === type), type);
+          }
+          before.push({ phase, methods: wire().map((c) => c.method), read: read(await runEvents(runId)) });
+          release(phase);
+        }
+        await until(async () => (await runEvents(runId)).at(-1)?.status === "done", "the new turn to finish");
+        await reply;
+        run = null;
+        const events = await runEvents(runId);
+        const [outgoing, cut, incoming, ...more] = asked(since);
+        const info = JSON.stringify({ change: choice.id, ids, before, events: events.filter((e) => ["switched", "steer-read"].includes(e.type)).map((e) => [e.type, e.n, e.ids]) });
+        const start = ["turn/start"];
+        const interrupted = [...start, "turn/interrupt"];
+        assert.deepEqual(before.map((b) => b.methods), [start, start, interrupted, [...interrupted, ...start]], info);
+        assert.deepEqual(before.flatMap((b) => b.read), [], info);
+        assert.deepEqual([outgoing.model, cut.interrupt, incoming.start, incoming.model, more], ["gpt-6-astra", outgoing.start, outgoing.start, "gpt-5.6-terra", []]);
+        const input = wire().filter((c) => c.method === "turn/start")[1].params.input;
+        assert.deepEqual(JSON.stringify(input).match(/marker-\w+/g), ["marker-first", "marker-second"]);
+        assert.equal(input.filter((/** @type {any} */ b) => b.type === "image").length, early ? 1 : 0);
+        assert.deepEqual(read(events), ids, info);
+        assert.equal(wire().filter((c) => c.method === "turn/steer").length, 0, info);
+        const next = await turn(id, "continue normally");
+        await next.reply;
+        const later = wire().filter((c) => c.method === "turn/start").at(-1).params;
+        assert.equal(later.threadId, outgoing.start);
+        assert.match(JSON.stringify(later.input), /continue normally/);
+        assert.doesNotMatch(JSON.stringify(later.input), /marker-first|marker-second|base64,/);
+      } finally {
+        for (const phase of phases) {
+          release(phase);
+          rmSync(join(ticks, "at-" + phase), { force: true });
+        }
+        if (run) {
+          await shim.api(`/api/runs/${encodeURIComponent(run.runId)}/steer`, { method: "POST", body: { kind: "stop", force: true } });
+          await run.reply;
+        }
+        if (!ask) await confirmation(true);
+      }
+    });
+  }
+
+  // A level missing from this model's offer made the selection fall back to the default.
+  test("a refused Codex effort never carries the steer on a substitute model", async () => {
+    const { at, id } = await newChat("codex/gpt-6-astra");
+    const since = lines(calls).length;
+    const { runId, reply } = await turn(id, "~steer");
+    try {
+      await working(runId);
+      await settings(at, { model: { name: "codex/gpt-5.6-terra", effort: "high" } });
+      assert.equal((await step(at)).status, 200);
+      await note(runId, "keep-marker");
+      await tick();
+      await until(async () => (await switchOf(at))?.pending?.cannot || asked(since).length > 1, "the selected effort checked");
+      assert.doesNotMatch(JSON.stringify(asked(since)), /keep-marker/);
+      assert.match((await switchOf(at))?.pending?.cannot || "", /effort|offered/);
+    } finally {
+      await shim.api(`/api/runs/${runId}/steer`, { method: "POST", body: { kind: "stop", force: true } });
+      await reply;
+    }
+    const log = await runEvents(runId);
+    assert.ok(log.some((e) => e.type === "steer-return" && !e.uncertain));
+    assert.ok(!log.some((e) => e.type === "steer-read" && e.kinds.includes("note")));
+  });
+
+  // An interrupt in flight used to go on with the abandoned choice or leave the note behind.
+  test("a newer approved choice during the interrupt takes the edited steer once", async () => {
+    const { at, id } = await newChat("codex/gpt-6-astra", { model: { effort: "low" } });
+    const since = lines(calls).length;
+    const { runId, reply } = await turn(id, "~steer");
+    const hold = join(ticks, "hold-interrupt");
+    const gate = join(ticks, "at-interrupt");
+    try {
+      await working(runId);
+      await settings(at, { model: { name: "codex/gpt-5.6-terra" } });
+      const old = (await switchOf(at)).pending.id;
+      assert.equal((await step(at)).status, 200);
+      const msg = await note(runId, "stale-marker");
+      writeFileSync(hold, "");
+      await tick();
+      await until(() => existsSync(gate), "interrupt");
+      await settings(at, { model: { effort: "medium" } });
+      assert.equal((await shim.api(at + "/switch", { method: "POST", body: { id: old, when: "step" } })).status, 409);
+      assert.equal((await step(at)).status, 200);
+      const edit = await shim.api(`/api/runs/${runId}/steer/${msg}`, { method: "PATCH", body: { text: "edited-marker" } });
+      assert.equal(edit.status, 200, await edit.clone().text());
+      rmSync(hold, { force: true });
+      await reply;
+      const [, , start, ...rest] = asked(since);
+      assert.deepEqual([start.model, start.effort, rest], ["gpt-5.6-terra", "medium", []]);
+      assert.deepEqual(start.text.match(/\w+-marker/g), ["edited-marker"]);
+      assert.deepEqual((await runEvents(runId)).filter((e) => e.type === "steer-read").flatMap((e) => e.ids), [msg]);
+    } finally {
+      rmSync(hold, { force: true });
+      rmSync(gate, { force: true });
+      if (!(await runEvents(runId)).at(-1)?.status) await shim.api(`/api/runs/${runId}/steer`, { method: "POST", body: { kind: "stop", force: true } });
+      await reply;
+    }
+  });
 
   test("the catalogue: Codex sends a model and an effort at its next step; no other agent does", () => {
     assert.deepEqual(agentFollowsInTurn({ type: "codex" }), ["model", "effort"]);
@@ -256,6 +425,86 @@ describe("Codex follows a change of the chat's model or effort inside its runnin
   });
 
   // (fails before: yes — no part of a change was weighed apart: Codex either followed every change of its own kind or none)
+  // (fails before: yes — the old turn was interrupted before the new model refused Fast)
+  test("Codex speed keeps the turn running when a proposed model has no Fast", async () => {
+    const { at, id } = await newChat("codex/gpt-6-astra");
+    await settings(at, { model: { codexSpeed: "fast" } });
+    const since = lines(calls).length;
+    const { runId, reply } = await turn(id, "~steer");
+    await working(runId);
+    try {
+      await settings(at, { model: { name: "codex/gpt-5.6-terra" } });
+      assert.equal((await step(at)).status, 200);
+      await tick();
+      await until(async () => (await switchOf(at))?.pending?.cannot || asked(since).some((c) => c.interrupt), "a switch decision");
+      assert.match((await switchOf(at))?.pending?.cannot || "", /Fast/);
+    } finally {
+      if (!asked(since).some((c) => c.interrupt)) {
+        await shim.api(`/api/runs/${encodeURIComponent(runId)}/steer`, { method: "POST", body: { kind: "note", text: "then stop", from: "harness" } });
+        await tick();
+      }
+      await reply;
+    }
+    assert.deepEqual(asked(since).map((c) => c.model), ["gpt-6-astra"]);
+  });
+
+  // (fails before: yes — the CLI and /status could not distinguish the last request from the next)
+  test("Codex speed status keeps the last request separate from the current setting in chat and CLI", async () => {
+    const { at, id } = await newChat("codex/gpt-6-astra", { model: { codexSpeed: "fast" } });
+    const first = await turn(id, "hello");
+    await first.reply;
+    await settings(at, { model: { codexSpeed: "standard" } });
+    await shim.stop();
+    shim = await start(shim.dataDir);
+    const sent = () => lines(calls).filter((m) => m.method === "turn/start").length;
+    const beforeStatus = sent();
+    assert.ok(beforeStatus > 0);
+    const status = await turn(id, "/status");
+    await status.reply;
+    assert.match(status.said(), /Codex speed.*Standard.*Fast requested.*unconfirmed/i);
+    const cli = await runShow({ get: async (/** @type {string} */ path) => (await shim.api("/api" + path)).json() }, { words: ["model.codexSpeed"], flags: { chat: id } });
+    assert.match(cli.lines.join("\n"), /Codex speed.*Standard.*Fast requested.*unconfirmed/i);
+    assert.deepEqual(cli.json.codexSpeed.last, { choice: "fast", thread: "fast", served: null });
+    assert.equal(cli.json.codexSpeed.choice, "standard");
+    assert.equal(sent(), beforeStatus, "checking speed after restart spends no turn");
+    assert.equal((await (await shim.api(at + "/settings")).json()).codexSpeed, undefined, "ordinary reads need no turn lookup");
+  });
+
+  test("Codex speed waits for the next turn and leaves the running turn and its prompt alone", async () => {
+    const { at, id } = await newChat("codex/gpt-6-astra-high");
+    const since = lines(calls).length;
+    const { runId, reply } = await turn(id, "~steer");
+    await working(runId);
+    try {
+      await settings(at, { model: { codexSpeed: "fast" } });
+      const now = await switchOf(at);
+      assert.deepEqual(now.pending.changed, ["codexSpeed"]);
+      assert.equal(now.pending.cache, "keeps");
+      assert.match(now.pending.stays, /next turn/);
+      assert.equal((await step(at)).status, 409);
+    } finally {
+      await shim.api(`/api/runs/${encodeURIComponent(runId)}/steer`, { method: "POST", body: { kind: "note", text: "then stop", from: "harness" } });
+      await tick();
+      await reply;
+    }
+    assert.deepEqual(asked(since).filter((c) => c.interrupt), []);
+    for (const codexSpeed of ["fast", "standard", "inherit"]) {
+      if (codexSpeed !== "fast") await settings(at, { model: { codexSpeed } });
+      const next = await turn(id, "go " + codexSpeed);
+      await next.reply;
+      const rec = await recordOf(next.runId);
+      const receipt = { choice: codexSpeed, thread: "fast", served: null };
+      assert.deepEqual(rec.acp.codexSpeed, receipt);
+      assert.notEqual(rec.speed, "fast");
+      const transcript = await (await shim.api(at + "/transcript")).json();
+      assert.deepEqual(transcript.turns.at(-1)?.facts?.codexSpeed, receipt);
+    }
+    const starts = lines(calls).slice(since).filter((c) => c.method === "turn/start");
+    assert.deepEqual(starts.map((c) => c.params.serviceTierForTurn), [undefined, "priority", "default", undefined]);
+    assert.equal(new Set(starts.map((c) => c.params.threadId)).size, 1);
+    assert.ok(starts.every((c) => c.params.effort === "high"));
+  });
+
   test("fast mode, which Codex does not send at its next step, waits for the next turn: the step is refused and the turn runs on", async () => {
     const { at, id } = await newChat("codex/gpt-6-astra");
     const since = lines(calls).length;
@@ -297,5 +546,29 @@ describe("Codex follows a change of the chat's model or effort inside its runnin
     } finally {
       await feed.stop();
     }
+  });
+
+  // (fails before: yes — the picker kept the first account's offer across an account/updated notification)
+  test("Codex speed drops a stale Fast offer on an account change and refuses without replay", async () => {
+    const { at, id } = await newChat("codex/gpt-6-astra");
+    const offer = async (refresh = false) => {
+      const j = await (await shim.api("/api/models?all=1" + (refresh ? "&refresh=1" : ""))).json();
+      return j.families.find((/** @type {any} */ f) => f.id === "codex/gpt-6-astra")?.codexSpeed;
+    };
+    assert.equal((await offer(true))?.fast, true);
+    const change = await turn(id, "~account-change");
+    await change.reply;
+    assert.equal((await offer())?.fast, false);
+    const since = lines(calls).length;
+    await settings(at, { model: { codexSpeed: "fast" } });
+    const refused = await shim.api(at + "/turns", { method: "POST", body: { content: "must wait", stream: true, runEvents: true } });
+    assert.match(await refused.text(), /did not offer Fast/);
+    assert.deepEqual(asked(since), []);
+    await settings(at, { model: { codexSpeed: "standard" } });
+    const next = await turn(id, "go ahead");
+    await next.reply;
+    assert.equal(asked(since).length, 1);
+    assert.equal((await offer())?.supported, true);
+    assert.equal((await offer())?.fast, false);
   });
 });

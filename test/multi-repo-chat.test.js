@@ -82,7 +82,7 @@ async function fixture(t, { agent = false, restricted = false, tools = false, ho
         cfg.upstreams.push({ id: "fixture", name: "fixture", ...(agent === "cursor-sdk"
           ? { type: agent, apiKey: "ck-test", acp: { ...common, clientBridge: "prompts" } }
           : agent === "codex"
-          ? { type: agent, acp: { ...common, command: process.execPath, args: [join(import.meta.dirname, "fixtures", "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: seen } } }
+          ? { type: agent, acp: { ...common, home: base, command: process.execPath, args: [join(import.meta.dirname, "fixtures", "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: seen } } }
           : { type: "acp", acp: {
           command: process.execPath, args: [join(import.meta.dirname, "fixtures", "fake-acp-agent.mjs")],
           env: { FAKE_ACP_SEEN: seen, FAKE_ACP_CALLS: join(base, "calls.jsonl"), FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "additionalDirectories,resume" },

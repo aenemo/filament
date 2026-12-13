@@ -3,6 +3,7 @@
 // and did, what memory did for it, and its family — assembled from the archive chain, the session policies and the
 // request records that belong to it. Counts, flags, ids and policy knobs, and the few texts the session's own pages
 // show: the goal and the task graph. The transcript is the archive's job, not this one's.
+import { goalAdvice, goalBlockText, goalRevision, goalWarning } from "./goal.js";
 import { driveOf, driveShort } from "../../core/goal-drive.js";
 import { graphView } from "../../core/task-graph.js";
 
@@ -131,6 +132,10 @@ export function goalOf(goal) {
         status: goal.status,
         text: goal.text,
         slice: goal.slice || null,
+        revision: goalRevision(goal),
+        instructions: goal.slice ? goalBlockText(goal) : null,
+        warning: goalWarning(goal),
+        assumptions: goalAdvice(goal)?.assumptions || [],
         sizeClass: goal.estimate?.sizeClass || null,
         drive: driveOf(goal) ? { round: Number(goal.drive.round) || 0, cap: Number(goal.drive.cap) || 0, halted: goal.drive.halted ?? null, words: driveShort(driveOf(goal)) } : null,
         createdAt: goal.createdAt,

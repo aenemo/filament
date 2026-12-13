@@ -10,7 +10,7 @@
 // call stays the main agent's (AG-235). The lent number is computed at each launch (AG-242), so a limit that lifts is
 // used at the next. A row's old stored `seats` count says nothing any more. Pure: the facts of a model are handed in.
 
-import { SUBAGENT_EFFORTS } from "./schema.js";
+import { CODEX_SPEEDS, SUBAGENT_EFFORTS } from "./schema.js";
 import { confirmedWords, slotFree, slotWords } from "./slots.js";
 
 /** How many rows a pool holds at most. */
@@ -22,7 +22,7 @@ export const POOL_ROWS = 8;
 export const DEFAULT_POOL = Object.freeze([Object.freeze({ model: "" })]);
 
 /**
- * @typedef {{ model: string, effort?: string, seats?: number }} PoolRow  `model`: a routed name, "" for the main agent's
+ * @typedef {{ model: string, codexSpeed?: string, effort?: string, seats?: number }} PoolRow  `model`: a routed name, "" for the main agent's
  *   model; `effort`: how hard its agents think where their launch names none (one of SUBAGENT_EFFORTS; left out, the main
  *   agent's — the owner's word of 11-05: "model · account · effort"); `seats`: Infinity, as every row lends — what holds
  *   it is its model's limit
@@ -36,6 +36,7 @@ export const DEFAULT_POOL = Object.freeze([Object.freeze({ model: "" })]);
  *   it lands nowhere
  * @typedef {object} Seat  a row as a launch reads it
  * @property {string} model  the model's name — the main agent's for a row that names none
+ * @property {string} [codexSpeed]  omitted follows the chat, inherit follows Codex
  * @property {string | null} effort  how hard its agents think, as its row says; null, as their launch or the main agent
  * @property {string} key  what its names share: two rows of one key are one row
  * @property {boolean} named  the row names its model
@@ -56,15 +57,16 @@ export const poolName = (name) => String(name ?? "").trim().replace(/^agent\//, 
  * @param {unknown} v @returns {string | null}
  */
 export function poolProblem(v) {
-  if (!Array.isArray(v)) return 'must be a list of { model, effort? } rows: the models sub-agents run on, in order — model "" is the main agent\'s';
+  if (!Array.isArray(v)) return 'must be a list of { model, effort?, codexSpeed? } rows: the models sub-agents run on, in order — model "" is the main agent\'s';
   if (!v.length) return "needs one row at least: a session with no seat could run no agent";
   if (v.length > POOL_ROWS) return `holds at most ${POOL_ROWS} rows`;
   const seen = new Set();
   for (const [i, r] of v.entries()) {
-    if (!r || typeof r !== "object" || Array.isArray(r)) return `[${i}] must be { model, effort? }`;
-    const extra = Object.keys(r).filter((k) => k !== "model" && k !== "effort" && k !== "seats");
-    if (extra.length) return `[${i}] holds ${extra.map((k) => `"${k}"`).join(", ")}: a row is { model, effort? }`;
+    if (!r || typeof r !== "object" || Array.isArray(r)) return `[${i}] must be { model, effort?, codexSpeed? }`;
+    const extra = Object.keys(r).filter((k) => k !== "model" && k !== "effort" && k !== "codexSpeed" && k !== "seats");
+    if (extra.length) return `[${i}] holds ${extra.map((k) => `"${k}"`).join(", ")}: a row is { model, effort?, codexSpeed? }`;
     if (typeof r.model !== "string") return `[${i}].model must be a model's name, or "" for the main agent's model`;
+    if (r.codexSpeed !== undefined && !CODEX_SPEEDS.includes(r.codexSpeed)) return `[${i}].codexSpeed must be one of ${CODEX_SPEEDS.join(", ")}, or left out to follow the chat`;
     if (r.effort != null && !SUBAGENT_EFFORTS.includes(r.effort)) return `[${i}].effort must be one of ${SUBAGENT_EFFORTS.join(", ")}, or left out for the main agent's`;
     const name = poolName(r.model);
     if (seen.has(name)) return `names ${name ? `"${name}"` : "the main agent's model"} twice: each model has one row`;
@@ -87,7 +89,7 @@ const keyed = (k) => /^[a-z0-9][a-z0-9._:-]{0,128}$/.test(k);
  * holds. @param {unknown} v @returns {string | null}
  */
 export function byCardProblem(v) {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return "must be { tag: [{ model, effort? }] }: the models each agent runs on in this chat, in order";
+  if (!v || typeof v !== "object" || Array.isArray(v)) return "must be { tag: [{ model, effort?, codexSpeed? }] }: the models each agent runs on in this chat, in order";
   const tags = Object.keys(v);
   if (tags.length > CHAT_ROWS_MOST) return `holds at most ${CHAT_ROWS_MOST} agents`;
   for (const t of tags) {
@@ -105,15 +107,15 @@ export function byCardProblem(v) {
  */
 export function poolOf(v) {
   const rows = poolProblem(v) ? DEFAULT_POOL : /** @type {any[]} */ (v);
-  return rows.map((r) => ({ model: poolName(r.model), ...(r.effort ? { effort: String(r.effort) } : {}), seats: Infinity }));
+  return poolKept(rows).map((r) => ({ ...r, seats: Infinity }));
 }
 
 /**
  * A list as it is kept in the config: each row's model by its plain name, and its effort where it says one — an old
  * row's seats are dropped, as they say nothing. The value is one `poolProblem` passes.
- * @param {unknown} v @returns {{ model: string, effort?: string }[]}
+ * @param {unknown} v @returns {{ model: string, codexSpeed?: string, effort?: string }[]}
  */
-export const poolKept = (v) => /** @type {any[]} */ (v).map((r) => ({ model: poolName(r.model), ...(r.effort ? { effort: String(r.effort) } : {}) }));
+export const poolKept = (v) => /** @type {any[]} */ (v).map((r) => ({ model: poolName(r.model), ...(r.codexSpeed ? { codexSpeed: String(r.codexSpeed) } : {}), ...(r.effort ? { effort: String(r.effort) } : {}) }));
 
 /**
  * The rows as a launch reads them. A row that names the main agent's model and the row that names none are one
@@ -137,10 +139,11 @@ export function seatsOf(rows, { main, facts, running, key = (m) => m }) {
     if (had) {
       had.named = had.named || !!poolName(r.model);
       // Its effort: the first row of it that says one (the review of 11-05).
+      if (!had.codexSpeed && r.codexSpeed) had.codexSpeed = r.codexSpeed;
       if (!had.effort && r.effort) had.effort = String(r.effort);
       continue;
     }
-    out.push({ model, effort: r.effort ? String(r.effort) : null, key: k, named: !!poolName(r.model), own: !!own && k === key(own), seats: Infinity, lent: 0, running: 0, problem: null, limit: null, shared: null });
+    out.push({ model, ...(r.codexSpeed ? { codexSpeed: r.codexSpeed } : {}), effort: r.effort ? String(r.effort) : null, key: k, named: !!poolName(r.model), own: !!own && k === key(own), seats: Infinity, lent: 0, running: 0, problem: null, limit: null, shared: null });
   }
   for (const s of out) {
     /** @type {ModelFacts} */

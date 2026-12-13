@@ -2541,7 +2541,18 @@ test("a machine's page's bridges: its chip's state, its press, its colours, and 
   // Showing a chat alone beside This computer's list (s1j): its way to its whole page, and the list's keys by their id;
   // and the app's update page's act (s4c).
   // (rt3b) And a chat it names on a machine by that machine's id: a thread's lead.
-  assert.deepEqual(Object.keys(m.bridge.filamentMachines).sort(), ["deskKey", "full", "onState", "open", "openOn", "titleBar", "update"]);
+  assert.deepEqual(Object.keys(m.bridge.filamentMachines).sort(), ["deskKey", "full", "onOtherDesktop", "onState", "open", "openOn", "titleBar", "update"]);
+  for (const preload of [m, loadPreload("harness-preload.cjs")]) {
+    const report = preload.heard.get("filament:other-desktop");
+    assert.ok(report);
+    report({}, true);
+    /** @type {unknown[]} */
+    const states = [];
+    preload.bridge.filamentMachines.onOtherDesktop((...args) => states.push(args));
+    report({}, false);
+    assert.deepEqual(states, [[true], [false]], "the first state can arrive before boot, and only a boolean crosses");
+    assert.deepEqual(preload.sent, []);
+  }
   assert.deepEqual(Object.keys(m.bridge.filamentBrowser).sort(), Object.keys(loadPreload("harness-preload.cjs").bridge.filamentBrowser).sort());
   m.bridge.filamentMachines.open({ x: "12", y: 3, width: 40, height: 28, more: "dropped" });
   m.bridge.filamentMachines.titleBar({ color: "#101010", symbolColor: 7, extra: 1 });
@@ -2571,7 +2582,7 @@ test("a machine's page's bridges: its chip's state, its press, its colours, and 
   assert.equal(await named.bridge.filamentMachines.openOn("I".repeat(80), { toString: () => "#/task/lead0001" }), true);
   assert.deepEqual(JSON.parse(JSON.stringify(named.invoked)), [["filament:machines-open-on", { id: "I".repeat(64), route: "#/task/lead0001" }]]);
   const h = loadPreload("harness-preload.cjs");
-  assert.deepEqual(Object.keys(h.bridge.filamentMachines).sort(), ["call", "hideChat", "onDesk", "onEvent", "onGuest", "onKey", "onState", "open", "placeChat", "seen", "showChat"], "This computer's controls wear its colours through its own bridge");
+  assert.deepEqual(Object.keys(h.bridge.filamentMachines).sort(), ["call", "hideChat", "onDesk", "onEvent", "onGuest", "onKey", "onOtherDesktop", "onState", "open", "placeChat", "seen", "showChat"], "This computer's controls wear its colours through its own bridge");
   h.bridge.filamentMachines.open({ x: 1, y: 2, width: 3, height: 4 });
   h.bridge.filamentApp.frameArea({ left: "78", right: 0, top: 9 });
   assert.deepEqual(JSON.parse(JSON.stringify(h.sent)), [
@@ -2603,11 +2614,11 @@ test("a machine's page's bridges: its chip's state, its press, its colours, and 
   assert.deepEqual(JSON.parse(JSON.stringify(d.invoked.find((x) => x[0] === "filament:desk-call")?.[1])), { op: "answer", machine: "m-box", chat: "c1", ask: "r1.2", allow: false, choice: "2", words: "no" });
   // (fails before: yes — the bridge kept plain top-level values alone, so a Run on chat's tuning never reached its
   // machine) A new chat's tuning goes as plain values of its own fields, Auto's null and the numbers as they are.
-  await d.bridge.filamentMachines.call({ op: "create", machine: "m-box", cwd: "/w", tune: { effort: null, fast: true, window: 200_000, thinking: 4096, flex: { on: true }, more: "dropped" } });
+  await d.bridge.filamentMachines.call({ op: "create", machine: "m-box", cwd: "/w", tune: { effort: null, fast: true, codexSpeed: "inherit", window: 200_000, thinking: 4096, flex: { on: true }, more: "dropped" } });
   await d.bridge.filamentMachines.call({ op: "create", machine: "m-box", cwd: "/w", tune: ["high"] });
   const creates = d.invoked.filter((x) => x[0] === "filament:desk-call" && x[1].op === "create").map((x) => x[1]);
   assert.deepEqual(JSON.parse(JSON.stringify(creates)), [
-    { op: "create", machine: "m-box", cwd: "/w", tune: { effort: null, fast: true, window: 200_000, thinking: 4096 } },
+    { op: "create", machine: "m-box", cwd: "/w", tune: { effort: null, fast: true, codexSpeed: "inherit", window: 200_000, thinking: 4096 } },
     { op: "create", machine: "m-box", cwd: "/w" },
   ]);
   /** @type {any[]} */

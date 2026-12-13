@@ -115,6 +115,23 @@ test("tool calls render as lines, diff blocks and command output; sub-agent work
   const jc = await c.json(); assert.equal(jc.usage.prompt_tokens, 4030); const rc = app.usage.list(1)[0]; assert.ok(rc.changes.some((x) => /Cursor compacted its own context/.test(x)));
 });
 
+test("automatic accounts reject a Cursor fallback at launch", async () => {
+  const bridge = new CursorSdkBridge(/** @type {any} */ ({ log: () => {}, stateFile: join(dataDir, "sdk-auto.json"), loader: () => import(FAKE) }));
+  try {
+    const upstream = { id: "csdk", name: "csdk", type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: projDir } };
+    for (const [modelId, effort] of [["missing", "high"], ["composer-2.5", "max"]]) {
+      let prompts = 0;
+      await assert.rejects(bridge.run(/** @type {any} */ ({
+        upstream, modelId, effort, format: "anthropic", body: { model: "m", max_tokens: 100, messages: [{ role: "user", content: "wait" }] },
+        conversationId: "auto-" + effort, headers: {}, onEvent: () => {}, beforePrompt: () => prompts++,
+      })), { code: "ACCOUNT_CHANGED" });
+      assert.equal(prompts, 0);
+    }
+  } finally {
+    bridge.shutdown();
+  }
+});
+
 // (fails before: yes — the hunt of c-compact, sa_014723a3: each prompt's first compaction was `summary-1`, so a wake's
 // prompt in the same Filament turn that compacted again was taken for the compaction already back, and what it may have
 // lost never came back)

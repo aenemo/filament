@@ -18,7 +18,7 @@ description: Load it when the person asks about orchestrators or teams, wants on
    Either may happen mid-chat or mid-turn, as when a model's limits run out.
 5. Its words reach the agent in a standing block of Filament's context, never in its system prompt: picking or
    leaving one keeps the provider's cache, and takes effect from the chat's next turn.
-6. A thread (`as` on the `thread` tool) or a flow's box can be led by one.
+6. A thread (`as` on the `thread` tool) or a workflow's box can be led by one.
 7. Never one inside another: an orchestrator is never a worker, a backing model or a `@` tag.
 
 ## Pick one, switch it, leave it
@@ -85,7 +85,7 @@ running takes them at its next launch.
 ## Make one, step by step
 
 Library › **Agents** › **New orchestrator…** (beside **New agent…**; saving starts nothing):
-1. **Tag**: what chats, threads and flows name it (24 characters, it stays once saved); **Name**, **Good for**.
+1. **Tag**: what chats, threads and workflows name it (24 characters, it stays once saved); **Name**, **Good for**.
 2. **How it thinks**: how it leads, up to 4,000 characters.
 3. **Skills**: the Library's skills it leads with, as many as the person wants, each **In full** or **On demand**
    (as a worker card's: skill **filament-agents**).
@@ -113,14 +113,14 @@ chat's list, or name tags); `--skills <a>,<b>=demand` (`none` clears) its skills
 the same flags, and a shipped one `--put-back workers` or `--reset`. `--json-stdin` takes what the flags leave out: `efforts`, and under `workers` its `efforts` and its
 `byCard` (`{"workers": {"byCard": {"reviewer": [{"model": "<m>", "effort": "high"}]}}}`). `library agents use` is for worker agents only.
 
-## Threads and flows
+## Threads and workflows
 
 - **A thread led by one**: the `thread` tool's `as` (`orchestrator`, `bughunter` or one of the person's); its `model`
   and `effort` then pick the backing. `filament threads start <chat> --brief <words> --as bughunter` does the same.
   A bug hunt on the side is a Bug Hunter thread whose brief names the range: it reports back by letter
   (skill **filament-threads**).
-- **A flow's orchestrator box** runs as a thread chat of the flow, on its worktree (skill **filament-flows**). An
-  orchestrator a flow box runs starts no flow of its own.
+- **A workflow's orchestrator box** runs as a thread chat of the workflow, on its worktree (skill **filament-workflows**). An
+  orchestrator a workflow box runs starts no workflow of its own.
 
 ## What became of Teams
 
@@ -131,7 +131,7 @@ the same flags, and a shipped one `--put-back workers` or `--reset`. `--json-std
   its key, its lead's words and its workers' models with it. A shipped team they changed: its models moved onto
   Orchestrator or Bug Hunter, and its changed words, members or check onto an orchestrator of theirs. The left bar's card **Teams became orchestrators** says what moved, with **Open** (Library › Agents).
 - A team's own chat stays as a read-only "↳ name" link under the chat it worked for: readable, no new turns. A saved
-  flow's team box reads as the orchestrator that took its place.
+  workflow's team box reads as the orchestrator that took its place.
 
 ## Common questions
 

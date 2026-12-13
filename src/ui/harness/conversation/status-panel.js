@@ -25,7 +25,8 @@
 // Each press of either that acts on the chat — a Stop, Run in background, Cancel, Don't try again, the goal's — carries
 // `data-writes`, which a view-only device's page hides (harness.css); a window that follows the chat has them all, its
 // press taking the chat over (lib/tab.js `takeNow`).
-import { h, morphChildren } from "../../lib/dom.js";
+import { goalPreviewEl } from "./cards.js";
+import { h, morphChildren, same } from "../../lib/dom.js";
 import { prefs } from "../prefs.js";
 import { ICONS } from "../lib/icons.js";
 import { menu, popover } from "../lib/ui.js";
@@ -239,7 +240,7 @@ export function gitWord(rows) {
 /**
  * What the status's sections do: open the plan, the changes, a terminal, an agent's thread; write the goal command
  * into the box; stop a terminal, an agent or a coding agent's task; let a launch go.
- * @typedef {{ onOpenPlan: () => void, onOpenChanges?: () => void, onGoal: (command: string) => void, onGoalHold?: () => void, onOpenTerminal?: () => void, onStopTerminal?: (id: string) => void,
+ * @typedef {{ onOpenPlan: () => void, onOpenChanges?: () => void, onGoal: (command: string) => void, onGoalHold?: (revision: string) => void, onOpenTerminal?: () => void, onStopTerminal?: (id: string) => void,
  *   onOpenSubagent?: (id: string) => void, onStopSubagent?: (id: string) => void, onDetachSubagent?: (id: string) => void,
  *   onStopAgentTask?: (id: string) => void, onOpenSide?: () => void,
  *   onStopCommand?: (id: string, command: string) => void, onCopyCommandOutput?: (path: string) => void, onCommandsTick?: () => void,
@@ -407,19 +408,29 @@ function comeBackTicker(host, sel = ".sp-comeback-in", words = comeBackIn) {
   };
 }
 
-/** @param {StatusIO} cb @param {any} goal */
-function goalSection(cb, goal) {
+/** @param {StatusIO} cb @param {any} goal @param {any} body */
+function goalSection(cb, goal, body) {
+  const proposed = goal.status === "proposed";
+  const active = goal.status === "active";
+  const revision = goal.revision;
+  const action = (word) => cb.onGoal(`/goal ${word} @${revision}`);
+  const prior = body.querySelector(".goal-preview");
+  const preview = goal.instructions && prior?.querySelector(".goal-instructions")?.textContent === goal.instructions
+    ? same(prior) : goal.instructions ? goalPreviewEl(h, goal.instructions) : null;
   return h("section", { class: "sp-section", "data-key": "goal" },
     h("div", { class: "sp-section-head" }, "Goal", h("span", { class: `sp-pill ${goal.status || "active"}` }, goal.status || "Active")),
-    h("div", { class: "sp-goal-text" }, goal.text || ""),
-    // Its drive (core/goal-drive.js): its round, or why it halted, with what goes on from there.
+    h("div", { class: "sp-goal-text" }, goal.slice || goal.text || ""),
+    goal.sizeClass ? h("div", { class: "sp-spend" }, `Estimate for the original request · ${goal.sizeClass}`) : null,
+    goal.assumptions?.length ? h("div", { class: "sp-spend goal-assumptions" }, `Assumes ${goal.assumptions.join(" · ")}`) : null,
+    goal.warning ? h("div", { class: "sp-spend" }, goal.warning) : null,
+    preview,
     goal.drive?.words ? h("div", { class: "sp-spend", "data-key": "drive" }, goal.drive.words) : null,
-    // Each of them acts on the goal, at once or by the box's next message.
-    h("div", { class: "sp-actions", "data-writes": "" },
-      goal.status === "proposed" ? h("button", { class: "primary sm", type: "button", "data-key": "accept", onclick: () => cb.onGoal("/goal accept") }, "Accept") : null,
-      goal.drive?.halted ? h("button", { class: "primary sm", type: "button", "data-key": "go", title: "Drive the goal on: its next round starts now", onclick: () => cb.onGoal("/goal go") }, "Go on") : null,
-      goal.drive && !goal.drive.halted ? h("button", { class: "ghost sm", type: "button", "data-key": "hold", title: "Hold the goal: no round starts by itself until Go on", onclick: () => (cb.onGoalHold ? cb.onGoalHold() : cb.onGoal("/goal hold")) }, "Hold") : null,
-      h("button", { class: "ghost sm", type: "button", "data-key": "clear", title: "Clear goal", onclick: () => cb.onGoal("/goal abandon") }, "Clear")));
+    proposed || active ? h("div", { class: "sp-actions", "data-writes": "" },
+      !revision || !preview ? h("button", { class: "ghost sm", type: "button", "data-key": "review", onclick: () => cb.onGoal("/goal status") }, "Review goal") : null,
+      proposed && revision && preview ? h("button", { class: "primary sm", type: "button", "data-key": "accept", onclick: () => action("accept") }, "Accept") : null,
+      active && revision && preview && goal.drive?.halted ? h("button", { class: "primary sm", type: "button", "data-key": "go", title: "Drive the goal on", onclick: () => action("go") }, "Go on") : null,
+      active && revision && goal.drive && !goal.drive.halted ? h("button", { class: "ghost sm", type: "button", "data-key": "hold", title: "Hold the goal after this round", onclick: () => (cb.onGoalHold ? cb.onGoalHold(revision) : action("hold")) }, "Hold") : null,
+      revision ? h("button", { class: "ghost sm", type: "button", "data-key": "clear", title: "Clear goal", onclick: () => action("abandon") }, "Clear") : null) : null);
 }
 
 /** The plan's progress: its step in progress a spinner, turning while the turn runs (`live`, the owner's of 11-10). @param {StatusIO} cb @param {any[]} plan @param {boolean} [live] */
@@ -553,7 +564,7 @@ export function createStatusCapsule(cb) {
     const running = (m.subagents || []).filter((r) => r.status === "running");
     const open = stillOpenRows(m.subagents || []);
     return [
-      m.goal ? goalSection(cb, m.goal) : null,
+      m.goal ? goalSection(cb, m.goal, body) : null,
       m.plan?.length ? planSection(cb, m.plan, m.turn?.phase === "running") : null,
       running.length || m.subagentsQueued ? subagentsSection(cb, m.subagents || [], m.subagentsQueued || 0, true) : null,
       m.agentTasks?.tasks.length ? agentTasksSection(cb, m.agentTasks) : null,
@@ -723,7 +734,7 @@ export function createStatusPanel(cb) {
     if (!(expanded && mode !== "collapsed")) { morphChildren(body, []); return; }
 
     const sections = [];
-    if (model.goal) sections.push(goalSection(cb, model.goal));
+    if (model.goal) sections.push(goalSection(cb, model.goal, body));
     if (model.plan?.length) sections.push(planSection(cb, model.plan, model.turn?.phase === "running"));
     if (model.subagents?.length) sections.push(subagentsSection(cb, model.subagents, model.subagentsQueued || 0));
     if (model.agentTasks?.tasks.length) sections.push(agentTasksSection(cb, model.agentTasks));

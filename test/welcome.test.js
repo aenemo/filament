@@ -1,6 +1,6 @@
 // @ts-check
 // The welcome tour (the owner's FTUE of 11-05, rebuilt the same day: "top-notch, covering every feature, configuring
-// Filament step by step"): ten steps on a rail, each reading and writing through the routes the harness's own settings
+// Filament step by step"): eleven steps on a rail, each reading and writing through the routes the harness's own settings
 // use — Your chats by Settings › Import's own (the owner's of 11-12); it opens by itself once per data folder
 // (`ui.welcome.seen`), and from the command center, the help menu and `/welcome`.
 import { test, describe, before, after } from "node:test";
@@ -44,9 +44,9 @@ const press = (/** @type {string} */ label) => {
   b.dispatch("click");
 };
 const closeIt = () => q(".wel-sheet .zc-sheet-x")?.dispatch("click");
-/** Connect a model's key field. */
+/** BYOK field. */
 const keyIn = () => q('.wel-keys input[aria-label="API key"]');
-/** Connect a model's key tiles, by the provider each adds. */
+/** BYOK tiles, by the provider each adds. */
 const keyTiles = () => qa(".wel-keys .prov-ptile").map((b) => b.getAttribute("data-tile"));
 /** @param {string} id */
 const keyTile = (id) => q(`.wel-keys .prov-ptile[data-tile="${id}"]`);
@@ -127,7 +127,7 @@ const open = (routes = {}, o = {}) => {
       onDone: (how) => done.push(how),
       onExample: (x) => examples.push(x),
       onSettings: (s) => settings.push(s),
-      onStart: () => started.push(true),
+      onStart: (folder) => started.push(folder),
       onSessions: () => sessions.push(true),
       onToast: (/** @type {string} */ msg, /** @type {string | undefined} */ kind) => toasts.push([msg, kind]),
       ...(o.pickFolder ? { pickFolder: o.pickFolder, folders: o.folders } : {}),
@@ -240,10 +240,10 @@ describe("the welcome tour", () => {
   // work or what was set: the owner's of 11-05)
   // (fails before: yes — the owner's of 11-12: nine steps, bringing your chats in half-said inside Your work, with a
   // button that closed the tour for Settings › Import)
-  test("its rail: ten steps in three groups — Your chats after Memory, before Your work —, the one on lit and those seen ticked; a click jumps; Previous, Next, Finish; Skip", async () => {
+  test("its rail: eleven steps in three groups — Your chats after Memory, before Your work —, the one on lit and those seen ticked; a click jumps; Previous, Next, Finish; Skip", async () => {
     const { t, done, steps, kept } = open();
-    assert.deepEqual(qa(".wel-step").map((b) => text(b.querySelector(".wel-label"))), ["Welcome", "Connect a model", "Default model", "How it asks", "Memory", "Your chats", "Your work", "Agents", "Everything else", "Ready"]);
-    assert.deepEqual(W.WELCOME_STEPS.filter((st) => st.group === "Set up").map((st) => st.id), ["welcome", "connect", "model", "asks", "memory", "import", "work"]);
+    assert.deepEqual(qa(".wel-step").map((b) => text(b.querySelector(".wel-label"))), ["Welcome", "Coding agents", "BYOK (optional)", "Default model", "How it asks", "Memory", "Your chats", "Your work", "Agents", "Everything else", "Ready"]);
+    assert.deepEqual(W.WELCOME_STEPS.filter((st) => st.group === "Set up").map((st) => st.id), ["welcome", "connect", "byok", "model", "asks", "memory", "import", "work"]);
     assert.deepEqual(qa(".wel-group-label").map(text), ["Set up", "Discover", "Start"]);
     assert.equal(qa(".wel-step")[0].getAttribute("aria-current"), "step");
     assert.equal(buttons("Previous")[0].hasAttribute("disabled"), true, "nothing before the first");
@@ -251,11 +251,11 @@ describe("the welcome tour", () => {
     // and a list of the steps the rail already is)
     assert.equal(text(q(".wel-pagehead .wel-h")), "Every coding agent you have, in one window", "not the sheet's title again");
     assert.deepEqual([qa(".wel-plan-step").length, buttons("Set it up").length], [0, 0], "one way on, Next; the rail is the steps ahead");
-    qa(".wel-step")[7].dispatch("click");
+    qa(".wel-step")[8].dispatch("click");
     assert.ok(q(".wel-team"), "Agents shows");
-    assert.equal(t.step(), 7);
-    assert.equal(text(q(".wel-eyebrow")), "Step 8 of 10 · Discover");
-    assert.equal(text(q(".wel-where-at")), "Step 8 of 10");
+    assert.equal(t.step(), 8);
+    assert.equal(text(q(".wel-eyebrow")), "Step 9 of 11 · Discover");
+    assert.equal(text(q(".wel-where-at")), "Step 9 of 11");
     assert.match(text(qa(".wel-step")[0]), /^✓/, "a step seen is ticked");
     press("Next");
     press("Next");
@@ -265,9 +265,9 @@ describe("the welcome tour", () => {
     // on the last step)
     assert.deepEqual([buttons("Finish")[0].classList.contains("zc-btn-v-ghost"), buttons("Finish")[0].classList.contains("zc-btn-v-default"), /** @type {any} */ (buttons("Skip for now")[0]).hidden], [true, false, true], "Start your first chat is the one to press; nothing left to skip");
     press("Previous");
-    assert.equal(t.step(), 8);
+    assert.equal(t.step(), 9);
     assert.deepEqual([buttons("Next")[0].classList.contains("zc-btn-v-default"), /** @type {any} */ (buttons("Skip for now")[0]).hidden], [true, false], "back a step, Next leads again");
-    assert.deepEqual(steps, [0, 7, 8, 9, 8], "each step is told to the page, to keep");
+    assert.deepEqual(steps, [0, 8, 9, 10, 9], "each step is told to the page, to keep");
     assert.deepEqual(kept, ["welcome", "team", "discover", "ready", "discover"], "by its name too, which is what the page keeps");
     press("Next");
     press("Finish");
@@ -280,6 +280,161 @@ describe("the welcome tour", () => {
     assert.equal(sheetEl(), null);
   });
 
+  // (fails before: yes — the same page asked for a provider key beside the coding agents)
+  test("a subscription can reach Default model without adding a key, and BYOK is the next, optional step", async () => {
+    const agents = keeper({ entries: [{ id: "codex", name: "Codex", state: "ready" }] });
+    const accounts = keeper([]);
+    let connected = false;
+    const routes = {
+      "GET /start": () => ({ connected: { ok: connected, models: connected ? 1 : 0 } }),
+      "POST /coding-agents/codex/connect": () => {
+        connected = true;
+        return { entries: [{ id: "codex", name: "Codex", state: "connected", upstreams: ["cx"] }] };
+      },
+      "GET /providers": { providers: [] },
+      "GET /upstreams": { upstreams: [] },
+      "GET /models?all=1": () => ({ models: connected ? [{ id: "cx/mini", upstream: "cx" }] : [] }),
+    };
+    const { calls, kept, done } = open(routes, { agents, accounts });
+    press("Next");
+    await settle();
+    assert.ok(q(".wel-agents"));
+    assert.equal(qa(".wel-keys").length, 0, "the subscription step has no key form");
+    assert.match(text(q(".wel-why")), /existing subscription/i);
+    assert.match(text(q(".wel-why")), /no provider API key/i);
+    assert.equal(calls.some((c) => ["/providers", "/upstreams"].includes(c.path)), false);
+    press("Connect");
+    await settle();
+    assert.match(text(q(".wel-status")), /1 model\b/, "the first connection updates the banner");
+    press("Next");
+    await settle();
+    assert.ok(q(".wel-keys"));
+    assert.match(text(q(".wel-h")), /Bring your own key \(BYOK\)/);
+    assert.match(text(q(".wel-why")), /optional/i);
+    assert.match(text(q(".wel-status")), /1 model\b/);
+    assert.deepEqual([qa(".wel-agents").length, agents.size(), accounts.size()], [0, 0, 0]);
+    press("Previous");
+    assert.ok(q(".wel-agents"));
+    press("Next");
+    press("Skip for now");
+    assert.deepEqual(done, ["skip"]);
+    assert.deepEqual(kept, ["welcome", "connect", "byok", "connect", "byok"]);
+    const resumed = open(routes, { agents, accounts, step: W.stepAt(kept.at(-1)) });
+    assert.ok(q(".wel-keys"));
+    press("Next");
+    await settle();
+    assert.ok(q(".wel-model .sp-model"), "the agent's model picker is ready");
+    assert.equal(buttons("Connect a coding agent").length, 0);
+    assert.deepEqual(sent([...calls, ...resumed.calls], "POST").map(([path]) => path), ["/coding-agents/codex/connect"]);
+    closeIt();
+  });
+
+  test("Ready opens the coding agent list on resume, follows changes and lets go when left", async () => {
+    const { keepCodingAgents } = await import("../src/ui/harness/lib/coding-agents.js");
+    /** @type {((list: any) => void)[]} */
+    const reads = [];
+    let listening = false;
+    const agents = keepCodingAgents(() => {
+      listening = true;
+      return () => { listening = false; };
+    }, () => new Promise((resolve) => reads.push(resolve)));
+    /** @type {((list: any) => void)[]} */
+    const providers = [];
+    const { t } = open({
+      "GET /start": { connected: { ok: true, models: 2 } },
+      "GET /upstreams": () => new Promise((resolve) => providers.push(resolve)),
+    }, { step: W.stepAt("ready"), agents });
+    await settle();
+    const row = () => text(q('.wel-summary [data-step="connect"] .wel-row-state'));
+    assert.equal(reads.length, 1);
+    reads[0]({ entries: [{ id: "codex", state: "connected" }, { id: "other", state: "ready" }] });
+    await settle();
+    assert.equal(row(), "1 connected", "a provider read still pending does not hide the agent list");
+    assert.equal(facts()["Coding agents"], "1 connected");
+    providers[0]({ upstreams: [{ key: { stored: true } }] });
+    await settle();
+    assert.equal(text(q('.wel-summary [data-step="byok"] .wel-row-state')), "1 provider");
+    agents.keep({ entries: [] });
+    assert.equal(row(), "None connected");
+    assert.equal(facts()["Coding agents"], "");
+    t.go(W.stepAt("byok"));
+    assert.equal(listening, false);
+    closeIt();
+  });
+
+  test("a Connect that completes on the BYOK step updates the model count without replacing the form", async () => {
+    const agents = keeper({ entries: [{ id: "codex", name: "Codex", state: "ready" }] });
+    /** @type {((list: any) => void)[]} */
+    const done = [];
+    open({
+      "GET /start": () => ({ connected: { ok: agents.now().entries[0].state === "connected", models: 1 } }),
+      "POST /coding-agents/codex/connect": () => new Promise((resolve) => done.push(resolve)),
+      "GET /providers": { providers: [{ id: "anthropic", name: "Anthropic", plans: [] }] },
+    }, { step: W.stepAt("connect"), agents });
+    press("Connect");
+    press("Next");
+    await settle();
+    keyTile("anthropic").dispatch("click");
+    const field = keyIn();
+    assert.match(text(q(".wel-status")), /^Nothing can answer/);
+    done[0]({ entries: [{ id: "codex", state: "connected" }] });
+    await settle();
+    assert.match(text(q(".wel-status")), /1 model\b/);
+    assert.equal(facts()["Coding agents"], "1 connected");
+    assert.equal(keyIn(), field);
+    closeIt();
+  });
+
+  test("a provider that answers after Next restores the model picker without another navigation", async () => {
+    /** @type {((result: any) => void)[]} */
+    const checks = [];
+    let ready = false;
+    const { kept, calls } = open({
+      "GET /upstreams": () => ({ upstreams: ready ? [{ id: "a", key: { stored: true } }] : [] }),
+      "GET /start": () => ({ connected: { ok: ready, models: ready ? 1 : 0 } }),
+      "GET /models?all=1": () => ({ models: ready ? [{ id: "a/mini", upstream: "a" }] : [] }),
+      "GET /providers": { providers: [{ id: "anthropic", name: "Anthropic", plans: [] }] },
+      "POST /upstreams": { upstream: { id: "a" } },
+      "GET /upstreams/a/test": () => new Promise((resolve) => checks.push(resolve)),
+    }, { step: W.stepAt("byok") });
+    await settle();
+    keyTile("anthropic").dispatch("click");
+    keyIn().value = "fixture";
+    press("Add and test");
+    press("Next");
+    await settle();
+    assert.match(text(q(".wel-model")), /Nothing can answer yet/);
+    ready = true;
+    checks[0]({ ok: true, models: 1 });
+    await settle();
+    assert.ok(q(".wel-model .sp-model"));
+    assert.equal(facts().Welcome, "1 model");
+    assert.equal(facts()["BYOK (optional)"], "1 provider");
+    assert.deepEqual(kept, ["byok", "model"]);
+    assert.deepEqual(sent(calls, "POST").map(([path]) => path), ["/upstreams"]);
+    closeIt();
+  });
+
+  test("the latest connection check updates the rail even after both connection pages have been left", async () => {
+    /** @type {((reply: any) => void)[]} */
+    const replies = [];
+    open({
+      "GET /start": () => new Promise((resolve) => replies.push(resolve)),
+      "GET /models?all=1": { models: [{ id: "a/mini" }] },
+    });
+    press("Next");
+    press("Next");
+    press("Next");
+    assert.ok(q(".wel-model"));
+    assert.equal(replies.length, 3);
+    replies[2]({ connected: { ok: true, models: 4 }, memory: { enabled: true } });
+    await settle();
+    for (const older of replies.slice(0, 2)) older({ connected: { ok: false, models: 0 }, memory: { enabled: false } });
+    await settle();
+    assert.deepEqual([facts().Welcome, facts().Memory], ["4 models", "On"]);
+    closeIt();
+  });
+
   test("the rail says what each step has set: what answers, the model and its effort, the mode, memory", async () => {
     const { p } = open(
       {
@@ -290,7 +445,7 @@ describe("the welcome tour", () => {
     );
     await settle();
     const f = facts();
-    assert.deepEqual([f["Connect a model"], f["Default model"], f["How it asks"], f.Memory], ["3 models", "Claude Opus 5.5 · High", "Ask before changes", "On"]);
+    assert.deepEqual([f.Welcome, f["Default model"], f["How it asks"], f.Memory], ["3 models", "Claude Opus 5.5 · High", "Ask before changes", "On"]);
     assert.equal(p.model, "a/claude-opus-5-5", "reading writes nothing");
     closeIt();
   });
@@ -298,7 +453,7 @@ describe("the welcome tour", () => {
   // (fails before: yes — every agent the registry knows was listed, 38 of them not installed, ahead of nothing; a connected
   // agent never read said "its sign-in not read yet" with no way to read it; Claude Max's plan was said twice; seen in the
   // tour's screenshots, 11-05)
-  test("Connect a model: your agents first, the others folded; a connected agent never read is asked who is signed in, once; a plan its label names is said once", async () => {
+  test("Coding agents: your agents first, the others folded; a connected agent never read is asked who is signed in, once; a plan its label names is said once", async () => {
     assert.equal(W.agentRowOf({ id: "c", state: "connected", upstreams: ["cc"] }, [{ upstream: "cc", account: { identity: { kind: "account", label: "Claude Max", plan: "max" } } }]).words, "Signed in as Claude Max");
     assert.equal(W.agentRowOf({ id: "c", state: "connected", upstreams: ["cc"] }, [{ upstream: "cc", account: {} }]).words, "Connected — not heard from yet");
     assert.equal(W.agentRowOf({ id: "c", state: "connected", upstreams: ["cc"] }, [{ upstream: "cc", account: {} }], new Set(["cc"])).words, "Connected — asking who is signed in…");
@@ -341,12 +496,12 @@ describe("the welcome tour", () => {
     assert.deepEqual(checks, ["claude-code"], "once");
     assert.equal(more.hidden, true, "none to fold: no fold");
     agents.set({ entries: [{ id: "amp", name: "Amp", state: "missing", download: "https://amp" }] });
-    assert.match(text(q(".wel-agents .wel-rows")), /None of them is on this computer yet/);
+    assert.match(text(q(".wel-agents .wel-rows")), /No coding agents found\. Install one below or choose Next to use a provider\./);
     assert.equal(more.open, true, "none here: the fold opens by itself");
     closeIt();
   });
 
-  test("Connect a model: each agent's state and its act; a sign-in takes the tour's place and gives it back; the row turns as the sign-in ends", async () => {
+  test("Coding agents: each agent's state and its act; a sign-in takes the tour's place and gives it back; the row turns as the sign-in ends", async () => {
     assert.deepEqual(W.agentRowOf({ id: "codex", state: "ready" }, []).act?.kind, "connect");
     assert.deepEqual(W.agentRowOf({ id: "gemini", state: "missing", install: { way: "npm", line: "npm i -g x" } }, []).act?.kind, "install");
     assert.equal(W.agentRowOf({ id: "gemini", state: "missing", install: { way: "npm", needs: "npm" } }, []).act, null, "one that needs npm first offers nothing to press");
@@ -379,7 +534,7 @@ describe("the welcome tour", () => {
     assert.equal(text(row("codex")?.querySelector(".wel-row-state")), "Connected", "the keeper took the answer, and the row turned");
     // (fails before: yes — no banner: nothing said whether anything could answer yet, the owner's of 11-05)
     assert.match(text(q(".wel-status")), /^✓ Filament can answer on 4 models/, "an agent connected: what answers is read again");
-    assert.equal(facts()["Connect a model"], "4 models");
+    assert.equal(facts().Welcome, "4 models");
     accounts.set([{ agent: "claude", upstream: "claude-code", agentName: "Claude Code", account: { identity: { kind: "account", label: "ada@example.com", plan: "Max" } } }]);
     assert.equal(text(row("claude")?.querySelector(".wel-row-state")), "Signed in as ada@example.com · Max", "a sign-in that ended turns its row");
     accounts.set([{ agent: "claude", upstream: "claude-code", agentName: "Claude Code", account: { identity: { kind: "none" }, signedOut: true } }]);
@@ -402,7 +557,7 @@ describe("the welcome tour", () => {
 
   // (fails before: yes — a plan picked ran the provider's fill, which put its plans back and the first picked: Z.AI's
   // API went in as its coding plan; found by the review of 8e420b6ff)
-  test("Connect a model's key: a provider's plan picked stays picked, its own key's link beside it, and goes in with the key", async () => {
+  test("BYOK: a provider's plan picked stays picked, its own key's link beside it, and goes in with the key", async () => {
     /** @type {any[]} */
     const posted = [];
     open(
@@ -412,7 +567,7 @@ describe("the welcome tour", () => {
         "POST /upstreams": (/** @type {any} */ body) => (posted.push(body), { upstream: { id: "zai" } }),
         "GET /upstreams/zai/test": { ok: true },
       },
-      { step: stepOf("connect") },
+      { step: stepOf("byok") },
     );
     await settle();
     keyTile("zai").dispatch("click");
@@ -432,12 +587,14 @@ describe("the welcome tour", () => {
     closeIt();
   });
 
-  test("Connect a model's key: a provider's key added and tried at once — ✓ with its models, a taken name taken as the one offered — and the keys already added, masked", async () => {
+  test("BYOK: a provider's key added and tried at once — ✓ with its models, a taken name taken as the one offered — and the keys already added, masked", async () => {
     /** @type {any[]} */
     const posted = [];
     let first = true;
     const { calls } = open(
       {
+        "GET /start": () => ({ connected: { ok: !first, models: first ? 0 : 7 } }),
+        "GET /models?all=1": () => ({ models: first ? [] : [{ id: "anthropic-2/mini", upstream: "anthropic-2" }] }),
         "GET /upstreams": { upstreams: [{ id: "openai", name: "OpenAI", key: { stored: true, masked: "sk-…abcd" } }, { id: "cc", agent: "claude", key: { stored: true } }] },
         "GET /providers": { providers: [{ id: "anthropic", name: "Anthropic", prefix: "anthropic", keyUrl: "https://console.anthropic.com/keys", plans: [] }, { id: "azure", name: "Azure", fields: [{ id: "resource" }] }] },
         "POST /upstreams": (/** @type {any} */ body) => {
@@ -450,9 +607,13 @@ describe("the welcome tour", () => {
         },
         "GET /upstreams/anthropic-2/test": { ok: true, ms: 120, models: 7 },
       },
-      { step: stepOf("connect") },
+      { step: W.stepAt("connect") },
     );
     await settle();
+    assert.ok(q(".wel-agents"));
+    press("Next");
+    await settle();
+    assert.equal(facts()["BYOK (optional)"], "1 provider", "a coding agent is not counted as a provider");
     const have = qa(".wel-keys .wel-row");
     assert.deepEqual(have.map((r) => [text(r.querySelector(".wel-row-name")), text(r.querySelector(".wel-row-state"))]), [["OpenAI", "✓ Key saved · sk-…abcd"]], "the keys added, said saved, masked; a coding agent's is none");
     // (the owner's of 12-05) every key Filament takes, as Add a provider's tiles in its order: the compatible addresses
@@ -474,12 +635,17 @@ describe("the welcome tour", () => {
     assert.ok(calls.some((c) => c.path === "/upstreams/anthropic-2/test"));
     assert.equal(calls.filter((c) => c.path === "/start").length, starts + 1, "a key added: what answers is read again");
     assert.equal(keyIn().value, "", "the key leaves the field");
+    assert.match(text(q(".wel-status")), /7 models/);
+    press("Next");
+    await settle();
+    assert.ok(q(".wel-model .sp-model"), "a provider alone makes the model picker available");
+    assert.equal(calls.some((c) => c.path.startsWith("/coding-agents/")), false);
     closeIt();
   });
 
   // (fails before: yes — the owner's of 12-05: the tour offered only the providers that take a key alone, so an
   // address of one's own, OpenAI's or Anthropic's API, was nowhere in it)
-  test("Connect a model's key: a compatible address is its own tile; its address goes in with the API it speaks, its prefix its host's, its key only where given", async () => {
+  test("BYOK: a compatible address is its own tile; its address goes in with the API it speaks, its prefix its host's, its key only where given", async () => {
     /** @type {any[]} */
     const posted = [];
     open(
@@ -490,7 +656,7 @@ describe("the welcome tour", () => {
         "GET /upstreams/local/test": { ok: true, models: 3 },
         "GET /upstreams/example/test": { ok: true, models: 2 },
       },
-      { step: stepOf("connect") },
+      { step: stepOf("byok") },
     );
     await settle();
     assert.deepEqual(keyTiles(), ["custom-openai", "custom-anthropic", "openai"]);
@@ -550,8 +716,12 @@ describe("the welcome tour", () => {
     open({ "GET /models?all=1": { models: [], families: [] } }, { step: stepOf("model"), modelRow });
     await settle();
     assert.match(text(q(".wel-model")), /Nothing can answer yet/);
-    press("Connect a model");
-    assert.ok(q(".wel-connect"), "nothing to choose: it leads to Connect a model");
+    press("Connect a coding agent");
+    assert.ok(q(".wel-agents"), "nothing to choose: it leads to Coding agents");
+    qa(".wel-step")[stepOf("model")].dispatch("click");
+    await settle();
+    press("Bring your own key");
+    assert.ok(q(".wel-keys"), "provider setup is also one click away");
     closeIt();
   });
 
@@ -602,6 +772,50 @@ describe("the welcome tour", () => {
       assert.match(text(q(".wel-model .wel-said")), /How hard it thinks was not kept: a view-only device writes no setting/);
       closeIt();
     } finally {
+      state.newChatEffort = was.effort;
+      state.config = was.config;
+    }
+  });
+
+  test("a late connection refreshes the models without resetting an effort picked during that refresh", async () => {
+    /** @type {any} */
+    let picker;
+    /** @type {((list: any) => void)[]} */
+    const connecting = [];
+    /** @type {((list: any) => void)[]} */
+    const listing = [];
+    const agents = keeper({ entries: [{ id: "codex", name: "Codex", state: "ready" }] });
+    const models = { models: [{ id: "a/opus" }], families: [{ id: "a/opus", effort: { levels: ["low", "high"], via: "setting" }, members: [{ id: "a/opus" }] }] };
+    const was = { effort: state.newChatEffort, config: state.config };
+    state.config = { ui: { newChatModel: "a/opus" } };
+    let effort = "";
+    try {
+      const { t } = open({
+        "GET /defaults/settings": { flat: { "model.effort": "low" } },
+        "PATCH /defaults/settings": { ok: true },
+        "GET /models?all=1": () => new Promise((resolve) => listing.push(resolve)),
+        "POST /coding-agents/codex/connect": () => new Promise((resolve) => connecting.push(resolve)),
+      }, {
+        agents, step: stepOf("connect"), ownPref: true,
+        modelRow: (/** @type {any} */ opts) => {
+          picker = opts;
+          return { row: doc.document.createElement("div"), relist: () => {}, show: (/** @type {any[]} */ ...args) => { effort = args[2]; } };
+        },
+      });
+      press("Connect");
+      t.go(stepOf("model"));
+      for (const reply of listing.splice(0)) reply(models);
+      await settle();
+      assert.equal(effort, "low");
+      connecting[0]({ entries: [{ id: "codex", state: "connected" }] });
+      await settle();
+      assert.equal(listing.length, 1);
+      picker.effort.onPick("high");
+      listing[0](models);
+      await settle();
+      assert.deepEqual([state.newChatEffort, effort], ["high", "high"]);
+    } finally {
+      closeIt();
       state.newChatEffort = was.effort;
       state.config = was.config;
     }
@@ -864,7 +1078,7 @@ describe("the welcome tour", () => {
   test("Your work: a folder picked starts a chat in it, the folders worked in last a click away — and the folder alone: the chats you had elsewhere are Your chats'", async () => {
     /** @type {any[]} */
     const asked = [];
-    const { calls } = open(
+    const { calls, started } = open(
       { [`GET ${OVERVIEW}`]: CHATS },
       { step: stepOf("work"), pickFolder: async (/** @type {string | undefined} */ path) => (asked.push(path ?? null), path || "H:/proj/app"), folders: () => ["H:/old/site", "H:/old/tool"] },
     );
@@ -879,7 +1093,9 @@ describe("the welcome tour", () => {
     await settle();
     assert.deepEqual(asked, [null, "H:/old/site"]);
     assert.deepEqual([overviews(calls), buttons("Open Settings › Import").length, qa(".wel-work h4").map(text)], [0, 0, ["A project folder"]], "nothing of the other agents' chats is read or said here");
-    closeIt();
+    for (let i = stepOf("work"); i < stepOf("ready"); i++) press("Next");
+    press("Start your first chat");
+    assert.deepEqual(started, ["H:/old/site"], "the final start carries the folder picked in the tour");
   });
 
   // (fails before: yes — by need, 11-12: the tour said "the folder has a Space of its own", and a project has none until
@@ -1255,7 +1471,7 @@ describe("the welcome tour", () => {
     const reads = overviews(calls);
     signIns[0].back();
     await settle();
-    assert.ok(q(".wel-agents"), "back on Connect a model");
+    assert.ok(q(".wel-agents"), "back on Coding agents");
     assert.deepEqual([overviews(calls) - reads, facts()["Your chats"]], [1, "4 chats found"], "read again, though Your chats does not show");
     // (fails before: yes — there was no choice to keep)
     qa(".wel-step")[stepOf("import")].dispatch("click");
@@ -1430,7 +1646,7 @@ describe("the welcome tour", () => {
     await settle();
     const row = q('.wel-summary .wel-row[data-step="import"]');
     assert.deepEqual([text(row.querySelector(".wel-row-name")), text(row.querySelector(".wel-row-state")), overviews(calls)], ["Your chats", "214 chats in Filament", 1]);
-    assert.deepEqual(qa(".wel-summary .wel-row").map((r) => r.getAttribute("data-step")), ["connect", "model", "asks", "memory", "import", "work"], "in the steps' order");
+    assert.deepEqual(qa(".wel-summary .wel-row").map((r) => r.getAttribute("data-step")), ["connect", "byok", "model", "asks", "memory", "import", "work"], "in the steps' order");
     assert.equal(facts()["Your chats"], "214 chats in Filament");
     row.querySelector("button").dispatch("click");
     assert.ok(q(".wel-import"), "Change goes to its step");
@@ -1448,7 +1664,7 @@ describe("the welcome tour", () => {
     const { t } = open(routes, { step: stepOf("ready"), later: srv.later, now: () => NOW });
     await settle();
     const line = () => text(q('.wel-summary .wel-row[data-step="import"] .wel-row-state'));
-    assert.deepEqual([qa(".wel-summary .wel-row").length, line()], [6, "Looking for them…"], "what was set is listed before the look through every agent's files answers");
+    assert.deepEqual([qa(".wel-summary .wel-row").length, line()], [7, "Looking for them…"], "what was set is listed before the look through every agent's files answers");
     answer(structuredClone(srv.state.overview));
     await settle();
     assert.equal(line(), "4 chats found");
@@ -1474,9 +1690,9 @@ describe("the welcome tour", () => {
   // (fails before: yes — the page kept the step's place, a number: with a step put in before Your work, a tour left on
   // Your work or later would have opened one step early)
   test("the step the page keeps is its name; a place an older Filament kept opens the step it was", () => {
-    assert.deepEqual(["welcome", "import", "work", "ready"].map((id) => W.stepAt(id)), [0, 5, 6, 9], "a name: its place now");
-    assert.deepEqual([0, 4, 5, 6, 7, 8].map((n) => W.stepAt(n)), [0, 4, 6, 7, 8, 9], "a number is a place among the nine steps there were: Your work and those after it are one further on");
-    assert.deepEqual(["5", "8"].map((n) => W.stepAt(n)), [6, 9], "as the browser kept it, in words");
+    assert.deepEqual(["welcome", "connect", "byok", "model", "import", "work", "ready"].map((id) => W.stepAt(id)), [0, 1, 2, 3, 6, 7, 10], "a name: its place now");
+    assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => W.stepAt(n)), [0, 1, 3, 4, 5, 7, 8, 9, 10], "a number names the step at that place before BYOK and Your chats");
+    assert.deepEqual(["5", "8"].map((n) => W.stepAt(n)), [7, 10], "as the browser kept it, in words");
     assert.deepEqual(["", null, undefined, "nowhere", 12, -1].map((x) => W.stepAt(x)), [0, 0, 0, 0, 0, 0], "nothing kept, or nothing known: the first step");
     const app = readFileSync(new URL("../src/ui/harness/app.js", import.meta.url), "utf8");
     assert.match(app, /step: stepAt\(prefs\.get\("welcomeStep"\)\),\n/);
@@ -1587,6 +1803,7 @@ describe("the welcome tour", () => {
   test("Ready: what was set, each with its Change; Start your first chat starts one, and the tour ends", async () => {
     const { started, done } = open(
       {
+        "GET /upstreams": { upstreams: [{ name: "Test", key: { stored: true } }] },
         "GET /start": { connected: { ok: true, models: 5 }, memory: { enabled: true, learnsWith: "a/haiku" } },
         "GET /defaults/settings": { flat: { "loop.permissions": "edit" } },
       },
@@ -1594,17 +1811,25 @@ describe("the welcome tour", () => {
     );
     await settle();
     const rows = qa(".wel-summary .wel-row").map((r) => [text(r.querySelector(".wel-row-name")), text(r.querySelector(".wel-row-state"))]);
+    assert.equal(text(q(".wel-summary .wel-muted")), "5 models can answer");
     assert.deepEqual(rows, [
-      ["Models", "5 models can answer"],
+      ["Coding agents", "None connected"],
+      ["BYOK (optional)", "1 provider"],
       ["New chats start on", "Opus · Medium effort"],
       ["How it asks", "Edit automatically"],
       ["Memory", "On, learning with Haiku"],
       // (fails before: yes — 11-12: what was set had no line for the chats brought in)
       ["Your chats", "Not read"],
-      ["First chat in", "No folder yet: Change picks one, or your first chat asks"],
+      ["First chat in", "No Project. Choose Change to pick a folder."],
     ]);
     // (fails before: yes — Product's review of 11-06: the rail said a bare "On" while the summary named the side model)
     assert.equal(facts().Memory, "On · Haiku", "the rail keeps the side model");
+    for (const id of ["connect", "byok"]) {
+      q(`.wel-summary .wel-row[data-step="${id}"] button`).dispatch("click");
+      assert.ok(q(`.wel-${id}`), "Change opens its own connection page");
+      qa(".wel-step")[stepOf("ready")].dispatch("click");
+      await settle();
+    }
     q('.wel-summary .wel-row[data-step="asks"] button')?.dispatch("click");
     assert.ok(q(".wel-asks"), "Change goes back to its step");
     press("Next");
@@ -1614,7 +1839,7 @@ describe("the welcome tour", () => {
     press("Next");
     press("Next");
     press("Start your first chat");
-    assert.deepEqual([started, done, sheetEl()], [[true], ["finish"], null]);
+    assert.deepEqual([started, done, sheetEl()], [[""], ["finish"], null]);
   });
 
   // (fails before: yes — the owner's Mac of 11-08: a data folder with a chat, or a tour closed once, opened none while
@@ -1652,11 +1877,11 @@ describe("the welcome tour", () => {
     assert.match(app, /onStep: \(_i, id\) => prefs\.set\("welcomeStep", id\),/);
     // (a start that names its model is a chat of its own: a parked new chat on another model is not taken up — dc29afeb8)
     // (changed with the review of 12-10: the act is done inside `leaving`, which asks a page that holds unsaved work first)
-    assert.match(app, /onExample: \(text\) => void leaving\(\(\) => \{\n\s*if \(!chatOf\(state\.currentId\)\?\.chainId\) \{ pushNextAddress = true; newChat\(\{ model: newChatModel\(\) \}\); leaveScreen\(\); \}\n\s*composer\.fill\(text\);/, "a chat not sent yet takes the model the tour set");
-    assert.match(app, /onStart: \(\) => void leaving\(\(\) => \{ pushNextAddress = true; newChat\(\{ model: newChatModel\(\) \}\); leaveScreen\(\); composer\.focus\?\.\(\); \}\),/);
+    assert.match(app, /onExample: \(text, folder\) => void leaving\(\(\) => \{\n\s*if \(!chatOf\(state\.currentId\)\?\.chainId\) \{ pushNextAddress = true; newChat\(\{ cwd: folder, model: newChatModel\(\) \}\); leaveScreen\(\); \}\n\s*composer\.fill\(text\);/, "a chat not sent yet takes the model the tour set");
+    assert.match(app, /onStart: \(folder\) => void leaving\(\(\) => \{ pushNextAddress = true; newChat\(\{ cwd: folder, model: newChatModel\(\) \}\); leaveScreen\(\); composer\.focus\?\.\(\); \}\),/);
     // (fails before: yes — a folder picked left the screen under the tour, and the new address closed the tour with it)
     assert.match(app, /pickFolder: \(path\) => \(path \? Promise\.resolve\(path\) : pickProjectFolder\(\)\)\.then\(\(p\) => \{ if \(p\) \{ pushNextAddress = true; newChat\(\{ cwd: p \}\); \} return p \|\| null; \}\),\n\s*folders: \(\) => recentFolders\(\),\n\s*onSettings: \(section\) => \{ location\.hash = routeFor\("settings", \{ section \}\); \},/, "a folder picked leaves no screen while the tour is open");
-    assert.match(app, /step: stepAt\(prefs\.get\("welcomeStep"\)\),\n\s*\/\/ Where a new chat starts now: Your work and Ready say it\.\n\s*folder: folderIn\.value\.trim\(\),/, "the tour told where a new chat starts now");
+    assert.match(app, /step: stepAt\(prefs\.get\("welcomeStep"\)\),\n\s*\/\/ Where a new chat starts now: Your work and Ready say it\.\n\s*folder: chatOf\(state\.currentId\)\?\.chainId \? hostFolder\(\) : folderIn\.value\.trim\(\),/, "the tour told where a new chat starts now");
     // (fails before: yes — 11-12: chats brought in from the tour's Your chats were sessions the sidebar never heard of)
     assert.match(app, /\n    \/\/ Your chats brought chats in: they are sessions now, and the sidebar lists them\.\n    onSessions: \(\) => \{ sidebar\.load\(\); \},\n    onToast: toast,\n  \}\);\n\}/, "the sidebar's list is read again as the tour's import ends");
     const composer = readFileSync(new URL("../src/ui/harness/composer/composer.js", import.meta.url), "utf8");

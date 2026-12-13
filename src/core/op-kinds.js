@@ -12,7 +12,7 @@ export const OP_KINDS = {
   },
   config: {
     label: "Config",
-    hint: "The configuration was saved, reloaded from disk, a template applied, the console's assistant applied its draft, a key rotated, or the server shut down. A save, template apply and assistant apply all carry the redacted diff — which paths changed and to what, with credentials masked.",
+    hint: "Configuration saves, reloads, template changes, key rotations and server shutdowns. Saves and applied templates include a diff with credentials masked, as do older drafts applied by the console assistant.",
     noisy: false,
   },
   job: {

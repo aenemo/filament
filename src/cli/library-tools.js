@@ -13,13 +13,13 @@ import { readAll } from "./ask.js";
 import { flagValue } from "./flows.js";
 import { bodyIn, listOf, need, sure, table } from "./library.js";
 import { projectOf } from "./set.js";
-import { clip } from "../core/text.js";
+import { clip, squash } from "../core/text.js";
 
 const PLACE = "[--chat <id> | --project <folder | name | id>]";
 export const CONNECTORS_USAGE = `library connectors [list | show <name> | where <name> | add <name> | edit <name> | on <name> | off <name> | inherit <name> | test <name> | remove <name> | tidy] ${PLACE}`;
 export const SKILLS_USAGE = `library skills [list | show <name> | where <name> | on <name> | off <name> | inherit <name> | add | write <name> | update <name> | remove <name>] ${PLACE}`;
 export const PLUGINS_USAGE = `library plugins [list | where <id> | on <id> | off <id> | inherit <id>] ${PLACE}`;
-export const FLOWS_USAGE = "library flows [list | show <key> | draft <key> --chat <id> <goal> | remove <key>]";
+export const FLOWS_USAGE = "library workflows [list | show <key> | draft <key> --chat <id> <goal> | remove <key>]";
 
 /** @typedef {{ scope: string, words: string, flag: string }} Place  `flag`: the flag that names it again, for a next command */
 
@@ -93,8 +93,22 @@ const fromOf = (s) =>
 /** Only this chat's own active request takes precedence over the last test. @param {any} s */
 const recoveryOf = (s) => s.recoverable ? `${s.signIn?.state === "waiting" ? "Finish sign-in" : "Sign in"} as ${s.account} in this chat` : "";
 
+/** The switch stays on while a connector waits for setup or its launcher. @param {any} s */
+const selectedHere = (s) => !!(s?.on || s?.selected || s?.waits?.length);
+
+/** @param {any} s */
+function readinessOf(s) {
+  if (s.pluginOff) return `plugin ${s.plugin} is off`;
+  if (s.readiness?.blocked) return s.readiness.words;
+  if (!selectedHere(s) && s.switchedAt === "plugin") return "off by default in its plugin";
+  if (s.needsSetup) return "needs setup";
+  if (selectedHere(s) && s.reach && (!s.test || s.reach.at > s.test.at))
+    return s.reach.problem ? s.reach.problem : "reached";
+  return !s.test && s.readiness?.kind === "unknown" ? s.readiness.words : "";
+}
+
 /** A connector's last test, or its sign-in, in a few words. @param {any} s */
-const stateOf = (s) => recoveryOf(s) || (s.waits ? `waits for ${oneLine(s.waits, 40)}` : s.test ? (s.test.ok ? `answered: ${s.test.words}` : `failed: ${oneLine(s.test.words, 50)}`) : s.signIn?.state ? `sign-in: ${s.signIn.state}` : "");
+const stateOf = (s) => recoveryOf(s) || readinessOf(s) || (s.waits?.length ? `waits for ${oneLine(s.waits, 40)}` : s.test ? (s.test.ok ? `answered: ${s.test.words}` : `failed: ${oneLine(s.test.words, 50)}`) : s.signIn?.state ? `sign-in: ${s.signIn.state}` : "");
 
 /** The row a name names at the place, or a usage error naming the list. @param {any} list @param {string} name @param {Place} place */
 function rowIn(list, name, place) {
@@ -180,7 +194,7 @@ const connectorJson = ({ signInBack, ...list }) => ({ ...list, servers: (list.se
 function connectorLines(s) {
   const spec = s.spec || {};
   return [
-    `${s.name} (${s.kind || "waiting"}, ${s.on ? "on" : "off"}, from ${fromOf(s)})`,
+    `${s.name} (${s.kind || "waiting"}, ${selectedHere(s) ? "on" : "off"}, from ${fromOf(s)})`,
     ...(spec.url ? [`  address: ${spec.url}${spec.type === "sse" ? " (SSE)" : ""}`] : spec.command ? [`  program: ${[spec.command, ...(spec.args || [])].join(" ")}`] : []),
     ...(spec.cwd ? [`  runs in: ${spec.cwd}`] : []),
     ...(spec.env && Object.keys(spec.env).length ? [`  env: ${Object.keys(spec.env).join(", ")} (values kept, not shown)`] : []),
@@ -189,7 +203,8 @@ function connectorLines(s) {
     ...(Array.isArray(spec.toolsOff) && spec.toolsOff.length ? [`  tools off (no agent is given them): ${spec.toolsOff.join(", ")}`] : []),
     ...(spec.startupTimeoutSec || spec.toolTimeoutSec ? [`  time limits: ${[spec.startupTimeoutSec ? `${spec.startupTimeoutSec} s to start` : "", spec.toolTimeoutSec ? `${spec.toolTimeoutSec} s a call` : ""].filter(Boolean).join(", ")}`] : []),
     ...(s.account ? [`  signs in as: ${s.account}`] : []),
-    ...(s.waits ? [`  waits for: ${s.waits}`] : []),
+    ...(s.waits?.length ? [`  waits for: ${s.waits}`] : []),
+    ...(readinessOf(s) ? [`  status: ${readinessOf(s)}`] : []),
     `  last test: ${s.test ? `${s.test.ok ? "answered" : "failed"}: ${s.test.words}` : "none yet"}`,
     ...(s.test?.tools?.length ? [`  tools: ${s.test.tools.map((/** @type {any} */ t) => t.name).join(", ")}`] : []),
     ...(s.recoverable ? [`  ${recoveryOf(s)}`] : s.signIn ? [`  sign-in: ${s.signIn.state || "asked"} (Library › Plugins & Connectors signs in)`] : []),
@@ -250,7 +265,7 @@ export async function runConnectors(client, r) {
   const list = await client.get(`/mcp-servers?scope=${enc(place.scope)}`);
   if (sub === "list") {
     const servers = list.servers || [];
-    const rows = servers.map((/** @type {any} */ s) => [s.name, s.kind || "-", s.on ? "on" : "off", fromOf(s), stateOf(s)]);
+    const rows = servers.map((/** @type {any} */ s) => [s.name, s.kind || "-", selectedHere(s) ? "on" : "off", fromOf(s), stateOf(s)]);
     // A list its chats cannot read is left out whole: tidy, at the place that holds it, takes out what they refuse.
     const unread = (list.unread || []).flatMap((/** @type {any} */ u) => [
       `  ${u.at}'s list is not read: ${(u.errors || []).join("; ")}`,
@@ -275,27 +290,23 @@ export async function runConnectors(client, r) {
   }
   const n = need(name, CONNECTORS_USAGE);
   if (sub === "where") {
-    // A plugin's connector follows its plugin, not these lists: where the plugin stands is where it is.
-    const mine = (list.servers || []).find((/** @type {any} */ x) => x.name === n);
-    if (mine?.from === "plugin") {
-      /** @type {any} */
-      const w = await client.get(`/plugins/installed/${enc(mine.plugin)}/where`);
-      return { lines: [`${n} comes with the plugin ${mine.pluginTitle || mine.plugin} and is on where it is.`, ...whereLines(w, `the plugin ${mine.pluginTitle || mine.plugin}`, { one: `filament library plugins --chat <id> shows one` })], json: { plugin: mine.plugin, ...w } };
-    }
+    const plugin = (list.servers || []).find((/** @type {any} */ x) => x.name === n && x.from === "plugin")?.plugin;
     /** @type {any} */
     const w = await client.get(`/mcp-servers/where?name=${enc(n)}`);
-    const known = Object.values(w.at || {}).some((/** @type {any} */ s) => s.on || s.set !== null || s.from) || w.chats?.on || w.chats?.off;
+    const known = plugin || Object.values(w.at || {}).some((/** @type {any} */ s) => s.on || s.set !== null || s.from || s.plugin) || w.chats?.on || w.chats?.off;
     if (!known) throw new CliError(`no connector named ${n} is kept at any place: filament library connectors lists them`, EXIT.usage);
     /** @param {any} s @param {string} said */
     const why = (s, said) =>
       [
-        s.own ? (s.set ? "its own server here" : "its own server here, switched off") : said,
+        s.own ? (s.set ? "its own server here" : "its own server here, switched off")
+          : s.plugin && s.set == null && !s.from ? `plugin default (${s.plugin})`
+          : plugin && !s.plugin && !s.on && !s.from && s.set == null ? `plugin ${plugin} is off` : said,
         ...(s.pickedHere ? ["account picked here"] : []),
         ...(s.loadHere ? ["how its tools load set here"] : []),
         ...(s.noteHere ? ["a note here"] : []),
         ...(s.unread ? ["its list here is not read"] : []),
       ].join("; ");
-    return { lines: whereLines(w, n, { why, one: `filament library connectors --chat <id> shows one` }), json: w };
+    return { lines: whereLines(w, n, { why, one: `filament library connectors --chat <id> shows one` }), json: plugin ? { ...w, plugin } : w };
   }
   if (sub === "show") {
     const s = rowIn(list, n, place);
@@ -335,26 +346,27 @@ export async function runConnectors(client, r) {
     return { lines: [`${n} changed for ${place.words}: ${Object.keys(body).join(", ")}.`], json: withoutValues((done.servers || []).find((/** @type {any} */ x) => x.name === n)) || { ok: true } };
   }
   if (sub === "on" || sub === "off") {
-    rowIn(list, n, place);
+    const before = rowIn(list, n, place);
+    if (before.pluginOff && sub === "on") throw new CliError(`${n}'s plugin ${before.plugin} is off. Turn it on first with filament library plugins on ${before.plugin}${place.flag}.`, EXIT.usage);
     /** @type {any} */
-    const done = await client.put(`${route}/${enc(n)}`, { enabled: sub === "on" });
+    const done = await client.put(`${route}/${enc(n)}`, { enabled: sub === "on", ...(before.plugin ? { owner: before.plugin } : {}) });
     const s = (done.servers || []).find((/** @type {any} */ x) => x.name === n);
-    return { lines: [`${n} is ${s?.on ? "on" : "off"} for ${place.words}, from its chats' next turn.`], json: withoutValues(s) || { ok: true } };
+    return { lines: [`${n} is ${selectedHere(s) ? "on" : "off"} for ${place.words}, from its chats' next turn.`], json: withoutValues(s) || { ok: true } };
   }
   // Its switch here taken back, what else the place says of it kept (an account, how its tools load, a note): the
   // page's Reset. One the place holds itself has nothing beneath to go back to (the route's 409, said here as usage).
   if (sub === "inherit") {
     const had = rowIn(list, n, place);
     if (had.own) throw new CliError(`${n} is kept for ${place.words} itself, with nothing beneath to go back to: switch it on or off (filament library connectors on|off ${n}${place.flag}), or remove it`, EXIT.usage);
-    if (!had.switchedHere) return { lines: [`${place.words[0].toUpperCase()}${place.words.slice(1)} has no switch of its own on ${n}: it follows ${fromOf(had)}, ${had.on ? "on" : "off"}.`], json: withoutValues(had) };
+    if (!had.switchedHere) return { lines: [`${place.words[0].toUpperCase()}${place.words.slice(1)} has no switch of its own on ${n}: it follows ${fromOf(had)}, ${selectedHere(had) ? "on" : "off"}.`], json: withoutValues(had) };
     /** @type {any} */
     const done = await client.put(`${route}/${enc(n)}`, { enabled: null });
     const s = (done.servers || []).find((/** @type {any} */ x) => x.name === n);
-    return { lines: [`${n} follows ${s ? fromOf(s) : "the place beneath"} again for ${place.words}: ${s?.on ? "on" : "off"}, from its chats' next turn.`], json: withoutValues(s) || { ok: true } };
+    return { lines: [`${n} follows ${s ? fromOf(s) : "the place beneath"} again for ${place.words}: ${selectedHere(s) ? "on" : "off"}, from its chats' next turn.`], json: withoutValues(s) || { ok: true } };
   }
   if (sub === "test") {
     const s = rowIn(list, n, place);
-    const server = s.from === "plugin" ? { plugin: true, name: n } : { ...(s.spec || {}), name: n };
+    const server = s.from === "plugin" ? { plugin: true, name: n, owner: s.plugin } : { ...(s.spec || {}), name: n };
     /** @type {any} */
     const got = await client.post("/mcp-servers/test", { scope: place.scope, server });
     if (!got?.ok) throw new CliError(`${n} did not answer: ${got?.words || "no answer"}${got?.output ? `\n${got.output}` : ""}`, EXIT.failed);
@@ -546,37 +558,46 @@ export async function runFlows(client, r) {
   const flows = all.flows || [];
   /** @param {string} k */
   const flowIn = (k) => {
-    const f = flows.find((x) => x.key === k || String(x.name).toLowerCase() === k.toLowerCase());
-    if (!f) throw new CliError(`no saved flow ${k}: filament library flows lists them`, EXIT.usage);
+    // An exact key is unambiguous. A personal name may predate a recipe with the same title.
+    const named = flows.filter((x) => String(x.name).toLowerCase() === k.toLowerCase());
+    const f = flows.find((x) => x.key === k) || named.find((x) => !x.shipped) || named[0];
+    if (!f) throw new CliError(`no saved workflow ${k}: filament library workflows lists them`, EXIT.usage);
     return f;
   };
   if (sub === "list") {
     const rows = flows.map((f) => [f.key, f.name, String((f.steps || []).length), String(boxesOf(f)), f.shipped ? "Filament" : "yours"]);
-    return { lines: [table([["KEY", "NAME", "STEPS", "AGENTS", "WHOSE"], ...rows]), "A chat's agent draws a new one with /flow; Keep on its card saves it here."], json: all };
+    return { lines: [table([["KEY", "NAME", "STEPS", "BOXES", "WHOSE"], ...rows]), "Ask for a draft with /workflow in chat. Choose Save as a workflow… or Save a copy… on the card to reuse its steps."], json: all };
   }
   const f = flowIn(need(key, FLOWS_USAGE));
   if (sub === "show") {
     const lines = [`${f.name} (\`${f.key}\`, ${f.shipped ? "ships with Filament" : "yours"})`];
+    if (f.requirements) lines.push(f.requirements);
     (f.steps || []).forEach((/** @type {any} */ s, /** @type {number} */ i) => {
       lines.push(`  ${i + 1}. ${s.why || "a step"}`);
-      for (const b of s.boxes || []) lines.push(`     @${b.agent}${b.model ? ` on ${b.model}` : ""}${b.gate ? ", a gate" : ""}${b.readOnly ? ", read-only" : ""}: ${oneLine(b.words, 90)}`);
+      for (const b of s.boxes || []) {
+        const who = b.kind === "review" ? "Your review" : `@${b.agent}`;
+        const needs = b.needs?.length ? ` (needs ${b.needs.join(", ")})` : "";
+        lines.push(`     ${b.id ? b.id + " · " : ""}${who}${b.model ? ` on ${b.model}` : ""}${b.gate ? ", a gate" : ""}${b.readOnly ? ", read-only" : ""}${needs}: ${squash(b.words)}`);
+      }
     });
     return { lines, json: f };
   }
   if (sub === "draft") {
     const chat = flagValue(r.flags, "chat");
-    if (!chat) throw new CliError(`a draft goes into a chat: filament library flows draft ${f.key} --chat <id> <what it is to do>`, EXIT.usage);
+    if (!chat) throw new CliError(`a draft goes into a chat: filament library workflows draft ${f.key} --chat <id> <what it is to do>`, EXIT.usage);
     const goal = rest.join(" ").trim();
-    if (!goal) throw new CliError(`say what it is to do: filament library flows draft ${f.key} --chat ${chat} <goal>`, EXIT.usage);
+    if (!goal) throw new CliError(`say what it is to do: filament library workflows draft ${f.key} --chat ${chat} <goal>`, EXIT.usage);
     /** @type {any} */
     const done = await client.post(`/sessions/${enc(chat)}/flows`, { saved: f.key, goal });
-    return { lines: [`${f.name} waits in chat ${chat} as a draft${done.flow?.id ? ` (${done.flow.id})` : ""}: it starts on the person's Start, on its card there.`], json: done.flow || done };
+    const lines = [`${f.name} waits in chat ${chat} as a draft${done.flow?.id ? ` (${done.flow.id})` : ""}: it starts on the person's Start, on its card there.`];
+    if (done.flow?.problem) lines.push(`Before Start, edit the draft. ${done.flow.problem}`);
+    return { lines, json: done.flow || done };
   }
   if (sub === "remove") {
     if (f.shipped) throw new CliError(`${f.name} ships with Filament and stays`, EXIT.usage);
-    if (!(await sure(r, `Remove the saved flow ${f.name}?`))) return { lines: ["Nothing removed."], json: { removed: null } };
+    if (!(await sure(r, `Remove the saved workflow ${f.name}?`))) return { lines: ["Nothing removed."], json: { removed: null } };
     await client.del(`/flows/saved/${enc(f.key)}`);
-    return { lines: [`Removed the saved flow ${f.name}.`], json: { removed: f.key } };
+    return { lines: [`Removed the saved workflow ${f.name}.`], json: { removed: f.key } };
   }
-  throw new CliError(`no library flows command "${sub}" — filament help library`, EXIT.usage);
+  throw new CliError(`no library workflows command "${sub}" — filament help library`, EXIT.usage);
 }

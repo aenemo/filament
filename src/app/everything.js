@@ -5,7 +5,7 @@
 // chats stand together under Projects, as a project's do.
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { normalizeCwd } from "../core/project-id.js";
+import { normalizeCwd, projectIdOf } from "../core/project-id.js";
 import { projectFolderOf } from "../services/project-folder.js";
 import { folderVerdict, newFolderRefusal, outsideRootsWords } from "./agent/turn.js";
 
@@ -16,7 +16,7 @@ export const EVERYTHING = "Everything";
 const refused = (status, message) => Object.assign(new Error(message), { status });
 
 /**
- * @typedef {{ ensure: () => { cwd: string, project: string, name: string },
+ * @typedef {{ ensure: () => { cwd: string, project: string, name: string }, projectId: () => string,
  *   where: () => { cwd: string, made: boolean, refused: string | null, status: number | null } }} Everything
  */
 
@@ -25,6 +25,18 @@ const refused = (status, message) => Object.assign(new Error(message), { status 
  * @returns {Everything}
  */
 export function createEverything({ dataDir, memory, config }) {
+  const folder = join(dataDir, EVERYTHING);
+  const location = () => {
+    try {
+      return { cwd: realpathSync.native(folder), made: true };
+    } catch {
+      let base = dataDir;
+      try {
+        base = realpathSync.native(dataDir);
+      } catch {}
+      return { cwd: join(base, EVERYTHING), made: false };
+    }
+  };
   /**
    * Why no chat may work in the folder once made, as `ensure` refuses it after making it, with its status: the folder
    * `folderVerdict` refuses, or one in a repository (`inRepository`) — null where one may.
@@ -45,6 +57,7 @@ export function createEverything({ dataDir, memory, config }) {
   const inRepository = (real) =>
     normalizeCwd(projectFolderOf(real)) !== normalizeCwd(real) ? { status: 409, words: `${real} lies inside a repository, whose project it would be: pick a project folder for this chat` } : null;
   return {
+    projectId: () => projectIdOf(location().cwd),
     /**
      * The folder and its project, made where they are not there yet. Refused in words where no chat may work there
      * (agentLoop.roots; a listener open beyond this machine), or where the data folder lies in a repository, whose
@@ -52,7 +65,6 @@ export function createEverything({ dataDir, memory, config }) {
      */
     ensure() {
       if (!memory?.archive) throw refused(503, "a chat outside a project needs memory's archive, which is off");
-      const folder = join(dataDir, EVERYTHING);
       const no = newFolderRefusal(config.get(), folder);
       if (no) throw refused(400, `${no}: add it to agentLoop.roots, or pick a project folder for this chat`);
       try {
@@ -75,22 +87,11 @@ export function createEverything({ dataDir, memory, config }) {
      * `ensure` judges it after making it; one not made yet, for the roots and the repository it would lie in.
      */
     where() {
-      const folder = join(dataDir, EVERYTHING);
       const no = newFolderRefusal(config.get(), folder);
       if (no) return { cwd: folder, made: false, refused: `${no}: add it to agentLoop.roots, or pick a project folder for this chat`, status: 400 };
-      let real = "";
-      try {
-        real = realpathSync.native(folder);
-      } catch {}
-      let base = dataDir;
-      if (!real) {
-        try {
-          base = realpathSync.native(dataDir);
-        } catch {}
-      }
-      const cwd = real || join(base, EVERYTHING);
-      const why = real ? madeRefusal(real) : inRepository(cwd);
-      return { cwd, made: !!real, refused: why?.words ?? null, status: why?.status ?? null };
+      const { cwd, made } = location();
+      const why = made ? madeRefusal(cwd) : inRepository(cwd);
+      return { cwd, made, refused: why?.words ?? null, status: why?.status ?? null };
     },
   };
 }

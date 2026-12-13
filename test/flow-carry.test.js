@@ -437,7 +437,7 @@ describe("the words: the draft's, the worktree's, the main agent's (OA5)", () =>
   });
 
   test("its worktree says what it was given — the tooltip that it was made from the last commit stays — and the main agent hears it", () => {
-    const title = "H:/repo-flow-x\nMade from your folder's last commit when its first writing box started; every box after it works there, never in your folder. Nothing is merged: the branch is yours to merge, or to let go";
+    const title = "H:/repo-flow-x\nMade from your folder's last commit when its first writing box started. Every later box works there. Nothing is merged. Check git status --short in each repository. Merging a branch omits uncommitted edits.";
     assert.deepEqual(worksWords({ place: tree }), { words: "Works in its own worktree · branch flow-x", title, worktree: true }, "not asked: as it was");
     assert.deepEqual(worksWords({ place: { ...tree, brought: { files: 3, stays: [] } } }), { words: "Works in its own worktree · branch flow-x · your 3 uncommitted files brought", title: `${title}\nYour 3 uncommitted files were copied in as uncommitted edits; your folder keeps them.`, worktree: true });
     assert.deepEqual(worksWords({ place: { ...tree, brought: { files: 0, stays: ["nested"] } } }), { words: "Works in its own worktree · branch flow-x · nothing uncommitted to bring", title: `${title}\nNothing was uncommitted in your folder to copy in. nested stayed: not a plain file.`, worktree: true });

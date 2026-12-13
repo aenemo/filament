@@ -11,12 +11,12 @@
 import { h } from "../../lib/dom.js";
 import { WORDS } from "../lib/words.js";
 import { menu as openMenu, popover } from "../lib/ui.js";
-import { effortChip } from "../lib/effort-chip.js";
+import { effortChip, workerSpeedChip } from "../lib/effort-chip.js";
 import { ICONS } from "../lib/icons.js";
 import { prettyModel } from "../lib/families.js";
 import { createModelSelect } from "../composer/model.js";
 import {
-  MAIN_ROW, POOL_ROWS, addProblem, movedRow, poolFrom, poolLine, poolRows, priceWords, rowNote, samePool, withEffort, withModel, withRow, withoutRow,
+  MAIN_ROW, POOL_ROWS, addProblem, movedRow, poolFrom, poolLine, poolRows, priceWords, rowNote, samePool, withEffort, withSpeed, withModel, withRow, withoutRow,
 } from "../lib/pool.js";
 
 /** @typedef {import("../lib/pool.js").PoolRow} PoolRow */
@@ -164,6 +164,8 @@ export function createPoolChip(io, o = {}) {
               act("arrowUp", "Use it earlier", i === 0, () => edit(movedRow(draft, i, -1))),
               act("arrowDown", "Use it later", i === draft.length - 1, () => edit(movedRow(draft, i, 1))),
               act("x", draft.length > 1 ? `Take ${name} out` : "The last row stays: a session with no model could run nobody", draft.length <= 1, () => edit(withoutRow(draft, i))))),
+          workerSpeedChip({ model: r.model || main(), families: io.families?.() || [], value: r.codexSpeed, label: `Codex speed for ${name}`,
+            onChange: (speed) => edit(withSpeed(draft, i, speed)), mk, menu: o.menu }),
           note ? mk("div", { class: `pool-note is-${note.tone}` }, note.text) : null);
       }));
       const full = draft.length >= POOL_ROWS;

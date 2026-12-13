@@ -1,7 +1,6 @@
 // @ts-check
-// One upstream's connection test, as the dashboard's Test button and the assistant's `test upstream` both ask for
-// it. The dashboard sends its form copy of the upstream, where stored secrets are "__SECRET__" placeholders: the saved
-// values are spliced back in so the test sees the real credentials, then the upstream's Destination answers.
+// One upstream's connection test, from the dashboard's Test button. Its form copy of the upstream uses
+// "__SECRET__" placeholders for stored secrets. Saved values are spliced back in so the test sees the real credentials, then the upstream's Destination answers.
 import { CURSOR_SDK_OFF, cursorSdkHeld } from "../core/catalogues.js";
 import { upstreamBaseUrl } from "../core/routing.js";
 import { isAgentUpstream } from "../core/schema.js";

@@ -187,25 +187,28 @@ describe("Now: its three groups", () => {
   // (fails before: yes — the owner's of 10-28: "flow was running but the thread was moved back into project. the
   // condition should be if anything under this thread is running like flows, sub agents then it should still stay
   // inside working even if the thread itself has ended it's turn")
-  test("a chat whose flow is at work stays under Working once its turn is over, the flow's line on its row; a flow that asks you needs you", () => {
+  test("a workflow keeps its chat under Working after the turn and moves it to Needs for your review", () => {
     const fl = (/** @type {string} */ id, /** @type {string} */ line, asks = false) => ({ chainId: "a", id, state: /** @type {const} */ ("running"), line, asks, at: NOW - 30_000 });
     const ended = [turn("r1", "a", { status: "done", endedAt: NOW - 5_000 })];
-    const g = groups({ runs: ended, flows: new Map([["a", [fl("fl1", "Flow · step 1 of 3")]]]) });
-    assert.deepEqual([g.done, g.needs], [[], []]);
-    assert.deepEqual(g.works.map((r) => [r.chain, r.fact, r.icon, r.at]), [["a", "Flow · step 1 of 3", "waypoints", NOW - 30_000]]);
+    // A single line belongs to the machine that sent it, including an older peer.
+    for (const line of ["Workflow · step 1 of 3", "Flow · step 1 of 3"]) {
+      const g = groups({ runs: ended, flows: new Map([["a", [fl("fl1", line)]]]) });
+      assert.deepEqual([g.done, g.needs], [[], []]);
+      assert.deepEqual(g.works.map((r) => [r.chain, r.fact, r.icon, r.at]), [["a", line, "waypoints", NOW - 30_000]]);
+    }
     // Unread, its end first, as for a command; never in Done as well.
-    const unread = groups({ runs: ended, flows: new Map([["a", [fl("fl1", "Flow · step 1 of 3")]]]), unread: new Set(["a"]) });
-    assert.deepEqual([unread.works.map((r) => r.fact), unread.done], [["finished · Flow · step 1 of 3"], []]);
+    const unread = groups({ runs: ended, flows: new Map([["a", [fl("fl1", "Workflow · step 1 of 3")]]]), unread: new Set(["a"]) });
+    assert.deepEqual([unread.works.map((r) => r.fact), unread.done], [["finished · Workflow · step 1 of 3"], []]);
     // Its turn still running: the flow's line on the row it has.
-    const live = groups({ runs: [turn("r1", "a")], flows: new Map([["a", [fl("fl1", "Flow in place · step 2 of 3")]]]) });
-    assert.deepEqual(live.works.map((r) => r.fact), ["working · Flow in place · step 2 of 3"]);
+    const live = groups({ runs: [turn("r1", "a")], flows: new Map([["a", [fl("fl1", "Workflow in place · step 2 of 3")]]]) });
+    assert.deepEqual(live.works.map((r) => r.fact), ["working · Workflow in place · step 2 of 3"]);
     // Asking you (your review, a gate, a box that failed): its own row under Needs, which opens the chat.
-    const asks = groups({ runs: ended, flows: new Map([["a", [fl("fl2", "Flow · step 2 of 3 · your review", true)]]]) });
-    assert.deepEqual(asks.needs.map((r) => [r.key, r.chain, r.thread, r.fact, r.tone, r.icon, r.at]), [["flow:fl2", "a", null, "Flow · step 2 of 3 · your review", "asks", "waypoints", NOW - 30_000]]);
+    const asks = groups({ runs: ended, flows: new Map([["a", [fl("fl2", "Workflow · step 2 of 3 · your review", true)]]]) });
+    assert.deepEqual(asks.needs.map((r) => [r.key, r.chain, r.thread, r.fact, r.tone, r.icon, r.at]), [["flow:fl2", "a", null, "Workflow · step 2 of 3 · your review", "asks", "waypoints", NOW - 30_000]]);
     assert.deepEqual(asks.works, []);
     // Two at once, counted.
-    const two = groups({ runs: ended, flows: new Map([["a", [fl("fl1", "Flow · step 1 of 3"), fl("fl3", "Flow · step 1 of 2")]]]) });
-    assert.deepEqual(two.works.map((r) => r.fact), ["2 flows at work"]);
+    const two = groups({ runs: ended, flows: new Map([["a", [fl("fl1", "Workflow · step 1 of 3"), fl("fl3", "Workflow · step 1 of 2")]]]) });
+    assert.deepEqual(two.works.map((r) => r.fact), ["2 workflows at work"]);
   });
 
   test("a thread you started that asks you needs you, named for its chat", () => {
@@ -240,6 +243,19 @@ describe("Now: its three groups", () => {
   test("each group newest first", () => {
     const runs = [turn("r1", "a", { startedAt: NOW - 50_000 }), turn("r2", "b", { startedAt: NOW - 5_000 })];
     assert.deepEqual(groups({ runs }).works.map((r) => r.chain), ["b", "a"]);
+  });
+
+  // (fails before: moving an idle chat between projects briefly made it Working, then kept it as finished)
+  test("a project move leaves a chat in place in Now and a worktree move still counts as work", () => {
+    const holders = new Map([
+      ["a", { window: "move", projectMove: true }],
+      ["b", { window: "move", projectMove: true }],
+      ["c", { window: "move" }],
+    ]);
+    const rows = groups({ holders, unread: new Set(["b"]) });
+    assert.deepEqual(rows.works.map((r) => r.chain), ["c"]);
+    assert.deepEqual(rows.done.map((r) => r.chain), ["b"]);
+    assert.deepEqual(rows.needs, []);
   });
 
   test("its key moves with what a row shows, and only then", () => {
@@ -493,7 +509,7 @@ describe("Now: one chat, one place in the left bar", () => {
   // under it had a strip of their own to scroll in, a finger's height)
   test("the bar: one scroll region, Now over the projects in it, a chat drawn once, a pinned one under Pinned alone, each move a flight that waits for the pointer (pinned in the source)", () => {
     const bar = src("sidebar.js");
-    assert.match(bar, /const scrollRegion = h\("div", \{ class: "sess-scroll" \}, nowTop, list, nowBottom\);/, "Now rides in the one scroll region, over the projects or under them");
+    assert.match(bar, /const scrollRegion = h\("div", \{ class: "sess-scroll", ondragover: moves\.over, ondrop: moves\.over, ondragleave: moves\.leave \},\s*moves\.strip, nowTop, list, nowBottom\);/, "Now rides in the one scroll region, over the projects or under them");
     // An IDE's ask to press, the desktop app's update notice, what each update moved, the ask to open the welcome tour,
     // Filament's Discord, then the ask for a star stand between the scroll region and the Library
     // (test/update-notice.test.js, test/tour-notice.test.js, test/community.test.js, test/star.test.js); no notice

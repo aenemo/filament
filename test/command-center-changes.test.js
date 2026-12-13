@@ -210,12 +210,14 @@ function openOn(t, { chat = { chainId: "c1", cwd: "H:/w/app", turns: [{ status: 
   });
   asked.length = 0;
   const d = /** @type {any} */ (globalThis.document);
-  createCommandCenter({ actions: () => actions, onOpenTask: () => {}, getChat: () => chat, settings: () => settings, getFolder: () => folder }).open();
+  const center = createCommandCenter({ actions: () => actions, onOpenTask: () => {}, getChat: () => chat, settings: () => settings, getFolder: () => folder });
+  center.open();
   const input = d.querySelector(".cc-input");
   return {
     chat,
     wait,
     slow: () => wait(SLOW_PARTS_MS),
+    refresh: center.refresh,
     list: d.querySelector(".cc-list"),
     /** @param {string} v */
     type: (v) => {
@@ -467,4 +469,25 @@ test("the page's wiring: the three reads side by side, the wait for them, the ho
   assert.match(src, /await Promise\.race\(\[Promise\.all\(parts\), new Promise\(\(r\) => setTimeout\(r, SLOW_PARTS_MS\)\)\]\);/);
   assert.match(src, /const held = \{ key: "", r: null \};\n[\s\S]*?let reading = null;\n\n {6}const paint = async \(\) => \{/, "one hold per open, and one paint's reads");
   assert.match(src, /if \(!r\?\.match && Array\.isArray\(r\?\.files\) && !r\.errors\?\.length\) Object\.assign\(held, \{ key, r \}\);/, "held only where the host cut none, and its answer is whole");
+});
+
+// (fails before: a session moved in another window kept its old project until the next keystroke)
+test("a move refreshes the current chat search and a closed search no longer reads", async (t) => {
+  let projectName = "Home";
+  host = (url) => url.startsWith("/api/memory/sessions?") ? { sessions: [{ id: "c1", title: "Sun", projectName }] } : {};
+  const cc = openOn(t);
+  cc.type("Sun");
+  await settle();
+  assert.match(cc.list.textContent, /Home/);
+  projectName = "Outside";
+  cc.refresh();
+  await settle();
+  assert.match(cc.list.textContent, /Outside/);
+  assert.doesNotMatch(cc.list.textContent, /Home/);
+  assert.equal(asked.filter((url) => url.includes("q=Sun") && url.includes("sessions?")).length, 2);
+  cc.close();
+  const before = asked.length;
+  cc.refresh();
+  await settle();
+  assert.equal(asked.length, before);
 });

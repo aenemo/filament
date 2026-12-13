@@ -761,6 +761,7 @@ async function connectStdio(spec, { cwd, timeoutMs, log, handlers, env: base = n
   });
   let exited = false;
   let exitNote = "";
+  /** @type {string | null} */
   let stderrTail = "";
   /** Settles when the server's own process has exited, or could not start. */
   const ended = new Promise((resolve) => {
@@ -777,19 +778,18 @@ async function connectStdio(spec, { cwd, timeoutMs, log, handlers, env: base = n
   const session = createSession({ name: spec.name, send: write, handlers, heard: (msg) => heard.on(msg) });
   proc.stderr?.setEncoding("utf8");
   proc.stderr?.on("data", (d) => {
-    stderrTail = (stderrTail + d).slice(-2000);
+    if (stderrTail !== null) stderrTail = (stderrTail + d).slice(-2000);
   });
-  // A failure carries what the server wrote to stderr (`data.output`, read when asked: the pipe may still be draining
-  // as the exit is seen), for Settings' Test to show whole (HarnessV4_Settings_Plan HS-1).
-  const output = { get output() { return stderrTail.trim(); } };
+  // Keep stderr on the low-level error alone. It can contain arguments, paths and environment values.
+  const output = { get output() { return stderrTail?.trim(); } };
   proc.on("error", (e) => {
     exited = true;
-    exitNote = `could not start (${e.message})`;
+    exitNote = /** @type {NodeJS.ErrnoException} */ (e).code === "ENOENT" ? "could not start (spawn ENOENT)" : "could not start (spawn failed)";
     session.close(new McpError(`MCP server ${spec.name} ${exitNote}`, { data: output }));
   });
   proc.on("exit", (code, sig) => {
     exited = true;
-    exitNote = `exited (${sig || `code ${code}`})${stderrTail.trim() ? `: ${stderrTail.trim().split("\n").at(-1)}` : ""}`;
+    exitNote = `exited (${sig || `code ${code}`})`;
     session.close(new McpError(`MCP server ${spec.name} ${exitNote}`, { data: output }));
   });
   /** Its stdout is read until the connection closes: what comes after is nobody's. */
@@ -831,6 +831,7 @@ async function connectStdio(spec, { cwd, timeoutMs, log, handlers, env: base = n
   const wire = {
     transport: "stdio",
     send: write,
+    started: () => { stderrTail = null; },
     alive: () => !exited,
     async close() {
       await kill();
@@ -1329,6 +1330,27 @@ async function connectRemote(spec, { startMs, log, fetchImpl, auth, handlers, ev
   }
 }
 
+/** Describe a local startup failure without passing through any words from the program or spawn.
+ * @param {any} e @param {string} subject @param {boolean} [local] */
+export function stdioProblem(e, subject, local = false) {
+  const msg = String(e?.message || e || "");
+  if (/could not start \(spawn .*ENOENT\)/.test(msg))
+    return local ? `${subject} was not found at the configured path` : `${subject} was not found on this computer's PATH`;
+  if (/could not start \(/.test(msg)) return `${subject} could not start. Check the program and its permissions.`;
+  const exit = /exited \((code -?\d+|SIG[A-Z0-9]{1,12})\)/.exec(msg);
+  if (exit) return `${subject} exited (${exit[1]})`;
+  const late = /did not answer within (\d+) s/.exec(msg);
+  if (late) return `${subject} did not answer within ${late[1]} s. The program was stopped.`;
+  const cause = /: (connection refused|initialize timed out|signed out)$/.exec(msg);
+  if (cause) return `${subject}: ${cause[1]}`;
+  if (msg.endsWith("was let go of as it started")) return `${subject} was let go of as it started`;
+  return `${subject} failed during startup. Check the launcher and its settings.`;
+}
+
+/** @param {McpSpec} spec @param {any} e */
+const startupProblem = (spec, e) => spec.url ? String(e?.message || e)
+  : stdioProblem(e, `MCP server ${spec.name}`, /[\\/]/.test(spec.command || ""));
+
 /** Only reach reports track the grant. The agent's tools and session keep their original keys.
  * @param {McpSpec} spec @param {McpAuth | null} [auth] */
 export function reachKey(spec, auth) {
@@ -1657,7 +1679,7 @@ export function createMcpPool({ log = () => {}, idleMs = MCP_IDLE_MS, connect = 
             const signIn = e?.data?.signIn === true;
             // Compare only a grant number where the sign-in service provides one.
             const bearer = signIn ? await tokenNow(spec) : null;
-            failed.set(key, { problem: String(e?.message || e), until: now() + wait, wait, signIn, bearer });
+            failed.set(key, { problem: startupProblem(spec, e), until: now() + wait, wait, signIn, bearer });
           }
           throw e;
         },
@@ -1750,7 +1772,7 @@ export function createMcpPool({ log = () => {}, idleMs = MCP_IDLE_MS, connect = 
       const conn = await promise;
       return { name: spec.name, conn, problem: null, cause: null, ms: now() - t0, fresh: !shared };
     } catch (/** @type {any} */ e) {
-      const problem = String(e?.message || e);
+      const problem = startupProblem(spec, e);
       const signIn = e?.data?.signIn === true;
       return { name: spec.name, conn: downAs(problem, signIn), problem, cause: problem, ...(signIn ? { signIn: true } : {}), ms: now() - t0, fresh: true };
     }
@@ -1761,6 +1783,12 @@ export function createMcpPool({ log = () => {}, idleMs = MCP_IDLE_MS, connect = 
     askers.delete(slot);
   };
   return {
+    /** Test connected independently. Retry the same spec on demand, leaving live sessions alone.
+     * @param {McpSpec} spec */
+    tested(spec) {
+      const key = specKey(spec);
+      for (const k of failed.keys()) if (k === key || k.startsWith(key + "|")) failed.delete(k);
+    },
     /**
      * The session's servers, connected side by side. Each entry, in the specs' order: the connection, or the problem
      * in words. `handlers`: what this asker serves of the servers' own requests and hears of their notifications —

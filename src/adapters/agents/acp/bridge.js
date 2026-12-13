@@ -1453,7 +1453,7 @@ export class AcpBridge extends TurnBridge {
   // Windows of the plan and its extra usage, as the agent said them: kept with its account, and handed to the server's
   // store. Each of Claude's channels says its own part of the extra usage, so what one says joins what the other said.
   // This reading read the plan, so why an earlier one had none (`noWindows`) no longer stands;
-  // `whole`: the windows are the plan's whole set (agy's and grok's reports), and one no longer named is gone;
+  // `whole`: the windows are the plan's whole set, and one no longer named is gone;
   // `everyModel`: they bound every model the agent runs between them (`PlanRead`), said only where a reading knows;
   // `plan`: the plan's name where the reading named it and no login (Grok Build's), said only where it was read.
   /**
@@ -1463,8 +1463,7 @@ export class AcpBridge extends TurnBridge {
   #heardWindows(upstream, windows, extra, source, { whole = false, everyModel = undefined, plan = undefined } = {}) {
     if (!windows.length && !extra) return;
     const a = this.accounts.get(upstream.id) || { identity: null, windows: [], extra: null, at: 0 };
-    const ids = new Set(windows.map((w) => w.id));
-    if (windows.length) a.windows = mergeWindows(whole ? a.windows.filter((w) => ids.has(w.id)) : a.windows, windows);
+    if (windows.length) a.windows = mergeWindows(a.windows, windows, whole);
     if (extra) a.extra = { ...a.extra, ...extra };
     a.at = Date.now();
     this.accounts.set(upstream.id, a);
@@ -1541,7 +1540,12 @@ export class AcpBridge extends TurnBridge {
    */
   async #claudeUsage(upstream, signal) {
     const { plan, report } = await this.#usageReport(upstream, signal);
-    return plan ? { plan, windows: claudeUsageWindows(report), extra: claudeUsageExtra(report), source: "/usage" } : { plan };
+    if (!plan) return { plan };
+    const windows = claudeUsageWindows(report);
+    // A partial or unrecognised list cannot clear a known limit.
+    const whole = windows.some((w) => w.id === "five_hour") && windows.some((w) => w.id === "seven_day") &&
+      windows.length === report.rate_limits.limits.length;
+    return { plan, windows, extra: claudeUsageExtra(report), source: "/usage", whole };
   }
   /**
    * Antigravity's plan as agy's own report says it (`agy usage --json`, adapters/agents/agy-usage.js), run with the
@@ -2883,7 +2887,7 @@ export class AcpBridge extends TurnBridge {
    * person's note beside a running turn (k16, `weigh`), the turn it was forked under its `parent`; one writing Filament's
    * summary (AC5-4, `summary`), under no turn. Each its conversation, that token, whether a hook of its has reached
    * Filament (`heard`), and whether it was stopped at its first output for want of one (`hookless`, `#mustHear`).
-   * @type {Map<string, { kind: "weigh", conv: any, parent: LiveTurn, token: string, heard: boolean, hookless: boolean } | { kind: "summary", conv: any, token: string, heard: boolean, hookless: boolean }>}
+   * @type {Map<string, { kind: "weigh", conv: any, parent: LiveTurn, token: string, heard: boolean, hookless: boolean } | { kind: "summary" | "question", conv: any, token: string, heard: boolean, hookless: boolean }>}
    */
   #forksAt = new Map();
   /**
@@ -4085,6 +4089,7 @@ export class AcpBridge extends TurnBridge {
     const turn = new LiveTurn({
       convKey,
       upstreamId: opts.upstream.id,
+      sessionPurpose: opts.sessionPurpose,
       clientTools: opts.clientTools || ClientToolset.from(opts.format, opts.body),
       bridge: acp.clientBridge || "prompts",
       onEvent: opts.onEvent || (() => {}),
@@ -4100,7 +4105,10 @@ export class AcpBridge extends TurnBridge {
     const at = { flat, convKey, cwd, turn };
     const mine = prev
       .catch(() => {})
-      .then(() => this.#runTurn({ ...opts, onEvent: turn.emit }, at))
+      .then(() => {
+        turn.checkSession(opts, this.convs.get(convKey));
+        return this.#runTurn({ ...opts, onEvent: turn.emit }, at);
+      })
       .catch((e) =>
         this.retrySeed(e, opts, turn, {
           session: "session",
@@ -4115,7 +4123,10 @@ export class AcpBridge extends TurnBridge {
         }),
       )
       // A turn that ended before its session was established opens nothing more (`#opening`).
-      .finally(() => this.#opening.delete(turn));
+      .finally(() => {
+        this.#opening.delete(turn);
+        if (turn.sessionPurpose === "job" && this.convs.get(convKey)?.sessionPurpose === "job") this.forgetConversation(convKey);
+      });
     this.turnQueues.set(convKey, mine);
     return this.trackTurn(turn, mine, () => {
       if (this.turnQueues.get(convKey) === mine) this.turnQueues.delete(convKey);
@@ -4530,6 +4541,32 @@ export class AcpBridge extends TurnBridge {
     return true;
   }
   /**
+   * The bridge keeps no live turn for an idle question. Follow settings applied to the session, including a change
+   * at a step, and verify them again before the fork receives the question.
+   * @param {string} key @param {any} conv @param {any} proc @param {any} upstream
+   * @returns {import("../turn-bridge.js").SideFork}
+   */
+  #sideFork(key, conv, proc, upstream) {
+    const session = new WeakRef(conv);
+    const processRef = new WeakRef(proc);
+    const id = conv.sessionId;
+    return async (text, images, signal, same) => {
+      const parent = this.convs.get(key);
+      const agent = parent && this.#liveProc(parent);
+      const model = parent?.modelId;
+      const effort = parent?.effort ?? null;
+      const current = () => same() && this.convs.get(key) === parent && this.turns.get(id)?.conv === parent && !parent.lost && parent.sessionId === id &&
+        this.#liveProc(parent) === agent && parent.modelId === model && (parent.effort ?? null) === effort;
+      if (!parent || !agent || !model || parent !== session.deref() || agent !== processRef.deref() || !current())
+        throw new Error("The original agent session is no longer open. Wait for another reply before asking on the side.");
+      if (images.length && !agent.initResult?.agentCapabilities?.promptCapabilities?.image)
+        throw new Error("This session cannot take a picture with the question.");
+      const r = await this.#weighFork(null, upstream, text, signal, { parent, current, images });
+      return { ...r, model, effort };
+    };
+  }
+
+  /**
    * A fork of a running turn's session weighs the person's note while the agent works on (k16, the forked steer): forked
    * as the session stands — mid-prompt, a call of its own maybe still running, whose result the fork does not see —
    * opened as the session was, its MCP servers and options, so it reads the session's cache, but at an address of its
@@ -4538,18 +4575,20 @@ export class AcpBridge extends TurnBridge {
    * its agent asks before it acts, prompted once; → its final message's words, and what it spent. A stop (`signal`)
    * cancels its prompt, waited for FORK_STOP_MS at most; the fork is let go of however it ends, deleted where the agent
    * deletes a session, and the agent with it once nothing else holds it.
-   * @param {LiveTurn} turn @param {any} upstream @param {string} prompt @param {AbortSignal} signal
+   * @param {LiveTurn | null} turn @param {any} upstream @param {string} prompt @param {AbortSignal} signal
+   * @param {{ parent: any, current: () => boolean, images: import("./prompt.js").SteerImage[] }} [question]
    * @returns {Promise<{ text: string, usage: { input: number, cacheRead: number, cacheWrite: number, output: number } | null }>}
    */
-  async #weighFork(turn, upstream, prompt, signal) {
-    const can = this.#forkable(turn);
-    if (can !== true) throw new Error(can);
-    const conv = turn.conv;
+  async #weighFork(turn, upstream, prompt, signal, question) {
+    const can = turn ? this.#forkable(turn) : !!question;
+    if (can !== true) throw new Error(String(can));
+    const conv = turn ? turn.conv : question?.parent;
     const proc = /** @type {any} */ (this.#liveProc(conv));
-    const given = forkGiven(conv.opened);
+    const given = question ? this.#readingFork(conv, upstream, proc) : forkGiven(conv.opened);
     if (!given) throw new Error("the session holds no address of Filament's to give a fork its own");
     const acp = upstream.acp || {};
-    const w = { kind: /** @type {const} */ ("weigh"), conv, parent: turn, token: given.token, heard: false, hookless: false };
+    const w = turn ? { kind: /** @type {const} */ ("weigh"), conv, parent: turn, token: given.token, heard: false, hookless: false }
+      : { kind: /** @type {const} */ ("question"), conv, token: given.token, heard: false, hookless: false };
     this.#forksAt.set(given.token, w);
     /** @type {string[]} */
     const notes = [];
@@ -4569,11 +4608,21 @@ export class AcpBridge extends TurnBridge {
     // The agent is not let go of while the fork works.
     const free = this.working(proc, upstream.id);
     try {
-      const made = await proc.request("session/fork", { sessionId: conv.sessionId, cwd: conv.cwd, mcpServers: given.mcpServers, ...given.sessionMeta }, 0, signal, this.#lateFork(proc, upstream.id));
-      sid = String(made?.sessionId || "");
-      if (!sid) throw new Error(`${agentTitle(upstream)} forked no session (its session/fork answered without one)`);
-      this.#writing.set(sid, "weigh");
-      this.#op(`forked an agent session on ${upstream.id} to weigh the person's message (${sid.slice(0, 12)})`, {
+      const meta = given.sessionMeta;
+      if (question) {
+        const options = meta?._meta?.claudeCode?.options;
+        if (!options) throw new Error("This agent cannot open a temporary session.");
+        meta._meta.claudeCode.options = { ...options, persistSession: false };
+      }
+      const separate = (/** @type {string} */ id) => id && id !== conv.sessionId && !this.turns.has(id) &&
+        !this.#writing.has(id) && ![...this.convs.values()].some((c) => c.sessionId === id);
+      const late = this.#lateFork(proc, upstream.id);
+      const made = await proc.request("session/fork", { sessionId: conv.sessionId, cwd: conv.cwd, mcpServers: given.mcpServers, ...meta }, 0, signal,
+        (/** @type {any} */ reply) => { if (separate(String(reply?.sessionId || ""))) late(reply); });
+      if (!separate(String(made?.sessionId || ""))) throw new Error(`${agentTitle(upstream)} did not return a separate session.`);
+      sid = String(made.sessionId);
+      this.#writing.set(sid, question ? "summary" : "weigh");
+      this.#op(`forked an agent session on ${upstream.id} ${question ? "for a side question" : "to weigh the person's message"} (${sid.slice(0, 12)})`, {
         sub: "fork",
         detail: { upstream: upstream.id, method: "session/fork", sessionId: sid, from: conv.sessionId },
         ref: { upstreamId: upstream.id, sessionId: sid },
@@ -4583,7 +4632,7 @@ export class AcpBridge extends TurnBridge {
       // The session's model and effort, so the fork reads its cache, in the mode in which its agent asks before it acts:
       // its hooks keep it to reading, and what they leave to its agent's own ask Filament refuses (`#writing`) — never a
       // mode that asks nobody, where a hook that failed would let a call run (the hook door carries on where it fails).
-      const asking = askingMode(f);
+      const asking = question && conv.mode === "plan" ? (f.availableModes?.includes("plan") ? "plan" : null) : askingMode(f);
       if (!asking) throw new Error(`${agentTitle(upstream)} offers no mode in which it asks before it acts, which a fork that only reads needs`);
       await applySessionSettings({ proc, conv: f, acp, modelId: conv.modelId, effort: conv.effort, mode: asking, modeOverride: asking, notes, structured: [], signal });
       if (signal.aborted) throw new Error("stopped before the fork was asked");
@@ -4592,7 +4641,9 @@ export class AcpBridge extends TurnBridge {
       signal.addEventListener("abort", onAbort, { once: true });
       this.#listeners.set(sid, reader);
       this.#hearFirst(sid, w, onAbort);
-      const asked = proc.request("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: prompt }] }, 0);
+      if (question && (!question.current() || f.modelId !== conv.modelId || (f.effort ?? null) !== (conv.effort ?? null)))
+        throw new Error("The agent could not confirm the same session, model and effort. The question was not sent.");
+      const asked = proc.request("session/prompt", { sessionId: sid, prompt: steerPrompt(prompt, question?.images) }, 0);
       // Given up on, its answer is no one's: the fork is let go of below.
       asked.catch(() => {});
       const res = await Promise.race([asked, gaveUp]);
@@ -5013,7 +5064,7 @@ export class AcpBridge extends TurnBridge {
    * (`asOpened`, `ownOpened`), so its prompt is the session's, which the provider's cache holds; bound to no turn, asking
    * nobody, its calls refused (http/mcp.js `writing`), its hooks its own handle's (`#summaryHook`), each one heard
    * (`#mustHear`).
-   * @param {{ conv: any, token: string, heard: boolean }} w @returns {import("../../../core/ports.js").McpContext}
+   * @param {{ kind: "summary" | "question", conv: any, token: string, heard: boolean }} w @returns {import("../../../core/ports.js").McpContext}
    */
   #summaryAt(w) {
     const base = this.#mcpAt(w.conv, String(w.conv.mcpToken || ""), this.turns.get(w.conv.sessionId) || null);
@@ -5034,6 +5085,7 @@ export class AcpBridge extends TurnBridge {
       listed: (/** @type {string[]} */ names) => void this.ownListed.set(w.token, new Set(names)),
       hookAnswer: async (/** @type {string} */ event, /** @type {any} */ payload) => {
         w.heard = true;
+        if (w.kind === "question" && event === "PreToolUse") return preToolDecision("deny", "Answer the side question without using tools.");
         return this.#summaryHook(event, payload);
       },
     };
@@ -5819,6 +5871,7 @@ export class AcpBridge extends TurnBridge {
   // `named`: the session a `#id` names as its process was chosen for it (`#goesOnIn`), looked for in the agent's list.
   // `opener`: the turn, whose own open holds nothing against the closes it makes (`#closeSession`).
   async #establish({
+    sessionPurpose,
     upstream,
     acp,
     proc,
@@ -6045,7 +6098,7 @@ export class AcpBridge extends TurnBridge {
       // Fresh until a prompt of the person's goes out in it: a turn stopped before then leaves the next to seed it (the
       // bug report's L21).
       // Its running totals begin from nothing, and its transcript saves none until its agent's process exits on its own.
-      conv = { ...newConversation({ res, proc, upstream, acp, cwd, offer, modelId, lastText: last.text }), basedOn: base ?? 0, fresh: true, openedAs: "new", openedAt: Date.now(), usageSaid: {}, saved: { usage: {}, cost: 0 }, queryFrom: "new" };
+      conv = { ...newConversation({ res, proc, upstream, acp, cwd, offer, modelId, lastText: last.text }), sessionPurpose, basedOn: base ?? 0, fresh: true, openedAs: "new", openedAt: Date.now(), usageSaid: {}, saved: { usage: {}, cost: 0 }, queryFrom: "new" };
       this.#countFrom(proc, conv.sessionId, 0);
       this.convs.set(convKey, conv);
       created = true;
@@ -6150,7 +6203,8 @@ export class AcpBridge extends TurnBridge {
    *   onEvent?: (ev: any) => any, signal?: AbortSignal | null, force?: AbortSignal | null, mode?: string | null,
    *   conversationId?: string | null, effort?: string | null, resumeSessionId?: string | null, mcpBase?: string | null,
    *   chain?: string | null, context?: import("../context.js").AgentContext | null, bare?: boolean, tasksHeldMs?: number,
-   *   ownTurns?: number, lineNow?: (() => number | null) | null, follow?: import("../turn-bridge.js").FollowHook | null }} opts
+   *   beforePrompt?: (account: any) => void, refreshAccount?: (carried?: boolean) => Promise<void>,
+   *   ownTurns?: number, reserved?: { pictures: boolean }, lineNow?: (() => number | null) | null, follow?: import("../turn-bridge.js").FollowHook | null }} opts
    *   `ownTurns`: a later prompt of the request's own turn, the user turns its history holds of that turn so far
    *   (prompt.js `ownTurnsSeen`). `lineNow`: the chat's compaction line as it stands, read at each step (a chat's own
    *   turn; none for a side agent's), so a line moved under what the agent holds makes room in its turn (room-step.js).
@@ -6179,6 +6233,9 @@ export class AcpBridge extends TurnBridge {
       tasksHeldMs = 0,
       ownTurns = 0,
       lineNow = null,
+      reserved,
+      beforePrompt,
+      refreshAccount,
       follow = null,
     },
     { flat, convKey, cwd, turn = null },
@@ -6281,6 +6338,7 @@ export class AcpBridge extends TurnBridge {
     // chat lets the session go — closed where its agent closes one — and this turn opens a new one from Filament's copy
     // of the conversation, saying so.
     const can = readProfile(proc.initResult, confirmedOf(upstream));
+    turn.requireTemporary(upstream, can.rawMessages);
     const left = this.convs.get(convKey);
     if (left?.unended) {
       this.convs.delete(convKey);
@@ -6514,6 +6572,7 @@ export class AcpBridge extends TurnBridge {
     const mode = modeOverride || acp.mode || "agent";
 
     const established = await this.#establish({
+      sessionPurpose: turn.sessionPurpose,
       upstream,
       acp,
       proc,
@@ -6604,8 +6663,9 @@ export class AcpBridge extends TurnBridge {
       conv.chain = chain;
       conv.chainModel = body.model;
     }
-    // A harness chat's, whose turns name its compaction: its record outlives idleness (`idleStep`).
-    if (compactionOf(headers) != null) conv.harness = true;
+    // Workers also keep their session through idle sweeps, for follow-ups after a rest or restart.
+    conv.sessionPurpose = turn.sessionPurpose;
+    if (compactionOf(headers) != null || turn.sessionPurpose === "worker") conv.harness = true;
     // What the session was opened with, while its process holds it: the fork Filament's summary is written in opens
     // with the same (AC5-4).
     // `chat`: which of its servers are the chat's own, which its record on disk leaves out (OV-D18). `fenced`: another
@@ -6690,7 +6750,7 @@ export class AcpBridge extends TurnBridge {
     const recall = [...promptFor(context, has, seeded), ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : [])];
     const update = context ? contextUpdate(conv.given, standing) : null;
     const commands = await this.#commandsFor({ proc, conv, upstream, words: last.text, was: commandsWas, offeredNow, signal, notes, onEvent });
-    let { promptText, userTurns, command, steered, skipped, held: heldIds } = composePrompt({
+    let { promptText, userTurns, command, steered, skipped, carried: carriedHistory, held: heldIds } = composePrompt({
       acp,
       flat,
       history,
@@ -7019,12 +7079,25 @@ export class AcpBridge extends TurnBridge {
         }
         return send(text, images, by);
       });
+    /** A switch prompt that has gone out, until its first output or successful answer.
+     * @type {import("../turn-bridge.js").FollowNotes | null} */
+    let carriedNotes = null;
+    const heardSwitch = () => {
+      const batch = carriedNotes;
+      carriedNotes = null;
+      if (!batch) return;
+      for (const m of batch.sent) if (m.by === "person") tookWithin(conv, userTurns, m.text, !!batch.images.length);
+      batch.heard();
+    };
     const nextReply = next ? next.watch(onEvent) : onEvent;
     const toReply = room ? room.watch(nextReply) : nextReply;
     let answered = false;
     /** @param {any} ev */
     const heard = (ev) => {
-      if (ev?.type === "text" || ev?.type === "thought" || ev?.type === "tool") answered = true;
+      if (ev?.type === "text" || ev?.type === "thought" || ev?.type === "tool") {
+        answered = true;
+        if (carriedNotes) heardSwitch();
+      }
       openEnd.heard(ev);
       // Words queued at the agent that its echo says it took: said before the echo goes on, so the run reads them
       // where it took them.
@@ -7064,9 +7137,16 @@ export class AcpBridge extends TurnBridge {
     const usageOver = this.#usageWhile(upstream);
     try {
       // A stop that ended a switch's wait ends the turn below, as a stop while the session was readied does.
-      await applySessionSettings({ proc, conv, acp, modelId, typed: upstream.models || [], keyed: this.#keyedOf(upstream.id).names, effort, mode, modeOverride, asks: !!turn.permits, notes, structured, signal, step: (s) => onEvent({ type: "step", ...s }), facts: out }).catch((e) => {
+      const applied = await applySessionSettings({ proc, conv, acp, modelId, typed: upstream.models || [], keyed: this.#keyedOf(upstream.id).names, effort, mode, modeOverride, asks: !!turn.permits, notes, structured, signal, step: (s) => onEvent({ type: "step", ...s }), facts: out }).catch((e) => {
         if (!signal?.aborted) throw e;
       });
+      if ((reserved || beforePrompt) && !signal?.aborted) {
+        const missed = applied?.missed.model || applied?.missed.effort;
+        if (beforePrompt && missed)
+          throw Object.assign(new Error(`The agent could not confirm the selected model and effort on this account (${missed}).`), { code: "ACCOUNT_CHANGED" });
+        if (missed) throw new Error(`The waiting messages were not sent. The agent did not accept the selection (${missed}).`);
+        if (reserved?.pictures && !att.blocks.some((b) => b.type === "image")) throw new Error("The waiting messages were not sent. This agent cannot accept their pictures.");
+      }
       // The model the session is on as the agent says it, before any reply: what its answer to the set named, or the
       // one its last turn was answered by.
       out.agentModel = answeringModel(null, out, conv);
@@ -7242,7 +7322,10 @@ export class AcpBridge extends TurnBridge {
        */
       const ask = (prompt) => {
         turn.keptLast = null;
-        return prompted(prompt, true).then(andFollowup);
+        const answer = prompted(prompt, true);
+        if (forks && profile.rawMessages && turn.convKey && turn.sessionPurpose === "chat")
+          onEvent({ type: "side-fork", ask: this.#sideFork(turn.convKey, conv, proc, upstream) });
+        return answer.then(andFollowup);
       };
       /**
        * Room made at the chat's line, the turn cancelled for it (room-step.js): the agent's own `/compact` in the same
@@ -7337,7 +7420,8 @@ export class AcpBridge extends TurnBridge {
           asked = followAsk();
         }
         const took = asked ? (follow?.took(asked.id) ?? null) : null;
-        if (took) {
+        if (took && asked) {
+          carriedNotes = follow?.notes?.(asked.id, proc.initResult?.agentCapabilities?.promptCapabilities?.image === true) ?? null;
           runOn = setOn;
           return took;
         }
@@ -7358,6 +7442,8 @@ export class AcpBridge extends TurnBridge {
       };
       // The session has what the prompt carries once it goes out: a turn stopped before this told it nothing, and the
       // next tells it again (the bug report's L21).
+      if (refreshAccount) await refreshAccount(carriedHistory);
+      beforePrompt?.(this.#accountRecord(upstream.id));
       told(conv, { userTurns, command, skipped });
       if (mcpNote && !command) {
         conv.mcpHeard = conv.toolsMcpNames || [];
@@ -7385,10 +7471,13 @@ export class AcpBridge extends TurnBridge {
         const words = next?.take() ?? null;
         if (made == null && moved == null && words == null) break;
         const filaments = [made, moved].flatMap((text) => (text != null ? [{ text, by: /** @type {const} */ ("filament") }] : []));
-        const carried = ask([{ type: "text", text: carryOnPrompt([...filaments, ...(words || [])]) }]);
+        const batch = /** @type {import("../turn-bridge.js").FollowNotes | null} */ (carriedNotes);
+        const carried = ask(steerPrompt(carryOnPrompt([...filaments, ...(words || []), ...(batch?.sent || [])]), batch?.images));
         // The turn goes on: words held while the step was cut go into it now.
         room?.went();
         const answer = await carried;
+        if (answer?.stopReason !== "cancelled") heardSwitch();
+        else carriedNotes = null;
         results.push(answer);
         resultsAt = heardAt(answer);
       }
@@ -8189,5 +8278,9 @@ export class AcpBridge extends TurnBridge {
     for (const sid of [...this.#between.keys()]) this.#dropHeld(sid);
     this.#cycles.clear();
     return Promise.all([written, ...terminals, ...kills, letGoKilled]).then(() => {});
+  }
+
+  finishSaves() {
+    return this.convs.finishSaves();
   }
 }

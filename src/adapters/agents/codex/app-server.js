@@ -79,6 +79,8 @@ export class CodexProcess extends RpcProcess {
     super({ ...o, name: "Codex", jsonrpc: false });
     /** What the app-server answered the handshake: its user agent, its home, its platform. @type {any} */
     this.initResult = null;
+    // Offers read before account/updated no longer describe this process's account.
+    this.accountRevision = 0;
     /** @type {Promise<any> | null} */
     this.initPromise = null;
     /** The threads this process has loaded (started or resumed): a turn on one needs no resume. @type {Set<string>} */

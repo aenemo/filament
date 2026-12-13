@@ -20,8 +20,8 @@ import { copyText } from "../lib/clipboard.js";
 import { richDiff } from "../lib/diff-render.js";
 import { alternativesOf, limitWords, summaryWords, whenWords } from "../../lib/accounts.js";
 import { CARRY_WORDS } from "../../lib/context-words.js";
-import { askPick, carryPick, switchPick } from "../../lib/card-picks.js";
-import { LEVELS, prettyModel } from "../lib/families.js";
+import { askPick, carryPick, switchPick, transferFits, transferTokens } from "../../lib/card-picks.js";
+import { LEVELS, prettyModel, codexSpeedName } from "../lib/families.js";
 import { carryStep } from "../widgets/carry.js";
 import { compactingRow } from "./compacting.js";
 import { secondLookView } from "./second-look.js";
@@ -375,7 +375,7 @@ export function errorBanner(message, cb = {}) {
  * @typedef {{ kind: "size" | "cold" | "lost" | "changed" | "refused" | "switched" | "summoned", why?: string | null, sends?: boolean, midTurn?: boolean,
  *   reads?: { kind: "model" | "agent", name: string, from: "session" | "copy" } | null,
  *   cache?: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null,
- *   tokens?: number | null, estimated?: boolean, usable?: number | null, window?: number | null, switch?: SwitchAsk,
+ *   tokens?: number | null, estimated?: boolean, usable?: number | null, window?: number | null, switch?: SwitchAsk, maxInput?: number, forms?: Record<string, { tokens: number, whole: number, fixed: number }>,
  *   carry?: string, moved?: string, changes?: string[] }} Ask
  */
 
@@ -395,7 +395,7 @@ export function errorBanner(message, cb = {}) {
  * @typedef {{ way: "summary" | "self" | "side", by: string, cache: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null }} Handoff
  * @typedef {{ from: { upstream: string, name: string, model: string | null }, to: { upstream: string, name: string, model: string | null },
  *   account: boolean, sameModel: boolean, resumes?: boolean, compacted: boolean, suggested: string, session: string,
- *   window: number | null, usable: number | null, own: number | null, handoff?: Handoff | null, side?: Handoff | null,
+ *   window: number | null, usable: number | null, maxInput?: number, own: number | null, handoff?: Handoff | null, side?: Handoff | null,
  *   fold?: { after: number, turns: number, instant?: boolean } | null, loop?: boolean,
  *   fromAgent?: boolean, answeredBefore?: boolean, held?: number | null }} SwitchAsk
  */
@@ -408,10 +408,11 @@ export function errorBanner(message, cb = {}) {
  * @returns {Ask | null}
  */
 export function askOf(errorBody, facts) {
+  const forms = errorBody?.forms ? { forms: errorBody.forms } : {};
   const s = errorBody?.switchQuestion;
-  if (s) return { kind: "switched", switch: s, usable: s.usable ?? null, window: s.window ?? null };
+  if (s) return { ...forms, kind: "switched", switch: s, usable: s.usable ?? null, window: s.window ?? null };
   const q = errorBody?.resumeQuestion;
-  if (q) return { kind: q.why === "lost" ? "lost" : q.why === "changed" ? "changed" : "cold", reads: q.reads || null, cache: q.cache || null, tokens: q.held ?? null, estimated: !!q.estimated, usable: q.usable ?? null, window: q.window ?? null, ...(q.moved ? { moved: String(q.moved) } : {}), ...(q.why === "lost" && q.carry ? { carry: String(q.carry) } : {}), ...(Array.isArray(q.changes) && q.changes.length ? { changes: q.changes.map(String) } : {}) };
+  if (q) return { ...forms, ...(q.maxInput != null ? { maxInput: q.maxInput } : {}), kind: q.why === "lost" ? "lost" : q.why === "changed" ? "changed" : "cold", reads: q.reads || null, cache: q.cache || null, tokens: q.held ?? null, estimated: !!q.estimated, usable: q.usable ?? null, window: q.window ?? null, ...(q.moved ? { moved: String(q.moved) } : {}), ...(q.why === "lost" && q.carry ? { carry: String(q.carry) } : {}), ...(Array.isArray(q.changes) && q.changes.length ? { changes: q.changes.map(String) } : {}) };
   if (errorBody?.needsCompaction)
     return { kind: "size", why: errorBody.why || null, reads: errorBody.reads || null, cache: errorBody.cache || null, tokens: errorBody.sentTokens ?? null, estimated: errorBody.estimated !== false, usable: errorBody.usable ?? null, window: errorBody.window ?? null, ...(errorBody.carry ? { carry: String(errorBody.carry) } : {}) };
   return facts?.needsRoom ? { kind: "refused" } : null;
@@ -1048,28 +1049,25 @@ const SWITCH_FORMS = ["plain", "fold+2", "fold", "words"];
  * @returns {{ ways: CarryChoice[] }}
  */
 export function carryChoices(pv, ask) {
-  const sweep = pv?.forms || {};
-  const first = carryPick(sweep, { carry: ask.carry ?? null, tokens: ask.tokens ?? null, usable: ask.usable ?? null });
-  /** @param {any} f */
-  const wholeOf = (f) => (Number(f?.whole) > 0 ? Number(f.whole) : Number(f?.tokens) > 0 ? Number(f.tokens) + (Number(f.fixed) || 0) : null);
-  // The preview weighs the copy with no message, the question with the one you sent: every form is shifted by that, so
-  // the server's own says the question's figure.
-  const base = ask.carry ? wholeOf(sweep[ask.carry]) : null;
+  const sweep = ask.forms ?? pv?.forms ?? {};
+  const first = carryPick(sweep, ask);
+  // Older servers sent only the total for the selected form. Estimate the difference on those alone.
+  const base = !ask.forms && ask.carry ? transferTokens(sweep[ask.carry]) : null;
   const shift = base && Number(ask.tokens) > base ? Number(ask.tokens) - base : 0;
   return {
     ways: SWITCH_FORMS.map((id) => {
-      const w = wholeOf(sweep[id]);
+      const w = transferTokens(sweep[id]);
       const tokens = w == null ? null : w + shift;
-      const fits = tokens == null || !ask.usable || tokens <= ask.usable;
+      const fits = transferFits(tokens, ask);
       const named = CARRY_WORDS.find((x) => x.id === id);
       const line = named?.line ? named.line.replace(/^./, (c) => c.toUpperCase()) : "";
       return {
         id,
         label: named?.name || id,
-        sub: tokens == null ? "" : fits ? `≈${tok(tokens)}` : `≈${tok(tokens)}, past your line`,
+        sub: tokens == null ? "" : fits ? `≈${tok(tokens)}` : `≈${tok(tokens)}, ${ask.usable && tokens >= ask.usable ? "past your line" : "too little room for a reply"}`,
         recommended: id === first,
         disabled: false,
-        title: [line, fits ? "" : `past the line at ${fmt.n(Number(ask.usable))}: room is made before your message goes`].filter(Boolean).join(" · "),
+        title: [line, fits ? "" : !ask.usable || Number(tokens) < ask.usable ? "Leave room for a reply" : `past the line at ${fmt.n(Number(ask.usable))}: room is made before your message goes`].filter(Boolean).join(" · "),
         tokens,
         fits,
       };
@@ -1094,10 +1092,17 @@ export function carryChoices(pv, ask) {
  * @returns {SwitchOptions}
  */
 export function switchChoices(pv, q) {
+  /** @param {number | null} tokens */
+  const transferSize = (tokens) => {
+    if (!tokens) return "";
+    const size = "≈" + fmt.n(tokens) + " tokens";
+    if (transferFits(tokens, q)) return size;
+    return q.usable && tokens >= q.usable ? size + ", past the line at " + fmt.n(q.usable) + ": room is made first" : size + ", too little room for a reply";
+  };
   if (q.loop) {
     const held = Number(q.held) || 0;
-    const fits = !held || !q.usable || held < q.usable;
-    const size = !held ? "" : fits ? `≈${fmt.n(held)} tokens` : `≈${fmt.n(held)} tokens, past the line at ${fmt.n(Number(q.usable))}: room is made first`;
+    const fits = transferFits(held, q);
+    const size = transferSize(held);
     const first = switchPick(q);
     return {
       ways: [
@@ -1117,17 +1122,15 @@ export function switchChoices(pv, q) {
     };
   }
   const sweep = q.resumes ? {} : pv?.forms || {};
-  const own = Number(q.own) || 0;
   const rows = SWITCH_FORMS.map((id) => {
-    const t = Number(sweep[id]?.tokens) || 0;
-    const weighs = t ? t + own : null;
-    return { id, weighs, fits: weighs == null || !q.usable || weighs <= q.usable };
+    const weighs = transferTokens(sweep[id], q.own);
+    return { id, weighs, fits: transferFits(weighs, q) };
   });
   const first = switchPick(q, { forms: sweep });
   return {
     ways: [...rows.map((r) => {
       const named = CARRY_WORDS.find((x) => x.id === r.id);
-      const size = r.weighs == null ? "" : r.fits ? `≈${fmt.n(r.weighs)} tokens` : `≈${fmt.n(r.weighs)} tokens, past the line at ${fmt.n(Number(q.usable))}: room is made first`;
+      const size = transferSize(r.weighs);
       return {
         id: r.id,
         label: named?.name || r.id,
@@ -1385,7 +1388,7 @@ export function switchCard(message, ask, cb = {}) {
  * One side of a running turn's switch as the server says it (core/switch-kind.js `RunsOn`): the upstream its route
  * lands on, whether that is a coding agent's, the model, and the level, speed, tier and window it runs at.
  * @typedef {{ upstream: string | null, agent: boolean, agentKey?: string | null, base: string, effort: string | null,
- *   fast: boolean, flex: boolean, window?: number | null }} RunsOnView
+ *   fast: boolean, flex: boolean, codexSpeed?: string, window?: number | null }} RunsOnView
  */
 
 /**
@@ -1452,6 +1455,7 @@ export function switchedWhat(on, p) {
   else if (ch.includes("upstream")) parts.push(`${p.account ? "the account" : "the provider"} from ${on?.upstream || "none"} to ${p.to?.upstream || "none"}`);
   if (ch.includes("window")) parts.push(`the context window from ${windowSaid(on?.window)} to ${windowSaid(p.to?.window)}`);
   if (ch.includes("effort")) parts.push(`the effort from ${levelSaid(on?.effort)} to ${levelSaid(p.to?.effort)}`);
+  if (ch.includes("codexSpeed")) parts.push(`Codex speed from ${codexSpeedName(on?.codexSpeed)} to ${codexSpeedName(p.to?.codexSpeed)}`);
   if (ch.includes("fast")) parts.push(`fast mode ${p.to?.fast ? "on" : "off"}`);
   if (ch.includes("flex")) parts.push(`the flex tier ${p.to?.flex ? "on" : "off"}`);
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "the chat's model";
@@ -1548,7 +1552,7 @@ export function moveChoices(w) {
  */
 export function switchWaitsWords(now, kind, to) {
   const when = now === "asks" ? "once you answer what it asks" : now === "acting" ? "once the call running now ends" : "once its next call ends";
-  return `Its next step comes ${when}. If the turn ends first, ${kind === "engine" ? `nothing moves, and your next message asks how ${to} starts` : "your next message runs on the change"}.`;
+  return `Its next step comes ${when}. If the turn finishes first, a message held for the switch starts the next turn. Without one, ${kind === "engine" ? `your next message asks how ${to} starts` : "your next message runs on the change"}.`;
 }
 
 /**

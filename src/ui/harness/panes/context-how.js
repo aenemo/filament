@@ -18,7 +18,7 @@
 import { h } from "../../lib/dom.js";
 import { nameIn, CARRY_WORDS } from "../../lib/context-words.js";
 import { settingChangeWords, sourceOfKnob } from "../lib/labels.js";
-import { group, section, note, segmented, switchRow, icon, tok, usd, ago, kids } from "../widgets/kit.js";
+import { group, section, note, segmented, icon, tok, usd, ago, kids } from "../widgets/kit.js";
 import { compactionParts, noSmaller, onPlan, shareLine, shortModel, standing, wayNow } from "../widgets/compaction.js";
 import { agentPointOf, lineControl } from "../widgets/context.js";
 import { carryControl } from "../widgets/carry.js";
@@ -360,41 +360,7 @@ export function howSection(ctx, io = {}) {
     });
   };
 
-  /**
-   * Filament's copy (HarnessV4_Tasks C29): whether Filament keeps its own copy of a coding agent's chat in step with the
-   * agent — a summary written for the copy alone where the agent compacts and hands none over, or the copy passes the
-   * line — and who writes it. The copy is what a fresh agent session, or another model, starts from.
-   * @param {any} pv @param {any} plan @param {any[]} [more]  lines under it
-   */
-  const copyRow = (pv, plan, more = []) => {
-    const who = D ? "the agent" : P.agentName().replace(/^The /, "the ");
-    const on = P.follows();
-    const model = plan?.writers?.chosen?.model || null;
-    // Kept in step: one line says who writes the copy's summary; when, in full, is its title (V4-D217: the whole
-    // sentence ran to three lines under the row).
-    /** @param {string} writer  in the sentence @param {string} lead  the line's own start @param {string} [more] */
-    const inStep = (writer, lead, more = "") => m("span", {
-      class: "inst-how-why",
-      title: `When ${who} compacts and hands no summary over, or the copy passes the line, ${writer} writes the copy's summary in the background, once that makes the copy smaller.${more}`,
-    }, `↳ ${lead} writes its summary in the background.`);
-    const how = !on ? "↳ The copy keeps every turn until you compact it; a start that does not fit asks first."
-      : D || pv === undefined ? inStep("a model Filament calls", "A model Filament calls")
-        : model ? inStep(shortModel(model), shortModel(model), " Its own session goes on as it is.")
-          : "↳ No model to write the copy's summary with: name a compaction model, or give memory one. Until then the copy keeps every turn.";
-    return item({
-      id: "copy",
-      label: "Filament's copy",
-      choice: on ? "Kept in step" : "Keeps every turn",
-      title: `What Filament does with its own copy of the chat as ${who} compacts`,
-      under: [how, ...more],
-      open: () => [group(m, switchRow(m, {
-        label: "Keep the copy in step",
-        sub: "Filament summarizes its own copy as the agent compacts; the agent's session is not touched",
-        checked: on,
-        onChange: (v) => { if (v !== on) ctx.write({ patch: { context: { compaction: { follow: v } } } }); },
-      }))],
-    });
-  };
+  const copyNote = "Filament saves every turn and reuses summaries the agent provides without a second model call. A fresh session that needs more room uses your compaction settings.";
 
   /**
    * Where a row's value comes from, one line under it. In a chat (the mock of 10-18): a row the chat changed says
@@ -454,7 +420,7 @@ export function howSection(ctx, io = {}) {
       more: [
         m("div", { class: "inst-how-sub" }, "In a coding agent's chat"),
         freshStart(pv, fromLines(["context.carry"])),
-        copyRow(pv, plan, fromLines(["context.compaction.follow"])),
+        note(m, copyNote),
       ],
     };
   };
@@ -494,12 +460,8 @@ export function howSection(ctx, io = {}) {
       ],
       more: [
         freshStart(pv, fromLines(["context.carry"])),
-        copyRow(pv, plan, fromLines(["context.compaction.follow"])),
-        // Filament's methods, for the copy a fresh agent session starts from (UX-9; their own disclosure until U11). They
-        // make room where the copy does — Compact now on it, its way at the line; keeping the copy in step in the
-        // background writes one summary of all but its newest turn, whatever is chosen here (HarnessV4_Tasks C30 item 4).
         m("div", { class: "inst-how-sub" }, "Compact on Filament's copy instead"),
-        note(m, `Filament keeps its own copy of this chat. A fresh ${who.replace(/^The /, "")} session starts from it: after Filament's copy makes room, a fresh start, or a switch to another agent. These are how the copy makes room when you compact on it; kept in step in the background, it gets one summary of all but its newest turn.`),
+        note(m, `Filament keeps its own copy of this chat. A fresh ${who.replace(/^The /, "")} session starts from it. ${copyNote}`),
         P.methodList(m, plan, pv === undefined ? null : pv),
         group(m, P.instantRow(m, plan)),
         id === "summary" ? P.writerSection(m, plan, { waiting: pv === undefined }) : null,
@@ -607,7 +569,7 @@ export function howSection(ctx, io = {}) {
         ariaLabel: "How another agent's result reaches your agent while it works",
         onChange: (v) => { if (v !== now) ctx.write({ patch: { subagents: { envelopes: v } } }); },
       }).el,
-      title: "How a sub-agent's report or a flow's end reaches your agent while it works",
+      title: "How a sub-agent's report or a workflow's end reaches your agent while it works",
       under: fromLines(["subagents.envelopes"]),
     })];
   };

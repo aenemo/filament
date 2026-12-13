@@ -84,7 +84,9 @@ import { memoryHandle } from "./port.js";
 import { OUTCOME_DAYS, callsIn, didOf, outcomeTable } from "./outcomes.js";
 import { METRIC_DAYS } from "./metrics.js";
 import { createSseFold, droppedLines } from "../../core/wire/sse.js";
-import { callRoom, findRoute, findUpstream } from "../../core/routing.js";
+import { callRoom, contextWindowForModel, findRoute, findUpstream } from "../../core/routing.js";
+import { estimateBodyTokens } from "../../core/tokens.js";
+import { goalFitProblem } from "./goal.js";
 import { declinedOf, declinedSaid } from "../../core/failure.js";
 import { turnModelName } from "../../core/model-caps.js";
 import { agentKey } from "../../core/catalogues.js";
@@ -381,6 +383,8 @@ export class MemoryService {
      * `spaceLayerOf`). @type {(projectId: string) => string | null}
      */
     this.spaceOf = () => null;
+    /** @type {() => ReadonlyMap<string, string> | undefined} */
+    this.skillAliases = () => undefined;
     /**
      * Whether another machine's agents' device holds Full control here (services/devices.js `fullControl`): the server
      * says, the archive relays it to whatever resolves a chat's settings (archive.js `fenced`). @type {(deviceId: string) => boolean}
@@ -545,6 +549,8 @@ export class MemoryService {
     // A reply its provider declined is no answer: it fails as an error answer does, in the provider's words.
     const declined = declinedOf(j);
     if (declined) throw new Error(`${mdl}: ${declinedSaid(declined)}`);
+    if (purpose === "estimate" && j.stop_reason && j.stop_reason !== "end_turn")
+      throw new Error(`The estimate was cut short (${j.stop_reason}). Write the slice yourself or retry with more room.`);
     const text = (j.content || [])
       .filter((/** @type {any} */ b) => b.type === "text")
       .map((/** @type {any} */ b) => b.text)
@@ -575,6 +581,23 @@ export class MemoryService {
     // `x-filament-memory-purpose` / `-for` tag the record as memory's own call (the dashboard shows these apart, per
     // session) — tags that count because the call presents the house key.
     // `signal`: the caller's own stop (a harness turn stopped while its compaction summary is written).
+    const request = {
+      model: mdl,
+      max_tokens: cap,
+      system,
+      messages: [{ role: "user", content: user }],
+      ...(effort ? { output_config: { effort } } : {}),
+      stream: true,
+    };
+    const body = JSON.stringify(request);
+    if (purpose === "estimate") {
+      const cfg = this.getConfig();
+      const limit = cfg.server?.maxBodyBytes;
+      const bytes = Buffer.byteLength(body);
+      if (bytes > limit) throw new Error(`The estimate needs ${bytes} bytes. The server allows ${limit}. Shorten the goal.`);
+      const problem = goalFitProblem(estimateBodyTokens(request, "request"), this.windowFor?.(mdl) || contextWindowForModel(cfg, mdl), mdl, "estimate");
+      if (problem) throw Object.assign(new Error(problem), { code: "GOAL_ESTIMATE_SIZE" });
+    }
     const post = () => loopbackPost(`${this.selfBase()}/v1/messages`, {
       signal,
       headers: {
@@ -590,14 +613,7 @@ export class MemoryService {
         ...(jobId ? { "x-filament-job": String(jobId) } : {}),
         "x-session-id": `memory-${this.now().toString(36)}`,
       },
-      body: JSON.stringify({
-        model: mdl,
-        max_tokens: cap,
-        system,
-        messages: [{ role: "user", content: user }],
-        ...(effort ? { output_config: { effort } } : {}),
-        stream: true,
-      }),
+      body,
     });
     /** One try, as `withRetries` reads it: its answer parsed, or its failure - an HTTP status, or an error inside its 200 stream - with the provider it reached and what its Retry-After and `x-should-retry` ask. */
     const once = async () => {
@@ -795,6 +811,7 @@ export class MemoryService {
     archive.onClaimChange = () => this.#claimsChanged();
     // The Space above a project, relayed the same way: the archive is what every settings resolution is handed.
     archive.spaceOf = (id) => this.spaceOf(id);
+    archive.skillAliases = () => this.skillAliases();
     // Whether another machine's agents' device holds Full control here, relayed the same way (archive.js `fenced`).
     archive.fullControlOf = (id) => this.fullControlOf(id);
     this.#followFeed();
@@ -1096,7 +1113,7 @@ export class MemoryService {
       const newest = this.archive.newestChainId({ project: projectId, kinds: LISTED_KINDS });
       head = newest ? this.archive.chainHead(newest) : null;
     }
-    const defaults = resolveSettings({ global: harnessGlobalLayer(cfg) }).effective;
+    const defaults = resolveSettings({ global: harnessGlobalLayer(cfg), skillAliases: this.skillAliases() }).effective;
     const doc = (head && resolveChainSettings(/** @type {Archive} */ (this.archive), cfg, head.id)?.effective) || defaults;
     return chooseMemoryModel({
       set,
@@ -1935,18 +1952,22 @@ export class MemoryService {
    */
   assertPrivacy(chainId, { learn = true, index = true } = {}) {
     try {
-      const a = this.archive;
-      if (!a) return;
-      const meta = a.metaOf(String(chainId), ["noLearn", "noIndex"]);
-      if (!meta) return;
-      const eff = this.docFor(String(chainId)).effective;
-      const noLearn = eff.memory?.learn === false || eff.privacy?.learn === false;
-      const noIndex = eff.memory?.index === false || eff.privacy?.index === false;
-      if (learn && !!meta.noLearn !== noLearn) a.mergeMeta(String(chainId), { noLearn: noLearn ? true : undefined });
-      if (index && !!meta.noIndex !== noIndex) a.setChainIndexed(String(chainId), !noIndex);
+      this.#applyPrivacy(chainId, learn, index);
     } catch (/** @type {any} */ e) {
       this.log("warn", `memory: ${chainId} privacy flags could not be asserted: ${e.message}`);
     }
+  }
+  /** @param {string} chainId @param {boolean} learn @param {boolean} index */
+  #applyPrivacy(chainId, learn, index) {
+    const a = this.archive;
+    if (!a) return;
+    const meta = a.metaOf(String(chainId), ["noLearn", "noIndex"]);
+    if (!meta) return;
+    const eff = this.docFor(String(chainId)).effective;
+    const noLearn = eff.memory?.learn === false || eff.privacy?.learn === false;
+    const noIndex = eff.memory?.index === false || eff.privacy?.index === false;
+    if (learn && !!meta.noLearn !== noLearn) a.mergeMeta(String(chainId), { noLearn: noLearn ? true : undefined });
+    if (index && !!meta.noIndex !== noIndex) a.setChainIndexed(String(chainId), !noIndex);
   }
   /**
    * The one writer for a project's layer (D7): repo facts only (validateLayer's rule), privacy pushed to the project's
@@ -2083,8 +2104,9 @@ export class MemoryService {
   goalFor(chainId) {
     return this.policies.goalFor(chainId);
   }
-  setGoal(chainId, goal) {
-    return this.policies.setGoal(chainId, goal);
+  /** @param {import("./goal.js").Goal | null} [expected] */
+  setGoal(chainId, goal, expected) {
+    return this.policies.setGoal(chainId, goal, expected);
   }
 
   /**
@@ -2549,11 +2571,29 @@ export class MemoryService {
       forgotten,
     };
   }
-  moveSession(chainId, projectId) {
+  /** @param {string} chainId @param {string} projectId @param {Parameters<Archive["moveChain"]>[2] & { ensure?: () => void, record?: () => void }} [opts] */
+  moveSession(chainId, projectId, opts = {}) {
     if (!this.brain) throw new Error(`no archive: ${this.archiveWhy()}`);
-    const r = /** @type {Archive} */ (this.archive).moveChain(chainId, String(projectId));
-    if (r?.error) throw new Error(r.error);
+    const a = /** @type {Archive} */ (this.archive);
+    const r = a.transaction(() => {
+      opts.ensure?.();
+      const moved = a.moveChain(chainId, String(projectId), opts);
+      if (moved.error) throw new Error(moved.error);
+      this.#applyPrivacy(chainId, true, true);
+      opts.record?.();
+      return moved;
+    });
+    try {
+      this.onSessionEvent?.(chainId, { type: "settings" });
+    } catch (/** @type {any} */ e) {
+      this.log("warn", `memory: the settings hook failed for ${chainId} (${e?.message || e})`);
+    }
     this.#listMoved([String(chainId)]);
+    this.#archiveOp(`session ${chainId} moved`, {
+      sub: "move-chain",
+      detail: { chainId, from: r.from, to: r.to, items: r.items },
+      ref: { chainId },
+    });
     return r;
   }
   // Fork a session at a turn: a new chain that is the source through `atTurn` (the archive shares the message bodies;
@@ -3734,6 +3774,7 @@ export class MemoryService {
     return {
       chain: ch,
       project: this.projectNamed(ch.project_id),
+      projectMove: this.archive.projectMove(id)?.receipt ?? null,
       turns: turns.map((t) => ({
         id: t.id,
         n: t.n,

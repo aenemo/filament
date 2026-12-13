@@ -21,7 +21,7 @@ export function dryrun() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf,
   } = /** @type {any} */ (ui);
 
@@ -52,7 +52,7 @@ export function playground() {
     memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel, memBackfillControl,
     memResultsTable, memSummary, commandsDoc,
     memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h, store,
-    md, mdDoc, mdBlock, esc, setHtml, statusPill,
+    md, mdDoc, esc, setHtml, statusPill,
     phaseOf,
   } = /** @type {any} */ (ui);
 

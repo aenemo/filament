@@ -416,7 +416,7 @@ export const FORK_REFUSALS = Object.freeze({
   agent: "Not run: a sub-agent launches none of its own — do the work yourself.",
   wait: "Not run: a sub-agent launches none of its own, so it has nothing to wait for — carry on with the task.",
   [THREAD]: "Not run: threads of this chat are the main agent's to start. As its fork, carry on with the task.",
-  [FLOW_NAME]: "Not run: a flow beside this chat is the main agent's to draw. As its fork, carry on with the task.",
+  [FLOW_NAME]: "Not run: a workflow beside this chat is the main agent's to draw. As its fork, carry on with the task.",
   [CRAFT_NAME]: "Not run: the skill this chat crafts is the main agent's to write. As its fork, carry on with the task.",
   [COME_BACK]: "Not run: coming back to this chat later is the main agent's to set. As its fork, carry on with the task.",
   [SECRET]: "Not asked: a secret is the main agent's to ask the person for. As its fork, carry on, and put what you need in your report.",

@@ -1,6 +1,6 @@
 ---
 name: filament-agents
-description: Load it when the person asks to run agents side by side, to make or change a saved agent, to plan work as tasks, or why a sub-agent acted as it did. It covers Filament's agents beside the main one: builder and reviewer sub-agents, saved agents and their cards (made, edited, copied and put back step by step in Library › Agents), a chat run as one of them (the model picker's Custom tab), the Agents tab, worktrees and applying their changes, models and effort for them, the card that asks before a builder starts (Parallelize tasks), envelopes and letters, and the task graph with its checklist, checks, checkpoints and notes. Orchestrators, flows and threads have skills of their own: filament-orchestrators, filament-flows, filament-threads.
+description: Load it when the person asks to run agents side by side, to make or change a saved agent, to plan work as tasks, or why a sub-agent acted as it did. It covers Filament's agents beside the main one: builder and reviewer sub-agents, saved agents and their cards (made, edited, copied and put back step by step in Library › Agents), a chat run as one of them (the model picker's Custom tab), the Agents tab, worktrees and applying their changes, models and effort for them, the card that asks before a builder starts (Parallelize tasks), envelopes and letters, and the task graph with its checklist, checks, checkpoints and notes. Orchestrators, workflows and threads have their own skills in filament-orchestrators, filament-workflows and filament-threads.
 ---
 
 # Agents beside the main one, and the plan
@@ -20,6 +20,9 @@ description: Load it when the person asks to run agents side by side, to make or
    used, what each runs on) are the Agents tab's gear.
 
 ## Sub-agents: the `agent` tool
+
+Filament blocks workers in personal Codex Recents by default. Pick a separate profile's model under **Agents
+run on**. Share history only on explicit request. See **filament-coding-agents**.
 
 | Field | What it does |
 | --- | --- |
@@ -68,6 +71,7 @@ description: Load it when the person asks to run agents side by side, to make or
   Settings › Providers. A graph task runs on the main agent's model.
 - Use `list_models` with the same `subagent_type` or `saved_agent`. Check its list and fixed effort.
   Use the requested account's full name or model path. Report exhausted credit before switching.
+  In automatic chats, workers can inherit the answering plan account only while eligible. Paid approval stays with the chat. See **filament-proxy**.
 - `wait` (`seconds`, at most 600) returns when a report lands or a message comes; if it times out while sub-agents are still running, its answer includes one-line live status for each running worker. A `sleep` while one works is refused.
 
 ## Saved agents
@@ -110,10 +114,9 @@ it may use** (the chat's default list, or specific ones) and **Run parallel file
 chat's model picker under **Orchestrators**, never asked by `@` nor launched as a worker (skill
 **filament-orchestrators**).
 
-**Change one**: its **Edit** (the tag stays). A shipped card is yours to change in place, all but its tag; each part
-changed shows *changed* with **Put back**, a newer shipped word **Show** and **Take Filament's**, and **Put back all**
-gives the whole card back. **Make a copy** opens the editor on a card of your own (a new tag). **Delete** takes one of
-the person's away after a sheet asks; a shipped card is never deleted. A plugin's agent has no Edit: **Make a copy** to change it.
+**Edit** keeps the tag. A shipped card shows **Put back** for edits, **Show** and **Take Filament's** for
+updates, and **Put back all**. **Make a copy** gives any card a new tag and lets you edit a plugin's agent.
+**Delete** asks first and only removes your own cards.
 
 **From a shell**, for the person: `filament library agents` lists the cards (whose each is, its models, whether your
 agent uses it); `library agents show <tag>` gives one whole. `filament library agents add qa --name QA --good-for
@@ -139,6 +142,8 @@ will be before making it, and use only the words and models the person wants; `f
   chat (its row for that agent, then its workers' models), the card's, the main agent's model.
   Pass all three when asked. In chat or after `filament chat --chat <id>`, use
   `/subagent provider="Claude Code · Work" model="Opus 5.5" effort=high Review the changes`.
+- Codex worker **Speed** can **Follow chat** where supported, **Inherit** from Codex, or require
+  **Standard** or **Fast**. Turn details show a fallback.
 
 **Run a chat as one (Custom)**: the model picker's **Custom** tab lists the person's and the shipped agents (not a
 plugin's). Picked, from the start or mid-chat, the chat's own agent runs as it (*Name · Backing* on the chip;
@@ -161,11 +166,12 @@ reviewer --chat <id>`. A thread runs as one too: `as`, in its starter's mode.
   card per saved agent, the same pick as the box's @ chip), then the chips under the box: the model, the effort, **Sees** (nothing, folded, its context window,
   a live copy), **May** (a level up to its card's), **Answer** (stays with you, or goes to your agent when done) and
   **More** (your agent waits for it; your agent is told it began). **Enhance** turns rough words into a brief. Nothing
-  starts before Send. `/btw <question>` asks the Reviewer aside.
+  starts before Send. `/btw <question>` asks a read-only fork of this chat with its model and effort. It uses no
+  worker slot or fallback. **Ask** and `/subagent start=ask` still use the Reviewer.
 - **A thread**: what the agent was shown, its calls and answers as they come; its box asks it more. Under an answer:
   **Send to main agent** (*Now*, *With my next message*), **Copy**; **Apply** brings an edit's change in; **Retry** on
   one that failed or was cut off. A question it has waits over its box with **Allow**, **Always allow**, **Deny**.
-- **Delete, for cleanup**: right-click a row, **Delete thread…** or **Delete flow…** (its
+- **Delete, for cleanup**: right-click a row, **Delete thread…** or **Delete workflow…** (its
   worktree and branch stay); asks once, cannot be undone; something at work must be stopped first. A saved agent's
   card in the chat folds to one line; **Hide** takes it off the chat, and the chat menu's **Show N hidden agent cards**
   brings it back. It leaves by itself, once, when its answer reached your agent or its finished thread is opened.
@@ -196,18 +202,15 @@ what it and its workers run on, Orchestrator and Bug Hunter, and what became of 
 
 ## Threads
 
-The `thread` tool starts a chat of its own in the left bar, linked to this one: an advisor on another model, a worker
-that owns a part, a project in another folder, on this machine or another. **Thread or sub-agent** (the agent's rule,
-on every engine): a sub-agent for a bounded job that ends in one answer (a review, a search, one build step); a
-thread for a workstream: work that needs its own sub-agents, the chat's full permissions, its own model, many steps,
-or the person's attention along the way. Its fields and limits, where it works, a thread on another machine, letters
-with its lead, how it shows on the page and `filament threads`: skill **filament-threads**.
+Use a sub-agent for a bounded job with one answer. Use the `thread` tool for a linked chat that needs its own
+model, sub-agents, full chat permissions, many steps or the person's attention. For folders, machines, letters,
+limits and `filament threads`, see **filament-threads**.
 
-## Flows
+## Workflows
 
-Saved agents and orchestrators in steps beside a chat; `/flow <words>` has the agent draft one with the `flow` tool, and only
-the person's **Start** runs it. Drafting, boxes and gates, Start beside or In place, driving one and saved flows: skill
-**filament-flows**.
+Saved agents and orchestrators in steps beside a chat; `/workflow <words>` has the agent draft one with the `flow` tool, and only
+the person's **Start** runs it. Drafting, boxes and gates, Start beside or In place, driving one and saved workflows: skill
+**filament-workflows**.
 
 ## The task graph and the checklist
 

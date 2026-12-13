@@ -106,12 +106,12 @@ test("after a restart: a waiting report wakes its chat, a come-back that came me
     // Chat e's goal drives, and its next round was owed as Filament stopped: kept with the chat, as a turn's end owes it.
     const e = await chat();
     await send(e, "hello");
-    /** @type {any} */ (shim.app).memory.setGoal(e, { ...newGoal("the parser ships", { now: Date.now() }), status: "active", acceptedAt: Date.now(), drive: { on: true, round: 1, cap: 20, halted: null } });
+    /** @type {any} */ (shim.app).memory.setGoal(e, { ...newGoal("the parser ships", { now: Date.now() }), status: "active", slice: "Test the parser", acceptedAt: Date.now(), drive: { on: true, round: 1, cap: 20, halted: null } });
     shim.app.memory.archive?.mergeMeta(e, { goalOwed: true });
     // Chat f's goal drove too, its round owed — but its 2 hours ran out while Filament was down (11-10).
     const f = await chat();
     await send(f, "hello");
-    /** @type {any} */ (shim.app).memory.setGoal(f, { ...newGoal("the docs ship", { now: Date.now() }), status: "active", acceptedAt: Date.now(), drive: { on: true, round: 3, cap: 20, since: Date.now() - DRIVE_MS - 60_000, halted: null } });
+    /** @type {any} */ (shim.app).memory.setGoal(f, { ...newGoal("the docs ship", { now: Date.now() }), status: "active", slice: "Review the docs", acceptedAt: Date.now(), drive: { on: true, round: 3, cap: 20, since: Date.now() - DRIVE_MS - 60_000, halted: null } });
     shim.app.memory.archive?.mergeMeta(f, { goalOwed: true });
     // Chat g had a waking report too — but the person last wrote in it two days ago (FabeleHelper's of 11-10).
     const g = await chat();

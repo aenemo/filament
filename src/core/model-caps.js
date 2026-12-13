@@ -7,7 +7,7 @@
 //   agent     the window alone: what a coding agent named at the end of its turns (its account's, else another's)
 //   endpoint  the provider's own model listing, captured at the last Refresh (Anthropic's states reasoning levels and
 //             thinking; many state the window and the output ceiling; OpenRouter's and Mistral's state tools; nobody
-//             lists fast mode; a coding agent's states the levels its session offered for the model it opened on), and
+//             lists provider Fast mode; a coding agent's can state its levels and per-turn speed offers), and
 //             the output ceiling a provider stated as it refused a request that asked for more
 //   rules     the Rules page: effort.modelCaps for the levels, speed.models for Anthropic's fast mode
 //   builtin   Filament's shipped tables (model-traits.js, PRICING_DEFAULTS)
@@ -21,10 +21,15 @@ import { traitsOf } from "./model-traits.js";
 import { isList } from "./lists.js";
 import { contextWindowWithSource, rowFieldFor, fastMultiplierFor, flexMultiplierFor, maxOutputWithSource } from "./pricing.js";
 
+/** Which agents use the Codex per-turn speed setting. The live offer still decides which values are available.
+ * @param {{type?: string} | null | undefined} upstream */
+export const takesCodexSpeed = (upstream) => upstream?.type === "codex";
+
 /** `agent`: a window a coding agent named itself (routing's `agentWindowOf`). @typedef {"operator" | "agent" | "endpoint" | "rules" | "builtin" | null} CapSource */
 /**
  * @typedef {{
  *   upstream: string | null, sent: string, wire: "anthropic" | "openai" | null, agent: boolean, levelInPlace: boolean,
+ *   codexSpeed?: import("./routing.js").CodexSpeedOffer,
  *   effort: { levels: string[] | null, source: CapSource, default: string | null, defaultSource: CapSource },
  *   fast: { available: boolean, declared: boolean | null, source: CapSource, multiplier: number | null, multiplierSource: CapSource,
  *     params: Record<string, unknown> | null, missing?: "params" },
@@ -210,6 +215,7 @@ export function capsAt(cfg, up, sent, rules = mergeRules(cfg?.rules, up?.rules))
     // may refuse the entry or drop it and lose the level; another machine's Filament sends the model on to a provider
     // this one cannot name; a coding agent sets its own level.
     levelInPlace: up?.type === "anthropic",
+    ...(agent && takesCodexSpeed(up) ? { codexSpeed: listed?.codexSpeed ?? { supported: false, fast: false, default: null } } : {}),
     effort: effortOf(row, listed, rules, name, traits),
     fast: fastOf(row, cfg, up, sent, name, wire, rules),
     flex: flexOf(row, cfg, up, sent, wire),

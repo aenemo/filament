@@ -51,7 +51,7 @@ import { wireFormatOf } from "../../core/turn-adapter.js";
 import { cutReportOfRun } from "../../core/run-work.js";
 import { isArtifactName } from "../../core/artifacts.js";
 import { parseModelSuffix } from "../../core/shaping.js";
-import { callRoom, findUpstream, outputCeiling, withoutEffort } from "../../core/routing.js";
+import { callRoom, findUpstream, outputCeiling, withoutEffort, workerSpeed } from "../../core/routing.js";
 import { imageBlock } from "../../core/media.js";
 import { attachments, fileBlocks } from "./attach.js";
 import { estimateBodyTokens, estimateTokens, fittedMaxTokens } from "../../core/tokens.js";
@@ -65,8 +65,9 @@ import { failingAt, newWatchState, uncheckedAt, watchStep } from "../../core/wat
 import { MERGE_RETURNS, commandPassed } from "../../core/task-graph.js";
 import { byCardProblem, poolName, poolNote, poolOf, poolProblem, poolRoom, poolTotal, seatFree, seatsOf, slotsBusy, takeSeat, waitSeat } from "../../core/pool.js";
 import { slotFree, slotOf, slotWords, slotsOf } from "../../core/slots.js";
-import { SUBAGENT_EFFORTS, isAgentUpstream } from "../../core/schema.js";
+import { CODEX_SPEEDS, SUBAGENT_EFFORTS, isAgentUpstream, isMachineUpstream } from "../../core/schema.js";
 import { agentKey } from "../../core/catalogues.js";
+import { takesCodexSpeed } from "../../core/model-caps.js";
 import { changeSource, heldInChange } from "../sessions/changes-view.js";
 import { sideLineMostNow, sideLineMostOf, sideLineOf } from "../sessions/compaction.js";
 import { ASSUMED_WINDOW } from "../sessions/compactor.js";
@@ -402,6 +403,7 @@ const sinceBlock = (v, r, w) =>
  * @property {(o: { chainId: string, launchedBy: string | null, agentId: string, agentType: string, model: string, sentModel: string, task: string, report: string, calls: { tool: string, input: string, ok: boolean }[] }) => void} [reported]
  *   what an exchange that ended done found, for memory to read off the request path (HarnessV3-Memory M7-D17)
  * @property {(model: string, wire?: string) => string | null} modelProblem  why a name cannot run a sub-agent, null when it can
+ * @property {(model: string) => string | null} [workerProblem]  a refusal specific to workers on this account
  * @property {(model: string) => import("../../core/pool.js").ModelFacts & { at?: { upstream: string, model: string, name?: string } | null, seen?: { cap: number, from: "headers" | "429", liftsAt?: number } | null }} [modelFacts]
  *   that, and how many agents the model's provider takes at once (what a 429 of its taught — never its rate-limit
  *   headers, a minute's requests: health.learnedCeiling): what a row of the session's pool lends (HarnessV4_Tasks E15 step 8); `at`, the source its name lands on
@@ -430,6 +432,8 @@ const sinceBlock = (v, r, w) =>
  * @property {(chainId: string) => boolean} [holdsWriters]  whether a sub-agent the chat's agent launches that may change
  *   files waits on a card for the person's yes — Parallelize tasks off for the chat, its own switch or else Settings ›
  *   Experimental's (held-launch.js, the owner's of 11-14 and 11-16)
+ * @property {(chainId: string, model: string, answeredBy: string) => boolean} [sameAccount]  the idle chat still selects the same connection
+ * @property {(chainId: string, turn: number, compaction: number) => boolean} [sameConversation]  no rewind, compaction or newer exchange since the fork point
  * @property {(chainId: string) => number | null} [newestTurn]  the session's newest turn as its archive numbers it, null
  *   before its first: a card for sub-agents that change files follows it (held-launch.js)
  * @property {(chainId: string, list: SavedDelivery[]) => void} [saveQueue]  the session's messages not yet read by its
@@ -822,6 +826,7 @@ const modelsKept = (v) => {
     // The effort picked over its rows' and each row's own, as its launch kept them (the review of e5e7a75a0): a run
     // given back after a restart moves at its next row's too. One kept before them has none.
     ...(v.named !== undefined ? { named: typeof v.named === "string" && v.named ? v.named : null } : {}),
+    ...(v.speeds && typeof v.speeds === "object" && !Array.isArray(v.speeds) ? { speeds: Object.fromEntries(Object.entries(v.speeds).filter(([k, s]) => k && typeof s === "string" && CODEX_SPEEDS.includes(s)).map(([k, s]) => [k, String(s)])) } : {}),
     ...(v.efforts && typeof v.efforts === "object" && !Array.isArray(v.efforts) ? { efforts: Object.fromEntries(Object.entries(v.efforts).filter(([k, e]) => k && typeof e === "string").map(([k, e]) => [k, String(e)])) } : {}),
     // The model its list's nameless row stood for at its launch (the review of 3664a7358): its lead's, for a worker.
     ...(typeof v.main === "string" && v.main ? { main: v.main } : {}),
@@ -850,7 +855,7 @@ const actedBy = (sa, e) => {
   return !LOOK_KINDS.has(kind) && !(sa.may === "read" && sa.engine !== "acp" && kind.startsWith("shell"));
 };
 /**
- * @typedef {{ list: string[], passed: { model: string, why: string }[], failed: { model: string, why: string, exchange: number }[], effort: string, asked: boolean, named?: string | null, efforts?: Record<string, string>, main?: string }} CardModels
+ * @typedef {{ list: string[], passed: { model: string, why: string }[], failed: { model: string, why: string, exchange: number }[], effort: string, asked: boolean, named?: string | null, efforts?: Record<string, string>, speeds?: Record<string, string>, main?: string }} CardModels
  *   the rows a sub-agent runs on one of (the owner's priority list of 10-19; every list since the owner's plan of 11-05:
  *   its card's — this chat's rows for it, else its card's —, the chat's list): the list, first choice
  *   first; those its launch passed, each with why; those its provider failed it on, by exchange, each with why — its
@@ -886,6 +891,7 @@ const actedBy = (sa, e) => {
  * @property {string} model
  * @property {SeatOf | null} [seat]
  * @property {CardModels | null} [models]
+ * @property {string} [codexSpeed]
  * @property {SubagentEffort | null} [effort]
  * @property {string | null} [wire]
  * @property {"side" | "workers"} [list]
@@ -990,7 +996,11 @@ const actedBy = (sa, e) => {
  * @property {number} [spentUsd]
  */
 /**
+ * @typedef {{ turn: number, name: string, upstream: string, settings: WeakRef<object>, compaction: number, ask: import("../../adapters/agents/turn-bridge.js").SideFork | null }} AgentCheckpoint
+ */
+/**
  * @typedef {object} CacheSnapshot  the main agent's newest request, while the provider may still cache its prefix
+ * @property {{ turn: number, compaction: number, upstream: string, effort: string | null, window: number, settings: WeakRef<object> }} [parent]  identity confirmed by the last completed call
  * @property {any} body  the request as sent, with its reply appended once the turn is over (a fork's base)
  * @property {Record<string, string>} headers  a fork's headers: the tick's quiet memory, the developer's lineage
  * @property {number} sentAt  when the request went out (a cache hit renews the provider's timer from then)
@@ -1030,7 +1040,7 @@ const actedBy = (sa, e) => {
  * @property {string | null} [effort]  the effort it runs at (E23-D5): one of SUBAGENT_EFFORTS, `model` for none;
  *   missing, the main agent's (`model.effort`, the owner's word of 11-05). It runs at the highest level its model takes
  *   at or below it
- * @property {{ model: string, effort?: string | null }[]} [among]  an agent's launch that named a model of the list the
+ * @property {{ model: string, effort?: string | null, codexSpeed?: string }[]} [among]  an agent's launch that named a model of the list the
  *   person set (the owner's of 11-19): the rows of it that serve that model, in the list's order — run as a card's
  *   models are, the first with room at its row's effort, a failure moving down them; `model` is left for the words
  * @property {string | null} [chose]  the launch's words on its choice of model (core/model-choice.js `Choice.note`) —
@@ -1181,6 +1191,7 @@ const keptSkills = (v) =>
  *   `cutReportOfRun`), said as such (the transcript audit, 2026-10-23)
  * @property {AgentHeld} [held]  a coding agent's: what its context held as the exchange ended
  * @property {string} [agentModel]  a coding agent's: the model its agent says answered the exchange
+ * @property {import("../../core/routing.js").CodexSpeedReceipt} [codexSpeed]
  * @property {OtherModel} [otherModel]  a coding agent's: that model, where it is not the one the sub-agent was launched on
  */
 /**
@@ -1188,8 +1199,9 @@ const keptSkills = (v) =>
  * `weighModel`): `chosen` as sent to the agent, `answered` as the agent said it.
  * @typedef {{ chosen: string, answered: string }} OtherModel
  */
-/** An outcome's `agentModel` and `otherModel` as kept or handed over: nothing where it names none. @param {any} v @returns {{ agentModel?: string, otherModel?: OtherModel }} */
+/** The agent's answer as kept or handed over. @param {any} v @returns {{ agentModel?: string, otherModel?: OtherModel, codexSpeed?: import("../../core/routing.js").CodexSpeedReceipt }} */
 const answeredKept = (v) => ({
+  ...workerSpeed(v),
   ...(v?.agentModel ? { agentModel: String(v.agentModel) } : {}),
   ...(v?.otherModel?.chosen && v?.otherModel?.answered ? { otherModel: { chosen: String(v.otherModel.chosen), answered: String(v.otherModel.answered) } } : {}),
 });
@@ -1216,8 +1228,10 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  * @property {string | null} [stoppedBy]  who stopped the run, when a stop ended it (its loop's `stoppedBy`)
  * @property {import("../../core/task-graph.js").TaskReport | null} [taskReport]  a graph task's sub-agent's report
  * @property {import("../../core/failure.js").Failure | null} [failure]  why its run failed, when it did
+ * @property {boolean} [workerBlocked]  the account refused this worker before its first prompt
  * @property {AgentHeld | null} [held]  a coding agent's run: what its context held as it ended
  * @property {string | null} [agentModel]  a coding agent's run: the model its agent says answered
+ * @property {import("../../core/routing.js").CodexSpeedReceipt} [codexSpeed]
  * @property {OtherModel | null} [otherModel]  a coding agent's run: both names where that is not the model it asked for
  * @property {any[]} [start]  a coding agent's run whose earlier exchanges gave way before its prompt went (acp-turn.js
  *   `exchangesGiveWay`): the messages it went from — a fresh session's seed — which a next try of the exchange goes
@@ -1356,6 +1370,7 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  *   where its launch or its card named the model, for a fork, and for one that started by itself
  * @property {CardModels | null} [models]  its card's models, where the card names more than one and its launch named
  *   none: the one it runs on is among them
+ * @property {string} [codexSpeed]  its launch row’s override, kept for follow-ups
  * @property {SubagentEffort | null} effort  the effort it runs at (HarnessV4_Tasks E23-D5); null for a fork, which runs
  *   as the main agent's request does
  * @property {string | null} wire  the name its requests carry where its effort changes it (`kimi/kimi-k3-high`, Cursor's
@@ -1589,7 +1604,7 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  *   agent's, before its bridge says)
  */
 /**
- * @typedef {{ queue: Delivery[], sealed: Delivery[], envelopes: number, turn: LiveTurn | null, paused: boolean, warm: CacheSnapshot | null, warmTimer: ReturnType<typeof setTimeout> | null, folder: string[], said: Set<string>, backs: Map<string, () => void>, after: (() => void)[], opens?: boolean }} ChainState
+ * @typedef {{ queue: Delivery[], sealed: Delivery[], envelopes: number, turn: LiveTurn | null, paused: boolean, side?: AgentCheckpoint | null, warm: CacheSnapshot | null, warmTimer: ReturnType<typeof setTimeout> | null, folder: string[], said: Set<string>, backs: Map<string, () => void>, after: (() => void)[], opens?: boolean }} ChainState
  *   one session as the registry keeps it (`chains`)
  */
 /**
@@ -1798,6 +1813,9 @@ const compactionHow = (e) =>
     : [e.manual ? "on the developer's request" : "", e.by ? `summarized by ${e.by}` : ""].filter(Boolean).join(", ") || "at its compaction line";
 /** @param {any} json */
 const textOf = (json) => (Array.isArray(json?.content) ? json.content.filter((b) => b?.type === "text").map((b) => String(b.text || "")).join("\n").trim() : "");
+/** @param {string} text */
+const questionWords = (text) => `Answer this side question using the conversation so far. Give only the answer. Do not use tools or take any action.\n\n${text}`;
+
 /** @typedef {{ input: number, cacheRead: number, cacheWrite: number, output: number }} TokenUsage */
 /** The provider's token counts on an Anthropic-format reply — a fork's proof of what it read from the cache. @param {any} json @returns {TokenUsage | null} */
 const usageOf = (json) => {
@@ -2697,6 +2715,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     seat: sa.seat,
     ...(sa.models ? { models: sa.models } : {}),
     ...(sa.effort ? { effort: sa.effort } : {}),
+    ...(sa.codexSpeed ? { codexSpeed: sa.codexSpeed } : {}),
     ...(sa.wire ? { wire: sa.wire } : {}),
     list: sa.list,
     description: sa.description,
@@ -2856,6 +2875,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       model: t.model,
       // A follow-up runs on the model and the effort its launch gave it (E23-D5), after a restart too.
       effort: effortKept(t.effort),
+      ...(t.codexSpeed && CODEX_SPEEDS.includes(t.codexSpeed) ? { codexSpeed: t.codexSpeed } : {}),
       wire: typeof t.wire === "string" && t.wire ? t.wire : null,
       list: t.list === "workers" ? "workers" : "side",
       seat: t.seat ? { pooled: true, named: t.seat.named === true, skipped: (Array.isArray(t.seat.skipped) ? t.seat.skipped : []).map((k) => ({ model: String(k.model), why: String(k.why) })) } : null,
@@ -4608,7 +4628,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
   const freshWords = (sa) => {
     const resolved = workerListFor(sa.chainId, cardOf(sa.card.tag), null);
     const models = resolved.list?.models || [];
-    const own = models.find((m) => !ctx?.modelProblem(m)) || "";
+    const own = models.find((m) => !workerProblem(m)) || "";
     if (models.length) {
       if (resolved.from === "card") {
         if (models.length > 1) return own ? `as a new sub-agent, which runs on its card's first model that can, ${own}` : `once one of its card's models (${listed(models)}) can run`;
@@ -5329,8 +5349,9 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     try {
       // Its chat there is kept the moment it is made: a restart here before its run began finds it, and stops it there.
       // The sending chat's mode as this message goes, where its launch fixed none (the owner's of 11-10).
-      const mode = rem.fixed || permissionMode(settingsOf(sa.chainId).doc?.loop?.permissions);
-      const fin = await remote.turn(rem, { content: remoteContent(messages, rem.held ?? 0), signal, title: sa.description, mode, onEvent, onAsk, onChat: () => changed(sa), onAway, words: shown?.words ?? null });
+      const { doc } = settingsOf(sa.chainId);
+      const mode = rem.fixed || permissionMode(doc?.loop?.permissions);
+      const fin = await remote.turn(rem, { content: remoteContent(messages, rem.held ?? 0), signal, title: sa.description, mode, codexSpeed: sa.codexSpeed, inheritedSpeed: inheritedSpeedFor(sa, doc), onEvent, onAsk, onChat: () => changed(sa), onAway, words: shown?.words ?? null });
       if (sa.run) sa.run.wrote = false;
       if (rem.model) sa.model = rem.model;
       shown?.end(fin.status);
@@ -5624,6 +5645,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       // work as unchecked as it was.
       if (checked?.ran && !checked.stopped) sa.checked = { command: (failed || checked.runs[checked.runs.length - 1]).command, exit: failed ? failed.exit : 0, head: sa.work?.head ?? null };
       sa.status = o.status;
+      // A refusal or stop while queued never took a seat. A retry must count as a new occupant.
+      sa.waiting = null;
       // Its slot is free: a worker that waits for one may start (team_v2_plan §5.7).
       pumpSlots();
       sa.convo = convoOf(fin, messages, o);
@@ -5817,7 +5840,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * a card's models are: their names in order — "" the main agent's model, `main` — and the efforts they say, a model's
    * the first of its rows says, as the chat's list (`seatsOf`); null where it sets none.
    * @param {unknown} rows @param {string | null | undefined} main
-   * @returns {{ models: string[], efforts: Record<string, string> } | null}
+   * @returns {{ models: string[], efforts: Record<string, string>, speeds?: Record<string, string> } | null}
    */
   const chatRowsOf = (rows, main) => {
     if (!Array.isArray(rows) || poolProblem(rows)) return null;
@@ -5825,14 +5848,17 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const models = [];
     /** @type {Record<string, string>} */
     const efforts = {};
+    /** @type {Record<string, string>} */
+    const speeds = Object.create(null);
     for (const r of rows) {
       const m = poolName(r.model) || poolName(main);
       if (!m) continue;
       const had = models.find((x) => x.toLowerCase() === m.toLowerCase());
       if (!had) models.push(m);
+      if (r.codexSpeed) speeds[had || m] ??= r.codexSpeed;
       if (r.effort && !efforts[had || m]) efforts[had || m] = String(r.effort);
     }
-    return models.length ? { models, efforts } : null;
+    return models.length ? { models, efforts, speeds } : null;
   };
   /** A chat's own rows for a card, as its settings hold them. @param {any} doc @param {string} tag @returns {unknown} */
   const byCardIn = (doc, tag) => {
@@ -5867,7 +5893,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    */
   const readsOnly = (sa) => sa.may === "read" || (sa.remote ? sa.remote.fixed === "read-only" : sa.mode === "read-only");
   /** Whether a pool row list is Filament's bare default (the chat's model alone, no effort). @param {unknown} rows */
-  const isBarePool = (rows) => Array.isArray(rows) && rows.length === 1 && !poolName(rows[0]?.model) && !rows[0]?.effort;
+  const isBarePool = (rows) => Array.isArray(rows) && rows.length === 1 && !poolName(rows[0]?.model) && !rows[0]?.effort && !rows[0]?.codexSpeed;
   /**
    * The worker model list in force for `card` on `chainId` when a launch names no model, following the 7-step
    * precedence (core/worker-model.js):
@@ -5957,20 +5983,22 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     return taken.ok ? { model: taken.model, own: seats.find((s) => s.model === taken.model)?.own === true } : null;
   };
   /** @param {string} chainId @param {string | null} main @param {ReturnType<typeof listIn>} l */
-  const seatsOfList = (chainId, main, l) =>
+  const seatsOfList = (chainId, main, l, checkWorkers = true) =>
     seatsOf(l.rows, {
       main: poolName(main || l.chat.main()),
-      facts: factsOf,
+      facts: (m) => factsOf(m, checkWorkers),
       running: (k) => l.counted.filter((s) => seatKey(s.model) === k).length,
       key: seatKey,
     });
+  /** @param {string} m @param {string} [wire] */
+  const workerProblem = (m, wire) => ctx?.modelProblem(m, wire) || ctx?.workerProblem?.(wire || m) || null;
   /**
    * A model's facts as a seat reads them, with its slots across Filament (team_v2_plan TV2-D8).
-   * @param {string} m @returns {import("../../core/pool.js").ModelFacts}
+   * @param {string} m @param {boolean} checkWorkers @returns {import("../../core/pool.js").ModelFacts}
    */
-  const factsOf = (m) => {
+  const factsOf = (m, checkWorkers) => {
     const f = ctx?.modelFacts?.(m) || { problem: ctx?.modelProblem(m) || null, limit: null };
-    return { problem: f.problem, limit: f.limit, shared: slotNow(m, f) };
+    return { problem: f.problem || (checkWorkers && ctx?.workerProblem?.(m)) || null, limit: f.limit, shared: slotNow(m, f) };
   };
   /**
    * A model's slots now (core/slots.js): where its name lands, the number set there or the default, cut to a ceiling
@@ -6044,7 +6072,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     for (const model of m.list) {
       if (seatKey(model) === seatKey(sa.model) || m.failed.some((f) => f.exchange === at && seatKey(f.model) === seatKey(model))) continue;
       if (sa.work && !!ctx?.agentOf?.(model) !== acp) continue;
-      if (ctx?.modelProblem(model) || roomProblem(model, seats)) continue;
+      if (workerProblem(model) || roomProblem(model, seats)) continue;
       // Older runs kept only one effort for the list.
       const level = doc ? m.named || m.efforts?.[model] || null : m.effort;
       const effort = atEffort(model, level, doc, doc?.model?.name || ctx?.session(sa.chainId)?.model, doc ? !!level : m.asked);
@@ -6054,7 +6082,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
   };
   /**
    * The model a run its provider failed goes on to (`nextRow`), or null: a run whose list names more than one, which its
-   * provider ended — never one stopped, cut, or that ran a call that may have acted (`actedBy`: a write, an edit, a
+   * provider ended or whose account refused the initial launch. Never one stopped, cut, or that ran a call
+   * that may have acted (`actedBy`: a write, an edit, a
    * command, an MCP server's tool, the browser's — the reviews of e5e7a75a0 and 3664a7358), whose message sent anew
    * would do it twice.
    * The failed model is kept with why (`CardModels.failed`, `Exchange.moved`) where the run goes on.
@@ -6066,8 +6095,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const m = sa.models;
     const fin = run.finished;
     const ex = sa.exchanges.at(-1);
-    if (!m || !ex || !fin || fin.status === "done" || !fin.failure?.cause || fin.stoppedBy || run.stoppedBy || run.acted) return null;
-    if (signal.aborted) return null;
+    if (!m || !ex || !fin || fin.status === "done" || fin.stoppedBy || run.stoppedBy || run.acted || signal.aborted) return null;
+    if (fin.workerBlocked ? sa.exchanges.length !== 1 : !fin.failure?.cause) return null;
     const row = nextRow(sa);
     if (!row) return null;
     // Its turn gone on after a pause, or gone, takes what the next try says (`goingOnUnder`).
@@ -6082,6 +6111,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     log("info", `sub-agent ${sa.id}: ${sa.model} failed (${why}); it goes on to its list's next model, ${next}`);
     m.effort = wanted;
     Object.assign(sa, runName(next, ran));
+    sa.codexSpeed = m.speeds?.[next];
     sa.effort = ran ? { level: ran.level, wanted, levels: ran.levels, spelled: ran.spelled } : null;
     sa.slot = slotNow(next)?.key ?? null;
     sa.engine = ctx?.agentOf?.(next) ? "acp" : "loop";
@@ -6098,7 +6128,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
   /**
    * The workers waiting for room (team_v2_plan §5.7), first come first: each starts once its model's slots and its
    * chat's list have room. By id, each with its start.
-   * @type {Map<string, () => void>}
+   * @type {Map<string, (refusal?: string | null) => void>}
    */
   const waiters = new Map();
   /** The look again while workers wait: a provider's lower ceiling lifts with time, and a setting may change. */
@@ -6121,7 +6151,11 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     for (const [id, go] of [...waiters]) {
       const sa = subs.get(id);
       if (!sa || sa.status !== "running") waiters.delete(id);
-      else if (hasRoom(sa)) go();
+      else {
+        // Revoking worker history can remove the last seat while a box waits. No slot can clear that refusal.
+        const refusal = ctx?.workerProblem?.(sa.wire || sa.model);
+        if (refusal || hasRoom(sa)) go(refusal);
+      }
     }
     if (waiters.size && !waitLook) {
       waitLook = setInterval(pumpSlots, SLOT_LOOK_MS);
@@ -6145,9 +6179,10 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       };
       if (signal?.aborted) return stop();
       signal?.addEventListener("abort", stop, { once: true });
-      waiters.set(sa.id, () => {
+      waiters.set(sa.id, (refusal) => {
         signal?.removeEventListener("abort", stop);
         waiters.delete(sa.id);
+        if (refusal) return reject(new Error(refusal));
         sa.waiting = null;
         changed(sa);
         resolve();
@@ -6178,7 +6213,9 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    */
   const ceilingOf = (chainId, main = null, list = "side", own = null, also = /** @type {string | readonly string[]} */ (""), reading = chatOf(chainId)) => {
     const l = listIn(chainId, list, null, own, reading);
-    const seats = seatsOfList(chainId, main, l);
+    // The graph waits for occupied slots. A worker policy refusal must reach launch or resume
+    // so it is reported to the planner. Releasing a slot cannot clear it.
+    const seats = seatsOfList(chainId, main, l, list !== "workers");
     const max = poolTotal(seats) + outsideTotal(chainId, main, l, seats, also);
     return { max, running: l.counted.length, seats, which: l.which, counted: l.counted };
   };
@@ -6213,11 +6250,11 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * The model an agent that takes no seat runs on where neither its launch nor its card names one (one that started
    * by itself, AG-239; Enhance): the pool's first row that can run — with the effort it says (the review of 11-05) —,
    * else the main agent's.
-   * @param {string} chainId @param {string | null} [main] @returns {{ model: string, effort: string | null }}
+   * @param {string} chainId @param {string | null} [main] @returns {{ model: string, effort: string | null, codexSpeed?: string }}
    */
   const unseatedSeat = (chainId, main = null) => {
     const s = seatsIn(chainId, main).find((x) => x.model && !x.problem);
-    return s ? { model: s.model, effort: s.effort } : { model: poolName(main || ctx?.session(chainId)?.model), effort: null };
+    return s ? { model: s.model, effort: s.effort, codexSpeed: s.codexSpeed } : { model: poolName(main || ctx?.session(chainId)?.model), effort: null };
   };
   /** @param {string} chainId @param {string | null} [main] */
   const unseatedModel = (chainId, main = null) => unseatedSeat(chainId, main).model;
@@ -6356,6 +6393,15 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const main = String(at.model || (at.chainId ? ctx?.session?.(at.chainId)?.model : "") || "");
     return main ? ctx?.agentOf?.(main) || null : null;
   };
+  /** A Codex speed stored for an inactive model is no request to apply it to a worker.
+   * @param {Subagent} sa @param {any} doc */
+  const inheritedSpeedFor = (sa, doc) => {
+    const speed = doc?.model?.codexSpeed;
+    if (!speed) return;
+    if (speed === "inherit" && (ctx?.settingFrom?.(sa.chainId, "model.codexSpeed") ?? "default") === "default") return;
+    const id = preferFor({ chainId: sa.chainId, model: doc.model.name });
+    return id && takesCodexSpeed(findUpstream(config(), id)) ? speed : undefined;
+  };
   /**
    * A launch's own fields for the model and the effort a launcher names (E23): `model` and `chose` where it names a
    * model or a provider, `effort` where it names one — or why that model cannot run, in the choice's words. Every
@@ -6382,12 +6428,12 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * not known. Each row by its model — the nameless one's the main agent's, `main` — at the effort its first row says;
    * `words`, the list as an agent is told it. Null where the person set none.
    * @param {string} chainId @param {any} card @param {string | null} main
-   * @returns {{ rows: { model: string, effort: string | null }[], words: string } | null}
+   * @returns {{ rows: { model: string, effort: string | null, codexSpeed?: string }[], words: string } | null}
    */
   const boundListOf = (chainId, card, main) => {
     const { sub } = settingsOf(chainId);
-    /** @param {{ models: string[], efforts: Record<string, string> } | null} l @param {string} words */
-    const of = (l, words) => (l?.models.length ? { rows: l.models.map((m) => ({ model: m, effort: l.efforts[m] || null })), words } : null);
+    /** @param {{ models: string[], efforts: Record<string, string>, speeds?: Record<string, string> } | null} l @param {string} words */
+    const of = (l, words) => (l?.models.length ? { rows: l.models.map((m) => ({ model: m, effort: l.efforts[m] || null, ...(l.speeds?.[m] ? { codexSpeed: l.speeds[m] } : {}) })), words } : null);
     const resolved = workerListFor(chainId, card, main);
     if (resolved.list) {
       const words =
@@ -6416,7 +6462,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * is theirs: one named that is it says nothing, and another is refused (the review of 11-19: a named effort rode the
    * rows that set none). A model off the list is refused in words that say the list. Where the person set none, `choice`.
    * @param {string} chainId @param {any} input @param {{ card: any, model: string | null }} at
-   * @returns {Promise<{ ok: true, fields: { model?: string, chose?: string, effort?: string, among?: { model: string, effort: string | null }[] } } | { ok: false, error: string }>}
+   * @returns {Promise<{ ok: true, fields: { model?: string, chose?: string, effort?: string, among?: { model: string, effort: string | null, codexSpeed?: string }[] } } | { ok: false, error: string }>}
    */
   const agentChoice = async (chainId, input, { card, model }) => {
     const bound = boundListOf(chainId, card, model);
@@ -6426,7 +6472,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const effort = String(input?.effort ?? "").trim().toLowerCase();
     const list = `${bound.words}, which the person set: ${bound.rows.map((r) => `${r.model}${r.effort ? ` at ${r.effort}` : ""}`).join(", then ")}`;
     let rows = bound.rows;
-    /** @type {{ model?: string, chose?: string, among?: { model: string, effort: string | null }[] }} */
+    /** @type {{ model?: string, chose?: string, among?: { model: string, effort: string | null, codexSpeed?: string }[] }} */
     let named = {};
     if (said || at) {
       const c = await chooseModel(said, at || null, null, bound.rows.map((r) => r.model));
@@ -6587,7 +6633,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const list = task ? "workers" : "side";
     // A model the agent named of the list the person set (the owner's of 11-19): the rows that serve it, run as a card's
     // models are below — the first with room, at its row's effort, a failure moving down them.
-    const among = !task && Array.isArray(spec.among) ? spec.among.map((r) => ({ model: poolName(r?.model), effort: r?.effort ? String(r.effort) : null })).filter((r) => r.model) : [];
+    const among = !task && Array.isArray(spec.among) ? spec.among.map((r) => ({ model: poolName(r?.model), codexSpeed: r?.codexSpeed, effort: r?.effort ? String(r.effort) : null })).filter((r) => r.model) : [];
     const wanted = among.length ? "" : poolName(spec.model);
     // Its model: the launch's, else its card's, else the first free seat of the session's pool (AG-233). A fork's is
     // the main agent's, whose seat it takes (AG-237). One that started by itself takes no seat (AG-203, AG-239).
@@ -6613,11 +6659,16 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     // that weighs the person's message aside (the owner's forked steer of 11-04).
     const second = unseated && spec.second === true;
     const weighs = unseated && forkBody && typeof spec.weighs === "string" && spec.weighs ? spec.weighs : null;
-    const liveMain = parentName || doc?.model?.name || session?.model;
+    const liveMain = parentName || (doc?.model?.accountPriority ? session?.model : doc?.model?.name || session?.model);
     const resolvedWorker = forkModel || among.length ? null : workerListFor(chainId, card, liveMain);
     // A graph task under a plain chat's agent runs on the planner's own model (the owner's word of 10-26). Under an
     // active orchestrator, graph tasks follow the full 7-step worker precedence (falling back to the live backing model).
     const ownRows = task && !resolvedWorker?.meta ? PLANNER_ROWS : null;
+    if (ownRows && !wanted && !among.length) {
+      const planner = poolName(main || liveMain);
+      const problem = planner && ctx?.workerProblem?.(planner);
+      if (problem) return { ok: false, error: `This task uses the planner's model (${planner}). Change the chat model or its account settings. ${problem}` };
+    }
     // A flow's box waits for room where another launch is refused (§5.7), as it never fails for want of a seat
     // (HarnessV4_Flow_Plan FL-D20), and so does a graph task's worker or its reader, whose task waits with it rather
     // than failing (the bug hunt of 10-30, SUB-3).
@@ -6627,12 +6678,13 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     // Worker model precedence (core/worker-model.js): explicit launch model/among -> chat per-card (`subagents.byCard`) ->
     // chat-own worker list (`subagents.pool` at session layer) -> active orchestrator per-card (`meta.workers.byCard`) ->
     // active orchestrator default workers (`meta.workers.models`) -> card's own models -> project/global pool -> backing model.
-    const amongList = among.length ? { models: among.map((r) => r.model), efforts: Object.fromEntries(among.flatMap((r) => (r.effort ? [[r.model, r.effort]] : []))) } : null;
+    const amongList = among.length ? { models: among.map((r) => r.model), speeds: Object.fromEntries(among.flatMap((r) => r.codexSpeed ? [[r.model, r.codexSpeed]] : [])), efforts: Object.fromEntries(among.flatMap((r) => (r.effort ? [[r.model, r.effort]] : []))) } : null;
+    /** @type {{ models: string[], efforts: Record<string, string>, speeds?: Record<string, string> } | null} */
     const cardList = forkModel || ownRows ? null : amongList || resolvedWorker?.list || { models: [], efforts: {} };
     const cardModels = forkModel || wanted ? [] : cardList?.models || [];
     const effortMain = doc?.model?.name || session?.model;
     /** @param {string} m */
-    const cardProblem = (m) => ctx?.modelProblem(m) || atEffort(m, effortAsked || cardList?.efforts[m] || null, doc, effortMain).problem;
+    const cardProblem = (m) => workerProblem(m) || atEffort(m, effortAsked || cardList?.efforts[m] || null, doc, effortMain).problem;
     const picked = cardModels.length > 1 ? pickCardModel(among.length ? "The model named" : card.name, cardModels, seats, { unseated, waits, problem: cardProblem }) : null;
     if (picked && !picked.ok) return { ok: false, error: picked.error };
     const own = forkModel || wanted || (picked?.ok ? picked.model : "") || cardModels[0] || "";
@@ -6671,8 +6723,12 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     }
     if (!taken.ok) return { ok: false, error: taken.error };
     const model = taken.model;
+    // A held launch carries the account shown on the card. Recheck it at acceptance.
+    const inherited = !wanted && parentName && model === parentName;
+    if (doc?.model?.accountPriority && (!model || (inherited && withoutEffort(session?.model || "", config()) !== parentName)))
+      return { ok: false, error: "This worker needs the main agent's eligible plan account. Refresh Accounts & limits or send a new chat message to confirm the account." };
     if (!model) return { ok: false, error: `no model to run the sub-agent on: name one, or give the session's pool a model (subagents.pool)` };
-    const problem = ctx?.modelProblem(model) || null;
+    const problem = workerProblem(model);
     if (problem)
       return {
         ok: false,
@@ -6696,6 +6752,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const listed = forkBody || !cardList ? null : cardList.models.find((m) => m.toLowerCase() === model.toLowerCase()) || (cardModels.length ? cardList.models.find((m) => seatKey(m) === seatKey(model)) : null) || null;
     const rowEffort = forkBody ? null : listed ? cardList?.efforts[listed] || null : cardModels.length ? null : freeRow ? freeRow.effort : seats.find((s) => s.key === seatKey(model))?.effort || null;
     const effortPicked = effortAsked || rowEffort;
+    const rowSpeed = forkBody ? undefined : listed ? cardList?.speeds?.[listed] : cardModels.length ? undefined : (freeRow || seats.find((s) => s.key === seatKey(model)))?.codexSpeed;
     // The rows it goes on down where its provider fails it (the owner's plan of 11-05: fallback down the rows): its
     // card's list, else the rows of the list it took its seat from, each with its effort; never where its launch named
     // the model, a fork or one that took no seat.
@@ -6705,6 +6762,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const nameless = poolName(main || inList?.chat.main());
     /** @type {Record<string, string>} */
     const moveEfforts = cardModels.length ? { ...(cardList?.efforts || {}) } : Object.fromEntries(seats.filter((s) => s.model && s.effort).map((s) => [s.model, String(s.effort)]));
+    const moveSpeeds = cardModels.length ? cardList?.speeds || {} : Object.fromEntries(seats.flatMap((s) => s.model && s.codexSpeed ? [[s.model, s.codexSpeed]] : []));
     const { wanted: effortWanted, ran, problem: wireProblem } = forkBody
       ? { wanted: effortPicked || "model", ran: null, problem: null }
       : atEffort(model, effortPicked, doc, effortMain);
@@ -6807,7 +6865,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       ...(task ? { taskCheck: [...(spec.grants?.check || [])], taken: null } : {}),
       ...runName(model, ran),
       seat: !own && taken.pooled ? { pooled: true, named: seats.some((s) => s.named && s.key === seatKey(model)), skipped: taken.skipped } : null,
-      models: moveList.length > 1 ? { list: moveList, passed: picked?.ok ? picked.passed : cardModels.length ? [] : taken.skipped || [], failed: [], effort: effortWanted, asked: !!effortAsked, named: effortAsked, efforts: moveEfforts, ...(nameless ? { main: nameless } : {}) } : null,
+      models: moveList.length > 1 ? { list: moveList, passed: picked?.ok ? picked.passed : cardModels.length ? [] : taken.skipped || [], failed: [], effort: effortWanted, asked: !!effortAsked, named: effortAsked, efforts: moveEfforts, ...(Object.keys(moveSpeeds).length ? { speeds: moveSpeeds } : {}), ...(nameless ? { main: nameless } : {}) } : null,
+      ...(rowSpeed ? { codexSpeed: rowSpeed } : {}),
       effort: ran ? { level: ran.level, wanted: effortWanted, levels: ran.levels, spelled: ran.spelled } : null,
       list,
       slot: slot?.key ?? null,
@@ -6882,7 +6941,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       wait?.had();
       if (worktreeSet && !ownTree) {
         const set = await setsForWork().ready(worktreeSet, cwd);
-        if (worktreeSet !== session?.worktreeSet && set.parentSet !== session?.worktreeSet) throw new Error("The flow's worktree set changed.");
+        if (worktreeSet !== session?.worktreeSet && set.parentSet !== session?.worktreeSet) throw new Error("The workflow's worktree set changed.");
       }
       const missed = ownTree ? await openWork(sa, sa.run?.abort.signal || null, joined?.batch ?? null) : null;
       const copyRoot = workingFolder(sa);
@@ -6955,6 +7014,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const effort = spec.effort ? String(spec.effort).trim().toLowerCase() : null;
     if (effort && !SUBAGENT_EFFORTS.includes(effort)) return { ok: false, error: `effort must be one of ${SUBAGENT_EFFORTS.join(", ")}` };
     const model = spec.model ? String(spec.model).trim() : null;
+    const codexSpeed = model ? boundListOf(chainId, card, spec.prefer || null)?.rows.find((r) => r.model === poolName(model))?.codexSpeed : undefined;
     const p = spec.place;
     /** @type {Subagent} */
     const sa = {
@@ -6973,6 +7033,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       seat: null,
       models: null,
       effort: effort ? { level: effort, wanted: effort, levels: null, spelled: false } : null,
+      ...(codexSpeed ? { codexSpeed } : {}),
       wire: null,
       list: "side",
       slot: null,
@@ -7236,7 +7297,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     // One whose model cannot run now — its provider cannot serve this account, above all (HarnessV3-TaskGraph-v2
     // TG2-D54) — is refused at once, with why and what to do instead: its first round would fail there.
     // One on another machine runs on that machine's models, and takes no seat here.
-    const cannot = by === "self" || sa.remote ? null : ctx?.modelProblem(sa.model, sa.wire || undefined) || null;
+    const cannot = by === "self" || sa.remote ? null : workerProblem(sa.model, sa.wire || undefined);
     if (cannot) {
       const again = againWords(sa);
       return { ok: false, error: `sub-agent ${sa.id} runs on ${sa.model}, and ${cannot}. ${again.charAt(0).toUpperCase()}${again.slice(1)}, or follow it up once it can run.` };
@@ -7316,7 +7377,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     if (sa.status === "running") return "it is still working";
     const gone = convoGone(sa);
     if (gone) return gone;
-    const problem = ctx?.modelProblem(sa.model, sa.wire || undefined) || null;
+    const problem = workerProblem(sa.model, sa.wire || undefined);
     return problem ? `it ran on ${sa.model}, which cannot run an agent now (${problem})` : null;
   }
 
@@ -9007,15 +9068,15 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * names the compaction the fork is part of, for its progress (HarnessV3-FailurePoints §5.1 item 3). The call has no
    * clock (§4 A): `signal` ends it.
    * @param {string} chainId @param {string} instruction
-   * @param {{ model?: string | null, signal?: AbortSignal | null, endsWith?: string | null, window?: number, minTokens?: number, stream?: boolean, textOnly?: boolean, forkFor?: "compaction" | null, retry?: boolean, job?: string | null }} [o]
+   * @param {{ model?: string | null, signal?: AbortSignal | null, endsWith?: string | null, window?: number, minTokens?: number, stream?: boolean, textOnly?: boolean, forkFor?: "compaction" | null, retry?: boolean, job?: string | null, question?: CacheSnapshot | null, images?: import("../../core/media.js").SteerImage[] }} [o]
    * @returns {Promise<{ ok: true, text: string, usage: TokenUsage | null, requestId: string | null } | { ok: false, error: string } | null>}
    */
-  const forkCall = async (chainId, instruction, { model = null, signal = null, endsWith = null, window = 0, minTokens = 0, stream = false, textOnly = false, forkFor = null, retry = false, job = null } = {}) => {
+  const forkCall = async (chainId, instruction, { model = null, signal = null, endsWith = null, window = 0, minTokens = 0, stream = false, textOnly = false, forkFor = null, retry = false, job = null, question = null, images = [] } = {}) => {
     const live = liveTurnOf(chainId);
-    const liveSnap = live?.cache?.() || null;
+    const liveSnap = question ? null : live?.cache?.() || null;
     const snap = liveSnap || chains.get(chainId)?.warm || null;
     const warm = !!snap && snap.cached === true && now() < snap.sentAt + snap.ttlMs;
-    const source = !warm ? null : liveSnap ? live?.fork?.() || null : snap;
+    const source = question || (!warm ? null : liveSnap ? live?.fork?.() || null : snap);
     if (!source) return null;
     if (model && !sameModel(source.body?.model, model)) return null;
     if (endsWith != null) {
@@ -9024,7 +9085,13 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       const lastReply = [...(source.body?.messages || [])].reverse().find((/** @type {any} */ m) => m?.role === "assistant");
       if (!want || !textOf(lastReply).startsWith(want)) return null;
     }
-    const body = { ...source.body, messages: forkMessages(source.body.messages, instruction) };
+    const words = question ? questionWords(instruction) : instruction;
+    const body = { ...source.body, messages: forkMessages(source.body.messages, words) };
+    if (images.length) {
+      const last = body.messages.at(-1);
+      const content = Array.isArray(last.content) ? last.content : [{ type: "text", text: last.content }];
+      body.messages[body.messages.length - 1] = { role: "user", content: [...content, ...images.map((im) => imageBlock(im.mediaType, im.data))] };
+    }
     if (window > 0) {
       const fitted = fittedMaxTokens({ window, request: estimateBodyTokens(body), cap: outputCeiling(config(), source.body.model), floor: minTokens || 1024, thinking: Number(source.body.thinking?.budget_tokens) || 0 });
       if (fitted == null) return null;
@@ -9037,8 +9104,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       got = await withRetries(
         () => {
           sentAt = now();
-          const headers = { ...source.headers, ...(forkFor ? { "x-filament-fork": forkFor } : {}), ...(job ? { "x-filament-job": job } : {}) };
-          return post({ body, headers, signal, ...(stream ? { onDelta: () => {} } : {}) });
+          const headers = { ...source.headers, ...(question ? { "x-filament-fork": "btw" } : forkFor ? { "x-filament-fork": forkFor } : {}), ...(job ? { "x-filament-job": job } : {}) };
+          return post({ body, headers, signal, ...(question ? { reservedUpstream: question.parent?.upstream, forkSettings: question.parent?.settings } : {}), ...(stream ? { onDelta: () => {} } : {}) });
         },
         { tries: retry ? RETRY_TRIES : 1, signal, onWait: (w) => (w ? log("info", `subagents: the ${forkFor ? `${forkFor} ` : ""}fork of ${chainId}: ${w.words}`) : undefined) },
       );
@@ -9050,7 +9117,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const usage = usageOf(r.json);
     // A read renews the provider's lifetime for the prefix: the last turn's request stays warm from the fork on —
     // unless a turn ran while the fork was out, and the session keeps that turn's newer request now.
-    if (!liveSnap && snap && usage?.cacheRead && chains.get(chainId)?.warm === snap) keepWarm(chainId, { ...snap, sentAt });
+    if (!question && !liveSnap && snap && usage?.cacheRead && chains.get(chainId)?.warm === snap) keepWarm(chainId, { ...snap, sentAt });
     if (textOnly && Array.isArray(r.json?.content) && r.json.content.some((/** @type {any} */ b) => b?.type === "tool_use"))
       return { ok: false, error: "the fork called a tool instead of answering" };
     // A reply its provider declined is no answer: what it streamed first must not stand in for a summary.
@@ -9211,7 +9278,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     if (!sa || sa.chainId !== chainId) throw new Error(noSuchSubagent(id));
     const who = sa.asked ? `${sa.card.name} (${sa.id})` : `sub-agent ${sa.id}`;
     if (sa.origin === "self") throw new Error(`${who} started by itself, for the developer: it is theirs to stop, not yours`);
-    if (sa.origin === "flow") throw new Error(`${who} is a box of a flow, and its end is its flow's: it is the developer's to stop — or yours with the flow tool (box, do: stop) where you drive that flow in place`);
+    if (sa.origin === "flow") throw new Error(`${who} is a box of a workflow, and its end is its workflow's: it is the developer's to stop — or yours with the flow tool (box, do: stop) where you drive that workflow in place`);
     const run = sa.run;
     if (sa.status !== "running" || !run) {
       const o = sa.exchanges.at(-1)?.outcome;
@@ -9341,6 +9408,53 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     liveMessages,
     forkCall,
     /**
+     * A question belongs to exactly one exchange. While a new turn is opening, never borrow
+     * the previous turn's snapshot. A worker seat or a different account cannot substitute.
+     * @param {string} chainId @param {string} prompt
+     * @param {{ images?: import("../../core/media.js").SteerImage[], signal?: AbortSignal | null }} [opts]
+     */
+    async btw(chainId, prompt, { images = [], signal = null } = {}) {
+      const live = liveTurnOf(chainId);
+      const snap = live ? live.cache?.() : chains.get(chainId)?.warm;
+      const p = snap?.parent;
+      const refuse = (/** @type {string} */ error) => ({ ok: /** @type {const} */ (false), error });
+      const side = chains.get(chainId)?.side;
+      const name = side?.name || snap?.body?.model;
+      const answeredBy = side?.upstream || p?.upstream;
+      const account = () => !!liveTurnOf(chainId) || !name || !answeredBy || ctx?.sameAccount?.(chainId, name, answeredBy) !== false;
+      if (!account()) return refuse("The selected account changed. Send a message in this chat before asking on the side.");
+      if (side) {
+        if (!side.ask) return refuse("This agent has no isolated fork of this conversation available. The question was not sent.");
+        const ask = side.ask;
+        const current = () => chains.get(chainId)?.side === side && side.ask === ask && side.settings.deref() === config() && account() &&
+          !!ctx?.sameConversation?.(chainId, side.turn, side.compaction);
+        if (signal?.aborted) return refuse("The side question was stopped.");
+        if (!current()) return refuse("The conversation or its connection changed. Wait for the next reply before asking on the side.");
+        try {
+          const answer = await ask(questionWords(prompt), images, signal || new AbortController().signal, current);
+          if (signal?.aborted) return refuse("The side question was stopped.");
+          if (!answer.text.trim()) return refuse("The fork returned no answer.");
+          return { ok: /** @type {const} */ (true), ...answer, upstream: side.upstream, requestId: null };
+        } catch (/** @type {any} */ e) {
+          return refuse(signal?.aborted ? "The side question was stopped." : String(e.message || e));
+        }
+      }
+      if (!p || !snap || !p.upstream || now() >= snap.sentAt + snap.ttlMs)
+        return refuse("There is no current request to fork. Ask after a reply in this chat. A request that Filament had to shorten cannot be forked.");
+      if (p.settings.deref() !== config() || !ctx?.sameConversation?.(chainId, p.turn, p.compaction))
+        return refuse("The conversation or its connection changed. Wait for the next reply before asking on the side.");
+      const provider = findUpstream(config(), p.upstream);
+      if (!provider) return refuse("The account that answered this chat is unavailable.");
+      if (isMachineUpstream(provider)) return refuse("The paired machine cannot confirm the same account for a fork. The question was not sent.");
+      if (isAgentUpstream(provider)) return refuse("A coding agent answered this model call without a session to fork. The question was not sent.");
+      if (signal?.aborted) return refuse("The side question was stopped.");
+      const result = await forkCall(chainId, prompt, { signal, window: p.window, textOnly: true, question: snap, images });
+      if (!result) return refuse("The question and reply do not fit in the same context. Shorten the question or attachments.");
+      if (!result.ok) return result;
+      if (!result.text.trim()) return refuse("The fork returned no answer.");
+      return { ...result, model: String(snap.body.model), effort: p.effort, upstream: p.upstream };
+    },
+    /**
      * A session's running loop opens its door here: the launcher behind its `agent` tool, the inbox it reads at every
      * round, and `close` when the turn ends (reports still waiting move to the session's queue; its newest request is
      * kept for Enhance while the provider may still cache it). `fork` and `cache` are the loop's request as it stands
@@ -9355,7 +9469,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
      * moves.
      * @param {{ chainId: string, runId: string, cwd: string, mode: import("./prompt.js").PermissionMode | null,
      *   readsAs?: import("./prompt.js").PermissionMode | null, model: string, thinking: any,
-     *   runsNow?: (() => { model: string, thinking: any }) | null, fork: LiveTurn["fork"], cache?: LiveTurn["cache"], emit?: LiveTurn["emit"],
+     *   runsNow?: (() => { model: string, thinking: any }) | null, fork: LiveTurn["fork"], cache?: LiveTurn["cache"], side?: AgentCheckpoint | null, emit?: LiveTurn["emit"],
      *   round?: LiveTurn["round"], owes?: (() => Promise<void> | null) | null, before?: TurnSoFar | null,
      *   opens?: (() => boolean | null) | null, attach?: (() => import("./attach.js").AttachFrom) | null }} t
      *   `readsAs`: what each launch of the turn that may only read reads under (`LaunchSpec.readsAs`) — a team's that
@@ -9364,18 +9478,19 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
      *   its text is redacted, the person's pictures of this turn, its folders (attach.js); none where the turn takes none.
      *   `opens`: whether its agent opens envelopes now (`LiveTurn.opens`), so
      *   by default; what it says last is the chat's word on letters while no turn runs
-     * @returns {{ subagents: Subagents, inbox: Inbox, close: (o?: { paused?: boolean, stopped?: boolean }) => TurnSoFar }}  `close` gives the
+     * @returns {{ subagents: Subagents, inbox: Inbox, close: (o?: { paused?: boolean, stopped?: boolean, answered?: boolean }) => TurnSoFar }}  `close` gives the
      *   turn's own background launches and its runs, which a pause hands to its resume; `paused`: it lets go on a pause,
      *   whose resume reads what its workers ask meanwhile (HarnessV3-TaskGraph-v2 TG2-D58); `stopped`: the person stopped
      *   it, or it hung up (`LiveTurn.stopped`)
      */
-    openTurn({ chainId, runId, cwd, mode, readsAs = undefined, model, thinking, runsNow = null, fork, cache = null, emit = null, round = null, owes = null, before = null, opens = null, attach: attachFrom = null }) {
+    openTurn({ chainId, runId, cwd, mode, readsAs = undefined, model, thinking, runsNow = null, fork, cache = null, side = null, emit = null, round = null, owes = null, before = null, opens = null, attach: attachFrom = null }) {
       /** The model and thinking the turn runs on now: what a launch now runs on. */
       const onNow = () => runsNow?.() || { model, thinking };
       const c = chainState(chainId);
       /** @type {LiveTurn} */
       const live = { runId, runs: new Set([...(before?.runs || []), runId]), inbox: c.queue.splice(0), own: new Set(before?.own || []), fork, cache, emit, round, closed: false, stopped: false, halves: [...(before?.halves || [])], wake: new Set(), shown: new Set(), opens: opens || (() => true) };
       c.turn = live;
+      c.side = side;
       // A turn going on after its pause: its card's clock starts over (held-launch.js `pause`).
       if (before) holds.pause(chainId, turnKey(live), false);
       // A letter sealed while no turn ran woke the chat for this turn: it wakes nothing more. It is still `fresh` — this
@@ -9906,7 +10021,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
             const names = own.map((s) => `“${clip(String(s.description || s.id), 60)}”`);
             const parts = [
               own.length === 1 ? `its sub-agent ${names[0]} to report` : own.length ? `its ${own.length} sub-agents ${listed(names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names)} to report` : null,
-              ctx?.flowDriven?.(chainId) ? "the flow it drives" : null,
+              ctx?.flowDriven?.(chainId) ? "the workflow it drives" : null,
               holds.waiting(chainId) ? "your answer on the card for sub-agents that change files" : null,
             ].filter((p) => p != null);
             return parts.length ? `waiting for ${listed(parts)}` : null;
@@ -9925,7 +10040,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
                     live.wake.add(w);
                   }),
         },
-        close({ paused = false, stopped = false } = {}) {
+        close({ paused = false, stopped = false, answered = true } = {}) {
           // The newest request, read before the turn lets go: Enhance forks it while the provider may still cache it.
           const warm = live.cache?.() || null;
           // A turn that ends all the same — a stop, a hang-up — ends the folder's checks still running (TG2-D55); a pause's
@@ -9943,6 +10058,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
           batchNow = null;
           if (c.turn === live) {
             c.turn = null;
+            if (paused || stopped || !answered) c.side = null;
             c.paused = paused;
             // Whether its agent opens envelopes, as the turn ends: the chat's word on letters until its next turn — where
             // the turn came to know it.
@@ -9974,8 +10090,11 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
           // Its newest request is kept first: a side run's task that waited for the turn's end forks from it. A turn that
           // sent no request of Filament's (a coding agent's, one ended before its first) lets the older one go: a fork
           // of it would miss this turn.
-          if (warm) keepWarm(chainId, warm);
-          else letGoWarm(chainId);
+          if (warm) {
+            const last = warm.body?.messages?.at(-1);
+            const pending = last?.role === "assistant" && Array.isArray(last.content) && last.content.some((/** @type {any} */ b) => b?.type === "tool_use");
+            keepWarm(chainId, stopped || paused || !answered || pending ? { ...warm, parent: undefined } : warm);
+          } else letGoWarm(chainId);
           // What waited for the turn's end goes now (`turnOver`).
           if (!paused && !c.turn) turnOver(chainId, c);
           events.publish("subagents", { type: "subagent-cache", chainId });
@@ -10273,7 +10392,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
      */
     seat: (chainId, model) => {
       const name = poolName(model);
-      const problem = ctx?.modelProblem(name) || null;
+      const problem = workerProblem(name);
       if (problem) return { ok: false, error: `the sub-agent cannot run on "${name}": ${problem}` };
       const taken = takeSeat(seatsIn(chainId), { want: name, key: seatKey });
       return taken.ok ? { ok: true } : { ok: false, error: taken.error };
@@ -10565,7 +10684,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
               : resolved.from === "meta-card" ? `${resolved.meta?.name || "the orchestrator"} names it for it`
                 : resolved.from === "meta-workers" ? `${resolved.meta?.name || "the orchestrator"} names it for its workers`
                   : `the ${card.name}'s card names it`;
-        return { model: models.find((m) => !ctx?.modelProblem(m)) || models[0], why };
+        return { model: models.find((m) => !workerProblem(m)) || models[0], why };
       }
       const seat = seatsIn(id).find((s) => s.model && !s.problem);
       if (seat) return { model: seat.model, why: seat.own ? "that chat's own model" : "the first of that chat's models for its agents that can run" };
@@ -11076,7 +11195,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       // (`LaunchSpec.readsAs`); null: the session's as it stands, as for a launch of the person's. `lineMost`: its
       // compaction line's ceiling, as its launch read it — every exchange's run weighs its line under it, never the
       // setting as it stands now.
-      return { id: sa.id, worktreeSet: sa.work?.set?.id || sa.work?.temporary?.id || sa.worktreeSet, ...(fetchLfs ? { fetchLfs } : {}), ...(workspace ? { workspace } : {}), ...(widen ? { widen } : {}), ...(holds ? { holds } : {}), card: { tag: sa.card.tag, name: sa.card.name, thinks: sa.card.thinks, asked: sa.asked, ...(sa.card.toolsOff?.length ? { toolsOff: [...sa.card.toolsOff] } : {}) }, ...(sa.skillsRead ? { skills: sa.skillsRead } : {}), may: sa.may, readsAs: sa.readsAs, readOnly, task: sa.task, fork, workdir, folder: sa.cwd, brief, asks, self, grants: workdir ? sa.grants : null, held, notes: standingNotes(sa), lineMost: sa.lineMost, ...(rateMovesOn ? { rateMovesOn: true } : {}), ...(sa.second ? { second: true } : {}), ...(sa.weighs ? { weighs: sa.weighs } : {}) };
+      return { id: sa.id, ...(sa.engine === "acp" ? { codexSpeed: sa.codexSpeed ?? inheritedSpeedFor(sa, settingsOf(sa.chainId).doc) ?? "inherit", codexSpeedInherited: !sa.codexSpeed } : {}), worktreeSet: sa.work?.set?.id || sa.work?.temporary?.id || sa.worktreeSet, ...(fetchLfs ? { fetchLfs } : {}), ...(workspace ? { workspace } : {}), ...(widen ? { widen } : {}), ...(holds ? { holds } : {}), card: { tag: sa.card.tag, name: sa.card.name, thinks: sa.card.thinks, asked: sa.asked, ...(sa.card.toolsOff?.length ? { toolsOff: [...sa.card.toolsOff] } : {}) }, ...(sa.skillsRead ? { skills: sa.skillsRead } : {}), may: sa.may, readsAs: sa.readsAs, readOnly, task: sa.task, fork, workdir, folder: sa.cwd, brief, asks, self, grants: workdir ? sa.grants : null, held, notes: standingNotes(sa), lineMost: sa.lineMost, ...(rateMovesOn ? { rateMovesOn: true } : {}), ...(sa.second ? { second: true } : {}), ...(sa.weighs ? { weighs: sa.weighs } : {}) };
     },
     /**
      * The check a sub-agent that only reads may run (x20): the commands the graph task it looks at names now, for which

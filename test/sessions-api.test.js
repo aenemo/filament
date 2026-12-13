@@ -17,6 +17,7 @@ import { recallResult } from "../src/app/sessions/recall.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { COMPACTION_SYSTEM } from "../src/app/sessions/compaction.js";
 import { textOfMessage } from "../src/core/messages.js";
+import { estimateTokens } from "../src/core/tokens.js";
 import { until } from "./helpers/wait.js";
 import { HOUSE_ONLY_HEADERS } from "../src/services/house.js";
 import { EventEmitter } from "node:events";
@@ -65,7 +66,7 @@ const fakeReq = () => ({ headers: { "x-api-key": "k" }, method: "POST", socket: 
  * What memoryPrepare + the loop + afterReply do to the archive, without a model: one tool round, then a final — or the
  * final alone (`work` false), a turn of words a fold cannot make smaller.
  */
-function fakePipeline({ resultText = (n) => `contents of file ${n}`, finalText = (n) => `Turn ${n} done.`, gate = null, tail = null, work = true } = {}) {
+function fakePipeline({ resultText = (n) => `contents of file ${n}`, finalText = (n) => `Turn ${n} done.`, gate = null, openGate = null, tail = null, work = true } = {}) {
   const calls = [];
   return {
     calls,
@@ -75,6 +76,7 @@ function fakePipeline({ resultText = (n) => `contents of file ${n}`, finalText =
       const chainId = pre.headers["x-filament-chain"];
       const rid = `req-${calls.length}`;
       const t = archive.beginTurn(chainId, { requestId: rid, model: pre.body.model, upstream: "fake", userMessage: pre.body.messages.at(-1) });
+      if (openGate) await openGate.promise;
       if (work) archive.addWork(t.turnId, [
         { role: "assistant", content: [{ type: "text", text: "Reading." }, { type: "tool_use", id: `t${t.n}`, name: "read", input: { path: `f${t.n}.txt` } }] },
         { role: "user", content: [{ type: "tool_result", tool_use_id: `t${t.n}`, content: resultText(t.n) }] },
@@ -416,6 +418,77 @@ describe("native sessions: the service", () => {
     assert.equal(pipe.calls.at(-1).pre.body.model, "agent/m-high");
     assert.equal(archive.getChain(id).model, "agent/m", "the chain's model column follows model.name");
     assert.equal(sessions.settingsOf(id).effective.model.effort, "high");
+  });
+
+  // (fails before: yes — a turn begun after another agent compacted was treated as already present at the cut)
+  test("a project move checks the coding agent's session on the compaction it actually started from", async () => {
+    const { id } = sessions.create({ cwd: folder, model: "agent/m" });
+    const project = archive.ensureProject(mkdtempSync(join(dir, "compacted-"))).id;
+    const first = archive.beginTurn(id, { userMessage: { role: "user", content: "Look" } });
+    archive.finishTurn(first.turnId, { finalMessage: { role: "assistant", content: "Done" } });
+    const second = archive.beginTurn(id, { userMessage: { role: "user", content: "Check" } });
+    const head = archive.addCompaction(id, { fromTurn: 1, toTurn: 1, summaryText: "Checked", method: "own", detail: { during: 2, by: "Claude Code", how: "agent-own" } });
+    archive.finishTurn(second.turnId, { finalMessage: { role: "assistant", content: "Checked" } });
+    const last = archive.beginTurn(id, { userMessage: { role: "user", content: "Continue" } });
+    archive.finishTurn(last.turnId, { finalMessage: { role: "assistant", content: "Finished" } });
+    archive.mergeTurnMeta(last.turnId, { facts: { upstream: "cx", agentSession: true } });
+    const later = archive.getTurn(last.turnId).ended_at + 2 * 60 * 60_000;
+    const bases = [];
+    const s = createSessions({
+      ...deps(fakePipeline()),
+      now: () => later,
+      agentSelf: /** @type {any} */ ({ holds: ({ base }) => { bases.push(base); return base === head.id; } }),
+    });
+    await assert.rejects(s.moveProject(id, { project, preview: true }, { projectId: () => "outside" }), /coding agent/);
+    assert.deepEqual(bases, [head.id]);
+  });
+
+  // (fails before: yes — the interrupted turn kept its coding agent in cut.held without final reply facts)
+  test("a project move checks the agent that held the interrupted turn across a restart", async () => {
+    const { id } = sessions.create({ cwd: folder, model: "agent/m" });
+    const project = archive.ensureProject(mkdtempSync(join(dir, "interrupted-"))).id;
+    const { turnId } = archive.beginTurn(id, { userMessage: { role: "user", content: "Look" }, running: true, window: "harness" });
+    const at = archive.getTurn(turnId).started_at + 1000;
+    archive.mergeTurnMeta(turnId, { cut: { run: "cut-run", at, rounds: 1, tools: 0, logged: 0, held: { upstream: "cx", tokens: 8300 } } });
+    const s = createSessions({
+      ...deps(fakePipeline()),
+      now: () => at + 2 * 60 * 60_000,
+      agentSelf: /** @type {any} */ ({ holds: ({ upstream }) => upstream === "cx" }),
+    });
+    await assert.rejects(s.moveProject(id, { project, preview: true }, { projectId: () => "outside" }), /coding agent/);
+  });
+
+  // (fails before: yes — the move could win while an earlier send waited to open its folder)
+  test("a project move waits for every send still opening the original folder", async () => {
+    const open = [deferred(), deferred()];
+    let calls = 0;
+    const turns = new SessionTurns();
+    const s = createSessions({
+      ...deps(fakePipeline()), sessionTurns: turns,
+      threadReady: async () => {
+        await open[calls++].promise;
+        return { ok: false, error: "folder stayed closed" };
+      },
+    });
+    const { id } = s.create({ cwd: folder, model: "agent/m" });
+    const project = archive.ensureProject(mkdtempSync(join(dir, "destination-"))).id;
+    const outside = { projectId: () => "outside" };
+    const { version } = await s.moveProject(id, { project, preview: true }, outside);
+    const send = () => assert.rejects(s.turn(id, { content: "hello" }, fakeReq(), new FakeRes()), /folder stayed closed/);
+    const first = send(), second = send();
+    try {
+      await until(() => calls === 2);
+      assert.equal(turns.holder(archive.getChain(id).key), null);
+      await assert.rejects(s.moveProject(id, { project, version }, outside), /send/);
+      open[0].resolve();
+      await first;
+      await assert.rejects(s.moveProject(id, { project, version }, outside), /send/);
+    } finally {
+      for (const gate of open) gate.resolve();
+      await Promise.all([first, second]);
+    }
+    const checked = await s.moveProject(id, { project, preview: true }, outside);
+    assert.equal((await s.moveProject(id, { project, version: checked.version }, outside)).to, project);
   });
 
   test("turn: one live turn per session — the second sender gets 409 with the live request's id", async () => {
@@ -1879,6 +1952,94 @@ describe("native sessions: the service", () => {
     assert.equal(s.settingsOf(id).effective.context.compaction.mode, "ask", "the session's own answer stands: its next message from a person asks");
   });
 
+  test("the goal alone fits but its round must also fit the loop's prompt and tools", async () => {
+    const pipe = fakePipeline();
+    let window = 100_000;
+    const s = createSessions({ ...deps(pipe), config: { get: () => ({ ...config.get(), upstreams: [{ id: "u", type: "anthropic", pricing: { m: { contextTokens: window } } }], routes: [{ match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] }) } });
+    const { id } = s.create({ cwd: folder, model: "agent/m" });
+    const fixed = (await s.preview(id, {})).current.fixed;
+    const text = "Only run local checks. ".repeat(1300) + "Never deploy.";
+    memory.setGoal(id, { text, slice: "Check tools", createdAt: 1, status: "active", acceptedAt: 1, estimate: null, drive: { on: true, round: 0, cap: 20, halted: null } });
+    const preview = (await s.preview(id, {})).current;
+    assert.ok(preview.fixed >= fixed + estimateTokens(text), "the preview counts the entire goal beside the loop");
+    window = fixed + estimateTokens(text) + 1300;
+    assert.ok(fixed > 2000);
+    assert.equal(s.oweGoal(id), true);
+    const before = summaries.length;
+    await assert.rejects(s.turn(id, { goal: true }, fakeReq(), new FakeRes()), (e) => e.status === 409 && e.extra?.wake === "told" && /larger model/.test(e.message));
+    assert.equal(memory.goalFor(id).drive.round, 0);
+    assert.equal(memory.goalFor(id).drive.halted.kind, "instructions");
+    assert.equal(summaries.length, before, "no summary can shrink the standing instruction");
+    assert.equal(pipe.calls.length, 0);
+  });
+
+  test("an edited goal must fit together with its previous system instructions until compaction", async () => {
+    const pipe = fakePipeline();
+    let window = 100_000;
+    const s = createSessions({ ...deps(pipe), config: { get: () => ({ ...config.get(), upstreams: [{ id: "u", type: "anthropic", pricing: { m: { contextTokens: window } } }], routes: [{ match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] }) } });
+    const { id } = s.create({ cwd: folder, model: "agent/m" });
+    const text = "Read each fixture. ".repeat(1200) + "Never publish.";
+    memory.setGoal(id, { text, slice: "Check the last fixture", createdAt: 1, status: "active", acceptedAt: 1, estimate: null, drive: { on: true, round: 1, cap: 20, halted: null } });
+    const fresh = (await s.preview(id, {})).current.fixed;
+    const pin = { head: archive.newestCompactionId(id, "harness"), text: "Check the first fixture. " + text };
+    archive.mergeMeta(id, { goalPinned: { harness: pin } });
+    const changed = (await s.preview(id, {})).current.fixed;
+    assert.ok(changed > fresh + 3000);
+    window = changed + 1600;
+    assert.equal(s.oweGoal(id), true);
+    await assert.rejects(s.turn(id, { goal: true }, fakeReq(), new FakeRes()), (e) => e.status === 409 && e.extra?.wake === "told" && /larger model/.test(e.message));
+    const drive = memory.goalFor(id).drive;
+    assert.equal(drive.round, 1);
+    assert.equal(drive.halted.kind, "instructions");
+    assert.match(drive.halted.why, /compact.*history/i);
+    assert.doesNotMatch(drive.halted.why, /abandon/);
+    assert.equal(pipe.calls.length, 0);
+  });
+
+  test("an owed goal that no longer fits after a switch halts before counting or sending a round", async () => {
+    const pipe = fakePipeline();
+    const s = createSessions(deps(pipe));
+    const { id } = s.create({ cwd: folder, model: "agent/m" });
+    const text = "Preserve this requirement. ".repeat(750) + "Final restriction";
+    memory.setGoal(id, { text, slice: "Read the tests", createdAt: 1, status: "active", acceptedAt: 1, estimate: null, drive: { on: true, round: 2, cap: 20, halted: null } });
+    assert.equal(s.oweGoal(id), true);
+    const original = memory.windowFor;
+    try {
+      memory.windowFor = () => 1024;
+      await assert.rejects(s.turn(id, { goal: true }, fakeReq(), new FakeRes()), (e) => e.status === 409 && e.extra.wake === "told" && /1024 token window/.test(e.message));
+    } finally {
+      memory.windowFor = original;
+    }
+    const held = memory.goalFor(id);
+    assert.equal(held.text, text);
+    assert.equal(held.drive.halted.kind, "instructions");
+    assert.match(held.drive.halted.why, /larger model/);
+    assert.equal(held.drive.round, 2);
+    assert.equal(s.goalOwed(id), false);
+    assert.equal(pipe.calls.length, 0);
+  });
+
+  // The drive was read before the folder was ready, then written over a newer decision after the lock was taken.
+  test("a goal closed while its folder is being readied stays closed and sends no round", async () => {
+    const pipe = fakePipeline();
+    const s = createSessions({
+      ...deps(pipe),
+      threadReady: async (chainId) => {
+        const goal = memory.goalFor(chainId);
+        memory.setGoal(chainId, { ...goal, status: "done", closedAt: 42 });
+        return { ok: true };
+      },
+    });
+    const { id } = s.create({ cwd: folder, model: "agent/m" });
+    memory.setGoal(id, { text: "Ship the parser", slice: "Read the tests", createdAt: 1, status: "active", acceptedAt: 1, estimate: null, drive: { on: true, round: 0, cap: 20, halted: null } });
+    assert.equal(s.oweGoal(id), true);
+    await assert.rejects(s.turn(id, { goal: true }, fakeReq(), new FakeRes()), (e) => e.status === 409 && e.extra.wake === "told");
+    assert.equal(memory.goalFor(id).status, "done");
+    assert.equal(memory.goalFor(id).drive.round, 0);
+    assert.equal(s.goalOwed(id), false);
+    assert.equal(pipe.calls.length, 0);
+  });
+
   // (fails before: yes — the hunt of 11-08, T1 #4: Filament's own turns past the line were refused with the question a
   // person answers, which nobody saw; a goal's round was counted first, and no other was owed — the drive stalled)
   test("Filament's own turns ask nothing past the line either: a goal's round, a flow's line and a sync make room by the session's method and go", async () => {
@@ -1898,7 +2059,7 @@ describe("native sessions: the service", () => {
     };
     const goalOf = (/** @type {string} */ id) => /** @type {any} */ (memory).goalFor(id);
     const goalRun = await past(async (id) => {
-      memory.setGoal(id, { text: "the parser ships", createdAt: 1, status: "active", acceptedAt: 1, estimate: null, drive: { on: true, round: 0, cap: 20, halted: null } });
+      memory.setGoal(id, { text: "the parser ships", slice: "test the parser", createdAt: 1, status: "active", acceptedAt: 1, estimate: null, drive: { on: true, round: 0, cap: 20, halted: null } });
       // A turn of Filament's own after Compact and send — a message of the person's halts the drive (the owner's of
       // 11-10) —: its end owes the goal's first round.
       await s.compact(id);
@@ -1933,7 +2094,7 @@ describe("native sessions: the service", () => {
       await assert.rejects(s.turn(id, { content: "Your work was sent back: run the tests", byFilament: true }, fakeReq(), new FakeRes()), (/** @type {any} */ e) => {
         assert.equal(e.status, 409);
         assert.deepEqual(e.extra, { byFilament: "asking" });
-        assert.equal(e.message, "a question waits for the person's answer: the flow's line goes once the answer's turn ends");
+        assert.equal(e.message, "a question waits for the person's answer: the workflow's line goes once the answer's turn ends");
         return true;
       }, kind);
       assert.equal(archive.getChain(id).meta.paused?.kind, kind, "the question still waits");
@@ -2384,11 +2545,104 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
     return { s, id };
   };
   /** What the agent said its context holds as the newest turn ended, as its record leaves it (AC3-5). */
-  const holds = (/** @type {string} */ id, /** @type {number} */ held, upstream = "ag") => {
+  const holds = (/** @type {string} */ id, /** @type {number} */ held, upstream = "ag", window = 200000) => {
     const t = archive.turnBodies(id).at(-1);
-    archive.mergeTurnMeta(t.turnId, { facts: { upstream, agentSession: true, context: { held, window: 200000, usable: null, verdict: null, source: "agent" } } });
+    archive.mergeTurnMeta(t.turnId, { facts: { upstream, agentSession: true, context: { held, window, usable: null, verdict: null, source: "agent" } } });
   };
   const say = (/** @type {any} */ s, /** @type {string} */ id, /** @type {string} */ content, extra = {}) => s.turn(id, { content, ...extra }, fakeReq(), new FakeRes());
+
+  test("a fresh agent switch weighs every form with the pending text and attachment, exactly as sent", async () => {
+    const pipe = fakePipeline({ resultText: () => "x".repeat(40000) });
+    const s = createSessions({ ...deps(pipe), config: { get: () => ({ ...agentConfig.get(), experimental: { askHandoff: true, askCompaction: true } }) } });
+    const where = mkdtempSync(join(dir, "transfer-"));
+    writeFileSync(join(where, "f1.txt"), "handed over ".repeat(700));
+    const { id } = s.create({ cwd: where, model: "ag/sonnet" });
+    await say(s, id, "turn one");
+    holds(id, 1000, "api");
+    const before = summaries.length;
+    const weigh = async (/** @type {any} */ content) => {
+      const e = await s.turn(id, { content }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ error) => error);
+      assert.equal(e?.status, 409, e?.message);
+      assert.equal(e.extra.switchQuestion.resumes, false);
+      assert.deepEqual(Object.keys(e.extra.forms).sort(), ["fold", "fold+2", "plain", "words"]);
+      return e.extra.forms;
+    };
+    const words = [{ type: "text", text: "word ".repeat(3200) }];
+    const content = [...words, { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" } }];
+    const small = await weigh("two");
+    const large = await weigh(words);
+    const attached = await weigh(content);
+    for (const form of Object.keys(attached)) {
+      assert.ok(large[form].whole > small[form].whole + 1000, form);
+      assert.ok(attached[form].whole > large[form].whole, form);
+    }
+    assert.equal(pipe.calls.length, 1);
+    assert.equal(summaries.length, before);
+    const { report } = await s.turn(id, { content, carry: "fold" }, fakeReq(), new FakeRes());
+    assert.equal(attached.fold.whole, report.sentTokens + report.fixedTokens);
+    const handover = pipe.calls.at(-1).pre.handover.text;
+    assert.match(handover, /handed over handed over/);
+    assert.equal(attached.fold.fixed - attached.plain.fixed, estimateTokens(handover), "only Folded needs the file again");
+  });
+
+  test("mid-turn transfer counts a queued report without delivering it or starting a writer", async () => {
+    const openGate = deferred();
+    const pipe = fakePipeline({ openGate });
+    const queued = [];
+    let delivered = 0;
+    const s = createSessions({ ...deps(pipe), config: agentConfig, subagents: /** @type {any} */ ({
+      peekQueued: () => queued, ackQueued: () => delivered++, cacheOf: () => null,
+    }) });
+    const { id } = s.create({ cwd: folder, model: "agent/w-1" });
+    const before = summaries.length;
+    const running = say(s, id, "go");
+    try {
+      await until(() => pipe.calls.length === 1, "the running turn");
+      pipe.calls[0].pre.switching.soFar(() => ({ held: 5000, work: [], final: [], facts: { upstream: "api", model: "w-1" } }));
+      s.patchSettings(id, { patch: { model: { name: "ag/sonnet" } } });
+      const weights = async () => {
+        const w = await s.switchWeights(id);
+        assert.ok(w?.forms, JSON.stringify(w));
+        return w.forms;
+      };
+      const first = await weights();
+      queued.push({ from: "worker", text: "complete report ".repeat(1300) });
+      const next = await weights();
+      for (const form of Object.keys(first)) assert.ok(next[form].whole > first[form].whole + 1000, form);
+      assert.equal(delivered, 0);
+      assert.equal(summaries.length, before);
+    } finally {
+      openGate.resolve();
+      await running;
+    }
+  });
+
+  test("21 agent compactions below the live line never start a second writer, including on later turns", async () => {
+    const asked = summaries.length;
+    const pipe = fakePipeline();
+    const { s, id } = open(pipe, { context: { compaction: { model: "w-1", thresholdPercent: 95 } } });
+    const window = 258_400;
+    await say(s, id, "Keep all fixtures intact. " + "word ".repeat(1500));
+    for (let i = 0; i < 21; i++) {
+      holds(id, 240_766, "ag", window);
+      await say(s, id, "plan " + i);
+      const t = archive.turnBodies(id).at(-1);
+      archive.mergeTurnMeta(t.turnId, { ownCompaction: { by: "Codex", left: "unsaid" } });
+      holds(id, 120_943, "ag", window);
+      await say(s, id, "continue " + i);
+      holds(id, 137_358, "ag", window);
+      await say(s, id, "check " + i);
+      assert.equal(summaries.length, asked, "a later turn mustn't pay a writer for the copy");
+      assert.deepEqual(s.compactionsNow(), []);
+      assert.deepEqual(archive.getCompactions(id), []);
+    }
+    assert.equal(archive.turnBodies(id).length, 64);
+    assert.match(s.recallFor(id, { turn: 1 }).text, /Keep all fixtures intact/);
+    assert.match(s.recallFor(id, { turn: 64 }).text, /check 20/);
+    const search = await archive.grep(id, { text: "plan 20" });
+    assert.deepEqual(search.matches.map((m) => m.turn), [62]);
+    assert.equal(ops.some((o) => o.sub === "copy" && o.detail?.chainId === id), false);
+  });
 
   test("the line is the agent's: past it, Automatic makes room by Ours, weighed by what the agent holds, and this turn starts the fresh agent session; under it nothing runs, whatever the composition weighs", async () => {
     const pipe = fakePipeline({ resultText: (n) => (n === 1 ? `contents ${"x".repeat(100000)}` : `contents of file ${n}`) });
@@ -2396,8 +2650,10 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
     const { s, id } = open(pipe, { context: { carry: "plain", compaction: { model: "w-1", thresholdPercent: 10 } } });
     await say(s, id, "turn 1");
     holds(id, 15_000);
+    const before = summaries.length;
     const under = await say(s, id, "turn 2");
     assert.equal(under.report.overLine, true, "the composition is past its own line");
+    assert.equal(summaries.length, before, "the size of the saved copy alone cannot start a writer");
     assert.deepEqual(under.report.compactions, [], "the agent's 15,000 is under its 20,000-token line: nothing runs");
     holds(id, 30_000);
     const asked = summaries.length;
@@ -2412,95 +2668,67 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
     assert.deepEqual((await say(s, id, "turn 4")).report.compactions, []);
   });
 
-  /** Once no compaction is being written: a copy's summary is written in the background, after its turn. @param {any} s */
-  const settled = async (s) => {
-    while (s.compactionsNow().length) await new Promise((r) => setImmediate(r));
-  };
-
-  // (fails before: yes — a copy past its own line stayed there: nothing summarized it until a fresh start asked)
-  test("the copy past its line: once the turn has ended Filament summarizes it for the copy alone, all but the newest turn; no session moves, and the one that goes on is told its place", async () => {
-    const pipe = fakePipeline({ resultText: (n) => (n === 1 ? `contents ${"x".repeat(100000)}` : `contents of file ${n}`) });
-    const { s, id } = open(pipe, { context: { carry: "plain", compaction: { model: "w-1", thresholdPercent: 10 } } });
-    await say(s, id, "turn 1");
-    holds(id, 15_000);
-    await settled(s);
-    assert.equal(archive.getCompactions(id).length, 0, "one finished turn: it stays as it was said");
+  test("switching back to a held agent session sends missed work without summarizing its oversized archive", async () => {
+    const pipe = fakePipeline({ resultText: (n) => n === 1 ? "x".repeat(100000) : "contents" });
+    const agentSelf = /** @type {any} */ ({ holds: () => true, how: () => null, compacts: () => null });
+    const s = createSessions({ ...deps(pipe), config: agentConfig, agentSelf });
+    const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { carry: "plain", compaction: { mode: "auto", model: "w-1", thresholdPercent: 10 } } } });
     const asked = summaries.length;
-    const two = await say(s, id, "turn 2");
-    assert.equal(two.report.overLine, true, "the copy is past its line; the agent, at 15,000, is not past its own");
-    assert.deepEqual(two.report.compactions, [], "nothing was compacted at the send");
-    assert.deepEqual(s.compactionsNow().map((/** @type {any} */ c) => [c.chainId, c.progress.door, c.progress.stoppable, c.progress.step]), [[id, "copy", true, "Filament's copy: w-1 writes the summary in one call"]]);
-    await settled(s);
-    const [row, ...more] = archive.getCompactions(id);
-    assert.deepEqual(more, []);
-    assert.deepEqual([row.from_turn, row.to_turn, row.method, row.kind, row.detail.copy, row.detail.model], [1, 1, "summary", "plain", "line", "w-1"]);
-    assert.equal(summaries.length, asked + 1, "one call, on the compaction model");
-    assert.ok(/## Turn 1\nUser: turn 1/.test(String(summaries.at(-1).user)) && !String(summaries.at(-1).user).includes("x".repeat(200)), "read as the turn's fold: no tool output");
-    assert.ok(ops.some((o) => o.kind === "compaction" && o.sub === "copy" && o.detail?.chainId === id && o.detail?.trigger === "line"));
-    // What the agent holds is its own turn's count, and the row is no compaction to take back.
-    holds(id, 16_000);
-    const pv = await s.preview(id, { compaction: true });
-    assert.deepEqual(pv.compactions.map((/** @type {any} */ c) => [c.method, c.undoable, c.detail.copy]), [["summary", false, "line"]]);
-    assert.deepEqual([pv.current.compactedSince, pv.compaction.agent.held], [false, 16_000]);
-    await assert.rejects(s.undoCompaction(id, row.id), (e) => e.status === 409);
-    // The next turn: the same compaction for the bridge (none), and the session's place in the copy.
-    const three = await say(s, id, "turn 3");
-    const h = pipe.calls.at(-1).pre.headers;
-    assert.deepEqual([h["x-filament-compaction"], h["x-filament-seen"]], ["0", `${row.id}:2`]);
-    assert.deepEqual([three.report.compactions, three.report.overLine, three.report.head?.toTurn], [[], false, 1]);
-    await settled(s);
-    assert.equal(archive.getCompactions(id).length, 1, "under its line now: nothing more is written");
+    await say(s, id, "first turn on the agent");
+    holds(id, 15_000);
+    await say(s, id, "work elsewhere");
+    holds(id, 2_000, "api");
+    const back = await say(s, id, "return", { carry: "plain" });
+    assert.equal(back.report.overLine, true);
+    assert.equal(summaries.length, asked);
+    assert.deepEqual(archive.getCompactions(id), []);
+    assert.ok(back.report.notes.some((/** @type {string} */ n) => n.includes("handed the turns it missed")));
   });
 
-  // (fails before: yes — there was no such summary to stop or to give way)
-  test("the copy's summary gives way and can be stopped: a compaction asked for meanwhile takes its place; stopped from its row, it is not tried again; switched off, never started", async () => {
-    const real = memory.callModel;
-    /** @type {((text: string) => void)[]} */
-    const waiting = [];
-    // A writer that answers when let, and ends with its call's stop.
-    memory.callModel = (/** @type {any} */ a) => new Promise((done, fail) => {
-      summaries.push(a);
-      waiting.push(done);
-      a.signal?.addEventListener("abort", () => fail(new Error("aborted")));
-    });
-    try {
-      const big = () => fakePipeline({ resultText: (n) => (n === 1 ? `contents ${"x".repeat(100000)}` : `contents of file ${n}`) });
-      const settings = { context: { carry: "plain", compaction: { model: "w-1", thresholdPercent: 10 } } };
-      // Compact now while it writes: the person's compaction is the one written.
-      const a = open(big(), settings);
-      await say(a.s, a.id, "turn 1");
-      holds(a.id, 15_000);
-      await say(a.s, a.id, "turn 2");
-      holds(a.id, 15_000);
-      assert.equal(a.s.compactionsNow()[0]?.progress.door, "copy");
-      const asked = a.s.compact(a.id, { method: "summary" });
-      await until(() => waiting.length >= 2, "the person's summary to be asked for");
-      waiting.at(-1)?.("THEIR SUMMARY");
-      const made = await asked;
-      await settled(a.s);
-      assert.deepEqual(archive.getCompactions(a.id).map((/** @type {any} */ r) => [r.id === made.compaction.id, r.from_turn, r.to_turn, r.kind, r.detail.copy]), [[true, 1, 2, "manual", undefined]]);
-      // Stopped from its row: nothing written, and the line does not ask again while the copy stands there.
-      const b = open(big(), settings);
-      await say(b.s, b.id, "turn 1");
-      holds(b.id, 15_000);
-      await say(b.s, b.id, "turn 2");
-      holds(b.id, 15_000);
-      assert.deepEqual(b.s.stopCompaction(b.id), { ok: true, copy: true });
-      await settled(b.s);
-      assert.equal(archive.getCompactions(b.id).length, 0);
-      assert.equal(archive.getChain(b.id).meta.copyHeld, 1, "the last turn the stopped summary would have taken");
-      const calls = summaries.length;
-      await say(b.s, b.id, "turn 3");
-      assert.deepEqual([b.s.compactionsNow().length, summaries.length], [0, calls], "not tried again");
-      assert.throws(() => b.s.stopCompaction(b.id), (e) => e.status === 409 && /no compaction is being written/.test(e.message));
-      // The session that keeps every turn: never started.
-      const c = open(big(), { context: { ...settings.context, compaction: { ...settings.context.compaction, follow: false } } });
-      await say(c.s, c.id, "turn 1");
-      holds(c.id, 15_000);
-      assert.equal((await say(c.s, c.id, "turn 2")).report.overLine, true);
-      assert.deepEqual([c.s.compactionsNow().length, summaries.length], [0, calls]);
-    } finally {
-      memory.callModel = real;
+  test("a large saved copy never starts a job, and a later explicit summary runs once and can be stopped", async () => {
+    for (const stop of [false, true]) {
+      const pipe = fakePipeline({ resultText: (n) => (n === 1 ? "x".repeat(100000) : "contents") });
+      const { s, id } = open(pipe, { context: { carry: "plain", compaction: { model: "w-1", thresholdPercent: 10 } } });
+      const asked = summaries.length;
+      await say(s, id, "turn 1");
+      holds(id, 15_000);
+      const two = await say(s, id, "turn 2");
+      holds(id, 16_000);
+      assert.equal(two.report.overLine, true);
+      assert.deepEqual(two.report.compactions, []);
+      const pv = await s.preview(id, { compaction: true });
+      assert.deepEqual([pv.current.compactedSince, pv.compaction.agent.held], [false, 16_000]);
+      assert.deepEqual(s.compactionsNow(), []);
+      assert.deepEqual(archive.getCompactions(id), []);
+      assert.equal(summaries.length, asked);
+      assert.equal(ops.some((o) => o.sub === "copy" && o.detail?.chainId === id), false);
+      assert.throws(() => s.stopCompaction(id), (e) => e.status === 409);
+      const real = memory.callModel;
+      const pending = Promise.withResolvers();
+      memory.callModel = (a) => {
+        summaries.push(a);
+        a.signal?.addEventListener("abort", () => pending.reject(new Error("aborted")));
+        return pending.promise;
+      };
+      try {
+        const request = s.compact(id, { method: "summary" });
+        await until(() => summaries.length > asked, "the one requested summary");
+        assert.equal(s.compactionsNow()[0]?.progress.door, "manual");
+        if (stop) {
+          assert.deepEqual(s.stopCompaction(id), { ok: true });
+          await assert.rejects(request);
+          assert.deepEqual(archive.getCompactions(id), []);
+        } else {
+          pending.resolve("THEIR SUMMARY");
+          const made = await request;
+          assert.deepEqual(archive.getCompactions(id).map((r) => [r.id === made.compaction.id, r.from_turn, r.to_turn, r.kind, r.detail.copy]), [[true, 1, 2, "manual", undefined]]);
+        }
+        assert.equal(summaries.length, asked + 1);
+        assert.deepEqual(s.compactionsNow(), []);
+      } finally {
+        pending.resolve("released");
+        memory.callModel = real;
+      }
     }
   });
 
@@ -2717,6 +2945,8 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
       const q = e.extra.resumeQuestion;
       assert.deepEqual([q.why, q.estimated, q.window, q.usable, q.reads, q.cache, q.carry], ["lost", true, 200_000, 170_000, { kind: "agent", name: "ag", from: "copy" }, null, "plain"]);
       assert.ok(q.held > 0 && q.held < 150_000, `the copy's weight, not what the lost session held: ${q.held}`);
+      assert.equal(e.extra.forms[q.carry].whole, q.held);
+      assert.ok(e.extra.forms.words.whole > 0);
       return true;
     });
     const went = await say(s, id, "turn 2", { sendAsIs: true });
@@ -2745,10 +2975,20 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
       assert.equal(e.extra.carry, "plain");
       return true;
     });
-    big.patchSettings(b, { patch: { context: { compaction: { mode: "auto" } } } });
+    // With instant folds disabled the configured summary writer still does the recovery.
+    big.patchSettings(b, { patch: { context: { compaction: { mode: "auto", instantTokens: 0 } } } });
     const made = await say(big, b, "turn 2", { sendAsIs: true });
     assert.deepEqual(made.report.compactions.map((c) => c.method), ["summary"]);
     assert.ok(made.report.notes.includes("agent: ag keeps no session of this chat any more, so this turn starts a fresh agent session from the composition — it was past the line, so Filament made room on its copy first"), made.report.notes.join("\n"));
+    // With a fitting instant fold the same recovery requires no paid writer.
+    const free = gone(fakePipeline({ resultText: () => `contents ${"x".repeat(100000)}` }));
+    const f = free.create({ cwd: folder, model: "ag/sonnet", settings: { context: { carry: "plain", compaction: { model: "w-1", mode: "auto", thresholdPercent: 10 } } } }).id;
+    await say(free, f, "turn 1");
+    holds(f, 5_000);
+    const before = summaries.length;
+    const folded = await say(free, f, "turn 2", { sendAsIs: true });
+    assert.deepEqual(folded.report.compactions.map((c) => c.method), ["fold"]);
+    assert.equal(summaries.length, before);
     // (fails before: yes — a turn stopped before the agent's session was up read as a session the agent had held:
     // the next message was asked about a lost one) No session was ever up: none is lost, and the message goes out,
     // its fresh session seeded from the copy.
@@ -2900,7 +3140,9 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
 
   // (fails before: yes — the 11-01 report's B9: the compaction for the refused seed took the place of the one made at
   // the line, in the turn's answer and its stamp, and the composition it handed back named its own alone)
-  test("a turn that compacts at its line and again for a seed its agent refused names both, in the order made, each by its row's id: the composition its fresh session is seeded from, its stamp and its answer", async () => {
+  for (const fail of [false, true]) test(fail
+    ? "a refused seed after a failed writer and local fold cannot trigger a second paid attempt"
+    : "a turn that compacts at its line and again for a seed its agent refused names both, in the order made, each by its row's id: the composition its fresh session is seeded from, its stamp and its answer", async () => {
     idle(0);
     /** @type {any} */
     let reseeded = null;
@@ -2913,17 +3155,20 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
       if (pipe.calls.length === 2) reseeded = await pre.reseed({ max: 10_000, counted: 10_200 });
       return handle.call(pipe, req, res, format, pre);
     };
-    // The summary at the line fails, so fold makes the room there; the one for the refused seed is written.
+    // Only a free fold leaves the summary pass available for a refused seed.
     const realCall = memory.callModel;
     let compacts = 0;
     memory.callModel = async (a) => {
-      if (a.purpose === "compact" && !compacts++) throw new Error("the model is down");
+      if (a.purpose === "compact") {
+        compacts++;
+        if (fail) throw new Error("the model is down");
+      }
       return realCall(a);
     };
     try {
       // The bridge keeps no session of the chat: each turn starts a fresh one from Filament's copy.
       const s = createSessions({ ...deps(pipe), config: agentConfig, agentSelf: /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null }), now: () => Date.now() + skew });
-      const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { carry: "plain", compaction: { mode: "auto", model: "w-1", thresholdPercent: 10 } } } });
+      const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { carry: "plain", compaction: { mode: "auto", model: "w-1", instantTokens: fail ? 0 : 20_000, thresholdPercent: 10 } } } });
       for (const n of [1, 2]) {
         await say(s, id, `turn ${n}`, { sendAsIs: true });
         holds(id, 5_000);
@@ -2931,6 +3176,12 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
       assert.deepEqual(archive.getCompactions(id), [], "under the line until turn 3");
       const out = await say(s, id, "turn 3", { sendAsIs: true });
       const made = archive.getCompactions(id).map((r) => ({ id: r.id, fromTurn: r.from_turn, toTurn: r.to_turn, kind: r.kind, method: r.method }));
+      assert.equal(compacts, 1);
+      if (fail) {
+        assert.equal(reseeded.stop, true);
+        assert.deepEqual(made.map((m) => [m.method, m.fromTurn, m.toTurn]), [["fold", 1, 2]]);
+        return;
+      }
       assert.deepEqual(made.map((m) => [m.method, m.fromTurn, m.toTurn]), [["fold", 1, 2], ["summary", 1, 2]], out.report.notes.join("\n"));
       assert.deepEqual(pipe.calls[2].pre.composition.compactions, made.slice(0, 1), "the turn went to the agent composed after the line's");
       assert.deepEqual(reseeded.composition.compactions, made, "the seed made to fit names both");
@@ -3349,6 +3600,24 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     return { s, id, pipe };
   };
 
+  test("the switch weighs an instant fold with the pending message, just like the send", async () => {
+    const { s, id, pipe } = await switched({ ask: true });
+    const before = pipe.calls.length;
+    const question = async (/** @type {string} */ content) => {
+      const error = await s.turn(id, { content }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ e) => e);
+      assert.equal(error?.status, 409);
+      const q = error.extra.switchQuestion;
+      assert.ok(q.fold?.instant);
+      assert.equal(q.fold.now, q.held, "the same request is measured before and after folding");
+      return q;
+    };
+    const short = await question("two");
+    const long = await question("two " + "word ".repeat(3000));
+    assert.ok(long.fold.after > short.fold.after + 1000);
+    assert.equal(pipe.calls.length, before);
+    assert.deepEqual(archive.getCompactions(id), []);
+  });
+
   // (fails before: yes — a switch's card asked whatever the person had said, and a handoff by a model whose provider ran
   // out was offered from a cache that read warm)
   test("on, the card asks, offering the handoff of the model that answered last, but not where its provider ran out; off, the message goes as the card recommends, said in its notes", async () => {
@@ -3367,6 +3636,136 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     assert.deepEqual(r.report.notes.filter((/** @type {string} */ n) => n.startsWith("asked: ")), ["asked: the switch to m2 went as the chat stands, as its card recommends: Settings › Experimental › Ask before a handoff is off"]);
   });
 
+  const tightSwitch = async () => {
+    // m2's window holds the chat's prompt and tools and little more: the chat is past its line. The model that answered
+    // last is held out, and the instant fold is off: the side model's summary is the way.
+    let small = 1_000_000;
+    const pipe = fakePipeline({ resultText: () => "x".repeat(40000) });
+    const s = createSessions({ ...deps(pipe), walled: (/** @type {string} */ name) => (name === "m" ? "its allowance is spent" : null), config: { get: () => ({ ...config.get(), experimental: { askHandoff: false, askCompaction: false }, upstreams: [{ id: "u", type: "anthropic", pricing: { m2: { input: 1, output: 1, contextTokens: small } } }], routes: [{ match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] }) } });
+    const { id } = s.create({ cwd: folder, model: "agent/m", settings: { context: { compaction: { instantTokens: 0, model: "side-1" } } } });
+    await s.turn(id, { content: "one" }, fakeReq(), new FakeRes());
+    archive.mergeTurnMeta(archive.turnBodies(id).at(-1).turnId, { facts: { upstream: "u", model: "m", tokens: { input: 10, output: 5, cacheRead: 900, cacheWrite: 100 } } });
+    small = Math.ceil(((await s.preview(id, {})).current.fixed + 2000) / 0.85);
+    s.patchSettings(id, { patch: { model: { name: "agent/m2" } } });
+    return { s, id, pipe };
+  };
+
+  test("a successful handoff sends once and leaves the full earlier turn available to recall", async () => {
+    const { s, id, pipe } = await tightSwitch();
+    const was = memory.callModel;
+    let calls = 0;
+    memory.callModel = async () => {
+      calls++;
+      return "SUMMARY: keep all fixtures intact.";
+    };
+    try {
+      const before = pipe.calls.length;
+      await s.turn(id, { content: "two" }, fakeReq(), new FakeRes());
+      assert.equal(calls, 1);
+      assert.equal(pipe.calls.length, before + 1);
+      assert.equal(archive.getCompactions(id).length, 1);
+      assert.match(JSON.stringify(pipe.calls.at(-1).pre.body), /keep all fixtures intact/);
+      assert.match(s.recallFor(id, { turn: 1 }).text, /one/);
+    } finally {
+      memory.callModel = was;
+    }
+  });
+
+  test("a smaller summary still too large for the destination cannot trigger another writer or send", async () => {
+    const { s, id, pipe } = await tightSwitch();
+    const was = memory.callModel;
+    let calls = 0;
+    memory.callModel = async () => {
+      calls++;
+      return "SUMMARY: " + "word ".repeat(3500);
+    };
+    try {
+      const before = pipe.calls.length;
+      await assert.rejects(s.turn(id, { content: "two" }, fakeReq(), new FakeRes()), (/** @type {any} */ e) => e.status === 409 && e.extra?.needsCompaction === true);
+      assert.equal(calls, 1);
+      assert.equal(pipe.calls.length, before);
+      assert.equal(s.transcript(id).turns.length, 1);
+    } finally {
+      memory.callModel = was;
+    }
+  });
+
+  test("a failed handoff cannot start a second paid summary at the line", async () => {
+    const { s, id, pipe } = await tightSwitch();
+    const was = memory.callModel;
+    let calls = 0;
+    let progress = "";
+    memory.callModel = async () => {
+      calls++;
+      progress = String(s.compactionsNow()[0]?.progress.step);
+      throw new Error("writer refused");
+    };
+    try {
+      const before = pipe.calls.length;
+      await assert.rejects(s.turn(id, { content: "two" }, fakeReq(), new FakeRes()), { status: 409, message: /writer refused/ });
+      assert.match(progress, /Making room.*m2.*side-1 via u may incur a charge/);
+      assert.equal(calls, 1);
+      assert.equal(pipe.calls.length, before);
+      assert.deepEqual(archive.getCompactions(id), []);
+      assert.equal(s.transcript(id).turns.length, 1);
+    } finally {
+      memory.callModel = was;
+    }
+  });
+
+  test("a late summary cannot cover turns that left the active conversation while it was written", async () => {
+    const { s, id, pipe } = await tightSwitch();
+    const was = memory.callModel;
+    const before = pipe.calls.length;
+    const turn = archive.turnBodies(id).at(-1);
+    let calls = 0;
+    memory.callModel = async () => {
+      calls++;
+      archive.mergeTurnMeta(turn.turnId, { rewound: { line: "prior", by: "harness" } });
+      return "SUMMARY: obsolete.";
+    };
+    try {
+      await assert.rejects(s.turn(id, { content: "two" }, fakeReq(), new FakeRes()), { status: 409 });
+      assert.equal(calls, 1);
+      assert.equal(pipe.calls.length, before);
+      assert.deepEqual(archive.getCompactions(id), []);
+    } finally {
+      memory.callModel = was;
+    }
+  });
+
+  test("a send holds the transfer until it settles and a later destination wins over its settings patch", async () => {
+    const { s, id, pipe } = await tightSwitch();
+    const was = memory.callModel;
+    const writing = deferred(), result = deferred();
+    let calls = 0;
+    memory.callModel = async () => {
+      calls++;
+      writing.resolve();
+      return result.promise;
+    };
+    try {
+      const before = pipe.calls.length;
+      const input = { content: "two", settingsPatch: { model: { name: "agent/m2" } } };
+      const sending = s.turn(id, input, fakeReq(), new FakeRes()).catch((/** @type {any} */ e) => e);
+      await writing.promise;
+      const other = s.turn(id, input, fakeReq(), new FakeRes()).catch((/** @type {any} */ e) => e);
+      const duplicate = await other;
+      s.patchSettings(id, { patch: { model: { name: "agent/m3" } } });
+      result.resolve("SUMMARY: the chat so far.");
+      const first = await sending;
+      assert.equal(duplicate.status, 409);
+      assert.equal(first.status, 409);
+      assert.equal(calls, 1);
+      assert.equal(pipe.calls.length, before);
+      assert.deepEqual(archive.getCompactions(id), []);
+      assert.equal(s.settingsOf(id).effective.model.name, "agent/m3");
+    } finally {
+      result.resolve("");
+      memory.callModel = was;
+    }
+  });
+
   // (fails before: yes — the review of 12-07: a handoff the person stopped sent the message without it, and the line it
   // was past then had another summary started for it, unasked)
   test("a handoff the person stopped: the message goes without it, and the room the line needs is the card's", async () => {
@@ -3382,16 +3781,7 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
       return new Promise((_, reject) => o.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
     };
     try {
-      // m2's window holds the chat's prompt and tools and little more: the chat is past its line. The model that answered
-      // last is held out, and the instant fold is off: the side model's summary is the way.
-      let small = 1_000_000;
-      const pipe = fakePipeline({ resultText: () => "x".repeat(40000) });
-      const s = createSessions({ ...deps(pipe), walled: (/** @type {string} */ name) => (name === "m" ? "its allowance is spent" : null), config: { get: () => ({ ...config.get(), experimental: { askHandoff: false, askCompaction: false }, upstreams: [{ id: "u", type: "anthropic", pricing: { m2: { input: 1, output: 1, contextTokens: small } } }], routes: [{ match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] }) } });
-      const { id } = s.create({ cwd: folder, model: "agent/m", settings: { context: { compaction: { instantTokens: 0, model: "side-1" } } } });
-      await s.turn(id, { content: "one" }, fakeReq(), new FakeRes());
-      archive.mergeTurnMeta(archive.turnBodies(id).at(-1).turnId, { facts: { upstream: "u", model: "m", tokens: { input: 10, output: 5, cacheRead: 900, cacheWrite: 100 } } });
-      small = Math.ceil(((await s.preview(id, {})).current.fixed + 2000) / 0.85);
-      s.patchSettings(id, { patch: { model: { name: "agent/m2" } } });
+      const { s, id } = await tightSwitch();
       const sending = s.turn(id, { content: "two" }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ e) => e);
       await began;
       assert.equal(s.stopSendRoom(id), true);

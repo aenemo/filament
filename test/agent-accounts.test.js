@@ -32,6 +32,8 @@ import {
   resetWords, summaryWords, toneOf, untilWords, whenWords, windowName, windowTag,
 } from "../src/ui/lib/accounts.js";
 import { accountWidget } from "../src/ui/harness/widgets/account.js";
+import { againOf, sentOnce } from "../src/ui/harness/lib/labels.js";
+import { footerEl } from "../src/ui/harness/conversation/turn.js";
 import { limitCard } from "../src/ui/harness/conversation/interaction.js";
 import { sourcePlan } from "../src/ui/harness/composer/model.js";
 import { bindUi, state as uiState } from "../src/ui/runtime.js";
@@ -121,7 +123,7 @@ describe("an agent's account in one shape (core/agent-limits.js)", () => {
 
   test("Claude's windows: the share from a fraction to a tenth, kept within 0–100; the reset from seconds; its word", () => {
     assert.deepEqual(claudeWindow({ rateLimitType: "five_hour", utilization: 0.4217, resetsAt: 1791400000, status: "allowed" }), { id: "five_hour", kind: "session", label: "5-hour", windowMins: 300, usedPercent: 42.2, resetsAt: 1791400000000, status: "allowed" });
-    assert.deepEqual(claudeWindow({ rateLimitType: "seven_day_opus", utilization: 1.3, status: "allowed_warning" }), { id: "seven_day_opus", kind: "weekly", label: "Weekly · Opus", windowMins: 10080, usedPercent: 100, resetsAt: null, status: "warning" });
+    assert.deepEqual(claudeWindow({ rateLimitType: "seven_day_opus", utilization: 1.3, status: "allowed_warning" }), { id: "seven_day_opus", kind: "weekly", label: "Weekly · Opus", models: ["opus*", "claude-opus*"], windowMins: 10080, usedPercent: 100, resetsAt: null, status: "warning" });
     const extra = claudeWindow({ rateLimitType: "overage", status: "rejected" });
     assert.deepEqual([extra?.label, extra?.usedPercent, extra?.status, extra?.windowMins], ["Extra usage", null, "rejected", null]);
     assert.equal(claudeWindow({ rateLimitType: "seven_day", utilization: "0.5" })?.usedPercent, null, "a share that is no number is unsaid");
@@ -164,9 +166,9 @@ describe("an agent's account in one shape (core/agent-limits.js)", () => {
     assert.deepEqual(claudeUsageWindows(report), [
       { id: "five_hour", kind: "session", label: "5-hour", windowMins: 300, usedPercent: 7, resetsAt: Date.UTC(2026, 9, 9, 21, 50), status: "allowed" },
       { id: "seven_day", kind: "weekly", label: "Weekly", windowMins: 10080, usedPercent: 43, resetsAt: weekEnd, status: "warning" },
-      { id: "seven_day_opus", kind: "weekly", label: "Weekly · Opus", windowMins: 10080, usedPercent: 12.3, resetsAt: weekEnd, status: "allowed" },
-      { id: "seven_day_sonnet", kind: "weekly", label: "Weekly · Sonnet", windowMins: 10080, usedPercent: 0, resetsAt: weekEnd, status: "warning" },
-      { id: "seven_day_overage_included", kind: "weekly", label: "Weekly · Fable", windowMins: 10080, usedPercent: 3, resetsAt: null, status: "allowed" },
+      { id: "seven_day_opus", kind: "weekly", label: "Weekly · Opus", models: ["opus*", "claude-opus*"], windowMins: 10080, usedPercent: 12.3, resetsAt: weekEnd, status: "allowed" },
+      { id: "seven_day_sonnet", kind: "weekly", label: "Weekly · Sonnet", models: ["sonnet*", "claude-sonnet*"], windowMins: 10080, usedPercent: 0, resetsAt: weekEnd, status: "warning" },
+      { id: "seven_day_overage_included", kind: "weekly", label: "Weekly · Fable", models: ["fable*", "claude-fable*"], windowMins: 10080, usedPercent: 3, resetsAt: null, status: "allowed" },
     ]);
     // The 5-hour as a rate-limit event says it after, its reset in whole seconds and no share: one period, so the
     // share /usage read stands.
@@ -354,7 +356,9 @@ describe("the store of the agents' accounts (services/agent-accounts.js)", () =>
     s.report("cl", { source: "rate_limit_event", windows: [weekly(100, T0 + 72 * HOUR)] });
     assert.equal(viewOf(s, "cl").freeAt, T0 + 72 * HOUR);
     s.report("cl", { source: "rate_limit_event", windows: [win("overage", null, null, { kind: "other", label: "Extra usage", windowMins: null, status: "rejected" })] });
-    assert.equal(viewOf(s, "cl").freeAt, null);
+    assert.equal(viewOf(s, "cl").freeAt, T0 + 72 * HOUR, "a refusal of paid usage cannot delay the plan reset");
+    s.report("cl", { source: "usage_update", windows: [win("other_limit", 100, null)] });
+    assert.equal(viewOf(s, "cl").freeAt, null, "a spent plan window with no reset still blocks a known return time");
     clock.t = T0 + 2 * HOUR;
     v = viewOf(s, "cl");
     assert.equal(v.windows[0].state, "reset", "past its reset, its reading is of a period that ended");
@@ -918,6 +922,11 @@ describe("the words every page says an account in (ui/lib/accounts.js)", () => {
     assert.equal(said.length, 2, "a read that fails says nothing");
     send({ type: "config-changed" });
     assert.equal(pending.length, 1, "a saved configuration may have added or removed an agent");
+    await answer([{ upstream: "cx", priority: { payment: { until: NOW + 13_000 } }, account: null }]);
+    t.mock.timers.tick(2_999);
+    assert.equal(pending.length, 0);
+    t.mock.timers.tick(1);
+    assert.equal(pending.length, 1, "a payment approval expires even if no plan window resets");
     await answer([]);
     stop();
     send({ type: "accounts", upstream: "claude" });
@@ -943,6 +952,9 @@ describe("what a turn its plan stopped keeps (core/turn-facts.js `planLimit`)", 
     const both = planLimit(stopped({ kind: "limit" }, kept([win("five_hour", null, T + HOUR, { status: "rejected" }), weekly(100, T + DAY)])));
     assert.deepEqual([both?.windows.map((w) => w.id), both?.freeAt], [["five_hour", "seven_day"], T + DAY], "free once every one of them has reset");
     assert.equal(planLimit(stopped({ kind: "limit" }, kept([win("five_hour", 100, null)])))?.freeAt, null, "a window that names no reset: not known when");
+    const overage = win("overage", 100, null, { status: "rejected" });
+    assert.equal(planLimit(stopped({ kind: "limit" }, kept([overage, weekly(20, T + DAY)]))), null);
+    assert.equal(planLimit(stopped({ kind: "limit" }, kept([overage, weekly(100, T + DAY)])))?.freeAt, T + DAY);
     const workspace = planLimit(stopped({ kind: "limit" }, kept([], { reached: "workspace_owner_credits_depleted" })));
     assert.deepEqual([workspace?.windows, workspace?.freeAt, workspace?.reached], [[], null, "workspace_owner_credits_depleted"]);
   });
@@ -1197,6 +1209,8 @@ describe("the accounts through the app: Check now, a plan's windows and its end,
   });
 
   test("Codex: Check now reads its account, its windows, its credits and reset credits; a reset credit frees the plan, once", async () => {
+    // A complete read replaces the list of windows this login used to have.
+    /** @type {any} */ (shim.app).accounts.report("cx", { identity: PLUS, source: "account/rateLimits/read", windows: [win("former", 100, null)] });
     const answer = await check("cx");
     assert.equal(answer.checked, null, "Codex says nothing of what the check found: its account says it all");
     const a = answer.agent.account;
@@ -1309,6 +1323,7 @@ describe("Claude's plan usage through /usage: Check now and a turn's end ask a t
   // nothing of its plan)
   test("Check now reads every window's share at any level, from a throwaway agent whose session keeps no transcript, let go of once it answered", async () => {
     const app = /** @type {any} */ (shim.app);
+    app.accounts.report("meter", { identity: MAX, source: "rate_limit_event", windows: [weekly(100, null, { id: "seven_day_opus" })] });
     const { agent, checked } = await check("meter");
     assert.deepEqual(checked, { read: true, said: null }, "read, and the meters say it: nothing more to say");
     assert.deepEqual(agent.account.identity, MAX);
@@ -2169,6 +2184,29 @@ describe("the limit card (harness conversation/interaction.js)", () => {
   const NOW = new Date(2026, 9, 8, 9, 0, 0).getTime();
   /** @param {any[]} reports @param {Record<string, any>} [o] */
   const row = (reports, o) => rowAt(NOW, reports, o);
+  test("an automatic account receipt names the switch and keeps interrupted actions out of Retry", () => {
+    const accountChoice = { upstream: "office", from: "home", billing: "extra", reason: "Plan limit reached." };
+    const source = { userText: "save the order", sent: [{ name: "order" }], status: "error" };
+    const draw = (receipt) => /** @type {any} */ (footerEl({ ...source, ...receipt }, /** @type {any} */ ({})));
+    const safe = draw({ accountChoice });
+    assert.match(safe.textContent, /home → office.*extra usage.*Plan limit reached/i);
+    assert.ok(safe.querySelector(".a-retry"));
+    assert.equal(againOf(source).text, source.userText);
+    const accountRecovery = { state: "paused", from: "office", tools: 2, reason: "Check the files." };
+    const paused = draw({ accountChoice, accountRecovery }).textContent;
+    assert.match(paused, /Check the files.*new message/i);
+    assert.match(paused, /confirmed 2 completed tool calls/i);
+    assert.match(draw({ accountRecovery: { ...accountRecovery, tools: 1 } }).textContent, /confirmed 1 completed tool call\./i);
+    assert.doesNotMatch(draw({ accountRecovery: { ...accountRecovery, tools: 0 } }).textContent, /confirmed 0/i);
+    assert.match(draw({ accountRecovery: { ...accountRecovery, state: "continued", to: "other", turn: 3 } }).textContent, /continued on other.*turn 3/i);
+    for (const receipt of [{ accountRecovery }, { accountRecoveryOf: 1 }]) {
+      const turn = { ...source, ...receipt };
+      assert.equal(sentOnce(turn), true);
+      assert.deepEqual(againOf(turn), { text: "", attachments: [], once: true });
+      assert.equal(draw(receipt).querySelector(".a-retry"), null);
+    }
+  });
+
   const FROM = row([{ source: "s", identity: MAX, windows: [win("five_hour", 100, NOW + HOUR)] }], { upstream: "claude", name: "Claude" });
   const SAME = row([{ source: "s", identity: { ...MAX, email: "ops@example.com" }, windows: [win("five_hour", 10, NOW + HOUR)] }], { upstream: "claude2", name: "Claude (ops)" });
   const OTHER = row([{ source: "s", identity: PLUS }], { upstream: "cx", name: "Codex", type: "codex", agent: "codex" });

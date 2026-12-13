@@ -200,13 +200,47 @@ test("a session moved to another project carries its claims and each says so; th
   const there = a.items.add({ projectId: "p2", chainId: A.ch.id, kind: "fact", text: "Already filed in p2.", origin: "learner" }).id;
   a.chainForKey("k-p2", { project: "p2" });
   const mark = last(a);
-  assert.deepEqual(a.moveChain(A.ch.id, "p2"), { id: A.ch.id, from: "p1", to: "p2", items: 2 });
+  assert.deepEqual(a.moveChain(A.ch.id, "p2"), { id: A.ch.id, from: "p1", to: "p2", items: 1 }, "only one claim changed project");
   const ev = a.items.events(A.id).at(-1);
   assert.deepEqual([ev?.action, ev?.by, ev?.detail], ["moved", "owner", { from: "p1", to: "p2", session: A.ch.id }]);
   assert.ok(!a.items.events(there).some((e) => e.action === "moved"), "one already in p2 did not move");
   const [row] = rows(a, mark);
   assert.deepEqual([row.item_id, row.action, row.project_id, row.from_project], [A.id, "moved", "p2", "p1"]);
   assert.deepEqual(/** @type {any} */ (a).feed.after({ after: mark, project: "p1" }).rows.map((/** @type {any} */ x) => x.item_id), [A.id], "p1's reading sees it go");
+});
+
+// (fails before: yes — a move rewrote every claim with this chain id, including global rules and permissions)
+test("only this chat's memories in its source project follow it, with its folder, in one transaction", () => {
+  const a = open();
+  const old = a.ensureProject(join(dir, "old"));
+  const dest = a.ensureProject(join(dir, "new"));
+  const c = a.chainForKey("chat", { cwd: old.cwd, meta: { native: true, cwd: old.cwd, pinned: true } });
+  const local = a.items.add({ projectId: old.id, chainId: c.id, kind: "fact", text: "Uses parcels." }).id;
+  const stays = [
+    a.items.add({ projectId: null, chainId: c.id, kind: "rule", text: "Answer in English." }).id,
+    a.items.add({ projectId: old.id, chainId: c.id, kind: "permission", text: "Allow tests." }).id,
+    a.items.add({ projectId: "elsewhere", chainId: c.id, kind: "fact", text: "Another project." }).id,
+    claimIn(a, "other", old.id, "A different chat.").id,
+  ];
+  const before = stays.map((id) => a.items.get(id));
+  const mark = last(a);
+  assert.throws(() => a.transaction(() => {
+    a.moveChain(c.id, dest.id);
+    throw new Error("rollback");
+  }), /rollback/);
+  assert.deepEqual(a.getChain(c.id).meta, { native: true, cwd: old.cwd, pinned: true });
+  assert.equal(a.items.get(local).project_id, old.id);
+  assert.equal(last(a), mark);
+  const move = a.moveChain(c.id, dest.id);
+  assert.equal(move.items, 1);
+  assert.deepEqual(stays.map((id) => a.items.get(id)), before);
+  assert.equal(a.items.get(local).project_id, dest.id);
+  const { projectChange, ...meta } = a.getChain(c.id).meta;
+  assert.match(projectChange, /^[0-9a-f]{32}$/);
+  assert.deepEqual(meta, { native: true, cwd: dest.cwd, pinned: true });
+  assert.deepEqual(pairs(a, mark), [[local, "moved"]]);
+  a.moveChain(c.id, old.id);
+  assert.notEqual(a.getChain(c.id).meta.projectChange, projectChange);
 });
 
 test("a project's reading of the feed: its claims and dossier, the global claims, and a claim moved out of it; never another project's; `through` is how far it looked", () => {

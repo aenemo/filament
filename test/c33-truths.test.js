@@ -158,10 +158,23 @@ describe("a message a card stopped", () => {
     assert.deepEqual([...kept.keys()], [], "one key, as before");
   });
 
+  // (fails before: yes — a No Project draft appeared in a project and an empty box there could erase it)
+  test("No Project has its own draft even though it has no folder yet", () => {
+    saveDraft({ cwd: "" }, "outside");
+    assert.equal(draftFor({ cwd: "C:/proj" }), "");
+    saveDraft({ cwd: "C:/proj" }, "");
+    assert.equal(draftFor({ cwd: "" }), "outside");
+    saveDraft({ cwd: "" }, "");
+    assert.equal(startKept(), null);
+  });
+
   // The page's load makes its Start in the folder its kept words were typed for (app.js boot).
   test("the page's load makes the Start in the kept words' folder", () => {
     const app = readFileSync(new URL("../src/ui/harness/app.js", import.meta.url), "utf8");
-    assert.match(app, /const kept = startKept\(\);\n.*\n\s+if \(!opensOwnChat && !chatOf\(state\.currentId\)\) newChat\(kept\?\.cwd \? \{ cwd: kept\.cwd \} : \{\}\);/);
+    const boot = app.slice(app.indexOf("async function boot("), app.indexOf("const kept = startKept()"));
+    assert.match(boot, /folderIn\.value = "";/);
+    assert.doesNotMatch(boot, /recentFolders\(|lastProject|lastChat|firstChip/);
+    assert.match(app, /const kept = startKept\(\);\n.*\n\s+if \(!opensOwnChat && !chatOf\(state\.currentId\)\) newChat\(kept\?\.cwd && !hostFolder\(\) \? \{ cwd: kept\.cwd \} : \{\}\);/);
     // An address that opens a chat of its own (a task's, a new chat's in a folder) makes no Start first: its route
     // makes its chat at once (applyRoute).
     assert.match(app, /const opensOwnChat = initial\.kind === "task" \|\| \(initial\.kind === "home" && !!\(initial\.folder \|\| initial\.openFolder\)\);/);

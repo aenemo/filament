@@ -11,7 +11,7 @@ import { api, setViewOnly, viewOnlyNow, viewOnlyOf } from "./lib/api.js";
 import { listenerSet } from "./lib/listeners.js";
 import { holdWhileShown } from "./lib/put-away.js";
 import { leaveIfRefused } from "./lib/standing.js";
-import { esc, md, mdDoc, mdBlock } from "./lib/md.js";
+import { esc, md, mdDoc } from "./lib/md.js";
 import { createSchemaForm, isLeaf, flatten, mergedRules as mergeRuleLayers } from "./components/schema-form.js";
 import { openDrawer, closeDrawer, bindDrawer, diffView, drawerHolds } from "./components/drawer.js";
 import { spark } from "./components/charts.js";
@@ -34,7 +34,6 @@ import { prefixRouteOf } from "./lib/providers.js";
 import { followConfig } from "./lib/config-follow.js";
 import { memory, memories, projects, sessions, activity, memusage, memsettings, memGate } from "./pages/memory.js";
 import { rules, templates, settings, prompts } from "./pages/settings.js";
-import { assistant } from "./pages/assistant.js";
 import { dryrun, playground } from "./pages/lab.js";
 
 // What each client-bridge mode actually means, for the tooltip on the "bridge in force" column. The column shows
@@ -84,6 +83,8 @@ function applyNav(mode) {
   const btn = $("#nav-toggle");
   if (btn) { btn.title = mode === "collapsed" ? CHROME.expandNav : CHROME.collapseNav; btn.setAttribute("aria-label", btn.title); }
 }
+store.remove("assistant.session");
+store.remove("assistant.model");
 applyTheme(qs.get("theme") || store.get("theme") || "auto");
 applyAccent(qs.get("accent") || store.get("accent") || "indigo");
 applyDensity(qs.get("density") || store.get("density") || "comfortable");
@@ -111,7 +112,6 @@ function placePop(pop, btn) {
 $("#btn-help").onclick = (e) => { e.stopPropagation(); const pop = $("#help-pop"); const open = pop.classList.contains("hidden"); closePops(); if (open) { for (const b of pop.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === state.tab); placePop(pop, e.currentTarget); } };
 $("#appear-btn").onclick = (e) => { e.stopPropagation(); const pop = $("#appear-pop"); const open = pop.classList.contains("hidden"); closePops(); if (open) placePop(pop, e.currentTarget); };
 $("#help-pop").onclick = (e) => { const t = e.target.closest("button")?.dataset.tab; if (t) go(t); };
-$("#btn-assistant").onclick = () => go("assistant");
 document.addEventListener("click", (e) => {
   if (!/** @type {Element} */ (e.target).closest("#help-pop, #appear-pop, #btn-help, #appear-btn")) closePops();
 });
@@ -311,7 +311,7 @@ const views = {
   concepts, guide, docs, overview, usage, requests,
   routes, upstreams, models,
   memory, memories, projects, sessions, activity, memusage, memsettings,
-  rules, templates, settings, prompts, assistant, dryrun, playground,
+  rules, templates, settings, prompts, dryrun, playground,
 };
 
 
@@ -544,7 +544,7 @@ function commandsDoc(wanted, toc = null) {
     const w = cat.words || {};
     box.replaceChildren(
       h("h1", {}, "Commands you can type into a chat"),
-      h("p", { class: "small" }, `Filament answers the commands here itself, most with no model, no agent and no tokens, the reply marked local on the Traffic page; a row says where one calls a model or an agent. /resume and /flow give the agent a turn to run, and the harness's own box answers /compaction, /craft and /rewind: nothing goes to the model or agent until you choose. Memory's, unless switched off, are answered in every chat memory does not leave out, memory on or off, and /goal in every chat; the rest in a chat Filament runs, the harness's — in an outside client's chat they go to its model or its coding agent as typed. Memory's commands begin with the word this configuration uses (`, h("code", {}, w.mem), `); change it under Memory → Settings.`),
+      h("p", { class: "small" }, `Filament answers the commands here itself, most with no model, no agent and no tokens, the reply marked local on the Traffic page; a row says where one calls a model or an agent. /resume and /workflow give the agent a turn to run, and the harness's own box answers /compaction, /craft and /rewind: nothing goes to the model or agent until you choose. Memory's, unless switched off, are answered in every chat memory does not leave out, memory on or off, and /goal in every chat; the rest in a chat Filament runs, the harness's — in an outside client's chat they go to its model or its coding agent as typed. Memory's commands begin with the word this configuration uses (`, h("code", {}, w.mem), `); change it under Memory → Settings.`),
       h("div", { class: "legend", style: "margin:6px 0 14px" }, ...Object.entries(WHERE).map(([k, [label, tip]]) => h("span", { title: tip }, h("span", { class: "pill" }, k), ` ${label}`))),
       ...cat.groups.map((g) => h("section", { id: `docs-cmd-${g.id}` },
         h("h2", {}, g.title, g.enabled === false ? h("span", { class: "pill warn", style: "margin-left:8px" }, "switched off") : null),
@@ -1135,7 +1135,7 @@ async function openRequest(id) {
     d.translation ? h("div", {}, h("h4", {}, "Received vs sent (no message content stored)"), h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "field"), h("th", {}, "received from agent"), h("th", {}, "sent upstream"))), h("tbody", {}, ...["model", "stream", "max_tokens", "thinking", "effort", "messages", "roles", "tools", "systemChars", "cacheMarkers", "sampling", "bytes"].map((k) => { const a = d.translation.received?.[k], b = d.translation.sent?.[k]; const s = (v) => (v == null ? "–" : typeof v === "object" ? JSON.stringify(v) : String(v)); return h("tr", { class: s(a) !== s(b) ? "changed" : "" }, h("td", {}, k), h("td", {}, h("code", {}, s(a))), h("td", {}, h("code", {}, s(b)))); })))) : null,
     d.shapedHeaders ? h("details", {}, h("summary", {}, "Headers sent upstream"), h("pre", {}, JSON.stringify(d.shapedHeaders, null, 2))) : null,
     // Say WHY there is no body, and name the knob that actually governs it. `bodyWithheld` is set on Filament's own
-    // calls (memory, summaries, the engine, the assistant, pings) whose prompts are your conversation text; pointing those
+    // calls (memory, summaries, the engine, pings) whose prompts are your conversation text; pointing those
     // at `storeBodies` sends the user to a setting that is already on and changes nothing.
     d.shapedBody ? h("details", { open: "" }, h("summary", {}, `Body sent upstream (${d.url || ""})`), h("pre", {}, pretty(d.shapedBody))) : h("p", { class: "muted small", title: d.bodyWithheld || null }, d.bodyWithheld || "Bodies not stored (observability.storeBodies is summary or none)."),
     d.inboundBody ? h("details", {}, h("summary", {}, "Body received from the agent"), h("pre", {}, pretty(d.inboundBody))) : null));
@@ -1270,7 +1270,6 @@ function render() {
   if (moved) { view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter"); }
   const nid = navId(state.tab);
   for (const b of $("#tabs").querySelectorAll("button")) b.classList.toggle("active", b.dataset.nav === nid);
-  $("#btn-assistant").classList.toggle("active", state.tab === "assistant");
   $("#btn-help").classList.toggle("active", nid === "help");
   drawPageTabs();
   syncSaveBar();
@@ -1446,7 +1445,7 @@ bindUi({
   memBytes, memPrefix, memEnginePill, memKindPill, memLineageSvg, memSessionLink, memOffPanel,
   memGate, memJobPanel, memBackupsPanel, memImportPanel, memBackfillControl, memResultsTable,
   memSummary, commandsDoc, memKnewCard, memTimelineCard,
-  memBenchmarkPanels, fmt, h, $, store, md, mdDoc, mdBlock, esc, setHtml, statusPill, phaseOf,
+  memBenchmarkPanels, fmt, h, $, store, md, mdDoc, esc, setHtml, statusPill, phaseOf,
   spark, closeDrawer, openDrawer, diffView, CONFIG_TABS, getStarted, startFacts,
   isLeaf, liveRow, liveTree, onEvents, openRawMessages, putConfig, configFollow,
 });

@@ -1,5 +1,5 @@
 // @ts-check
-// Filament's calls to its own front door — an agent loop's model call, memory's, the assistant's, a replay, a ping —
+// Filament's calls to its own front door — an agent loop's model call, memory's, a replay, a ping —
 // sent over loopback with node:http and answered as fetch answers: a Response whose body streams. Not Node's fetch:
 // its dispatcher waits 300 s for a reply's head and 300 s between two chunks of its body, then fails whatever its
 // caller asked (the G2 drive's run 4: a sub-agent's call its provider never answered died there, "fetch failed",

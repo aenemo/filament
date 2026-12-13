@@ -578,6 +578,101 @@ describe("run log: the edges the viewer will hit", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  // (fails before: yes — an outgoing turn could still read notes waiting for the selected model)
+  test("a step switch owns only unclaimed typed notes, in arrival order, until the destination takes them", () => {
+    const runs = createRunLog({ events: createEventBus(), dataDir: scratch(), config: knobs({ persist: false }), ops: fakeOps });
+    runs.startRun({ id: "s", kind: "coding-agent", meta: { steer: "queued" } });
+    const box = runs.mailbox("s");
+    const post = (/** @type {string} */ text, from = "harness") => {
+      const r = runs.steer("s", { kind: "note", text, from });
+      if (!r.ok) throw Error(r.error);
+      return r.message.id;
+    };
+    const inFlight = post("already going");
+    const going = box.peek((m) => m.id === inFlight);
+    if (!going || !box.handing(going)) throw Error("no handover");
+    const early = post("first");
+    const stale = box.peek((m) => m.id === early);
+    if (!stale) throw Error("not queued");
+    box.follow({ id: 1, name: "B" });
+    const second = post("second", "chat");
+    const deleted = post("deleted");
+    post("internal", "filament");
+    assert.equal(box.sending(), true);
+    assert.equal(box.handing(stale), false, "peeked before the switch");
+    assert.equal(runs.editSteer("s", early, { text: "edited first" }).ok, true);
+    assert.equal(runs.dropSteer("s", deleted).ok, true);
+    assert.equal(box.took(going), true);
+    assert.equal(box.sending(), false);
+    assert.deepEqual(box.read().map((m) => m.text), ["internal"]);
+    assert.equal(box.size(), 0);
+    box.follow({ id: 2, name: "C" });
+    assert.deepEqual(box.claim(1), []);
+    const held = box.claim(2);
+    assert.deepEqual(held.map((m) => [m.id, m.text]), [[early, "edited first"], [second, "second"]]);
+    assert.deepEqual(box.claim(2), []);
+    assert.equal(runs.dropSteer("s", second).ok, false);
+    box.follow(null);
+    assert.deepEqual(held.map((m) => box.took(m)), [true, true]);
+    post("ordinary");
+    assert.deepEqual(box.read().map((m) => m.text), ["ordinary"]);
+    runs.endRun("s", { status: "done" });
+  });
+
+  test("an equivalent wire selection releases its notes once, only after the matching switch", async () => {
+    const runs = createRunLog({ events: createEventBus(), dataDir: scratch(), config: knobs({ persist: false }), ops: fakeOps });
+    runs.startRun({ id: "s", kind: "coding-agent", meta: { steer: "queued" } });
+    const box = runs.mailbox("s");
+    box.follow({ id: 1, name: "B" });
+    const post = runs.steer("s", { kind: "note", text: "test", from: "harness" });
+    if (!post.ok) throw Error(post.error);
+    box.follow({ id: 2, name: "alias" });
+    const wake = box.next((m) => m.kind === "note");
+    box.follow(null, 2);
+    assert.deepEqual(box.release(1), []);
+    assert.deepEqual(box.claim(1), []);
+    assert.deepEqual(box.release(2), [post.message.id]);
+    await wake;
+    assert.deepEqual(box.release(2), []);
+    assert.deepEqual(box.read().map((m) => m.id), [post.message.id]);
+    runs.endRun("s");
+  });
+
+  // A cancelled switch used to leave its claim valid and let a later message go to the old model.
+  for (const finish of ["cancel", "stop", "partial", "uncertain"]) {
+    test("reserved steers never overtake or automatically retry after " + finish, () => {
+      const runs = createRunLog({ events: createEventBus(), dataDir: scratch(), config: knobs({ persist: false }), ops: fakeOps });
+      runs.startRun({ id: "s", kind: "coding-agent", meta: { steer: "queued" } });
+      const box = runs.mailbox("s");
+      box.follow({ id: 1, name: "B" });
+      const post = (/** @type {string} */ text) => {
+        const r = runs.steer("s", { kind: "note", text, from: "harness" });
+        if (!r.ok) throw Error(r.error);
+        return r.message.id;
+      };
+      const a = post("first");
+      if (finish === "cancel") box.follow(null);
+      const b = post("second");
+      const c = post("third");
+      assert.equal(box.peek(() => true), null);
+      if (finish === "stop") runs.steer("s", { kind: "stop" });
+      const notes = box.claim(1, (m) => finish !== "partial" || m.id !== b);
+      const sent = finish === "partial" ? [a] : finish === "uncertain" ? [a, b, c] : [];
+      assert.deepEqual(notes.map((m) => m.id), sent);
+      const live = /** @type {any[]} */ (runs.events("s")?.events || []);
+      if (finish === "cancel") assert.equal(live.find((e) => e.type === "steer" && e.id === b)?.destination?.blocked, true);
+      if (finish === "partial") {
+        assert.deepEqual(live.filter((e) => e.type === "steer-target" && e.blocked).flatMap((e) => e.ids), [b, c]);
+        box.took(notes[0]);
+      }
+      runs.endRun("s", { status: "done" });
+      const log = /** @type {any[]} */ (runs.events("s")?.events || []);
+      assert.deepEqual(log.filter((e) => e.type === "steer-unread").flatMap((e) => e.ids).filter((id) => [a, b, c].includes(id)), []);
+      assert.deepEqual(log.filter((e) => e.type === "steer-return").map((e) => [e.ids, !!e.uncertain]),
+        [[finish === "partial" ? [b, c] : [a, b, c], finish === "uncertain"]]);
+    });
+  }
+
   // (fails before: yes — a message, once sent, was the loop's: nothing changed it or took it back while it waited)
   test("a message that still waits can be changed or taken back by the one who typed it, until the loop reads it or a coding agent's turn hands it over (HarnessV4_Tasks C34)", () => {
     const dir = scratch();

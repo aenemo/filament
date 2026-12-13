@@ -9,7 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { heldFigure, recordHeld, factsHeld, factsAfterCompaction, windowFacts, contextWidget } from "../src/ui/harness/widgets/context.js";
-import { meterTurnOf } from "../src/ui/harness/conversation/history.js";
+import { lastReplySpeed, meterTurnOf } from "../src/ui/harness/conversation/history.js";
 import { chatCommandOf } from "../src/app/commands/recognize.js";
 import { fakeH, fakeDrawIn, textOf } from "./helpers/fake-dom.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
@@ -25,6 +25,18 @@ test("a record that measured nothing is no figure: the facts stand, else the est
   assert.deepEqual(heldFigure({ facts: { held: 0 }, estimate: 7 }), { tokens: 7, known: false }, "facts that counted nothing either");
   assert.equal(factsHeld({ held: 1000, context: { held: 9000 } }), 9000, "an agent turn's newest round");
   assert.equal(factsHeld(null), 0);
+});
+
+// (fails before: yes — the speed came from the meter's last measurement, even on a rewound turn)
+test("the composer's last Codex request follows the visible reply even without a token count", () => {
+  const speed = { choice: "standard", thread: "fast", served: null };
+  const reply = { status: "done", facts: { upstream: "cx", codexSpeed: speed } };
+  const rewound = { status: "done", rewound: { at: 1 }, facts: { upstream: "cx", codexSpeed: { choice: "fast" } } };
+  const turns = [reply, rewound, { command: true }, { status: "streaming" }];
+  assert.deepEqual(lastReplySpeed(turns, "cx"), speed);
+  assert.equal(lastReplySpeed(turns, "other"), null);
+  assert.equal(lastReplySpeed([...turns, { status: "stopped" }], "cx"), null);
+  assert.deepEqual(lastReplySpeed([{ status: "done", rec: { upstream: "cx", acp: { codexSpeed: speed } } }], "cx"), speed);
 });
 
 // (fails before: yes — the stopped turn was the meter's turn)
@@ -154,6 +166,7 @@ test("a request memory stays out of: `@mem …` is the model's words, sent on un
 // anatomy's percents were shares of the request; proposal_ux M5: the map is the Next request pane's)
 test("the Next request pane weighs the whole request: Filament's part, the conversation and the draft, on the window's scale", () => {
   const src = readFileSync("src/ui/harness/panes/next-request.js", "utf8");
+  assert.match(src, /key: "fixed".*title: "[^"]*prompt[^"]*tools[^"]*[Gg]oal/);
   assert.match(src, /const values = \{ fixed: Number\(c\.fixed\) \|\| 0, conversation: Number\(c\.tokens\) \|\| 0, draft: draftTokens \};/, "the parts: the loop's, the history, your draft");
   assert.match(src, /const whole = parts\.reduce\(\(n, p\) => n \+ p\.value, 0\);/, "the figure is the whole request");
   assert.match(src, /` of \$\{fmt\.n\(win\)\} tokens · \$\{Math\.min\(100, Math\.round\(\(whole \/ win\) \* 100\)\)\}%`/, "its percent is a share of the window");

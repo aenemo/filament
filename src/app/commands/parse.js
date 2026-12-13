@@ -35,7 +35,7 @@ export function parseCompactCommand(text) {
 /**
  * @typedef {{ action: "set", text: string }
  *   | { action: "slice", text: string }
- *   | { action: "accept" | "show" | "done" | "abandon" | "go" | "hold" | "help" }
+ *   | { action: "accept" | "show" | "done" | "abandon" | "go" | "hold" | "help", revision?: string }
  *   | { action: "unknown", arg: string }} GoalCommand
  */
 
@@ -49,30 +49,35 @@ export function parseCompactCommand(text) {
  */
 export function parseGoalCommand(text, command = "/goal") {
   const cmd = String(command || "/goal").trim() || "/goal";
-  const whole = String(text || "").trim();
+  const whole = String(text || "").trimStart();
   const [firstLine, ...more] = whole.split(/\n/);
-  const m = commandPattern(cmd).exec(firstLine.trim());
+  const m = commandPattern(cmd).exec(firstLine);
   if (!m) return null;
-  const restFirst = String(m[1] || "").trim();
-  const tail = more.join("\n").trim();
+  const restFirst = m[1] || "";
+  const tail = more.join("\n");
+  const words = (first) => (first && more.length ? first + "\n" + tail : first || tail);
   const out = (fields) => ({ ...fields, raw: firstLine.trim(), command: cmd });
   const a0 = (restFirst.split(/\s+/)[0] || "").toLowerCase();
-  const afterWord = restFirst.replace(/^\S+\s*/, "").trim();
-  if (!restFirst && !tail) return out({ action: "show" });
+  const afterWord = restFirst.replace(/^\S+\s*/, "");
+  if (!restFirst && !tail.trim()) return out({ action: "show" });
   if (a0 === "status" || a0 === "show") return out({ action: "show" });
   if (a0 === "help" || a0 === "?") return out({ action: "help" });
-  if (a0 === "accept" || a0 === "activate" || a0 === "start") return out({ action: "accept" });
+  const argument = words(afterWord).trim();
+  if (["accept", "done", "abandon", "hold", "go"].includes(a0) && /^@[a-f0-9]{24}$/.test(argument))
+    return out({ action: a0, revision: argument.slice(1) });
+  if (a0 === "accept" || a0 === "activate" || a0 === "start")
+    return out(argument ? { action: "unknown", arg: "accept" } : { action: "accept" });
   if (a0 === "done" || a0 === "finish" || a0 === "finished" || a0 === "complete") return out({ action: "done" });
   if (a0 === "abandon" || a0 === "drop" || a0 === "cancel" || a0 === "clear") return out({ action: "abandon" });
-  const alone = !afterWord && !tail;
+  const alone = !afterWord && !tail.trim();
   if (alone && (a0 === "go" || a0 === "resume" || a0 === "continue" || a0 === "drive")) return out({ action: "go" });
   if (alone && (a0 === "hold" || a0 === "pause")) return out({ action: "hold" });
   if (a0 === "slice") {
-    const t = [afterWord, tail].filter(Boolean).join("\n");
-    return t ? out({ action: "slice", text: t }) : out({ action: "unknown", arg: "slice (needs the slice's text)" });
+    const t = words(afterWord);
+    return t.trim() ? out({ action: "slice", text: t }) : out({ action: "unknown", arg: "slice (needs the slice's text)" });
   }
   // `/goal <text>`: the wish, as typed.
-  return out({ action: "set", text: [restFirst, tail].filter(Boolean).join("\n") });
+  return out({ action: "set", text: words(restFirst) });
 }
 
 
@@ -114,6 +119,7 @@ export function parseAutofitCommand(text, command = "/autofit") {
 
 /**
  * @typedef {{ action: "launch", prompt: string, as: string | null, start: string | null, model: string | null, provider: string | null, effort: string | null, view: string | null, may: string | null, changes: string | null, worktree: boolean | null, workspace: "auto" | "patch" | "worktree" | "folder" | null, pause: boolean, inform: boolean, wait: boolean | null }
+ *   | { action: "btw", prompt: string }
  *   | { action: "ask", id: string, prompt: string, changes: string | null, wait: boolean | null }
  *   | { action: "show" | "stop", id: string }
  *   | { action: "send", id: string }
@@ -158,8 +164,7 @@ const SUBAGENT_WORKSPACES = Object.freeze(["auto", "patch", "worktree", "folder"
 /** @type {Readonly<Record<string, boolean>>} */
 const SWITCH_WORDS = Object.freeze({ on: true, yes: true, true: true, off: false, no: false, false: false });
 const SUBAGENT_ID = /^sa_[0-9a-f]{8}$/i;
-/** `/btw <question>` (HarnessV4_Tasks E15 step 5, BW-16): a side question — `/subagent start=ask <question>` by its
- *  shorter name. Its command says which word was typed. */
+/** A question on a fork of this conversation. */
 export const BTW_WORD = "/btw";
 
 /**
@@ -170,8 +175,7 @@ export const BTW_WORD = "/btw";
  * `stop <id>`; `send <id>` passes a report kept aside on to the session's agent; `changes <id>` shows what its own
  * worktree changed and `apply <id>` brings that into the session's folder; `ask <id> [changes=…] [wait=on|off]
  * <follow-up>` continues its conversation; `help`. The switches' words are read here; the other values are checked where they
- * are used. `/btw <question>` is the launch `start=ask <question>`, every word after it the question's; with none it
- * is not understood, and its `command` says which word that was.
+ * are used. Every word after `/btw` belongs to the question, even a word that looks like a switch.
  * @param {unknown} text
  * @param {string} [command]
  * @returns {(SubagentCommand & { raw: string, command: string }) | null}
@@ -183,10 +187,10 @@ export function parseSubagentCommand(text, command = "/subagent") {
   const tail = more.join("\n").trim();
   const btw = commandPattern(BTW_WORD).exec(firstLine.trim());
   if (btw) {
-    const question = [String(btw[1] || "").trim(), tail].filter(Boolean).join("\n");
+    const question = whole.slice(BTW_WORD.length).trim();
     const typed = { raw: firstLine.trim(), command: BTW_WORD };
     if (!question) return { action: "unknown", arg: BTW_WORD, ...typed };
-    return { action: "launch", prompt: question, as: null, start: "ask", model: null, provider: null, effort: null, view: null, may: null, changes: null, worktree: null, workspace: null, pause: false, inform: false, wait: null, ...typed };
+    return { action: "btw", prompt: question, ...typed };
   }
   const m = commandPattern(cmd).exec(firstLine.trim());
   if (!m) return null;

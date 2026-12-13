@@ -39,7 +39,7 @@ describe("the Agents tab's badge", () => {
     assert.equal(agentsBadge(null, none), null);
     assert.deepEqual(agentsBadge({ text: "2", dot: "works", words: "2 new answers" }, none), { text: "2", dot: "works", words: "2 new answers" }, "nobody at work: the answers you have not opened");
     assert.deepEqual(agentsBadge(null, { works: 2, asks: 1 }), { text: "2", dot: "asks", words: "an agent asks you · 1 working" });
-    assert.deepEqual(agentsBadge(null, { works: 1, asks: 0 }, { works: 1, asks: 1 }), { text: "3", dot: "asks", words: "1 working · a flow waits for you · a flow runs" });
+    assert.deepEqual(agentsBadge(null, { works: 1, asks: 0 }, { works: 1, asks: 1 }), { text: "3", dot: "asks", words: "1 working · a workflow waits for you · a workflow runs" });
     const asking = { progress: { asking: { kind: "question", question: "Which?" } } };
     assert.deepEqual(mineAtWork([
       agentRow("a1", { status: "running" }),

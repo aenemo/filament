@@ -11,6 +11,7 @@ import { aggregateModels, findRoute, findUpstream, renderUpstreamModel, agentWin
 import { parseModelSuffix } from "../core/shaping.js";
 import { UPSTREAM_TYPES, isAgentUpstream, isMachineUpstream } from "../core/schema.js";
 import { agentKey, cursorSdkHeld } from "../core/catalogues.js";
+import { takesCodexSpeed } from "../core/model-caps.js";
 import { normalizeModelForPricing } from "../core/pricing.js";
 import { seedModelCache, dumpModelCache, forgetModelCache, discoveredAt, discoveredWindows, discoveredNames, discoveredCaps } from "../adapters/providers/http.js";
 import { contextWindowFor } from "../services/records.js";
@@ -145,7 +146,7 @@ export function createModelCache({ dataDir, config, log, destinationFor, onDisco
    */
   async function askLocal(u) {
     const cached = localModelCache.get(u.id);
-    /** @type {{ names?: string[], labels?: Record<string, import("../core/ports.js").ModelLabel>, caps?: Record<string, { efforts?: string[] }>, windows?: Record<string, number>, error?: string, keyed?: string[], keyNote?: string }} */
+    /** @type {{ names?: string[], labels?: Record<string, import("../core/ports.js").ModelLabel>, caps?: Record<string, import("../core/routing.js").DiscoveredCaps>, windows?: Record<string, number>, error?: string, keyed?: string[], keyNote?: string }} */
     const r = await destinationFor(u)
       .listModels({ force: true })
       .catch((/** @type {any} */ e) => ({ error: e?.message || String(e) }));
@@ -176,6 +177,20 @@ export function createModelCache({ dataDir, config, log, destinationFor, onDisco
   function agentCaps(id) {
     const c = localModelCache.get(String(id || ""))?.caps;
     return c && typeof c === "object" && Object.keys(c).length ? c : null;
+  }
+  /**
+   * Refresh a saved listing's offers when the running Codex reports a different account or catalogue. Never
+   * start a process to paint a picker, or add model names from a turn to a list the person did not refresh.
+   * @param {string} id @param {Record<string, import("../core/routing.js").DiscoveredCaps> | null} caps
+   */
+  function noteCodexOffers(id, caps) {
+    const cached = localModelCache.get(id);
+    if (!cached || !takesCodexSpeed(savedUpstream(id)) || (caps && discovery.get(id)?.asking)) return;
+    if (JSON.stringify(cached.caps ?? null) === JSON.stringify(caps)) return;
+    if (caps) cached.caps = caps;
+    else delete cached.caps;
+    persistModelCache();
+    onDiscovered({ upstream: id, ok: true, count: cached.names.length });
   }
   /**
    * An agent CLI (or Qoder) asked for its models now: asking while it answers, then its list or why not, which every
@@ -368,6 +383,8 @@ export function createModelCache({ dataDir, config, log, destinationFor, onDisco
     // The agent's own list alone: what the other account's API key offers is that key's, not this account's.
     const { keyed = [], keyNote: _, ...own } = listed;
     const labels = own.labels && keyed.length ? Object.fromEntries(Object.entries(own.labels).filter(([n]) => !keyed.includes(n))) : own.labels;
+    // A Codex tier is offered to one account. Keep the names while the new account discovers its own tiers.
+    if (own.caps) own.caps = Object.fromEntries(Object.entries(own.caps).map(([name, { codexSpeed, ...rest }]) => [name, rest]));
     localModelCache.set(toId, { ...own, names: listed.names.filter((/** @type {string} */ n) => !keyed.includes(n)), ...(labels ? { labels } : {}) });
     persistModelCache();
   }
@@ -431,7 +448,7 @@ export function createModelCache({ dataDir, config, log, destinationFor, onDisco
     cacheSaveTimer = null;
     saveModelCache();
   }
-  return { cfgForModels, persistModelCache, windowForModel, discoveryOf, adopt, askAgent, listed, ownNames, keyedFor, labelsFor, noteAgentWindow, noteOutputCeiling, close };
+  return { cfgForModels, persistModelCache, windowForModel, discoveryOf, adopt, askAgent, listed, ownNames, keyedFor, labelsFor, noteAgentWindow, noteCodexOffers, noteOutputCeiling, close };
 }
 
 /**

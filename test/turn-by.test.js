@@ -99,7 +99,7 @@ describe("who begins a turn, through a running Filament", () => {
    */
   const prime = (id, { goal = true } = {}) => {
     archive().mergeMeta(id, { personAt: 1, letters: { alone: 3 } });
-    if (goal) app().memory.setGoal(id, { ...newGoal("the parser ships", { now: Date.now() }), status: "active", acceptedAt: Date.now(), drive: { on: true, round: 1, cap: 20, halted: null } });
+    if (goal) app().memory.setGoal(id, { ...newGoal("the parser ships", { now: Date.now() }), status: "active", slice: "Test the parser", acceptedAt: Date.now(), drive: { on: true, round: 1, cap: 20, halted: null } });
   };
   /** What the chat's newest turn did, as each column reads it. @param {string} id */
   const facts = async (id) => {
@@ -547,8 +547,8 @@ describe("core/turn-by.js", () => {
     const { TURN_BY } = await load();
     assert.ok(Object.isFrozen(TURN_BY));
     const kinds = Object.keys(TURN_BY);
-    for (const k of ["person", "wake", "goal", "resume", "sync", "beside", "flow", "thread", "watch", "guide", "routine", "ask", "team", "agent", "unanswered", "switch"]) assert.ok(kinds.includes(k), k);
-    assert.equal(kinds.length, 16, "and no other");
+    for (const k of ["person", "wake", "goal", "resume", "sync", "beside", "flow", "thread", "watch", "guide", "routine", "ask", "team", "agent", "unanswered", "switch", "recovery"]) assert.ok(kinds.includes(k), k);
+    assert.equal(kinds.length, 17, "and no other");
     const keys = JSON.stringify(Object.keys(TURN_BY.person).sort());
     for (const k of kinds) {
       assert.ok(Object.isFrozen(TURN_BY[k]), k);
@@ -558,7 +558,7 @@ describe("core/turn-by.js", () => {
     // A team's opening is read on turns from before Teams became orchestrators, never begun.
     assert.deepEqual(kinds.filter((k) => !TURN_BY[k].input), ["team", "agent"]);
     assert.deepEqual(kinds.filter((k) => TURN_BY[k].opens).sort(), ["ask", "routine", "team"]);
-    assert.deepEqual(kinds.filter((k) => TURN_BY[k].line).sort(), ["goal", "resume", "switch", "unanswered", "wake"]);
+    assert.deepEqual(kinds.filter((k) => TURN_BY[k].line).sort(), ["goal", "recovery", "resume", "switch", "unanswered", "wake"]);
     // A watcher's guidance: Filament's own, its message the content posted, in a chat that has turns; no older boolean.
     assert.deepEqual({ ...TURN_BY.guide }, { person: false, woken: false, line: false, opens: false, input: true, flag: null, what: "the watcher's guidance" });
   });

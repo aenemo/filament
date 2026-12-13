@@ -17,6 +17,7 @@ import { remoteOf, cloneOf } from "../../adapters/git/inspect.js";
 import { git, repoOf } from "../../adapters/git/snapshot.js";
 import { BACK_PREFIX, bundlePrepared, bundleSnapshot, digestOf, importBack } from "../../adapters/git/send.js";
 import { transferSet } from "../../core/transfer-set.js";
+import { workerSpeed } from "../../core/routing.js";
 import { CliError, EXIT } from "../../services/machines/client.js";
 import { WIRE_KEPT_MS } from "../../services/machines/remotes.js";
 import { clip, headBytes } from "../../core/text.js";
@@ -575,7 +576,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
             return [
               `- ${m.name}: answers · ${[sys?.os, sys?.arch].filter(Boolean).map((x) => fieldThere(x, 40)).join(" ") || "its system unsaid"} · grants on there: ${grants.said.length ? andMore(grants, ", ") : "none"}`,
               `  ${caps?.cpu ? capsWords(caps) : "its CPUs, memory, GPU and coding agents unsaid"}`,
-              `  ${work}`,
+              `  ${work}${takes(c, "worker-sessions") ? "" : " · Workers run as chats and may appear in Codex Recents. Update Filament there for worker history controls."}${takes(c, "codex-speed") ? "" : " · Workers use this machine’s own Codex speed. Update Filament there to inherit speed."}`,
             ].join("\n");
           } catch (/** @type {any} */ e) {
             return `- ${m.name}: ${e?.grant ? "answers · its agents' grant is off there" : `does not answer now (${e?.message || e})`}`;
@@ -1448,7 +1449,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
      * resumes, read as the next run (`settleOwn`, by the paused run's id alone: a card its agent waits on in place, also
      * `from` "chat", is neither's, and is answered where the chat's asks are listed). A pause that still waits there from
      * a turn stopped here as it waited is the person's to answer before this message goes, which would answer it else.
-     * @param {RemoteChat} remote @param {{ content: any[], signal: AbortSignal, title?: string, mode?: string | null,
+     * @param {RemoteChat} remote @param {{ content: any[], signal: AbortSignal, title?: string, mode?: string | null, codexSpeed?: string, inheritedSpeed?: string,
      *   onEvent?: (e: any) => void, onAsk?: ((ask: RemoteAsk, signal: AbortSignal) => Promise<RemoteAnswer | null>) | null,
      *   onChat?: () => void, onAway?: (away: { ms: number, why: string } | null) => void,
      *   words?: { piece: (type: "text" | "thinking", text: string) => void, endBlock: () => void } | null }} o
@@ -1462,12 +1463,16 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
      *   run is read from its events, whose rounds carry their words whole
      * @returns {Promise<import("./subagents.js").HostFinish>}
      */
-    async turn(remote, { content, signal, title = "", mode = null, onEvent = () => {}, onAsk = null, onChat = () => {}, onAway = () => {}, words = null }) {
+    async turn(remote, { content, signal, title = "", mode = null, codexSpeed: explicitSpeed, inheritedSpeed, onEvent = () => {}, onAsk = null, onChat = () => {}, onAway = () => {}, words = null }) {
       // Its newest turn's run, once this one's events name it: none, where it is refused before it began.
       remote.run = null;
       const m = machineOf(remote.machine.id);
       // Its chat's first turn follows its launch's place and copy, and takes their client; a later message asks anew.
       const client = remote.chat ? await clientOf(m) : await keptClientOf(m);
+      const speed = takes(client, "codex-speed");
+      if (!speed && explicitSpeed && explicitSpeed !== "inherit") throw new Error(`${m.name} cannot take the requested Codex speed. To continue with this worker, update Filament on ${m.name}. Or set its row to Inherit and launch a new worker.`);
+      const choice = speed ? explicitSpeed ?? inheritedSpeed : undefined;
+      const requestSpeed = choice ? { choice, inherited: !explicitSpeed } : null;
       const had = !!remote.chat;
       if (!remote.chat) {
         if (!remote.cwd) throw new Error(`no folder on ${m.name} to start its chat in: its copy there was not made`);
@@ -1479,7 +1484,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
           remote.modeless = true;
         }
         const settings = { ...(remote.effort ? { model: { effort: remote.effort } } : {}), ...(moded ? { loop: { permissions: mode } } : {}) };
-        const made = await client.post("/sessions", { cwd: remote.cwd, ...(title ? { title } : {}), ...(remote.model ? { model: remote.model } : {}), ...(Object.keys(settings).length ? { settings } : {}) });
+        const made = await client.post("/sessions", { cwd: remote.cwd, ...(takes(client, "worker-sessions") ? { worker: true } : {}), ...(title ? { title } : {}), ...(remote.model ? { model: remote.model } : {}), ...(Object.keys(settings).length ? { settings } : {}) });
         remote.chat = String(made?.id || "") || null;
         if (!remote.chat) throw new Error(`${m.name} started no chat`);
         if (!remote.modeless) remote.mode = mode;
@@ -1897,7 +1902,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
           if (had) watch();
           // Busy there — the turn a stop was sent to (`stop`, a restart here) is settling —: sent again, for a while.
           for (let tries = 1; !signal.aborted; tries++) {
-            const busy = await streamed(`${chat}/turns`, { content, stream: true, runEvents: true, sendAsIs: true, ...(Object.keys(patch).length ? { settingsPatch: patch } : {}) }, "the message");
+            const busy = await streamed(`${chat}/turns`, { content, stream: true, runEvents: true, sendAsIs: true, ...(requestSpeed ? { workerSpeed: requestSpeed } : {}), ...(Object.keys(patch).length ? { settingsPatch: patch } : {}) }, "the message");
             if (!busy) break;
             if (tries >= BUSY_TRIES) throw new Error(`${m.name} refused the message: ${refusedWords(m, busy)}`);
             await wait(BUSY_MS, signal);
@@ -1960,7 +1965,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
           ? `stopped here before a turn of it was seen on ${m.name}, where the stop found none: its message may still start one there, and a stop is sent again before anything else is asked of its chat`
           : `stopped on ${m.name}`;
       const error = status === "done" ? null : signal.aborted ? stoppedHere : status === "aborted" ? `stopped on ${m.name}, by someone there` : String(failed || (lost ? gone : endWords(ended, m.name, s.error)));
-      return { status, error, report, convo: null, rounds: Number(s.rounds) || seen.rounds, toolCalls: Number(s.toolCalls) || seen.tools, tokensIn: Number(s.inputTokens) || 0, tokensOut: Number(s.outputTokens) || 0, spentUsd: 0, roundIds: [] };
+      return { status, error, report, convo: null, rounds: Number(s.rounds) || seen.rounds, toolCalls: Number(s.toolCalls) || seen.tools, tokensIn: Number(s.inputTokens) || 0, tokensOut: Number(s.outputTokens) || 0, spentUsd: 0, roundIds: [], ...workerSpeed(s) };
     },
   };
 }

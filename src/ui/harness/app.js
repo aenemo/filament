@@ -19,7 +19,7 @@ import { applyWords } from "./lib/stream.js";
 import { TAB_ID, acting, whenShown, writerClaim } from "./lib/tab.js";
 import { createWaitingQueue, waitingStore, waitingOwes, holderFromView, waitingToast, MOVE_WINDOW } from "./waiting.js";
 import { settingsFollower } from "./live-topic.js";
-import { state, chatOf, putChat, parkedNewChat, newChatId, recentFolders, rememberFolder, forgetFolder, lastModel, rememberModel, newChatModelPref, letGoOwnNewChatModel, startModel, startPickNow, applySessionView, onSessionView, ledgerOnly, draftFor, saveDraft, keepStartWords, draftFilesFor, saveDraftFiles, holdStartFiles, startKept, atWork, configMoved } from "./state.js";
+import { state, chatOf, putChat, parkedNewChat, newChatId, recentFolders, rememberFolder, forgetFolder, lastModel, rememberModel, newChatModelPref, letGoOwnNewChatModel, startModel, startPickNow, applySessionView, onSessionView, ledgerOnly, draftFor, saveDraft, keepStartWords, draftFilesFor, saveDraftFiles, holdStartDraft, startFolder, startKept, atWork, configMoved } from "./state.js";
 import { settingsRead, viewSettingsOf } from "./view-settings.js";
 import { watchTheme, setThemePref, hintTheme, themeHinted } from "./theme.js";
 import { DESK_KEYS, chatOnlyOf, deskKeyOf, fullPageOf, themeHintOf } from "./lib/chat-only.js";
@@ -121,7 +121,6 @@ import { renderYourSpace } from "./space/your-space.js";
 import { ROUTINES, WATCHERS } from "./space/dashboards.js";
 import { pickPlace, placeChoices } from "./space/pick-place.js";
 import { givenWorktreeChoice, newWorktreeChoice } from "./conversation/works-in.js";
-import { projectFolderOf, readStanding } from "./conversation/empty.js";
 import { WATCH_CHAT_WORDS, boxFilesOf, readTaskFiles, reproLane, reproduceWords } from "./lib/space-view.js";
 import { holdJump } from "./settings/search.js";
 import { startHourlySweep } from "./settings/general.js";
@@ -133,13 +132,13 @@ import { prefs } from "./prefs.js";
 import { createInspectorCallbacks } from "./context-callbacks.js";
 import { openDryRun } from "./panes/inspector/inspector.js";
 import { chatActions, createCommandCenter } from "./command-center.js";
-import { transcriptTurns, reviewsMoved, withReadWork, mergedTurns, meterTurnOf, placeBoundary, holdsRow, carryMarks, afterCompactionUndo, afterCompactionPlaced, newerCompaction, undoEnded, afterCompactionCost, withoutMove, withCopy, runningOn, endedOn, unsent, stoppedToAsk, heldInRow, forkable, nextNumber, renumbered, turnNumbered, newestOnRecord } from "./conversation/history.js";
+import { transcriptTurns, takeAccountReceipt, reviewsMoved, withReadWork, mergedTurns, meterTurnOf, lastReplySpeed, placeBoundary, holdsRow, carryMarks, afterCompactionUndo, afterCompactionPlaced, newerCompaction, undoEnded, afterCompactionCost, withoutMove, withCopy, runningOn, endedOn, unsent, stoppedToAsk, heldInRow, forkable, nextNumber, renumbered, turnNumbered, newestOnRecord } from "./conversation/history.js";
 import { createFind } from "./find.js";
 import { matchShortcut } from "./shortcuts.js";
 import { chipActions } from "./conversation/tools/layout.js";
 import { guideHands } from "./conversation/turn.js";
 import { applyFailure, createSubagentStore, drewIn, drewKept, madeIn, poolSeatsNow, rebaseFailure, subagentRoutes } from "./lib/subagents.js";
-import { FLOW_USAGE, FLOW_WORD, createFlowList, flowItem, flowRoutes, flowWordsOf } from "./lib/flow.js";
+import { FLOW_HOME, FLOW_USAGE, FLOW_WORD, createFlowList, createSavedFlows, flowItem, flowRoutes, flowWordsOf } from "./lib/flow.js";
 import { createFlowCards, createFlowDock, createFlowPane, createFlowStatus } from "./views/flow.js";
 import { createWorkPane } from "./views/agent-work.js";
 import { workOf } from "./lib/agent-work.js";
@@ -391,6 +390,10 @@ const shell = createShell(must("app"), {
 if (POPPED) shell.root.classList.add("pane-window");
 const folderIn = shell.folderIn;
 const folderLeaf = /** @type {HTMLElement} */ (shell.folderLeaf);
+const leafOf = (p) => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p || "No Project";
+const drawLeaf = () => {
+  folderLeaf.textContent = leafOf(startFolder(folderIn.value.trim()));
+};
 const titleEl = /** @type {HTMLElement} */ (shell.titleEl);
 const headerModule = shell.header;
 
@@ -1565,18 +1568,10 @@ onBus((msg) => {
   const turn = chatByChain(String(msg.chainId || ""))?.live?.turn;
   if (turn) turn.planOffer = { depth: String(msg.depth || "standard"), side: msg.side === true };
 });
-/** The saved flows as last read, null until then. @type {import("./lib/flow.js").SavedFlow[] | null} */
-let savedFlowsList = null;
-let savedFlowsReading = false;
-/** The saved flows read again: Agents › Flows lists them. */
-function loadSavedFlows() {
-  const chain = flowList.chainId();
-  if (savedFlowsReading || !chain) return;
-  savedFlowsReading = true;
-  flowRoutes(chain).saved()
-    .then((r) => { savedFlowsList = Array.isArray(r?.flows) ? r.flows : []; }, () => { savedFlowsList = []; })
-    .finally(() => { savedFlowsReading = false; views.side.paint(); });
-}
+const savedFlows = createSavedFlows(() => flowRoutes(flowList.chainId() || "").saved(), () => {
+  views.side.paint();
+  commandCenter.refresh();
+});
 /**
  * A flow's press, through its route: the flow it answers stands in the list at once; a refusal is said in its words.
  * @param {(r: import("./lib/flow.js").FlowRoutes) => Promise<any>} fn @returns {Promise<any>}
@@ -1624,11 +1619,12 @@ const flowIO = {
   save: (f) => {
     openSaveSheet({
       name: f.title,
-      save: async (name) => {
-        const out = await flowPress((r) => r.keep(f.id, { name }));
+      copy: f.canCopy,
+      save: async (name, copy) => {
+        const out = await flowPress((r) => r.keep(f.id, { name, ...(copy ? { copy: true } : {}) }));
         if (!out?.saved) return false;
-        savedFlowsList = null;
-        toast(`Saved as a flow: ${out.saved.name}. Agents › Flows starts it on other words`);
+        void savedFlows.load(true);
+        toast(`Saved as a workflow: ${out.saved.name}. Agents › Workflows starts it on other words`);
         return true;
       },
     });
@@ -1639,9 +1635,12 @@ const flowIO = {
   openFlow: openFlowRow,
   // Discard puts the words back in the box where it is empty: nothing typed is lost.
   putBack: (words) => { if (!composer.draft().trim()) composer.fill(words); },
-  saved: () => savedFlowsList,
-  loadSaved: () => loadSavedFlows(),
-  created: (f) => openFlowRow(f.id),
+  saved: savedFlows.rows,
+  loadSaved: savedFlows.load,
+  savedFailed: savedFlows.failed,
+  created: (f) => {
+    if (f.chainId === flowList.chainId() && views.shows("side") && flowPane.el.getClientRects().length) openFlowRow(f.id);
+  },
 };
 const flowCards = createFlowCards(flowIO);
 const flowPane = createFlowPane(flowIO, flowCards);
@@ -1789,7 +1788,8 @@ function pickFirstModel() {
  * used last or else the first the picker offers (`pickFirstModel`).
  */
 function pickStart() {
-  if (startPicked === null || chatOf(state.currentId)?.chainId || composer.modelName() !== startPicked) {
+  const chat = chatOf(state.currentId);
+  if (startPicked === null || chat?.chainId || chat?.held?.["model.accountPriority"] || composer.modelName() !== startPicked) {
     startPicked = null;
     return;
   }
@@ -2315,7 +2315,10 @@ async function switchAccount(upstream) {
   if (chat.chainId) {
     if (!(await writeSessionSettings(chat, { patch: { model: { name } } }))) return;
   } else {
-    composer.setModel(name);
+    chat.model = name;
+    chat.backingTouched = true;
+    startPicked = null;
+    composer.setModel(name, { pin: true });
     transcript.startChanged();
   }
   toast(`The next turn runs on ${accountName(to)}`);
@@ -2369,7 +2372,7 @@ function openTour() {
   openWelcome({
     step: stepAt(prefs.get("welcomeStep")),
     // Where a new chat starts now: Your work and Ready say it.
-    folder: folderIn.value.trim(),
+    folder: chatOf(state.currentId)?.chainId ? hostFolder() : folderIn.value.trim(),
     agents: agentsKeeper,
     accounts: accountKeeper,
     signIn: (upstream, back) => void openSignIn(upstream, { keeper: accountKeeper, onToast: toast }, { sheet: sheetThen(back) }),
@@ -2379,12 +2382,12 @@ function openTour() {
     onStep: (_i, id) => prefs.set("welcomeStep", id),
     onDone: () => void welcomeSeen(),
     // A chat not sent yet takes the model the tour set: a new one starts on it, never one set up before the tour.
-    onExample: (text) => void leaving(() => {
-      if (!chatOf(state.currentId)?.chainId) { pushNextAddress = true; newChat({ model: newChatModel() }); leaveScreen(); }
+    onExample: (text, folder) => void leaving(() => {
+      if (!chatOf(state.currentId)?.chainId) { pushNextAddress = true; newChat({ cwd: folder, model: newChatModel() }); leaveScreen(); }
       composer.fill(text);
       composer.focus?.();
     }),
-    onStart: () => void leaving(() => { pushNextAddress = true; newChat({ model: newChatModel() }); leaveScreen(); composer.focus?.(); }),
+    onStart: (folder) => void leaving(() => { pushNextAddress = true; newChat({ cwd: folder, model: newChatModel() }); leaveScreen(); composer.focus?.(); }),
     // Your work's folder: a chat starts in it, as Open folder…'s does — the screen under the tour left only as it
     // closes (Start your first chat): a new address now would close every overlay, the tour with them.
     pickFolder: (path) => (path ? Promise.resolve(path) : pickProjectFolder()).then((p) => { if (p) { pushNextAddress = true; newChat({ cwd: p }); } return p || null; }),
@@ -2544,9 +2547,9 @@ async function useResetCredit(upstream) {
 const statusIO = {
   onOpenPlan: () => views.show("plan"),
   onOpenChanges: () => rail.openTab("changes"),
-  onGoal: (command) => { const c = chatOf(state.currentId); if (c) composer.fill(command); },
+  onGoal: (command) => void goalAction(sessionChat(), command),
   // Hold acts at once, mid-round too: the box would steer a typed /goal hold into the running round as a note.
-  onGoalHold: () => { const c = chatOf(state.currentId); if (c) void holdGoalNow(c); },
+  onGoalHold: (revision) => { const c = chatOf(state.currentId); if (c) void holdGoalNow(c, revision); },
   onOpenTerminal: () => rail.openTab("terminal"),
   onStopTerminal: (id) => api(`/terminal/${encodeURIComponent(id)}/kill`, { method: "POST" }).catch((e) => toast(errText(e), "err")),
   onOpenSubagent: openSubagent,
@@ -2737,6 +2740,7 @@ const runOnHooks = {
     if (!c || c.chainId || c.making || c.runOnBusy) return;
     c.runOn = choice;
     c.runOnName = name;
+    composer.newChatDefaultsRead();
     // Auto picked again picks afresh; the chip names what it picks, and the send holds to it.
     delete c.runOnSaw;
     // A chat started there whose message did not go is the person's, in the desk's list: another choice is no longer it.
@@ -2865,6 +2869,9 @@ function alsoOnMachines(cwd) {
 /** The Space a chat in a folder works in, as the left bar knows it once it is made (`sidebar.spaceFor`). @type {(cwd: string) => { name: string, own: boolean } | null} */
 let spaceForFolder = () => null;
 const transcript = createTimeline(shell.convFrame, {
+  onConnector: POPPED || viewOnlyPage() ? undefined : (owner, target) => {
+    if (owner === sessionChat() && !readOnlyNow() && !viewOnlyPage()) openSetup("may", target);
+  },
   // The Start says the Space its folder works in (the Designer's walk of 10-29).
   spaceOf: (cwd) => spaceForFolder(cwd),
   // The new chat's menu lists the machines the desktop app keeps, with their projects as the app reads them there; one
@@ -2934,18 +2941,16 @@ const transcript = createTimeline(shell.convFrame, {
     if ("send" in way) return sendAsked(chat, turn, { sendAsIs: true });
     return sendAsked(chat, turn, { carry: way.carry });
   },
-  // A switch's card lists the forms its new session can carry, each weighed by the session's one preview
-  // (`switchChoices`); one into a model Filament calls lists Send as it is and the handoff, weighed by the server.
+  // Use the server's weights for this send. Only older peers need a separate history preview.
   switchOptions: async (chat, ask) => {
     const s = ask.switch;
     if (sessionChat() !== chat || !chat.chainId || ask.kind !== "switched" || !s) return null;
-    if (s.loop) return switchChoices(null, s);
+    if (s.loop || s.resumes || ask.forms) return switchChoices(ask, s);
     return composePreview().then((pv) => switchChoices(pv, s), (e) => (toast(errText(e), "err"), null));
   },
-  // A lost session's card lists the forms its new session can carry, each weighed by the same preview
-  // (`carryChoices`; the owner's of 11-06).
   carryOptions: async (chat, ask) => {
     if (sessionChat() !== chat || !chat.chainId || ask.kind !== "lost") return null;
+    if (ask.forms) return carryChoices(null, ask);
     return composePreview().then((pv) => carryChoices(pv, ask), (e) => (toast(errText(e), "err"), null));
   },
   // The card's ways: the session's plan — the one cached preview, or one weighed with the side model picked on the
@@ -3098,7 +3103,9 @@ const transcript = createTimeline(shell.convFrame, {
   onOpenPlan: () => views.show("plan"),
   // A card button (Facade FB): its command is chat text — the page sends it as the person's next message.
   onCommand: (chat, command) => {
-    if (typeof command === "string" && command.trim()) void sendOrQueue(command.trim());
+    if (typeof command !== "string" || !command.trim()) return;
+    if (/^\/goal\b/.test(command)) void goalAction(chat, command.trim());
+    else void sendOrQueue(command.trim());
   },
   // Run as a flow (HarnessV4_OneAgent_Plan OA6): the press is the person's /flow with the words of the message the
   // agent offered it under — while a turn runs it waits in the queue, as a typed /flow does.
@@ -3132,7 +3139,9 @@ const transcript = createTimeline(shell.convFrame, {
   onHeld: ({ patch }) => {
     const chat = chatOf(state.currentId);
     if (!chat || chat.chainId) return;
+    const before = chat.held?.["model.accountPriority"];
     chat.held = patch || {};
+    if (before !== chat.held["model.accountPriority"]) composer.setAccounts(state.accounts);
     // The picker shows the held changes' own mode — display only; with none, "New chats start in".
     const perm = chat.held["loop.permissions"];
     chat.heldPerm = typeof perm === "string" && perm ? perm : null;
@@ -3154,7 +3163,7 @@ const transcript = createTimeline(shell.convFrame, {
   start: {
     body: () => {
       const chat = chatOf(state.currentId);
-      const folder = folderIn.value.trim() || chat?.cwd || "";
+      const folder = startFolder(folderIn.value.trim() || chat?.cwd || "");
       if (!chat || chat.chainId) return null;
       const body = sessionStartBody(startChoiceOf(chat), folder, composer.modelName() || chat.model || lastModel(), "", composer.permissionMode?.() || "", composer.effortValue(), composer.heldSettings());
       return folder ? body : { ...body, outside: true };
@@ -3284,6 +3293,7 @@ const views = createViews({
       const s = chatOf(state.currentId)?.view?.settings;
       return settingsRead(s) && !poolRows(s.effective.subagents?.pool)[0].model;
     },
+    btw: (chain, body, signal) => api(`/sessions/${encodeURIComponent(chain)}/btw`, { method: "POST", body, signal }),
     launch: async (body) => {
       const chain = subagentStore.chainId();
       const row = await subagentRoutes(chain).spawn(body);
@@ -3300,7 +3310,10 @@ const views = createViews({
     enhance: (prompt, o) => subagentRoutes(subagentStore.chainId()).enhance(prompt, o),
     retry: (id) => retrySubagent(id),
     cache: () => subagentStore.cache(),
-    modelProblem: async (model) => String((await api(`/subagents/model-problem?model=${encodeURIComponent(model)}`))?.problem || "") || null,
+    modelProblem: async (model) => {
+      const r = await api(`/subagents/model-problem?model=${encodeURIComponent(model)}`);
+      return String(r?.problem || r?.workerProblem || "") || null;
+    },
     answer: (id, words) => answerWorker(id, words),
     always: (id, offer, ask) => alwaysWorker(id, offer, ask),
     mainDoor,
@@ -3375,8 +3388,7 @@ const composer = createComposer(shell.dock, {
   agentCards: () => agentCards.all(),
   askFacts: () => askFacts(),
   onAsk: (ask) => askAgents(ask),
-  // `/btw <question>` (HarnessV4_Tasks E15 step 5, BW-16): the Sub Agents tab's Ask launch with these words, working or
-  // idle; its thread shows, and the session's own send never hears of it.
+  // /btw bypasses the chat's send queue. Returning false restores the draft in the original chat.
   onSide: async ({ question, files }) => {
     try {
       const why = await views.side.ask(question, files);
@@ -3410,6 +3422,8 @@ const composer = createComposer(shell.dock, {
   // A new chat's effort until one is picked in it: your defaults' (`loadNewChatMode`).
   // A new chat holding an orchestrator runs at its effort for the model shown, where it names one (`withMetaBacking`
   // applies it while no effort is picked), else at your defaults'.
+  newChatCodexSpeed: () => state.newChatCodexSpeed,
+  lastSpeed: (upstream) => lastReplySpeed(chatOf(state.currentId)?.turns || [], upstream),
   newChatEffort: () => heldMetaEffort(chatOf(state.currentId))?.level || state.newChatEffort,
   newChatEffortBy: () => heldMetaEffort(chatOf(state.currentId))?.by || null,
   // The controls are views of the session's settings (Facade D6): a change writes at once through the one
@@ -3455,9 +3469,13 @@ const composer = createComposer(shell.dock, {
     switchAgent(chat, mode);
   },
   // A model or tuning choice (HarnessV3 §15 item 92): the name and every setting it moves, as one change.
-  onSettingsWrite: (change) => {
+  onSettingsWrite: async (change) => {
     const chat = chatOf(state.currentId);
-    if (chat?.chainId) writeSessionSettings(chat, change);
+    if (!chat?.chainId || !await writeSessionSettings(chat, change)) return;
+    const model = change.patch?.model;
+    if (model?.name && model.codexSpeed === "standard" && chatOf(state.currentId) === chat) {
+      toast("This model doesn’t offer Fast. Speed set to Standard.");
+    }
   },
   onPickMeta: (card) => void pickOrchestrator(card),
   onClearMeta: () => void clearOrchestrator(),
@@ -3585,7 +3603,8 @@ async function pickOrchestrator(card) {
       chat.backingTouched = false;
       const first = card.models.find((/** @type {string} */ m) => (state.models || []).some((/** @type {any} */ r) => r.id === m)) || card.models[0];
       chat.model = first;
-      composer.setModel(first);
+      startPicked = null;
+      composer.setModel(first, { pin: true });
     }
     composer.newChatDefaultsRead();
     paintDock();
@@ -3940,7 +3959,7 @@ const catchUpLine = createCatchUp({
 composer.asks.append(catchUpLine.el);
 const mcpRecovery = createMcpRecovery({
   allowed: () => !POPPED && !viewOnlyPage() && !readOnlyNow(),
-  onManage: () => openSetup("may"),
+  onManage: (target) => openSetup("may", target),
   onToast: toast,
 });
 composer.asks.append(mcpRecovery.el);
@@ -4447,13 +4466,14 @@ const changesRead = keyedRead(
 /**
  * One of Overview's setup sheets over the chat (setup-sheet.js): a write there reads the chat's settings again, and the
  * sheet that points to another opens it.
- * @param {string} id
+ * @param {string} id @param {{server: string, plugin?: string}} [connector]
  */
-function openSetup(id) {
+function openSetup(id, connector) {
   const c = sessionChat();
   if (!c) return;
   openSetupSheet(id, {
     chainId: String(c.chainId),
+    connector,
     onToast: toast,
     draft: () => composer.draft(),
     onChanged: () => void refreshSessionDoc(c),
@@ -4671,6 +4691,14 @@ const commandCenter = createCommandCenter({
     ...chatActions({
       current: () => POPPED || CHAT_ONLY || viewOnlyPage() || deskGuest?.showing() || onScreen(location.hash) ? null : chatOf(state.currentId),
       pin: headerModule.togglePinned, canCycle: canCycleTerminal, cycle: cycleTerminal,
+      recipes: () => {
+        if (!savedFlows.rows()) void savedFlows.load();
+        return savedFlows.rows() || [];
+      },
+      openRecipe: (key) => {
+        views.side.open(FLOW_HOME);
+        flowPane.choose(key);
+      },
     }),
     { id: "find", label: WORDS.findInChat, icon: "search", tone: "var(--color-sys-orange)", shortcut: "find", run: () => findInTask() },
     { id: "view-chat", label: "Show Chat", icon: "messageSquare", tone: "var(--color-sys-indigo)", shortcut: "view-chat", when: () => !!chatOf(state.currentId)?.chainId, run: () => views.show("chat") },
@@ -5080,11 +5108,17 @@ const sidebar = createSidebar(shell.sidebarHost, {
     paintImportedFrom(chatOf(state.currentId));
     paintFromAgents(chatOf(state.currentId));
     paintCrafterLine();
+    drawLeaf();
   },
   onReveal: () => shell.setSidebar(true),
   onHide: () => shell.setSidebar(false),
   // A chat deleted takes the page's chat on it; the Changes pane on screen reads again without it.
   onDeleted: (id) => { leaveDeleted(id); chatDeleted(id); },
+  movePending: (id) => {
+    const c = chatByChain(id);
+    return !!(c?.live || c?.waiting || wstore.read(id) || (c?.queue ? c.queue.items.length : kept.has(id)));
+  },
+  onProjectMove: (r) => refreshMoved([r.id]),
   // A run began or ended, a turn's holder came or went: the views paint again — the Plan tab draws the agent's own task
   // paused once its turn has ended (state.js `atWork`).
   onAtWork: () => { views.pulse(); paintCrafterLine(); paintBrowserLine(); paintAgents(); },
@@ -5155,11 +5189,7 @@ const sidebar = createSidebar(shell.sidebarHost, {
     const gone = String(cwd || "").trim();
     if (!gone) return;
     forgetFolder(gone);
-    if (folderIn.value.trim() === gone) {
-      folderIn.value = "";
-      folderIn.dispatchEvent(new Event("input"));
-      transcript.refreshFolder();
-    }
+    if (folderIn.value.trim() === gone) setChooserFolder("");
   },
 }, shell.collapsedRail);
 spaceForFolder = (cwd) => sidebar.spaceFor(cwd);
@@ -5345,6 +5375,7 @@ async function hydrate(chat, { whole = false } = {}) {
   // Reads of one chat can be on their way at once (it opens as another tab's turn is heard, a turn's end reads it as
   // Reload does): one asked before the read drawn last holds less than that one, and draws nothing over it.
   const mine = (chat.readsAsked = (chat.readsAsked || 0) + 1);
+  const projectRead = chat.projectRead;
   // Each turn's work is held back (a long session's is hundreds of megabytes): the timeline reads a turn's as its
   // row nears the screen, and what this page had read of a turn stays with it. The turns the chat holds are sent again
   // only where written since (lib/transcript-since.js): a long chat's whole read is megabytes, at each turn's end.
@@ -5441,7 +5472,9 @@ async function hydrate(chat, { whole = false } = {}) {
   const moved = !!chat.movedAt && chat.movedAt <= asked;
   if (moved) chat.movedAt = 0;
   const cwdWas = chat.cwd;
-  chat.cwd = (moved && tr.cwd) || chat.cwd || tr.cwd || "";
+  const filed = tr.projectId && projectRead === chat.projectRead && tr.projectId !== chat.projectId;
+  if (filed) chat.projectId = tr.projectId;
+  chat.cwd = ((moved || filed) && tr.cwd) || chat.cwd || tr.cwd || "";
   chat.model = chat.model || tr.model || "";
   chat.paused = tr.paused || null;
   // The rewind that stands, while its Undo can take it back (the Designer's rewind in place): its line draws it.
@@ -5477,7 +5510,7 @@ async function hydrate(chat, { whole = false } = {}) {
   // The folder came with the transcript: the header follows the chat shown, drawn there before it came.
   if (chat.id === state.currentId) headerModule.setChat(chat);
   // A move's folder, the folder's own change: its leaf, the tool cards' paths and the git chips follow it (`movedTo`).
-  if (chat.cwd !== cwdWas && moved && chat.id === state.currentId) folderIn.dispatchEvent(new Event("change"));
+  if (chat.cwd !== cwdWas && (moved || filed) && chat.id === state.currentId) folderIn.dispatchEvent(new Event("change"));
   // The harness queue across a reload (D14): a waiting send saved before the reload comes back as its row — with
   // the queue re-armed while the chat is still held (its move, a coding agent's own turn), or sent at once when that
   // has ended.
@@ -5756,7 +5789,7 @@ function settleSpeed(chat, live, model) {
  * @param {any} chat @param {any} was  the holder the view had
  */
 function sessionLetGo(chat, was) {
-  if (was?.window !== MOVE_WINDOW || movesHere(chat)) return;
+  if (was?.window !== MOVE_WINDOW || was.projectMove || movesHere(chat)) return;
   chat.movedAt = Date.now();
   if (chat.live) {
     chat.hydrateAfterSend = true;
@@ -5806,7 +5839,7 @@ function resyncHolder(c) {
   const held = state.holders.get(String(c.chainId)) || null;
   if (opening.has(c)) return void (held?.window === "harness" && noteUnseenTurn(c, null, Date.now()));
   const was = c.view?.holder || null;
-  if ((held?.window || null) === (was?.window || null)) return;
+  if ((held?.window || null) === (was?.window || null) && held?.projectMove === was?.projectMove) return;
   applySessionView(c, { holder: held });
   if (held?.window === "harness") followElsewhere(c);
   else sessionLetGo(c, was);
@@ -5844,20 +5877,52 @@ onBus((msg) => {
   titleEl.classList.add("is-named");
   setTimeout(() => titleEl.classList.remove("is-named"), NAMED_MS);
 });
+/** Refile the chat in place. Its turns, draft and scroll have not changed.
+ * @param {any} chat @param {string} project @param {string} cwd */
+function projectMoved(chat, project, cwd) {
+  if (!project || !cwd || chat.projectId === project) return;
+  chat.projectId = project;
+  chat.cwd = cwd;
+  chat.gitAt = 0;
+  if (chatOf(state.currentId) !== chat) return;
+  headerModule.setChat(chat);
+  folderIn.dispatchEvent(new Event("change"));
+  rail.refreshInPlace();
+  views.draw();
+  paintBand();
+}
+
 // The chats the list moved (`sessions-moved`: deleted, moved, forked, a thread detached from its lead): the open chat
 // among them reads its linked chats again — the transcript's `threads`, beside one turn — which its header's chip and
 // thread words read before the list, so a detached thread's lead and threads go from them on every page.
 onBus((msg) => {
   if (msg?.type !== "sessions-moved" || !Array.isArray(msg.chainIds)) return;
-  const chat = chatOf(state.currentId);
-  if (!chat?.chainId || !msg.chainIds.map(String).includes(String(chat.chainId))) return;
-  void api(`/sessions/${encodeURIComponent(String(chat.chainId))}/transcript?work=0&limit=1`)
-    .then((/** @type {any} */ head) => {
-      chat.threads = head?.threads || null;
-      if (chatOf(state.currentId) === chat) paintThreads(chat);
-    })
-    .catch(() => {});
+  refreshMoved(msg.chainIds);
 });
+
+// A reply to this page's move can arrive after another window's Undo. Read the current project for both.
+// The newest read alone updates the header, whether the feed or this page asked for it.
+/** @param {string[]} chains */
+function refreshMoved(chains) {
+  const ids = new Set(chains.map(String));
+  for (const chat of state.chats.values()) {
+    if (!chat.chainId || !ids.has(String(chat.chainId))) continue;
+    const read = chat.projectRead = (chat.projectRead || 0) + 1;
+    void api(`/sessions/${encodeURIComponent(String(chat.chainId))}/transcript?work=0&limit=1`)
+      .then((/** @type {any} */ head) => {
+        if (read !== chat.projectRead) return;
+        projectMoved(chat, head?.projectId, head?.cwd);
+        chat.threads = head?.threads || null;
+        if (chatOf(state.currentId) === chat) {
+          paintThreads(chat);
+          commandCenter.refresh();
+        }
+      })
+      .catch(() => {});
+  }
+  const shown = chatOf(state.currentId);
+  if (!shown?.chainId || !ids.has(String(shown.chainId))) commandCenter.refresh();
+}
 // A chat's coding agent's own tasks, the whole list at every change (HarnessV4_Tasks U1): the chat's status lists them.
 onBus((msg) => {
   if (msg?.type === "agent-tasks" && msg.chainId) setAgentTasks(String(msg.chainId), msg.tasks);
@@ -5879,7 +5944,7 @@ onBus((msg) => {
  */
 function heardMove(chat, holder) {
   if (!chat) return;
-  if (holder?.window === MOVE_WINDOW) return void movingHeard.add(chat);
+  if (holder?.window === MOVE_WINDOW && !holder.projectMove) return void movingHeard.add(chat);
   if (movingHeard.delete(chat) && !holder && !movesHere(chat)) chat.movedAt = Date.now();
 }
 onBus((msg) => {
@@ -6067,6 +6132,26 @@ function roomNotMade(chat) {
  * @param {any} chat @param {any} msg
  */
 function switchHeard(chat, msg) {
+  if (msg.accountRecovery) {
+    const turn = chat.turns.findLast((/** @type {any} */ t) =>
+      (msg.sourceTurn != null && t.turnId === msg.sourceTurn) || (msg.sourceRequest && t.requestId === msg.sourceRequest));
+    if (turn) {
+      takeAccountReceipt(turn, msg);
+      transcript.drawFoot(turn);
+    }
+    return;
+  }
+  // Delivery can finish after another switch card appears. Only the original bubbles change.
+  if (msg.steerMove) {
+    const receipt = msg.steerMove;
+    const turn = chat.turns.findLast((/** @type {any} */ t) =>
+      (msg.sourceTurn != null && t.turnId === msg.sourceTurn) || t.steers?.some((/** @type {any} */ s) => receipt.ids.includes(s.id)));
+    if (turn && (!turn.steerMove || (turn.steerMove.status === "pending" && receipt.status !== "pending"))) {
+      turn.steerMove = receipt;
+      transcript.markSteers(turn);
+    }
+    return;
+  }
   /** @type {ChatSwitch} */
   const sw = (chat.switching ||= { on: null, pending: null, move: null });
   sw.heard = (sw.heard || 0) + 1;
@@ -6585,7 +6670,7 @@ function agentUnheard(chat, live, e) {
   // Filament's note with pictures is the exception: they are the person's own, an objection's whose refusal could not
   // carry them, promised to the agent (k2, acp-turn.js `objectionHeard`).
   const theirs = (/** @type {any} */ s) => !s.from || (s.from === "filament" && s.files?.length > 0);
-  const list = live.turn.steers.filter((/** @type {any} */ s) => ids.has(s.id) && (s.kind === "note" || (s.kind === "veto" && live.runKind === "coding-agent")) && !s.next && theirs(s));
+  const list = live.turn.steers.filter((/** @type {any} */ s) => ids.has(s.id) && (s.kind === "note" || (s.kind === "veto" && live.runKind === "coding-agent")) && !s.next && !s.destination && !s.delivery && theirs(s));
   if (!list.length) return;
   for (const s of list) s.next = true;
   transcript.markSteers(live.turn);
@@ -6650,23 +6735,28 @@ async function steerFiles(s) {
  * A message taken back from the running turn before its run took it (HarnessV4_Tasks C34): the run lets it go and its
  * bubble leaves; for Edit its words and pictures are back in the box, before what the box held, to change and send
  * again. One the run took meanwhile stays, and the run's words say why.
- * @param {any} turn @param {any} s  its bubble @param {boolean} edit
+ * @param {any} turn @param {any} s  its bubble @param {boolean | "copy"} edit
  */
 async function takeBackSteer(turn, s, edit) {
   const chat = chatOf(state.currentId);
   const live = chat?.live;
-  if (!live || live.turn !== turn || !live.runId) return void toast("The turn has ended: nothing waits on it any more", "err");
+  if (live?.turn !== turn && !chat?.turns?.includes(turn)) return;
   if (followsStill()) return void refuse(readOnlyWords());
   // Read before it is let go: the run's copy of a kept picture outlives the message, the page's own bytes are the bubble's.
   const files = edit ? await steerFiles(s) : [];
-  try {
-    await api(`/runs/${encodeURIComponent(live.runId)}/steer/${encodeURIComponent(String(s.id))}`, { method: "DELETE" });
-  } catch (e) {
-    return void toast(errText(e), "err");
+  if (files.length < (s.files?.length || 0) && edit && (s.destination || s.delivery))
+    return void toast("A picture could not be recovered. Your draft and the original message are unchanged.", "err");
+  if (edit !== "copy") {
+    if (!live || live.turn !== turn || !live.runId) return void toast("The turn has ended: nothing waits on it any more", "err");
+    try {
+      await api(`/runs/${encodeURIComponent(live.runId)}/steer/${encodeURIComponent(String(s.id))}`, { method: "DELETE" });
+    } catch (e) {
+      return void toast(errText(e), "err");
+    }
+    turn.steers = turn.steers.filter((/** @type {any} */ x) => x.id !== s.id);
+    transcript.markSteers(turn);
+    if (!edit) return;
   }
-  turn.steers = turn.steers.filter((/** @type {any} */ x) => x.id !== s.id);
-  transcript.markSteers(turn);
-  if (!edit) return;
   const text = String(s.text || "");
   if (chatOf(state.currentId) === chat) composer.takeBack(text, files);
   else {
@@ -7293,6 +7383,7 @@ async function loadNewChatMode() {
     const mode = flat["loop.permissions"];
     const effort = flat["model.effort"];
     state.newChatMode = typeof mode === "string" && mode ? mode : null;
+    state.newChatCodexSpeed = flat["model.codexSpeed"];
     state.newChatEffort = typeof effort === "string" && effort ? effort : null;
   } catch {
     return;
@@ -7330,7 +7421,7 @@ async function ensureSession(chat, model, permissions = "", effort = "", title =
   chat.making ||= makeSession(chat, model, permissions, effort, title).finally(() => {
     chat.making = null;
   });
-  if (chat.worksIn?.repositories && chat.id === state.currentId) transcript.refreshFolder();
+  if ((!chat.cwd || chat.worksIn?.repositories) && chat.id === state.currentId) transcript.refreshFolder();
   return chat.making;
 }
 
@@ -7341,13 +7432,22 @@ async function ensureSession(chat, model, permissions = "", effort = "", title =
  * @returns {Promise<string>}
  */
 async function makeSession(chat, model, permissions, effort, title) {
-  holdStartFiles(chat);
+  holdStartDraft(chat);
   const choice = chat.worksIn;
   if (choice?.repositories) {
     const issue = repositoryRefusal(chat, chat.cwd);
     if (issue) throw new Error(issue);
   }
   const body = sessionStartBody(startChoiceOf(chat), chat.cwd, model, title, permissions, effort, composer.heldSettings());
+  // Take the settings and hold the draft before waiting for Everything. The draft keeps its original key until
+  // the session exists, even if another chat opens or the first send fails.
+  if (!chat.cwd) {
+    const home = await api("/memory/projects/everything", { method: "POST", body: {} });
+    if (!home?.cwd) throw new Error("No folder was returned for No Project");
+    body.cwd = home.cwd;
+    state.outsideProject = { id: home.project, cwd: home.cwd };
+    sidebar.load();
+  }
   const request = api("/sessions", { method: "POST", body });
   const row = await (choice?.repositories ? watchCheckout(choice, request) : request);
   if (title) chat.title = row.title || title;
@@ -7360,12 +7460,10 @@ async function makeSession(chat, model, permissions, effort, title) {
   if (attached.length) saveDraftFiles(chat, []);
   // Where the chat works (HarnessV4_Git_Plan step 5): the place picked for it, or the worktree made for it, is its
   // folder from now on; the header's folder follows.
-  if (choice) {
+  if (choice || !chat.cwd) {
     delete chat.worksIn;
-    if (row.cwd) {
-      chat.cwd = row.cwd;
-      if (chat.id === state.currentId) headerModule.setChat(chat);
-    }
+    chat.cwd = row.cwd || body.cwd;
+    if (chat.id === state.currentId) headerModule.setChat(chat);
   }
   chat.chainId = row.id;
   chat.model = row.model || model;
@@ -7405,35 +7503,24 @@ const newChatModel = () => (newChatModelPref() ? startModel(state.models) : "") 
  *   own, never one set up and left (a Space's task or words, which the chat takes)
  */
 function newChat({ cwd = null, model = null, worksIn = null, held = null, fresh = false } = {}) {
-  // A chat started with no folder named (New task, its shortcut, the left bar's New) opens in the project's own folder,
-  // on whatever branch that folder is on — never in the worktree the chat shown before worked in, which the chooser
-  // still holds and names by its project (the owner's of 11-08: "by default when Works in This folder is selected it
-  // should just open the main project folder ... and not some worktree branch"). Another worktree is the Start's to
-  // choose. Inside an IDE whose window holds one project (lib/host-profile.js), that window's folder as it is — a
-  // worktree's too, whose chats join its project's Space and memory —: the IDE's files, diffs and terminal are its. Only
-  // once the server confirmed its project (`hostFolder`): an address's own word for it is anyone's link's.
+  // Only an explicit start or the IDE's confirmed project supplies a folder. General New chat clears the
+  // previous chip before looking for a parked draft, so its preview and first send both use No Project.
   if (cwd == null && hostFolder()) cwd = hostFolder();
-  const carried = cwd == null ? folderIn.value.trim() : "";
-  const placed = carried ? projectFolderOf(carried) : null;
-  if (cwd == null) cwd = placed ?? null;
-  // A chat started in a folder (Open folder…, a project's New chat, its Space's) moves the Start's chooser there too, so
-  // its chip, its Works in and the board weigh the folder the first send uses (the design pass of 10-24: the chooser
-  // said "Choose a project" over a chat in proj, Works in said nothing, and the board weighed the chooser's folder).
-  const into = String(cwd ?? "").trim();
-  if (into && into !== folderIn.value.trim()) {
+  const into = startFolder(String(cwd ?? "").trim());
+  if (into !== folderIn.value.trim()) {
     folderIn.value = into;
     folderIn.dispatchEvent(new Event("input"));
   }
   // A new chat left before its first send in this folder is shown again, as it was set up (state.js `parkedNewChat`);
   // a start that names its own model, place or held changes, or takes a Space's task or words, is a chat of its own.
-  const parked = fresh || model || worksIn || held ? null : parkedNewChat(state.chats.values(), (cwd ?? folderIn.value).trim());
+  const parked = fresh || model || worksIn || held ? null : parkedNewChat(state.chats.values(), into);
   if (parked) {
     selectChat(parked.id);
     return parked;
   }
   const chat = putChat({
     id: newChatId(),
-    cwd: (cwd ?? folderIn.value).trim(),
+    cwd: into,
     model: model ?? newChatModel(),
     ...(worksIn ? { worksIn } : {}),
     // A change the Start holds from the first (Reproduce…'s "Their own worktree for edits" off, S7-D2): its row shows
@@ -7441,28 +7528,9 @@ function newChat({ cwd = null, model = null, worksIn = null, held = null, fresh 
     ...(held ? { held, heldPerm: typeof held["loop.permissions"] === "string" ? held["loop.permissions"] : null } : {}),
   });
   selectChat(chat.id);
-  // A carried folder the page cannot place yet — the list not read, as the page opens — is asked of the server, and
-  // the chat moves once it says. The project's folder may be on no disk: a worktree's subfolder stands in the same
-  // subfolder of the main folder (brain.js `projectOf`), which may be on the worktree's branch alone; the chat then
-  // stays, or goes back, where it was carried from. Each only while it is the chat shown, unborn, in the folder it was
-  // put in, and nobody chose a folder meanwhile.
-  if (placed !== null) {
-    const sets = chooserSets;
-    const stillIn = (/** @type {string} */ at) =>
-      chooserSets === sets && chatOf(state.currentId) === chat && !chat.chainId && !chat.making && String(chat.cwd || "").trim() === at && folderIn.value.trim() === at;
-    const there = (/** @type {string} */ p) => api("/files/exists", { method: "POST", body: { paths: [p] } }).then((r) => r?.ok?.[0] !== false, () => true);
-    if (placed) void there(placed).then((ok) => { if (!ok && stillIn(placed)) setChooserFolder(carried); });
-    else
-      void readStanding([carried]).then(async () => {
-        const to = projectFolderOf(carried);
-        if (to && (await there(to)) && stillIn(carried)) setChooserFolder(to);
-      });
-  }
   return chat;
 }
 
-/** How many times the Start chooser's folder was set: a folder chosen while the server is asked — the same one too — stays. */
-let chooserSets = 0;
 /**
  * The Start chooser's folder set: the header's field, and the chat shown while it has no session — none being made for
  * it either —, as its send would take it (readySession); the header reads its place.
@@ -7470,8 +7538,8 @@ let chooserSets = 0;
  */
 function setChooserFolder(p) {
   const c = chatOf(state.currentId);
-  if (c?.making && c.worksIn?.repositories) return;
-  chooserSets++;
+  if (c?.making && (!c.cwd || c.worksIn?.repositories)) return;
+  p = startFolder(p);
   folderIn.value = p;
   folderIn.dispatchEvent(new Event("input"));
   const previousFolder = c?.cwd;
@@ -7791,7 +7859,7 @@ function markRead(s) {
  * Open a session: the chat IS the chain — its earlier turns come from the server's transcript, read-only, and the
  * next message is the session's next turn. No copy, no second row. A chat already open on that chain is selected.
  * `view` is the view its address named (`#/task/<id>/plan`).
- * @param {{ id: string, title?: string, cwd?: string, model?: string }} s @param {{ push?: boolean, view?: string }} [opts]
+ * @param {{ id: string, title?: string, project?: string, cwd?: string, model?: string }} s @param {{ push?: boolean, view?: string }} [opts]
  */
 async function openSession(s, opts = {}) {
   const open = chatByChain(s.id);
@@ -7810,11 +7878,14 @@ async function openSession(s, opts = {}) {
     id: newChatId(),
     kind: "open",
     chainId: s.id,
+    projectId: s.project || null,
     cwd: s.cwd || "",
     model: s.model || "",
     title: s.title || "",
     viewTab: opts.view || was?.viewTab || "chat",
     ...(was?.cardsOpen.length ? { cardsOpen: new Set(was.cardsOpen) } : {}),
+    ...(was?.sideQuestions ? { sideQuestions: was.sideQuestions } : {}),
+    ...(was?.workflowChoice ? { workflowChoice: was.workflowChoice } : {}),
   });
   opening.add(chat);
   selectChat(chat.id);
@@ -7855,7 +7926,7 @@ function loadIntoNewTask(s) {
   const chat = putChat({
     id: newChatId(),
     kind: "new",
-    cwd: s.cwd || folderIn.value.trim(),
+    cwd: startFolder(s.cwd || hostFolder() || ""),
     model: newChatModel(),
     load: `${s.id}:chat`,
     title: "",
@@ -8166,24 +8237,7 @@ async function readySession(chat, { title = "", opens = false, why = noRefusal()
   // made, or a folder picked, has a box of its own.
   const perm = composer.permissionMode?.() || "";
   const effort = composer.effortValue();
-  if (!chat.cwd) {
-    // "Work outside a project" (the owner's of 10-30: it asked for a folder, in a modal): the chat works in Everything,
-    // the folder of Filament's own whose project gathers such chats, made the first time — the bar shows it then.
-    let home;
-    try {
-      home = await api("/memory/projects/everything", { method: "POST", body: {} });
-    } catch (e) {
-      return no(`this chat has no folder, and Everything's could not be made: ${errText(e)}`);
-    }
-    // The chip is the chat shown's: one switched to while Everything was made keeps its own.
-    if (chatOf(state.currentId) === chat) {
-      folderIn.value = home.cwd;
-      folderIn.dispatchEvent(new Event("input"));
-    }
-    chat.cwd = home.cwd;
-    sidebar.load();
-  }
-  rememberFolder(chat.cwd);
+  if (chat.cwd) rememberFolder(chat.cwd);
   // The remembered default is the base model — unless the id only LOOKS suffixed (`qwen-max`), in which case the
   // whole id is the model and remembering a stripped form would name one that does not exist.
   rememberModel(baseModelOf(model));
@@ -8194,6 +8248,10 @@ async function readySession(chat, { title = "", opens = false, why = noRefusal()
   try {
     await ensureSession(chat, model, perm, effort, title);
   } catch (e) {
+    if (!chat.cwd) {
+      if (chatOf(state.currentId) === chat) transcript.refreshFolder();
+      return no(`Could not start a chat in No Project. ${errText(e)}`);
+    }
     // A typed folder that is not on this machine (a name where a path was meant): the picker recovers the send
     // in place instead of dead-ending it — one picker for the chat: a send that met the same folder waits for the one
     // the first was given (`chat.picking`).
@@ -8203,7 +8261,7 @@ async function readySession(chat, { title = "", opens = false, why = noRefusal()
         chat.picking = null;
       }));
       if (!picked) return no("No project folder was chosen", false);
-      // The chip is the chat shown's, as Everything's is.
+      // The chip is the chat shown's.
       if (chatOf(state.currentId) === chat) {
         folderIn.value = picked;
         folderIn.dispatchEvent(new Event("input"));
@@ -8292,9 +8350,9 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
     // A chat not shown is judged as itself, and its refusal is said in its queue.
     if (!flowAsk) return refuse(FLOW_USAGE, !away, false);
     const at = away || chatOf(state.currentId);
-    if (at?.live?.turn?.paused) return refuse("Your agent's turn waits for your answer: answer it first, then type /flow", !away);
+    if (at?.live?.turn?.paused) return refuse("Your agent's turn waits for your answer: answer it first, then type /workflow", !away);
     if (at?.live) {
-      toast("/flow waits in the queue: it goes to your agent as a message of its own once this turn ends");
+      toast("/workflow waits in the queue: it goes to your agent as a message of its own once this turn ends");
       return "queue";
     }
     text = flowAsk;
@@ -8317,8 +8375,9 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
   const goalAsk = flowAsk == null && planAsk == null ? /^\/goal(?:\s+([\s\S]*))?$/i.exec(String(text || "").trim()) : null;
   if (goalAsk) {
     const at = away || chatOf(state.currentId);
-    if (at?.live && /^(?:hold|pause)$/i.test(String(goalAsk[1] || "").trim())) {
-      void holdGoalNow(at);
+    const hold = /^(?:hold(?:\s+@([a-f0-9]{24}))?|pause)$/i.exec(String(goalAsk[1] || "").trim());
+    if (at?.live && hold) {
+      void holdGoalNow(at, hold[1]);
       return;
     }
     if (at?.live && !at.live.turn?.paused) {
@@ -8386,15 +8445,16 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
     const files = images.length ? { files: images.map((p) => p.name), shots: images.map((p) => (SENT_TYPES.has(p.mediaType) ? { src: `data:${p.mediaType};base64,${p.data}` } : null)) } : {};
     // Whose answers the note overrules: the bubble says so, and the cards.
     const over = overrules.length ? { overrules: overrules.map((o) => ({ name: o.name })) } : {};
+    const source = chat.live.turn;
     try {
       const out = await steerPost(chat.live.runId, { kind, text, ...(interrupt ? { interrupt: true } : {}), ...(images.length ? { images } : {}), ...(overrules.length ? { overrules } : {}), ...(kind === "note" && useTags.length ? { use: useTags } : {}), ...(weigh ? { weigh: true } : {}), ...(via ? { via } : {}) });
-      transcript.addSteer(chat.live.turn, { id: out?.message?.id || `local-${Date.now()}`, kind, text, read: false, unread: false, ...how, ...files, ...over });
+      transcript.addSteer(source, { id: out?.message?.id || `local-${Date.now()}`, kind, text, read: false, unread: false, ...(out?.message?.destination ? { destination: out.message.destination } : {}), ...how, ...files, ...over });
       // It named some with an `@` for the turn to use: the turn's end says which it did not (OA-D12).
-      if (out?.use?.length) chat.live.turn.useNoted = true;
+      if (out?.use?.length) source.useNoted = true;
       noteOverruled(chat, overrules, text);
     } catch (e) {
       // A 409 means no loop is listening: the message would never be heard. Say so on the bubble, not only in a toast.
-      transcript.addSteer(chat.live.turn, { id: `local-${Date.now()}`, kind, text, read: false, unread: false, undelivered: true, ...files });
+      transcript.addSteer(source, { id: `local-${Date.now()}`, kind, text, read: false, unread: false, undelivered: true, ...files });
       return refuse(/409/.test(errText(e)) ? "No run is listening — the message was not delivered" : errText(e));
     }
     return;
@@ -8447,7 +8507,7 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
   // the agents it names is not sent there.
   if (!away && fresh && !chat.chainId && !chat.making && (chat.runOn || chat.runOnBusy)) {
     if (brief || flowAsk != null || planAsk != null || goalAsk || forkAsk != null || useCards.length)
-      return refuse("Run on sends plain words as the chat's first message: once the chat opens there, send /flow, /plan, /goal, /steer-fork or @names in it", true, false);
+      return refuse("Run on sends plain words as the chat's first message: once the chat opens there, send /workflow, /plan, /goal, /steer-fork or @names in it", true, false);
     return runOnFirst(chat, text, attachments, why);
   }
   const ready = away ? readyAway(chat, why) : await readySession(chat, { opens: fresh, why });
@@ -8711,6 +8771,7 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
   let ownTurn = null;
   /** An outside client's chat refused this send: its 409's words, and the fork that goes on from it. @type {any} */
   let clientsOwn = null;
+  let goalRefused = false;
 
   // The words a card stopped go out now, by its answer: they are no draft any more.
   if (draftFor(chat) === typed) saveDraft(chat, "");
@@ -8778,6 +8839,7 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
         if (marks.rewindNote) turn.rewindNote = true;
         // The line on why the goal's drive halted rode with it (core/goal-drive.js `haltLine`).
         if (marks.goalHalt) turn.goalHalt = true;
+        if (goalAsk && marks.goalRefused) goalRefused = true;
         if (marks.status === 200 && chat.rewind) {
           chat.rewind = null;
           chat.rewindDraft = null;
@@ -9059,6 +9121,7 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
   // The turn may have written in a new place or moved a branch (HarnessV4_Git_Plan GWC-59), and its branch's count with
   // them: the strip's `+N −N` is the place's.
   if (chatOf(state.currentId) === chat) headerModule.refreshGit();
+  if (goalRefused) return refuse("The goal could not be changed. Review the reply and edit your message.", false, false);
 }
 
 /**
@@ -9103,7 +9166,7 @@ async function deliverHeld(chat, live) {
   for (const r of await live.held.flush(String(live.runId))) {
     live.turn.steers = live.turn.steers.filter((/** @type {any} */ s) => s.id !== r.held.id);
     if (r.out) {
-      transcript.addSteer(live.turn, { id: r.out?.message?.id || r.held.id, kind: r.held.kind, text: r.held.text, read: false, unread: false, ...(r.held.overrules?.length ? { overrules: r.held.overrules.map((/** @type {any} */ o) => ({ name: o.name })) } : {}) });
+      transcript.addSteer(live.turn, { id: r.out?.message?.id || r.held.id, kind: r.held.kind, text: r.held.text, read: false, unread: false, ...(r.out.message?.destination ? { destination: r.out.message.destination } : {}), ...(r.held.overrules?.length ? { overrules: r.held.overrules.map((/** @type {any} */ o) => ({ name: o.name })) } : {}) });
       noteOverruled(chat, r.held.overrules || [], r.held.text);
       if (r.out?.use?.length) live.turn.useNoted = true;
     } else refused.push(r.held);
@@ -9278,7 +9341,7 @@ async function goToCrafter(r, cwd = "") {
  */
 async function openCrafter({ words }) {
   const at = chatOf(state.currentId);
-  const cwd = at?.cwd || folderIn.value.trim() || recentFolders()[0] || "";
+  const cwd = at?.cwd || folderIn.value.trim();
   const model = composer.modelName() || at?.model || lastModel() || "";
   if (!cwd) return refuse("Pick the project folder first: the crafter chat works in it");
   if (!model) return refuse("Choose a model first: the crafter chat runs on it");
@@ -9860,26 +9923,46 @@ async function loadTerminals() {
   } catch {}
 }
 
+/** Send the action without replacing a draft. Confirm closing the goal on the same chat.
+ * @param {any} chat @param {string} command */
+async function goalAction(chat, command) {
+  if (!chat || chat !== sessionChat()) return;
+  if (command.startsWith("/goal abandon ")) {
+    const chain = chat.chainId;
+    const yes = await confirmDialog({
+      title: "Abandon this goal?",
+      description: "This ends the goal and stops future rounds. The conversation stays in your history.",
+      confirmLabel: "Abandon goal",
+      destructive: true,
+    });
+    if (!yes || chat !== sessionChat() || chain !== chat.chainId) return;
+  }
+  await sendOrQueue(command);
+}
+
 /** The goal is the session's, not the turn's — looked up once a moment, and afresh at each turn's end (where a /goal
  *  reply lands). Never per event: every run event repaints the panel, and a look per event was a session read and a
  *  request on the page's six connections for each one — hundreds in a long turn. @param {any} chat */
 async function loadGoal(chat) {
   if (chat.goalAt && Date.now() - chat.goalAt < 5000) return;
+  const chainId = chat.chainId;
+  const read = (chat.goalRead || 0) + 1;
+  chat.goalRead = read;
   chat.goalAt = Date.now();
   try {
     // The goal's own read: the session's whole row was read for it, once every five seconds while the chat was open.
     const since = chat.pinChangedAt;
-    const truth = await apiShared(`/sessions/${encodeURIComponent(chat.chainId)}/goal`, { since });
+    const truth = await apiShared(`/sessions/${encodeURIComponent(chainId)}/goal`, { since: chat.goalAt });
+    if (chat.goalRead !== read || chat.chainId !== chainId) return;
     // A pin saved while this read was in flight is newer than its answer.
     if (chat.pinChangedAt === since) chat.pinned = !!truth?.pinned;
     const goal = truth?.goal || null;
-    if (!goal) return;
-    chat.goal = {
-      status: goal.status,
-      text: goal.text,
+    if (!goal && !chat.goal) return;
+    chat.goal = goal ? {
+      ...goal,
       // Its drive (core/goal-drive.js): its round, or why it halted — never what it spent.
       drive: goal.drive ? { words: String(goal.drive.words || ""), halted: !!goal.drive.halted } : null,
-    };
+    } : null;
     if (chat.id !== state.currentId) return; // switched away while the truth was in flight
     paintStatus(chat);
   } catch {}
@@ -9888,15 +9971,15 @@ async function loadGoal(chat) {
 /**
  * Hold the chat's driving goal at once (core/goal-drive.js): the round under way ends, and no other starts by itself
  * until `/goal go`. Said in a toast; the panel reads the goal again.
- * @param {any} chat
+ * @param {any} chat @param {string} [revision]
  */
-async function holdGoalNow(chat) {
+async function holdGoalNow(chat, revision) {
   if (!chat?.chainId) return;
   try {
-    const r = await api(`/sessions/${encodeURIComponent(chat.chainId)}/goal/hold`, { method: "POST", body: {} });
+    const r = await api(`/sessions/${encodeURIComponent(chat.chainId)}/goal/hold`, { method: "POST", body: { revision } });
     toast(r?.drive ? `Goal held at round ${r.drive.round}: no round starts by itself until /goal go` : "The goal starts no round by itself now");
   } catch (/** @type {any} */ e) {
-    toast(e?.status === 409 ? "The goal starts no round by itself now" : errText(e), e?.status === 409 ? undefined : "err");
+    toast(errText(e), e?.status === 409 ? undefined : "err");
   }
   chat.goalAt = 0;
   void loadGoal(chat);
@@ -10342,33 +10425,10 @@ async function boot() {
   // A link to an artifact of this machine's, wherever it is pressed, opens under this page's pass where it needs one.
   passArtifactLinks(document);
   void artifactsPlaced();
-  // The breadcrumb shows the selected folder, starting with the most recent one.
-  const folders = recentFolders();
-  folderIn.value = folders[0] || "";
-  const leafOf = (p) => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p || "No folder";
-  const drawLeaf = () => {
-    folderLeaf.textContent = leafOf(folderIn.value.trim());
-  };
+  folderIn.value = "";
   folderIn.addEventListener("input", drawLeaf);
   folderIn.addEventListener("change", () => { drawLeaf(); transcript.refreshFolder(); const c = chatOf(state.currentId); if (c) { c.gitAt = 0; refreshStatus(c); } });
   drawLeaf();
-  // A remembered folder that left the disk (its project was deleted under it, or the folder itself went) must not
-  // open the day pointing at a ghost: clear the chip — the first send asks for the project properly instead.
-  const firstChip = folderIn.value.trim();
-  if (firstChip)
-    api("/files/exists", { method: "POST", body: { paths: [firstChip] } })
-      .then((r) => {
-        if (r?.ok?.[0] === false) {
-          forgetFolder(firstChip);
-          if (folderIn.value.trim() === firstChip) {
-            folderIn.value = "";
-            folderIn.dispatchEvent(new Event("input"));
-            drawLeaf();
-            transcript.refreshFolder();
-          }
-        }
-      })
-      .catch(() => {});
   const model = startModel(state.models);
   if (model) pageSets(model);
   // The sessions list paints first and never waits for the rest: a cold model discovery across every upstream took
@@ -10468,18 +10528,6 @@ async function boot() {
     nameMachines();
   });
   await Promise.all([sessionsReady, stateReady]);
-  // A first open with no folder remembered (a new browser, or its folder gone): the project used last, else the newest
-  // chat's folder — the chip said "project" while one existed (the Designer's review of 10-24). Nothing starts until
-  // you send.
-  if (!folderIn.value.trim()) {
-    const lastProject = [...(state.projects || [])].filter((p) => p?.cwd).sort((a, b) => (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0))[0]?.cwd;
-    const lastChat = [...(state.sessions || [])].filter((s) => s?.cwd).sort((a, b) => String(b.when || "").localeCompare(String(a.when || "")))[0]?.cwd;
-    const first = String(lastProject || lastChat || "");
-    if (first) {
-      folderIn.value = first;
-      folderIn.dispatchEvent(new Event("change"));
-    }
-  }
   loadTerminals(); // the status panel's Terminals section is true from boot, not only after a turn
   // General's Auto-archive old chats sweeps from here, at the start and once an hour, Settings open or not (the owner's
   // settings cleanup of 11-09) — not in a pane's own window, nor on a view-only device's page, which may archive nothing,
@@ -10492,7 +10540,7 @@ async function boot() {
   // Skip creating a throwaway Start chat when the initial deep link opens its own chat directly.
   const kept = startKept();
   const opensOwnChat = initial.kind === "task" || (initial.kind === "home" && !!(initial.folder || initial.openFolder));
-  if (!opensOwnChat && !chatOf(state.currentId)) newChat(kept?.cwd ? { cwd: kept.cwd } : {});
+  if (!opensOwnChat && !chatOf(state.currentId)) newChat(kept?.cwd && !hostFolder() ? { cwd: kept.cwd } : {});
   /** Whether the tour opened by itself, asked: the tips wait for it. @type {Promise<unknown>} */
   let tourAsked = Promise.resolve();
   applyRoute(initial);

@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { TRAFFIC_SOURCES } from "../src/schema.js";
-import { recordSource, headersAreInternal, recordInScope, TRAFFIC_SOURCE_KEYS } from "../src/usage.js";
+import { UsageStore, recordSource, headersAreInternal, recordInScope, TRAFFIC_SOURCE_KEYS } from "../src/usage.js";
 import { isMemoryRecord } from "../src/daily.js";
 import { houseAuth } from "../src/services/house.js";
 import { uiSrc } from "./helpers/ui-src.js";
@@ -52,6 +52,19 @@ const get = async (path) => (await fetch(`http://127.0.0.1:${port}${path}`, { he
 const reqs = async (qs = "") => (await get(`/api/requests?${qs}`)).requests;
 
 // ---------------------------------------------------------------- the classifier
+
+// (fails before: no — records from the old console keep their source and their share of usage)
+test("old console Assistant calls retain their Traffic label and Usage totals", () => {
+  const u = new UsageStore({ dataDir, options: { logFile: "", broadcast: false, keepLastRequests: 5 } });
+  const r = u.start({ format: "anthropic", model: "m", upstream: "u1", ua: "filament-assistant/0.1" });
+  u.finish(r, { status: "ok", httpStatus: 200, tokens: { input: 10, output: 5 } }, {});
+  assert.equal(recordSource(r), "assistant");
+  assert.equal(TRAFFIC_SOURCES.assistant.label, "Console assistant");
+  assert.equal(recordInScope(r, "client"), true);
+  const counts = u.summary(24 * 3600 * 1000).byClient["filament-assistant"];
+  assert.equal(counts.requests, 1);
+  assert.equal(counts.output, 5);
+});
 
 test("the source enum in the schema and the classifier's outputs are the same set", () => {
   // The dashboard builds its tabs and its source filter from `schema.trafficSources`, so a source the classifier can

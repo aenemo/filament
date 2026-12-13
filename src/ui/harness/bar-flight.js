@@ -22,8 +22,9 @@ const MOST = 24;
 /** The list that scrolls the bar's parts: Now and the projects in one (the owner's of 11-01). */
 const LISTS = ".sess-scroll";
 
-/** The developer's Motion: full, reduced or off (theme.js sets it on the page). @returns {string} */
-export const motion = () => (typeof document === "undefined" ? "off" : document.documentElement?.dataset?.motion || "full");
+/** Element.animate runs outside the CSS rule that holds a hidden page still. @returns {string} */
+export const motion = () =>
+  typeof document === "undefined" || document.documentElement?.hasAttribute?.("data-out-of-sight") ? "off" : document.documentElement?.dataset?.motion || "full";
 
 /**
  * The parts landing now, by their `data-flip`: each is kept out of sight by a rule of the flight layer's own until its

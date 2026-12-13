@@ -11,17 +11,23 @@ import { placeLayers } from "./plugin-places.js";
 
 /** @param {number} status @param {string} message */
 const refused = (status, message) => Object.assign(new Error(message), { status });
-/** Whether an entry names a skill, without case. @param {any} e @param {string} name */
-const names = (e, name) => typeof e?.name === "string" && e.name.toLowerCase() === name.toLowerCase();
-
 /**
  * @param {{ sessions: any, memory: any, config: { get: () => any }, ownName?: (projectId: string) => string | null }} deps
  *   as `placeLayers` takes them
  */
 export function createSkillPlaces(deps) {
   const { placeOf, placesOf, layersOf, write, grid, forget } = placeLayers(deps, SKILLS_ON, "Skills");
+  const aliases = () => deps.memory.skillAliases?.();
+  /** @param {string} name */
+  const keyOf = (name) => {
+    const key = name.toLowerCase();
+    return aliases()?.get(key) || key;
+  };
+  /** @param {any} e @param {string} name */
+  const names = (e, name) => typeof e?.name === "string" && keyOf(e.name) === keyOf(name);
+  const merge = (/** @type {unknown[]} */ lists) => mergeSkillsOn(lists, aliases());
   /** The grid's word for skills: each by its name without case, Filament's own beneath your defaults. */
-  const byName = { keyOf: (/** @type {any} */ e) => (skillOnProblem(e) ? null : e.name.toLowerCase()), merge: mergeSkillsOn, base: [SKILLS_ON_SHIPPED] };
+  const byName = { keyOf: (/** @type {any} */ e) => (skillOnProblem(e) ? null : keyOf(e.name)), merge, base: [SKILLS_ON_SHIPPED] };
 
   const api = {
     /**
@@ -35,12 +41,14 @@ export function createSkillPlaces(deps) {
       const p = placeOf(place);
       const layers = [SKILLS_ON_SHIPPED, ...layersOf(p)];
       const own = layers.pop() || [];
-      const beneath = mergeSkillsOn(layers).some((x) => names(x, name));
-      // Off beneath by a broader place's word: turning it on here says so, since an entry that only names it keeps
-      // what is beneath.
-      const offBeneath = !beneath && layers.some((l) => l.some((e) => names(e, name)));
+      const beneath = merge(layers).find((x) => names(x, name));
+      // Off beneath by a broader place's word: turning it on here needs an explicit yes.
+      const off = !beneath && layers.flat().find((e) => names(e, name));
       const rest = own.filter((e) => !names(e, name));
-      const entry = on === null ? null : on ? (beneath ? null : { name, ...(offBeneath ? { enabled: true } : {}) }) : beneath ? { name, enabled: false } : null;
+      // Keep the stored name when switching by alias so the cached prompt stays stable.
+      const prior = beneath?.name || off?.name || own.find((e) => names(e, name))?.name;
+      const stored = prior && prior.toLowerCase() !== name.toLowerCase() ? prior : name;
+      const entry = on === null ? null : on ? (beneath ? null : { name: stored, ...(off ? { enabled: true } : {}) }) : beneath ? { name: stored, enabled: false } : null;
       write(p, entry ? [...rest, entry] : rest);
       return api.at(name, p.place);
     },
@@ -62,10 +70,10 @@ export function createSkillPlaces(deps) {
     atPlace(place) {
       const p = placeOf(place);
       const layers = placesOf(p);
-      const onNow = new Set(mergeSkillsOn([SKILLS_ON_SHIPPED, ...layers.map((l) => l.list)]).map((x) => x.name.toLowerCase()));
+      const onNow = new Set(merge([SKILLS_ON_SHIPPED, ...layers.map((l) => l.list)]).map((x) => keyOf(x.name)));
       const own = layers.at(-1)?.list || [];
       return (/** @type {string} */ name) => {
-        const on = onNow.has(name.toLowerCase());
+        const on = onNow.has(keyOf(name));
         const here = own.some((e) => names(e, name));
         /** @type {string | null} */
         let from = null;
@@ -84,7 +92,7 @@ export function createSkillPlaces(deps) {
 
     /** The skills on at a place, by name, as its chats get them. @param {unknown} place */
     onAt(place) {
-      return mergeSkillsOn([SKILLS_ON_SHIPPED, ...layersOf(placeOf(place))]).map((x) => x.name);
+      return merge([SKILLS_ON_SHIPPED, ...layersOf(placeOf(place))]).map((x) => x.name);
     },
 
     /** The place a word names, with its label. @param {unknown} place */
@@ -100,7 +108,7 @@ export function createSkillPlaces(deps) {
      * @returns {import("./plugin-places.js").Where}
      */
     where(name) {
-      const key = name.toLowerCase();
+      const key = keyOf(name);
       const g = grid({ ...byName, only: key });
       return { places: g.places, at: g.states[key], chats: g.chats[key] || { on: 0, off: 0 } };
     },
@@ -127,7 +135,8 @@ export function createSkillPlaces(deps) {
 
     /** A removed skill taken off your defaults, every project and every chat that names it. @param {string} name */
     forget(name) {
-      forget((e) => names(e, name));
+      // Removal may have freed this name for a shipped alias. Only forget the personal spelling.
+      forget((e) => typeof e?.name === "string" && e.name.toLowerCase() === name.toLowerCase());
     },
   };
   return api;

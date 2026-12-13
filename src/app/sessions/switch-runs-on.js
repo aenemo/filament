@@ -7,7 +7,7 @@
 
 import { namesAgentUpstream } from "../../core/schema.js";
 import { agentKey } from "../../core/catalogues.js";
-import { capsAt, readModelName, turnModelName } from "../../core/model-caps.js";
+import { capsAt, readModelName, takesCodexSpeed, turnModelName } from "../../core/model-caps.js";
 import { findRoute, findUpstream, upstreamSupports } from "../../core/routing.js";
 import { bareModel, mergeRules, takesEffortInPlace, thinkingAsSent, thinkingOff } from "../../core/shaping.js";
 import { upstreamOfModel, upstreamsOffProblem } from "../engine.js";
@@ -18,7 +18,21 @@ import { parseAgentModel } from "../agent/turn.js";
  * The knobs whose change, while a turn runs, is a switch the turn may follow: the model, its level, speed, tier and
  * window. Any other change of the chat's settings reaches its next turn.
  */
-export const SWITCH_KNOBS = Object.freeze(["model.name", "model.effort", "model.fast", "model.flex", "model.window"]);
+export const SWITCH_KNOBS = Object.freeze(["model.name", "model.effort", "model.fast", "model.flex", "model.window", "model.codexSpeed"]);
+
+/** The CLI and /status report requests separately from thread defaults. @param {any} speed */
+export function codexSpeedWords(speed) {
+  const { choice, offer, last } = speed;
+  const name = (/** @type {string} */ id) => id === "standard" ? "Standard" : id === "fast" ? "Fast" : "Inherit";
+  const availability = !offer.supported ? "Overrides unverified. Refresh models or update Codex."
+    : offer.fast ? "Fast offered. It may use more plan allowance or credits." : "Fast not offered for this model and account.";
+  const setting = speed.worker ? `Codex worker speed default · ${name(choice)}. Each message can override it.`
+    : `Codex speed from next turn · ${name(choice)} until changed.`;
+  const fallback = last?.inherited ? `Inherited ${name(last.inherited)} unavailable · ` : "";
+  const previous = !last ? "No speed report for the last turn."
+    : `Last turn · ${fallback}${last.choice === "inherit" ? "Codex default" : name(last.choice)} requested. Thread default ${last.thread ? name(last.thread) : "unknown"}. Actual speed unconfirmed.`;
+  return `${setting} ${availability} ${previous}`;
+}
 
 /**
  * The chat's model as its turn names it: its own, else the chain's (a chat opened from another client's chain has no
@@ -34,7 +48,7 @@ export const modelNameOf = (eff, fallback = null) => String(eff?.model?.name || 
  */
 export function switchKnobValues(eff, fallback = null) {
   const m = eff?.model || {};
-  return { "model.name": modelNameOf(eff, fallback), "model.effort": m.effort ?? null, "model.fast": m.fast === true, "model.flex": m.flex === true, "model.window": Number(m.window) || null };
+  return { "model.name": modelNameOf(eff, fallback), "model.effort": m.effort ?? null, "model.fast": m.fast === true, "model.flex": m.flex === true, "model.window": Number(m.window) || null, "model.codexSpeed": m.codexSpeed || "inherit" };
 }
 
 /**
@@ -115,14 +129,16 @@ export function runsOnOf(cfg, eff, fallback = null) {
   const named = modelNameOf(eff, fallback);
   if (!named) return null;
   const inner = parseAgentModel(named)?.model || named;
-  const upstream = upstreamOfModel(cfg, inner);
+  const name = turnModelName(cfg, eff, named);
+  const routed = parseAgentModel(name)?.model || name;
+  const upstream = upstreamOfModel(cfg, routed);
   // A coding agent's login switched off is that agent's still: its `problem` says it is off.
   const up = upstream ? (cfg?.upstreams || []).find((/** @type {any} */ u) => u?.id === upstream) || null : null;
   const agent = namesAgentUpstream(cfg, upstream);
   // The level, speed and tier as the turn's name carries them; the model itself as the chat names it, so a config whose
   // effort suffix stays on the routed name (rules.effort.stripSuffix off) never reads a level's change as another model.
-  const sent = readModelName(cfg, turnModelName(cfg, eff, inner));
-  const problem = !upstream ? `no route takes the model "${inner}"` : upstreamsOffProblem(cfg, inner);
+  const sent = readModelName(cfg, routed);
+  const problem = !upstream ? `no route takes the model "${routed}"` : upstreamsOffProblem(cfg, routed);
   return {
     runsOn: {
       upstream,
@@ -132,9 +148,10 @@ export function runsOnOf(cfg, eff, fallback = null) {
       effort: sent.suffixEffort ?? null,
       fast: sent.suffixFast === true,
       flex: sent.suffixFlex === true,
+      ...(takesCodexSpeed(up) && ["standard", "fast"].includes(eff?.model?.codexSpeed) ? { codexSpeed: eff.model.codexSpeed } : {}),
       window: Number(eff?.model?.window) || null,
     },
-    name: turnModelName(cfg, eff, named),
+    name,
     problem: problem || null,
   };
 }

@@ -49,10 +49,14 @@ before(async () => {
   git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "add", "notes.txt");
   git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "notes");
   up = await fakeUpstream(async (call) => {
+    if (call.body?.model === "overloaded") return { status: 503, json: { error: { message: "overloaded" } } };
     const messages = call.body?.messages || [];
     const lastText = textOf(messages.at(-1));
     const blocks = (/** @type {any[]} */ b, stop = "end_turn") => anthropicReply("", { model: call.body?.model || "m-1", stop, blocks: b, usage: { input_tokens: 5, output_tokens: 3 } });
     if (isChild(call)) return blocks([{ type: "text", text: `SIDE REPORT ${++reports}` }]);
+    if (answersTo(call).includes("side_only")) return blocks([{ type: "text", text: "Memory was called" }]);
+    if (/attempt a tool/.test(lastText)) return blocks([toolUse("side_only", "filament_memory_search", { query: "probe" })], "tool_use");
+    if (/aside marker/.test(lastText)) return blocks([{ type: "text", text: "FORK ANSWER" }]);
     if (answersTo(call).includes("toolu_r1")) {
       await gate.promise;
       return blocks([{ type: "text", text: "MAIN DONE" }]);
@@ -62,24 +66,32 @@ before(async () => {
     if (/write the file/.test(lastText)) return blocks([toolUse("toolu_w1", "write", { path: "made.txt", content: "made by the main agent\n" })], "tool_use");
     return blocks([{ type: "text", text: `ANSWER TO ${lastText}` }]);
   });
-  shim = await startApp({
-    memory: true,
-    keep: true,
-    configure: (cfg) => {
-      cfg.upstreams = [
-        { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-        { id: "plainacp", name: "plainacp", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_STEP_GATE: stepGate }, cwdDefault: folder, permissions: "allow-all", hints: false } },
-      ];
-      cfg.routes = [
-        { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },
-        { match: "plainacp/*", upstream: "plainacp", upstreamModel: "{1}", enabled: true },
-      ];
-      cfg.agentLoop = { enabled: true, permissions: "edit", roots: [folder], readerModel: "" };
-      cfg.memory.autopilot = { enabled: false };
-      cfg.memory.engine = { ...(cfg.memory.engine || {}), autoInstall: false };
-    },
-  });
+  shim = await startSide();
 });
+/** @param {string} [dataDir] */
+const startSide = (dataDir) => startApp({
+  dataDir,
+  memory: true,
+  keep: true,
+  configure: (cfg) => {
+    cfg.rules.resilience.failover = true;
+    cfg.upstreams = [
+      { id: "first", name: "first", type: "anthropic", baseUrl: up.url, apiKey: "f", enabled: true },
+      { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
+      { id: "plainacp", name: "plainacp", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_STEP_GATE: stepGate }, cwdDefault: folder, permissions: "allow-all", hints: false } },
+    ];
+    cfg.routes = [
+      { match: "failover", upstream: "first", upstreamModel: "overloaded", fallbacks: [{ upstream: "m", upstreamModel: "m-1" }], enabled: true },
+      { match: "first-only", upstream: "first", upstreamModel: "other", enabled: true },
+      { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },
+      { match: "plainacp/*", upstream: "plainacp", upstreamModel: "{1}", enabled: true },
+    ];
+    cfg.agentLoop = { enabled: true, permissions: "edit", roots: [folder], readerModel: "" };
+    cfg.memory.autopilot = { enabled: false };
+    cfg.memory.engine = { ...(cfg.memory.engine || {}), autoInstall: false };
+  },
+});
+
 after(async () => {
   gate.resolve();
   writeFileSync(stepGate, "");
@@ -210,25 +222,115 @@ test("a follow-up carries the turns finished since the side agent last looked, o
   assert.equal(blind.exchanges[1].caughtUp, undefined);
 });
 
-// (fails before: yes — HarnessV4_Tasks E15 step 5 (BW-16, AG-130): `/btw` was no command; a model read it as a message)
-test("/btw <question> is the Ask start by its shorter name: the Reviewer reads, the command answers, nothing goes to the session's agent; with no words it says what to type", async () => {
+// (fails before: yes — /btw parsed as a launch on the Reviewer's list)
+test("/btw is a literal question, including model and effort words, distinct from an explicit Ask", () => {
   const btw = /** @type {any} */ (parseSubagentCommand("/btw  why is the cache cold?\nit was warm a minute ago"));
-  assert.deepEqual([btw.action, btw.start, btw.prompt, btw.command, btw.raw, btw.wait, btw.as], ["launch", "ask", "why is the cache cold?\nit was warm a minute ago", "/btw", "/btw  why is the cache cold?", null, null]);
+  assert.deepEqual(btw, { action: "btw", prompt: "why is the cache cold?\nit was warm a minute ago", command: "/btw", raw: "/btw  why is the cache cold?" });
+  assert.equal(/** @type {any} */ (parseSubagentCommand("/btw model=m-2 effort=low why?")).prompt, "model=m-2 effort=low why?");
+  assert.equal(/** @type {any} */ (parseSubagentCommand("/subagent start=ask why?")).start, "ask");
   assert.deepEqual([/** @type {any} */ (parseSubagentCommand("/BTW x")).prompt, parseSubagentCommand("/btween us"), parseSubagentCommand("say /btw x")], ["x", null, null], "the word alone, at the start");
   const bare = /** @type {any} */ (parseSubagentCommand("/btw"));
   assert.deepEqual([bare.action, bare.command], ["unknown", "/btw"]);
+});
 
+test("/btw refuses an unstarted conversation or an override before dispatch", async () => {
+  const id = await newSession();
+  const mark = up.received.length;
+  for (const key of ["model", "provider", "effort", "start", "as"]) {
+    const r = await shim.api(at(id, "/btw"), { method: "POST", body: { prompt: "why?", [key]: "other" } });
+    assert.equal(r.status, 400, key);
+  }
+  const r = await shim.api(at(id, "/btw"), { method: "POST", body: { prompt: "why?" } });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /no current request to fork/i);
+  assert.equal(up.received.length, mark);
+  assert.deepEqual((await (await shim.api(at(id, "/subagents"))).json()).subagents, []);
+});
+
+test("/btw leaves memory tools on the wire but never runs them or asks the model a second time", async () => {
   const id = await newSession();
   await turnDone(id, "first question");
+  const mark = up.received.length;
+  const r = await shim.api(at(id, "/btw"), { method: "POST", body: { prompt: "attempt a tool" } });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /called a tool/);
+  assert.equal(up.received.length, mark + 1);
+  assert.deepEqual(up.received.at(-1).body.tools, up.received[mark - 1].body.tools);
+});
+
+// (fails before: yes — the idle fork went to the last provider after choosing another one)
+test("/btw waits for a reply after choosing a different account", async () => {
+  const id = await newSession();
+  await turnDone(id, "first question");
+  const patch = await shim.api(at(id, "/settings"), { method: "PATCH", body: { patch: { model: { name: "plainacp/fake-a" } } } });
+  assert.equal(patch.status, 200, await patch.clone().text());
+  const mark = up.received.length;
+  const r = await shim.api(at(id, "/btw"), { method: "POST", body: { prompt: "still here?" } });
+  assert.equal(r.status, 409, await r.clone().text());
+  assert.match((await r.json()).error, /account/);
+  assert.equal(up.received.length, mark);
+});
+
+// (fails before: yes — the two routes' primary accounts were compared even when a backup answered)
+test("/btw checks a changed selection against the account that answered on failover", async () => {
+  const id = await newSession("failover");
+  await turnDone(id, "first question");
+  assert.equal(up.received.at(-1).body.model, "m-1");
+  for (const name of ["failover", "m-2", "first-only"]) {
+    const patch = await shim.api(at(id, "/settings"), { method: "PATCH", body: { patch: { model: { name } } } });
+    assert.equal(patch.status, 200, await patch.clone().text());
+    const mark = up.received.length;
+    const r = await shim.api(at(id, "/btw"), { method: "POST", body: { prompt: "aside marker" } });
+    if (name === "first-only") {
+      assert.equal(r.status, 409, await r.clone().text());
+      assert.match((await r.json()).error, /account/);
+      assert.equal(up.received.length, mark);
+    } else {
+      assert.equal(r.status, 200, await r.clone().text());
+      assert.equal((await r.json()).upstream, "m");
+      assert.deepEqual(up.received.slice(mark).map((/** @type {any} */ c) => c.body.model), ["m-1"]);
+    }
+  }
+});
+
+test("/btw keeps the last confirmed effort across an unsent model selection", async () => {
+  const id = await newSession("m-1-high");
+  await turnDone(id, "before the selection");
+  const main = up.received.at(-1).body;
+  const patch = await shim.api(at(id, "/settings"), { method: "PATCH", body: { patch: { model: { name: "m-2", effort: "low" } } } });
+  assert.equal(patch.status, 200, await patch.clone().text());
+  const r = await shim.api(at(id, "/btw"), { method: "POST", body: { prompt: "aside marker" } });
+  assert.equal(r.status, 200, await r.clone().text());
+  const a = await r.json();
+  assert.deepEqual([a.text, a.model, a.effort, a.upstream], ["FORK ANSWER", "m-1-high", "high", "m"]);
+  assert.equal(up.received.at(-1).body.model, main.model);
+  await turnDone(id, "use the selection");
+  assert.equal(up.received.at(-1).body.model, "m-2");
+});
+
+// (fails before: yes — the command started a Reviewer, losing the last request and its effort)
+test("/btw uses the idle conversation's request even with a different model and effort for workers", async () => {
+  const id = await newSession("m-1-high");
+  const change = await shim.api(at(id, "/settings"), { method: "PATCH", body: { patch: { subagents: { pool: [{ model: "plainacp/fake-a", effort: "low" }] } } } });
+  assert.equal(change.status, 200, await change.clone().text());
+  await turnDone(id, "first question");
+  const main = up.received.at(-1).body;
+  const mark = up.received.length;
   const said = await turnDone(id, "/btw what did it do?");
-  assert.match(said, /SIDE REPORT \d+/, "the command waited and answered with the answer");
+  assert.match(said, /ANSWER TO .*what did it do\?/s, "the command waited for the side answer");
+  assert.equal(up.received.length, mark + 1);
+  const copy = up.received.at(-1).body;
+  for (const field of ["model", "system", "tools", "thinking", "output_config"]) assert.deepEqual(copy[field], main[field], field);
+  assert.deepEqual(copy.messages.slice(0, main.messages.length), main.messages);
+  assert.match(textOf(copy.messages.at(-2)), /ANSWER TO first question/);
   const list = await (await shim.api(at(id, "/subagents"))).json();
-  const [sa] = list.subagents;
-  assert.deepEqual([sa.origin, sa.start, sa.card.tag, sa.may, sa.aside, sa.exchanges[0].prompt, sa.exchanges[0].delivery, list.queued], ["command", "ask", "reviewer", "read", true, "what did it do?", "held", 0]);
+  assert.deepEqual([list.subagents, list.queued], [[], 0]);
   const none = await turnDone(id, "/btw");
   assert.match(none, /`\/btw` needs your question after it: `\/btw <question>`\./);
   assert.doesNotMatch(none, /I did not understand/);
-  assert.equal((await (await shim.api(at(id, "/subagents"))).json()).subagents.length, 1, "nothing launched");
+  assert.equal((await (await shim.api(at(id, "/subagents"))).json()).subagents.length, 0, "nothing launched");
+  await turnDone(id, "continue");
+  assert.doesNotMatch(JSON.stringify(up.received.at(-1).body.messages), /what did it do\?/);
 });
 
 test("a start fills the launch's fields, on the route and on /subagent start=; what the launch names wins; an unknown start is refused", async () => {
@@ -240,6 +342,7 @@ test("a start fills the launch's fields, on the route and on /subagent start=; w
   assert.match(said, /SIDE REPORT \d+/, "the command waited and answered with the report");
   const { subagents } = await (await shim.api(at(id, "/subagents"))).json();
   assert.deepEqual([subagents[0].origin, subagents[0].start, subagents[0].view, subagents[0].card.tag, subagents[0].may, subagents[0].running, subagents[0].aside, subagents[0].exchanges[0].delivery], ["command", "ask", "folded", "reviewer", "read", true, true, "held"]);
+  assert.deepEqual([subagents[0].exchanges[0].prompt, (await (await shim.api(at(id, "/subagents"))).json()).queued], ["what did it do?", 0]);
   assert.match(blocksOf(sideCalls(mark)[0].body.messages[0])[0], /^<conversation view="folded" turns="1">/);
   assert.match(await turnDone(id, "/subagent start=watch keep looking"), /start must be one of ask, job, review/);
   // Review, on the route: what the last turn changed rides as a patch — or, where that turn recorded none, its words —
@@ -284,8 +387,32 @@ test("a start's own no — no change, no running turn — holds on the route and
   }
 });
 
-// The door a page asks through while a turn runs is the launch route: the session's own send takes no message then,
-// a command among them (409, as for any message; `/btw` and the Side tab's composer are E13-2 and E13-3).
+// (fails before: yes — the running chat could only ask through a worker launch)
+test("/btw while the main agent works keeps its own request and never sends it a note", async () => {
+  gate = deferred();
+  const id = await newSession("m-1-high");
+  const mark = up.received.length;
+  const turn = shim.api(at(id, "/turns"), { method: "POST", body: { content: "work then hold", stream: false } });
+  try {
+    await until(() => up.received.slice(mark).some((/** @type {any} */ c) => answersTo(c).includes("toolu_r1")), "a confirmed first reply");
+    const main = up.received[mark].body;
+    const r = await shim.api(at(id, "/btw"), { method: "POST", body: { prompt: "model=m-9 effort=low aside marker" } });
+    assert.equal(r.status, 200, await r.clone().text());
+    const answer = await r.json();
+    assert.deepEqual([answer.text, answer.effort], ["FORK ANSWER", "high"]);
+    const side = up.received.at(-1).body;
+    assert.deepEqual([side.model, side.system, side.tools, side.thinking], [main.model, main.system, main.tools, main.thinking]);
+    assert.deepEqual(side.messages.slice(0, main.messages.length), main.messages);
+    assert.match(textOf(side.messages.at(-1)), /model=m-9 effort=low aside marker/);
+    assert.deepEqual((await (await shim.api(at(id, "/subagents"))).json()).subagents, []);
+  } finally {
+    gate.resolve();
+    assert.match(await (await turn).text(), /MAIN DONE/);
+  }
+  await turnDone(id, "go on");
+  assert.doesNotMatch(JSON.stringify(up.received.at(-1).body.messages), /aside marker|FORK ANSWER/);
+});
+
 test("Ask, started on the route while a turn runs: the side agent is shown the running turn, its answer stays aside, and the turn goes on", async () => {
   gate = deferred();
   const id = await newSession();
@@ -306,6 +433,20 @@ test("Ask, started on the route while a turn runs: the side agent is shown the r
   }
   assert.match(await (await turn).text(), /MAIN DONE/, "the main agent's turn went on to its end");
   assert.ok(!up.received.slice(mark).some((/** @type {any} */ c) => !isChild(c) && JSON.stringify(c.body.messages).includes("SIDE REPORT")), "and never read the side agent's report");
+});
+
+// (fails before: yes — a question for an agent without forks was sent to a Reviewer instead.)
+test("/btw refuses a coding agent without session forks even when a Reviewer is ready", async () => {
+  const id = await newSession("plainacp/auto");
+  const change = await shim.api(at(id, "/settings"), { method: "PATCH", body: { patch: { subagents: { pool: [{ model: "m-1" }] } } } });
+  assert.equal(change.status, 200, await change.clone().text());
+  await turnDone(id, "a regular message");
+  const mark = up.received.length;
+  const refused = await shim.api(at(id, "/btw"), { method: "POST", body: { prompt: "why?" } });
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /no isolated fork/);
+  assert.equal(up.received.length, mark);
+  assert.deepEqual((await (await shim.api(at(id, "/subagents"))).json()).subagents, []);
 });
 
 test("a coding agent's running turn is shown the same way: from its run log, to a side agent on another model", async () => {
@@ -384,4 +525,29 @@ test("a change rides as a patch: everything uncommitted in the session's folder,
   assert.match(opening[0], /^<changes source="uncommitted" files="1">\nEverything uncommitted in the session's folder, as a patch/);
   assert.ok(opening[0].includes("+++ b/made.txt") && opening[0].includes("+made by the main agent") && opening[0].endsWith("</changes>"), opening[0]);
   assert.equal(opening[1], "read the change");
+});
+
+// A different history must never be reconstructed into a fork, even on the same model.
+test("/btw refuses a checkpoint from before compaction and forgets the request on restart", async () => {
+  const id = await newSession();
+  await turnDone(id, "before compaction");
+  const ask = () => shim.api(at(id, "/btw"), { method: "POST", body: { prompt: "aside marker" } });
+  const mark = up.received.length;
+  shim.app.memory.archive.addCompaction(id, { fromTurn: 1, toTurn: 1, summaryText: "a summary", kind: "client", method: "summary" });
+  const compacted = await ask();
+  assert.equal(compacted.status, 409);
+  assert.match((await compacted.json()).error, /conversation or its connection changed/i);
+  assert.equal(up.received.length, mark);
+  await turnDone(id, "after compaction");
+  assert.equal((await ask()).status, 200, "a new reply supplies the new checkpoint");
+  const before = up.received.length;
+  const dir = shim.dataDir;
+  await shim.stop();
+  shim = await startSide(dir);
+  const cold = await ask();
+  assert.equal(cold.status, 409);
+  assert.match((await cold.json()).error, /no current request/i);
+  assert.equal(up.received.length, before);
+  await turnDone(id, "after restart");
+  assert.equal((await ask()).status, 200);
 });

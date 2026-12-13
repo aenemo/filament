@@ -1,6 +1,6 @@
 # Commands you can type into a chat
 
-Generated from `src/app/commands/registry.js` by `npm run docs`; the console's Docs → Commands tab shows the same list with the words your configuration uses. Filament answers the commands here itself, most with no model, no agent and no tokens, the reply marked local on the Traffic page; a row says where one calls a model or an agent (setting a goal, a sub-agent, a compaction). `/resume` and `/flow` give the agent a turn to run, and the harness's own box answers `/compaction`, `/craft` and `/rewind`: nothing goes to the model or agent until you choose. Memory's commands, on unless Memory → Settings switches them off, are answered in every chat memory does not leave out, memory on or off (it leaves out Filament's own calls and the clients, models and folders excluded in Memory settings), and `/goal …` in every chat. The rest are answered in a chat Filament runs, the harness's — with a coding agent, `/status`, `/compact` and `/clear` are passed on to the agent where it publishes its own; in an outside client's chat they go to its model or its coding agent as typed.
+Generated from `src/app/commands/registry.js` by `npm run docs`; the console's Docs → Commands tab shows the same list with the words your configuration uses. Filament answers the commands here itself, most with no model, no agent and no tokens, the reply marked local on the Traffic page; a row says where one calls a model or an agent (setting a goal, a sub-agent, a compaction). `/resume` and `/workflow` give the agent a turn to run, and the harness's own box answers `/compaction`, `/craft` and `/rewind`: nothing goes to the model or agent until you choose. Memory's commands, on unless Memory → Settings switches them off, are answered in every chat memory does not leave out, memory on or off (it leaves out Filament's own calls and the clients, models and folders excluded in Memory settings), and `/goal …` in every chat. The rest are answered in a chat Filament runs, the harness's — with a coding agent, `/status`, `/compact` and `/clear` are passed on to the agent where it publishes its own; in an outside client's chat they go to its model or its coding agent as typed.
 
 | where | meaning |
 |---|---|
@@ -13,22 +13,22 @@ Typed as the newest message in a chat Filament runs, the harness's. Filament ans
 
 | command | forms | where | what happens |
 |---|---|---|---|
-| `/status` | `/status` | api, agent | Where this model name goes, what Filament changes on the request, this chat's spend and the upstream's health. In an agent chat: the agent, its model, mode, effort and context fill. |
+| `/status` | `/status` | api, agent | Where this model name goes, what Filament changes on the request, this chat's spend and the upstream's health. In an agent chat it shows the agent, model, mode, effort, Codex speed where applicable and context fill. |
 | `/cost` | `/cost` | api, agent | This chat's cost, durations (API and wall), usage per model and prompt-cache stats, from Filament's own records. Costs use each model's price card (its upstream's, else Filament's built-in rates); the provider's invoice is the truth. |
 | `/help` | `/help` | api, agent | The short list of commands for this kind of chat. |
 
 ## The session's goal
 
-One objective per session, sized before it starts. Proposing a goal spends one model call — the intake estimate — that says how big the goal is (hours to team-years) and which slice one developer with this assistant can plausibly finish. Nothing is active until you accept that slice; then it rides every request of the session: said on your next message, and at the end of the system prompt from the chat's next compaction on, so accepting, rewriting or closing a goal changes nothing the provider cached; and in a Filament chat it is driven round by round: each turn that ends starts the next by itself, until the agent marks the slice done or blocked, you press Stop, hold it or write to the agent, 20 rounds pass, or 2 hours do. It counts no money: nothing of a goal stops for what it spent.
+Review the full instructions before you accept. In a Filament chat, the agent works for up to 20 rounds or 2 hours. It stops sooner if it finishes, needs you, or you hold it, press Stop or write to it. Outside clients send their own turns. If the instructions are too large, shorten the slice or choose a larger window.
 
 | command | forms | where | what happens |
 |---|---|---|---|
-| `/goal <text>` | `/goal <text>` | api, agent | Propose the goal. Filament sizes it with one model call (the chat's own model when it is a plain route, else memory's model) and proposes the achievable slice; the goal stays proposed. |
-| `/goal accept` | `/goal accept` | api, agent | Activate the proposed slice: your next message carries it, the system prompt from the next compaction on, and in a Filament chat its first round starts. |
+| `/goal <text>` | `/goal <text>` | api, agent | Save the original request. Filament asks a model for a size estimate and a suggested slice. If that fails, you can write the slice yourself. |
+| `/goal accept` | `/goal accept` | api, agent | Authorize only this slice, subject to the original requirements. In a Filament chat this starts the first round if the instructions fit. |
 | `/goal go` | `/goal go` · `/goal hold` | api, agent | In a chat Filament runs (an outside client's turns are its own to send): drive an active goal on — after the agent said done or blocked, your Stop, a hold, your words to the agent, or its 20 rounds or 2 hours — with 20 rounds or 2 hours more; hold stops it starting rounds by itself. |
-| `/goal slice <text>` | `/goal slice <text>` | api, agent | Rewrite the slice in your own words, before or after accepting (after: the block changes on the next request). |
-| `/goal status` | `/goal` · `/goal status` | api, agent | The goal, its estimate and slice, and its drive: the round it is at, or why it halted and what goes on. |
-| `/goal done` | `/goal done` · `/goal abandon` | api, agent | Close the goal (kept on the session's record); your next message says so, and the block leaves the system prompt at the next compaction. |
+| `/goal slice <text>` | `/goal slice <text>` | api, agent | Edit the slice before or after acceptance. Editing retires the suggested first step and leaves a held goal on hold. |
+| `/goal status` | `/goal` · `/goal status` | api, agent | Review the full instructions, estimate and current round or reason for stopping. |
+| `/goal done` | `/goal done` · `/goal abandon` | api, agent | Close the goal and keep its record. Your next message announces the change. The next compaction updates the system prompt. |
 
 ## Sub-agents
 
@@ -37,7 +37,7 @@ A fresh agent loop on one task, with this session's tools, rules, hooks and inst
 | command | forms | where | what happens |
 |---|---|---|---|
 | `/subagent <task>` | `/subagent <task>` · `/subagent model=<m> view=<none\|folded\|window\|fork> <task>` · `/subagent may=<read\|copy\|edit> pause=on inform=on <task>` · `/subagent worktree=off <task>` · `/subagent wait=on <task>` · `/subagent wait=off <task>` · `/subagent start=<ask\|job\|review> <task>` · `/subagent as=<tag> <question>` | api, agent | Launch one. Options are `key=value`, before the task: `model=` (else this chat's rows for its card, else its card's models, else this chat's list `subagents.pool`, else the main agent's model — each at its row's effort), `view=none\|folded\|window\|fork` (what it sees of this conversation, else nothing — `folded` every completed turn folded, `window` the agent's context window, `fork` the agent's newest request whole, on the agent's model), `may=read\|copy\|edit` (what it may do, where lower than its card says: `read` only reads; `copy` works in its own copy of the project, under the session's permission mode, and nothing it changes there is kept; `edit` changes files), `worktree=on\|off` (a writing sub-agent works in its own git worktree and its changes wait for `apply`; else the session's `subagents.worktree`), `pause=on` (the agent turn running now waits for the report; with none running there is nothing to pause), `inform=on` (the running agent hears at once what you launched), `wait=on\|off` (the report kept with you as this command's answer, or delivered to the session's agent). `pause` and `inform` need the report delivered. `start=ask\|job\|review` fills the options for one of three starts, an option you name beside it winning, and keeps the report with you: `ask` is the Reviewer, who only reads, and sees the conversation folded and the turn running now; `job` is the Builder, in its own worktree, and sees the conversation folded and the turn running now; `review` is the Reviewer, who only reads, and sees what the last finished turn changed, as a patch, and nothing of the conversation. `as=<tag>` calls one of your saved agents by its tag (Library › Agents: `product`, `enduser`, `builder`, `reviewer`, and yours): it sees and may do what its card says, runs on this chat's rows for it, else its card's models, first choice first, else this chat's list, else the main agent's model, and its answer comes back to you as this command's answer; `model=`, `view=` and `wait=off` beside it win over the card, `may=` lowers its level for this one launch and never raises it, and it takes no `start=`. |
-| `/btw <question>` | `/btw <question>` | api, agent | A side question: `/subagent start=ask <question>` by its shorter name. The Reviewer reads this conversation, changes nothing and answers here; nothing is delivered to the session's agent. Typed in the harness's own box it is no message of the session's at all: its thread opens in the Agents tab, while a turn runs or not, and the main agent never sees the words. |
+| `/btw <question>` | `/btw <question>` | api, agent | Ask a read-only fork of this conversation on the same model and effort. In the chat, see the answer in Agents. The main agent never receives it. If the fork is unavailable, the question stays with you. |
 | `/subagent list` | `/subagent` · `/subagent list` | api, agent | This session's sub-agents, newest first: state, the agent each runs as, model and task. |
 | `/subagent <id>` | `/subagent <id>` · `/subagent status <id>` | api, agent | One sub-agent: its state, rounds and tool calls, and its newest report in full. |
 | `/subagent ask <id> <follow-up>` | `/subagent ask <id> <follow-up>` | api, agent | Continue a sub-agent's conversation in the context it already has — "check again" after you fixed what it found. The report goes where the sub-agent's went (one whose reports you keep answers here), unless `wait=on\|off` says otherwise. |
@@ -90,13 +90,13 @@ In the harness, the card that asks before a message when the chat is past its li
 |---|---|---|---|
 | `/compaction` | `/compaction` · `/compaction <message>` | api, agent | Bring up the compaction card after the chat's last turn: what the chat holds against its line, every way to make room with what each leaves, costs and takes (a coding agent's own ways apart from Filament's), and, for this compaction only, the model that writes and the share kept word for word. Alone, Compact makes room by the way chosen. With a message after the word, Compact and send makes room and then sends it, Send as it is sends it now, and Dismiss puts it back in the box. Outside the harness the word goes to the model or agent as typed. |
 
-## A flow (/flow)
+## A workflow (/workflow)
 
-In the harness, ask your main agent for a flow: your agents and orchestrators in steps beside the chat, each box handed your words and the results of the boxes it needs. Your agent designs it with its flow tool and the draft stands over the message box; nothing runs until you press Start.
+In the harness, ask your main agent for a workflow: your agents and orchestrators in steps beside the chat, each box handed your words and the results of the boxes it needs. Your agent designs it with its flow tool and the draft stands over the message box; nothing runs until you press Start.
 
 | command | forms | where | what happens |
 |---|---|---|---|
-| `/flow <words>` | `/flow <words>` | api, agent | Your words go to your main agent with Filament's line ahead of them: design a flow from them with the flow tool — who does what, in which order, which result each box needs, and why each step is where it is. The draft stands over the box: change it by hand or by telling your agent, then Start beside your chat. While a turn runs it waits in the queue. Outside the harness the word goes to the model or agent as typed. |
+| `/workflow <words>` | `/workflow <words>` · `/flow <words>` | api, agent | Your words go to your main agent with Filament's line ahead of them: design a workflow from them with the flow tool — who does what, in which order, which result each box needs, and why each step is where it is. The draft stands over the box: change it by hand or by telling your agent, then Start beside your chat. While a turn runs it waits in the queue. Outside the harness the word goes to the model or agent as typed. |
 
 ## Plan before it starts (/plan)
 
@@ -136,7 +136,7 @@ In the harness, the welcome tour: connect a coding agent or a key, choose the mo
 
 | command | forms | where | what happens |
 |---|---|---|---|
-| `/welcome` | `/welcome` | api | Open the welcome tour, at the step it was left on: Welcome, Connect a model, Default model, How it asks, Memory, Your chats, Your work, Agents, Everything else, Ready. The command center's Welcome tour and the help menu's open it too. Outside the harness the word goes to the model or agent as typed. |
+| `/welcome` | `/welcome` | api | Resume the welcome tour. After Welcome, use an existing subscription on the Coding agents page. BYOK (optional) comes next, followed by Default model, How it asks, Memory, Your chats, Your work, Agents, Everything else and Ready. The command center's Welcome tour and the help menu's open it too. Outside the harness the word goes to the model or agent as typed. |
 
 ## Memory (@mem)
 

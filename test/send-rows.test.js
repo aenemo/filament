@@ -557,6 +557,24 @@ describe("a note the loop never read goes as the next message", () => {
     }
   });
 
+  // (fails before: yes — an unread event could put the held note on an ordinary turn, possibly on another account)
+  test("a late unread event never requeues a message held or returned by a switch", () => {
+    const { agentUnheard } = lift(["agentUnheard"], {
+      writing: { chainId: "c1", you: true },
+      transcript: { markSteers: () => assert.fail("the switch owns the message") },
+      unheardNext: () => assert.fail("unrequested replay"),
+    });
+    for (const runKind of ["coding-agent", "agent-turn"]) {
+      const steers = [
+        { id: "s1", kind: "note", text: "pending", destination: { name: "model" } },
+        { id: "s2", kind: "note", text: "returned", delivery: "returned" },
+        { id: "s3", kind: "note", text: "in doubt", delivery: "uncertain" },
+      ];
+      agentUnheard({ chainId: "c1" }, { runKind, turn: { steers } }, { type: "steer-unread", ids: steers.map((s) => s.id) });
+      assert.ok(steers.every((s) => !("next" in s)));
+    }
+  });
+
   // (fails before: yes — the same in a chat not shown: its own queue paused at the stopped turn's end, the note in it)
   test("in a chat not shown it goes as that chat's next message: as its stopped turn ends, or at once where that turn has ended", async () => {
     for (const late of [false, true]) {

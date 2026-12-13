@@ -35,7 +35,7 @@ import { prettyModel } from "../lib/families.js";
 import { seatWords } from "../lib/pool.js";
 import { callNamedIn, formatWorkedFor } from "../lib/labels.js";
 import { attachedNames, attachedWords, cardTone, handedWords } from "../lib/agent-cards.js";
-import { answeredOther, cardCut } from "../lib/subagents.js";
+import { answeredOther, cardCut, exchangeSpeed } from "../lib/subagents.js";
 import { mdChat } from "../lib/md-stream.js";
 import { chipActions } from "./tools/layout.js";
 import { visualCard } from "./visual.js";
@@ -78,7 +78,7 @@ export function liveLine(p) {
 /**
  * How a card stands. `whole`: `text` is the answer whole, not a clipped copy; `lost`: why no end is known.
  * @typedef {{ phase: "running" | "done" | "failed" | "lost", status: string, text: string, whole: boolean, live: string, model: string,
- *   seat: { from: string, skipped: string[] } | null, tokens: number, usd: number, ms: number, error: string, lost: string, other?: string }} CardState
+ *   seat: { from: string, skipped: string[] } | null, tokens: number, usd: number, ms: number, error: string, lost: string, other?: string, speed?: string }} CardState
  *   `seat`: where its model came from, where the session's pool chose it (lib/pool.js `seatWords`); `other`: what
  *   answered where that was another model than the one it was launched on (lib/subagents.js `answeredOther`)
  */
@@ -108,7 +108,7 @@ const phaseOf = (status) => /** @type {"done" | "failed"} */ (status === "done" 
 export function cardState(asked, answer, { row, known, now, card = null }) {
   const x = row?.exchanges?.[Number(asked.exchange) || 0] || null;
   const other = answeredOther(row, Number(asked.exchange) || 0);
-  const base = { ...RUNNING, model: String(answer?.model || asked.model || row?.model || ""), seat: seatOf(row, asked.exchange), ...(other ? { other } : {}) };
+  const base = { ...RUNNING, model: String(answer?.model || asked.model || row?.model || ""), seat: seatOf(row, asked.exchange), speed: exchangeSpeed(row, Number(asked.exchange) || 0)?.text, ...(other ? { other } : {}) };
   if (answer) {
     const status = String(answer.status || "done");
     return { ...base, phase: phaseOf(status), status, text: String(answer.answer || ""), tokens: (Number(answer.tokensIn) || 0) + (Number(answer.tokensOut) || 0), usd: Number(answer.spentUsd) || 0, ms: Number(answer.ms) || 0, error: String(answer.error || "") };
@@ -135,7 +135,7 @@ export function cardState(asked, answer, { row, known, now, card = null }) {
  */
 export function askedState(s, { running, listed, row }) {
   const other = running ? "" : answeredOther(row, Number(s.exchange) || 0);
-  const base = { ...RUNNING, model: String(s.model || row?.model || ""), seat: seatOf(row, s.exchange), ...(other ? { other } : {}) };
+  const base = { ...RUNNING, model: String(s.model || row?.model || ""), seat: seatOf(row, s.exchange), speed: exchangeSpeed(row, Number(s.exchange) || 0)?.text, ...(other ? { other } : {}) };
   if (running) {
     const calls = (s.order || []).map((/** @type {string} */ id) => s.tools.get(id)).filter(Boolean);
     const now = [...calls].reverse().find((c) => c.state === "running");
@@ -158,7 +158,7 @@ export function askedState(s, { running, listed, row }) {
  * a row of the session's list named it — tokens, cost and time. @param {CardState} s
  */
 export function cardFacts(s) {
-  return [s.other || (s.model ? prettyModel(s.model) : ""), s.model ? s.seat?.from : "", s.tokens ? fmt.k(s.tokens) : "", s.usd > 0 ? fmt.usd(s.usd) : "", s.ms ? formatWorkedFor(s.ms) : ""].filter(Boolean).join(" · ");
+  return [s.other || (s.model ? prettyModel(s.model) : ""), s.model ? s.seat?.from : "", s.speed, s.tokens ? fmt.k(s.tokens) : "", s.usd > 0 ? fmt.usd(s.usd) : "", s.ms ? formatWorkedFor(s.ms) : ""].filter(Boolean).join(" · ");
 }
 
 /**

@@ -28,7 +28,7 @@ import { composePrompt, countTaken, told } from "./acp/prompt.js";
 import { ARTIFACT_TOOL_NAME, ENVELOPES_TOOL, GRAPH_TOOL, LAUNCH_TOOL, SERVED_ASK_TOOL, SKILLS_TOOL, THREAD_TOOL_NAME, agentCompacted, contextUpdate, givenNote, givenRecord, givenSays, givenTools, promptFor, said, standingFor, stateOf, steeringAgain } from "./context.js";
 import { compactionOf, earlierTriesOf, moveFor, seenOf } from "./compactions.js";
 import { idleDropOp, idleStep } from "./idle.js";
-import { writeWhole } from "./whole-file.js";
+import { sessionSaves, writeWhole } from "./whole-file.js";
 import { conversationKey } from "../../core/conversation.js";
 import { estimateTokens } from "../../core/tokens.js";
 import { saysCache } from "../../core/cache-facts.js";
@@ -326,11 +326,13 @@ export function selectSdkModel(modelId, effort, items) {
     `sdk: model ${v.base}${set.length ? ` (${set.map(([k, val]) => label(k, val)).join(", ")})` : ""}`,
   );
   if (v.unknown.length) notes.push(`sdk: ignored in the model name: ${v.unknown.join(", ")}`);
-  if (effort && !set.some(([k]) => k === v.effortParam))
+  const missedEffort = !!effort && !set.some(([k]) => k === v.effortParam);
+  if (missedEffort)
     notes.push(
       `sdk: effort ${effort} not applied: ${v.effortParam ? `${v.base} offers ${params.find((p) => p.id === v.effortParam)?.values.join("/")}` : `${v.base} has no effort setting`}`,
     );
   return {
+    ...(missedEffort || v.unknown.length ? { incomplete: true } : {}),
     selection: {
       id: v.base,
       ...(set.length ? { params: set.map(([id, value]) => ({ id, value: String(value) })) } : {}),
@@ -637,13 +639,12 @@ export class CursorSdkBridge extends TurnBridge {
       for (const [k, c] of Object.entries(j.conversations || {})) this.convs.set(k, c);
     } catch {}
   }
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  #saveTimer = undefined;
+  #saves = sessionSaves(() => this.#write());
   #save() {
-    if (!this.stateFile) return;
-    clearTimeout(this.#saveTimer);
-    this.#saveTimer = setTimeout(() => void this.#write(), 300);
-    this.#saveTimer.unref?.();
+    if (this.stateFile) this.#saves.save();
+  }
+  finishSaves() {
+    return this.#saves.close();
   }
   /**
    * Write the session map now, a save still waiting with it. → once a write that holds it is in place, or failed, which
@@ -651,7 +652,6 @@ export class CursorSdkBridge extends TurnBridge {
    * @returns {Promise<void>}
    */
   #write() {
-    clearTimeout(this.#saveTimer);
     if (!this.stateFile) return Promise.resolve();
     let text;
     try {
@@ -682,6 +682,7 @@ export class CursorSdkBridge extends TurnBridge {
           before: c.before || null,
           // A harness chat's: its record outlives idleness (`idleStep`).
           ...(c.harness ? { harness: true } : {}),
+          sessionPurpose: c.sessionPurpose,
         };
       text = JSON.stringify({ version: 1, conversations }, null, 1);
     } catch (/** @type {any} */ e) {
@@ -1053,7 +1054,7 @@ export class CursorSdkBridge extends TurnBridge {
     // the process (the bug report's H10).
     this.usedUntilNow(this.convs);
     // The stop waits for the write too, whatever the closes' limit.
-    const written = this.#write();
+    const written = this.#saves.flush();
     /** @type {Promise<unknown>[]} */
     const closes = [];
     for (const a of this.agents.values()) {
@@ -1079,6 +1080,7 @@ export class CursorSdkBridge extends TurnBridge {
     const turn = new LiveTurn({
       convKey,
       upstreamId: opts.upstream.id,
+      sessionPurpose: opts.sessionPurpose,
       clientTools: opts.clientTools || ClientToolset.from(opts.format, opts.body),
       bridge: opts.permits ? "native" : acp.clientBridge || "prompts",
       onEvent: opts.onEvent || (() => {}),
@@ -1093,7 +1095,11 @@ export class CursorSdkBridge extends TurnBridge {
     const at = { flat, convKey, cwd, turn };
     const mine = prev
       .catch(() => {})
-      .then(() => this.#runTurn({ ...opts, onEvent: turn.emit }, at))
+      .then(() => {
+        turn.checkSession(opts, this.convs.get(convKey));
+        turn.requireTemporary(opts.upstream, false);
+        return this.#runTurn({ ...opts, onEvent: turn.emit }, at);
+      })
       .catch((e) =>
         this.retrySeed(e, opts, turn, {
           session: "agent",
@@ -1133,6 +1139,8 @@ export class CursorSdkBridge extends TurnBridge {
    */
   async #turnOn(
     {
+      beforePrompt,
+      refreshAccount,
       upstream,
       modelId,
       format,
@@ -1177,6 +1185,8 @@ export class CursorSdkBridge extends TurnBridge {
       return { items: [], names: [] };
     });
     const sel = selectSdkModel(modelId, effort, models.items);
+    if (beforePrompt && (!models.items.length || sel.refused || ("incomplete" in sel && sel.incomplete)))
+      throw Object.assign(new Error("Cursor could not confirm the selected model and effort on this account."), { code: "ACCOUNT_CHANGED" });
     /** The turn's notes as facts, each with its sentence's place in `notes`. @type {{ at: number, note: any }[]} */
     const structured = [];
     if (sel.refused) structured.push({ at: notes.length + sel.refusedAt, note: sel.refused });
@@ -1447,6 +1457,7 @@ export class CursorSdkBridge extends TurnBridge {
       conv = {
         agentId: agent.agentId,
         upstreamId: upstream.id,
+        sessionPurpose: turn.sessionPurpose,
         cwd: where,
         turns: 0,
         lastUsed: Date.now(),
@@ -1464,8 +1475,9 @@ export class CursorSdkBridge extends TurnBridge {
       this.openedWith.set(agent.agentId, openWith().ban);
       created = true;
     }
-    // A harness chat's, whose turns name its compaction: its record outlives idleness (`idleStep`).
-    if (base != null) conv.harness = true;
+    // Workers also keep their session through idle sweeps, for follow-ups after a rest or restart.
+    conv.sessionPurpose = turn.sessionPurpose;
+    if (base != null || turn.sessionPurpose === "worker") conv.harness = true;
     if (conv.fresh) {
       // P7, mirroring the ACP bridge: an outside client's new agent asks the archive first, so a client that compacted
       // down to just the newest message still seeds it. Its `history` is empty in that case and a body-only check would
@@ -1522,7 +1534,7 @@ export class CursorSdkBridge extends TurnBridge {
     const standing = standingFor(context, has, ownHeld);
     const recall = promptFor(context, has, seeded);
     const update = context ? contextUpdate(conv.given, standing) : null;
-    const { promptText, userTurns, command, steered, skipped, held: heldIds } = composePrompt({
+    const { promptText, userTurns, command, steered, skipped, carried: carriedHistory, held: heldIds } = composePrompt({
       acp,
       flat,
       history,
@@ -1674,6 +1686,8 @@ export class CursorSdkBridge extends TurnBridge {
           return await agent.send(message, { ...opts, local: { ...(opts.local || {}), force: true } });
         }
       };
+      if (refreshAccount) await refreshAccount(carriedHistory);
+      beforePrompt?.(out.account);
       told(conv, { userTurns, command, skipped });
       try {
         try {

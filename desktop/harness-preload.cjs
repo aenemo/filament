@@ -7,10 +7,19 @@
 // preload is no module.
 const { contextBridge, ipcRenderer } = require("electron");
 
+// A reload on another desktop can hear the window's state before the page starts.
+let otherDesktop = false;
+/** @type {((away: boolean) => void) | undefined} */
+let motion;
+ipcRenderer.on("filament:other-desktop", (_event, away) => {
+  otherDesktop = away === true;
+  motion?.(otherDesktop);
+});
+
 /** The fields a desk operation may carry (desktop/lib/desk.js `OPS`, which checks each again). */
 const DESK_FIELDS = ["op", "machine", "chat", "q", "after", "cwd", "title", "model", "mode", "content", "ask", "allow", "choice", "words"];
 /** The fields of a new chat's tuning there (desk.js `create`'s `tune`, which checks each again): Auto's effort is null. */
-const TUNE_FIELDS = ["effort", "fast", "flex", "window", "thinking"];
+const TUNE_FIELDS = ["effort", "fast", "flex", "codexSpeed", "window", "thinking"];
 /** A rectangle as plain numbers. @param {any} r */
 const rectOf = (r) => ({ x: Number(r?.x) || 0, y: Number(r?.y) || 0, width: Number(r?.width) || 0, height: Number(r?.height) || 0 });
 
@@ -173,6 +182,11 @@ contextBridge.exposeInMainWorld("filamentApp", {
 // (machine-preload.cjs). And the desk (the remote desk of 11-22), This computer's page's alone: every other machine's
 // Now and chats, which another machine's page never hears.
 contextBridge.exposeInMainWorld("filamentMachines", {
+  /** @param {(away: boolean) => void} fn */
+  onOtherDesktop: (fn) => {
+    motion = fn;
+    fn(otherDesktop);
+  },
   /** The popover opened under the chip, at its rectangle in the page's pixels. @param {{ x: number, y: number, width: number, height: number }} rect */
   open: (rect) =>
     ipcRenderer.send("filament:machines-open", { x: Number(rect?.x) || 0, y: Number(rect?.y) || 0, width: Number(rect?.width) || 0, height: Number(rect?.height) || 0 }),

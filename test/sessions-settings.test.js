@@ -8,6 +8,22 @@ import {
 import { shortHash } from "../src/core/hash.js";
 import { RETIRED_KNOBS } from "../src/core/retired-knobs.js";
 
+test("stored copy preferences no longer enable a writer or change effective settings", () => {
+  const path = "context.compaction.follow";
+  assert.equal(KNOBS[path], undefined);
+  assert.equal(RETIRED_KNOBS[path].was, true);
+  const base = resolveSettings({});
+  for (const follow of [true, false]) {
+    const layer = { context: { compaction: { follow } } };
+    for (const place of ["global", "project", "session"]) {
+      const resolved = resolveSettings({ [place]: layer });
+      assert.deepEqual(resolved.flat, base.flat);
+      assert.equal(resolved.hash, base.hash);
+    }
+    assert.match(validateLayer(layer).errors[0], /is retired.*background/);
+  }
+});
+
 test("every knob has a phase, a doc and a default that passes its own check", () => {
   for (const [path, k] of Object.entries(KNOBS)) {
     assert.ok(k.phase >= 2 && k.phase <= 6, `${path} phase`);
@@ -114,6 +130,12 @@ test("the hash changes with a live knob, not with display; identical documents h
   // chat drew a "Settings changed" row with no change after the update)
   const { "subagents.parallelize": _added, "model.meta": _addedMeta, ...before } = base.flat;
   assert.equal(settingsHash(before), base.hash, "knobs added at null move no hash");
+  // (fails before: yes — opening an existing chat made its inherited speed look like a settings change)
+  const { "model.codexSpeed": _speed, ...withoutSpeed } = base.flat;
+  assert.equal(settingsHash(withoutSpeed), base.hash);
+  const standard = settingsHash({ ...base.flat, "model.codexSpeed": "standard" });
+  assert.notEqual(standard, base.hash);
+  assert.notEqual(standard, settingsHash({ ...base.flat, "model.codexSpeed": "fast" }));
   assert.notEqual(resolveSettings({ session: { context: { results: "status" }, model: { meta: "orchestrator" } } }).hash, base.hash, "model.meta set moves the hash");
   assert.equal(sessionMetaOf({ model: { meta: "@Orchestrator" } }), "orchestrator");
   assert.equal(sessionMetaOf({ model: { meta: null } }), null);
@@ -132,7 +154,9 @@ test("the skills Filament turns on move no chat's hash while on; one turned off 
   // filament-skill shipped on. The settings Teams left count at their last default, as they did while they were knobs
   // (core/legacy-teams.js).
   const before = (/** @type {Record<string, any>} */ flat) => {
-    const live = Object.keys(KNOBS).filter((p) => !p.startsWith("display.") && KNOBS[p].turns !== false && KNOBS[p].phase <= BUILT_PHASE && !(flat[p] == null && KNOBS[p].default === null)).map((p) => [p, `${p}=${JSON.stringify(flat[p] ?? null)}`]);
+    // Per-turn Codex speed was absent from that settings document, even on a Codex chat.
+    const { "model.codexSpeed": _speed, ...then } = KNOBS;
+    const live = Object.keys(then).filter((p) => !p.startsWith("display.") && KNOBS[p].turns !== false && KNOBS[p].phase <= BUILT_PHASE && !(flat[p] == null && KNOBS[p].default === null)).map((p) => [p, `${p}=${JSON.stringify(flat[p] ?? null)}`]);
     const retired = Object.entries(RETIRED_KNOBS).filter(([, r]) => r.was !== null).map(([p, r]) => [p, `${p}=${JSON.stringify(r.was)}`]);
     return shortHash([...live, ...retired].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, line]) => line).join("\n"), 16);
   };

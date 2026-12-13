@@ -472,7 +472,7 @@ const authed = (p) => (p?.mcpServers || []).filter((x) => x && x.name !== "filam
 const doors = (p) => (p?.mcpServers || []).filter((x) => x && x.name !== "filament" && /\/mcp\/c\//.test(String(x.url || ""))).map((x) => x.url);
 // The HTTP hooks a session's settings give Claude Code (`settings.hooks`), which a `~hooked` turn POSTs.
 const hooksOf = (p) => p?._meta?.claudeCode?.options?.settings?.hooks ?? null;
-const given = (p) => ({ ...(p?._meta?.systemPrompt?.append ? { system: p._meta.systemPrompt.append } : {}), ...(p?._meta?.antigravity?.systemPrompt ? { agySystem: p._meta.antigravity.systemPrompt.append ?? null, ...("snapshot" in p._meta.antigravity.systemPrompt ? { agySnapshot: true } : {}) } : {}),...(p?._meta?.systemPrompt && "snapshot" in p._meta.systemPrompt ? { snapshot: p._meta.systemPrompt.snapshot } : {}),...(p?._meta?.claudeCode?.options?.settings ? { settings: p._meta.claudeCode.options.settings } : {}), ...(p?._meta?.claudeCode?.options?.disallowedTools ? { disallowed: p._meta.claudeCode.options.disallowedTools } : {}), ...(p?._meta?.claudeCode?.options?.env ? { env: p._meta.claudeCode.options.env } : {}), ...(ownUrl(p) ? { mcpUrl: ownUrl(p) } : {}), ...(others(p).length ? { servers: others(p) } : {}), ...(authed(p).length ? { authed: authed(p) } : {}), ...(doors(p).length ? { doors: doors(p) } : {}), ...(p?.additionalDirectories?.length ? { dirs: p.additionalDirectories } : {}), ...(p?._meta?.pluginDirs ? { pluginDirs: p._meta.pluginDirs } : {}) });
+const given = (p) => ({ ...(p?._meta?.claudeCode?.options?.persistSession != null ? { persist: p._meta.claudeCode.options.persistSession } : {}), ...(p?._meta?.systemPrompt?.append ? { system: p._meta.systemPrompt.append } : {}), ...(p?._meta?.antigravity?.systemPrompt ? { agySystem: p._meta.antigravity.systemPrompt.append ?? null, ...("snapshot" in p._meta.antigravity.systemPrompt ? { agySnapshot: true } : {}) } : {}),...(p?._meta?.systemPrompt && "snapshot" in p._meta.systemPrompt ? { snapshot: p._meta.systemPrompt.snapshot } : {}),...(p?._meta?.claudeCode?.options?.settings ? { settings: p._meta.claudeCode.options.settings } : {}), ...(p?._meta?.claudeCode?.options?.disallowedTools ? { disallowed: p._meta.claudeCode.options.disallowedTools } : {}), ...(p?._meta?.claudeCode?.options?.env ? { env: p._meta.claudeCode.options.env } : {}), ...(ownUrl(p) ? { mcpUrl: ownUrl(p) } : {}), ...(others(p).length ? { servers: others(p) } : {}), ...(authed(p).length ? { authed: authed(p) } : {}), ...(doors(p).length ? { doors: doors(p) } : {}), ...(p?.additionalDirectories?.length ? { dirs: p.additionalDirectories } : {}), ...(p?._meta?.pluginDirs ? { pluginDirs: p._meta.pluginDirs } : {}) });
 /**
  * Claude Code connects to the MCP servers a session opens with — new, loaded or resumed — before it answers the open:
  * the handshake, then the tool list, whose length the session's prompts log.
@@ -1403,10 +1403,11 @@ async function handle(m) {
     // its own MCP address. It says each answer (`fork tried`). It waits for FAKE_ACP_WEIGH_GATE where set — a
     // session/cancel meanwhile ends its prompt cancelled (`weigh fork cancelled`) — then gives its verdict, a message of
     // its own: a question's (`~asks`), more work's (`~more`), else a correction; and ends with its Stop hook.
-    if (sent.startsWith("[Filament: from here on you are a fork of the agent whose conversation is above: a copy")) {
+    const sideQuestion = sent.startsWith("Answer this side question using the conversation so far.");
+    if (sideQuestion || sent.startsWith("[Filament: from here on you are a fork of the agent whose conversation is above: a copy")) {
       await afterHook(s, sessionId, "UserPromptSubmit", { prompt: sent });
       const message = sent.slice(sent.lastIndexOf("\n\n") + 2);
-      call("weigh fork", sessionId, { from: s.forkOf || null, heard: s.prompts.slice(0, -1), message, mcpUrl: s.mcpUrl || null, hooks: Object.keys(s.hooks || {}), mode: s.mode || null, model: setTo(s) || null });
+      call(sideQuestion ? "side fork" : "weigh fork", sessionId, { from: s.forkOf || null, heard: s.prompts.slice(0, -1), message, mcpUrl: s.mcpUrl || null, hooks: Object.keys(s.hooks || {}), mode: s.mode || null, model: setTo(s) || null });
       if (/~forktries\b/.test(message)) {
         notify(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Let me look at the folder first." }, messageId: "wf_m1" });
         const file = join(s.cwd || ".", "a.txt");
@@ -1436,7 +1437,7 @@ async function handle(m) {
         call("weigh fork cancelled", sessionId);
         return reply({ stopReason: "cancelled" });
       }
-      const verdict = /~asks\b/.test(message)
+      const verdict = sideQuestion ? "The answer on the side." : /~asks\b/.test(message)
         ? "Verdict: question\nThe docs folder has three files.\nLetter: The person asked what the docs folder holds; it changes nothing of your work."
         : /~more\b/.test(message)
           ? 'Verdict: work\n```json\n[{"id": "docs", "name": "Read the docs folder"}]\n```\nLetter: The person wants the docs read too: take them after this.'

@@ -40,7 +40,7 @@ export function commandCatalog(cfg = {}) {
         forms: ["/status"],
         where: ["api", "agent"],
         summary:
-          "Where this model name goes, what Filament changes on the request, this chat's spend and the upstream's health. In an agent chat: the agent, its model, mode, effort and context fill.",
+          "Where this model name goes, what Filament changes on the request, this chat's spend and the upstream's health. In an agent chat it shows the agent, model, mode, effort, Codex speed where applicable and context fill.",
       },
       {
         command: "/cost",
@@ -63,19 +63,19 @@ export function commandCatalog(cfg = {}) {
     title: "The session's goal",
     where: ["api", "agent"],
     word: w.goal,
-    intro: `One objective per session, sized before it starts. Proposing a goal spends one model call — the intake estimate — that says how big the goal is (hours to team-years) and which slice one developer with this assistant can plausibly finish. Nothing is active until you accept that slice; then it rides every request of the session: said on your next message, and at the end of the system prompt from the chat's next compaction on, so accepting, rewriting or closing a goal changes nothing the provider cached; and in a Filament chat it is driven round by round: each turn that ends starts the next by itself, until the agent marks the slice done or blocked, you press Stop, hold it or write to the agent, ${DRIVE_ROUNDS} rounds pass, or ${DRIVE_TIME} do. It counts no money: nothing of a goal stops for what it spent.`,
+    intro: `Review the full instructions before you accept. In a Filament chat, the agent works for up to ${DRIVE_ROUNDS} rounds or ${DRIVE_TIME}. It stops sooner if it finishes, needs you, or you hold it, press Stop or write to it. Outside clients send their own turns. If the instructions are too large, shorten the slice or choose a larger window.`,
     commands: [
       {
         command: `${w.goal} <text>`,
         forms: [`${w.goal} <text>`],
         where: ["api", "agent"],
-        summary: "Propose the goal. Filament sizes it with one model call (the chat's own model when it is a plain route, else memory's model) and proposes the achievable slice; the goal stays proposed.",
+        summary: "Save the original request. Filament asks a model for a size estimate and a suggested slice. If that fails, you can write the slice yourself.",
       },
       {
         command: `${w.goal} accept`,
         forms: [`${w.goal} accept`],
         where: ["api", "agent"],
-        summary: "Activate the proposed slice: your next message carries it, the system prompt from the next compaction on, and in a Filament chat its first round starts.",
+        summary: "Authorize only this slice, subject to the original requirements. In a Filament chat this starts the first round if the instructions fit.",
       },
       {
         command: `${w.goal} go`,
@@ -87,19 +87,19 @@ export function commandCatalog(cfg = {}) {
         command: `${w.goal} slice <text>`,
         forms: [`${w.goal} slice <text>`],
         where: ["api", "agent"],
-        summary: "Rewrite the slice in your own words, before or after accepting (after: the block changes on the next request).",
+        summary: "Edit the slice before or after acceptance. Editing retires the suggested first step and leaves a held goal on hold.",
       },
       {
         command: `${w.goal} status`,
         forms: [`${w.goal}`, `${w.goal} status`],
         where: ["api", "agent"],
-        summary: "The goal, its estimate and slice, and its drive: the round it is at, or why it halted and what goes on.",
+        summary: "Review the full instructions, estimate and current round or reason for stopping.",
       },
       {
         command: `${w.goal} done`,
         forms: [`${w.goal} done`, `${w.goal} abandon`],
         where: ["api", "agent"],
-        summary: "Close the goal (kept on the session's record); your next message says so, and the block leaves the system prompt at the next compaction.",
+        summary: "Close the goal and keep its record. Your next message announces the change. The next compaction updates the system prompt.",
       },
     ],
   });
@@ -124,7 +124,7 @@ export function commandCatalog(cfg = {}) {
         forms: ["/btw <question>"],
         where: ["api", "agent"],
         summary:
-          "A side question: `/subagent start=ask <question>` by its shorter name. The Reviewer reads this conversation, changes nothing and answers here; nothing is delivered to the session's agent. Typed in the harness's own box it is no message of the session's at all: its thread opens in the Agents tab, while a turn runs or not, and the main agent never sees the words.",
+          "Ask a read-only fork of this conversation on the same model and effort. In the chat, see the answer in Agents. The main agent never receives it. If the fork is unavailable, the question stays with you.",
       },
       {
         command: "/subagent list",
@@ -283,17 +283,17 @@ export function commandCatalog(cfg = {}) {
 
   groups.push({
     id: "flow",
-    title: "A flow (/flow)",
+    title: "A workflow (/workflow)",
     where: ["api", "agent"],
     intro:
-      `In the harness, ask your main agent for a flow: your agents and orchestrators in steps beside the chat, each box handed your words and the results of the boxes it needs. Your agent designs it with its flow tool and the draft stands over the message box; nothing runs until you press Start.`,
+      `In the harness, ask your main agent for a workflow: your agents and orchestrators in steps beside the chat, each box handed your words and the results of the boxes it needs. Your agent designs it with its flow tool and the draft stands over the message box; nothing runs until you press Start.`,
     commands: [
       {
-        command: "/flow <words>",
-        forms: ["/flow <words>"],
+        command: "/workflow <words>",
+        forms: ["/workflow <words>", "/flow <words>"],
         where: ["api", "agent"],
         summary:
-          "Your words go to your main agent with Filament's line ahead of them: design a flow from them with the flow tool — who does what, in which order, which result each box needs, and why each step is where it is. The draft stands over the box: change it by hand or by telling your agent, then Start beside your chat. While a turn runs it waits in the queue. Outside the harness the word goes to the model or agent as typed.",
+          "Your words go to your main agent with Filament's line ahead of them: design a workflow from them with the flow tool — who does what, in which order, which result each box needs, and why each step is where it is. The draft stands over the box: change it by hand or by telling your agent, then Start beside your chat. While a turn runs it waits in the queue. Outside the harness the word goes to the model or agent as typed.",
       },
     ],
   });
@@ -377,7 +377,7 @@ export function commandCatalog(cfg = {}) {
         forms: ["/welcome"],
         where: ["api"],
         summary:
-          "Open the welcome tour, at the step it was left on: Welcome, Connect a model, Default model, How it asks, Memory, Your chats, Your work, Agents, Everything else, Ready. The command center's Welcome tour and the help menu's open it too. Outside the harness the word goes to the model or agent as typed.",
+          "Resume the welcome tour. After Welcome, use an existing subscription on the Coding agents page. BYOK (optional) comes next, followed by Default model, How it asks, Memory, Your chats, Your work, Agents, Everything else and Ready. The command center's Welcome tour and the help menu's open it too. Outside the harness the word goes to the model or agent as typed.",
       },
     ],
   });
@@ -603,7 +603,7 @@ export function commandsMarkdown(cfg = {}) {
     agent: "agent chats",
   };
   let out =
-    "# Commands you can type into a chat\n\nGenerated from `src/app/commands/registry.js` by `npm run docs`; the console's Docs → Commands tab shows the same list with the words your configuration uses. Filament answers the commands here itself, most with no model, no agent and no tokens, the reply marked local on the Traffic page; a row says where one calls a model or an agent (setting a goal, a sub-agent, a compaction). `/resume` and `/flow` give the agent a turn to run, and the harness's own box answers `/compaction`, `/craft` and `/rewind`: nothing goes to the model or agent until you choose. Memory's commands, on unless Memory → Settings switches them off, are answered in every chat memory does not leave out, memory on or off (it leaves out Filament's own calls and the clients, models and folders excluded in Memory settings), and `/goal …` in every chat. The rest are answered in a chat Filament runs, the harness's — with a coding agent, `/status`, `/compact` and `/clear` are passed on to the agent where it publishes its own; in an outside client's chat they go to its model or its coding agent as typed.\n\n";
+    "# Commands you can type into a chat\n\nGenerated from `src/app/commands/registry.js` by `npm run docs`; the console's Docs → Commands tab shows the same list with the words your configuration uses. Filament answers the commands here itself, most with no model, no agent and no tokens, the reply marked local on the Traffic page; a row says where one calls a model or an agent (setting a goal, a sub-agent, a compaction). `/resume` and `/workflow` give the agent a turn to run, and the harness's own box answers `/compaction`, `/craft` and `/rewind`: nothing goes to the model or agent until you choose. Memory's commands, on unless Memory → Settings switches them off, are answered in every chat memory does not leave out, memory on or off (it leaves out Filament's own calls and the clients, models and folders excluded in Memory settings), and `/goal …` in every chat. The rest are answered in a chat Filament runs, the harness's — with a coding agent, `/status`, `/compact` and `/clear` are passed on to the agent where it publishes its own; in an outside client's chat they go to its model or its coding agent as typed.\n\n";
   out +=
     "| where | meaning |\n|---|---|\n" +
     Object.entries(WHERE)

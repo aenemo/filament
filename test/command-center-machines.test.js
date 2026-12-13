@@ -273,6 +273,32 @@ test("outside the desktop app no machine is asked", async (t) => {
   assert.equal(cc.text(".cc-there-wait"), null);
 });
 
+test("Ctrl+K finds shipped workflow recipes in this chat and ignores a stale pick", async () => {
+  const { actionsFor, chatActions } = await import("../src/ui/harness/command-center.js");
+  const { showsChat } = await import("../src/ui/harness/lib/narrow-nav.js");
+  const first = { chainId: "here" };
+  let current = /** @type {{ chainId?: string, remote?: boolean, pastTeam?: any } | null} */ (first);
+  const opened = /** @type {string[]} */ ([]);
+  const rows = () => chatActions({
+    current: () => current, pin() {}, canCycle: () => false, cycle() {},
+    recipes: () => [{ key: "recipe:gitlab-milestone", name: "GitLab milestone", shipped: true }, { key: "mine", name: "Mine", shipped: false }],
+    openRecipe: (key) => opened.push(key),
+  });
+  const hits = actionsFor(rows(), "workflow");
+  assert.equal(hits.length, 2);
+  assert.ok(hits.every((r) => showsChat(r.id)));
+  hits[0].run();
+  actionsFor(rows(), "gitlab")[0].run();
+  assert.deepEqual(opened, ["", "recipe:gitlab-milestone"]);
+  for (current of [null, {}, { chainId: "other", remote: true }, { chainId: "team", pastTeam: {} }]) {
+    assert.deepEqual(actionsFor(rows(), "workflow"), []);
+    for (const hit of hits) hit.run();
+  }
+  current = { chainId: "other" };
+  for (const hit of hits) hit.run();
+  assert.equal(opened.length, 2);
+});
+
 test("pin and terminal actions stay with the visible chat on this machine", async () => {
   const { actionsFor, chatActions } = await import("../src/ui/harness/command-center.js");
   const first = { chainId: "here", remote: false };

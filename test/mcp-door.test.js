@@ -10,7 +10,7 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connectMcp } from "../src/adapters/tools/mcp-client.js";
+import { connectMcp, specKey } from "../src/adapters/tools/mcp-client.js";
 import { CONNECTOR_PATH, createConnectorDoor } from "../src/http/mcp-connector.js";
 import { rootsOf } from "../src/app/agent/mcp-asks.js";
 import { withShape, withSplit } from "../src/adapters/agents/turn-bridge.js";
@@ -216,6 +216,10 @@ describe("Filament's MCP door", () => {
     await conn.call("add_tool", {});
     await until(() => conn.tools.some((x) => x.tool === "added") || null, "the agent lists the added tool");
     assert.ok(changed.includes("tools"));
+    // #31: adding a display label must not restart a live connector and lose its added tool.
+    const labelled = { ...spec("two"), launcher: "node" };
+    const [kept] = await door.set(base, "chat-4", [labelled], { cwd: folder });
+    assert.deepEqual(kept, first);
     // A server started anew lists no added tool: the agent's tools changed with the edit, which its session is told by.
     const [edited] = await door.set(base, "chat-4", [spec("three")], { cwd: folder });
     assert.deepEqual([edited.url, edited.edits], [first.url, 1]);
@@ -284,7 +288,7 @@ describe("Filament's MCP door", () => {
     const { conn: unknown } = await agentAt(t, { name: given.name, url: doored("gone") });
     assert.deepEqual(unknown.tools, [], "a split the chat holds no more (a restart): every tool at the door, none left out unseen");
     // (fails before: yes — s6 g-ui: the chat heard nothing of how its agent was given the server, for its panel)
-    assert.deepEqual(reached[0], { server: "ref", problem: null, stale: false }, "reached, as the first session opened");
+    assert.deepEqual(reached[0], { server: "ref", identity: specKey(ref.spec), problem: null, stale: false }, "reached, as the first session opened");
     const counts = reached.filter((r) => r.tools != null).map((r) => [r.tools, r.direct, r.door, r.left]);
     assert.deepEqual([counts[0], counts.at(-1)], [[6, 6, 0, 0], [6, 0, 6, 0]], "every tool in its own list with no split; none, at the door, with a split it no longer holds");
     assert.ok(counts.some((c) => c.join() === "6,2,4,0"), JSON.stringify(counts));
@@ -293,7 +297,7 @@ describe("Filament's MCP door", () => {
     const { conn: bare } = await agentAt(t, { name: given.name, url: withSplit(given.url, "k3") });
     assert.equal(bare.tools.length, 2);
     assert.deepEqual(said.at(-1), "mcp: 2 of ref's 6 tools declared to the agent; with no door of Filament's in its session, reached no way: report, add_tool, later, big");
-    assert.deepEqual(reached.filter((r) => r.tools != null).at(-1), { server: "ref", tools: 6, direct: 2, door: 0, left: 4, problem: null, stale: false });
+    assert.deepEqual(reached.filter((r) => r.tools != null).at(-1), { server: "ref", tools: 6, direct: 2, door: 0, left: 4, problem: null, stale: false, identity: specKey(ref.spec) });
   });
 
   // (fails before: yes — a server's tools went to every agent as listed, and each agent's program dropped, cut or renamed
@@ -363,7 +367,7 @@ describe("Filament's MCP door", () => {
     assert.doesNotMatch(String(reached[0].problem), /asked again/, "the same words while it stays down");
     // (fails before: yes — the reviewer's of 11-30: a turn that ended before it could say it left the next none to say)
     await door.set(base, "chat-8", [{ name: "gone", command: process.execPath, args: ["-e", "process.exit(3)"] }], { cwd: folder, reach: (r) => void reached.push(r) });
-    assert.deepEqual(reached.slice(1), [{ server: "gone", problem: reached[0].problem, stale: false }], "told again as the next turn begins");
+    assert.deepEqual(reached.slice(1), [{ server: "gone", problem: reached[0].problem, stale: false, identity: specKey({ name: "gone", command: process.execPath, args: ["-e", "process.exit(3)"] }) }], "told again as the next turn begins");
     // (fails before: yes — the door said when it would be asked again, a count of seconds, which a session's context held)
     const as = { limits: null, door: true, split: null };
     const [first] = await door.tools("chat-8", as, ["gone"]);
@@ -372,6 +376,15 @@ describe("Filament's MCP door", () => {
     assert.ok(first.problem, "named with why");
     assert.equal(then.problem, first.problem, "the same words while it stays down");
     assert.doesNotMatch(String(first.problem), /asked again/);
+    // (fails before: #31 — a successful Test replayed the old outage next turn)
+    const spec = { name: "gone", command: process.execPath, args: ["-e", "process.exit(3)"] };
+    door.tested("chat-8", { ...spec, args: ["another"] });
+    const again = () => door.set(base, "chat-8", [spec], { cwd: folder, reach: (r) => void reached.push(r) });
+    await again();
+    assert.equal(reached.length, 3, "another spec could not clear this outage");
+    door.tested("chat-8", spec);
+    await again();
+    assert.equal(reached.length, 3, "no stale warning");
   });
 
   // (fails before: yes — the relay read an answer only once it ended, so a call's progress came with its result, and it

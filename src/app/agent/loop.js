@@ -208,7 +208,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * another engine (`engine`) runs no round here: the turn ends before it, its reply closing on `line`, and the next turn
  * starts there.
  * @typedef {{ kind: import("../../core/switch-kind.js").SwitchKind, changed: import("../../core/switch-kind.js").SwitchPart[],
- *   from: import("../../core/switch-kind.js").RunsOn, to: import("../../core/switch-kind.js").RunsOn, model: string, line?: string }} SwitchTaken
+ *   from: import("../../core/switch-kind.js").RunsOn, to: import("../../core/switch-kind.js").RunsOn, model: string, line?: string, id?: number }} SwitchTaken
  */
 /**
  * @typedef {object} LoopArgs
@@ -218,6 +218,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * @property {(() => SwitchTaken | null) | null} [takeSwitch]  at each round's start, before the profile is read: takes a
  *   change of the chat's model or effort the person chose to take while the turn runs, moving the profile, and says what
  *   it took, or null
+ * @property {{ upstream: string | null, pictures: boolean }} [reserved]  held input on a receiving turn's first round
  * @property {string | null} [levelBefore]  the level the conversation's previous request went out at, on the model and
  *   provider the turn runs on (the chat's previous turn's, agent/turn.js); null for the model's own, absent where none
  *   did: where the turn's first round asks another, its message is marked (core/effort-marks.js)
@@ -261,7 +262,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  *   none), and `reattach` writes what comes back after a fold's summary (HarnessV3-AtHome AH-D9 b): the
  *   files, read from the loop's folder under the session's rules and redaction and within `room` tokens (half of what
  *   the fold freed), the plan, and the task graph while it has open tasks
- * @property {(args: { body: any, weights?: import("../../core/tokens.js").BlockWeights | null, onDelta?: ((d: { kind: "text" | "thinking" | "signature", text: string }) => void) | null, onCall?: ((c: { id: string, name: string, text: string }) => void) | null, signal?: AbortSignal | null, onQueue?: ((q: import("../../services/call-waits.js").QueueNews | null) => void) | null, onMemory?: ((c: import("../../services/call-waits.js").MemoryCall) => void) | null }) => Promise<{ ok: boolean, status: number, json: any, id: string | null, upstream?: string | null, sent?: string, retryAfter?: number | null, shouldRetry?: boolean | null, failedBefore?: import("../../core/failure.js").FailedOn[] }>} call
+ * @property {(args: { body: any, reservedUpstream?: string | null, weights?: import("../../core/tokens.js").BlockWeights | null, onDelta?: ((d: { kind: "text" | "thinking" | "signature", text: string }) => void) | null, onCall?: ((c: { id: string, name: string, text: string }) => void) | null, signal?: AbortSignal | null, onQueue?: ((q: import("../../services/call-waits.js").QueueNews | null) => void) | null, onMemory?: ((c: import("../../services/call-waits.js").MemoryCall) => void) | null }) => Promise<{ ok: boolean, status: number, json: any, id: string | null, upstream?: string | null, sent?: string, retryAfter?: number | null, shouldRetry?: boolean | null, failedBefore?: import("../../core/failure.js").FailedOn[] }>} call
  *   one model call through Filament's own front door; a failure names its provider and what that provider asks of
  *   another try (internal-call.js), which the round's retries read (retry.js); `onQueue` hears the call wait for a
  *   slot at its provider, and get it (HarnessV3-AtHome AH-F5); `onCall` hears each tool call as the model writes it,
@@ -414,7 +415,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * @property {((pictures: { mediaType: string, data: string }[]) => void) | null} [steerPictures]  the pictures the
  *   developer's messages into the turn carry, told as they are heard, whether or not this turn's provider takes them: a
  *   sub-agent's `attach` hands them on as `picture N` (attach.js)
- * @property {{ read: (pick?: (m: any) => boolean) => any[], unheard?: (msgs: any[]) => void, stopSignal?: AbortSignal | null, forceSignal?: AbortSignal | null, next?: () => Promise<void>, peek?: (pick: (m: any) => boolean) => any, movable?: (callId: string, move: () => { id: string } | null) => () => void, weighed?: () => Promise<void> | null, unweigh?: (why: string) => number } | null} mailbox  the run's steering mailbox (messages typed while the loop works);
+ * @property {{ read: (pick?: (m: any) => boolean) => any[], claim?: import("../../services/runs.js").Mailbox["claim"], took?: import("../../services/runs.js").Mailbox["took"], unheard?: (msgs: any[]) => void, stopSignal?: AbortSignal | null, forceSignal?: AbortSignal | null, next?: () => Promise<void>, peek?: (pick: (m: any) => boolean) => any, movable?: (callId: string, move: () => { id: string } | null) => () => void, weighed?: () => Promise<void> | null, unweigh?: (why: string) => number } | null} mailbox  the run's steering mailbox (messages typed while the loop works);
  *   its `stopSignal` aborts the moment a stop lands, and cuts the round's in-flight work; `forceSignal` aborts on a
  *   Force stop, and the turn ends at once, whatever the loop is waiting on; `next` wakes a wait on sub-agents when a
  *   message is queued, without reading it; `movable` holds a running command's way to the background under its
@@ -717,6 +718,7 @@ async function loopTurn(a, ctl) {
     totalOut = 0,
     spent = 0,
     toolCalls = 0;
+  let reserved = a.reserved;
   let round = a.resume ? a.resume.paused.round : Number(a.goesOn?.round) > 0 ? Number(a.goesOn?.round) : 0;
   /** What this loop can take, for its checkpoints (checkpoint.js): a sub-agent, the envelope tool. @type {import("./checkpoint.js").Reader} */
   const checkpointReader = { ...READERS.loop, worker: !!shellsRunning, envelopes: !!inbox?.sealed };
@@ -2891,6 +2893,11 @@ async function loopTurn(a, ctl) {
       notes.push(`agent: ${[folders.told.length ? `${folders.told.map((t) => `${t.file} (as it ${t.how === "read" ? "read" : t.how === "edit" ? "edited" : "wrote"} ${t.as})`).join(", ")} told at the round boundary` : "", folders.left.length ? `${folders.left.join(", ")} named, past the room for them` : ""].filter(Boolean).join("; ")}`);
       if (folders.told.length) emit({ type: "instructions-told", round, files: folders.told.map(({ file, as, how, chars, truncated, text }) => ({ file, as, how, chars, ...(truncated ? { truncated } : {}), text })) });
     }
+    relayNotes(results, heard, after);
+    return { stop: null };
+  };
+  /** @param {any[]} results @param {any[]} heard @param {string} after */
+  const relayNotes = (results, heard, after) => {
     if (heard.length) {
       // The session's agent's messages to a sub-agent — of its task graph, or a letter — are said apart from the
       // developer's, and so are Filament's own (TG2-D59).
@@ -2926,7 +2933,6 @@ async function loopTurn(a, ctl) {
     }
     // Words of the developer's own begin a new stretch of steps with none to them (`quiet`), at any boundary.
     if (heard.some((m) => m.from !== "agent" && m.from !== FILAMENT && m.from !== WATCHER)) quiet.heard();
-    return { stop: null };
   };
   /**
    * What a step's end owes once its boundary passed (checkpoint.js "action"), said last on its results: the newest
@@ -3586,7 +3592,8 @@ async function loopTurn(a, ctl) {
     // stand-down, the recovery from a size refusal and the clamp said are the new window's to have once. On another
     // model, or the same through another provider, so are the recoveries from a thinking block's or an image's refusal
     // and a cut's count, and the old model's thinking leaves (below); the same model in another window keeps its own.
-    const took = a.takeSwitch?.() || null;
+    // A receiving turn already owes its first call to the model that took the handoff.
+    const took = reserved ? null : a.takeSwitch?.() || null;
     // A move to another engine, provider or account: no round of this turn goes there. The turn ends here, before this
     // round's call, its reply closing on where the chat went, and the service starts the next turn there with what the
     // person chose to carry (sessions/service.js `moveOn`).
@@ -3616,6 +3623,15 @@ async function loopTurn(a, ctl) {
           unbindOwed = true;
         }
       }
+    }
+    // Keep these with the tool results, after the switch line, and weigh them in the destination window.
+    const switchingNotes = took?.id == null ? [] : mailbox?.claim?.(took.id, (m) => !imagesRefused || !m.images?.length) || [];
+    if (switchingNotes.length) {
+      const last = convo.at(-1);
+      const into = convo.length > workFrom && last?.role === "user" && Array.isArray(last.content) ? last.content : null;
+      const parts = into || [];
+      relayNotes(parts, switchingNotes, "the switch");
+      if (!into) convo.push({ role: "user", content: parts });
     }
     // What this round is sent with, as the turn's profile stands now: a switch the turn took reaches this round whole,
     // its line weighed by it below.
@@ -3788,6 +3804,7 @@ async function loopTurn(a, ctl) {
         // A model that takes no tools gets no tools field at all (HarnessV4_Tasks E4): some refuse even an empty one.
         body: { model, max_tokens: cap, ...(think ? { thinking: think } : {}), system, messages: convo, ...(tools.length ? { tools } : {}) },
         weights: sending,
+        reservedUpstream: reserved?.upstream ?? (switchingNotes.length ? took?.to.upstream : null),
         signal: cut,
         onQueue,
         onMemory: memoryRan,
@@ -3954,7 +3971,8 @@ async function loopTurn(a, ctl) {
       // the refusal, and the round is sent once more: the work goes on, and nothing kept of the turn holds an image
       // its model refuses. No model's abilities are guessed: the provider's refusal of this request is the evidence.
       // A size refusal is the overflow door's.
-      if (thinking === "" && text === "" && IMAGE_REFUSALS.has(Number(r.status)) && !detectOverflow(failure)) {
+      // An unacknowledged switch note must arrive whole. Keep its pictures with it on refusal.
+      if (thinking === "" && text === "" && IMAGE_REFUSALS.has(Number(r.status)) && !detectOverflow(failure) && !reserved?.pictures && !switchingNotes.some((m) => m.images?.length)) {
         const line = `[the image was not sent: the provider refused the request with it: "${String(failure).slice(0, 200)}"]`;
         const was = convo.slice();
         const { n: withdrawn, sent } = withdrawImages(convo, line);
@@ -4015,6 +4033,8 @@ async function loopTurn(a, ctl) {
         // what they say of the provider with them (TG2-D54).
         return failedRound({ said: `${got.tooLong ? `${got.tooLong} — ` : ""}${failure}`, status: r.status, tries: got.tries, upstream: r.upstream ?? null, sent: r.sent ?? null, cause: causeOf(r), before: r.failedBefore });
     }
+    reserved = undefined;
+    for (const m of switchingNotes) mailbox?.took?.(m);
     // The assembled reply is the truth for the transcript: a streaming upstream delivered the same bytes as deltas, a
     // JSON one delivered nothing until now. Whatever the deltas missed is written into the open block before it
     // closes; deltas the assembled text does not start with (never seen; guarded anyway) are followed by the whole

@@ -11,11 +11,68 @@ import { fileURLToPath } from "node:url";
 import { PassThrough, Readable } from "node:stream";
 import { EXIT } from "../src/cli/client.js";
 import { runCli } from "../src/cli/main.js";
-import { runConnectors } from "../src/cli/library-tools.js";
+import { runConnectors, runFlows } from "../src/cli/library-tools.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 
 const MCP_FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
+
+test("the CLI keeps a personal workflow addressable when a recipe shares its name", async () => {
+  const shipped = { key: "recipe:single-issue", name: "Single issue", shipped: true, steps: [] };
+  const personal = { key: "single-issue", name: "Single issue", shipped: false, steps: [] };
+  const client = { get: async () => ({ flows: [shipped, personal] }) };
+  for (const key of ["Single issue", "single-issue"]) {
+    assert.equal((await runFlows(client, { words: ["show", key] })).json.key, personal.key);
+  }
+  assert.equal((await runFlows(client, { words: ["show", shipped.key] })).json.key, shipped.key);
+});
+
+// (fails before: #31 — a selected but blocked connector was listed as off with an empty waits line)
+test("connector readiness in the CLI distinguishes a missing launcher from a switch", async () => {
+  const server = { from: "plugin", plugin: "dev@m", name: "issues", on: false, selected: true, waits: [],
+    readiness: { blocked: true, words: "runner was not found on PATH." } };
+  const client = { get: async () => ({ servers: [server] }) };
+  for (const words of [["list"], ["show", "issues"]]) {
+    const result = await runConnectors(client, { words, flags: { chat: "one" } });
+    const text = result.lines.join("\n");
+    assert.match(text, /runner was not found on PATH/);
+    assert.match(text, /\bon\b/);
+    assert.doesNotMatch(text, /waits for/);
+  }
+  server.selected = false;
+  const off = await runConnectors(client, { words: ["list"], flags: { chat: "one" } });
+  assert.match(off.lines.join("\n"), /issues .*off.*runner was not found on PATH/);
+});
+
+// (fails before: #31 — where reported the plugin switch even when this connector defaulted off)
+test("connector where reads a plugin connector's own default and overrides", async () => {
+  const server = { from: "plugin", plugin: "dev@m", name: "issues", on: false };
+  const client = { get: async (/** @type {string} */ url) => {
+    if (url.startsWith("/mcp-servers?")) return { servers: [server] };
+    assert.equal(url, "/mcp-servers/where?name=issues");
+    return {
+      places: [{ place: "all", kind: "all" }, { place: "project:p", kind: "project", label: "Work" }],
+      at: { all: { plugin: server.plugin, on: false, set: null }, "project:p": { plugin: server.plugin, on: true, set: true } },
+    };
+  } };
+  const { lines, json } = await runConnectors(client, { words: ["where", "issues"], flags: {} });
+  assert.equal(json.plugin, server.plugin);
+  assert.equal(json.at.all.on, false);
+  assert.match(lines.join("\n"), /all chats +off +plugin default/);
+  assert.match(lines.join("\n"), /Work +on +turned on here/);
+});
+
+// (fails before: #31 — an inactive plugin looked like an absent connector)
+test("the CLI explains when the plugin itself keeps a connector off", async () => {
+  const server = { from: "plugin", plugin: "dev@m", name: "issues", on: false, pluginOff: true };
+  const client = { get: async (/** @type {string} */ url) => url.startsWith("/mcp-servers?")
+    ? { servers: [server] } : { places: [{ place: "all", kind: "all" }], at: { all: { on: false, set: null, from: null } } } };
+  for (const words of [["where", "issues"], ["show", "issues"], ["list"]]) {
+    const result = await runConnectors(client, { words, flags: {} });
+    assert.match(result.lines.join("\n"), /plugin dev@m is off/);
+  }
+  await assert.rejects(runConnectors(client, { words: ["on", "issues"], flags: { chat: "one" } }), /plugin dev@m is off.*library plugins on dev@m --chat one/);
+});
 
 // Before, chat list and show preferred an old green test and included pending browser details in JSON.
 test("connector recovery in the CLI names the account and keeps browser actions in the chat", async () => {
@@ -72,6 +129,51 @@ describe("filament library connectors, skills, plugins and flows, against a runn
   };
   /** @param {string} path */
   const read = async (path) => /** @type {any} */ (await (await shim.api(`/api${path}`)).json());
+
+  test("both Workflow skill names open the same entry and control the same chat setting", async () => {
+    const former = "filament-flows";
+    const current = "filament-workflows";
+    const show = await run(["library", "skills", "show", current]);
+    assert.equal(show.code, 0, show.text);
+    assert.match(show.text, /GitLab milestone/);
+    const full = await run(["library", "skills", "show", current, "--json"]);
+    assert.equal(full.code, 0, full.text);
+    assert.match(JSON.parse(full.out.join("\n")).text, /recipe:gitlab-milestone/);
+    assert.deepEqual((await run(["library", "skills", "show", former])).out, show.out);
+    const listing = async () => (await run(["library", "skills", "--chat", chat])).text;
+    const before = await listing();
+    assert.match(before, /\nfilament-workflows +off /);
+    assert.doesNotMatch(before, /\nfilament-flows +/);
+    // A chat saved before the rename still has the old spelling.
+    assert.equal((await shim.api(`/api/sessions/${chat}/settings`, { method: "PATCH", body: { patch: { skills: { on: [{ name: former }] } } } })).status, 200);
+    assert.match(await listing(), /\nfilament-workflows +on here /);
+    assert.equal((await run(["library", "skills", "off", current, "--chat", chat])).code, 0);
+    assert.match(await listing(), /\nfilament-workflows +off /);
+    assert.equal((await run(["library", "skills", "on", former, "--chat", chat])).code, 0);
+    assert.match(await listing(), /\nfilament-workflows +on here /);
+    assert.equal((await run(["library", "skills", "inherit", current, "--chat", chat])).code, 0);
+    assert.match(await listing(), /\nfilament-workflows +off /);
+  });
+
+  test("a new default honors a chat's former Workflow opt-out in Settings and its fingerprint", async () => {
+    const at = `/api/sessions/${chat}/settings`;
+    const read = async () => (await shim.api(at)).json();
+    const before = await read();
+    const inheritance = (/** @type {boolean} */ on) => shim.api("/api/skills/filament-workflows/on", { method: "POST", body: { place: "all", on } });
+    try {
+      assert.equal((await inheritance(true)).status, 200);
+      const enabled = await read();
+      assert.notEqual(enabled.hash, before.hash);
+      assert.equal((await shim.api(at, { method: "PATCH", body: { patch: { skills: { on: [{ name: "filament-flows", enabled: false }] } } } })).status, 200);
+      const disabled = await read();
+      assert.deepEqual(disabled.flat["skills.on"], before.flat["skills.on"]);
+      assert.deepEqual(disabled.effective.skills.on, before.effective.skills.on);
+      assert.equal(disabled.hash, before.hash);
+    } finally {
+      await inheritance(false);
+      await shim.api(at, { method: "PATCH", body: { unset: ["skills.on"] } });
+    }
+  });
 
   test("connectors events lists grants without credentials and revokes only a matching selection", async () => {
     const projectId = shim.app.memory.archive?.chainHead(chat)?.project_id;
@@ -315,7 +417,15 @@ describe("filament library connectors, skills, plugins and flows, against a runn
     const list = await run(["library", "flows"]);
     assert.equal(list.code, EXIT.ok, list.text);
     assert.match(list.out.join("\n"), new RegExp(`\\n${first.key} +${first.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} +\\d+ +\\d+ +Filament\\n`));
+    const current = await run(["library", "workflows"]);
+    assert.equal(current.code, EXIT.ok, current.text);
+    assert.deepEqual(current.out, list.out);
+    assert.match(current.out.join("\n"), /\/workflow\b/);
+    const milestone = await run(["library", "workflows", "show", "recipe:gitlab-milestone"]);
+    assert.equal(milestone.code, EXIT.ok);
+    assert.match(milestone.out.join("\n"), /GitLab[\s\S]*snapshot[\s\S]*Your review[\s\S]*@reviewer, a gate, read-only/);
     const show = await run(["library", "flows", "show", first.key]);
+    assert.deepEqual((await run(["library", "workflows", "show", first.key])).out, show.out);
     assert.match(show.out.join("\n"), new RegExp(`^${first.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(\`${first.key}\`, ships with Filament\\)\\n {2}1\\. `));
     assert.equal((await run(["library", "flows", "draft", first.key, "a login page"])).code, EXIT.usage, "a draft goes into a chat");
     const draft = await run(["library", "flows", "draft", first.key, "--chat", chat, "build", "a", "login", "page"]);
@@ -325,7 +435,12 @@ describe("filament library connectors, skills, plugins and flows, against a runn
     const flows = await read(`/sessions/${encodeURIComponent(chat)}/flows`);
     assert.equal(flows.flows.length, 1);
     assert.notEqual(flows.flows[0].state, "running", "nothing started");
+    const second = await run(["library", "workflows", "draft", first.key, "--chat", chat, "second draft"]);
+    assert.equal(second.code, EXIT.ok, second.text);
+    const both = /** @type {any} */ (await read(`/sessions/${encodeURIComponent(chat)}/flows`));
+    assert.deepEqual(both.flows.map((/** @type {any} */ f) => [f.goal, f.state]).sort(), [["build a login page", "draft"], ["second draft", "draft"]]);
     const shipped = await run(["library", "flows", "remove", first.key, "--yes"]);
+    assert.equal((await run(["library", "workflows", "remove", first.key, "--yes"])).code, shipped.code);
     assert.equal(shipped.code, EXIT.usage);
     assert.match(shipped.text, /ships with Filament and stays/);
   });

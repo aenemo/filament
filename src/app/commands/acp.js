@@ -10,6 +10,8 @@ import { KNOWN_AGENTS } from "../../core/catalogues.js";
 import { cacheWords, listedOf } from "./status.js";
 import { spentIn } from "../../core/turn-facts.js";
 import { selfAddress } from "../../services/config/store.js";
+import { takesCodexSpeed } from "../../core/model-caps.js";
+import { codexSpeedWords } from "../sessions/switch-runs-on.js";
 
 /** @typedef {import("../deps.js").AppDeps} AppDeps */
 
@@ -250,6 +252,7 @@ export async function answerAgentCommand(deps, ctx) {
     const hb = health.snapshot()[upstream.id];
     const ctxUse = conv?.context;
     const pi = bridge.processInfo(upstream.id);
+    const speed = ctx.chain && takesCodexSpeed(upstream) ? deps.sessions?.settingsOf(ctx.chain, { speed: true })?.codexSpeed : null;
     const sessRecs = conv
       ? usage.records.filter((r) => r.acp?.sessionId === conv.sessionId && spentIn(r))
       : [];
@@ -302,6 +305,7 @@ export async function answerAgentCommand(deps, ctx) {
         ? `- agent session: ${conv.title ? `“${String(conv.title).slice(0, 60)}” ` : ""}(\`${String(conv.sessionId).slice(0, 8)}\`) · ${conv.turns} turn(s) so far · folder ${conv.cwd}${conv.resumedFrom ? " · resumed" : ""}`
         : `- agent session: none yet (your next real message opens one)`,
       `- mode: ${conv?.mode || acp.mode || "agent"} · permissions policy: ${acp.permissions || "allow-all"}${conv?.effort ? ` · effort: ${conv.effort}` : ""}`,
+      ...(speed ? [`- ${codexSpeedWords(speed)}`] : []),
       ctxUse?.used
         ? `- agent context: ${ctxUse.used.toLocaleString()}${ctxUse.size ? ` of ${ctxUse.size.toLocaleString()} tokens (${Math.round((100 * ctxUse.used) / ctxUse.size)}%)` : " tokens"}`
         : `- agent context: not reported yet`,
@@ -320,7 +324,7 @@ export async function answerAgentCommand(deps, ctx) {
         `- \`/sessions\` — chats ${agentName} knows about, with the id to resume`,
         `- \`/resume <id or title words>\` — continue one of them in this chat`,
         `- \`/new\` — start a fresh agent session`,
-        `- \`/status\` — this chat's agent, model, mode, effort, context fill, upstream health; passed to ${agentName} where it has its own`,
+        `- \`/status\` — this chat's agent, model, mode, effort, Codex speed where applicable, context fill and upstream health; passed to ${agentName} where it has its own`,
         `- \`/compact [what to keep]\` — ${agentName} compacts its own context where it can, listed with Undo; else explained, or passed to it where it has its own`,
         `- \`/clear\` — explained (the agent manages its own context), or passed to it where it has its own`,
         `- model-name tricks: \`${prefix}<model>-xhigh\` (effort), \`${prefix}<model>@plan\` (mode), \`${prefix}<model>#<id>\` (resume)`,
@@ -423,7 +427,7 @@ export async function answerAgentCommand(deps, ctx) {
       ["sessions", "chats the agent knows about, with the id to resume"],
       ["resume <id>", "continue one of them in this chat"],
       ["new", "start a fresh agent session"],
-      ["status", "this chat's agent, model, mode, effort, context fill, upstream health"],
+      ["status", "this chat's agent, model, mode, effort, Codex speed where applicable, context fill and upstream health"],
       ["commands", "this list"],
       ["cost", "cost, durations, code changes, usage by model, cache stats for this session"],
       ["help", "short overview"],

@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import { moveChoices, switchedWhat, switchNowCard, switchWaitsWords, whenChoices } from "../src/ui/harness/conversation/interaction.js";
 import { prettyModel } from "../src/ui/harness/lib/families.js";
 import { waitsForYou } from "../src/ui/harness/lib/overview.js";
-import { newestOnRecord } from "../src/ui/harness/conversation/history.js";
+import { alignEvents, alignOnto, boxSteers, canTakeBack, steerWords } from "../src/ui/harness/lib/labels.js";
+import { steerEl } from "../src/ui/harness/conversation/timeline.js";
+import { newestOnRecord, transcriptTurns, mergedTurns } from "../src/ui/harness/conversation/history.js";
 import { turnEnded } from "../src/ui/harness/composer/queue.js";
 import { CARRY_WORDS } from "../src/ui/lib/context-words.js";
 import { stubDocument, stubFocus } from "./helpers/dom-stub.js";
@@ -55,6 +57,7 @@ const formsOf = (el) => el.querySelector(".ix-ask-carry").querySelectorAll(".ix-
 // (fails before: yes — no card read a change made while the turn runs: none of these functions was there)
 describe("what the card says of a change made while the turn runs", () => {
   test("what changed, each side as a person reads it", () => {
+    assert.equal(switchedWhat(ON, { ...EFFORT, changed: ["codexSpeed"], to: { ...ON, codexSpeed: "fast" } }), "Codex speed from Inherit to Fast");
     assert.equal(switchedWhat(ON, EFFORT), "the effort from High to Low");
     assert.equal(switchedWhat({ ...ON, effort: null }, EFFORT), "the effort from the model's default to Low");
     assert.equal(switchedWhat(ON, MODEL), "the model from Claude Opus 5.5 to GLM-5.3");
@@ -83,9 +86,9 @@ describe("what the card says of a change made while the turn runs", () => {
   });
 
   test("when the next step comes, from what the turn does now, and what a turn that ends first leaves", () => {
-    assert.equal(switchWaitsWords("asks", "effort", "Claude Opus 5.5"), "Its next step comes once you answer what it asks. If the turn ends first, your next message runs on the change.");
-    assert.equal(switchWaitsWords("acting", "engine", "Claude Code"), "Its next step comes once the call running now ends. If the turn ends first, nothing moves, and your next message asks how Claude Code starts.");
-    assert.equal(switchWaitsWords(null, "model", "GLM-5.3"), "Its next step comes once its next call ends. If the turn ends first, your next message runs on the change.");
+    assert.equal(switchWaitsWords("asks", "effort", "Claude Opus 5.5"), "Its next step comes once you answer what it asks. If the turn finishes first, a message held for the switch starts the next turn. Without one, your next message runs on the change.");
+    assert.equal(switchWaitsWords("acting", "engine", "Claude Code"), "Its next step comes once the call running now ends. If the turn finishes first, a message held for the switch starts the next turn. Without one, your next message asks how Claude Code starts.");
+    assert.equal(switchWaitsWords(null, "model", "GLM-5.3"), "Its next step comes once its next call ends. If the turn finishes first, a message held for the switch starts the next turn. Without one, your next message runs on the change.");
   });
 
   test("what a move carries: into a coding agent each form and a summary written first, into the loop the copy or a summary", () => {
@@ -113,7 +116,7 @@ describe("the card over the running turn", () => {
     assert.deepEqual(wordsOf(el), ["Switch now, or from the next turn?", "You changed the effort from High to Low while this turn runs on Claude Opus 5.5."]);
     assert.deepEqual(rowsOf(el), [["At its next step", "true", null, "Recommended"], ["From its next turn", "false", null, ""]]);
     assert.deepEqual(actsOf(el), ["Switch at its next step"]);
-    assert.equal(el.querySelector(".ix-switch-waits").textContent, "Its next step comes once the call running now ends. If the turn ends first, your next message runs on the change.");
+    assert.equal(el.querySelector(".ix-switch-waits").textContent, "Its next step comes once the call running now ends. If the turn finishes first, a message held for the switch starts the next turn. Without one, your next message runs on the change.");
     await tick();
     assert.deepEqual(el.querySelectorAll(".ix-ask-fact").map((/** @type {any} */ f) => f.textContent), ["This turn holds ≈84K", "Claude Opus 5.5: its line at 170K of 200K"]);
     assert.match(rowsOf(el)[0][0], /^At its next step$/);
@@ -519,6 +522,149 @@ describe("what the page keeps of a chat's switch", () => {
     };
     return { app, chat, seen, scope };
   };
+  // (fails before: yes — the outgoing agent's normal queue label outlived a change of destination)
+  test("a switched note follows its destination until confirmed, including on replay", () => {
+    const start = { type: "run-start", kind: "coding-agent", meta: { agent: "Old", steer: "queued", holds: true } };
+    const typed = { type: "steer", id: "s1", kind: "note", text: "first", from: "harness" };
+    const destination = { id: 4, name: "chosen/model" };
+    const ids = ["s1"];
+    const log = /** @type {any[]} */ ([start, typed]);
+    const cache = {};
+    const note = (/** @type {any} */ e) => {
+      log.push(e);
+      const s = alignOnto(cache, log).steers.get("s1");
+      assert.deepEqual(s, alignEvents(log).steers.get("s1"));
+      return s;
+    };
+    const queued = note({ type: "steer-target", ids, destination });
+    assert.match(steerWords(queued).state, /Waiting.*chosen\/model/);
+    assert.equal(canTakeBack(queued, false), true);
+    const blocked = note({ type: "steer-target", ids, blocked: true });
+    assert.match(steerWords(blocked).state, /Held/);
+    assert.equal(canTakeBack(blocked, false), true);
+    note({ type: "steer-edit", id: "s1", text: "edited" });
+    note({ type: "steer-target", ids, destination: { id: 5, name: "other/model" } });
+    const sent = note({ type: "steer-sent", ids });
+    assert.equal(canTakeBack(sent, false), false);
+    assert.match(steerWords(sent).state, /Sending.*other\/model/);
+    assert.equal(steerWords(note({ type: "round-start", round: 2 })).tone, "pending");
+    const read = note({ type: "steer-read", ids });
+    assert.equal(steerWords(read).tone, "read");
+    assert.match(steerWords(read).state, /other\/model/);
+    assert.equal(read.text, "edited");
+    const release = alignEvents([start, { ...typed, destination }, { type: "steer-target", ids, destination: null }]);
+    assert.equal(steerWords(release.steers.get("s1")).state, "Waits for Old's next tool call");
+  });
+
+  // (fails before: yes — returned notes had no action after the source turn settled)
+  test("a switch returns the whole note to the draft only by a deliberate click", async () => {
+    const destination = { id: 4, name: "chosen/model" };
+    const typed = { type: "steer", id: "s1", kind: "note", text: "first", from: "harness", destination, images: [{ name: "a.png", ref: "ref" }] };
+    for (const uncertain of [true, false]) {
+      const s = alignEvents([typed, { type: "steer-return", ids: ["s1"], uncertain }]).steers.get("s1");
+      const w = steerWords(s, { settled: true });
+      assert.match(w.state, uncertain ? /unconfirmed/i : /not sent/i);
+      const turn = { steers: [s] };
+      const copied = /** @type {any[]} */ ([]);
+      const file = { name: "a.png" };
+      const { chat, scope, seen } = page({ steerFiles: async () => [file], composer: { takeBack: (/** @type {string} */ text, /** @type {any[]} */ files) => copied.push([text, files]) } });
+      chat("c1", { turns: [turn] });
+      const back = lift(["takeBackSteer"], scope);
+      const row = /** @type {any} */ (steerEl(s, true, false, { onBack: (edit) => back.takeBackSteer(turn, s, edit) }));
+      assert.deepEqual(copied, []);
+      const copy = row.querySelector("button");
+      assert.equal(copy.textContent, "Copy to draft");
+      copy.click();
+      await Promise.resolve();
+      assert.deepEqual(copied, [["first", [file]]]);
+      assert.deepEqual(seen.calls, []);
+      assert.equal(turn.steers.length, 1);
+    }
+  });
+
+  // (fails before: yes — no recovery after a switch, and Edit could discard an unreadable attachment)
+  test("recovering a switched note keeps its pictures together in the originating draft", async () => {
+    for (const action of ["copy", true]) {
+      const file = { name: "a.png" };
+      const next = { name: "new.png" };
+      const s = { id: "s1", text: "original", files: [file.name], destination: { id: 4, name: "chosen/model" } };
+      const turn = { steers: [s] };
+      const writes = /** @type {any[]} */ ([]);
+      let readable = false;
+      const { chat, scope, seen } = page({
+        transcript: { markSteers() {} },
+        steerFiles: async () => readable ? [file] : [],
+        draftFor: () => "newer",
+        draftFilesFor: () => [next],
+        saveDraft: (/** @type {any} */ c, /** @type {string} */ text) => writes.push([c.id, text]),
+        saveDraftFiles: (/** @type {any} */ c, /** @type {any[]} */ files) => writes.push([c.id, files]),
+        composer: { takeBack() { assert.fail("the visible draft must stay intact"); } },
+      });
+      chat("c1", { turns: [turn], live: action === "copy" ? null : { turn, runId: "r" } });
+      chat("c2");
+      const { takeBackSteer } = lift(["takeBackSteer"], scope);
+      await takeBackSteer(turn, s, action);
+      assert.match(seen.toasts[0][0], /picture could not be recovered/i);
+      assert.deepEqual(seen.calls, []);
+      assert.deepEqual(writes, []);
+      assert.deepEqual(turn.steers, [s]);
+      readable = true;
+      const read = takeBackSteer(turn, s, action);
+      scope.state.currentId = "c2";
+      await read;
+      assert.deepEqual(writes, [["c1", "original\n\nnewer"], ["c1", [file, next]]]);
+      assert.equal(seen.calls.length, action === "copy" ? 0 : 1);
+      assert.deepEqual(turn.steers, action === "copy" ? [s] : []);
+    }
+  });
+
+  // (fails before: yes — a blocked note offered editing in words alone on an agent that reads via tool answers)
+  test("a tail agent lets the person edit just the notes held for a switch, until handoff", () => {
+    const start = { type: "run-start", kind: "coding-agent", meta: { agent: "A", steer: "tail" } };
+    const typed = { type: "steer", id: "s1", kind: "note", text: "held", from: "harness" };
+    const destination = { id: 8, name: "other/model" };
+    const ids = [typed.id];
+    const target = { type: "steer-target", ids, destination };
+    const blocked = { type: "steer-target", ids, blocked: true };
+    const back = (/** @type {any[]} */ events) => canTakeBack(alignEvents([start, ...events]).steers.get(typed.id), false);
+    assert.equal(back([typed]), false);
+    assert.equal(back([typed, target]), true);
+    assert.equal(back([{ ...typed, destination }, blocked]), true);
+    assert.equal(back([typed, target, blocked, { ...target, destination: null }]), false);
+    assert.equal(back([typed, target, { type: "steer-sent", ids }]), false);
+    assert.equal(back([typed, target, { type: "steer-return", ids }]), false);
+  });
+
+  // (fails before: yes — session receipts cleared the switch card and were lost on refresh)
+  test("a receipt survives a reload and belongs to the original bubble alone", () => {
+    const marked = /** @type {any[]} */ ([]);
+    const { app, chat } = page({ transcript: { markSteers: (/** @type {any} */ t) => marked.push(t) } });
+    const s = { id: "s", text: "held", kind: "note", destination: { name: "chosen/model" }, sent: true, move: 2 };
+    const source = /** @type {any} */ ({ requestId: "r", n: 1, steers: [s], status: "done" });
+    const step = { on: ON, pending: EFFORT, move: null };
+    const c = chat("c1", { switching: step, turns: [source, { n: 2, steers: [] }] });
+    const show = (/** @type {any} */ t) => steerWords(boxSteers([s], false, t.steerMove)[0], { settled: true });
+    const send = (/** @type {string} */ status) => app.switchHeard(c, { type: "switch", steerMove: { ids: ["s"], status } });
+    send("pending");
+    assert.equal(show(source).tone, "pending");
+    send("received");
+    send("pending");
+    assert.deepEqual(marked, [source, source]);
+    assert.equal(show(source).tone, "read");
+    assert.equal(c.switching.pending, EFFORT);
+    const tr = { turns: [
+      { n: 1, turnId: 10, requestIds: ["r"], steerMove: { ids: ["s"], status: "received" } },
+      { n: 2, turnId: 11, by: "switch", requestIds: ["next"], receivedSteers: ["s"] },
+    ] };
+    const restored = transcriptTurns(tr);
+    assert.equal(show(restored[0]).tone, "read");
+    assert.deepEqual(restored[1].receivedSteers, ["s"]);
+    const merged = mergedTurns([{ ...source, steerMove: undefined }], restored);
+    assert.equal(show(merged[0]).tone, "read");
+    const interrupted = transcriptTurns({ turns: [{ ...tr.turns[0], steerMove: { ids: ["s"], status: "uncertain" } }] });
+    assert.match(show(interrupted[0]).state, /unconfirmed/i);
+  });
+
   const MOVE = { type: "switch", on: ON, pending: { ...ENGINE, follows: true, carry: "fold" }, moving: { id: 5, name: "cc/claude-sonnet-5-5", carry: "fold" } };
   const MOVES = { type: "switch", ended: true, on: null, pending: null, moving: null, moves: { id: 5, name: "cc/claude-sonnet-5-5" } };
 

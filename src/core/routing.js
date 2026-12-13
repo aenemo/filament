@@ -1,6 +1,6 @@
 // @ts-check
 // Upstream resolution: which URL and which auth header to use for a given upstream and wire format.
-import { UPSTREAM_TYPES } from "./schema.js";
+import { CODEX_SPEEDS, UPSTREAM_TYPES } from "./schema.js";
 import { CURSOR_SDK_OFF, CURSOR_SDK_SWITCH, agentKey, cursorSdkHeld } from "./catalogues.js";
 import { contextWindowFor, contextWindowWithSource, maxOutputFor, keepsThinkingInPricing, priceCard, billingFor } from "./pricing.js";
 import { mergeRules, parseModelSuffix } from "./shaping.js";
@@ -199,6 +199,12 @@ export function turnOnAgentRoute(routes, upstreamId, prefix, route) {
 export function withoutUpstreams(cfg, ids) {
   const next = structuredClone(cfg);
   next.upstreams = (next.upstreams || []).filter((/** @type {any} */ u) => !ids.has(u.id));
+  const priorities = next.sessions?.accountPriorities;
+  for (const [agent, policy] of Object.entries(priorities || {})) {
+    if (!Array.isArray(policy?.order)) continue;
+    policy.order = policy.order.filter((id) => !ids.has(id));
+    if (!policy.order.length) delete priorities[agent];
+  }
   next.routes = (next.routes || [])
     .filter((/** @type {any} */ rt) => !ids.has(rt.upstream))
     .map((/** @type {any} */ rt) =>
@@ -277,7 +283,23 @@ let discoveredNamesFor = () => null;
 export function wireDiscoveredNames(fn) {
   discoveredNamesFor = typeof fn === "function" ? fn : () => null;
 }
-/** @typedef {{ efforts?: string[], thinking?: boolean, maxOutput?: number, tools?: boolean }} DiscoveredCaps */
+/** @typedef {{ supported: boolean, fast: boolean, default: "standard" | "fast" | null }} CodexSpeedOffer */
+/** @typedef {{ choice: string, inherited: boolean }} WorkerSpeed */
+/** @param {any} v @returns {v is WorkerSpeed} */
+export function isWorkerSpeed(v) {
+  return !!v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 2 && CODEX_SPEEDS.includes(v.choice) && typeof v.inherited === "boolean";
+}
+/** @typedef {{ choice: string, inherited?: string, thread: "standard" | "fast" | null, served: null }} CodexSpeedReceipt */
+/** A worker's speed as kept or received from a peer. A thread default never confirms a turn's speed.
+ * @param {any} v @returns {{ codexSpeed?: CodexSpeedReceipt }} */
+export function workerSpeed(v) {
+  const speed = v?.codexSpeed;
+  if (!CODEX_SPEEDS.includes(speed?.choice)) return {};
+  const thread = speed.thread === "fast" || speed.thread === "standard" ? speed.thread : null;
+  const inherited = speed.inherited === "fast" || speed.inherited === "standard" ? speed.inherited : null;
+  return { codexSpeed: { choice: speed.choice, ...(inherited ? { inherited } : {}), thread, served: null } };
+}
+/** @typedef {{ efforts?: string[], thinking?: boolean, maxOutput?: number, tools?: boolean, codexSpeed?: CodexSpeedOffer }} DiscoveredCaps */
 /** @type {(upstreamId: string) => Record<string, DiscoveredCaps> | null} */
 let discoveredCapsTable = () => null;
 /** What a provider's listing stated about each model beyond its window (Anthropic's `capabilities`, output ceilings). @param {(upstreamId: string) => Record<string, DiscoveredCaps> | null} fn */

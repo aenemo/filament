@@ -13,7 +13,7 @@ const PREFIX = "enc:v1:";
 // Where secrets live in a config. Besides the obvious fields, free-form maps can hold credentials: the agent's
 // environment (`CURSOR_API_KEY`, `OPENAI_API_KEY` …) and custom outbound headers (`Authorization`, `x-api-key`) — an
 // upstream's own extra headers and every rules layer's `headers.set`. Entries whose NAME looks like a credential, or
-// whose value has a key's own shape, are treated as secrets: sealed on disk, masked in the UI and the assistant. A
+// whose value has a key's own shape, are treated as secrets: sealed on disk, masked in the UI. A
 // program's arguments and a server's address can hold one too, by a flag's or a query parameter's name, or within a
 // text (`serverSlots`, `argSlots`).
 // A header's rule is core's `SECRET_HEADER_RE`, which the record's masking reads too.

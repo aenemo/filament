@@ -52,7 +52,7 @@ export const settle = async () => {
  * `library`: the Library's skills a card may carry, by name and what each is for — a save refuses one added that it
  * does not hold, as the server's store does.
  * @param {{ saved?: any[], refuse?: (method: string, path: string, body: any) => any, confirm?: boolean, start?: string,
- *   failRead?: boolean, ask?: string[], problems?: Record<string, string>,
+ *   failRead?: boolean, ask?: string[], problems?: Record<string, string>, workerProblems?: Record<string, string>,
  *   hold?: (method: string, path: string) => Promise<void> | null,
  *   acts?: any, dataDir?: string, config?: (cfg: any) => void,
  *   catalogue?: any[], families?: any[], library?: { name: string, description: string }[] }} [o]
@@ -144,7 +144,7 @@ export async function openAgents(o = {}) {
         return { shipped: cardStore.list().filter((c) => c.shipped), saved: saved(), held: cardStore.held(), ask: [...ask], always: [...OWN_WORKERS], usedBy: usedBy(), ...modelsNow(), may: [...CARD_MAY], views: [...CARD_VIEWS], changes: [...CARD_CHANGES], tools: [...CARD_TOOLS], skillLoads: [...CARD_SKILL_LOADS], library: library.map((s) => ({ ...s })), limits: CARD_LIMITS };
       }
       const checked = /^\/subagents\/model-problem\?model=(.+)$/.exec(path)?.[1];
-      if (method === "GET" && checked) return { model: decodeURIComponent(checked), problem: o.problems?.[decodeURIComponent(checked)] ?? null };
+      if (method === "GET" && checked) return { model: decodeURIComponent(checked), problem: o.problems?.[decodeURIComponent(checked)] ?? null, workerProblem: o.workerProblems?.[decodeURIComponent(checked)] };
       if (method === "PUT" && path === "/subagents/ask") {
         ask = [...init.body.tags];
         return { ok: true, ask: [...ask] };

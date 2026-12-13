@@ -43,6 +43,7 @@ import { PAST_TEAM_WORDS } from "../../core/legacy-teams.js";
 import { OUTBOX_WAIT_MOST } from "../../app/letters.js";
 import { cancelComeBack, comeBacksNow, stopChatShells } from "../../adapters/tools/hands.js";
 import { cancelByPerson } from "../../app/agent/come-back.js";
+import { goalRevision } from "../../services/memory/goal.js";
 import { goalOf } from "../../services/memory/truth.js";
 import { listVersions } from "../../core/list-since.js";
 import { driverOf } from "./browser.js";
@@ -683,6 +684,8 @@ export function sessionRoutes(a) {
           return sendJson(r.res, 400, { error: "from is the Space it was handed from: { space: <its project's id> }" });
         // `lead`: the chat on another machine whose agent starts this one as its thread, its shape checked at the gate
         // (remote.js `leadRefusal`): that machine's agents' device sends it, and it is kept on their chat (`agentLead`, below).
+        if (Object.hasOwn(b, "worker") && !agentsDevice(r.who))
+          return sendJson(r.res, 400, { error: "only another machine's agents can start a worker here" });
         if (b.lead != null && !agentsDevice(r.who))
           return sendJson(r.res, 400, { error: "lead names the chat on another machine whose agent starts this one as its thread: that machine's agents send it, and nobody else" });
         // A start their machine already asked about, its answer never heard there (`startArchive`), makes nothing: its
@@ -764,7 +767,7 @@ export function sessionRoutes(a) {
           // The start's key, where their machine sent one: what it made is archived by it where they never heard its
           // answer (`startArchive`).
           const lead = b.lead ? { agentLead: { chat: String(b.lead.chat), title: cleanName(b.lead.title, THREAD_LIMITS.title), notify: b.lead.notify === true, ...(b.lead.notify === true ? { owes: true } : {}), ...(leadMachine ? { machine: leadMachine } : {}), ...(typeof b.lead.start === "string" ? { start: b.lead.start } : {}) }, ...(b.lead.keeps ? { leadKeeps: b.lead.keeps } : {}) } : {};
-          memory.archive?.mergeMeta(String(made.id), { agentDevice: r.who.device.id, ...(from ? { agentFrom: String(from) } : {}), ...bound, ...lead });
+          memory.archive?.mergeMeta(String(made.id), { agentDevice: r.who.device.id, ...(b.worker === true ? { agentWorker: true } : {}), ...(from ? { agentFrom: String(from) } : {}), ...bound, ...lead });
           // Two starts in one copy at once both passed the 409 above, and the other's chat ran a turn first: this one is
           // let go, as the 409 would have said (the swarm's review of 11-10). A chat never bound there would work in it unheld.
           if (copy && !bound.copy) {
@@ -1118,6 +1121,23 @@ export function sessionRoutes(a) {
           starts: Object.values(SUBAGENT_STARTS),
         });
       }),
+    ],
+    [
+      "POST",
+      "/sessions/:id/btw",
+      guard(writes(async (r) => {
+        const b = await r.json();
+        if (!b || typeof b.prompt !== "string" || !b.prompt.trim() || Object.keys(b).some((k) => k !== "prompt" && k !== "images"))
+          return sendJson(r.res, 400, { error: "Send a question and optional pictures. The conversation determines the model and effort." });
+        if (!memory.archive?.hasChain(r.params.id)) return sendJson(r.res, 404, { error: "no such session" });
+        if (keptToRead(r.params.id)) return sendJson(r.res, 409, { error: PAST_TEAM_WORDS, pastTeam: true });
+        const pics = readImages(b.images);
+        if ("error" in pics) return sendJson(r.res, 400, { error: pics.error });
+        const stop = new AbortController();
+        r.res.once("close", () => { if (!r.res.writableEnded) stop.abort(); });
+        const out = await subagentsOn().btw(r.params.id, b.prompt, { images: pics.images, signal: stop.signal });
+        if (!stop.signal.aborted) return sendJson(r.res, out.ok ? 200 : 409, out);
+      })),
     ],
     [
       "POST",
@@ -1742,7 +1762,7 @@ export function sessionRoutes(a) {
     [
       "GET",
       "/sessions/:id/settings",
-      guard((r) => sendJson(r.res, 200, native().settingsOf(r.params.id))),
+      guard((r) => sendJson(r.res, 200, native().settingsOf(r.params.id, { speed: r.url.searchParams.get("speed") === "1" }))),
     ],
     [
       "PATCH",
@@ -2294,6 +2314,13 @@ export function sessionRoutes(a) {
         const id = String(r.params.id || "");
         const chain = memory.archive?.chainHead(id);
         if (!chain) throw Object.assign(new Error("no such session"), { status: 404 });
+        const body = await r.json();
+        if (body?.revision !== undefined) {
+          const goal = memory.goalFor(chain.id);
+          if (goal?.drive?.halted) return sendJson(r.res, 409, { error: "The goal is already on hold." });
+          if (!goal || body.revision !== goalRevision(goal))
+            return sendJson(r.res, 409, { error: "The goal changed. Review it before holding a round." });
+        }
         const drive = sessions.holdGoal?.(chain.id, "held") ?? null;
         return drive ? sendJson(r.res, 200, { ok: true, drive }) : sendJson(r.res, 409, { error: "the goal starts no round by itself now" });
       }),

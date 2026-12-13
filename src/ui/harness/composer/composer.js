@@ -24,7 +24,7 @@ import { repositoryRefusal } from "../session-start.js";
 import { createModeSwitch } from "./mode.js";
 import { createModelSelect, shownName } from "./model.js";
 import { createEffortControl, splitEffortLane, lastTuning } from "./effort.js";
-import { locate, tuningOf, planWrite, planReset, heldFlat, fitLevel, memberFor, familyName, prettyModel, levelWords } from "../lib/families.js";
+import { locate, tuningOf, planWrite, planReset, heldFlat, fitLevel, fitToStandard, memberFor, familyName, prettyModel, levelWords } from "../lib/families.js";
 import { createAttachments } from "./attachments.js";
 import { foldToFit, STRIP_FOLDS } from "./bar-fit.js";
 import { createQueue, queuedText, queuedFiles, queuedOverrules, queuedAnswer, queuedVia } from "./queue.js";
@@ -62,7 +62,7 @@ const NO_TUNING = Object.freeze({ effort: null, speed: "standard", thinking: "of
 /**
  * @param {HTMLElement} host
  * @param {{ onSend: (text: string, attachments: any[], modifier: "normal" | "veto", o?: { queued?: boolean, overrules?: import("./overrule-line.js").Overruling[], sendAsIs?: boolean, carry?: string, modeSwitch?: boolean, via?: import("./queue.js").SendVia, why?: { said: string, again: boolean } }) => (boolean | "queue" | void | Promise<boolean | "queue" | void>), onStop: () => void, onForceStop?: () => void, getChat: () => any, onToast?: (msg: string) => void, onOpenOverview?: () => void,
- *   onSettingChange?: (path: string, value: any | null) => void, onSettingsWrite?: (change: { patch?: any, unset?: string[] }) => void, onLive?: () => void, onDraft?: () => void, onHeldChange?: () => void, newChatEffort?: () => string | null, newChatEffortBy?: () => string | null, onTakeOver?: () => void,
+ *   onSettingChange?: (path: string, value: any | null) => void, onSettingsWrite?: (change: { patch?: any, unset?: string[] }) => void, onLive?: () => void, onDraft?: () => void, onHeldChange?: () => void, newChatEffort?: () => string | null, newChatCodexSpeed?: () => string | undefined, lastSpeed?: (upstream: string) => any, newChatEffortBy?: () => string | null, onTakeOver?: () => void,
  *   onForgetRule?: (rule: import("./mode.js").RuleRow) => void, onModel?: (name: string) => void,
  *   onPickMeta?: (card: any) => void, onClearMeta?: () => void, onOpenWorkers?: () => void,
  *   onPlanDetails?: () => void, onRunMoved?: () => void,
@@ -144,8 +144,10 @@ export function createComposer(host, cb) {
   });
   const model = createModelSelect({
     includeOrchestrators: true,
+    accountChoice: () => accountChoice(),
+    automatic: () => !!(currentChat()?.chainId ? effModel()?.accountPriority : currentChat()?.held?.["model.accountPriority"]),
     onPick: (f) => pickFamily(f),
-    onUseDefault: () => { markModel(); cb.onSettingChange?.("model.name", null); },
+    onUseDefault: () => { clearHeldAccount(); markModel(); cb.onSettingChange?.("model.name", null); },
     onPickMeta: (card) => cb.onPickMeta?.(card),
     onClearMeta: () => cb.onClearMeta?.(),
     onOpenWorkers: () => cb.onOpenWorkers?.(),
@@ -155,6 +157,7 @@ export function createComposer(host, cb) {
   const effort = createEffortControl({
     onTune: (want, changed) => { const f = effort.family(); if (f) writeTuning(f, want, changed); },
     onReset: () => resetTuning(),
+    lastSpeed: (f) => viewSettings ? cb.lastSpeed?.(f.upstream) : null,
     accounts: () => accounts,
   });
   // What the box's message may carry is what Filament takes in one request, as the page read it with the config.
@@ -303,18 +306,72 @@ export function createComposer(host, cb) {
       const eff = effModel();
       if (!eff) return undefined;
       const lane = effortLane(String(eff.name || ""));
-      return { at, tuning: tuningOf(at, { effort: eff.effort || lane?.effort || null, fast: eff.fast === true, flex: eff.flex === true, window: Number(eff.window) || null, thinkingBudget: Number(eff.thinking?.budget) || null }) };
+      return { at, tuning: tuningOf(at, { effort: eff.effort || lane?.effort || null, codexSpeed: eff.codexSpeed, fast: eff.fast === true, flex: eff.flex === true, window: Number(eff.window) || null, thinkingBudget: Number(eff.thinking?.budget) || null }) };
     }
     const last = lastTuning();
+    const chat = currentChat();
     return {
       at,
       tuning: tuningOf(at, {
         effort: f.effort?.via === "setting" ? fitLevel(f.effort.levels, newChatEffort()) : null,
+        codexSpeed: chat?.held?.["model.codexSpeed"] ?? chat?.pickedCodexSpeed ?? (chat?.runOn ? "" : cb.newChatCodexSpeed?.()),
         fast: last.speed === "fast" && f.speed?.via === "setting",
         flex: last.speed === "flex" && f.speed?.via === "setting",
         window: f.window?.via === "setting" && f.window.options.includes(last.window) ? last.window : null,
         thinkingBudget: last.thinking === "on" && f.thinking?.via === "setting" ? 16000 : null,
       }),
+    };
+  };
+  const clearHeldAccount = () => {
+    const chat = currentChat();
+    if (chat && !chat.chainId && chat.held) {
+      delete chat.held["model.accountPriority"];
+      delete chat.held["model.accountRecovery"];
+    }
+  };
+  /** @returns {import("./model.js").AccountChoice | null} */
+  const accountChoice = () => {
+    const chat = currentChat();
+    if (!chat || chat.runOn || chat.agentWorker || chat.agentDevice || shut() || readOnly) return null;
+    const session = chat.chainId;
+    const eff = effModel();
+    if (session && (!eff || !cb.onSettingsWrite)) return null;
+    const name = model.name();
+    const automatic = session ? eff?.accountPriority : chat.held?.["model.accountPriority"];
+    const recovery = session ? eff?.accountRecovery : chat.held?.["model.accountRecovery"];
+    const tune = session ? null : tuningNow()?.tuning;
+    const order = () => {
+      const upstream = model.family()?.upstream;
+      const row = accounts.find((r) => r.upstream === upstream);
+      const p = row?.priority;
+      return JSON.stringify([upstream, row?.agent, p?.policy, p?.failover, p?.askHandoff]);
+    };
+    const before = order();
+    return {
+      session, automatic, recovery, model: session && eff?.name || name,
+      effort: tune?.effort, codexSpeed: tune?.codexSpeed,
+      save(agent, resume) {
+        const latest = accountChoice();
+        if (!latest || chat !== currentChat() || session !== latest.session || name !== model.name() ||
+            automatic !== latest.automatic || recovery !== latest.recovery || (agent && before !== order())) {
+          cb.onToast?.("The chat or account choice changed. Open the model picker again.");
+          return;
+        }
+        if (session) {
+          cb.onSettingsWrite?.(agent ? { patch: { model: { accountPriority: agent, accountRecovery: resume } } }
+            : { unset: ["model.accountPriority", "model.accountRecovery"] });
+          return;
+        }
+        clearHeldAccount();
+        if (agent) {
+          chat.held ??= {};
+          chat.model = name;
+          chat.held["model.accountPriority"] = agent;
+          if (resume) chat.held["model.accountRecovery"] = true;
+        }
+        model.set(name);
+        cb.onHeldChange?.();
+      },
     };
   };
   const repaintTuning = () => {
@@ -331,7 +388,21 @@ export function createComposer(host, cb) {
   const writeTuning = (f, want, changed) => {
     if (!viewSettings || !cb.onSettingsWrite) {
       if (!viewSettings) {
+        if (!changed) {
+          clearHeldAccount();
+          model.set(model.name());
+        }
         if (changed === "effort") pickNewEffort(true, want.effort ?? null);
+        const chat = currentChat();
+        const previous = chat?.held?.["model.codexSpeed"] ?? chat?.pickedCodexSpeed ?? (chat?.runOn ? "" : cb.newChatCodexSpeed?.());
+        const fit = !changed && tuningNow()?.at.family.id !== f.id && fitToStandard(f, previous);
+        if (changed === "codexSpeed" || fit) {
+          if (chat && !chat.chainId) {
+            chat.pickedCodexSpeed = fit ? "standard" : want.codexSpeed;
+            if (fit) cb.onToast?.("This model doesn’t offer Fast. Speed set to Standard.");
+            if (chat.held) delete chat.held["model.codexSpeed"];
+          }
+        }
         effort.setNote(newChatNote());
       }
       const member = memberFor(f, want, changed);
@@ -344,7 +415,10 @@ export function createComposer(host, cb) {
     const eff = effModel() || {};
     const plan = planWrite(f, want, { changed, eff: { ...eff, name: eff.name || model.name().trim() }, thinkingBudget: Number(eff.thinking?.budget) || undefined });
     if (!plan.patch) return;
-    if (plan.patch.model.name) { model.set(plan.patch.model.name); markModel(); }
+    if (plan.patch.model.name) {
+      model.set(plan.patch.model.name);
+      markModel();
+    }
     cb.onSettingsWrite({ patch: plan.patch });
   };
   /** A model picked: the tuning in force carries over where the new model takes it (a level fitted to its levels).
@@ -368,6 +442,11 @@ export function createComposer(host, cb) {
     if (!viewSettings || !cb.onSettingsWrite) {
       if (!viewSettings) {
         pickNewEffort(false);
+        const chat = currentChat();
+        if (chat && !chat.chainId) {
+          delete chat.pickedCodexSpeed;
+          if (chat.held) delete chat.held["model.codexSpeed"];
+        }
         effort.setNote(newChatNote());
       }
       const plan = planReset(f, { eff: { name: model.name().trim() } });
@@ -1363,7 +1442,10 @@ export function createComposer(host, cb) {
     /** The reply's record (and the reply's usage, the held figure); the real usage replaces the streamed estimate. @param {any} rec @param {any} [usage] */
     setRecord(rec, usage) { setFigures({ rec: rec || null, usage: usage || null, liveOut: 0, liveHeld: 0, liveOutBase: 0, liveWindow: null, liveExact: true }); },
     /** The newest turn's facts: the held figure once the turn's record has left the ring. @param {any} facts */
-    setFacts(facts) { setFigures({ facts: facts || null, liveOut: 0, liveHeld: 0, liveOutBase: 0, liveWindow: null, liveExact: true }); },
+    setFacts(facts) {
+      setFigures({ facts: facts || null, liveOut: 0, liveHeld: 0, liveOutBase: 0, liveWindow: null, liveExact: true });
+      if (effort.family()?.codexSpeed) repaintTuning();
+    },
     /** What the running turn holds now: what a round sends, by the loop's own measure (BUG-20), or a coding agent's own
      *  count as it works (HarnessV3-ACP AC3-5) — `window` the one it names, `exact` false for Filament's estimate. The
      *  output streamed when it came is the base (`base`, else the output so far): only what streams after it adds to
@@ -1482,8 +1564,9 @@ export function createComposer(host, cb) {
       paintQueue();
       drain();
     },
-    /** @param {string} v */
-    setModel(v) {
+    /** @param {string} v @param {{pin?: boolean}} [options] */
+    setModel(v, { pin = false } = {}) {
+      if (pin) clearHeldAccount();
       const m = String(v || "");
       // A stored name that carries the suffix (D6): the display splits it, the effort shows the level with its
       // source "from the model name", and any choice writes the split form.
@@ -1518,7 +1601,10 @@ export function createComposer(host, cb) {
     /** The rest of a new chat's held tuning, as the create call's flat settings: only what differs from the defaults. */
     heldSettings() {
       const now = tuningNow();
-      return now ? heldFlat(now.at.family, now.tuning) : {};
+      if (!now) return {};
+      const flat = heldFlat(now.at.family, now.tuning);
+      if (now.at.family.codexSpeed && currentChat()?.pickedCodexSpeed) flat["model.codexSpeed"] = now.tuning.codexSpeed;
+      return flat;
     },
     permissionMode() {
       return mode.mode();

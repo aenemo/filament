@@ -1482,7 +1482,7 @@ describe("the page's side of a turn of the agent's own (HarnessV3-ACP AC3-9)", (
     assert.match(app, /attachments: attachments\.map\(\(a\) => \(\{ name: a\.name, size: a\.size, kind: a\.kind \}\)\),\s+\/\/ [^\n]*\n\s+sent: \[\.\.\.attachments\],/);
     assert.doesNotMatch(app, /wordsAgain\(/, "no way on sends the words alone");
     assert.match(src("composer/composer.js"), /ownAgent = agentQueues \? run\?\.own \|\| null : null;/);
-    assert.match(src("sidebar.js"), /state\.holders\.set\(h\.chainId, \{ window: h\.window, client: h\.client, label: h\.label, since: h\.since, own: h\.own \|\| null, phase: h\.phase \|\| null \}\);/);
+    assert.match(src("sidebar.js"), /state\.holders\.set\(h\.chainId, \{ window: h\.window, \.\.\.\(h\.projectMove \? \{ projectMove: true \} : \{\}\), client: h\.client, label: h\.label, since: h\.since, own: h\.own \|\| null, phase: h\.phase \|\| null \}\);/);
   });
 
   test("a way on sends the developer's words again; for a turn of the agent's own, \"continue\"", () => {

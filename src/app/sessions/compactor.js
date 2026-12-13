@@ -19,15 +19,15 @@
 // What a writer reads is Filament's copy of the chat: the summary before, whole, and the turns since — a coding
 // agent's as their folds (its copy holds each turn's words and not its tool output), the loop's with their calls and
 // results.
-// A coding agent's copy also moves on by itself (`copy`): where the agent compacted its own context and handed no
-// summary over, or the copy passed the session's line, a summary is written for the copy alone — no session moves.
-import { estimateBodyTokens, estimateTokens, fittedMaxTokens, replyHeadroom } from "../../core/tokens.js";
+// A coding agent can hand its own summary over for free. Otherwise keep the turns until a send needs room.
+import { transferFits } from "../../core/card-picks.js";
+import { estimateBodyTokens, estimateTokens, fittedMaxTokens, replyHeadroom, THINKING_MIN } from "../../core/tokens.js";
 import { textOfMessage } from "../../core/messages.js";
 import { billingForModel, contextWindowWithSourceFor, outputCeiling, priceCardFor } from "../../core/routing.js";
 import { parseModelSuffix } from "../../core/shaping.js";
 import { sliceRoom, normalizeTrimPolicy } from "../../core/trim.js";
 import { COMPACTION_AGENT_WAYS, COMPACTION_METHODS, COMPACTION_WRITERS, INSTANT_TOKENS, SHAPE_RANK } from "../../services/session-settings.js";
-import { compactionModelOf, compactionHead, copyWindow, cutTurn, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, writtenTokens, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
+import { compactionModelOf, compactionHead, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, writtenTokens, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
 import { methodName } from "../../core/context-words.js";
 import { compactedShapeOf } from "./shapes.js";
 import { backAfterSummary } from "./reattach.js";
@@ -106,8 +106,6 @@ export function compactionSettingsOf(doc) {
     resumeQuestion: c.resumeQuestion !== false,
     // …and whether a message asks first where what the chat sends ahead of its history changed (agent/prefix.js).
     changeQuestion: c.changeQuestion !== false,
-    // …and whether Filament keeps its copy of the chat in step with the agent (HarnessV4_Tasks C29).
-    follow: c.follow !== false,
   };
 }
 
@@ -603,22 +601,24 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
    * (compaction.js `readTurn`) from the start. `job` names the compaction each call is part of, and `onStep` hears where it is (§5.1
    * item 3).
    * @param {{ chain: any, list: any[], lead: string | null, whole: boolean, writer: Writer, window?: number | null, signal?: AbortSignal | null,
-   *   folded?: boolean, job?: string | null, onStep?: StepSink | null }} o
+   *   folded?: boolean, job?: string | null, onStep?: StepSink | null, transfer?: boolean }} o
    * @returns {Promise<{ text: string, how: "fork" | "call" | "slices", model: string, calls?: number, folded?: true }>}
    */
-  async function writeSummary({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null }) {
+  async function writeSummary({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null, transfer = false }) {
     const cfg = config.get();
     if (writer.fork && whole && subagents?.forkCall) {
       const last = list[list.length - 1];
       onStep?.({ message: `a fork of the session's own request writes the summary (${writer.model})` });
       const f = await subagents.forkCall(chain.id, FORK_SUMMARY_INSTRUCTION, {
         model: writer.model, signal, endsWith: last?.final ? textOfMessage(last.final) : null,
-        window: Number(window) || 0, minTokens: FORK_MIN_TOKENS, stream: true, textOnly: true, forkFor: "compaction", retry: true, job,
+        window: Number(window) || 0, minTokens: FORK_MIN_TOKENS, stream: true, textOnly: true, forkFor: "compaction", retry: !transfer, job,
       });
       const text = f?.ok ? summaryOfReply(f.text) : "";
       if (text) return { text, how: "fork", model: writer.model };
       // A stop, or Send without it, ended the fork: nothing more is called, and no failure is logged of it.
       if (signal?.aborted) throw new Error("the summary's call was stopped");
+      // Null means no fork was possible. Any result means the call already went out.
+      if (transfer && f) throw new Error(f.ok ? "the fork returned no summary" : f.error);
       if (f && !f.ok) log("warn", `sessions: ${chain.id} compaction fork failed (${f.error}); summarizing the transcript instead`);
     }
     const room = oneCallRoom(cfg, memory, chain.id, writer.model);
@@ -671,12 +671,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
    * it says its steps (HarnessV3-FailurePoints §5.1 item 3).
    * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, held?: number | null, orFold?: boolean,
    *   trigger: "line" | "manual" | "resume", method?: string | null, signal?: AbortSignal | null, fallback?: boolean, skip?: AbortSignal | null,
-   *   guard?: (() => string | null) | null, root?: string | null, self?: SelfWriter | null, job?: string | null, onStep?: StepSink | null }} o
+   *   transfer?: ((model: string, self: boolean) => string | { message: string }) | null, guard?: (() => string | null) | null, root?: string | null, self?: SelfWriter | null, job?: string | null, onStep?: StepSink | null }} o
    * @returns {Promise<{ ok: true, method: Method, kind: string, id: number, fromTurn: number, toTurn: number, chars: number, before: number, after: number, model: string | null, how: string, note: string, learning: Learning | null }
    *   | { ok: false, method: Method | null, status: number, error: string, covered?: true }>} `covered`: a fold asked where every turn is
    *   folded already
    */
-  async function run({ chain, doc, turns, compactions, sessionModel, window, measure, trigger, method = null, signal = null, fallback = false, skip = null, guard = null, root = null, held = null, orFold = false, self = null, job = null, onStep = null }) {
+  async function run({ chain, doc, turns, compactions, sessionModel, window, measure, trigger, method = null, signal = null, fallback = false, skip = null, guard = null, transfer = null, root = null, held = null, orFold = false, self = null, job = null, onStep = null }) {
     // What the folder holds, read while the summary is written: the block after it says it.
     const reading = stillOpen?.refresh?.(chain.id) ?? null;
     const { plan: p, work } = await weigh({ chain, doc, turns, compactions, sessionModel, window, measure, root, held });
@@ -720,6 +720,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
       return { ok: /** @type {const} */ (true), method: /** @type {const} */ ("fold"), kind, id, fromTurn, toTurn, chars: 0, before: p.now, after: lest.after, model: null, how: "local", note, learning };
     };
     if (m === "fold") return landFold(est, why);
+    // The destination's complete request was weighed with these local folds. Use
+    // them before a paid line pass, without changing an explicit writer choice.
+    const fold = p.methods.fold;
+    if (transfer && trigger === "line" && !self && !method && fold.possible && fold.instant && p.line && p.window &&
+        transferFits(fold.after, { usable: p.line, maxInput: p.window - THINKING_MIN }))
+      return landFold(fold, " (the folded conversation fits without a summary call)");
     // The side model's turns, their tool calls folded, at the instant line or under (the owner's rules of 10-31): the
     // fold itself, and no model is called.
     if (!self && est.reads === "instant")
@@ -745,12 +751,25 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
     /** @type {{ text: string, how: string, model: string, calls?: number, folded?: true, usage?: import("../../core/ports.js").AgentSummary["usage"] }} */
     let w;
     // How long the summary took to write: its row says it (HarnessV4_Tasks U3-5, UX-8).
+    // A whole pass, including its slices, is one writer. Planning and instant folds never reserve it.
+    if (transfer) {
+      const stopped = blocked();
+      if (stopped) return { ok: false, method: m, status: 409, error: stopped };
+      const start = transfer(self ? self.model : /** @type {Writer} */ (writer).model, !!self);
+      if (typeof start === "string") {
+        return (fallback && (await foldInstead(` (${start}, so folding made the room without a model call)`))) ||
+          { ok: false, method: m, status: 409, error: start };
+      }
+      const report = onStep;
+      report?.(start);
+      onStep = (s) => report?.({ ...s, message: `${start.message} ${s.message}` });
+    }
     const began = now();
     try {
       if (self) onStep?.({ message: `${self.model} writes the summary of its own session` });
       w = self
         ? await selfSummary(self, writing)
-        : await writeSummary({ chain, list, lead: work.lead, whole: true, writer: /** @type {Writer} */ (writer), window: p.window, signal: writing, folded: work.folded, job, onStep });
+        : await writeSummary({ chain, list, lead: work.lead, whole: true, writer: /** @type {Writer} */ (writer), window: p.window, signal: writing, folded: work.folded, job, onStep, transfer: !!transfer });
     } catch (/** @type {any} */ e) {
       if (signal?.aborted) return { ok: false, method: m, status: 409, error: "stopped before anything was written" };
       if (skip?.aborted) return letGo();
@@ -920,89 +939,6 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
   }
 
   /**
-   * What a summary of the copy alone would read, and whether it is worth writing (HarnessV4_Tasks C29). `list`: the
-   * copy's finished turns since its head, all but the newest; `lead`: the summary the copy stands on; `read`: what the
-   * writer reads, in tokens; `stands`: what those turns weigh in the copy as it is composed (`measure`: the session's
-   * own form of them — their words, or all of them under Whole); `out`: how long a summary is guessed to run
-   * (`summaryEstimate`). `worth`: the turns weigh more than the summary would. Under that a summary would cost a model
-   * call and leave the copy no smaller, so the copy keeps the turns, and is asked again as it grows. Null with no turn
-   * to stand for.
-   * @param {{ turns: any[], compactions: any[], measure: MeasureFn }} o
-   */
-  async function copyRead({ turns, compactions, measure }) {
-    const { head, inWindow } = copyWindow(turns, compactions);
-    const list = inWindow.slice(0, -1);
-    if (!list.length) return null;
-    const lead = head ? earlierOf(head) : null;
-    const read = transcriptTokens(summaryPieces(lead, list, true));
-    const taken = new Set(list.map((t) => t.n));
-    const stands = (await measure({ turns, compactions })).perTurn.reduce((sum, t) => sum + (taken.has(t.n) ? t.tokens : 0), 0);
-    const out = summaryEstimate(read, compactions);
-    return { head, list, lead, read, stands, out, worth: stands > out };
-  }
-
-  /**
-   * Filament's copy of a coding agent's chat moves on by a summary written for the copy alone (HarnessV4_Tasks C29).
-   * The agent compacts its own context; where it hands its summary over, the copy starts from that (agent-copy.js).
-   * Where it hands none (Codex, Cursor; a session that held less than the chat), the copy would keep every turn while
-   * the agent starts over again and again, and outgrow any window. So a model Filament calls — the compaction model,
-   * else memory's — writes the copy's summary: the summary the copy stood on, read whole, then the finished turns
-   * since as their folds — all but the newest, which stays as it was said. The row moves no agent session
-   * (`ofCopyAlone`), is not one to undo, starts no learning run and brings no file back: it is read when a fresh
-   * session starts, which may be much later. `why`: the agent compacted its own context (`agent`, `by` its name), or
-   * the copy passed the session's line (`line`). `fresh` reads the chat's compactions again right before the write:
-   * where the copy starts at or past these turns by then — the person compacted, the agent handed a summary over —
-   * nothing is written. `reads` is what the caller weighed (`copyRead`): nothing is written with no turn to stand
-   * for, nor where the turns weigh no more than a summary would (`worth`).
-   * @param {{ chain: any, doc: any, reads: Awaited<ReturnType<typeof copyRead>>, sessionModel: string, why: "agent" | "line", by?: string | null,
-   *   fresh: () => any[], signal?: AbortSignal | null, job?: string | null, onStep?: StepSink | null }} o
-   * @returns {Promise<{ ok: true, id: number, kind: string, method: "summary", fromTurn: number, toTurn: number, chars: number, model: string, how: string, note: string }
-   *   | { ok: false, status: number, error: string }>}
-   */
-  async function copy({ chain, doc, reads, sessionModel, why, by = null, fresh, signal = null, job = null, onStep = null }) {
-    if (!reads)
-      return { ok: false, status: 409, error: "nothing for the copy's summary to stand for: its newest finished turn stays as it was said, and no other has finished since the copy's start" };
-    if (!reads.worth) return { ok: false, status: 409, error: `Filament's copy keeps its turns: ${smallWords(reads)}` };
-    const { head, list, lead, read } = reads;
-    const writers = writerFor({ doc, sessionModel, cache: null, transcriptTokens: read, outTokens: reads.out });
-    const writer = writers.chosen;
-    if (!writer) return { ok: false, status: 400, error: writers.error || "no model to summarize with" };
-    const fromTurn = head ? Number(head.from_turn) || 1 : list[0].n;
-    const toTurn = list[list.length - 1].n;
-    const began = now();
-    /** @type {Awaited<ReturnType<typeof writeSummary>>} */
-    let w;
-    try {
-      w = await writeSummary({ chain, list, lead, whole: false, writer, signal, folded: true, job, onStep });
-    } catch (/** @type {any} */ e) {
-      if (signal?.aborted) return { ok: false, status: 409, error: "stopped before anything was written" };
-      log("warn", `sessions: ${chain.id} the summary of turns ${list[0].n}–${toTurn} for Filament's copy failed: ${e.message}`);
-      return { ok: false, status: 502, error: `the compaction model (${writer.model}) failed: ${String(e.message || e).slice(0, 200)}` };
-    }
-    if (signal?.aborted) return { ok: false, status: 409, error: "stopped before anything was written" };
-    if (!w.text) return { ok: false, status: 502, error: `the compaction model (${writer.model}) returned an empty summary` };
-    // Where the copy starts by then: in the turn an agent's summary stops in (`cutTurn`), else after its head's turns.
-    const at = compactionHead(fresh());
-    const starts = at ? (cutTurn(at) ?? Number(at.to_turn) + 1) : 1;
-    if (starts > toTurn) return { ok: false, status: 409, error: `Filament's copy starts after turn ${starts - 1} by now: nothing was written` };
-    // What the summary read and what it wrote, by Filament's count: the copy's own figures, no request's.
-    const wrote = estimateTokens(w.text);
-    const { id } = archive().addCompaction(chain.id, {
-      fromTurn, toTurn, summaryText: w.text, kind: "plain", window: "harness", method: "summary",
-      detail: { copy: why, ...(by ? { by } : {}), before: read, after: wrote, exact: false, model: w.model, how: w.how, ...(w.calls ? { calls: w.calls } : {}), ms: Math.max(0, now() - began) },
-    });
-    const how = w.how === "slices" ? `${w.model}, in ${w.calls ?? "several"} slices` : w.model;
-    const cause = why === "agent" ? `${by || "the agent"} compacted its own context and handed no summary over` : "the copy passed the session's compaction line";
-    const note = `compaction: ${spanWords(fromTurn, toTurn)} summarized for Filament's copy of the chat alone, by ${how} — ${cause}; the agent's own session goes on as it is, and a fresh one starts from this summary and the turns since`;
-    ops.record("compaction", `session ${chain.id}: turns ${fromTurn}–${toTurn} summarized for Filament's copy alone (${why === "agent" ? "the agent compacted its own context" : "the copy passed the line"})`, {
-      sub: "copy",
-      detail: { chainId: chain.id, fromTurn, toTurn, chars: w.text.length, model: w.model, how: w.how, method: "summary", trigger: why, before: read, after: wrote },
-      ref: { chainId: chain.id },
-    });
-    return { ok: true, id, kind: "plain", method: "summary", fromTurn, toTurn, chars: w.text.length, model: w.model, how: w.how, note };
-  }
-
-  /**
    * The compaction just written starts its learning run (HarnessV3-Memory M7-D27): memory's answer, or null when memory
    * has no learner door (a compactor built without one).
    * @param {any} chain @param {string} door
@@ -1012,15 +948,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
     return memory?.compacted ? memory.compacted(chain.id, { door }) : null;
   }
 
-  return { plan, run, own, copy, copyRead, writerFor, writeSummary };
+  return { plan, run, own, writerFor, writeSummary };
 }
-
-/**
- * Why no summary is written for the copy yet (`copyRead` without `worth`), in words.
- * @param {{ stands: number, out: number }} reads
- */
-export const smallWords = ({ stands, out }) =>
-  `the turns it would stand for weigh ≈${stands.toLocaleString()} tokens there, no more than a summary would (≈${out.toLocaleString()}) — Filament writes the copy's summary once they weigh more`;
 
 /** What memory answers when a compaction starts its learning run (HarnessV3-Memory M7-D27). @typedef {{ learning: true, model: string } | { learning: false, why: string }} Learning */
 

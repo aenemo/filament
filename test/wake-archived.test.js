@@ -154,7 +154,7 @@ test("the wake's own route refuses an archived chat, and says why; what waited i
 test("a goal's round is refused in an archived chat and stays owed; brought back, the round goes when it is asked for", async () => {
   const id = await chat();
   await send(id, "hello");
-  /** @type {any} */ (shim.app).memory.setGoal(id, { ...newGoal("the parser ships", { now: Date.now() }), status: "active", acceptedAt: Date.now(), drive: { on: true, round: 1, cap: 20, halted: null } });
+  /** @type {any} */ (shim.app).memory.setGoal(id, { ...newGoal("the parser ships", { now: Date.now() }), status: "active", slice: "Test the parser", acceptedAt: Date.now(), drive: { on: true, round: 1, cap: 20, halted: null } });
   assert.equal(shim.app.sessions.oweGoal(id), true, "its next round is owed");
   await archive(id, true);
   const refused = await ask(id, { goal: true });

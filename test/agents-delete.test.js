@@ -66,9 +66,9 @@ describe("what deleting a row of the Agents tab is", () => {
     const done = flowRow(flow(), NOW);
     assert.deepEqual(done.drop, { id: "fl-1", state: "done", keeps: false });
     assert.deepEqual(dropOf({ kind: "item", item: done }), {
-      kind: "flow", id: "fl-1", at: flowItem("fl-1"), label: "Delete flow…", busy: null, title: "Delete this flow?",
+      kind: "flow", id: "fl-1", at: flowItem("fl-1"), label: "Delete workflow…", busy: null, title: "Delete this workflow?",
       description: "“Plan, check, hunt” leaves this chat, with its boxes' threads and chats. This cannot be undone.",
-      done: "Flow deleted",
+      done: "Workflow deleted",
     });
     const kept = flowRow(flow({ place: { kind: "worktree", branch: "filament/flow-plan", path: "H:/w/flow-plan" } }), NOW);
     assert.match(String(dropOf({ kind: "item", item: kept })?.description), /threads and chats\. Its worktree and its branch stay: nothing of them is deleted\. This cannot/);
@@ -167,7 +167,7 @@ describe("the Agents tab: a row's right-click and its Delete key", () => {
     const items = () => [flowRow(flow(), NOW)];
     const v = viewOf({ own: [guestRowOf("g1")], items });
     rightClick(rowEl(v.el, flowItem("fl-1")));
-    assert.deepEqual(menuRows(v.menus.at(-1)), [["item", "Delete flow…"]]);
+    assert.deepEqual(menuRows(v.menus.at(-1)), [["item", "Delete workflow…"]]);
     v.menus.at(-1).items[0].onClick();
     await settled();
     assert.deepEqual(v.asked.map((d) => [d.kind, d.id, d.at]), [["flow", "fl-1", flowItem("fl-1")]]);

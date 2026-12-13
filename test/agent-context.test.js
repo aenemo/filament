@@ -226,6 +226,20 @@ describe("memory's blocks, lifted out of an agent's request (AC4-2)", () => {
 
   // (fails before: yes — t417: the agent stood on the goal the system prompt keeps until the chat's next compaction, and
   // was handed a change said on the person's message once, in its prompt)
+  test("a coding agent gets the current goal back once immediately after compaction, including the last restriction", () => {
+    const goal = "Check the parser.\n" + "Detail. ".repeat(600) + "\nNever publish 測試.";
+    const { standing } = agentContext({ format: "anthropic", body: { messages: [{ role: "user", content: "go" }] }, graph: false, goal });
+    const state = contextState();
+    said(state, standing, /** @type {any} */ (contextUpdate(state, standing)));
+    assert.equal(steeringAgain(state, standing), null);
+    compacted(state);
+    const again = steeringAgain(state, standing);
+    assert.equal(again?.text, block("goal", goal));
+    again?.mark();
+    assert.equal(steeringAgain(state, standing), null);
+    assert.ok(!contextUpdate(state, standing)?.text.includes("Never publish"));
+  });
+
   test("the goal in force stands in place of the goal memory's blocks carry: the system prompt's pin and a change said on the message", () => {
     const body = { system: `Be brief.\n\n${block("briefing", "B")}\n\n${block("goal", "Ship v1.")}`, messages: [{ role: "user", content: `hi\n\n${block("recall", "R")}\n\n${block("goal", "The session's goal changed.\nShip v2.")}` }] };
     const now = agentContext({ format: "anthropic", body: structuredClone(body), graph: false, goal: "Ship v2." });

@@ -122,6 +122,42 @@ test("each move of the sessions list that is no turn nor a chat's settings is na
   await s.shutdown();
 });
 
+// (fails before: yes — the old project's search and learning flags stayed until a turn started)
+test("a move applies project privacy before publishing either event and rolls back a failed index update", async () => {
+  const { s, seen } = svc();
+  const a = s.archive;
+  const ch = seedChain(s);
+  const dest = a.ensureProject(join(dir, "private")).id;
+  a.setProjectSettings(dest, { privacy: { index: false, learn: false } });
+  const inProject = (project) => a.searchInputs("login", { project }).map((t) => t.chainId);
+  assert.deepEqual(inProject(ch.project_id), [ch.id]);
+  const heard = [];
+  s.onSessionEvent = (id, event) => heard.push([id, event.type, inProject(dest)]);
+  s.onListMoved = (rows) => heard.push([rows, inProject(dest)]);
+  const write = a.setChainIndexed;
+  try {
+    a.setChainIndexed = () => { throw new Error("index unavailable"); };
+    assert.throws(() => s.moveSession(ch.id, dest), /index unavailable/);
+  } finally {
+    a.setChainIndexed = write;
+  }
+  assert.equal(a.getChain(ch.id).project_id, ch.project_id);
+  assert.deepEqual(inProject(ch.project_id), [ch.id]);
+  assert.deepEqual(heard, []);
+  s.moveSession(ch.id, dest);
+  assert.deepEqual(inProject(ch.project_id), []);
+  assert.deepEqual(inProject(dest), []);
+  assert.equal(a.getChain(ch.id).meta.noLearn, true);
+  assert.deepEqual(heard, [[ch.id, "settings", []], [[ch.id], []]]);
+  const op = seen.find((o) => o.sub === "move-chain");
+  assert.equal(op.detail.to, dest);
+  assert.ok(!JSON.stringify(op).includes(PROJECT));
+  s.moveSession(ch.id, ch.project_id);
+  assert.deepEqual(inProject(ch.project_id), [ch.id]);
+  assert.ok(!a.getChain(ch.id).meta.noLearn);
+  await s.shutdown();
+});
+
 test("a backup and a restore are both durable, with counts and durations", async () => {
   const { s, seen } = svc();
   seedChain(s);

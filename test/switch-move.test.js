@@ -57,19 +57,26 @@ describe("a move to another engine, provider or account while the turn runs", ()
       }
       if (!(b.tools || []).length) return anthropicReply("A title", { model: b.model });
       toBrain.push(b);
+      if (b.model === "brain-refused") return { status: 404, json: { error: { type: "not_found_error", message: "model unavailable" } } };
+      if (b.model === "brain-backup") return anthropicReply("on backup", { model: b.model });
       return brain(b);
     });
     shim = await startApp({
       memory: true,
       environment: TEST_ENVIRONMENT,
       configure: (cfg) => {
+        cfg.rules.resilience = { ...cfg.rules.resilience, failover: true };
         cfg.upstreams = [
+          { id: "backup", name: "Backup", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
+          { id: "refuser", name: "Refuser", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_FAIL_KIND: "invalid_request" }, cwdDefault: root, permissions: "allow-all", hints: false }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "brain-model": { input: 1, output: 1, contextTokens: 200000 } } },
           { id: "ag", name: "ag", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_STEP_GATE: gate, FAKE_ACP_STEP_CANCEL_GATE: cancelGate, FAKE_ACP_LOG: join(root, "ag.jsonl") }, cwdDefault: root, permissions: "allow-all", hints: false }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
           // Another account of the same agent (HarnessV3-ACP AC3-7).
           { id: "ag2", name: "ag2", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: join(root, "ag2.jsonl") }, cwdDefault: root, permissions: "allow-all", hints: false, account: "Second" }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
         ];
         cfg.routes = [
+          { match: "brain-refused", upstream: "m", upstreamModel: "{model}", enabled: true, fallbacks: [{ upstream: "backup", upstreamModel: "brain-backup" }] },
+          { match: "reject/*", upstream: "refuser", upstreamModel: "{1}", enabled: true, fallbacks: [{ upstream: "ag2", upstreamModel: "fake-big" }] },
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },
           { match: "ag/*", upstream: "ag", upstreamModel: "{1}", enabled: true },
           { match: "ag2/*", upstream: "ag2", upstreamModel: "{1}", enabled: true },
@@ -172,6 +179,42 @@ describe("a move to another engine, provider or account while the turn runs", ()
     assert.ok(asked.length >= 1 && sentText(asked[0]).includes("step 1 done"), "the loop reads the agent's first step and its result");
     assert.ok(sentText(asked[0]).includes(movedOnLine("ag", "brain-model")));
   });
+
+  // (fails before: yes — the receiving turn carried the switch alone and the page had to send the notes again)
+  for (const destination of ["agent/brain-model", "ag2/fake-big"]) {
+    test("the first prompt after moving to " + destination + " includes both pending steers once", async () => {
+      rmSync(gate, { force: true });
+      const { at, id } = await newChat("ag/fake-big");
+      const before = toBrain.length;
+      const file = join(root, "ag2.jsonl");
+      const from = lines(file).length;
+      brain = (b) => anthropicReply("done on brain-model", { model: b.model });
+      const res = await shim.api(`${at}/turns`, { method: "POST", body: { content: "~steps", stream: true, runEvents: true } });
+      const runId = res.headers.get("x-filament-request-id");
+      const reply = res.text();
+      const ids = [];
+      try {
+        await until(async () => (await (await shim.api(`${at}/switch`)).json()).switch?.on?.upstream === "ag", "the agent's turn running");
+        await setModel(at, destination);
+        await step(at, destination.startsWith("ag2") ? null : "send");
+        for (const text of ["switch-first", "switch-second"]) {
+          const r = await shim.api(`/api/runs/${runId}/steer`, { method: "POST", body: { kind: "note", text, from: "harness" } });
+          assert.equal(r.status, 200, await r.clone().text());
+          ids.push((await r.json()).message.id);
+        }
+      } finally {
+        writeFileSync(gate, "");
+        await reply;
+      }
+      const [moved, on] = await finished(id, 2);
+      const sent = destination.startsWith("ag2") ? lines(file)[from].text : sentText(toBrain[before]);
+      assert.deepEqual(String(sent).match(/switch-\w+/g), ["switch-first", "switch-second"]);
+      assert.deepEqual(on.meta?.receivedSteers, ids);
+      assert.doesNotMatch(JSON.stringify(moved.work), /switch-first|switch-second/);
+      const log = await (await shim.api(`/api/runs/${runId}/events?since=0&limit=5000`)).json();
+      assert.ok(!log.events.some((/** @type {any} */ e) => e.type === "steer-unread" && e.ids.some((/** @type {string} */ msg) => ids.includes(msg))));
+    });
+  }
 
   // (fails before: yes — the move to another account waited for the turn's end)
   test("to another account of the same agent: the next turn goes on there, carrying the turn whole as an account switch does", async () => {
@@ -389,27 +432,43 @@ describe("a move to another engine, provider or account while the turn runs", ()
         await until(async () => (await (await shim.api(`${at}/switch`)).json()).switch?.on?.upstream === "ag", "the agent's turn running");
         await setModel(at, "agent/brain-model");
         await step(at, "side");
+        const runId = turns(id).at(-1)?.requestIds[0];
+        const post = await shim.api(`/api/runs/${runId}/steer`, { method: "POST", body: { kind: "note", text: "handoff-marker", from: "harness" } });
+        assert.equal(post.status, 200, await post.clone().text());
       } finally {
         writeFileSync(gate, "");
       }
       assert.equal((await going).status, 200);
       await writing;
+      const tr = await (await shim.api(at + "/transcript?work=false")).json();
+      assert.equal(tr.turns[1].steerMove.status, "pending");
       await during(at, id);
+      return { at, id, version: tr.version };
     } finally {
       release();
       sideHold = Promise.resolve();
       sideAsked = null;
     }
-    return { at, id };
   };
 
   // (fails before: yes — no turn moved then; with `moveStands` undone, the turn went on on brain-model, told the chat
   // came to it from ag, though the chat's settings named ag2)
   test("switched to another engine again while the handoff is written: no turn goes on, and the chat's next message runs where it names", async () => {
-    const { id } = await movedWhileWritten(async (at) => setModel(at, "ag2/fake-big"));
+    const { id, at, version } = await movedWhileWritten(async (at) => setModel(at, "ag2/fake-big"));
     await finished(id, 2);
     await new Promise((res) => setTimeout(res, 600));
     assert.equal(turns(id).length, 2, "no turn went on on brain-model, told the chat came to it");
+    const receipt = turns(id)[1].meta?.steerMove;
+    assert.equal(receipt?.status, "returned");
+    assert.deepEqual(/** @type {any} */ (shim.app.memory.archive).getCompactions(id), [], "the superseded handoff left the copy untouched");
+    const source = turns(id)[1];
+    const delta = await (await shim.api(at + "/transcript?work=false&written=" + encodeURIComponent(version))).json();
+    assert.equal(delta.written, version);
+    assert.deepEqual(delta.turns.find((/** @type {any} */ t) => t.turnId === source.turnId)?.steerMove, receipt, "a tab holding the pending message learns the outcome on its next incremental read");
+    // A restart can leave a pending stamp without a sender. It is no longer safe to assume failure or resend.
+    shim.app.memory.archive?.mergeTurnMeta(source.turnId, { steerMove: { ...receipt, status: "pending" } });
+    const tr = await (await shim.api(`/api/sessions/${id}/transcript?work=false`)).json();
+    assert.deepEqual(tr.turns[1].steerMove, { ids: receipt.ids, status: "uncertain" });
   });
 
   // (fails before: yes — no turn moved then; with the stopped handoff's check undone, the turn went on all the same)
@@ -421,6 +480,7 @@ describe("a move to another engine, provider or account while the turn runs", ()
     await finished(id, 2);
     await new Promise((res) => setTimeout(res, 600));
     assert.equal(turns(id).length, 2, "no turn went on");
+    assert.equal(turns(id)[1].meta?.steerMove?.status, "returned");
     assert.deepEqual(/** @type {any} */ (shim.app.memory.archive).getCompactions(id), [], "nothing was written");
   });
 
@@ -591,6 +651,101 @@ describe("a move to another engine, provider or account while the turn runs", ()
     const refused = await shim.api(`${at}/turns`, { method: "POST", body: { by: "switch", content: "", stream: false } });
     assert.equal(refused.status, 409, await refused.clone().text());
   });
+
+  // A receiving agent's second prompt was required to carry the first one's picture all over again.
+  test("a transferred picture belongs to the first prompt alone, even with a late objection", async () => {
+    rmSync(gate, { force: true });
+    const log = join(root, "ag.jsonl");
+    const since = lines(log).length;
+    const { at, id } = await newChat("agent/brain-model");
+    brain = async (b) => {
+      await setModel(at, "ag/fake-big");
+      await step(at, "plain");
+      const runId = turns(id)[0].requestIds[0];
+      const images = [{ name: "one.png", mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" }];
+      const r = await shim.api(`/api/runs/${runId}/steer`, { method: "POST", body: { kind: "note", text: "~steps with image", images, from: "harness" } });
+      assert.equal(r.status, 200, await r.clone().text());
+      return anthropicReply("finished", { model: b.model });
+    };
+    try {
+      const res = await shim.api(at + "/turns", { method: "POST", body: { content: "just answer", stream: false } });
+      assert.equal(res.status, 200, await res.clone().text());
+      await until(() => lines(log).length > since, "the receiving prompt");
+      const runId = turns(id)[1].requestIds[0];
+      const r = await shim.api(`/api/runs/${runId}/steer`, { method: "POST", body: { kind: "veto", text: "keep the name", from: "harness" } });
+      assert.equal(r.status, 200, await r.clone().text());
+    } finally {
+      writeFileSync(gate, "");
+    }
+    await until(() => turns(id)[0].meta?.steerMove?.status !== "pending", "the agent's answer");
+    const prompts = lines(log).slice(since);
+    assert.deepEqual(prompts.map((p) => p.images), [1, 0]);
+    assert.match(prompts[1].text, /keep the name/);
+    assert.equal(turns(id)[0].meta?.steerMove.status, "received");
+  });
+
+  // (fails before: yes — the route retried the person's held message on the backup account)
+  for (const target of ["reject/fake-big", "agent/brain-refused"]) {
+    test("a failed switch cannot send held words to the route's backup account for " + target, async () => {
+      const log = join(root, "ag2.jsonl");
+      const before = toBrain.length;
+      const since = lines(log).length;
+      const { at, id } = await newChat("agent/brain-model");
+      brain = async (b) => {
+        await setModel(at, target);
+        await step(at, target.startsWith("agent/") ? null : "plain");
+        const runId = turns(id)[0].requestIds[0];
+        const r = await shim.api(`/api/runs/${runId}/steer`, { method: "POST", body: { kind: "note", text: "held-for-refuser", from: "harness" } });
+        assert.equal(r.status, 200, await r.clone().text());
+        return anthropicReply("finished", { model: b.model });
+      };
+      const res = await shim.api(at + "/turns", { method: "POST", body: { content: "just answer", stream: false } });
+      assert.equal(res.status, 200, await res.clone().text());
+      await until(() => ["received", "uncertain", "returned"].includes(turns(id)[0].meta?.steerMove?.status), "a settled handoff");
+      assert.equal(lines(log).slice(since).some((p) => p.text.includes("held-for-refuser")), false);
+      const sent = toBrain.slice(before);
+      if (target.startsWith("agent/")) assert.ok(sent.some((b) => b.model === "brain-refused" && sentText(b).includes("held-for-refuser")));
+      assert.equal(sent.some((b) => b.model === "brain-backup" && sentText(b).includes("held-for-refuser")), false);
+      assert.notEqual(turns(id)[0].meta?.steerMove.status, "received");
+    });
+  }
+
+  test("an ordinary request can still use the route’s backup", async () => {
+    const { at } = await newChat("agent/brain-refused");
+    const before = toBrain.length;
+    const res = await shim.api(at + "/turns", { method: "POST", body: { content: "ordinary words", stream: false } });
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.ok(toBrain.slice(before).some((b) => b.model === "brain-backup" && sentText(b).includes("ordinary words")));
+  });
+
+  // (fails before: yes — the final reply left the notes to the page, with no record of who got them)
+  for (const target of ["ag/fake-big", "agent/brain-new"]) {
+    test("a final reply before the step carries held words once to " + target, async () => {
+      const { at, id } = await newChat("agent/brain-model");
+      let first = "";
+      brain = async (b) => {
+        if (b.model === "brain-new") return anthropicReply("on brain-new", { model: b.model });
+        await setModel(at, target);
+        await step(at, target.startsWith("ag/") ? "plain" : null);
+        const runId = turns(id)[0].requestIds[0];
+        const r = await shim.api(`/api/runs/${runId}/steer`, { method: "POST", body: { kind: "note", text: "final-marker", from: "harness" } });
+        first = (await r.json()).message.id;
+        return anthropicReply("done on brain-model", { model: b.model });
+      };
+      const res = await shim.api(at + "/turns", { method: "POST", body: { content: "just answer", stream: false } });
+      assert.equal(res.status, 200, await res.clone().text());
+      assert.ok(first);
+      await until(() => turns(id)[0].meta?.steerMove?.status === "received", "recorded receipt on the first turn");
+      const [source, on] = turns(id);
+      assert.deepEqual(source.meta?.steerMove?.ids, [first]);
+      assert.deepEqual(on.meta?.receivedSteers, [first]);
+      assert.deepEqual(words(on.user).match(/final-marker/g), ["final-marker"]);
+      assert.equal(on.meta?.facts?.upstream, target.startsWith("ag/") ? "ag" : "agent-loop");
+      const transcript = await (await shim.api(at + "/transcript?work=false")).json();
+      assert.deepEqual(transcript.turns[0].steerMove, { ids: [first], status: "received" });
+      assert.deepEqual(transcript.turns[1].receivedSteers, [first]);
+    });
+  }
 
   // (fails before: no — it pins that a turn that ends by itself first carries no move: its next message asks the card)
   test("a turn that ends by itself before its next step moves nothing: the next message asks as any switch between turns does", async () => {

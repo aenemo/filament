@@ -5,6 +5,7 @@
 // offers it under and the words for what Filament cannot carry over (a token Codex reads from its environment).
 // Claude Code's own servers are not read: its file holds the CLI's account (HS-D75); Paste JSON takes them.
 import { join } from "node:path";
+import { connectorOff } from "../../core/plugin-parts.js";
 import { readToml } from "../../core/toml.js";
 
 /**
@@ -45,19 +46,20 @@ const listWords = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join
  * @param {string} from @param {Record<string, any>} s @returns {FoundServer | null}
  */
 function fromJson(from, s) {
+  const off = connectorOff(s);
+  const notes = off ? ["Off in its app: it comes in off"] : [];
   if (typeof s.url === "string" || typeof s.serverUrl === "string") {
     const headers = stringsOf(s.headers);
     const sse = s.type === "sse" || s.transport === "sse";
-    return { from, spec: { url: String(s.url || s.serverUrl), ...(Object.keys(headers).length ? { headers } : {}), ...(sse ? { type: "sse" } : {}) }, notes: [] };
+    return { from, spec: { url: String(s.url || s.serverUrl), ...(Object.keys(headers).length ? { headers } : {}), ...(sse ? { type: "sse" } : {}), ...(off ? { enabled: false } : {}) }, notes };
   }
   if (typeof s.command !== "string" || !s.command.trim()) return null;
   const args = Array.isArray(s.args) ? s.args.map(String) : [];
   const env = stringsOf(s.env);
-  const off = s.disabled === true;
   return {
     from,
     spec: { command: s.command, ...(args.length ? { args } : {}), ...(Object.keys(env).length ? { env } : {}), ...(typeof s.cwd === "string" && s.cwd ? { cwd: s.cwd } : {}), ...(off ? { enabled: false } : {}) },
-    notes: off ? ["Off in its app: it comes in off"] : [],
+    notes,
   };
 }
 
@@ -84,7 +86,7 @@ function codexClocks(s) {
 function fromCodex(from, s) {
   /** @type {string[]} */
   const notes = [];
-  const off = s.enabled === false;
+  const off = connectorOff(s);
   if (off) notes.push("Off in Codex: it comes in off");
   const clocks = codexClocks(s);
   if (typeof s.url === "string") {

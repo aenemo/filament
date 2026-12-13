@@ -21,7 +21,8 @@ import { api } from "./lib/api.js";
  * @property {string} [runOnTold]  the machine and model a send said the model does not answer on: the next send there goes on its stand-in
  * @property {string} [startWords]  with no session yet, the words in its box as it last saved them (`draftFor`): its own, never another Start's
  * @property {string} cwd  the project folder this chat works in (per chat, not per message)
- * @property {string | null} [projectId]  the project the archive filed its session in at its create (app.js `makeSession`, GW-D54), before the list names it
+ * @property {string | null} [projectId]  the project the archive filed its session in, at creation or after a move
+ * @property {number} [projectRead]  the newest read of its project and folder
  * @property {{ branch: string, counts: any } | null} [git]  the project's git status, for the status panel
  * @property {number} [gitAt]  when that status was fetched
  * @property {number} [goalAt]  when the session's goal was last looked up (0: look again now)
@@ -81,6 +82,7 @@ import { api } from "./lib/api.js";
  * @property {string | null} [heldPerm]  the held changes' own `loop.permissions`, for the picker's standing
  * @property {boolean} [permTouched]  the person picked a mode for this chat: it is sent at creation; untouched, the chat follows "New chats start in" (HS-D48)
  * @property {string | null} [pickedPerm]  that mode, which the composer's one switch shows again when the chat is selected
+ * @property {string} [pickedCodexSpeed]  a choice for this chat, including an explicit Inherit
  * @property {boolean} [effortTouched]  the person picked an effort for this chat: it is sent at creation; untouched, the chat follows your defaults' `model.effort`
  * @property {string | null} [pickedEffort]  that effort (null: Auto), which the composer shows again when the chat is selected
  * @property {string | null} [meta]  orchestrator tag held for a new chat before its session is created (`model.meta`)
@@ -111,6 +113,8 @@ export const state = {
   sessionsLoadedAt: 0,
   /** @type {any[]}  the archive's project rows (not archived), the tree's groups before any task lands under them */
   projects: [],
+  /** Filament's own project, even when archived. @type {{ id: string, cwd: string, archived?: boolean } | null} */
+  outsideProject: null,
   /** @type {Map<string, Chat>} */
   chats: new Map(),
   /** @type {string | null} */
@@ -127,6 +131,7 @@ export const state = {
   /** Your defaults' `model.effort`, read with `newChatMode`: a new chat's effort until one is picked in it; null for
    *  none, or until read. @type {string | null} */
   newChatEffort: null,
+  newChatCodexSpeed: /** @type {string | undefined} */ (undefined),
   /** Where memory's engine stands (GET /api/memory/engine, then the events feed's `engine`): the Memory widget's pill shows an install's percent (HarnessV3-AtHome AH-D2). Null until read. */
   memoryEngine: /** @type {any} */ (null),
   /** The coding agents' accounts and their plans' windows (GET /api/agent-accounts, read again on the feed's `accounts`): the Account instrument, the plan's notice, the picker's tabs and the limit card read them (HarnessV3-ACP AC3-6). */
@@ -491,6 +496,17 @@ function clampWidth(raw, min, fallback) {
 const draftKey = (chat) => `filament.harness.draft.${chat?.chainId || "new"}`;
 /** @param {string | undefined} p */
 const placeOf = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+/** A listed chat's project, keeping the managed folder distinct from projects also named Everything.
+ * @param {{ project?: string, projectName?: string | null }} row */
+export function listedProjectName(row) {
+  return row.project && row.project === state.outsideProject?.id ? "No Project" : row.projectName;
+}
+/** A new chat uses one choice for No Project and its managed folder. @param {string} cwd */
+export function startFolder(cwd) {
+  if (!cwd) return "";
+  const home = state.outsideProject || state.projects.find((x) => x.outside);
+  return home?.cwd && placeOf(home.cwd) === placeOf(cwd) ? "" : cwd;
+}
 /** How long words typed wait before the tab's store keeps them (`saveDraftSoon`): each key within it waits again. */
 export const DRAFT_SAVE_MS = 150;
 /**
@@ -498,6 +514,10 @@ export const DRAFT_SAVE_MS = 150;
  * since (`saveDraft`) takes their place. @type {{ chat: any, text: string, timer: ReturnType<typeof setTimeout> } | null}
  */
 let draftSoon = null;
+/** A pending first send keeps its own draft while another Start can open in the same folder. @type {WeakMap<object, symbol>} */
+const sendingStarts = new WeakMap();
+/** Which pending send owns the tab's saved Start, if any. @type {symbol | undefined} */
+let startWriter;
 /** Whether two chats keep one draft: the same chat, or two of the same session. @param {any} a @param {any} b */
 const sameDraft = (a, b) => a === b || (!!a?.chainId && a.chainId === b?.chainId);
 /** The words typed last kept now, where they wait (as the page goes, or before a read of the Start's). */
@@ -523,9 +543,10 @@ export const saveDraftSoon = (chat, text) => {
  * The Start's kept words and the folder they were typed for, or null. The Start's words are kept with their folder, so a
  * refresh makes the Start there again and another folder's Start never shows them (a Space's New app in one folder, sent
  * from another, would make the app in the wrong place). A draft kept before was its words alone: it reads with no folder.
+ * @param {string} [folder] when reading for one Start, match its choice including No Project
  * @returns {{ text: string, cwd: string } | null}
  */
-export const startKept = () => {
+export const startKept = (folder) => {
   if (draftSoon && !draftSoon.chat?.chainId) flushDraft();
   let raw = null;
   try {
@@ -534,7 +555,11 @@ export const startKept = () => {
   if (!raw) return null;
   try {
     const kept = JSON.parse(raw);
-    if (kept && typeof kept.text === "string") return { text: kept.text, cwd: typeof kept.cwd === "string" ? kept.cwd : "" };
+    if (kept && typeof kept.text === "string") {
+      const cwd = typeof kept.cwd === "string" ? startFolder(kept.cwd) : "";
+      if (folder !== undefined && placeOf(cwd) !== placeOf(startFolder(folder))) return null;
+      return { text: kept.text, cwd };
+    }
   } catch {}
   return { text: raw, cwd: "" };
 };
@@ -549,8 +574,8 @@ export const draftFor = (chat) => {
   if (draftSoon && sameDraft(draftSoon.chat, chat)) return draftSoon.text;
   if (!chat?.chainId) {
     if (typeof chat?.startWords === "string") return chat.startWords;
-    const kept = startKept();
-    return kept && (!kept.cwd || placeOf(kept.cwd) === placeOf(chat?.cwd)) ? kept.text : "";
+    const kept = startKept(chat?.cwd || "");
+    return startWriter === (chat ? sendingStarts.get(chat) : undefined) ? kept?.text || "" : "";
   }
   try {
     return sessionStorage.getItem(draftKey(chat)) || "";
@@ -577,13 +602,12 @@ export const saveDraft = (chat, text) => {
  */
 const keepDraft = (chat, text) => {
   if (chat && !chat.chainId) chat.startWords = text;
-  if (!text && !chat?.chainId) {
-    const kept = startKept();
-    if (kept?.cwd && placeOf(kept.cwd) !== placeOf(chat?.cwd)) return;
-  }
+  const writer = chat && !chat.chainId ? sendingStarts.get(chat) : undefined;
+  if (!text && !chat?.chainId && (!startKept(chat?.cwd || "") || startWriter !== writer)) return;
   try {
     if (!text) sessionStorage.removeItem(draftKey(chat));
     else sessionStorage.setItem(draftKey(chat), chat?.chainId ? text : JSON.stringify({ text, cwd: chat?.cwd || "" }));
+    if (!chat?.chainId) startWriter = text ? writer : undefined;
   } catch {}
 };
 /**
@@ -605,18 +629,19 @@ export const keepStartWords = (chat, text) => {
  * @type {Map<string | symbol, any[]>}
  */
 const keptFiles = new Map();
-/** @type {WeakMap<object, symbol>} */
-const sendingFiles = new WeakMap();
 /** @param {{ chainId?: string | null, cwd?: string } | null | undefined} chat */
-const filesKey = (chat) => chat?.chainId ? draftKey(chat) : (chat && sendingFiles.get(chat)) || "start:" + placeOf(chat?.cwd);
+const filesKey = (chat) => chat?.chainId ? draftKey(chat) : (chat && sendingStarts.get(chat)) || "start:" + placeOf(chat?.cwd);
 
-/** Keep a pending Start's files with that chat through a failed send and a retry.
- * @param {{ chainId?: string | null, cwd?: string }} chat */
-export function holdStartFiles(chat) {
-  if (chat.chainId || sendingFiles.has(chat)) return;
+/** Keep the draft with its chat through a failed send and a retry.
+ * @param {{ chainId?: string | null, cwd?: string, startWords?: string }} chat */
+export function holdStartDraft(chat) {
+  if (chat.chainId || sendingStarts.has(chat)) return;
   const key = filesKey(chat);
   const files = keptFiles.get(key);
-  sendingFiles.set(chat, Symbol());
+  const writer = Symbol();
+  chat.startWords ??= draftFor(chat);
+  if (chat.startWords && startKept(chat.cwd || "")?.text === chat.startWords && !startWriter) startWriter = writer;
+  sendingStarts.set(chat, writer);
   if (files) {
     keptFiles.delete(key);
     keptFiles.set(filesKey(chat), files);
@@ -650,7 +675,7 @@ export const draftFilesFor = (chat) => {
  * @param {string} [previousFolder] when the chooser takes this draft to a different project
  */
 export const saveDraftFiles = (chat, files, previousFolder) => {
-  if (previousFolder !== undefined && chat && !chat.chainId && !sendingFiles.has(chat)) keptFiles.delete(filesKey({ cwd: previousFolder }));
+  if (previousFolder !== undefined && chat && !chat.chainId && !sendingStarts.has(chat)) keptFiles.delete(filesKey({ cwd: previousFolder }));
   const key = filesKey(chat);
   if (files.length) {
     keptFiles.set(key, files.slice());

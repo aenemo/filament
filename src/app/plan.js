@@ -199,7 +199,7 @@ export function plan(
   };
 }
 
-// Dry run against the live config or a draft (used by the admin API and the assistant).
+// Dry run against the live config or a draft.
 /**
  * @param {() => any} getConfig
  * @param {(u: any, model?: string) => string | null} wireApiFor

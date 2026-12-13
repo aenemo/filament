@@ -1,6 +1,6 @@
 // @ts-check
 // Markdown renderers for every browser surface. Escape first, format second — no HTML passthrough.
-// `md` is inline (code + bold); `mdBlock` is chat-bubble sized; `mdDoc` is the Docs page, a skill's files, and an
+// `md` is inline (code + bold) and `mdDoc` is the Docs page, a skill's files, and an
 // artifact's Doc and Slides (HarnessV4_Artifacts_Plan E18 step 6), whose pages draw a fence by its language
 // (`data-lang`). The pictures' rule every surface keeps is here (`imageHtml`): another host's behind a chip, the page's
 // own address as words; the harness's streaming Markdown (harness/lib/md-stream.js) draws a reply's by it.
@@ -293,39 +293,4 @@ export function headingLinks(root, go = (id) => root.querySelector(`[id="${id.re
     e.preventDefault();
     go(a.getAttribute("data-doc-link") || "");
   });
-}
-
-/**
- * Small markdown for chat bubbles: fenced code, paragraphs, bullet lists, inline code/bold.
- * @param {any} s
- */
-export function mdBlock(s) {
-  const parts = String(s || "").split(/```/);
-  let out = "";
-  parts.forEach((p, i) => {
-    if (i % 2 === 1) {
-      out += `<pre>${esc(p.replace(/^[a-z]*\n/, ""))}</pre>`;
-      return;
-    }
-    const lines = p.split(/\r?\n/);
-    let list = null;
-    for (const line of lines) {
-      const li = /^\s*(?:[-*•]|\d+\.)\s+(.*)$/.exec(line);
-      if (li) {
-        if (!list) {
-          list = true;
-          out += "<ul>";
-        }
-        out += `<li>${md(li[1])}</li>`;
-        continue;
-      }
-      if (list) {
-        out += "</ul>";
-        list = null;
-      }
-      if (line.trim()) out += `<p>${md(line)}</p>`;
-    }
-    if (list) out += "</ul>";
-  });
-  return out;
 }

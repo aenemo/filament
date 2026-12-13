@@ -46,6 +46,7 @@ import { underWay, waitPage, waitWords } from "./lib/waiting.js";
 import { LOCAL_ID, LOCAL_NAME, MACHINES_FILE, addMachine, colorOf, iconOf, pickRoute, readHere, readKept, readMachines, removeMachine, renameMachine, setLearnedRoutes, setMachineBrowser, setMachineLook, setMachineOff } from "./lib/machines.js";
 import { createMachineBrowsers, machineGuards, partitionFor, placeOnMachine } from "./lib/machine-browser.js";
 import { createRail, giveSignIn, showAsk, zoomRows } from "./lib/rail.js";
+import { watchDesktops } from "./lib/visibility.js";
 import { createUpdateThere } from "./lib/update-there.js";
 import { createSetupOverSsh } from "./lib/setup-over-ssh.js";
 import { DESK_KEYS } from "../src/ui/harness/lib/chat-only.js";
@@ -508,6 +509,7 @@ async function run() {
 
   /** @type {Map<"harness" | "dashboard", BrowserWindow>} */
   const windows = new Map();
+  const watchDesktop = watchDesktops();
   /** The harness window's machines (lib/rail.js): its chips' popover, its Add sheet, the other machines' views. @type {ReturnType<typeof createRail> | null} */
   let rail = null;
   /** The harness window's title bar colours, as its page last said them: the app's page wears them. @type {{ color: string, symbolColor: string } | null} */
@@ -812,6 +814,7 @@ async function run() {
     // The harness window drives the machines kept beside this computer: a chip in each page's top bar once there is one,
     // its popover the app's (lib/rail.js).
     if (name === "harness") {
+      const attachPage = watchDesktop(w);
       const r = createRail({
         win: w,
         View: WebContentsView,
@@ -846,6 +849,7 @@ async function run() {
         updateThere: createUpdateThere({ pick: pickHeld, cookieOf: (partition, url) => cookieOf(partition, url), log: (line) => log.line(line) }),
         guard: (contents, o) => {
           guard(contents, o);
+          attachPage(contents);
           remotePages.set(contents, String(/** @type {any} */ (o.prefs).partition || ""));
           contents.once("destroyed", () => remotePages.delete(contents));
         },
@@ -976,6 +980,7 @@ async function run() {
     track(w);
     ownContents.add(w.webContents);
     guard(w.webContents);
+    watchDesktop(w);
     w.once("ready-to-show", () => void (!leavingNow() && w.show()));
     w.on("close", () => {
       keepPlace(placesFile, name, { ...w.getNormalBounds(), maximized: w.isMaximized() });

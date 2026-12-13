@@ -117,6 +117,8 @@ export function sideIO(over = {}) {
     fallsToMain: () => false,
     /** @param {any} body */
     launch: async (body) => { calls.push(["launch", body]); return /** @type {any} */ ({ id: "s9", shares: null }); },
+    /** @param {string} chain @param {any} body */
+    btw: async (chain, body) => { calls.push(["btw", chain, body]); return { text: "The disk was busy.", model: "alpha", effort: "high" }; },
     /** @param {string} prompt @param {any} o */
     enhance: async (prompt, o) => { calls.push(["enhance", prompt, o]); return /** @type {any} */ ({ text: `Brief: ${prompt}`, title: "A brief", how: "fork", usage: { input: 0, cacheRead: 41_000, cacheWrite: 0, output: 0 } }); },
     cache: () => /** @type {any} */ ({ state: "none", running: false, leftMs: 0, ttlMs: 0, tokens: 0, model: null, forkable: false }),

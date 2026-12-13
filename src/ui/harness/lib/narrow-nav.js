@@ -17,7 +17,7 @@ const VIEW_ROWS = /** @type {const} */ ([["chat", "Chat", "messageSquare"], ["pl
 const CHAT_PARTS = new Set(["find", "view-chat", "view-overview", "view-plan", "view-side", "pane", "changes", "terminal", "subagent", "side-new", "catch-up", "model", "mode", "effort", "fork"]);
 
 /** Whether a shortcut or a Ctrl+K action shows a part of the chat (`CHAT_PARTS`; a pane's own, opened or reopened). @param {string} id */
-export const showsChat = (id) => CHAT_PARTS.has(id) || /^(?:pane|reopen)-/.test(id);
+export const showsChat = (id) => CHAT_PARTS.has(id) || /^(?:pane|reopen|workflow-recipe)-/.test(id);
 
 /**
  * @param {{ shell: { root: HTMLElement, widthClass: () => string, listUp: () => boolean, showList: (on: boolean) => void },

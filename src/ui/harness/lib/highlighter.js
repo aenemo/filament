@@ -106,7 +106,8 @@ export function createFencePainter(io) {
      * @param {any} root
      */
     async paint(root) {
-      const targets = Array.from(root?.querySelectorAll?.(".code-block") || []).filter((/** @type {any} */ c) => !c.hasAttribute("data-hl") && !c.hasAttribute("data-open") && !folded(c));
+      const targets = Array.from(root?.querySelectorAll?.(".code-block") || []).filter((/** @type {any} */ c) =>
+        !c.hasAttribute("data-hl") && !c.hasAttribute("data-open") && c.getAttribute("data-lang") !== "draft" && !folded(c));
       if (!targets.length) return;
       const hl = await io.load();
       if (!hl) return; // the plain escaped text stays — the honest fallback

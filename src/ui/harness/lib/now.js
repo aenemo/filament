@@ -420,9 +420,9 @@ export function nowRows(o) {
       else done.push(row(chain, { group: "done", fact: [r.status === "stopped" || r.status === "aborted" ? "stopped" : "finished", unansweredOf(r, f) ? unansweredWords(unansweredOf(r, f)) : ""].filter(Boolean).join(" · "), icon: "check", tile: "done", model, at: Number(r.endedAt) || r.startedAt }));
     }
   }
-  // Another tab's turn, or a chat's move, on a session this page runs nothing in.
+  // Another tab's turn or a worktree move. Filing a chat briefly holds the lock without starting work.
   for (const [chain, holder] of o.holders) {
-    if (seen.has(chain)) continue;
+    if (holder?.projectMove || seen.has(chain)) continue;
     seen.add(chain);
     works.push(row(chain, { fact: workingWords(holder), at: o.stretches?.get(chain)?.since || Number(holder?.since) || o.now }));
   }
@@ -555,7 +555,7 @@ export function waitWords(w, list, none = "working") {
  * A chat's flows at work, as its row says them: the one's own line ("Flow · step 1 of 3"), else how many.
  * @param {readonly FlowAtWork[]} list
  */
-const flowsFact = (list) => (list.length === 1 ? list[0].line : list.length ? `${list.length} flows at work` : "");
+const flowsFact = (list) => (list.length === 1 ? list[0].line : list.length ? `${list.length} workflows at work` : "");
 
 /** When a thread began to need you: its question's time, else its newest exchange's end. @param {any} r */
 const askedAt = (r) => Number(r.progress?.asking?.at) || Number(r.exchanges?.at(-1)?.endedAt) || Number(r.startedAt) || 0;

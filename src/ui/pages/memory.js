@@ -48,7 +48,7 @@ export function memory() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf,
   } = /** @type {any} */ (ui);
 
@@ -140,7 +140,7 @@ export function memories() {
     memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel, memBackfillControl,
     memResultsTable, memSummary, commandsDoc,
     memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h, store,
-    md, mdDoc, mdBlock, esc, setHtml, statusPill,
+    md, mdDoc, esc, setHtml, statusPill,
     phaseOf,
   } = /** @type {any} */ (ui);
 
@@ -211,7 +211,7 @@ export function projects() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf,
   } = /** @type {any} */ (ui);
 
@@ -285,7 +285,7 @@ export function sessions() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    store, mdDoc, mdBlock, esc, setHtml, statusPill,
+    store, mdDoc, esc, setHtml, statusPill,
     phaseOf,
   } = /** @type {any} */ (ui);
 
@@ -338,12 +338,41 @@ export function sessions() {
             h("div", { class: "row", style: "margin:0 0 6px;align-items:center;gap:10px" }, h("h2", { style: "margin:0" }, sessionWords(ch)), copyline(String(ch.id || id)), stt.status ? h("span", { class: `pill ${stt.status === "open" ? "warn" : stt.status === "done" ? "ok" : ""}` }, stt.status) : null,
               h("span", { class: "grow" }),
               h("button", { class: "sm", title: "Run memory's model over this session right now: title, end state and learned facts, even if it is not idle yet. Takes a few seconds; its cost shows in Usage.", onclick: (e) => { const btn = e.currentTarget; btn.disabled = true; const old = btn.textContent; btn.textContent = "learning…"; api(`/memory/learn/${encodeURIComponent(id)}`, { method: "POST" }).then((r) => { toast(r.skipped ? `Nothing to learn (${r.skipped})` : `Learned ${fmt.n(r.items || 0)} new item${(r.items || 0) === 1 ? "" : "s"}${r.dedupedItems ? `, ${fmt.n(r.dedupedItems)} already known` : ""}${r.title ? ", title set" : ""}${r.state ? ", end state written" : ""}`); loadList(); loadDetail(); }).catch((err) => { toast(err.message, "err"); btn.disabled = false; btn.textContent = old; }); } }, "Learn now"),
-              (() => { // re-file a session that landed under an accidental working directory
-                const projSel = h("select", { class: "sm", title: "Re-file this session under the project it belongs to — for sessions that landed under a wrong working directory" }, h("option", { value: "" }, "move to project…"));
-                const fill = () => projSel.replaceChildren(h("option", { value: "" }, "move to project…"), ...[...(state.memProjects || new Map())].filter(([pid]) => pid !== (ch.project_id ?? null)).map(([pid, name]) => h("option", { value: pid }, name)));
-                if (state.memProjects) fill(); else api("/memory/projects").then((p) => { state.memProjects = new Map((p.projects || []).map((x) => [x.id, x.name || x.id])); fill(); }).catch(() => {});
-                return h("span", { class: "row", style: "gap:6px" }, projSel,
-                  h("button", { class: "sm", title: "Move this session and its learned items to the selected project", onclick: () => { if (!projSel.value) return toast("Pick a project first", "err"); api(`/memory/sessions/${encodeURIComponent(id)}/move`, { method: "POST", body: { project: projSel.value } }).then((r) => { toast(`Moved to ${state.memProjects?.get(r.to) || r.to}${r.items ? ` (${fmt.n(r.items)} item${r.items === 1 ? "" : "s"} followed)` : ""}`); loadList(); loadDetail(); }).catch((e) => toast(e.message, "err")); } }, "Move"));
+              (() => {
+                const projSel = h("select", { class: "sm", title: "Choose where this chat works next" }, h("option", { value: "" }, "Move to project…"));
+                api("/memory/projects").then(({ projects }) => {
+                  if (!projects.some((p) => p.outside && p.id === ch.project_id))
+                    projSel.append(h("option", { value: "outside" }, "No Project"));
+                  for (const p of projects) if (!p.outside && !p.archived && p.cwd && p.id !== ch.project_id)
+                    projSel.append(h("option", { value: p.id }, p.name || p.cwd));
+                }).catch((e) => toast(e.message, "err"));
+                const run = async (/** @type {boolean} */ back) => {
+                  if (!back && !projSel.value) return toast("Pick a project first", "err");
+                  const path = `/memory/sessions/${encodeURIComponent(id)}/move`;
+                  const target = back ? { undo: d.projectMove } : projSel.value === "outside" ? { outside: true } : { to: projSel.value };
+                  projSel.disabled = move.disabled = true;
+                  if (undo) undo.disabled = true;
+                  try {
+                    const plan = await api(path, { method: "POST", body: { ...target, preview: true } });
+                    if (!(back ? undo : move)?.isConnected || state.memSel !== id) return;
+                    const memories = plan.memories.map((m) => `• ${m.text}`).join("\n");
+                    const folder = plan.cwd === plan.resolvedCwd ? plan.cwd : `${plan.resolvedCwd}\nvia ${plan.cwd}`;
+                    const reset = plan.reset?.length ? `\nChat settings that change\n${plan.reset.join(", ")}` : "";
+                    const title = back ? `Undo the move and return to ${plan.name}?` : `Move this chat to ${plan.name}?`;
+                    if (!confirm(`${title}\n\nNext working folder\n${folder}${plan.make ? "\nFilament will create the No Project folder and register it." : ""}\n\nFiles and changes stay where they are. The destination’s instructions and permissions apply. Undo does not restore approvals or commands.${reset}\n\nMemories that move (${plan.items})\n${memories}`)) return;
+                    const result = await api(path, { method: "POST", body: back ? target : { ...target, version: plan.version } });
+                    toast(`Moved ${back ? "back " : ""}to ${result.name}`);
+                    state.memProjects = null;
+                    loadList();
+                  } catch (/** @type {any} */ e) { toast(e.message, "err"); }
+                  finally {
+                    projSel.disabled = move.disabled = false;
+                    if (undo) undo.disabled = false;
+                  }
+                };
+                const move = h("button", { class: "sm", title: "Preview the working folder and memories that move", onclick: () => run(false) }, "Move");
+                const undo = d.projectMove ? h("button", { class: "sm", onclick: () => run(true) }, "Undo move") : null;
+                return h("span", { class: "row", style: "gap:6px" }, projSel, move, undo);
               })(),
               h("button", { class: "sm ghost danger", title: "Delete this session, its turns and everything learned from it — no undo (your backups apart)", onclick: () => { if (!confirm(`Delete this session for good?\n\nIts ${fmt.n(ch.turns ?? 0)} turns, its learned items and its lineage links go with it; message bodies shared with other sessions stay. What the engine learned from it is forgotten there too. There is no undo apart from your backups.`)) return; api(`/memory/sessions/${encodeURIComponent(id)}/delete`, { method: "POST" }).then((r) => { toast(`Deleted: ${fmt.n(r.turns)} turns, ${fmt.n(r.items)} learned item${r.items === 1 ? "" : "s"}${r.forgotten ? `, ${fmt.n(r.forgotten)} engine memories forgotten` : ""}`); state.memSel = null; loadList(); }).catch((e) => toast(e.message, "err")); } }, "Delete")),
             h("div", { class: "kv small" }, .../** @type {any[]} */ (kvRows).flatMap(([k, v]) => [h("span", {}, k), v && v.nodeType ? v : h("span", {}, v == null || v === "" ? "–" : String(v))])),
@@ -440,7 +469,7 @@ export function activity() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf,
   } = /** @type {any} */ (ui);
 
@@ -501,7 +530,7 @@ export function memusage() {
     memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel, memBackfillControl,
     memResultsTable, memSummary, commandsDoc,
     memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h, store,
-    md, mdDoc, mdBlock, esc, setHtml, statusPill,
+    md, mdDoc, esc, setHtml, statusPill,
     phaseOf,
   } = /** @type {any} */ (ui);
 
@@ -568,7 +597,7 @@ export function memsettings() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf,
   } = /** @type {any} */ (ui);
 

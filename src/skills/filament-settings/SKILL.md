@@ -42,6 +42,9 @@ description: Load it when the person asks where a setting is, what a row in Sett
 | Keyboard shortcuts | Every shortcut, rebindable |
 | Archived chats | Chats and projects archived, each with **Unarchive** |
 
+Animations pause when a chat is hidden. On KDE X11 with `/usr/bin/xprop`, this includes a window on another desktop.
+Work continues. Choose **Animations** in Appearance locally.
+
 ## Models and agents
 
 - **Providers**: each provider with its name, key (sealed; **Replace**), plan, models (a tick keeps one in the picker,
@@ -95,7 +98,7 @@ told words, the web and context are each chat's.
 | **A coding agent's way** | `context.compaction.agent` | Suggested, its own compaction (`own`), it writes a summary (`self`), Filament's copy (`ours`) |
 | **Summaries written by** | `context.compaction.writer` | The same model, or a side model (`context.compaction.model`) |
 | **While your agent works** | `subagents.envelopes` | Other agents' results sealed or whole |
-| **Advanced** | `context.carry`, `context.compaction.follow`, `context.compaction.instantTokens`, `fork.transcript` | A fresh start's carry, Filament's copy, the instant fold, what forks carry |
+| **Advanced** | `context.carry`, `context.compaction.instantTokens`, `fork.transcript` | A fresh start's carry, the instant fold, what forks carry |
 | Memory › **What memory holds**, **A project's memory** | | Lead to Library › Memory, and to a project's page |
 | **Other agents** | | Memory's door for other agents, on Connect other apps |
 | **Leave this project out of memory** | (memory's left-out folders) | Under a project: no capture, no recall there |
@@ -193,13 +196,14 @@ outside it, is refused), the Prompts page (`agentLoop.systemPrompt`), Rules, Rou
 
 ## Common questions
 
-- **"Where do I change the model new chats start on?"** General › **New chats start on**, or
-  `filament set model.name <model> --defaults`; every device and `filament chat` start on it while the picker offers
-  it (one it does not offer is said: the app takes the one used last, `filament chat` Filament's own pick). A model
-  with a coding agent's mode (`…@<mode>`) is the person's press while the desktop app runs. Say `model.name`, not
-  `model`, which names several settings.
-- **"Think harder in every chat."** `filament set model.effort high --defaults`, or the welcome tour's **How hard it
-  thinks**. A new chat's effort chip shows it until a level is picked in that chat, which is that chat's alone.
+- **New chat model.** General › **New chats start on** or `filament set model.name <model> --defaults`.
+  If unavailable, the app uses the last model and the CLI picks one. Use `model.name` to avoid ambiguity.
+  While the desktop app runs, the person picks modes (`…@<mode>`) there.
+- Set `model.accountPriority` and `model.accountRecovery` in the chat’s model picker. See **filament-proxy**.
+- **Codex speed.** `filament set model.codexSpeed fast --chat <id>` requests priority from next turn.
+  See **filament-coding-agents** for cost, choices and availability.
+- **Reasoning.** `filament set model.effort high --defaults` or the tour's **How hard it thinks**.
+  A chat's own choice takes priority.
 - **"Make every new chat start in Edit automatically."** Permissions › **New chats start in**, All chats
   (`loop.permissions` `edit`); one chat: the shield chip by the model.
 - **"Stop asking me about npm test."** **Always allow** on its ask; the rules list under **What it may and may not do**.

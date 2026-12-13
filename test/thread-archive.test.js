@@ -427,7 +427,7 @@ describe("a thread archived, brought back or detached", () => {
     assert.equal(threadsLinked(t.id, readT, after).from?.id, lead.id);
     const page = readFileSync(new URL("../src/ui/harness/app.js", import.meta.url), "utf8");
     assert.match(page, /if \(msg\?\.type !== "sessions-moved" \|\| !Array\.isArray\(msg\.chainIds\)\) return;/);
-    assert.match(page, /transcript\?work=0&limit=1`\)\s*\.then\(\(\/\*\* @type \{any\} \*\/ head\) => \{\s*chat\.threads = head\?\.threads \|\| null;\s*if \(chatOf\(state\.currentId\) === chat\) paintThreads\(chat\);/);
+    assert.match(page, /transcript\?work=0&limit=1`\)\s*\.then\(\(\/\*\* @type \{any\} \*\/ head\) => \{\s*if \(read !== chat\.projectRead\) return;\s*projectMoved\(chat, head\?\.projectId, head\?\.cwd\);\s*chat\.threads = head\?\.threads \|\| null;\s*if \(chatOf\(state\.currentId\) === chat\) \{\s*paintThreads\(chat\);/);
     const letter = /** @type {any} */ (shim.app).letters.send(lead.id, { to: t.id, subject: "A note", text: "Still there?" });
     assert.equal(letter.ok, false, "letters between them stop");
     assert.equal(existsSync(t.folder), true, "its folder stays: it works there still");

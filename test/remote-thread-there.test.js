@@ -9,11 +9,11 @@
 // device mints the agents' device on `there`, whose own computer switches its grants on.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startTwoMachines } from "./helpers/two-machines.js";
-import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
+import { FAKE_ACP_AGENT, FIXTURES, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { gate, removeDirs, until } from "./helpers/wait.js";
 import { pinnedFetch } from "../src/services/machines/pinned.js";
 import { AGENT_TAKES, agentBodyRefusal, leadRefusal, modesRun } from "../src/http/admin/remote.js";
@@ -209,6 +209,8 @@ test("a lead's keeps that hold null for a knob are refused in words", () => {
 describe("a thread from another machine, on the machine it runs on", () => {
   const base = mkdtempSync(join(tmpdir(), "filament-thread-there-"));
   const project = join(base, "project");
+  const personal = join(base, "personal");
+  const staff = join(base, "staff");
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
   let up;
   /** @type {Awaited<ReturnType<typeof startTwoMachines>>} */
@@ -267,6 +269,8 @@ describe("a thread from another machine, on the machine it runs on", () => {
   let hold = { reached: gate(), go: gate() };
   before(async () => {
     mkdirSync(project, { recursive: true });
+    mkdirSync(personal);
+    mkdirSync(staff);
     // The model behind their chats: a message that says RUN RM has it remove a folder, one that says HOLD ON waits for
     // the test (`hold`); anything else is answered in words.
     up = await fakeUpstream(async (call) => {
@@ -287,6 +291,16 @@ describe("a thread from another machine, on the machine it runs on", () => {
         configure: (cfg) => {
           cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true }];
           cfg.routes = [{ match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
+          cfg.upstreams.push({ id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], cwdDefault: project } });
+          cfg.routes.push({ match: "coder/*", upstream: "coder", upstreamModel: "{1}", enabled: true });
+          for (const id of ["cx", "cx-staff"]) {
+            cfg.upstreams.push({ id, name: id, type: "codex", enabled: true, acp: {
+              command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], cwdDefault: project,
+              ...(id === "cx-staff" ? { account: "Staff", home: staff } : {}),
+              env: { FAKE_CODEX_HISTORY: personal, FAKE_CODEX_TEST_HOME: staff },
+            } });
+            cfg.routes.push({ match: id + "/*", upstream: id, upstreamModel: "{1}", enabled: true });
+          }
           cfg.agentLoop = { ...cfg.agentLoop, enabled: true, permissions: "edit", roots: [base], readerModel: "" };
         },
       },
@@ -476,6 +490,60 @@ describe("a thread from another machine, on the machine it runs on", () => {
     await refused(await agents(`${S(id)}/turns`, { method: "POST", body: { content: briefFrom(LEAD.chat, "Say hello."), by: "thread", stream: false } }), 409, /goes to a chat started as a thread, and this is none/);
     const turn = await agents(`${S(id)}/turns`, { method: "POST", body: { content: "hello", stream: false } });
     assert.equal(turn.status, 200, await turn.clone().text());
+  });
+
+  // (fails before: yes — a command typed here became another prompt for the remote worker)
+  test("the person here can ask a remote worker's cost but cannot attach a personal session", async () => {
+    await grants({ codingAgents: true });
+    try {
+      const id = await start({ worker: true, model: "coder/fake-a" });
+      /** @param {string} content */
+      const local = async (content) => {
+        const r = await there.api(`${S(id)}/turns`, { method: "POST", body: { content, stream: false } });
+        assert.equal(r.status, 200, await r.clone().text());
+        return JSON.stringify((await r.json()).content);
+      };
+      assert.match(await local("/cost"), /nothing has been spent/);
+      assert.match(await local("/Resume 3716601d"), /worker.*session/i);
+      await refused(await agents(`${S(id)}/turns`, { method: "POST", body: { content: "/cost", stream: false } }), 400, /commands/);
+    } finally {
+      await grants({ codingAgents: false });
+    }
+  });
+
+  // (fails before: yes — a remote worker was treated as a regular Codex chat, on the Default profile too)
+  test("a paired Codex worker stays on the receiving machine's separate account through follow-ups", async () => {
+    await grants({ codingAgents: true });
+    try {
+      /** @param {string} id @param {string} content */
+      const send = (id, content) => agents(`${S(id)}/turns`, { method: "POST", body: { content, stream: false } });
+      const blocked = await start({ worker: true, model: "cx/gpt-6-astra" });
+      const answer = await send(blocked, "one");
+      assert.match(await answer.text(), /Share worker history/i);
+      assert.deepEqual(readdirSync(personal), []);
+      const id = await start({ worker: true, model: "cx-staff/gpt-6-astra" });
+      for (const content of ["two", "three"]) {
+        const reply = await send(id, content);
+        assert.equal(reply.status, 200, await reply.clone().text());
+        assert.match(await reply.text(), new RegExp(content));
+      }
+      assert.equal(readdirSync(staff).length, 1);
+      assert.deepEqual(readdirSync(personal), []);
+    } finally {
+      await grants({ codingAgents: false });
+    }
+  });
+
+  // (fails before: yes — a worker was indistinguishable from a user's chat on the receiving machine)
+  test("only a remote worker start marks its own chat for the worker's history", async () => {
+    assert.ok(AGENT_TAKES.includes("worker-sessions"));
+    const id = await start({ worker: true });
+    assert.equal(metaOf(id, ["agentWorker"]).agentWorker, true);
+    for (const other of [await start(), await start({ lead: LEAD })])
+      assert.equal(metaOf(other, ["agentWorker"]).agentWorker, undefined);
+    for (const bad of [{ worker: "true" }, { worker: false }, { worker: true, lead: LEAD }])
+      await refused(await agents("/api/sessions", { method: "POST", body: { cwd: project, model: MODEL, ...bad } }), 400, /worker/);
+    await refused(await there.api("/api/sessions", { method: "POST", body: { cwd: project, model: MODEL, worker: true } }), 400, /worker/);
   });
 
   // (fails before: yes — a lead was refused them as an unknown field, and taken from anyone else as nothing at all)

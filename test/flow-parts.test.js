@@ -27,6 +27,7 @@ const settled = async (n = 20) => {
 function registryWorld({ most = 1, answer = "PLAN: a tray first." } = {}) {
   const w = {
     /** @type {Map<string, () => void>} */ gates: new Map(),
+    /** @type {string | null} */ workerProblem: null,
     /** @type {string[]} */ posted: [],
     /** @type {any[][]} */ held: [],
     /** @type {any[]} */ marks: [],
@@ -55,6 +56,7 @@ function registryWorld({ most = 1, answer = "PLAN: a tray first." } = {}) {
       view: async () => ({ text: "", turns: 0 }),
       brief: async () => null,
       modelProblem: () => null,
+      workerProblem: () => w.workerProblem,
       modelFacts: (name) => ({ problem: null, limit: null, at: { upstream: "zai", model: name }, seen: null }),
       agentOf: () => null,
       mark: (_chainId, m) => {
@@ -95,6 +97,34 @@ describe("the registry takes a flow's box (F2)", () => {
     await w.finish(a.id);
     assert.deepEqual(w.posted, [a.id, b.id], "a seat freed: the waiting box started");
     await w.finish(b.id);
+  });
+
+  // (fails before: yes — the last seat vanished and the queued box kept waiting forever)
+  test("a queued box whose worker account was blocked ends with the reason before sending", async () => {
+    const w = registryWorld({ most: 1 });
+    const a = /** @type {any} */ (w.registry.launch(BOX("pm")));
+    const b = /** @type {any} */ (w.registry.launch(BOX("designer")));
+    await settled();
+    assert.ok(w.registry.get(b.id)?.waiting);
+    w.workerProblem = "Shared history blocked";
+    await w.finish(a.id);
+    assert.deepEqual(w.posted, [a.id]);
+    assert.equal(w.registry.get(b.id)?.status, "failed");
+    assert.equal(await b.room, false);
+    assert.equal((await b.done).error, w.workerProblem);
+    w.workerProblem = null;
+    const c = /** @type {any} */ (w.registry.launch(BOX("designer")));
+    await w.finish(c.id);
+    assert.deepEqual(w.posted, [a.id, c.id], "only the fresh launch took the seat");
+    const retry = w.registry.followUp(b.id, { chainId: "c1", prompt: "", again: true });
+    assert.ok(retry.ok);
+    await settled();
+    assert.equal(w.registry.get(b.id)?.waiting, null, "an explicit retry occupies its slot");
+    const d = /** @type {any} */ (w.registry.launch(BOX("pm")));
+    await settled();
+    assert.deepEqual(w.posted, [a.id, c.id, b.id]);
+    await w.finish(b.id);
+    await w.finish(d.id);
   });
 
   // (fails before: yes — its report ended "held": kept aside for the developer's Send, among the 20 a chat keeps)

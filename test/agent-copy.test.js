@@ -19,7 +19,7 @@ import { CARRY_WORDS } from "../src/core/context-words.js";
 import { CARRY_FORMS, KNOBS, RESULTS_BY_FORM } from "../src/services/session-settings.js";
 import { callsOf, renderTurn, shapeAt } from "../src/app/sessions/shapes.js";
 import { afterOwnCompaction, compactionHead, copyTurns, copyWindow, cutTurn, earlierOf, keptTurn, leadOf, madeDuring, ofCopyAlone, ownCompactionMark, ownWriter, ROUNDS_LINE, sessionsWentOn, standsFor } from "../src/app/sessions/compaction.js";
-import { copyBehind, followOwnCompaction } from "../src/app/sessions/agent-copy.js";
+import { followOwnCompaction } from "../src/app/sessions/agent-copy.js";
 import { agentHeld, seenBy } from "../src/app/sessions/agent-line.js";
 import { openWords } from "../src/app/agent/still-open.js";
 import { createAgentRun } from "../src/app/agent-run.js";
@@ -957,75 +957,61 @@ describe("through the app", () => {
   /** A first message long enough that a summary of its turn makes the copy smaller (a summary is guessed at 1,000 tokens or more). */
   const LONG_ONE = `one ${"word ".repeat(1500)}`.trim();
 
-  // (fails before: yes — where the agent handed no summary over, Filament's copy kept every turn, whatever it grew to)
-  test("an agent that hands no summary over (Codex): Filament writes the copy's summary once the turn has ended — a row of the copy alone — and the thread goes on, told its place once", async () => {
+  test("Codex compacts without a summary: its thread continues and the full copy stays available at no charge", async () => {
     const id = await open("cx/gpt-6-astra");
     await say(id, LONG_ONE);
     up.received.length = 0;
     const two = await say(id, "~compact two");
-    assert.ok(
-      two.notes.includes("acp: Codex compacted its own context during the turn and handed no summary over: Filament's copy keeps this turn, and a summary of the turns before it is written for the copy once the turn has ended, where a model can write it and they weigh more than a summary would (context.compaction.follow)"),
-      two.notes.join("\n"),
-    );
-    const [row, ...more] = await until(async () => (rows(id).length ? rows(id) : null), "the copy's row");
-    assert.deepEqual(more, []);
-    assert.deepEqual([row.method, row.kind, row.window, row.from_turn, row.to_turn], ["summary", "plain", "harness", 1, 1]);
-    assert.deepEqual([row.detail.copy, row.detail.by, row.detail.model, row.detail.how, row.detail.attached], ["agent", "Codex", "m-1", "call", undefined]);
-    // The compaction model read turn 1, and not the turn the agent compacted in.
-    const read = JSON.stringify(up.received.at(-1)?.body.messages);
-    assert.ok(/## Turn 1\\nUser: one/.test(read) && !read.includes("## Turn 2"), read.slice(0, 600));
-    // The copy: Filament's summary, then turn 2 as it was said. Codex takes Filament's tools, filament_recall among them:
-    // the summary with nothing brought back after it says the turn comes back through it (the owner's of 11-09, D6).
+    assert.ok(two.notes.includes("acp: Codex compacted its own context during the turn and handed no summary over: Filament's copy keeps the turns as they were"), two.notes.join("\n"));
     const copy = (await copyOf(id, "three")).map(shown);
-    assert.deepEqual([copy.length, copy[0], copy[1], copy[2], copy[4]], [5, "user:[Filament compacted turn 1 into the summary below. Carry on from it where the conversation stands, without recapping it.]\nLoop here.|[Filament: Turn 1 comes back word for word with filament_recall({ turn: 1 }).]", "assistant:Understood — I continue from that summary.", "user:~compact two", "user:three"], copy.join("\n"));
-    // The page: the row after the turn it reaches, said for what it is, with no Undo; the agent holds what it held.
+    assert.deepEqual([copy.length, copy[0], copy[2], copy[4]], [5, "user:" + LONG_ONE, "user:~compact two", "user:three"]);
+    for (const text of ["three", "four"]) {
+      const { notes } = await say(id, text);
+      assert.ok(notes.some((n) => /^codex: thread \w+ reused/.test(n)), notes.join("\n"));
+      assert.ok(!notes.some((n) => /fresh|another assistant|turns it missed|its place in the copy/.test(n)), notes.join("\n"));
+    }
+    assert.deepEqual(rows(id), []);
+    assert.deepEqual((await json("/api/sessions/holders")).compacting, []);
+    assert.equal(up.received.filter((c) => JSON.stringify(c.body?.messages).includes("## Turn")).length, 0);
+  });
+
+  test("no delayed copy summary when later turns make the history larger", async () => {
+    const id = await open("cx/gpt-6-astra");
+    await say(id, "one");
+    up.received.length = 0;
+    for (const words of ["~compact two", "three", LONG_ONE, "five", "six"]) {
+      await say(id, words);
+      assert.deepEqual(rows(id), []);
+      assert.ok(!up.received.some((c) => JSON.stringify(c.body?.messages ?? "").includes("## Turn 1")));
+    }
+  });
+
+  test("a saved copy summary remains readable and never moves a live Codex thread", async () => {
+    const id = await open("cx/gpt-6-astra");
+    await say(id, LONG_ONE);
+    await say(id, "two");
+    const row = /** @type {any} */ (shim.app.memory.archive).addCompaction(id, {
+      fromTurn: 1, toTurn: 1, method: "summary", kind: "plain", window: "harness",
+      summaryText: "Already written", detail: { by: "Codex", copy: "agent", model: "m-1", how: "call" },
+    });
+    const copy = (await copyOf(id, "three")).map(shown);
+    assert.match(copy[0], /Already written/);
+    assert.equal(copy[2], "user:two");
     const tr = await json(`${at(id)}/transcript`);
-    const [b] = tr.boundaries.filter((/** @type {any} */ x) => x.type === "compaction");
+    const [b] = tr.boundaries.filter((x) => x.type === "compaction");
     assert.deepEqual([b.afterTurn, b.fromTurn, b.toTurn, b.method, b.undoable], [1, 1, 1, "summary", false]);
     assert.equal(compactionWords(b), "turn 1 compacted into one summary for Filament's copy alone (Codex compacted its own context and handed no summary over): Codex's own session goes on as it is");
     const undo = await shim.api(`${at(id)}/compactions/${row.id}/undo`, { method: "POST" });
     assert.equal(undo.status, 409, await undo.clone().text());
     const pv = await json(`${at(id)}/compose?dry=1`);
-    assert.deepEqual(pv.compactions.map((/** @type {any} */ c) => [c.method, c.undoable, c.detail.copy]), [["summary", false, "agent"]]);
-    assert.equal(pv.current.compactedSince, false, "nothing the agent holds changed");
-    // The next turns: the same thread, told its place in the copy once, and no second summary of what is followed.
+    assert.deepEqual(pv.compactions.map((c) => [c.method, c.undoable, c.detail.copy]), [["summary", false, "agent"]]);
+    assert.equal(pv.current.compactedSince, false);
     const three = await say(id, "three");
     assert.ok(three.notes.some((n) => /^codex: thread \w+ reused/.test(n)), three.notes.join("\n"));
     assert.ok(three.notes.includes("codex: Filament's copy of the chat starts from a summary written since this thread's last prompt, while the thread went on: its place in the copy is the harness's count"), three.notes.join("\n"));
-    assert.ok(!three.notes.some((n) => /fresh|another assistant|turns it missed/.test(n)), three.notes.join("\n"));
     const four = await say(id, "four");
     assert.ok(four.notes.some((n) => /^codex: thread \w+ reused/.test(n)) && !four.notes.some((n) => /its place in the copy/.test(n)), four.notes.join("\n"));
     assert.equal(rows(id).length, 1);
-  });
-
-  // (fails before: yes — the copy's summary was written whatever the turns weighed: a model call that left a small
-  // copy larger than the turns it stood for)
-  test("a copy too small to gain from a summary keeps its turns: nothing is written until the turns behind the newest outweigh one", async () => {
-    const id = await open("cx/gpt-6-astra");
-    await say(id, "one");
-    up.received.length = 0;
-    await say(id, "~compact two");
-    await say(id, "three");
-    const asked = () => up.received.some((/** @type {any} */ r) => JSON.stringify(r.body?.messages ?? "").includes("## Turn 1"));
-    assert.deepEqual([rows(id), asked()], [[], false], "three turns of a few words: no summary, no call");
-    await say(id, `four ${"word ".repeat(1500)}`.trim());
-    assert.deepEqual([rows(id), asked()], [[], false], "the long turn is the newest: it stays as it was said, and the ones behind it are small");
-    await say(id, "five");
-    const [row, ...more] = await until(async () => (rows(id).length ? rows(id) : null), "the copy's row");
-    assert.deepEqual(more, []);
-    assert.deepEqual([row.from_turn, row.to_turn, row.detail.copy, row.detail.by], [1, 4, "agent", "Codex"]);
-    assert.ok(row.detail.before > 1000, "what it read: the turns that outweigh a summary");
-  });
-
-  test("the session that keeps every turn (context.compaction.follow off): no row, the copy keeps the turns as Words, and the record says so", async () => {
-    const id = await open("cx/gpt-6-astra", { compaction: { model: "m-1", follow: false } });
-    await say(id, "one");
-    const two = await say(id, "~compact two");
-    assert.ok(two.notes.includes("acp: Codex compacted its own context during the turn and handed no summary over: Filament's copy keeps the turns as they were (context.compaction.follow is off)"), two.notes.join("\n"));
-    await say(id, "three");
-    assert.deepEqual(rows(id), []);
-    const copy = (await copyOf(id, "four")).map(shown);
-    assert.deepEqual([copy.length, copy[0], copy[2], copy[4], copy[6]], [7, "user:one", "user:~compact two", "user:three", "user:four"], copy.join("\n"));
   });
 
   // (fails before: yes — every form of a fresh start weighed a turn's calls a line each at the least)
@@ -1039,32 +1025,6 @@ describe("through the app", () => {
     assert.equal(pv.current.form, "words");
     assert.equal(pv.current.tokens, words.tokens);
   });
-});
-
-// ---- C29: the copy's own summary, where the agent hands none over ---------------------------------------------------
-
-// (fails before: yes — nothing said the copy was behind: where the agent handed no summary over, the copy kept every turn)
-test("copyBehind: the agent compacted where the copy's head has not reached, and handed no summary — in a turn, or on request; followed once the head reaches the turn before", () => {
-  const turns = [1, 2, 3, 4, 5].map((n) => ({ n, meta: n === 4 ? { ownCompaction: { by: "Codex", left: "unsaid" } } : {} }));
-  const row = (/** @type {any} */ o) => ({ id: 1, from_turn: 1, kind: "plain", window: "harness", method: "summary", text: "S", detail: {}, ...o });
-  assert.deepEqual(copyBehind({ turns, compactions: [] }), { by: "Codex" }, "in turn 4: the copy holds turns 1–3 behind it");
-  assert.deepEqual(copyBehind({ turns, compactions: [row({ to_turn: 2 })] }), { by: "Codex" });
-  assert.equal(copyBehind({ turns, compactions: [row({ to_turn: 3 })] }), null, "the head reaches turn 3: followed, turn 4 stays as it was said");
-  assert.equal(copyBehind({ turns: turns.slice(0, 3), compactions: [] }), null, "no compaction of the agent's");
-  assert.equal(copyBehind({ turns: [{ n: 1, meta: { ownCompaction: { by: "Codex", left: "unsaid" } } }], compactions: [] }), null, "in the first turn: nothing before it");
-  // On request, at the line: a row of the method own with no text.
-  const own = { id: 2, from_turn: 1, to_turn: 5, kind: "manual", window: "harness", method: "own", text: null, detail: { by: "Cursor", how: "agent-own" } };
-  const plain = turns.map((t) => ({ n: t.n, meta: {} }));
-  assert.deepEqual(copyBehind({ turns: plain, compactions: [own] }), { by: "Cursor" });
-  assert.equal(copyBehind({ turns: plain, compactions: [own, row({ id: 3, to_turn: 4 })] }), null);
-  assert.equal(copyBehind({ turns: plain, compactions: [{ ...own, text: "ITS SUMMARY" }] }), null, "it handed its summary over: the copy starts from that");
-  // (fails before: yes — HarnessV4_Tasks C29: an own compaction's summary behind the copy's start was opened to know
-  // it had one) A row the copy's start is past is not asked for its text.
-  const past = { ...own, id: 1, to_turn: 3, get text() { throw new Error("opened a summary behind the copy's start"); } };
-  assert.equal(copyBehind({ turns: plain, compactions: [past, row({ id: 3, to_turn: 4 })] }), null);
-  // Stopped by the person: nothing up to there asks again; the agent's next compaction does.
-  assert.equal(copyBehind({ turns, compactions: [], held: 3 }), null);
-  assert.deepEqual(copyBehind({ turns: [...turns, { n: 6, meta: { ownCompaction: { by: "Codex", left: "unsaid" } } }], compactions: [], held: 3 }), { by: "Codex" });
 });
 
 // (fails before: yes — a row of the copy alone was one of two things, by `detail.during`)

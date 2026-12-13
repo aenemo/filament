@@ -388,6 +388,119 @@ test("a run here of a turn there that the last stop left open is ended at the ne
 // none, which refused the message; a folder there that machine's fence keeps from this machine's agents was read as an
 // old Filament's answer, and the launch went to a clone; a read of the asks there that failed was never made again)
 describe("what that machine takes and keeps", () => {
+  // (fails before: yes — the sender passed only the effort, and could silently lose Standard)
+  test("Codex speed reaches a paired worker on every message and only its own receipt comes back", async () => {
+    const starts = /** @type {any[]} */ ([]);
+    const turns = /** @type {any[]} */ ([]);
+    const client = {
+      state: { takes: ["worker-sessions", "codex-speed", "mode"] },
+      post: async (/** @type {string} */ path, /** @type {any} */ body) => {
+        if (path === "/sessions") starts.push(body);
+        return { id: "c1", model: "cxw" };
+      },
+      stream: async (/** @type {string} */ _p, /** @type {any} */ body, /** @type {(e: string, d: any) => void} */ onEvent) => {
+        turns.push(body);
+        const codexSpeed = { choice: body.workerSpeed?.choice, thread: "fast", served: null, extra: "discard" };
+        onEvent(...runEvent({ n: 1, type: "run-end", status: "done", summary: { codexSpeed } }));
+      },
+      get: async () => ({ asks: [] }),
+    };
+    const remote = { ...onBox(), effort: "high" };
+    const agents = createRemoteAgents({ machines: oneMachine(client), wait: async () => {} });
+    const options = { content: [{ type: "text", text: "go" }], signal: new AbortController().signal, mode: "read-only" };
+    for (const codexSpeed of ["standard", "fast", "inherit"]) {
+      const result = await agents.turn(remote, { ...options, codexSpeed });
+      assert.deepEqual(turns.at(-1).workerSpeed, { choice: codexSpeed, inherited: false });
+      assert.equal(turns.at(-1).settingsPatch, undefined);
+      assert.deepEqual(result.codexSpeed, { choice: codexSpeed, thread: "fast", served: null });
+    }
+    assert.equal(starts.length, 1);
+    assert.deepEqual(starts[0].settings, { model: { effort: "high" }, loop: { permissions: "read-only" } });
+    client.state.takes = ["worker-sessions", "mode"];
+    for (const codexSpeed of ["fast", "standard"]) {
+      for (const chat of [remote, onBox()]) await assert.rejects(agents.turn(chat, { ...options, codexSpeed }), /update Filament on Box.*new worker/i);
+    }
+    assert.equal(starts.length, 1);
+    assert.equal(turns.length, 3);
+    await agents.turn(remote, { ...options, codexSpeed: "inherit" });
+    assert.equal(turns.at(-1).settingsPatch, undefined);
+    await agents.turn(onBox(), { ...options, inheritedSpeed: "fast" });
+    assert.equal(turns.at(-1).workerSpeed, undefined, "older peers run unrelated workers as before");
+    assert.match(await agents.machinesText(), /own Codex speed/);
+    client.state.takes.push("codex-speed");
+    const other = onBox();
+    await agents.turn(other, options);
+    assert.equal(starts.at(-1).settings.model, undefined, "preserve the machine's own defaults");
+    assert.equal(turns.at(-1).settingsPatch, undefined);
+    await agents.turn(other, { ...options, inheritedSpeed: "standard" });
+    assert.deepEqual(turns.at(-1).workerSpeed, { choice: "standard", inherited: true });
+    assert.equal(turns.at(-1).settingsPatch, undefined);
+    await agents.turn(other, options);
+    assert.equal(turns.at(-1).workerSpeed, undefined, "the next turn uses its own machine's default");
+    assert.equal(turns.at(-1).settingsPatch, undefined);
+  });
+
+  // (fails before: yes — a global choice of Inherit left the other machine’s Fast override in effect)
+  test("Codex speed distinguishes a global Inherit choice from an untouched setting on a paired launch", async () => {
+    const sent = /** @type {any[]} */ ([]);
+    const client = {
+      state: { takes: ["mode", "worker-sessions", "codex-speed"] },
+      post: async () => ({ id: "c1", model: "cx/one" }),
+      get: async () => ({ asks: [] }),
+      stream: async (/** @type {string} */ _p, /** @type {any} */ body, /** @type {(e: string, d: any) => void} */ onEvent) => {
+        sent.push(body.workerSpeed?.choice);
+        onEvent(...runEvent({ n: 1, type: "run-end", status: "done", summary: {} }));
+      },
+    };
+    for (const from of ["default", "session", "global"]) {
+      const registry = createSubagentRegistry({
+        config: () => /** @type {any} */ ({ agentLoop: {}, upstreams: [{ type: "codex", id: "cx", enabled: true }] }),
+        log: () => {},
+        events: { publish: () => {} },
+        runs: null,
+        context: /** @type {any} */ ({
+          settings: () => ({ model: { name: "cx/one", codexSpeed: "inherit" }, subagents: {}, loop: { permissions: "edit" } }),
+          settingFrom: () => from, agentOf: () => "cx", modelProblem: () => null,
+          session: () => ({ cwd: process.cwd(), model: "cx/one" }), loadThreads: () => [],
+        }),
+        machines: oneMachine(client),
+      });
+      const door = registry.openTurn({ chainId: "speed", runId: "speed-" + from, cwd: process.cwd(), mode: "edit", model: "cx/one", thinking: null, fork: null });
+      try {
+        const res = await door.subagents.run({ id: "toolu_speed", input: { machine: "Box", cwd: "/w", description: "Read there", prompt: "Read.", run_in_background: false }, emit: () => {}, signal: null });
+        assert.equal(res.ok, true, res.text);
+      } finally {
+        door.close();
+      }
+    }
+    assert.deepEqual(sent, [undefined, "inherit", "inherit"]);
+  });
+
+  // (fails before: yes — a worker start carried no purpose)
+  test("a worker identifies itself to a machine that takes the distinction", async () => {
+    for (const takes of [[], ["worker-sessions"]]) {
+      const starts = /** @type {any[]} */ ([]);
+      const client = {
+        state: { takes },
+        post: async (/** @type {string} */ path, /** @type {any} */ body) => {
+          if (path === "/sessions") starts.push(body);
+          return { id: "c1", model: "m-1" };
+        },
+        stream: async (/** @type {string} */ _p, /** @type {any} */ _b, /** @type {(e: string, d: any) => void} */ onEvent) => {
+          onEvent(...runEvent({ n: 1, type: "run-end", status: "done", summary: {} }));
+        },
+        get: async () => ({ asks: [] }),
+      };
+      const remote = onBox();
+      const agents = createRemoteAgents({ machines: oneMachine(client), wait: async () => {} });
+      assert.equal((await agents.machinesText()).includes("Codex Recents"), !takes.length);
+      for (const text of ["go", "go on"])
+        await agents.turn(remote, { content: [{ type: "text", text }], signal: new AbortController().signal });
+      assert.equal(starts.length, 1);
+      assert.equal(starts[0].worker, takes.length ? true : undefined);
+    }
+  });
+
   test("a changed mode goes with a follow-up only where that machine takes a mode", async () => {
     /** @type {any[]} */
     const bodies = [];
@@ -919,7 +1032,23 @@ describe("a sub-agent on another machine", () => {
       cfg.agentLoop = { ...cfg.agentLoop, enabled: true, permissions: "edit", roots: [], readerModel: "" };
     };
     // Memory on here: a turn of a chat here keeps its rounds, which a patch of a turn is read from.
-    two = await startTwoMachines({ here: { configure: models, memory: true }, there: { configure: models } });
+    const host = (/** @type {any} */ cfg) => {
+      models(cfg);
+      cfg.sessions = { ...cfg.sessions, defaults: { model: { codexSpeed: "fast" } } };
+      cfg.upstreams.push({ id: "cxw", name: "cxw", type: "codex", enabled: true, acp: {
+        command: process.execPath, args: [join(process.cwd(), "test", "fixtures", "fake-codex-app-server.mjs")], home: join(base, "worker-profile"),
+        env: { FAKE_CODEX_HOOKS: "0", FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1", FAKE_CODEX_CALLS: join(base, "speed.jsonl") }, cwdDefault: thereMain, permissions: "allow-all",
+      } });
+      cfg.routes.push({ match: "cxw-*", upstream: "cxw", upstreamModel: "gpt-6-astra", enabled: true });
+      cfg.upstreams.push({ id: "cxshared", name: "cxshared", type: "codex", enabled: true, acp: {
+        command: process.execPath, args: [join(process.cwd(), "test", "fixtures", "fake-codex-app-server.mjs")],
+        env: { CODEX_HOME: join(base, "shared-profile"), FAKE_CODEX_HOOKS: "0", FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1", FAKE_CODEX_CALLS: join(base, "shared.jsonl") }, cwdDefault: thereMain, permissions: "allow-all",
+      } });
+      cfg.routes.push({ match: "cxshared-*", upstream: "cxshared", upstreamModel: "gpt-6-astra", enabled: true });
+    };
+    mkdirSync(join(base, "worker-profile"), { recursive: true });
+    mkdirSync(join(base, "shared-profile"), { recursive: true });
+    two = await startTwoMachines({ here: { configure: models, memory: true }, there: { configure: host } });
     registry = /** @type {any} */ (two.here.app).subagents;
     // The agents' device, minted by here's full device and switched on by there's own computer; kept here as the
     // desktop app keeps it, sealed in remotes.json.
@@ -1591,6 +1720,107 @@ describe("a sub-agent on another machine", () => {
     assert.equal(its.effective?.loop?.permissions, "read-only");
   });
 
+  /** A fresh registry on this side, reading only the saved thread. @param {any} thread */
+  const restartWith = (thread) => createSubagentRegistry({ config: () => ({ agentLoop: {} }), log: () => {}, events: { publish: () => {} }, runs: null, context: /** @type {any} */ ({ loadThreads: () => [structuredClone(thread)], settings: () => ({ subagents: {}, loop: { permissions: "edit" } }), session: () => ({ cwd: hereRepo, model: "m-1" }), mark: (/** @type {string} */ _c, /** @type {any} */ m) => m }), machines: createMachines({ dataDir: two.here.dataDir }) });
+
+  // (fails before: yes — a paired launch dropped the explicitly named worker model's row)
+  test("Codex speed on a named remote worker row stays on the same chat there through a follow-up", async () => {
+    const patch = (/** @type {any} */ body) => two.here.api(`/api/sessions/${encodeURIComponent(chainId)}/settings`, { method: "PATCH", body });
+    const allow = async (/** @type {boolean} */ codingAgents) => {
+      const r = await two.there.api(`/api/remote/devices/${encodeURIComponent(deviceId)}`, { method: "PATCH", body: { grants: { codingAgents } } });
+      assert.equal(r.status, 200);
+    };
+    const set = await patch({ patch: { subagents: { byCard: { reviewer: [{ model: "other/cxw-1", codexSpeed: "fast" }, { model: "cxw-1", codexSpeed: "standard" }] } } } });
+    assert.equal(set.status, 200, await set.clone().text());
+    try {
+      await allow(true);
+      const res = await call({ machine: "Workstation", cwd: thereMain, subagent_type: "reviewer", description: "Named remote speed", prompt: "Look around.", model: "cxw-1", run_in_background: false });
+      assert.equal(res.ok, true, res.text);
+      const sa = registry.list(chainId).find((/** @type {any} */ s) => s.description === "Named remote speed");
+      const at = `/api/sessions/${encodeURIComponent(String(sa.remote.chat))}/settings`;
+      const speed = async () => (await (await two.there.api(at)).json()).effective.model.codexSpeed;
+      const starts = () => readFileSync(join(base, "speed.jsonl"), "utf8").trim().split(/\r?\n/).map((line) => JSON.parse(line)).filter((m) => m.method === "turn/start");
+      assert.equal(await speed(), "fast", "the remote machine keeps its own default");
+      const report = (await (await two.there.api(at + "?speed=1")).json()).codexSpeed;
+      assert.equal(report.worker, true);
+      assert.equal(report.choice, "fast");
+      assert.equal(report.last.choice, "standard");
+      assert.equal(starts().at(-1).params.serviceTierForTurn, "default");
+      const unset = await patch({ unset: ["subagents.byCard"] });
+      assert.equal(unset.status, 200);
+      const saved = /** @type {any} */ (two.here.app).sessions.loadSubagentThreads(chainId).find((/** @type {any} */ t) => t.id === sa.id);
+      assert.equal(saved.codexSpeed, "standard");
+      const restarted = restartWith(saved);
+      const more = restarted.followUp(sa.id, { prompt: "FOLLOW: Look again.", chainId, by: "owner", deliver: false });
+      assert.ok(more.ok, more.ok ? "" : more.error);
+      const out = await more.done;
+      assert.ok(out.ok, String(out.error));
+      assert.match(out.report, /Look again/);
+      assert.equal(await speed(), "fast");
+      assert.deepEqual(starts().map((m) => m.params.serviceTierForTurn), ["default", "default"]);
+      assert.equal(new Set(starts().map((m) => m.params.threadId)).size, 1);
+
+      // A separate worker has no row of its own. After its parent's temporary choice, it follows this machine again.
+      const agents = createRemoteAgents({ machines: createMachines({ dataDir: two.here.dataDir }) });
+      const remote = { ...onBox(), cwd: thereMain, model: "cxw-1", machine: { id: two.remote.machine.id, name: "Workstation" } };
+      const options = { mode: "read-only", signal: new AbortController().signal, content: [{ type: "text", text: "read" }] };
+      const first = await agents.turn(remote, { ...options, inheritedSpeed: "standard" });
+      assert.equal(first.status, "done", first.error ?? undefined);
+      assert.equal(first.codexSpeed?.choice, "standard");
+      const follow = await agents.turn(remote, { ...options, content: [{ type: "text", text: "continue" }] });
+      assert.equal(follow.status, "done", follow.error ?? undefined);
+      assert.equal(follow.codexSpeed?.choice, "fast");
+      assert.deepEqual(starts().slice(-2).map((m) => m.params.serviceTierForTurn), ["default", "priority"]);
+      assert.equal(starts().at(-1).params.threadId, starts().at(-2).params.threadId);
+    } finally {
+      await allow(false);
+      await patch({ unset: ["subagents.byCard"] });
+    }
+  });
+
+  test("a paired worker needs its own history approval on each turn and cannot switch accounts", async () => {
+    const allow = async (/** @type {boolean} */ codingAgents) => {
+      const r = await two.there.api(`/api/remote/devices/${encodeURIComponent(deviceId)}`, { method: "PATCH", body: { grants: { codingAgents } } });
+      assert.equal(r.status, 200);
+    };
+    const share = async (/** @type {boolean} */ shareWorkerHistory) => {
+      const r = await two.there.api("/api/agent-accounts/cxshared", { method: "PATCH", body: { shareWorkerHistory } });
+      assert.equal(r.status, 200, await r.text());
+    };
+    const agents = createRemoteAgents({ machines: createMachines({ dataDir: two.here.dataDir }) });
+    const remote = { ...onBox(), cwd: thereMain, model: "cxshared-1", machine: { id: two.remote.machine.id, name: "Workstation" } };
+    const send = (/** @type {string} */ text) => agents.turn(remote, {
+      mode: "read-only", signal: new AbortController().signal, content: [{ type: "text", text }],
+    });
+    const heard = (/** @type {string} */ name) => {
+      const path = join(base, name);
+      return existsSync(path) ? readFileSync(path, "utf8").trim().split(/\r?\n/).map((line) => JSON.parse(line)).filter((c) => c.method === "turn/start") : [];
+    };
+    const other = heard("speed.jsonl").length;
+    try {
+      await allow(true);
+      await assert.rejects(send("initial blocked review"), /Share worker history.*HTTP 400/i);
+      assert.equal(heard("shared.jsonl").length, 0);
+      await share(true);
+      const accepted = await send("review allowed");
+      assert.equal(accepted.status, "done", accepted.error ?? undefined);
+      assert.equal(heard("shared.jsonl").length, 1);
+      const chat = remote.chat;
+      assert.ok(chat);
+      const preview = await two.there.api("/api/account-priorities/codex/preview", { method: "POST", body: { session: chat } });
+      assert.equal(preview.status, 400, await preview.clone().text());
+      assert.match(await preview.text(), /local chat/);
+      await share(false);
+      await assert.rejects(send("follow-up after revocation"), /Share worker history.*HTTP 400/i);
+      assert.equal(remote.chat, chat);
+      assert.equal(heard("shared.jsonl").length, 1);
+      assert.equal(heard("speed.jsonl").length, other);
+    } finally {
+      await share(false);
+      await allow(false);
+    }
+  });
+
   // (fails before: yes — the review of 12-07: a launch there took the turn's opening mode and its kind's own level, so a
   // builder launched after the chat switched to an orchestrator that only reads ran in that turn's mode there)
   test("a builder launched there after the chat switched to an orchestrator that only reads runs read-only there, as here", async () => {
@@ -1764,7 +1994,7 @@ describe("a sub-agent on another machine", () => {
     const thread = /** @type {any} */ (two.here.app).sessions.loadSubagentThreads(chainId).find((/** @type {any} */ t) => t.id === id);
     assert.ok(thread?.remote?.chat && thread.exchanges.some((/** @type {any} */ x) => !x.outcome), "kept mid-run, its chat there named");
     // This machine after a restart: a registry of its own, reading the thread kept.
-    const restarted = createSubagentRegistry({ config: () => ({ agentLoop: {} }), log: () => {}, events: { publish: () => {} }, runs: null, context: /** @type {any} */ ({ loadThreads: () => [structuredClone(thread)], settings: () => ({ subagents: {}, loop: { permissions: "edit" } }), session: () => ({ cwd: hereRepo, model: "m-1" }), mark: (/** @type {string} */ _c, /** @type {any} */ m) => m }), machines: createMachines({ dataDir: two.here.dataDir }) });
+    const restarted = restartWith(thread);
     assert.equal(restarted.list(chainId).find((s) => s.id === id)?.status, "aborted");
     assert.match(String(restarted.detail(id)?.exchanges.at(-1)?.error), /^Filament restarted before it finished: its turn on Workstation was sent a stop there$/);
     await until(() => /** @type {any} */ (two.there.app).runs.getRun(run)?.endedAt != null, "its run's end there", { timeoutMs: THERE_MS });

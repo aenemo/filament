@@ -191,6 +191,24 @@ export function accountActs(cb, io = {}) {
     if (yes) await word(r, "/sign-out", "Couldn't sign out");
   };
 
+  /** @param {AgentRow} r */
+  const workerHistory = async (r) => {
+    const share = r.workerHistory === "blocked";
+    if (share && !await ask({
+      title: `Share worker history on ${accountName(r)}?`,
+      description: "Codex saves each worker for follow-ups. Workers can appear in Recents in the Codex app. For separate history, use Add account and sign in. Pick its model in the chat's Agents tab under Agents run on. Plain chat plan tasks use the chat model.",
+      confirmLabel: "Share worker history",
+    })) return;
+    await holding(r, async () => {
+      try {
+        const out = await call(`/agent-accounts/${encodeURIComponent(r.upstream)}`, { method: "PATCH", body: { shareWorkerHistory: share } });
+        if (out?.agent) keeper.keep(out.agent);
+      } catch (e) {
+        toast(`Couldn't change worker history: ${errText(e)}`, "err");
+      }
+    });
+  };
+
   /** One of a spent plan's reset credits, asked on the app's sheet. @param {AgentRow} r */
   const resetCredit = (r) => holding(r, async () => void (await cb.useResetCredit(r.upstream)));
 
@@ -211,6 +229,8 @@ export function accountActs(cb, io = {}) {
       state === "in" && r.ways.length > 0 && !gone && !fixed ? { label: "Sign in again…", desc: "As someone else, or afresh", onClick: () => cb.signIn(r.upstream) } : null,
       !gone && state !== "off" && state !== "signing" ? { label: "Turn off", icon: "circleSlash", desc: "Filament stops using it; its sign-in is kept", onClick: () => void word(r, "/off", `Couldn't turn ${accountName(r)} off`) } : null,
       r.added ? { label: "Rename…", onClick: () => rename(r) } : null,
+      r.workerHistory === "blocked" ? { label: "Share worker history…", desc: "Allow workers in Codex Recents", onClick: () => workerHistory(r) } : null,
+      r.workerHistory === "shared" ? { label: "Block shared worker history", desc: "Stop new worker turns here. Keep saved threads.", onClick: () => workerHistory(r) } : null,
       r.added ? { label: "Remove…", variant: "destructive", onClick: () => void remove(r) } : null,
     ].filter(Boolean);
   };

@@ -138,6 +138,25 @@ const ended = (id, sid) =>
 const marksOf = async (id) => ((await (await shim.api(at(id, "/transcript"))).json()).boundaries || []).filter((/** @type {any} */ b) => b.type === "subagent" && b.card);
 const QUESTION = "should a fifth launch queue or fail?";
 
+// (fails before: no — a saved agent's tag belongs to its chat, independent of console pages)
+test("a chat can ask a saved @assistant and keep the answer under its card", async () => {
+  const id = await newSession();
+  const saved = await shim.api("/api/agents", { method: "POST", body: { tag: "assistant", name: "Assistant", goodFor: "Check a queue", thinks: "Look at the limit." } });
+  assert.equal(saved.status, 200, await saved.clone().text());
+  try {
+    const r = await ask(id, { prompt: QUESTION, as: ["@assistant"] });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(r.json.refused, []);
+    await ended(id, r.json.subagents[0].id);
+    const arrival = (await marksOf(id)).find((m) => m.event === "arrival");
+    assert.equal(arrival.card.tag, "assistant");
+    assert.equal(arrival.question, QUESTION);
+    assert.equal(arrival.answer, "Fail, and name the limit.\n\nAssistant SAYS a fifth launch must not wait unseen.");
+  } finally {
+    assert.equal((await shim.api("/api/agents/assistant", { method: "DELETE" })).status, 200);
+  }
+});
+
 // (fails before: yes — `as` took one tag; a list was refused as no JSON object the route knew)
 test("several tags are one request: each agent starts, blind to the others, and the session keeps each question and answer whole", async () => {
   const id = await newSession();

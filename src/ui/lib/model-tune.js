@@ -381,7 +381,7 @@ export function openTune(o, kit) {
         if (id === "auto") delete pend.tools;
         else pend.tools = id === "on";
         changed(true);
-      }, "Tools"), mode === "auto" ? liveNote(() => { const { v, fb } = autoPart("tools", "tools"); return `automatic: ${v.available === false ? "takes none" : "takes them"}, ${v.source ? said("tools", v.source, fb) : "nobody says otherwise"}`; }) : h("span", { class: "tune-src" }, mode === "on" ? "Filament's agent and memory offer it their tools" : "Filament's agent answers on it in words only, memory offers it no tools, and the Assistant refuses it; a client's own tools are still sent as it sent them")));
+      }, "Tools"), mode === "auto" ? liveNote(() => { const { v, fb } = autoPart("tools", "tools"); return `automatic: ${v.available === false ? "takes none" : "takes them"}, ${v.source ? said("tools", v.source, fb) : "nobody says otherwise"}`; }) : h("span", { class: "tune-src" }, mode === "on" ? "Filament's agent and memory offer it their tools" : "Filament's agent answers on it in words only and memory offers it no tools. A client's own tools are still sent as it sent them")));
   };
 
   const windows = () => {

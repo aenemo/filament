@@ -59,7 +59,8 @@ running and updated in the skill **filament-servers**. One check run on every ma
 - **In place**: pressing another machine's chat shows that machine's own page of it beside this computer's left bar;
   what is sent there runs there. **Open full page** shows that machine whole. The Start's *Your other machines* opens a
   project there the same way (its own Start; the first message starts the chat there), and **Open folder…** beside its
-  projects makes a new one, listing that machine's folders. Terminal: `filament chat --machine <name> --folder <path> <message>`.
+  projects makes a new one, listing that machine's folders. `filament chat --machine <name> <message>`
+  starts in **No Project** there. Use `--folder <full path there>` to choose a project.
 - **Needs you**: each waiting ask of another machine (its question, a permission, its sub-agents' asks) has a card with
   one button per answer, a words box and **Open**. A plan, a long command, a secret and changes are answered in the
   chat (**Open**). An answer from a View-only device, a tailnet login or a tunnel with no device is refused: pair as
@@ -89,7 +90,7 @@ running and updated in the skill **filament-servers**. One check run on every ma
 - The chat keeps its mode (else that machine's **New chats start in**) and model; its effort goes where the person
   picked it for this chat or the model's id spells it, else that machine's defaults decide; fast, its window and a
   thinking budget set for it go too. A model that does not answer there stops the send once and names the one it
-  would use. The first message is words alone: attachments, a brief, `/flow`, `/plan`, `/goal`, `/steer-fork` and
+  would use. The first message is words alone: attachments, a brief, `/workflow`, `/plan`, `/goal`, `/steer-fork` and
   @names are refused. So are a new worktree in **Works in** and a chat handed from a Space.
 - One copy holds one chat. A turn of a chat whose copy went is refused; the next new chat there sends a fresh copy.
 - The machine must allow it. Here: **Agents** on its card, on the line "What this machine may do on <name>" (Run on
@@ -108,6 +109,12 @@ running and updated in the skill **filament-servers**. One check run on every ma
   would not take. A sub-agent's copy on another machine comes back by its own apply, not Bring back.
 
 ## Agents, commands and models on another machine
+
+A Codex worker uses the receiving machine's account and history settings. Check `list_machines` before starting.
+If it warns that workers run as chats, they can appear in Codex Recents. For separate history, update Filament
+on both machines and select a model from a separate Codex profile on the receiving machine.
+Worker speed is sent per turn. Without a preference the receiving machine uses its own defaults. If the
+machine list warns that speed cannot be passed, update Filament there before using explicit Standard or Fast.
 
 - **The agent tool**: `list_machines: true` lists the machines with their system, load, memory, GPU and clones;
   `machine` runs a sub-agent there, `cwd` picks a folder there (with none: its own copy of this folder), `changes`

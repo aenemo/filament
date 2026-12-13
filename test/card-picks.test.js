@@ -18,12 +18,13 @@ describe("card picks", () => {
   });
 
   // (fails before: yes — the owner's of 12-07: a switch carried nothing without the person's answer on its card)
-  test("into Filament's loop: as it is where it fits; past the line a warm handoff, else the instant fold within its line, else the side model, else as it is", () => {
+  test("into Filament's loop: send if it fits, then a fitting instant fold, warm handoff or side model", () => {
     const q = { loop: true, usable: 100_000, held: 80_000, handoff: { way: "summary", by: "m-1", cache: warm }, side: { way: "side", by: "side-1", cache: null }, fold: { after: 30_000, turns: 4, now: 150_000, instant: true } };
     assert.equal(switchPick(q), "send", "it fits under the line");
     assert.equal(switchPick({ ...q, usable: null }), "send", "no window known: it counts as fitting");
     const past = { ...q, held: 150_000 };
-    assert.equal(switchPick(past), "handoff", "the model that answered last, from its warm cache");
+    assert.equal(switchPick(past), "fold", "a fitting instant fold needs no writer");
+    assert.equal(switchPick({ ...past, fold: { ...q.fold, after: q.usable } }), "handoff", "a fold right at the line still needs room");
     assert.equal(switchPick({ ...past, handoff: { ...q.handoff, cache: cold } }), "fold", "a cold cache reads it all again: not chosen for you");
     assert.equal(switchPick({ ...past, handoff: null, fold: { ...q.fold, instant: false } }), "side", "a fold past the instant line is never chosen for you");
     assert.equal(switchPick({ ...past, handoff: null, fold: { ...q.fold, after: 120_000 } }), "side", "a fold that would not fit either");
@@ -68,6 +69,9 @@ describe("card picks", () => {
   test("fullestFitting: from where it starts, down; a form nobody weighed fits", () => {
     const forms = { plain: { tokens: 90 }, "fold+2": { tokens: 60 }, fold: { tokens: 40 }, words: { tokens: 10 } };
     assert.equal(fullestFitting(forms, { start: "plain", usable: 50 }), "fold");
+    for (const [usable, expected] of [[99, "fold+2"], [100, "fold+2"], [101, "plain"]]) {
+      assert.equal(fullestFitting(forms, { start: "plain", usable: Number(usable), own: 10 }), expected);
+    }
     assert.equal(fullestFitting(forms, { start: "fold+2", usable: 50, own: 20 }), "words");
     assert.equal(fullestFitting(forms, { start: "plain", usable: 5 }), null);
     assert.equal(fullestFitting({}, { start: "plain", usable: 5 }), "plain");

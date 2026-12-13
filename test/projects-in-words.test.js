@@ -1,7 +1,7 @@
 // @ts-check
 // HarnessV3-Launch LD-D8 (F12): a project is shown in words — its folder's name, with the folder and the id in its
 // tooltip — wherever the dashboard names one: Home's Where you left off, Memory → Sessions (the detail and its export),
-// the always-allow offers and Usage's By project, and the Assistant's usage answer. And By project is filled: every
+// the always-allow offers and Usage's By project. And By project is filled: every
 // request memory situates in a folder books on that folder's project (the record never said which, so the table had
 // said "Nothing yet" since it was built).
 import { test, describe, before, after } from "node:test";
@@ -14,7 +14,6 @@ import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 import { projectIdOf } from "../src/core/project-id.js";
 import { projectWords } from "../src/ui/lib/format.js";
-import { Assistant } from "../src/app/assistant.js";
 import { UsageStore } from "../src/services/records.js";
 
 const read = (/** @type {string} */ f) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", f), "utf8");
@@ -128,21 +127,6 @@ describe("a project's spend is booked on it, and every page names it", () => {
     assert.equal(it.projectName, "infra");
     assert.equal(projectIdOf(it.projectCwd), pid);
   });
-});
-
-// (fails before: yes — the Assistant read By project as ids under the name `name`)
-test("the Assistant's usage answer names each project and keeps its id", async () => {
-  const u = new UsageStore({ dataDir: ".", options: { logFile: "", broadcast: false, keepLastRequests: 5 } });
-  const r = u.start({ format: "anthropic", model: "m", upstream: "u1", ua: "claude-cli/2.1" });
-  r.memory = { project: "abc123def456" };
-  u.finish(r, { status: "ok", httpStatus: 200, tokens: { input: 10, output: 5 } }, {});
-  const named = (/** @type {string} */ id) => (id === "abc123def456" ? { id, name: "shop-api", cwd: "H:/work/shop-api" } : null);
-  const a = new Assistant(/** @type {any} */ ({ getConfig: () => ({}), usage: u, memory: { projectNamed: named } }));
-  const out = await a.runTool(/** @type {any} */ ({ draft: {} }), "get_usage", {});
-  assert.deepEqual(out.byProject, [{ project: "abc123def456", name: "shop-api", cwd: "H:/work/shop-api", requests: 1, errors: 0, cost: 0, output: 5 }]);
-  const bare = new Assistant(/** @type {any} */ ({ getConfig: () => ({}), usage: u }));
-  const out2 = await bare.runTool(/** @type {any} */ ({ draft: {} }), "get_usage", {});
-  assert.deepEqual(out2.byProject, [{ project: "abc123def456", requests: 1, errors: 0, cost: 0, output: 5 }], "no memory, no names: the id still says which");
 });
 
 // (fails before: yes — the summary had no way to name its projects)

@@ -169,7 +169,7 @@ export function atSend(choice, place, places, { saw = null, model = "", told = n
 }
 
 /** The held knobs a Run on chat takes there (`runOnTune`); the Start's others are refused (`runOnStart`). */
-const TUNED = new Set(["model.effort", "model.fast", "model.flex", "model.window", "model.thinking.budget"]);
+const TUNED = new Set(["model.effort", "model.fast", "model.flex", "model.codexSpeed", "model.window", "model.thinking.budget"]);
 
 /**
  * A new chat's tuning as the desk bridge's `create` takes it there: its effort, and the held tuning as the create
@@ -180,13 +180,14 @@ const TUNED = new Set(["model.effort", "model.fast", "model.flex", "model.window
  * @param {string} effort  the composer's @param {Record<string, any>} held  the composer's held tuning
  * @param {Record<string, any> | null} [board]  the Start board's held changes
  * @param {boolean} [picked]  the effort was picked in the chat, or its model's ids spell the level
- * @returns {{ effort?: string | null, fast?: true, flex?: true, window?: number, thinking?: number }}
+ * @returns {{ effort?: string | null, fast?: true, flex?: true, codexSpeed?: string, window?: number, thinking?: number }}
  */
 export function runOnTune(effort, held, board = null, picked = false) {
   const h = { ...(held || {}), ...Object.fromEntries(Object.entries(board || {}).filter(([k]) => TUNED.has(k))) };
   const e = typeof h["model.effort"] === "string" && h["model.effort"] ? h["model.effort"] : picked ? effort || null : undefined;
   return {
     ...(e !== undefined ? { effort: e ? String(e) : null } : {}),
+    ...(["inherit", "standard", "fast"].includes(h["model.codexSpeed"]) ? { codexSpeed: h["model.codexSpeed"] } : {}),
     ...(h["model.fast"] === true ? { fast: /** @type {true} */ (true) } : {}),
     ...(h["model.flex"] === true ? { flex: /** @type {true} */ (true) } : {}),
     ...(Number.isInteger(h["model.window"]) && h["model.window"] > 0 ? { window: h["model.window"] } : {}),

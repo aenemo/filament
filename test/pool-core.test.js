@@ -34,12 +34,12 @@ describe("a stored pool", () => {
   });
 
   test("what is wrong with one, in words: no list, no row, too many, a row that is no row, a model twice — an old row's seats, whatever they say, are none of it", () => {
-    assert.match(String(poolProblem("glm")), /^must be a list of \{ model, effort\? \} rows: the models sub-agents run on, in order — model "" is the main agent's$/);
+    assert.match(String(poolProblem("glm")), /^must be a list of \{ model, effort\?, codexSpeed\? \} rows: the models sub-agents run on, in order — model "" is the main agent's$/);
     assert.equal(poolProblem([]), "needs one row at least: a session with no seat could run no agent");
     assert.equal(poolProblem(Array.from({ length: POOL_ROWS + 1 }, (_, i) => ({ model: `m-${i}`, seats: 1 }))), `holds at most ${POOL_ROWS} rows`);
     assert.equal(poolProblem(Array.from({ length: POOL_ROWS }, (_, i) => ({ model: `m-${i}`, seats: 1 }))), null);
-    assert.equal(poolProblem([{ model: "a", seats: 1 }, "b"]), "[1] must be { model, effort? }");
-    assert.equal(poolProblem([{ model: "a", seats: 1, queue: true, note: "x" }]), '[0] holds "queue", "note": a row is { model, effort? }');
+    assert.equal(poolProblem([{ model: "a", seats: 1 }, "b"]), "[1] must be { model, effort?, codexSpeed? }");
+    assert.equal(poolProblem([{ model: "a", seats: 1, queue: true, note: "x" }]), '[0] holds "queue", "note": a row is { model, effort?, codexSpeed? }');
     assert.equal(poolProblem([{ model: 7, seats: 1 }]), '[0].model must be a model\'s name, or "" for the main agent\'s model');
     // (fails before: yes — a row's seats were checked from 1 to 32, though they capped nothing since U13-D15)
     for (const n of [0, -1, 1.5, "2", 33, null]) assert.equal(poolProblem([{ model: "a", seats: n }]), null, String(n));
@@ -51,6 +51,14 @@ describe("a stored pool", () => {
 // (fails before: yes — the owner's word of 11-05: "Fallback rows: model · account · effort"; a row named its model alone,
 // and its agents thought as the chat's setting for agents said)
 describe("a row's effort", () => {
+  // (fails before: yes — worker rows could only select the model and effort)
+  test("Codex speed survives storage, including explicit inheritance and a row naming the main model", () => {
+    const rows = [{ model: "", codexSpeed: "inherit" }, { model: "b", effort: "high", codexSpeed: "standard" }, { model: "c", codexSpeed: "fast" }];
+    assert.equal(poolProblem(rows), null);
+    assert.deepEqual(poolKept(poolOf(rows)), rows);
+    assert.deepEqual(seats(poolOf(rows)).map((s) => s.codexSpeed), ["inherit", "standard", "fast"]);
+    assert.match(String(poolProblem([{ model: "", codexSpeed: "priority" }])), /codexSpeed must be/);
+  });
   test("a row may say how hard its agents think: kept, read onto its seat; one that is no effort is refused in words", () => {
     assert.equal(poolProblem([{ model: "a", effort: "high" }, { model: "", effort: "model" }]), null);
     assert.equal(poolProblem([{ model: "a", effort: "huge" }]), "[0].effort must be one of model, low, medium, high, xhigh, max, or left out for the main agent's");
@@ -59,7 +67,7 @@ describe("a row's effort", () => {
     // (fails before: yes — the review of 11-05: a row that said none hid a later row's of the same model, so the main
     // agent's model named again with an effort under the list's first row, "", ran at none)
     assert.deepEqual(seats([{ model: "a", effort: "low" }, { model: "b" }, { model: "" }, { model: "m-main", effort: "max" }, { model: "a", effort: "high" }]).map((s) => [s.model, s.effort]), [["a", "low"], ["b", null], ["m-main", "max"]], "two rows of one model: the first that says one");
-    assert.equal(poolProblem([5]), "[0] must be { model, effort? }");
+    assert.equal(poolProblem([5]), "[0] must be { model, effort?, codexSpeed? }");
   });
 });
 
@@ -69,7 +77,7 @@ describe("a chat's own rows for an agent", () => {
   test("by card: each tag a list as the chat's list holds; what is wrong said in words", () => {
     assert.equal(byCardProblem({ sec: [{ model: "m-a", effort: "low" }, { model: "" }], builder: [{ model: "m-b" }] }), null);
     assert.equal(byCardProblem({}), null, "none: every card as its card says");
-    assert.equal(byCardProblem([]), "must be { tag: [{ model, effort? }] }: the models each agent runs on in this chat, in order");
+    assert.equal(byCardProblem([]), "must be { tag: [{ model, effort?, codexSpeed? }] }: the models each agent runs on in this chat, in order");
     assert.equal(byCardProblem({ sec: [{ model: "m-a", effort: "huge" }] }), `["sec"] [0].effort must be one of model, low, medium, high, xhigh, max, or left out for the main agent's`);
     assert.equal(byCardProblem({ sec: [] }), `["sec"] needs one row at least: a session with no seat could run no agent`);
     assert.equal(byCardProblem({ " ": [{ model: "m" }] }), `" " is no agent's tag`);

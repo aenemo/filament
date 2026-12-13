@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readSessionOffer, modelSelection } from "./negotiate.js";
 import { idleStep } from "../idle.js";
-import { writeWhole } from "../whole-file.js";
+import { sessionSaves, writeWhole } from "../whole-file.js";
 import { addressGiven, addressKept } from "../turn-bridge.js";
 import { RELAY_ADDRESS_VAR } from "./mcp-relay.js";
 import { relayServer, withSettingsHeaders, withSettingsHooks } from "./toolset.js";
@@ -236,6 +236,7 @@ export function kept(c, share = null) {
     before: c.before ? kept(c.before, share) : null,
     // A harness chat's: its record outlives idleness (`idleStep`).
     ...(c.harness ? { harness: true } : {}),
+    sessionPurpose: c.sessionPurpose,
     // Its last turn was refused by the model's provider: the chat's next turn lets it go, after a restart too.
     ...(c.refused ? { refused: true } : {}),
     // A session Filament made: the fork the agent's own compaction keeps for Undo, deleted once let go (AC5-5).
@@ -298,8 +299,7 @@ const EARLY_SESSIONS = 32;
 
 /** Everything opening the session (session/new, /load or /resume) told us about it, as read by `readSessionOffer`. */
 export class SessionMap extends Map {
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  #saveTimer = undefined;
+  #saves = sessionSaves(() => this.#write());
   /**
    * The commands an agent published for a session no conversation holds yet, by the session's id: it says them as the
    * session opens, and its word can come in with the open's answer, ahead of the record made from it. The record takes
@@ -374,10 +374,11 @@ export class SessionMap extends Map {
   }
 
   save() {
-    if (!this.stateFile) return;
-    clearTimeout(this.#saveTimer);
-    this.#saveTimer = setTimeout(() => void this.flush(), 300);
-    this.#saveTimer.unref?.();
+    if (this.stateFile) this.#saves.save();
+  }
+
+  finishSaves() {
+    return this.#saves.close();
   }
 
   /**
@@ -387,7 +388,10 @@ export class SessionMap extends Map {
    * @returns {Promise<void>}
    */
   flush() {
-    clearTimeout(this.#saveTimer);
+    return this.#saves.flush();
+  }
+
+  #write() {
     if (!this.stateFile) return Promise.resolve();
     let text;
     try {
@@ -408,7 +412,7 @@ export class SessionMap extends Map {
         shared.set(t.key, t.text);
         return t.key;
       };
-      const conversations = [...this].map(([k, c]) => `${JSON.stringify(k)}:${JSON.stringify(kept(c, share))}`);
+      const conversations = [...this].filter(([, c]) => c.sessionPurpose !== "job").map(([k, c]) => `${JSON.stringify(k)}:${JSON.stringify(kept(c, share))}`);
       // Read as one stringify of the whole would read, a value or a record a line.
       const values = [...shared].map(([key, t]) => `${JSON.stringify(key)}:${t}`);
       const unshown = this.unshown.size ? `,\n"unshown":${JSON.stringify(Object.fromEntries(this.unshown))}` : "";

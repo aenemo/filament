@@ -146,6 +146,30 @@ test("only a note the person typed is weighed: a veto, a stop, a picture, a lead
   r.done();
 });
 
+// (fails before: yes — the old fork could finish a note reserved for the new model)
+test("an approved switch takes pending notes out of the old fork and holds the next ones", () => {
+  const r = runOf();
+  try {
+    /** @type {import("../src/services/runs.js").SteerMessage[]} */
+    const held = [];
+    /** @type {string[]} */
+    const dropped = [];
+    r.mb.aside({ take: (m) => (held.push(m), true), changed: (m, how) => { if (how === "drop") dropped.push(m.id); } });
+    const a = r.say("first");
+    r.mb.follow({ id: 1, name: "destination" });
+    const b = r.say("second", { weigh: true });
+    assert.deepEqual(held.map((m) => m.id), [a.id]);
+    assert.deepEqual(dropped, [a.id]);
+    assert.equal(r.mb.pass(held[0], { as: "straight", why: "late" }), false);
+    for (const m of [a, b]) assert.match(r.asides(m.id).at(-1).why, /switch/);
+    assert.deepEqual(r.mb.read(), []);
+    r.mb.follow(null, 1);
+    assert.deepEqual(r.mb.claim(1).map((m) => m.id), [a.id, b.id]);
+  } finally {
+    r.done();
+  }
+});
+
 test("Delete and Edit reach the fork; the run's end marks a note still held unread", async () => {
   const r = runOf();
   /** @type {[string, string][]} */
@@ -352,7 +376,7 @@ test("whether a fork may weigh a note: the switch, the first request, a fold sin
   assert.equal(steerGate({ ...ok, live: [a, { ...b }, c] }), folded, "a message replaced, though its words are the same");
   assert.equal(steerGate({ ...ok, pays: () => false }), "the provider's cache has gone cold, or a fork would carry more than half its line");
   const turn = readFileSync(new URL("../src/app/agent/turn.js", import.meta.url), "utf8");
-  assert.match(turn, /can: \(\{ asked \}\) => steerGate\(\{ off: !asked && docNow\(\)\?\.loop\?\.steerFork !== true, sent: lastCall\?\.messages \|\| null, live: liveConvo, pays: forkable \}\),/, "the turn asks it of its newest request and its conversation as it stands — the switch, unless the person asked for a fork");
+  assert.match(turn, /can: \(\{ asked \}\) => steerGate\(\{ off: !asked && docNow\(\)\?\.loop\?\.steerFork !== true, sent: lastCall\?\.body\.messages \|\| null, live: liveConvo, pays: forkable \}\),/, "the turn asks it of its newest request and its conversation as it stands — the switch, unless the person asked for a fork");
 });
 
 // (fails before: yes — the review of 11-04: the fork's note said envelope was not its to call, and nothing refused it;

@@ -8,7 +8,7 @@ import { cacheSaid } from "../../lib/cache-facts.js";
 import { methodOf, wayName, nameIn, SUBAGENT_VIEW_WORDS, FORK_TRANSCRIPT_WORDS, CARRY_WORDS } from "../../lib/context-words.js";
 import { ART_DOMAIN } from "./artifacts.js";
 import { beforeTurnsWords } from "./coding-agents.js";
-import { prettyModel } from "./families.js";
+import { prettyModel, codexSpeedName, codexSpeedReport } from "./families.js";
 
 /**
  * A place as a person names it (HarnessV4_Git_Plan GW-D3): the name of its folder — "app-wt" for `H:/app-wt`.
@@ -1046,7 +1046,7 @@ function createAlignment() {
         note = { kind: String(e.kind || ""), text: String(e.text || ""), ...(e.quoted ? { quoted: true } : {}) };
         break;
       case "agent-notice":
-        if (e.title) notices.push({ severity: String(e.severity || "info"), title: String(e.title), ...(e.description ? { description: String(e.description) } : {}), ...(e.subagent ? { subagent: true } : {}) });
+        if (e.title) notices.push({ severity: String(e.severity || "info"), title: String(e.title), ...(e.description ? { description: String(e.description) } : {}), ...(e.connector?.server ? { connector: e.connector } : {}), ...(e.subagent ? { subagent: true } : {}) });
         break;
       // The run's agent failed before its answer began, and the route's next agent takes the turn on: the next run-start
       // names it.
@@ -1062,7 +1062,7 @@ function createAlignment() {
         // holds it for its agent's next tool call, unless it interrupts (C34).
         const typed = !STEER_FROM.has(String(e.from)) && (e.kind === "note" || e.kind === "veto");
         const back = { ...(takesBack && typed ? { canTakeBack: true } : {}), ...(holds && typed && !e.interrupt ? { holds: true, agent: agentName } : {}) };
-        steers.set(e.id, { ...back, id: e.id, kind: e.kind, text: e.text, at: e.at, read: false, unread: false, round: roundOf(e), ...(STEER_FROM.has(String(e.from)) ? { from: String(e.from), ...(typeof e.title === "string" && e.title ? { title: e.title } : {}) } : {}), ...(queuedAt && e.kind === "note" ? { queuedAt } : {}), ...(tailAt && e.kind === "note" ? { tailAt } : {}), ...(e.interrupt ? { interrupt: true } : {}), ...(e.aside ? { aside: "weighing" } : {}), ...(Array.isArray(e.overrules) && e.overrules.length ? { overrules: e.overrules.map((/** @type {any} */ o) => ({ name: String(o?.name || "") })) } : {}), ...(pics.length ? { files: pics.map((/** @type {any} */ p) => String(p?.name || "picture")) } : {}), ...(kept ? { shots: pics.map((/** @type {any} */ p) => (typeof p?.ref === "string" ? { ref: p.ref } : null)) } : {}) });
+        steers.set(e.id, { ...back, ...(e.destination ? { destination: e.destination } : {}), id: e.id, kind: e.kind, text: e.text, at: e.at, read: false, unread: false, round: roundOf(e), ...(STEER_FROM.has(String(e.from)) ? { from: String(e.from), ...(typeof e.title === "string" && e.title ? { title: e.title } : {}) } : {}), ...(queuedAt && e.kind === "note" ? { queuedAt } : {}), ...(tailAt && e.kind === "note" ? { tailAt } : {}), ...(e.interrupt ? { interrupt: true } : {}), ...(e.aside ? { aside: "weighing" } : {}), ...(Array.isArray(e.overrules) && e.overrules.length ? { overrules: e.overrules.map((/** @type {any} */ o) => ({ name: String(o?.name || "") })) } : {}), ...(pics.length ? { files: pics.map((/** @type {any} */ p) => String(p?.name || "picture")) } : {}), ...(kept ? { shots: pics.map((/** @type {any} */ p) => (typeof p?.ref === "string" ? { ref: p.ref } : null)) } : {}) });
         break;
       }
       // The loop folded this turn's older rounds (the line, or the developer's Compact), or a coding agent compacted
@@ -1080,6 +1080,22 @@ function createAlignment() {
         if (compactingIn) compactingIn.compacting = null;
         compactingIn = null;
         break;
+      case "steer-target":
+        for (const id of e.ids || []) {
+          const s = steers.get(id);
+          if (!s || s.sent || s.read || s.delivery) continue;
+          if (e.blocked) s.destination = { ...s.destination, blocked: true };
+          else s.destination = e.destination || null;
+        }
+        break;
+      case "steer-return":
+        for (const id of e.ids || []) {
+          const s = steers.get(id);
+          if (!s || s.read) continue;
+          s.unread = true;
+          s.delivery = e.uncertain ? "uncertain" : "returned";
+        }
+        break;
       case "steer-read":
         // A note queued at a coding agent that ran as its next prompt, its turn having ended first: it woke the agent.
         if (agentRun && e.after) woke(Number(e.ts) || 0);
@@ -1090,7 +1106,8 @@ function createAlignment() {
           // When the agent had it: a settled turn's work folds apart there (partSpans).
           if (Number(e.ts) > 0) s.readAt = Number(e.ts);
           if (e.after) s.after = true;
-          if (agentRun && s.kind === "note") {
+          // The switch acknowledges the new prompt itself. Ordinary agent queues report intake first.
+          if (agentRun && s.kind === "note" && !s.destination) {
             s.taken = true;
             taken.push(s);
           } else s.read = true;
@@ -1102,7 +1119,11 @@ function createAlignment() {
       // Handed to its agent, changed, or taken back while it waited (HarnessV4_Tasks C34): one taken back was never
       // sent, and leaves the chat.
       case "steer-sent":
-        for (const id of e.ids || []) if (steers.has(id)) steers.get(id).sent = true;
+        for (const id of e.ids || []) {
+          const s = steers.get(id);
+          if (!s) continue;
+          s.sent = true;
+        }
         break;
       case "steer-edit": {
         const s = steers.get(e.id);
@@ -1276,7 +1297,7 @@ const ACTION_WORDS = Object.freeze({
  * planned as tasks (`work`, `tasks`) is done with, and says what came of it — and that the agent was written to
  * (`letter`); one that went in unweighed (`straight`) reads as any note, and says why where its run said (`why`):
  * the fork failed, gave no verdict, or none could start as its turn in line came.
- * @param {{ kind?: string, text?: string, read?: boolean, unread?: boolean, undelivered?: boolean, held?: boolean, next?: boolean, taken?: boolean, queuedAt?: string | null, tailAt?: string | null, interrupt?: boolean, after?: boolean, waits?: "command" | "commands" | null, word?: string, agent?: string, files?: string[], refused?: string, holds?: boolean, sent?: boolean, aside?: string, why?: string, tasks?: string, letter?: boolean, from?: string }} s
+ * @param {{ kind?: string, text?: string, read?: boolean, unread?: boolean, undelivered?: boolean, held?: boolean, next?: boolean, taken?: boolean, queuedAt?: string | null, tailAt?: string | null, interrupt?: boolean, after?: boolean, waits?: "command" | "commands" | null, word?: string, agent?: string, files?: string[], refused?: string, holds?: boolean, sent?: boolean, aside?: string, why?: string, tasks?: string, letter?: boolean, from?: string, destination?: { name?: string, blocked?: boolean }, delivery?: string }} s
  * @param {{ settled?: boolean, stopped?: boolean }} [o]
  * @returns {{ tone: "pending" | "read" | "unread" | "undelivered", action: boolean, text: string, state: string }}
  */
@@ -1284,6 +1305,19 @@ export function steerWords(s, { settled = false, stopped = false } = {}) {
   const tone = s.undelivered ? "undelivered" : s.unread ? "unread" : s.read ? "read" : settled ? "unread" : "pending";
   const act = s.kind === "stop" || s.kind === "compact" ? ACTION_WORDS[s.kind] : null;
   if (act) return { tone, action: true, text: act.label, state: act[tone] };
+  if (s.destination || s.delivery) {
+    const name = s.destination?.name || "the selected model";
+    const note = { action: false, text: String(s.text || "") };
+    if (s.delivery === "received" || s.read) return { ...note, tone: "read", state: `Received by ${name}` };
+    if (s.delivery === "pending") return { ...note, tone: "pending", state: `Sending to ${name}…` };
+    if (s.delivery === "uncertain" || (!s.delivery && s.sent && settled))
+      return { ...note, tone: "unread", state: `Delivery to ${name} unconfirmed. Check before resending.` };
+    if (s.delivery === "returned" || settled || s.unread)
+      return { ...note, tone: "unread", state: `Not sent to ${name}` };
+    const state = s.destination?.blocked ? `Held for ${name}. Choose a new switch or edit the message.`
+      : s.sent ? `Sending to ${name}…` : `Waiting for ${name} at the next step`;
+    return { ...note, tone: "pending", state };
+  }
   // A turn that ended before its agent took the note — a coding agent's (HarnessV3-ACP AC3-1), Filament's loop's (the
   // owner's of 11-09) — queues it as the next message: words true while it waits and once it has gone.
   const own = s.waits === "command" ? `${s.word || "This"} is ${s.agent || "the agent"}'s own command` : "";
@@ -1325,11 +1359,12 @@ export function steerWords(s, { settled = false, stopped = false } = {}) {
  * Whether a steering bubble offers Edit and Delete (HarnessV4_Tasks C34): what the developer typed, still waiting for
  * the run to take it — the loop's next step, or a coding agent's next tool call where its run holds it — and known to
  * the run by its id. Edit takes it back into the box, to change and send again; Delete takes it back.
- * @param {{ id?: string, kind?: string, canTakeBack?: boolean, sent?: boolean, read?: boolean, taken?: boolean, unread?: boolean, undelivered?: boolean, next?: boolean, held?: boolean }} s
+ * @param {{ id?: string, kind?: string, canTakeBack?: boolean, destination?: object | null, from?: string, sent?: boolean, read?: boolean, taken?: boolean, unread?: boolean, undelivered?: boolean, next?: boolean, held?: boolean }} s
  * @param {boolean} settled  the turn is over
  */
 export const canTakeBack = (s, settled) =>
-  !settled && !!s.canTakeBack && (s.kind === "note" || s.kind === "veto") && !!s.id && !String(s.id).startsWith("local-") && !(s.sent || s.read || s.taken || s.unread || s.undelivered || s.next || s.held);
+  !settled && (!!s.canTakeBack || (!!s.destination && !s.from && s.kind === "note")) &&
+  (s.kind === "note" || s.kind === "veto") && !!s.id && !String(s.id).startsWith("local-") && !(s.sent || s.read || s.taken || s.unread || s.undelivered || s.next || s.held);
 
 /**
  * How a turn that just ended reads (BUG-07), from what the page saw and the turn's record. A run a developer stopped
@@ -2308,13 +2343,13 @@ export const BRIEF_WORDS = "Brief from";
 /** What the brief's card says on its hover. */
 export const BRIEF_TIP = "Another chat's agent started this chat as its thread and wrote this brief for it: its words, not yours. The two chats write each other letters, and you can write here too: your word comes first.";
 /** A flow's end, where it reached the agent (HarnessV4_Flow_Plan FL-D11). */
-export const FLOW_END_WORDS = "A flow beside this chat finished — its end went to the agent";
+export const FLOW_END_WORDS = "A workflow beside this chat finished — its end went to the agent";
 /** What began the turn a flow started In place opened to drive it (HarnessV4_OneAgent_Plan OA4). */
-export const FLOW_DRIVE_WORDS = "You started a flow in place — the agent drives it in this turn";
+export const FLOW_DRIVE_WORDS = "You started a workflow in place — the agent drives it in this turn";
 /** What begins a team box's turn the person's Go on or Retry on its flow's card sent (HarnessV4_Flow_Plan F5). */
-export const FLOW_ON_WORDS = "Your flow asked it to go on — you pressed Go on";
+export const FLOW_ON_WORDS = "Your workflow asked it to go on — you pressed Go on";
 /** What begins a team box's turn its flow sent back from the gate (HarnessV4_Flow_Plan F5). */
-export const FLOW_BACK_WORDS = "Your flow sent its part back from the gate";
+export const FLOW_BACK_WORDS = "Your workflow sent its part back from the gate";
 
 /**
  * A turn's files written outside any repository, in its files card (HarnessV4_Four_Plan FO-D27): the card's head where
@@ -2402,6 +2437,7 @@ export function settingChangeWords(path, to, from) {
   switch (path) {
     case "model.name": return reset ? "Model: the default" : `Model: ${String(to).replace(/^agent\//, "")}`;
     case "model.effort": return reset ? "Effort: the model's default" : `Effort: ${EFFORT_WORDS[/** @type {keyof typeof EFFORT_WORDS} */ (String(to))] || to}`;
+    case "model.codexSpeed": return reset ? "Codex speed follows your settings" : `Codex speed set to ${codexSpeedName(to)} from the next turn`;
     case "model.fast": return reset ? "Speed: the default" : to ? "Fast mode on" : "Fast mode off";
     // How long the provider keeps the chat's prompt cache, as the Cache widget says it (the owner's of 10-29).
     case "model.cacheTtl": return reset ? "Cache lifetime: the route's" : `Cache lifetime: ${to === "1h" ? "1 hour" : "5 min"}`;
@@ -2416,7 +2452,7 @@ export function settingChangeWords(path, to, from) {
     case "context.compaction.writer": return reset ? "Summaries written by: the default" : to === "session" ? "Summaries written by: the same model" : "Summaries written by: a side model";
     case "context.compaction.instantTokens": return reset ? "Instant fold up to: the default" : Number(to) > 0 ? `Instant fold up to ${Number(to) >= 1000 ? `${Math.round(Number(to) / 1000)}K` : Number(to).toLocaleString()} of the earlier turns` : "Instant fold: off";
     case "context.compaction.agent": return reset ? "Makes room by: the suggested way" : `Makes room by: ${wayName(String(to))}`;
-    case "context.compaction.follow": return reset ? "Filament's copy: the default" : to === false ? "Filament's copy keeps every turn" : "Filament's copy kept in step with the agent";
+    case "context.compaction.follow": return "Background copy summaries (retired)";
     // Whom the chat's main agent may ask by itself (HarnessV4_Tasks E15 step 3), by the tags you type.
     case "subagents.ask": return reset ? "Your agent may use: as in Library" : `Your agent may use: ${Array.isArray(to) && to.length ? to.map((t) => `@${t}`).join(", ") : "nobody"}`;
     // The teams it may send on the side by itself (U13-D9), by their keys.
@@ -2877,9 +2913,9 @@ const wakeOf = (turn) =>
  * first message of a chat Filament made for it — a routine's run, a Space ask's, a team's opening (`opening`) —,
  * which that chat takes once, as its run's; and a watcher's wake that keeps nothing of who woke it, which no watcher
  * can be asked to run again. Either sent again would be the person's message.
- * @param {{ opening?: unknown, watched?: unknown, watch?: { id?: unknown, project?: unknown } | null, n?: unknown }} turn
+ * @param {{ accountRecovery?: unknown, accountRecoveryOf?: unknown, opening?: unknown, watched?: unknown, watch?: { id?: unknown, project?: unknown } | null, n?: unknown }} turn
  */
-export const sentOnce = (turn) => !!turn.opening || (!!turn.watched && !wakeOf(turn));
+export const sentOnce = (turn) => !!turn.accountRecovery || !!turn.accountRecoveryOf || !!turn.opening || (!!turn.watched && !wakeOf(turn));
 
 /**
  * The whole message a way on sends again for a turn — Retry, Compact and send, Send as it is, Don't ask again, Switch
@@ -2890,14 +2926,15 @@ export const sentOnce = (turn) => !!turn.opening || (!!turn.watched && !wakeOf(t
  * turn's message), with no words and nothing beside it — nothing at all where the block could not be read. A watcher's
  * wake goes again as the watcher's run (`wake`, `wakeOf`): no words and nothing beside it, Filament asked by the
  * turn's number. A message that is never sent again from the page (`sentOnce`) gives nothing, and says so (`once`).
- * @param {{ userText?: string, own?: unknown, brief?: { from?: string | null, title?: string, text?: string } | null, briefBlock?: string, watched?: unknown, watch?: any, opening?: unknown, n?: unknown, sent?: any[], attachments?: any[], userContent?: any[] }} turn
+ * @param {{ accountRecovery?: unknown, accountRecoveryOf?: unknown, userText?: string, own?: unknown, brief?: { from?: string | null, title?: string, text?: string } | null, briefBlock?: string, watched?: unknown, watch?: any, opening?: unknown, n?: unknown, sent?: any[], attachments?: any[], userContent?: any[] }} turn
  * @returns {{ text: string, attachments: any[], brief?: string, wake?: { project: string, id: string, turn: number }, once?: true }}
  */
 export function againOf(turn) {
+  if (sentOnce(turn)) return { text: "", attachments: [], once: true };
   const text = wordsAgain(turn);
   if (turn.own) return { text, attachments: [] };
   if (turn.brief) return { text, attachments: [], ...(turn.briefBlock ? { brief: String(turn.briefBlock) } : {}) };
-  if (turn.watched || turn.opening) return { text, attachments: [], ...(sentOnce(turn) ? { once: /** @type {const} */ (true) } : { wake: /** @type {NonNullable<ReturnType<typeof wakeOf>>} */ (wakeOf(turn)) }) };
+  if (turn.watched) return { text, attachments: [], wake: /** @type {NonNullable<ReturnType<typeof wakeOf>>} */ (wakeOf(turn)) };
   if (Array.isArray(turn.sent)) return { text, attachments: turn.sent };
   const names = (turn.attachments || []).filter((a) => a?.kind === "image").map((a) => String(a.name || ""));
   /** @type {any[]} */
@@ -3014,6 +3051,8 @@ export function factsLine(facts) {
       text: `${prettyModel(facts.model) || facts.model}${counted.length > 1 ? ` +${counted.length - 1}` : ""}`,
       title: `answered by ${facts.model}${facts.upstream ? ` on ${facts.upstream}` : ""}${countedOn}`,
     });
+  const speed = codexSpeedReport(facts.codexSpeed);
+  if (speed) out.push({ id: "codexSpeed", ...speed });
   if (counted.length > 1)
     out.push({
       id: "models",
@@ -3086,7 +3125,7 @@ export function factsLine(facts) {
 
 /** The details card's name for each of factsLine's segments, by id. */
 export const FACT_LABELS = Object.freeze({
-  model: "Model", models: "Ran on", sent: "Sent", cost: "Cost", time: "Time", memory: "Memory", view: "History",
+  model: "Model", codexSpeed: "Codex speed", models: "Ran on", sent: "Sent", cost: "Cost", time: "Time", memory: "Memory", view: "History",
   fit: "Window", stop: "Ended with", cut: "Reply", failover: "Upstream", errors: "Errors",
 });
 
@@ -3674,12 +3713,16 @@ function wordsStand(lastText, fold, after) {
  * The steers the box under a turn shows (BUG-13): while the turn runs, only the messages still waiting for the loop —
  * one it has read is drawn in the flow, at the round that carried it; once the turn has settled, every message, kept
  * in view between the folded work and the reply.
- * @template {{ read?: boolean }} S
+ * @template {{ id?: string, read?: boolean }} S
  * @param {readonly S[]} steers @param {boolean} live
+ * @param {{ ids: string[], status: string }} [move]  a receiving turn reports separately from the source run's log
  * @returns {S[]}
  */
-export function boxSteers(steers, live) {
-  return live ? (steers || []).filter((s) => !s.read) : [...(steers || [])];
+export function boxSteers(steers, live, move) {
+  const list = live ? (steers || []).filter((s) => !s.read) : [...(steers || [])];
+  if (!move?.ids?.length) return list;
+  const moved = new Set(move.ids);
+  return list.map((s) => s.id && moved.has(s.id) ? { ...s, sent: true, delivery: move.status } : s);
 }
 
 /**
@@ -3796,7 +3839,7 @@ export const envelopeFrom = (e) =>
         ? e.description
           ? `“${e.description}”`
           : "another agent"
-        : e.description || (e.via === "team" ? "a team beside this chat" : "a flow");
+        : e.description || (e.via === "team" ? "a team beside this chat" : "a workflow");
 
 /** Whether an envelope is a letter: another chat's, the fork's that weighed your message, or a sub-agent's. @param {{ via?: string }} e */
 const isLetter = (e) => e.via === "chat" || e.via === "steer" || e.via === "agent";

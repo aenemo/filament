@@ -123,7 +123,7 @@
  * @property {(args: any) => any} plan
  *   upstream + shaped request + headers + URL for one candidate, or `{ error }`
  * @property {(input: any, cfg?: any) => any} dryRun
- *   `plan` against the live config or a draft, in the shape the admin API and the assistant show
+ *   `plan` against the live config or a draft, in the shape the admin API shows
  * @property {Map<string, string>} wireApiDetected
  *   upstreams (wireApi = auto) that turned out to have no /v1/chat/completions, by id, and models that asked for
  *   /v1/responses there (core/routing.js `wireApiKey`); remembered until the upstream changes, or a restart

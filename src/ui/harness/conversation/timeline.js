@@ -8,6 +8,7 @@ import { h, setHtml, placeChildren, isAside, moveIn, morph, takeApart } from "..
 import { catchUp, whenBack } from "../lib/follow-drawn.js";
 import { fmt } from "../../lib/format.js";
 import { mdChat } from "../lib/md-stream.js";
+import { onCodeClick } from "../lib/markdown-actions.js";
 import { tailOpen } from "../lib/stream.js";
 import { paintFences } from "../lib/highlighter.js";
 import { renderDiagrams } from "../lib/diagrams.js";
@@ -32,7 +33,7 @@ import { createStreamPace } from "../lib/stream-pace.js";
 import { ICONS } from "../lib/icons.js";
 import { copyText } from "../lib/clipboard.js";
 import { userRow, ownRow, resumedRow, goneOnRow, unansweredRow, movedOnRow, goalRoundRow, wokeRow, syncRow, teamResultRow, watchedRow, guidedRow, guideCard, reviewedChip, flowSaidRow, briefRow, deliveredEl, unusedEl, flowOfferEl, planOfferEl, planReadyEl, useEl, flowEl, parallelEl, planEl, markNamed, workFold, afterFold, tallyBetween, footerEl, foldActLook, treeCard, TREE_ROWS, outsideLine, shimNote, commandAnswer } from "./turn.js";
-import { takeWork, heldWords, endedCompactions, composedCompactions, isOwnDuring, ownRowOf, unsent, newestOnRecord, turnNumbered, cardStands } from "./history.js";
+import { takeWork, takeAccountReceipt, heldWords, endedCompactions, composedCompactions, isOwnDuring, ownRowOf, unsent, newestOnRecord, turnNumbered, cardStands } from "./history.js";
 import { overruleMark } from "../composer/overrule-line.js";
 import { compactingRow } from "./compacting.js";
 import { waitingOnRow } from "./waiting-on.js";
@@ -343,7 +344,7 @@ function envelopeOpen(e) {
   // A team's letter (before teams became orchestrators) opens its chat, kept read-only under the chat it worked for.
   const go = e.via === "team" || e.via === "chat" ? chipActions.openChat : e.via === "flow" ? chipActions.openFlow : chipActions.openSubagent;
   if (!go || !e.agentId) return null;
-  const title = e.via === "team" ? "Open the team's chat: its result whole" : e.via === "flow" ? "Open the flow: its end whole" : e.via === "chat" ? "Open the chat that wrote it" : e.via === "agent" ? "Open the sub-agent that wrote it" : "Open its conversation: its report whole";
+  const title = e.via === "team" ? "Open the team's chat: its result whole" : e.via === "flow" ? "Open the workflow: its end whole" : e.via === "chat" ? "Open the chat that wrote it" : e.via === "agent" ? "Open the sub-agent that wrote it" : "Open its conversation: its report whole";
   return h("button", { class: "subagent-open", type: "button", title, onclick: () => go?.(e.agentId) }, "Open");
 }
 
@@ -417,12 +418,16 @@ export function keepOutputs(before, root) {
  * What the agent told the person beside its answer (HarnessV4_Tasks C21; ACP's session notices): each on a line of its
  * own under the turn's words, live and settled, never folded with the work — a model fallback, a hook that blocked the
  * turn, Fast mode turned off — in its severity's tone. None of the reply's words.
- * @param {{ severity: string, title: string, description?: string, subagent?: boolean }[]} notices
+ * @param {{ severity: string, title: string, description?: string, subagent?: boolean, connector?: {server: string, plugin?: string} }[]} notices
+ * @param {(target: {server: string, plugin?: string}) => void} [onConnector]
  */
-export function noticesEl(notices) {
+export function noticesEl(notices, onConnector) {
   return h("div", { class: "agent-notices" }, ...notices.map((n) => {
     const { tone, words } = agentNoticeWords(n);
-    return h("div", { class: `agent-notice is-${tone}`, role: "note" }, h("span", { class: "agent-notice-ic", html: ICONS.info }), h("span", { class: "agent-notice-words" }, words));
+    const target = n.connector;
+    const link = target?.server && !n.subagent && onConnector
+      ? h("button", { class: "mcps-link", type: "button", "data-writes": "", onclick: () => onConnector(target) }, "Open connector") : null;
+    return h("div", { class: `agent-notice is-${tone}`, role: "note" }, h("span", { class: "agent-notice-ic", html: ICONS.info }), h("span", { class: "agent-notice-words" }, words, link ? " " : null, link));
   }));
 }
 
@@ -909,10 +914,10 @@ function websiteCard(card) {
  * A watcher's guidance (`from` "watcher") is no bubble: the card its turn draws where the chat is at rest (turn.js
  * `guideCard`), across the column, with where it stands at its right — and none of the person's Edit and Delete,
  * whose words it is not. Its watcher is the one of that title that watches the chat, where exactly one does.
- * @param {{ id?: string, kind?: string, text?: string, read?: boolean, unread?: boolean, undelivered?: boolean, files?: string[], shots?: ({ ref?: string, src?: string } | null)[], refused?: string, overrules?: { name?: string }[], from?: string, title?: string, canTakeBack?: boolean, answer?: string }} s
+ * @param {{ id?: string, kind?: string, text?: string, read?: boolean, unread?: boolean, undelivered?: boolean, files?: string[], shots?: ({ ref?: string, src?: string } | null)[], refused?: string, overrules?: { name?: string }[], from?: string, title?: string, canTakeBack?: boolean, answer?: string, destination?: { name?: string, blocked?: boolean }, delivery?: string }} s
  * @param {boolean} [settled]  the turn is over: nothing it holds is pending any more
  * @param {boolean} [stopped]  the owner stopped it: a message the stop overtook says so
- * @param {{ onBack: (edit: boolean) => void } | null} [acts]
+ * @param {{ onBack: (edit: boolean | "copy") => void } | null} [acts]
  */
 export function steerEl(s, settled = false, stopped = false, acts = null) {
   const w = steerWords(s, { settled, stopped });
@@ -948,7 +953,11 @@ export function steerEl(s, settled = false, stopped = false, acts = null) {
           h("span", { class: "steer-state" }, w.state),
           h("button", { class: "ghost sm", type: "button", "data-writes": "", title: "Take it back into the box to change it, then send it again", onclick: () => acts.onBack(true) }, "Edit"),
           h("button", { class: "ghost sm", type: "button", "data-writes": "", title: "Take it back: it is never sent", onclick: () => acts.onBack(false) }, "Delete"))
-      : h("div", { class: "steer-state" }, w.state));
+      : acts && !s.from && (s.destination || s.delivery) && w.tone === "unread"
+        ? h("div", { class: "steer-foot" },
+            h("span", { class: "steer-state" }, w.state),
+            h("button", { class: "ghost sm", type: "button", "data-writes": "", title: "Add this message and its pictures before your draft", onclick: () => acts.onBack("copy") }, "Copy to draft"))
+        : h("div", { class: "steer-state" }, w.state));
 }
 
 /** The fork's answer to the person's question, under their message (the owner's forked steer of 11-04). @param {string} text */
@@ -996,11 +1005,12 @@ function pausePointer(turn, words, onGo) {
  *   onContinue?: (chat: any, turn: any, upstream: string) => unknown, onContinueCancel?: (chat: any) => void, resumeAt?: (chat: any) => number | null,
  *   onResume?: (chat: any, at: number | null) => void, onResetCredit?: (upstream: string) => Promise<string | null>,
  *   onSignIn?: (upstream: string, resend: () => void) => void,
+ *   onConnector?: (chat: any, target: {server: string, plugin?: string}) => void,
  *   onSendAsIs?: (chat: any, turn: any, carry?: string) => unknown, onNeverAsk?: (chat: any, turn: any, kind: import("./interaction.js").Ask["kind"], carry?: string) => unknown, onSkipWait?: (chat: any, turn: any) => void,
  *   onSummonedCompact?: (chat: any, choice: string | null, once: { model?: string } | null) => unknown,
  *   onSummonedSend?: (chat: any) => unknown, onSummonedDismiss?: (chat: any) => void, onTakeBack?: (chat: any, turn: any) => boolean,
  *   switchNow?: (chat: any) => HTMLElement | null,
- *   onSteerBack?: (turn: any, steer: any, edit: boolean) => void,
+ *   onSteerBack?: (turn: any, steer: any, edit: boolean | "copy") => void,
  *   onSwitch?: (chat: any, turn: any, form: string, ask: import("./interaction.js").Ask, o: { sideModel: string | null }) => unknown,
  *   onUndoCompaction?: (chat: any, b: any) => void,
  *   onRewind?: (chat: any, turn: any, o?: { what?: string }) => void, onUndoRewind?: (chat: any) => void,
@@ -1414,18 +1424,10 @@ export function createTimeline(host, cb) {
     nav.arm(false);
   });
 
-  // Code block buttons (Copy code, Wrap lines) and the table toolbar live in the markdown HTML.
+  scroller.addEventListener("click", onCodeClick);
   scroller.addEventListener("click", (e) => {
     const t = /** @type {HTMLElement} */ (e.target)?.closest?.("button");
     if (!t) return;
-    if (t.classList.contains("code-wrap")) {
-      t.closest(".code-block")?.classList.toggle("wrap");
-      return;
-    }
-    if (t.classList.contains("code-copy")) {
-      void copyText(t.closest(".code-block")?.querySelector("pre")?.textContent || "", { what: "the code", el: t });
-      return;
-    }
     if (t.classList.contains("table-copy") || t.classList.contains("table-csv")) {
       const table = t.closest(".table-wrap")?.querySelector("table");
       if (!table) return;
@@ -1774,7 +1776,7 @@ export function createTimeline(host, cb) {
   function paintSteers(turn, v) {
     const live = turn.status === "streaming" || turn.status === "paused";
     const stopped = turn.status === "stopped";
-    const list = /** @type {any[]} */ (boxSteers(/** @type {any[]} */ (turn.steers), live));
+    const list = /** @type {any[]} */ (boxSteers(/** @type {any[]} */ (turn.steers), live, turn.steerMove));
     // Each message the work holds, by the round whose box draws it: the run's word on it, never the page's own copy —
     // one typed here keeps the POST's fields, no round among them (the review of cf313a1ae).
     /** @type {Map<string, number>} */
@@ -2406,7 +2408,7 @@ export function createTimeline(host, cb) {
         asked = flagOf(turn, ask);
         const dismiss = dismissOf(turn, v);
         if (!turn.shimDismissed)
-          v.shim = turn.facts?.limit
+          v.shim = turn.facts?.limit && !sentOnce(turn)
             ? limitShim(c, turn, "", dismiss)
             : ask
               ? askShim(c, turn, ask, w.message, dismiss)
@@ -3188,7 +3190,7 @@ export function createTimeline(host, cb) {
     drawFoot(turn) {
       const v = view.get(turn);
       if (v) dropRewind(turn, v);
-      if (!v || !owned(turn) || turn.status === "error" || !(v.foot || turn.status === "waiting")) return;
+      if (!v || !owned(turn) || (turn.status === "error" && !turn.accountRecovery) || !(v.foot || turn.status === "waiting")) return;
       v.foot = over(v.foot, footerEl(turn, footActs(chat, turn, replyTextOf(turn.blocks || []))));
       layout(turn, v);
     },
@@ -3361,7 +3363,9 @@ export function createTimeline(host, cb) {
       const noticesKey = JSON.stringify(al.notices || []);
       if (noticesKey !== v.noticesKey) {
         v.noticesKey = noticesKey;
-        v.notices = al.notices?.length ? noticesEl(al.notices) : null;
+        const owner = chat;
+        v.notices = al.notices?.length ? noticesEl(al.notices, cb.onConnector && owner?.chainId && !owner.remote
+          ? (target) => cb.onConnector?.(owner, target) : undefined) : null;
       }
       turn.segments = (turn.segments || []).filter((s) => s.kind !== "cards" && s.kind !== "files" && s.kind !== "asked" && s.kind !== "visual" && s.kind !== "artifact" && s.kind !== "compacted" && s.kind !== "hold" && s.kind !== "thread");
       // Undo on the files card: the rewind's confirm at this turn, with the files alone chosen (the Designer's §1).
@@ -3737,6 +3741,7 @@ export function createTimeline(host, cb) {
         }
         if (row) {
           turn.facts = row.facts || turn.facts || null;
+          takeAccountReceipt(turn, row);
           turn.card = row.card || turn.card || null;
           turn.clientLabel = row.clientLabel || turn.clientLabel || null;
           // The note the reply ended on, as the archive keeps it (LD-D7). A stop from elsewhere (another tab, the
@@ -3802,7 +3807,7 @@ export function createTimeline(host, cb) {
         asked = flagOf(turn, ask);
         const dismiss = dismissOf(turn, v);
         if (!turn.shimDismissed)
-          v.shim = turn.facts?.limit
+          v.shim = turn.facts?.limit && !sentOnce(turn)
             ? limitShim(chat, turn, live.reply?.errorDetail || turn.reply?.errorDetail || "", dismiss)
             : ask
               ? askShim(chat, turn, ask, w.message, dismiss)
@@ -3851,7 +3856,7 @@ export function createTimeline(host, cb) {
       }
       for (const s of al.steers.values()) if (!seen.has(s.id)) { turn.steers.push(s); dirty = true; }
       /** What the log says of a message beyond what was typed. */
-      const FROM_LOG = /** @type {const} */ (["read", "unread", "taken", "after", "queuedAt", "tailAt", "interrupt", "waits", "word", "agent", "refused", "text", "sent", "holds", "canTakeBack", "aside", "why", "fork", "answer", "letter", "tasks"]);
+      const FROM_LOG = /** @type {const} */ (["read", "unread", "taken", "after", "queuedAt", "tailAt", "interrupt", "waits", "word", "agent", "refused", "text", "sent", "destination", "delivery", "holds", "canTakeBack", "aside", "why", "fork", "answer", "letter", "tasks"]);
       for (const s of turn.steers) {
         const src = al.steers.get(s.id);
         // How its agent takes it — queued at it, with Filament's next tool answer to it, interrupting it, run next,

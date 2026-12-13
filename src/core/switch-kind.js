@@ -18,12 +18,13 @@
  * @property {string | null} effort  the level its name asks for
  * @property {boolean} fast  fast mode
  * @property {boolean} flex  the flex tier
+ * @property {"standard" | "fast"} [codexSpeed]  one turn's override, absent when Codex chooses
  * @property {number | null} [window]  the context window the chat chose, where it chose one
  */
 
 /**
  * @typedef {"none" | "effort" | "model" | "engine"} SwitchKind
- * @typedef {"upstream" | "agent" | "model" | "window" | "effort" | "fast" | "flex"} SwitchPart
+ * @typedef {"upstream" | "agent" | "model" | "window" | "effort" | "fast" | "flex" | "codexSpeed"} SwitchPart
  */
 
 /** @param {unknown} s */
@@ -51,10 +52,12 @@ export function switchKind(from, to, can = {}) {
   if (!!from.fast !== !!to.fast) changed.push("fast");
   if (!!from.flex !== !!to.flex) changed.push("flex");
   const account = from.agent && to.agent && sameAgent && otherUpstream && !!said(from.agentKey);
+  if (from.codexSpeed !== to.codexSpeed) changed.push("codexSpeed");
   if (!changed.length) return { kind: "none", changed, account: false, cache: "keeps" };
   // A run holds one coding agent's session, on one login and one window: what it cannot cross ends it.
   if (!sameAgent || (to.agent && (otherUpstream || changed.includes("window")))) return { kind: "engine", changed, account, cache: "cold" };
   if (changed.some((p) => p === "upstream" || p === "model" || p === "window")) return { kind: "model", changed, account: false, cache: "cold" };
+  if (changed.length === 1 && changed[0] === "codexSpeed") return { kind: "effort", changed, account: false, cache: "keeps" };
   const effortAlone = changed.length === 1 && changed[0] === "effort";
   return { kind: "effort", changed, account: false, cache: effortAlone && can.effortKeepsCache === true ? "keeps" : "rewrites" };
 }
@@ -75,6 +78,7 @@ export function switchWords(changed, from, to) {
   if (changed.includes("window")) parts.push(`the context window from ${window(from.window)} to ${window(to.window)}`);
   if (changed.includes("effort")) parts.push(`the effort from ${level(from.effort)} to ${level(to.effort)}`);
   if (changed.includes("fast")) parts.push(`fast mode ${to.fast ? "on" : "off"}`);
+  if (changed.includes("codexSpeed") && to.agent) parts.push(`Codex speed set to ${to.codexSpeed || "inherit"}`);
   if (changed.includes("flex")) parts.push(`the flex tier ${to.flex ? "on" : "off"}`);
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0] || "";
 }

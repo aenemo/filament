@@ -257,7 +257,7 @@ export function composePrompt({ acp, flat, history, last, conv, reused, resumed,
     if (seeded) notes.push(`${who}: ${name} is the agent's own command, sent as typed: the session's seed waits for the next message`);
     else if (caughtUp)
       notes.push(`${who}: ${name} is the agent's own command, sent as typed: the ${caughtUp} turn(s) handled elsewhere since this session's last turn wait for the next message`);
-    return { promptText: words, userTurns, command, steered: false, skipped, held: /** @type {string[]} */ ([]) };
+    return { promptText: words, userTurns, command, steered: false, skipped, carried: false, held: /** @type {string[]} */ ([]) };
   }
   // The seed leaves out what the session heard as typed (L20).
   const owed = unheard(history, conv.heard);
@@ -327,7 +327,7 @@ export function composePrompt({ acp, flat, history, last, conv, reused, resumed,
         : `${who}: steering instructions sent with this first turn (not repeated later, so the leak rate stays a real measurement)`,
     );
   }
-  return { promptText, userTurns, command, steered, skipped, held: kept.held };
+  return { promptText, userTurns, command, steered, skipped, carried: !!seed || !!caughtUp, held: kept.held };
 }
 
 /**

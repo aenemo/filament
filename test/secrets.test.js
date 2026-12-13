@@ -48,8 +48,8 @@ test("saveConfig writes sealed secrets, loadConfig reads them back; a key typed 
 });
 
 // (fails before: yes — the bug hunt of 10-30, SEC-2: a coding agent's MCP server's GITHUB_TOKEN stayed plain text in
-// config.json, in GET /api/state and in the console assistant's prompt)
-test("a coding agent's MCP servers' env credentials are secrets: sealed on disk, masked for the page and the assistant, a placeholder written back keeps them", () => {
+// config.json, in GET /api/state and in the placeholder view)
+test("a coding agent's MCP servers' env credentials are secrets: sealed on disk, redacted with and without a mask, a placeholder written back keeps them", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-sec7-"));
   const cfg = defaultConfig();
   cfg.upstreams = [{ id: "cur", type: "acp", acp: { command: "cursor-agent", mcpServers: [{ name: "github", command: "npx", args: ["gh-mcp"], env: { GITHUB_TOKEN: "ghp-secret-1", LOG_LEVEL: "info" } }, { command: "uvx", env: { API_KEY: "ak-2" } }] } }];
@@ -76,7 +76,7 @@ const envsOf = (c) => c.upstreams.find((/** @type {any} */ u) => u.id === "cur")
 
 // (fails before: yes — an env in ACP's list form found its credentials by the list's positions, which name none: the
 // value stayed plain text in config.json and in redactConfig's output)
-test("a coding agent's MCP server's env written as ACP's list is kept as the map is: sealed on disk, masked for the page and the assistant, a placeholder written back keeps each value, and the agent is given the real one", () => {
+test("a coding agent's MCP server's env written as ACP's list is kept as the map is: sealed on disk, redacted with and without a mask, a placeholder written back keeps each value, and the agent is given the real one", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-sec-list-"));
   const cfg = defaultConfig();
   cfg.upstreams = [{ id: "cur", type: "acp", acp: { command: "cursor-agent", mcpServers: listEnvServers() } }];
@@ -89,7 +89,7 @@ test("a coding agent's MCP server's env written as ACP's list is kept as the map
   assert.deepEqual(envsOf(loaded), real);
   const placeheld = [[{ name: "GITHUB_TOKEN", value: "__SECRET__" }, { name: "LOG_LEVEL", value: "info" }], [{ name: "API_KEY", value: "__SECRET__" }, { name: "API_KEY", value: "__SECRET__" }]];
   assert.deepEqual(envsOf(redactConfig(loaded)), placeheld, "the page's view");
-  assert.deepEqual(envsOf(redactConfig(loaded, { masked: false })), placeheld, "the assistant's view");
+  assert.deepEqual(envsOf(redactConfig(loaded, { masked: false })), placeheld, "the placeholder view");
   assert.deepEqual(envsOf(mergeSecrets(redactConfig(loaded), loaded)), real, "each placeholder back to its own value, two by one name each their own");
   // What the agent is given: its session's servers (ACP's list) and its own servers at Filament's door (a map, the last
   // value of a name, as the agent's process takes its environment).
@@ -177,8 +177,8 @@ const LIST_PLACEHELD = [
 
 // (fails before: yes — secretSlots read an agent's environment, an upstream's headers, every rules' headers and your
 // defaults' MCP servers' env and headers as maps alone, so a list there named no credential: each value stayed plain
-// in config.json and in redactConfig's page and assistant views)
-test("every place of an environment or of headers written as ACP's list is kept as the map is: sealed on disk, masked for the page and the assistant, a placeholder written back keeps each value", () => {
+// in config.json and in redactConfig's masked and placeholder views)
+test("every place of an environment or of headers written as ACP's list is kept as the map is: sealed on disk, redacted with and without a mask, a placeholder written back keeps each value", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-sec-lists-"));
   const cfg = defaultConfig();
   Object.assign(cfg, listPlaces());
@@ -189,7 +189,7 @@ test("every place of an environment or of headers written as ACP's list is kept 
   const loaded = loadConfig(dir).config;
   const real = listsOf(listPlaces());
   assert.deepEqual(listsOf(loaded), real);
-  for (const [view, shown] of /** @type {const} */ ([["the page's view", redactConfig(loaded)], ["the assistant's view", redactConfig(loaded, { masked: false })]])) {
+  for (const [view, shown] of /** @type {const} */ ([["the page's view", redactConfig(loaded)], ["the placeholder view", redactConfig(loaded, { masked: false })]])) {
     assert.deepEqual(listsOf(shown), LIST_PLACEHELD, view);
     for (const secret of LIST_SECRETS) assert.ok(!JSON.stringify(shown).includes(secret), `${secret} not in ${view}`);
   }
@@ -223,7 +223,7 @@ const numbersOf = (c) => {
 // (fails before: yes — sealing took text alone, so every number stayed plain in config.json; redactConfig showed one in
 // an environment or headers as written, and a key, the admin token or an inbound key it masked came back from a page's
 // save as nothing — mergeSecrets put back text alone)
-test("a credential written as a number is one: sealed on disk as its text, masked for the page and the assistant, a placeholder written back keeps it, and each reader is given its text", () => {
+test("a credential written as a number is one: sealed on disk as its text, redacted with and without a mask, a placeholder written back keeps it, and each reader is given its text", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-sec-numbers-"));
   const cfg = defaultConfig();
   Object.assign(cfg, numberPlaces());
@@ -237,7 +237,7 @@ test("a credential written as a number is one: sealed on disk as its text, maske
   for (const [held, what] of /** @type {const} */ ([[loaded, "read back"], [cfg, "as saved"]])) {
     for (const masked of [true, false]) {
       const shown = redactConfig(held, { masked });
-      for (const secret of NUMBER_SECRETS) assert.ok(!JSON.stringify(shown).includes(secret), `${secret} not in ${masked ? "the page's" : "the assistant's"} view, ${what}`);
+      for (const secret of NUMBER_SECRETS) assert.ok(!JSON.stringify(shown).includes(secret), `${secret} not in ${masked ? "the page's" : "the placeholder-only"} view, ${what}`);
       assert.deepEqual(numbersOf(shown), Array(8).fill("__SECRET__"), `${what}, masked: ${masked}`);
     }
     assert.deepEqual(numbersOf(mergeSecrets(redactConfig(held), held)), numbersOf(held), `each placeholder back to its own value, ${what}`);
@@ -253,7 +253,7 @@ test("a credential written as a number is one: sealed on disk as its text, maske
 
 // (fails before: yes — config.json's credentials were found by an env's or a header's name alone: an agent's own
 // arguments, its MCP servers' and your defaults' arguments and addresses, and a key under a name that names none stood in
-// plain on disk and in the page's and the assistant's views)
+// plain on disk and in the page's and the placeholder views)
 test("a credential no name gives away — an agent's argument, a server's argument or address, a key under an odd name — is sealed on disk, shown with the placeholder where it stands, and put back from what was shown; a text changed around its placeholder is refused", () => {
   const hex = () => randomBytes(12).toString("hex");
   const [flagKey, namedKey, shaped, oddPat, password, queryKey] = [hex(), hex(), `sk-${hex()}`, `ghp_${hex()}`, hex(), hex()];
@@ -278,7 +278,7 @@ test("a credential no name gives away — an agent's argument, a server's argume
   const loaded = loadConfig(dir).config;
   assert.deepEqual(placesOf(loaded), placesOf(places()));
   const shownPlaces = [["acp", "--api-key", "__SECRET__"], "__SECRET__", "https://bob:__SECRET__@mcp.example/mcp?api_key=__SECRET__&team=core", ["-y", "srv", "--token=__SECRET__", "__SECRET__"]];
-  for (const [view, shown] of /** @type {const} */ ([["the page's view", redactConfig(loaded)], ["the assistant's view", redactConfig(loaded, { masked: false })]])) {
+  for (const [view, shown] of /** @type {const} */ ([["the page's view", redactConfig(loaded)], ["the placeholder view", redactConfig(loaded, { masked: false })]])) {
     assert.deepEqual(placesOf(shown), shownPlaces, view);
     for (const secret of secrets) assert.ok(!JSON.stringify(shown).includes(secret), `${secret} not in ${view}`);
   }
@@ -320,7 +320,7 @@ test("a credential written by hand as a list or an object is read as the text it
   assert.deepEqual(up("pairs").headers, [["Authorization", `Bearer ${pairBearer}`], ["x-team", "blue"]], "pairs read back as written");
   for (const masked of [true, false]) {
     const shown = redactConfig(loaded, { masked });
-    for (const secret of secrets) assert.ok(!JSON.stringify(shown).includes(secret), `${secret} not in ${masked ? "the page's" : "the assistant's"} view`);
+    for (const secret of secrets) assert.ok(!JSON.stringify(shown).includes(secret), `${secret} not in ${masked ? "the page's" : "the placeholder-only"} view`);
     assert.deepEqual(shown.upstreams.find((/** @type {any} */ u) => u.id === "pairs").headers, [["Authorization", "__SECRET__"], ["x-team", "blue"]]);
   }
   assert.deepEqual(mergeSecrets(redactConfig(loaded), loaded).upstreams, loaded.upstreams, "each placeholder back to its own value");

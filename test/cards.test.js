@@ -10,6 +10,7 @@ import { fakeH, textOf } from "./helpers/fake-dom.js";
 import { settingsChangeCard } from "../src/services/session-settings.js";
 import { MemoryService } from "../src/memory-service.js";
 import { settingsListReply } from "../src/app/commands/settings.js";
+import { goalRevision } from "../src/services/memory/goal.js";
 import { goalCard } from "../src/app/commands/goal.js";
 import { cueText } from "../src/services/memory/brain.js";
 import { withEffort } from "../src/core/routing.js";
@@ -193,31 +194,38 @@ describe("cards: two forms, one set of values (D4, FA 10)", () => {
     assert.ok(text.includes(`- drive: ${card.drive}`), text);
     assert.match(card.drive, /^driving: round 12 of 20/);
     assert.deepEqual(["spentUsd" in card, "turns" in card, /spend|\$/.test(text)], [false, false, false]);
+    const revision = goalRevision(goal);
+    assert.ok(text.includes(card.instructions));
+    assert.match(card.notes[0], /earlier version/);
     assert.deepEqual(card.actions, [
-      { label: "Hold", command: "/goal hold" },
-      { label: "Done", command: "/goal done" },
-      { label: "Abandon", command: "/goal abandon" },
+      { label: "Hold", command: `/goal hold @${revision}` },
+      { label: "Done", command: `/goal done @${revision}` },
+      { label: "Abandon", command: `/goal abandon @${revision}` },
     ]);
   });
 
   test("the goal card: its state's actions, the estimate's four parts, its drive", () => {
-    const proposed = goalCard({
+    const proposal = {
       status: "proposed",
       text: "ship the thing",
-      slice: "one developer-week slice",
+      slice: "slice",
       estimate: { sizeClass: "days", achievableSlice: "slice", assumptions: ["a"], firstStep: "step one" },
-    });
+    };
+    const proposed = goalCard(proposal);
+    const rewritten = goalCard({ ...proposal, slice: "one developer-week slice" });
+    assert.deepEqual(rewritten.estimate, { sizeClass: "days", achievableSlice: null, assumptions: [], firstStep: null });
     assert.equal(cardProblem(proposed), null);
     assert.equal(proposed.title, "Goal proposed");
     assert.deepEqual(proposed.estimate, { sizeClass: "days", achievableSlice: "slice", assumptions: ["a"], firstStep: "step one" });
-    assert.deepEqual(proposed.actions, [{ label: "Accept", command: "/goal accept" }]);
+    assert.deepEqual(proposed.actions, [{ label: "Accept", command: `/goal accept @${goalRevision(proposal)}` }]);
     // An outside client's: no drive, so neither Hold nor Go on.
-    const active = goalCard({ status: "active", text: "x", slice: "s" });
+    const current = { status: "active", text: "x", slice: "s" };
+    const active = goalCard(current);
     assert.equal(active.title, "Goal active");
     assert.equal(active.drive, undefined);
     assert.deepEqual(active.actions, [
-      { label: "Done", command: "/goal done" },
-      { label: "Abandon", command: "/goal abandon" },
+      { label: "Done", command: `/goal done @${goalRevision(current)}` },
+      { label: "Abandon", command: `/goal abandon @${goalRevision(current)}` },
     ]);
     // Halted — the agent said it is done —: Go on, with its words.
     const halted = goalCard({ status: "active", text: "x", slice: "s", drive: { on: true, round: 4, cap: 20, halted: { kind: "done", at: 1 } } });

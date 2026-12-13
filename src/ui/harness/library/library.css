@@ -673,6 +673,12 @@
 .acl-qr .acl-name { font-weight: 500; }
 .acl-off { margin: 10px 0 0; font-size: var(--text-ui-xs); color: var(--aq-label-3); }
 /* Beside: Spending now, the resets ahead, how a bar reads. */
+.acl-orders .acl-quiets { margin: 10px 0; }
+.acl-orders .acl-qr, .acl-order .acl-qr { flex-wrap: wrap; gap: 6px; }
+:is(.acl-orders, .acl-order) .acl-who { min-width: min(125px, 100%); overflow-wrap: anywhere; }
+.acl-order label { font-size: var(--text-ui-sm); }
+.acl-order .acl-ceiling { display: block; margin-top: 5px; width: 100%; }
+
 .acl-side { display: flex; flex-direction: column; gap: 12px; }
 .acl-box { padding: 12px 14px; border: 1px solid var(--aq-hairline); border-radius: 12px; background: var(--aq-card); }
 .acl-bh { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; font-size: var(--text-ui-xs); font-weight: 600; color: var(--aq-label-2); }

@@ -15,7 +15,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -33,6 +33,7 @@ import { followedBody, joinTurns } from "../src/app/agent-followon.js";
 import { createAgentTools } from "../src/app/agent-tools.js";
 import { createAgentTurns } from "../src/app/agent-inbox.js";
 import { houseAuth } from "../src/services/house.js";
+import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { FAKE_ACP_AGENT, FIXTURES, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { hookedIn } from "./helpers/fake-calls.js";
@@ -237,6 +238,8 @@ const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n
 before(async () => {
   folder = mkdtempSync(join(tmpdir(), "filament-agent-workers-"));
   logs = mkdtempSync(join(tmpdir(), "filament-agent-workers-logs-"));
+  mkdirSync(join(logs, "personal"));
+  symlinkSync(join(logs, "personal"), join(logs, "alias"), process.platform === "win32" ? "junction" : "dir");
   const git = (/** @type {string[]} */ ...args) => execFileSync("git", args, { cwd: folder, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
   git("init", "-q");
   git("config", "core.autocrlf", "false");
@@ -398,10 +401,15 @@ function configure(cfg, { dataDir }) {
   // Workers on Codex and on Cursor's SDK. The Codex is one that lists no hooks: a task's report is asked of it by a prompt
   // of its own, as its turn ended without one — with Filament's hooks, its Stop hook asks it, as Claude's does.
   cfg.upstreams.push(
-    { id: "cxw", name: "cxw", type: "codex", enabled: true, acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_HOOKS: "0" }, cwdDefault: dataDir, permissions: "allow-all" } },
+    { id: "personal", name: "Personal", type: "codex", enabled: true, acp: { command: process.execPath, args: [FAKE_CODEX], env: { CODEX_HOME: join(logs, "personal"), FAKE_CODEX_CALLS: join(logs, "personal.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
+    { id: "alias", name: "Alias", type: "codex", enabled: true, acp: { command: process.execPath, args: [FAKE_CODEX], home: join(logs, "alias"), env: { FAKE_CODEX_CALLS: join(logs, "alias.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
+    { id: "cxw", name: "cxw", type: "codex", enabled: true, acp: { command: process.execPath, args: [FAKE_CODEX], home: dataDir, env: { FAKE_CODEX_HOOKS: "0", FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1", FAKE_CODEX_CALLS: join(logs, "cxw.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
     { id: "curw", name: "curw", type: "cursor-sdk", enabled: true, apiKey: "ck-test", acp: { cwdDefault: dataDir, permissions: "allow-all" } },
   );
   cfg.routes = [
+    { match: "personal-*", upstream: "personal", upstreamModel: "gpt-6-astra", enabled: true },
+    { match: "alias-*", upstream: "alias", upstreamModel: "gpt-6-astra", enabled: true },
+    { match: "terraw-*", upstream: "cxw", upstreamModel: "gpt-5.6-terra", enabled: true },
     { match: "cxw-*", upstream: "cxw", upstreamModel: "gpt-6-astra", enabled: true },
     { match: "curw-*", upstream: "curw", upstreamModel: "composer-2.5", enabled: true },
     { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },
@@ -418,8 +426,8 @@ function configure(cfg, { dataDir }) {
 }
 
 /** A harness session in the repository, its sub-agents on the fake agent, started without the card that asks first. @param {any} [settings] */
-const newSession = async (settings = { subagents: { pool: [{ model: "coder-1", seats: 4 }], parallelize: true } }) => {
-  const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: folder, model: "m-1", preset: "plain", settings } });
+const newSession = async (settings = { subagents: { pool: [{ model: "coder-1", seats: 4 }], parallelize: true } }, model = "m-1") => {
+  const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: folder, model, preset: "plain", settings } });
   assert.equal(r.status, 200, await r.clone().text());
   return String((await r.json()).id);
 };
@@ -620,6 +628,218 @@ test("a sub-agent on a coding agent that the agent stops: its agent's turn is ca
   // it stopped as by someone else, and passed every test)
   const heard = up.received.map((c) => JSON.stringify(c.body?.messages || [])).filter((m) => m.includes("stop the agent")).at(-1) || "";
   assert.ok(heard.includes(`(\\"${HANG.description}\\") was stopped as you asked.`), heard.slice(-600));
+});
+
+// (fails before: yes — every worker unconditionally took the parent chat's speed)
+test("Codex speed follows the worker row across a follow-up and stays independent across chats", async () => {
+  const starts = () => lines(join(logs, "cxw.jsonl")).filter((c) => c.method === "turn/start");
+  const since = starts().length;
+  /** @param {string} name @param {string | undefined} speed @param {(string | undefined)[]} expected */
+  const run = async (name, speed, expected, parent = "cxw-1") => {
+    const row = { model: "cxw-1", codexSpeed: speed };
+    const id = await newSession({ model: { codexSpeed: "fast" }, subagents: { pool: [row] } }, parent);
+    const root = `/api/sessions/${encodeURIComponent(id)}`;
+    const at = root + "/subagents";
+    const launch = await shim.api(at, { method: "POST", body: { worker: "reviewer", prompt: name + " first", deliver: false } });
+    assert.equal(launch.status, 200, await launch.clone().text());
+    const sid = String((await launch.json()).subagent.id);
+    /** @param {number} n */
+    const done = async (n) => {
+      const sa = await until(async () => {
+        const x = (await subagentsOf(id)).find((s) => s.id === sid);
+        return x && x.exchanges.length === n && x.status !== "running" ? x : null;
+      }, "Codex worker " + name);
+      assert.equal(sa.status, "done", sa.exchanges[n - 1].error);
+      const rec = await (await shim.api(`/api/requests/${encodeURIComponent(sa.exchanges[n - 1].runId)}`)).json();
+      const choice = speed ?? (parent === "m-1" ? "inherit" : n === 1 ? "fast" : "standard");
+      assert.deepEqual((rec.request || rec).acp.codexSpeed, { choice, thread: null, served: null });
+      assert.deepEqual(sa.exchanges[n - 1].codexSpeed, (rec.request || rec).acp.codexSpeed);
+    };
+    await done(1);
+    const patch = { model: { codexSpeed: "standard" }, subagents: { pool: [{ model: row.model, codexSpeed: "fast" }] } };
+    const edited = await shim.api(root + "/settings", { method: "PATCH", body: { patch } });
+    assert.equal(edited.status, 200, await edited.clone().text());
+    const more = await shim.api(`${at}/${sid}/follow-up`, { method: "POST", body: { prompt: name + " again" } });
+    assert.equal(more.status, 200, await more.clone().text());
+    await done(2);
+    const sent = starts().slice(since).filter((c) => JSON.stringify(c.params.input).includes(name));
+    assert.deepEqual(sent.map((c) => c.params.serviceTierForTurn), expected);
+    assert.equal(new Set(sent.map((c) => c.params.threadId)).size, 1);
+  };
+  await Promise.all([run("red-worker", "standard", ["default", "default"]), run("blue-worker", "inherit", [undefined, undefined]), run("green-worker", undefined, ["priority", "default"]), run("idle-worker", undefined, [undefined, undefined], "m-1")]);
+});
+
+// (fails before: yes — inheriting Fast could prevent a worker without priority from starting)
+test("Codex speed inherited from the chat can fall back to Standard on the worker's own model", async () => {
+  const prompt = "Read at the available speed";
+  const id = await newSession({ model: { codexSpeed: "fast" }, subagents: { pool: [{ model: "terraw-1" }] } }, "cxw-1");
+  const launch = await shim.api(`/api/sessions/${encodeURIComponent(id)}/subagents`, { method: "POST", body: { prompt, worker: "reviewer", deliver: false } });
+  assert.equal(launch.status, 200, await launch.clone().text());
+  const sid = String((await launch.json()).subagent.id);
+  const sa = await until(async () => {
+    const x = (await subagentsOf(id)).find((s) => s.id === sid);
+    return x && x.status !== "running" ? x : null;
+  }, "a worker without Fast");
+  assert.deepEqual([sa.status, sa.model], ["done", "terraw-1"], sa.exchanges[0].error);
+  assert.deepEqual(sa.exchanges[0].codexSpeed, { choice: "standard", inherited: "fast", thread: null, served: null });
+  const sent = lines(join(logs, "cxw.jsonl")).filter((c) => c.method === "turn/start" && JSON.stringify(c.params.input).includes(prompt));
+  assert.deepEqual(sent.map((c) => [c.params.model, c.params.serviceTierForTurn]), [["gpt-5.6-terra", "default"]]);
+});
+
+// (fails before: yes — an unoffered tier ended the launch before the next approved row had its turn)
+test("Codex speed skips an unoffered Fast on a new worker and takes the next row's Standard", async () => {
+  const prompt = "Review the next available row";
+  const rows = [{ model: "terraw-1", codexSpeed: "fast" }, { model: "cxw-1", codexSpeed: "standard" }];
+  const id = await newSession({ subagents: { byCard: { reviewer: rows } } });
+  const at = `/api/sessions/${encodeURIComponent(id)}/subagents`;
+  const launch = await shim.api(at, { method: "POST", body: { prompt, worker: "reviewer", deliver: false } });
+  assert.equal(launch.status, 200, await launch.clone().text());
+  const sid = String((await launch.json()).subagent.id);
+  const sa = await until(async () => {
+    const x = (await subagentsOf(id)).find((s) => s.id === sid);
+    return x && x.status !== "running" ? x : null;
+  }, "a worker at Standard");
+  assert.deepEqual([sa.status, sa.model], ["done", "cxw-1"]);
+  assert.match(sa.models.failed[0].why, /did not offer Fast/);
+  const sent = lines(join(logs, "cxw.jsonl")).filter((c) => c.method === "turn/start" && JSON.stringify(c.params.input).includes(prompt));
+  assert.deepEqual(sent.map((c) => [c.params.model, c.params.serviceTierForTurn]), [["gpt-6-astra", "default"]]);
+});
+
+// (fails before: yes — the first model failed inside the bridge after taking the worker's only launch)
+test("a worker list skips a blocked profile before dispatch and says why", async () => {
+  const id = await newSession({ subagents: { pool: [{ model: "personal-1", seats: 1 }, { model: "coder-1", seats: 1 }] } });
+  const at = `/api/sessions/${encodeURIComponent(id)}/subagents`;
+  const launched = await shim.api(at, { method: "POST", body: { prompt: "Check the folder", description: "Check it", worker: "reviewer", deliver: false } });
+  assert.equal(launched.status, 200, await launched.clone().text());
+  const sid = String((await launched.json()).subagent.id);
+  const sa = await until(async () => {
+    const x = (await subagentsOf(id)).find((s) => s.id === sid);
+    return x && x.status !== "running" ? x : null;
+  }, "the worker to finish");
+  assert.deepEqual([sa.model, sa.status], ["coder-1", "done"]);
+  assert.deepEqual(sa.models.passed.map((/** @type {any} */ p) => p.model), ["personal-1"]);
+  assert.match(sa.models.passed[0].why, /Share worker history/);
+  assert.deepEqual(lines(join(logs, "personal.jsonl")), []);
+});
+
+// (fails before: yes — an alias of another account's folder was offered as private)
+test("a worker list moves on once when an alias is found before the first prompt", async () => {
+  const id = await newSession({ subagents: { pool: [{ model: "alias-1", seats: 1 }, { model: "coder-1", seats: 1 }] } });
+  const prompt = "Check the aliased folder";
+  const launched = await shim.api(`/api/sessions/${encodeURIComponent(id)}/subagents`, { method: "POST", body: { prompt, worker: "reviewer", deliver: false } });
+  assert.equal(launched.status, 200, await launched.clone().text());
+  const sid = String((await launched.json()).subagent.id);
+  const sa = await until(async () => {
+    const x = (await subagentsOf(id)).find((s) => s.id === sid);
+    return x && x.status !== "running" ? x : null;
+  }, "the worker on the next account");
+  assert.deepEqual([sa.model, sa.status], ["coder-1", "done"]);
+  assert.deepEqual(sa.models.failed.map((/** @type {any} */ p) => p.model), ["alias-1"]);
+  assert.match(sa.models.failed[0].why, /Share worker history/);
+  assert.equal(lines(join(logs, "alias.jsonl")).some((c) => c.method === "thread/start"), false);
+  assert.equal(promptsWith(prompt).length, 1);
+});
+
+// (fails before: yes — a known refusal was reported as a started worker)
+test("a single blocked worker model refuses at launch without changing the chat model", async () => {
+  const id = await newSession(undefined, "personal-1");
+  const at = `/api/sessions/${encodeURIComponent(id)}/subagents`;
+  const launched = await shim.api(at, { method: "POST", body: { model: "personal-1", prompt: "Check it", worker: "reviewer", deliver: false } });
+  assert.equal(launched.status, 400);
+  assert.match((await launched.json()).error, /Share worker history/);
+  assert.deepEqual(await subagentsOf(id), []);
+  const calls = () => lines(join(logs, "personal.jsonl")).filter((c) => c.method === "turn/start");
+  assert.equal(calls().length, 0);
+  await turn(id, "Ordinary chat control");
+  assert.equal(calls().length, 1);
+  assert.match(JSON.stringify(calls()[0].params.input), /Ordinary chat control/);
+});
+
+// (fails before: yes — a blocked follow-up was accepted and failed inside the bridge)
+for (const account of ["personal", "alias"]) {
+  test(`blocking ${account} history after a worker runs refuses its follow-up without handing it to the next model`, async () => {
+    const id = await newSession({ subagents: { pool: [{ model: `${account}-1`, seats: 1 }, { model: "coder-1", seats: 1 }] } });
+    const at = `/api/sessions/${encodeURIComponent(id)}/subagents`;
+    /** @param {boolean} shareWorkerHistory */
+    const share = async (shareWorkerHistory) => {
+      const r = await shim.api(`/api/agent-accounts/${account}`, { method: "PATCH", body: { shareWorkerHistory } });
+      assert.equal(r.status, 200, await r.clone().text());
+    };
+    await share(true);
+    try {
+      const launched = await shim.api(at, { method: "POST", body: { prompt: "Read the folder", worker: "reviewer", deliver: false } });
+      assert.equal(launched.status, 200, await launched.clone().text());
+      const sid = String((await launched.json()).subagent.id);
+      const sa = await until(async () => {
+        const x = (await subagentsOf(id)).find((s) => s.id === sid);
+        return x && x.status !== "running" ? x : null;
+      }, "the first model to finish");
+      assert.deepEqual([sa.model, sa.status], [`${account}-1`, "done"]);
+      await share(false);
+      const prompt = "Read the private follow-up";
+      const r = await shim.api(`${at}/${sid}/follow-up`, { method: "POST", body: { prompt } });
+      if (account === "personal") {
+        assert.equal(r.status, 400, await r.clone().text());
+        assert.match((await r.json()).error, /Share worker history/);
+        assert.equal((await subagentsOf(id))[0].exchanges.length, 1);
+      } else {
+        // The folder alias is discovered by the bridge after dispatch.
+        assert.equal(r.status, 200, await r.clone().text());
+        const finished = await until(async () => {
+          const [x] = await subagentsOf(id);
+          return x.exchanges.length === 2 && x.status !== "running" ? x : null;
+        }, "refusal before the second prompt");
+        assert.deepEqual([finished.model, finished.status], ["alias-1", "failed"]);
+        assert.match(finished.exchanges[1].error, /Share worker history/);
+      }
+      assert.equal(promptsWith(prompt).length, 0);
+      assert.equal(lines(join(logs, `${account}.jsonl`)).some((c) => JSON.stringify(c).includes(prompt)), false);
+    } finally {
+      await share(false);
+    }
+  });
+}
+
+// (fails before: yes — the scheduler waited for a busy slot when sharing was blocked)
+test("a blocked planner reports the worker refusal without holding the graph open", async () => {
+  const id = await newSession(undefined, "personal-1");
+  const { graphs } = /** @type {any} */ (shim.app);
+  const r = graphs.apply(id, { action: "add", goal: "Inspect the folder", tasks: [REPORTS] });
+  assert.ok(r.ok, r.error);
+  try {
+    graphs.attach(id, { runId: "blocked-planner", cwd: folder, model: "personal-1", mode: null, thinking: null });
+    const task = /** @type {any} */ (shim.app.memory).archive.getChain(id).meta.graph.tasks[0];
+    assert.equal(task.state, "failed");
+    assert.match(task.why, /planner.*Share worker history/i);
+    assert.equal(graphs.owes(id), null);
+    assert.deepEqual(await subagentsOf(id), []);
+  } finally {
+    graphs.detach(id, "blocked-planner");
+  }
+});
+
+// (fails before: yes — account restrictions appeared only when launching the card)
+test("worker card health reflects blocked profiles while the same model can lead a chat", async () => {
+  const model = "personal-1";
+  const save = async (/** @type {string} */ tag, /** @type {any} */ body) => {
+    const res = await shim.api("/api/agents/" + tag, { method: "PUT", body });
+    assert.equal(res.status, 200, await res.clone().text());
+  };
+  try {
+    await save("reviewer", { models: [model, "coder-1"] });
+    await save("orchestrator", { models: [model], workers: { models: [model], byCard: { reviewer: [{ model }, { model: "coder-1" }] } } });
+    const listed = await (await shim.api("/api/agents")).json();
+    assert.equal(listed.problems.orchestrator, undefined);
+    assert.equal(listed.fallbacks.reviewer?.model, "coder-1");
+    assert.match(listed.workerProblems.orchestrator.default, /Share worker history/);
+    assert.equal(listed.workerFallbacks.orchestrator.byCard.reviewer.model, "coder-1");
+    const status = await (await shim.api("/api/subagents/model-problem?model=" + model)).json();
+    assert.equal(status.problem, null);
+    assert.equal(status.workerProblem, listed.workerProblems.orchestrator.default);
+  } finally {
+    await save("reviewer", { models: [] });
+    await save("orchestrator", { models: [], workers: null });
+  }
 });
 
 // (fails before: no — a guard the mutation pass asked for: a worker's spend on an agent billed by use was kept as $0,
@@ -869,9 +1089,18 @@ const failedTaskRecord = async (model, run, done) => {
 
 // (fails before: yes — the review of b1f4c556b: its failure's close booked the failing prompt's facts alone, so Codex's and
 // Cursor's sub-agents kept none of what their first prompt spent; restored, that close gives 0 here)
-test("a graph task's sub-agent on Codex or on Cursor whose report, asked for, fails: its record keeps what its first prompt spent", async () => {
+test("a graph task's sub-agent on Codex or on Cursor whose report, asked for, fails: its record keeps what its first prompt spent", async (t) => {
+  const runs = t.mock.method(CodexBridge.prototype, "run");
   for (const [model, want] of /** @type {const} */ ([["cxw-1", [900, 0, 12]], ["curw-1", [120, 100, 30]]])) {
     const rec = await failedTaskRecord(model, "run the next-failing graph", "NEXT GRAPH DONE");
+    if (model === "cxw-1") {
+      assert.ok(runs.mock.calls.length);
+      for (const { arguments: [o] } of runs.mock.calls) {
+        assert.match(o.conversationId, /^subagent:/);
+        assert.equal(o.sessionPurpose, "worker");
+        assert.equal(o.resumeSessionId, null);
+      }
+    }
     assert.deepEqual([rec.status, rec.tokens.input, rec.tokens.cacheRead, rec.tokens.output], ["error", ...want], `${model}'s first prompt's spend`);
   }
 });

@@ -132,7 +132,7 @@ describe("an MCP call in a turn nobody watches", () => {
     const id = String((await r.json()).id);
     // A turn of Filament's own whose words the test chooses: a flow's line (core/turn-by.js `flow`).
     const flow = await agentTurn(id, { by: "flow", content: '~servercall stand slow {"ms":30000}' });
-    assert.match(String(flow.error), /stand: slow was ended after 1 s with no answer or progress from its server: the flow's line goes on by itself/, JSON.stringify(flow));
+    assert.match(String(flow.error), /stand: slow was ended after 1 s with no answer or progress from its server: the workflow's line goes on by itself/, JSON.stringify(flow));
     const theirs = await agentTurn(id, { content: `~servercall stand slow {"ms":${SILENT_MS * 3}}` });
     assert.equal(theirs.error, null, JSON.stringify(theirs));
     assert.match(String(theirs.text), /slow done/);

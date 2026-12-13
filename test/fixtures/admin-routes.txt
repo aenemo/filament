@@ -1,5 +1,6 @@
 DELETE /api/acp/conversations/*
 DELETE /api/agent-accounts/*
+DELETE /api/agent-accounts/*/payment
 DELETE /api/agents/*
 DELETE /api/artifacts/*
 DELETE /api/coding-agents/*
@@ -44,8 +45,6 @@ GET /api/artifacts
 GET /api/artifacts/*
 GET /api/artifacts/*/download
 GET /api/artifacts/*/text
-GET /api/assistant/models
-GET /api/assistant/session
 GET /api/browser
 GET /api/clones
 GET /api/coach
@@ -272,6 +271,7 @@ PATCH /api/space/*/settings
 PATCH /api/space/*/tasks/*
 PATCH /api/spaces/settings
 PATCH /api/upstreams/*
+POST /api/account-priorities/*/preview
 POST /api/acp/agents/*/login
 POST /api/acp/detect
 POST /api/acp/processes/*/kill
@@ -279,6 +279,7 @@ POST /api/agent-accounts
 POST /api/agent-accounts/*/check
 POST /api/agent-accounts/*/off
 POST /api/agent-accounts/*/on
+POST /api/agent-accounts/*/payment
 POST /api/agent-accounts/*/reset-credit
 POST /api/agent-accounts/*/sign-in
 POST /api/agent-accounts/*/sign-in/cancel
@@ -289,10 +290,6 @@ POST /api/artifacts
 POST /api/artifacts/*/newest
 POST /api/artifacts/*/pass
 POST /api/artifacts/*/versions
-POST /api/assistant/apply
-POST /api/assistant/chat
-POST /api/assistant/discard
-POST /api/assistant/reset
 POST /api/coach/reset
 POST /api/coach/seen
 POST /api/coding-agents/*/connect
@@ -415,6 +412,7 @@ POST /api/sessions/*/asks/*/answer
 POST /api/sessions/*/autofit
 POST /api/sessions/*/bring-back
 POST /api/sessions/*/browser
+POST /api/sessions/*/btw
 POST /api/sessions/*/come-back/cancel
 POST /api/sessions/*/commands/*/stop
 POST /api/sessions/*/compact
@@ -531,6 +529,7 @@ POST /api/transfers/place
 POST /api/update
 POST /api/upstreams
 POST /api/upstreams/test
+PUT /api/account-priorities/*
 PUT /api/agents/*
 PUT /api/config
 PUT /api/mcp-servers/*/*

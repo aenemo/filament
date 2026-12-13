@@ -370,6 +370,28 @@ describe("the prompt a session is sent (AC2-3)", () => {
     const r = composePrompt({ acp: {}, flat, history: flat.slice(0, lastIdx), last: flat[lastIdx], conv: { seenUserTurns: seen, turns: 1, ...conv }, reused: true, resumed: false, seeded: false, archSeed: null, notes, tried });
     return { ...r, notes };
   };
+  test("only a prompt that includes earlier work counts as carrying the chat", () => {
+    const history = [{ role: "user", text: "check amber" }, { role: "assistant", text: "read the file" }];
+    const prepare = (text, seeded, catchUp = true) => {
+      const last = { role: "user", text };
+      return composePrompt({ acp: { catchUp }, flat: [...history, last], history, last, conv: { seenUserTurns: 0 },
+        reused: !seeded, resumed: false, seeded, composed: 0, archSeed: null, notes: [], commands: ["compact"] });
+    };
+    const first = prepare("go on", true);
+    assert.equal(first.carried, true);
+    assert.match(first.promptText, /check amber[\s\S]*read the file/);
+    for (const seeded of [true, false]) {
+      const command = prepare("/compact", seeded);
+      assert.equal(command.command, true);
+      assert.equal(command.carried, false);
+      assert.equal(command.promptText, "/compact");
+    }
+    const skipped = prepare("go on", false, false);
+    assert.equal(skipped.skipped, true);
+    assert.equal(skipped.carried, false);
+    assert.equal(skipped.promptText, "go on");
+  });
+
   // (fails before: yes — HarnessV4_Tasks B8: a message sent again after its turn failed rides twice in the history and
   // is one turn of the chat; the session counted two, so the next turn another engine answered read as one it saw)
   test("a message's earlier try is one turn with it: counted once, so the next turn elsewhere is handed over", () => {
@@ -382,11 +404,12 @@ describe("the prompt a session is sent (AC2-3)", () => {
     ];
     // The session heard the failed try (2 turns seen): the message again is the same turn, sent as typed.
     const again = sent("anthropic", retried, 2, {}, 1);
-    assert.deepEqual(again, { promptText: "fix the parser", userTurns: 2, command: false, steered: false, skipped: false, held: [], notes: [] });
+    assert.deepEqual(again, { promptText: "fix the parser", userTurns: 2, command: false, steered: false, skipped: false, carried: false, held: [], notes: [] });
     assert.equal(sent("anthropic", retried, 2).userTurns, 3, "unsaid, the history's count stands");
     // The chat from then on holds the turn once. A turn elsewhere, and back:
     const later = [...retried.slice(0, 3), { role: "assistant", content: "Fixed." }, { role: "user", content: "a turn elsewhere" }, { role: "assistant", content: "its answer" }, { role: "user", content: "back here" }];
     const back = sent("anthropic", later, again.userTurns);
+    assert.equal(back.carried, true);
     assert.match(back.promptText, /^Meanwhile, this conversation continued with another assistant[^]*### User\na turn elsewhere\n\n### Assistant\nits answer\n\n---\nLatest user message:\n\nback here$/);
     assert.equal(sent("anthropic", later, 3).promptText, "back here", "counted as two, the turn elsewhere was never handed over");
   });
@@ -408,10 +431,11 @@ describe("the prompt a session is sent (AC2-3)", () => {
       { role: "user", content: "and again" },
     ];
     for (const [format, messages] of /** @type {const} */ ([["anthropic", anthropic], ["openai", openai]]))
-      assert.deepEqual(sent(format, messages, 1), { promptText: "and again", userTurns: 2, command: false, steered: false, skipped: false, held: [], notes: [] }, format);
+      assert.deepEqual(sent(format, messages, 1), { promptText: "and again", userTurns: 2, command: false, steered: false, skipped: false, carried: false, held: [], notes: [] }, format);
     // A turn of the person's that another model answered is still handed over.
     const missed = sent("anthropic", [...anthropic.slice(0, 4), { role: "user", content: "a turn elsewhere" }, { role: "assistant", content: "its answer" }, { role: "user", content: "back here" }], 1);
     assert.equal(missed.userTurns, 3);
+    assert.equal(missed.carried, true);
     assert.match(missed.promptText, /^Meanwhile, this conversation continued with another assistant[^]*### User\na turn elsewhere\n\n### Assistant\nits answer\n\n---\nLatest user message:\n\nback here$/);
     assert.deepEqual(missed.notes, ["acp: 1 turn(s) handled elsewhere since this session's last turn were included so the agent catches up"]);
   });
@@ -444,10 +468,12 @@ describe("the prompt a session is sent (AC2-3)", () => {
       command: false,
       steered: false,
       skipped: false,
+      carried: false,
       held: [],
       notes: ["acp: 3 message(s) sent while the agent's last turn ran are in that turn: the session heard them there, so they are not handed back"],
     });
     const after = sent("anthropic", [...steeredTurn, { role: "user", content: "a turn elsewhere" }, { role: "assistant", content: "its answer" }, { role: "user", content: "back here" }], 1, took());
+    assert.equal(after.carried, true);
     assert.match(after.promptText, /^Meanwhile, this conversation continued with another assistant[^]*:\n\n### User\na turn elsewhere\n\n### Assistant\nits answer\n\n---\nLatest user message:\n\nback here$/);
     assert.equal(after.notes[1], "acp: 1 turn(s) handled elsewhere since this session's last turn were included so the agent catches up");
   });

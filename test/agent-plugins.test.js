@@ -159,26 +159,96 @@ function fakeClaude(dir) {
   return join(dir, win ? "claude-agent-acp.cmd" : "claude-agent-acp");
 }
 
+/** A local marketplace in a temporary profile. @param {import("node:test").TestContext} t */
+function localMarket(t) {
+  const home = fresh("home");
+  const dir = join(home, ".claude", "plugins", "marketplaces", "acme");
+  put(join(home, ".claude", "plugins", "known_marketplaces.json"), { acme: { source: { source: "github", repo: "acme/plugins" }, installLocation: dir } });
+  const was = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
+  process.env.USERPROFILE = home;
+  process.env.HOME = home;
+  /** @type {Awaited<ReturnType<typeof startApp>> | undefined} */
+  let app;
+  t.after(async () => {
+    try {
+      await app?.stop();
+    } finally {
+      for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  /** @param {Parameters<typeof startApp>[0]} options */
+  async function start(options) {
+    app = await startApp(options);
+    return app;
+  }
+  return { dir, start };
+}
+
+// (fails before: #31 — a disabled launcher reached Codex and host-only connectors stalled startup)
+test("Codex lists and calls just the healthy sibling and gets one warning per unavailable connector", async (t) => {
+  const { dir, start } = localMarket(t);
+  put(join(dir, ".claude-plugin", "marketplace.json"), { name: "acme", plugins: [{ name: "suite", source: "./suite" }] });
+  put(join(dir, "suite", ".codex-plugin", "plugin.json"), { name: "suite", version: "1.0.0", mcpServers: {
+    healthy: { command: process.execPath, args: ["${PLUGIN_ROOT}/helper.mjs"] },
+    disabled: { command: "node", enabled: false },
+    desktop: { command: process.execPath, env_vars: ["CODEX_APP_TOOLS_PIPE_PATH"] },
+    absent: { command: "./bin/missing.cmd" },
+  } });
+  copyFileSync(join(dirname(HOOK), "mcp-server.mjs"), join(dir, "suite", "helper.mjs"));
+  const work = fresh("codex-work");
+  const seen = join(work, "seen.jsonl");
+  const calls = join(work, "calls.jsonl");
+  const shim = await start({
+    configure: (cfg) => {
+      cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { home: fresh("codex"), command: process.execPath, args: [join(dirname(HOOK), "fake-codex-app-server.mjs")],
+        env: { FAKE_CODEX_SERVED: "1", FAKE_CODEX_SEEN: seen, FAKE_CODEX_CALLS: calls }, cwdDefault: work, permissions: "allow-all" } }];
+      cfg.routes = [{ match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true }];
+      cfg.agentLoop = { enabled: true, permissions: "edit", roots: [work], readerModel: "" };
+    },
+  });
+  const installed = await shim.api("/api/plugins/install", { method: "POST", body: { from: "claude/acme", name: "suite" } });
+  assert.equal(installed.status, 200, await installed.clone().text());
+  const created = await shim.api("/api/sessions", { method: "POST", body: { cwd: work, model: "codex/gpt-6-astra", preset: "plain", settings: { plugins: { on: [{ id: "suite@acme", hooks: false }] } } } });
+  assert.equal(created.status, 200, await created.clone().text());
+  const id = String((await created.json()).id);
+  for (const n of [1, 2]) {
+    const res = await shim.api(`/api/sessions/${id}/turns`, { method: "POST", body: { content: `~servercall suite-healthy echo {"text":"check${n}"}`, stream: false } });
+    assert.equal(res.status, 200);
+    await res.text();
+    const log = await (await shim.api(`/api/runs/${res.headers.get("x-filament-request-id")}/events?limit=500`)).json();
+    const warnings = log.events.filter((/** @type {any} */ e) => e.type === "agent-notice" && e.connector);
+    assert.deepEqual(warnings.map((/** @type {any} */ e) => e.connector.server).sort(), n === 1 ? ["suite-absent", "suite-desktop"] : []);
+  }
+  const rows = readFileSync(seen, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const opened = rows.filter((x) => x.what === "served");
+  const methods = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l).method);
+  assert.deepEqual(methods.filter((m) => ["thread/start", "thread/resume", "thread/fork"].includes(m)), ["thread/start"]);
+  assert.equal(opened.length, 1);
+  const suite = opened[0].servers.filter((/** @type {any} */ s) => s.name.startsWith("suite-"));
+  assert.deepEqual(suite.map((/** @type {any} */ s) => s.name), ["suite-healthy"]);
+  assert.equal(suite[0].problem, undefined);
+  assert.ok(suite[0].tools.some((/** @type {any} */ tool) => tool.name === "echo"));
+  const replies = rows.filter((x) => x.what === "served-answer");
+  assert.deepEqual(replies.map((x) => x.sessionId), [opened[0].sessionId, opened[0].sessionId]);
+  assert.deepEqual(replies.map((x) => x.text), ["echo: check1", "echo: check2"]);
+});
+
 describe("through Claude chats", () => {
   // (fails before: yes — its prompt-submit hook ran in Filament too, and its skills came through Filament's skill tool
   // beside Claude's own Skill)
   test("a plugin on in Claude Code's account runs nothing of Filament's in that chat, said on the record; on in Filament alone, Filament runs it", async (t) => {
-    const home = fresh("home");
-    const market = join(home, ".claude", "plugins", "marketplaces", "acme");
-    put(join(home, ".claude", "plugins", "known_marketplaces.json"), { acme: { source: { source: "github", repo: "acme/plugins" }, installLocation: market } });
+    const { dir: market, start } = localMarket(t);
     put(join(market, ".claude-plugin", "marketplace.json"), { name: "acme", plugins: [{ name: "nudge", source: "./plugins/nudge" }] });
     const dir = join(market, "plugins", "nudge");
     put(join(dir, ".claude-plugin", "plugin.json"), { name: "nudge", version: "1.0.0", description: "Context on each message" });
     copyFileSync(HOOK, join(dir, "hook.mjs"));
+    put(join(dir, ".mcp.json"), { mcpServers: {
+      stopped: { command: "./private-folder/runner", args: ["private-argument"] },
+      disabled: { command: "node", enabled: false },
+    } });
     put(join(dir, "hooks", "hooks.json"), { hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/hook.mjs"' }] }] } });
     put(join(dir, "skills", "greet", "SKILL.md"), "---\nname: greet\ndescription: Greet the developer\n---\nSay hello from the plugin.");
-    const was = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
-    process.env.USERPROFILE = home;
-    process.env.HOME = home;
-    t.after(() => {
-      for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    });
     const work = fresh("work");
     const prompts = join(work, "prompts.jsonl");
     const command = fakeClaude(fresh("bin"));
@@ -188,7 +258,7 @@ describe("through Claude chats", () => {
     put(join(hooksOff, "settings.json"), { enabledPlugins: { "nudge@acme": true }, disableAllHooks: true });
     const bare = account(fresh("bare"), {}, []);
     const acp = (/** @type {string} */ folder) => ({ command, args: [], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_LOG: prompts, CLAUDE_CONFIG_DIR: folder }, cwdDefault: work, permissions: "allow-all", hints: false });
-    const shim = await startApp({
+    const shim = await start({
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "co", name: "co", type: "acp", acp: acp(own) },
@@ -199,7 +269,6 @@ describe("through Claude chats", () => {
         cfg.agentLoop = { enabled: true, permissions: "edit", roots: [work], readerModel: "" };
       },
     });
-    t.after(() => shim.stop());
     const ins = await shim.api("/api/plugins/install", { method: "POST", body: { from: "claude/acme", name: "nudge" } });
     assert.equal(ins.status, 200, await ins.clone().text());
     const plugin = (await ins.json()).plugin;
@@ -259,9 +328,20 @@ describe("through Claude chats", () => {
     // On in Filament alone: Filament runs its hook, and offers its skills by its own tool.
     const { id: ranId, run: ranRun } = await chat("cb/fake-a");
     const ran = sent().at(-1);
+    // #31: warn once, only for a connector Filament itself was to start.
+    const warnings = async (/** @type {string} */ run) => {
+      const log = await (await shim.api(`/api/runs/${encodeURIComponent(run)}/events?limit=500`)).json();
+      return log.events.filter((/** @type {any} */ e) => e.type === "agent-notice" && e.connector);
+    };
+    for (const run of [leftRun, heldRun, hookedRun]) assert.deepEqual(await warnings(run), []);
+    const notices = await warnings(ranRun);
+    assert.deepEqual(notices.map((/** @type {any} */ n) => n.connector), [{ server: "nudge-stopped", plugin: "nudge@acme" }]);
+    assert.match(notices[0].description, /runner/);
+    assert.doesNotMatch(JSON.stringify(notices), /private-folder|private-argument/);
     assert.match(ran.text, /\[prompt-submit hook of the plugin nudge@acme\]\nToday is the 27th\./, ran.text);
     assert.equal(hooksRun(), 2);
     assert.ok(offered(ranId, "cb").includes("nudge:greet"), String(offered(ranId, "cb")));
     assert.deepEqual(await leftSaid(ranRun), [], "nothing left out to say");
+    assert.deepEqual(await warnings(await say(ranId)), []);
   });
 });

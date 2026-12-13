@@ -12,6 +12,7 @@
 /**
  * @typedef {object} TurnHolder
  * @property {string} window  who holds it: `harness`, or the chat's move (`move`, app/sessions/move.js `MOVE_WINDOW`)
+ * @property {boolean} [projectMove]  this move changes the project, leaving the transcript alone
  * @property {string | null} client  the holder's client label (the harness, the move's words)
  * @property {string | null} label  the holder's words for a person (Facade D13): "the harness", the move's, or the agent's
  *   whose turn of its own it is
@@ -63,7 +64,7 @@
 export class SessionTurns {
   /** Every session's holder changes, wherever the app wired them (server.js: the events feed's `turns`). @type {((key: string, holder: TurnHolder | null) => void) | null} */
   onHolder = null;
-  /** @type {Map<string, { window: string, client: string | null, since: number, last: number, token: string, requestId: string | null, phase?: TurnPhase | null, letGo?: AbortController | null, own: { agent: string } | null }>} */
+  /** @type {Map<string, { window: string, projectMove?: boolean, client: string | null, since: number, last: number, token: string, requestId: string | null, phase?: TurnPhase | null, letGo?: AbortController | null, own: { agent: string } | null }>} */
   #holders = new Map();
   /** @type {Map<string, Set<(holder: TurnHolder | null) => void>>} */
   #subs = new Map();
@@ -79,10 +80,11 @@ export class SessionTurns {
     this.labelOf = labelOf;
   }
 
-  /** The snapshot's shape, `label` included (D13). @param {{ window: string, client: string | null, since: number, last: number, requestId: string | null, phase?: TurnPhase | null, own: { agent: string } | null }} h */
+  /** The snapshot's shape, `label` included (D13). @param {{ window: string, projectMove?: boolean, client: string | null, since: number, last: number, requestId: string | null, phase?: TurnPhase | null, own: { agent: string } | null }} h */
   #snapshot(h) {
     return {
       window: h.window,
+      ...(h.projectMove ? { projectMove: true } : {}),
       client: h.client,
       label: this.labelOf ? this.labelOf(h) : null,
       since: h.since,
@@ -121,7 +123,7 @@ export class SessionTurns {
   /**
    * Every chat's current holder, for the sidebar's resync (Facade D11). The lock knows keys only — mapping a key to its
    * chain id (and leaving a key that names no chain out) is the caller's, through the archive.
-   * @returns {{ key: string, window: string, client: string | null, label: string | null, since: number, idleMs: number, requestId: string | null, phase: TurnPhase | null, own: { agent: string } | null }[]}
+   * @returns {{ key: string, window: string, projectMove?: boolean, client: string | null, label: string | null, since: number, idleMs: number, requestId: string | null, phase: TurnPhase | null, own: { agent: string } | null }[]}
    */
   holders() {
     return [...this.#holders].map(([key, h]) => ({ key, ...this.#snapshot(h) }));
@@ -132,15 +134,15 @@ export class SessionTurns {
    * harness's own second send too, which the sessions service answers by its rule (409 and the steer mailbox). `own`:
    * the turn is one a coding agent began by itself (HarnessV3-ACP AC3-9), which the holder says.
    * @param {string} key
-   * @param {{ window?: string, client?: string | null, own?: { agent: string } | null }} [o]
+   * @param {{ window?: string, projectMove?: boolean, client?: string | null, own?: { agent: string } | null }} [o]
    * @returns {AcquireResult}
    */
-  acquire(key, { window = "", client = null, own = null } = {}) {
+  acquire(key, { window = "", projectMove = false, client = null, own = null } = {}) {
     const k = String(key);
     const held = this.holder(k);
     if (held) return { ok: false, busy: held };
     const token = `${String(window)}:${this.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
-    this.#holders.set(k, { window: String(window), client, since: this.now(), last: this.now(), token, requestId: null, own });
+    this.#holders.set(k, { window: String(window), projectMove, client, since: this.now(), last: this.now(), token, requestId: null, own });
     this.#emit(k, this.holder(k));
     return { ok: true, token };
   }

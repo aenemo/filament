@@ -58,7 +58,7 @@ describe("a flow's end, in an envelope's words", () => {
     const record = recordBlock({ box: "Bug Hunter", title: "x", turns: 1, text: "User: hi", form: "plain", cut: false, running: null, waiting: null });
     assert.match(record, /Start it with one line, "Subject: " and what you found or did in under 20 words: whoever reads it next may read that line before the rest\./);
     const flow = /** @type {any} */ ({ title: "Ship it", steps: [{ boxes: [{ state: "done" }, { state: "failed" }] }, { boxes: [{ state: "skipped" }] }] });
-    assert.deepEqual(endEnvelope(flow), { description: 'the flow "Ship it"', sender: 'the developer\'s flow "Ship it"', subject: "it is done, 2 steps: 1 of 3 boxes done, 1 failed, 1 skipped", via: "flow" });
+    assert.deepEqual(endEnvelope(flow), { description: 'the workflow "Ship it"', sender: 'the developer\'s workflow "Ship it"', subject: "it is done, 2 steps: 1 of 3 boxes done, 1 failed, 1 skipped", via: "flow" });
     // The runner sends a flow's end with its envelope's words.
     assert.match(readFileSync(new URL("../src/app/flow-runner.js", import.meta.url), "utf8"), /delivery\.deliver\(flow\.chainId, \{\s+id: flow\.id,\s+text: flow\.end\.text,\s+envelope: endEnvelope\(flow\),/);
   });

@@ -11,8 +11,9 @@ import { createSkillPlaces } from "../src/app/skill-places.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 
 describe("where a skill is on (places)", () => {
-  /** Your defaults, a project "Work" (a Space of yours) that shows "api", and a chat of api, each written by its writer. */
-  function fakes() {
+  /** Your defaults, a project "Work" (a Space of yours) that shows "api", and a chat of api, each written by its writer.
+   * @param {ReadonlyMap<string, string>} [aliases] */
+  function fakes(aliases) {
     const st = { defaults: /** @type {any} */ ({}), projects: /** @type {Record<string, any>} */ ({ p1: {}, api: {} }), chats: /** @type {Record<string, any>} */ ({ c1: {} }), via: /** @type {string[]} */ ([]) };
     const apply = (/** @type {any} */ layer, /** @type {any} */ change) => {
       for (const k of change.unset || []) delete layer[k];
@@ -36,7 +37,7 @@ describe("where a skill is on (places)", () => {
       chainLayers: () => Object.entries(st.chats).map(([id, settings]) => ({ id, settings })),
       spaceOf: (/** @type {string} */ id) => (id === "api" ? "p1" : null),
     };
-    const places = createSkillPlaces({ sessions, memory: { archive }, config: { get: () => ({ sessions: { defaults: st.defaults } }) }, ownName: (id) => (id === "p1" ? "Work" : null) });
+    const places = createSkillPlaces({ sessions, memory: { archive, skillAliases: () => aliases }, config: { get: () => ({ sessions: { defaults: st.defaults } }) }, ownName: (id) => (id === "p1" ? "Work" : null) });
     return { st, places };
   }
 
@@ -71,6 +72,47 @@ describe("where a skill is on (places)", () => {
 
   // (fails before: yes — the owner's word of 11-26: filament-skill on by default; nothing turned a skill on beneath
   // your defaults, so its switch for all chats read off and turning it off wrote nothing that stayed)
+  test("a renamed skill follows the stored spelling across layers and can be turned off or inherited through its current name", () => {
+    const skill = { name: "filament-workflows", previous: "filament-flows" };
+    const fresh = fakes(new Map([[skill.previous, skill.name]]));
+    fresh.places.turn(skill.name, { place: "all", on: true });
+    assert.deepEqual(fresh.st.defaults["skills.on"], [{ name: skill.name }]);
+    for (const name of [skill.name, skill.previous]) {
+      const { st, places } = fakes(new Map([[skill.previous, skill.name]]));
+      st.defaults["skills.on"] = [{ name }];
+      assert.equal(places.at(skill.name, "chat:c1").from, "all");
+      assert.deepEqual(places.everywhere()[skill.name], [{ place: "all", label: "all chats", kind: "all", on: true }]);
+      assert.equal(places.turn(skill.name, { place: "project:api", on: false }).on, false);
+      assert.deepEqual(st.projects.api["skills.on"], [{ name, enabled: false }]);
+      assert.deepEqual(places.onAt("chat:c1"), ["filament-skill"]);
+      assert.equal(places.turn(skill.name, { place: "chat:c1", on: true }).on, true);
+      assert.deepEqual(places.onAt("chat:c1"), ["filament-skill", name]);
+      assert.deepEqual(places.where(skill.name).chats, { on: 1, off: 0 });
+      assert.equal(places.turn(skill.name, { place: "chat:c1", on: null }).on, false);
+      assert.equal(places.turn(skill.name, { place: "project:api", on: null }).from, "all");
+    }
+  });
+
+  test("a renamed default turned off and back on keeps a project's earlier opt-out", () => {
+    const skill = { name: "filament-workflows", previous: "filament-flows" };
+    const { st, places } = fakes(new Map([[skill.previous, skill.name]]));
+    st.defaults["skills.on"] = [{ name: skill.previous }];
+    st.projects.api["skills.on"] = [{ name: skill.previous, enabled: false }];
+    places.turn(skill.name, { place: "all", on: false });
+    places.turn(skill.name, { place: "all", on: true });
+    assert.equal(places.at(skill.name, "all").on, true);
+    assert.equal(places.at(skill.name, "project:api").on, false);
+    assert.deepEqual(places.onAt("chat:c1"), ["filament-skill"]);
+    assert.equal(places.where(skill.name).at["project:api"].on, false);
+  });
+
+  test("removing a personal skill leaves the other spelling's switch alone when the alias returns", () => {
+    const { st, places } = fakes(new Map([["filament-flows", "filament-workflows"]]));
+    st.defaults["skills.on"] = [{ name: "filament-flows" }, { name: "filament-workflows" }];
+    places.forget("filament-flows");
+    assert.deepEqual(st.defaults["skills.on"], [{ name: "filament-workflows" }]);
+  });
+
   test("filament-skill: on from Filament everywhere; off for all chats stays off, a project and a chat follow; on again, from Filament", () => {
     const { st, places } = fakes();
     assert.deepEqual(places.at("filament-skill", "all"), { place: "all", label: "all chats", on: true, here: false, from: "filament" });

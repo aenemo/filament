@@ -219,10 +219,10 @@ describe("A message while the agent works (HS-D72)", () => {
     const sent = { kind: "text", name: "sent.txt", size: 4, text: "sent" };
     const later = { ...sent, name: "later.txt" };
     const away = { ...sent, name: "away.txt" };
-    for (const text of ["message", "/compaction make room"]) {
+    for (const text of ["message", "/btw check the file", "/compaction make room", "/goal slice Inspect names only"]) {
       let shown = origin;
       const pending = Promise.withResolvers();
-      const b = box({ getChat: () => shown, onSend: () => pending.promise, onCompactionCard: () => pending.promise });
+      const b = box({ getChat: () => shown, onSend: () => pending.promise, onSide: () => pending.promise, onCompactionCard: () => pending.promise });
       b.c.setDraft(text, [sent]);
       b.press(text);
       assert.equal(b.ta.value, "");
@@ -318,6 +318,25 @@ describe("A message while the agent works (HS-D72)", () => {
     assert.deepEqual(b.asked.map((o) => o.tags), [["pm"]]);
     assert.equal(b.sent.length, 0);
     assert.equal(b.pill.classList.contains("hidden"), true, "nothing queued");
+  });
+
+  test("a pending /btw leaves the chat's queued message alone, even if its answer is refused after the turn", async () => {
+    prefs.set("whileWorking", "wait");
+    const pending = Promise.withResolvers();
+    const chat = { chainId: "c1", turns: [] };
+    const b = box({ getChat: () => chat, onSide: () => pending.promise });
+    b.c.setLive(true, { kind: "loop" });
+    b.press("continue as agreed");
+    b.press("/btw did it fit?");
+    assert.equal(b.pill.textContent, "1 queued");
+    assert.equal(b.sent.length, 0);
+    b.c.setLive(false, null, "done");
+    await settle();
+    assert.deepEqual(b.sent.map(([t, , o]) => [t, o.queued]), [["continue as agreed", true]]);
+    pending.resolve(false);
+    await settle();
+    assert.equal(b.ta.value, "/btw did it fit?");
+    assert.equal(b.sent.length, 1);
   });
 });
 
@@ -507,16 +526,12 @@ describe("the notification switches (HS-D73)", () => {
 });
 
 /**
- * The page's Start chooser setter (app.js `setChooserFolder`, which the Start board's `setFolder` calls), lifted with its
- * count over the stand-ins given.
+ * The page's Start chooser setter (app.js `setChooserFolder`, which the Start board's `setFolder` calls), lifted over the stand-ins given.
  * @param {string} src @param {Record<string, unknown>} scope @returns {(p: string) => void}
  */
 function chooserFolder(src, scope) {
   assert.match(src, /  setFolder: \(p\) => setChooserFolder\(p\),/);
-  const at = src.indexOf("let chooserSets = 0;");
-  const end = src.indexOf("\n}\n", src.indexOf("function setChooserFolder(p) {", at)) + 2;
-  assert.ok(at > 0 && end > at, "the setter and its count stand together");
-  return new Function(...Object.keys(scope), `${src.slice(at, end)}\nreturn setChooserFolder;`)(...Object.values(scope));
+  return lift(["setChooserFolder"], { startFolder: drafts.startFolder, ...scope }).setChooserFolder;
 }
 
 describe("the files attached in a chat's box are that chat's", () => {
@@ -1024,12 +1039,9 @@ describe("what the box takes in", () => {
   });
 });
 
-// (fails before: yes — the bug hunt of 10-30, UIC-5's two boxes the first pass did not reach: the control room's steer
-// and the console Assistant's sent on the Enter that ends an input method's word)
-test("the control room's and the console Assistant's Enter send nothing as an input method's word ends", () => {
+// (fails before: yes — the control room sent a steer as an input method's word ended)
+test("the control room's Enter sends nothing as an input method's word ends", () => {
   const ime = /e\.key === "Enter" && !e\.shiftKey && !e\.isComposing && e\.keyCode !== 229\) \{ e\.preventDefault\(\); /;
   const room = readFileSync("src/ui/harness/control-room.js", "utf8");
   assert.match(room.slice(room.indexOf('mail.addEventListener("keydown"')), new RegExp(`^mail\\.addEventListener\\("keydown", \\(e\\) => \\{\\s*(//[^\\n]*\\n\\s*)?if \\(${ime.source}steer\\(\\); \\}`));
-  const assistant = readFileSync("src/ui/pages/assistant.js", "utf8");
-  assert.match(assistant, new RegExp(`input\\.onkeydown = \\(e\\) => \\{ if \\(${ime.source}send\\(input\\.value\\); \\} \\};`));
 });

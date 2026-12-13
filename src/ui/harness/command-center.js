@@ -10,6 +10,7 @@
 // finds chats on every other machine the left bar lists too (the remote desk of 11-22): one search a machine, through
 // the app (the desk's `search`), each under its machine's name after this computer's own, opened there on Enter.
 import { h } from "../lib/dom.js";
+import { listedProjectName } from "./state.js";
 import { readDeskChats } from "./lib/desk.js";
 import { api } from "./lib/api.js";
 import { store } from "../lib/store.js";
@@ -109,7 +110,8 @@ export function nextScope(current, dir) {
 export const actionsFor = (actions, q) => actions.filter((a) => (!a.when || a.when()) && (!q || a.label.toLowerCase().includes(q)));
 
 /** The desk's Ctrl+K can stay open while a different machine or chat comes forward.
- * @param {{ current: () => { chainId?: string | null, remote?: unknown } | null, pin: () => void,
+ * @param {{ current: () => { chainId?: string | null, remote?: unknown, pastTeam?: unknown } | null, pin: () => void,
+ *   recipes?: () => { key: string, name: string, shipped: boolean }[], openRecipe?: (key: string) => void,
  *   canCycle: () => boolean, cycle: (step: -1 | 1) => void }} cb
  * @returns {CcAction[]} */
 export function chatActions(cb) {
@@ -120,6 +122,13 @@ export function chatActions(cb) {
   /** @type {CcAction[]} */
   const rows = [];
   if (id) rows.push({ id: "pin-chat", label: "Pin or unpin current chat", icon: "pin", run: () => { if (here()) cb.pin(); } });
+  if (id && !chat.pastTeam && cb.openRecipe) {
+    const open = cb.openRecipe;
+    /** @param {string} key @param {string} label */
+    const recipe = (key, label) => ({ id: "workflow-recipe-" + key, label, icon: "waypoints", run: () => { if (here() && !chat.pastTeam) open(key); } });
+    rows.push(recipe("", "Browse workflow recipes…"));
+    for (const s of cb.recipes?.() || []) if (s.shipped) rows.push(recipe(s.key, "Workflow recipe · " + s.name));
+  }
   if (cb.canCycle()) rows.push(
     { id: "terminal-prev", label: "Previous terminal tab", icon: "squareTerminal", shortcut: "terminal-prev", run: () => { if (here()) cb.cycle(-1); } },
     { id: "terminal-next", label: "Next terminal tab", icon: "squareTerminal", shortcut: "terminal-next", run: () => { if (here()) cb.cycle(1); } },
@@ -148,7 +157,7 @@ export function settingsPart(raw, scope, facts, found) {
  *   `settings`: the open chat as Ctrl+K reads it to change its settings; `onSetting`: a setting row run;
  *   `machines`: the other machines whose chats the left bar lists (the remote desk), searched through `deskCall` (the
  *   app's `filamentMachines.call`); `onOpenThere`: one of their chats opened on its machine, named as its row named it
- * @returns {{ open: () => void }}
+ * @returns {{ open: () => void, refresh: () => void }}
  */
 export function createCommandCenter(cb) {
   /** Each machine's search under way, by its id: one at a time a machine. @type {Map<string, Promise<unknown>>} */
@@ -231,7 +240,10 @@ export function createCommandCenter(cb) {
     }
   }
 
+  /** @type {(() => void) | null} */
+  let refresh = null;
   return {
+    refresh() { refresh?.(); },
     open() {
       if (document.querySelector(".cc")) return; // one at a time; a second Ctrl+K must not stack another
       let scope = "all";
@@ -286,7 +298,7 @@ export function createCommandCenter(cb) {
         const parts = [
           (want("tasks") ? tasks(raw, signal) : Promise.resolve([])).then((found) => found.slice(0, 8).map((/** @type {any} */ s) => ({
             label: s.title || s.preview || "(untitled chat)",
-            detail: [s.projectName || (s.cwd ? String(s.cwd).split(/[\\/]/).pop() : ""), sessionAge(s.when)].filter(Boolean).join(" · "),
+            detail: [listedProjectName(s) || (s.cwd ? String(s.cwd).split(/[\\/]/).pop() : ""), sessionAge(s.when)].filter(Boolean).join(" · "),
             snippet: q && s.state && String(s.state).toLowerCase().includes(q) ? String(s.state) : undefined,
             icon: "messageSquare",
             tone: TASK_TONE,
@@ -440,11 +452,13 @@ export function createCommandCenter(cb) {
         h("span", {}, h("kbd", {}, "Tab"), " for the next scope"));
       const d = dialog({ title: "Command center", cls: "is-cc", body: h("div", { class: "cc" }, field, scopePills.el, list, foot), actions: [], onClose: () => {
         // Closed: no paint draws, and its reads go.
+        refresh = null;
         seq++;
         reading?.abort();
       } });
       // A click on the dimmed window closes it, as Spotlight does; the dialog's own backdrop counts as inside it.
       d.el.addEventListener("pointerdown", (e) => { if (e.target === d.el) d.close(); });
+      refresh = () => void paint();
       paint();
       input.focus();
     },

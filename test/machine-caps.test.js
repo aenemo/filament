@@ -318,7 +318,8 @@ test("list_machines' lines, as said for each kind of machine: one with a clone, 
       clientOf: async (/** @type {any} */ m) => {
         if (m.name === "Away") throw new Error("No Filament answers at https://10.0.0.9:7443");
         return {
-          state: { system: /** @type {any} */ (systems)[m.name] },
+          // Laptop knows worker sessions but cannot inherit speed. Old box supports neither.
+          state: { system: /** @type {any} */ (systems)[m.name], takes: m.name === "Old box" ? [] : m.name === "Laptop" ? ["worker-sessions"] : ["worker-sessions", "codex-speed"] },
           get: async (/** @type {string} */ path) => {
             const j = answers[m.name][path];
             if (j === undefined) throw Object.assign(new Error(`HTTP 404 for ${path}`), { status: 404 });
@@ -340,10 +341,10 @@ test("list_machines' lines, as said for each kind of machine: one with a clone, 
         "  no coding agent signed in · 1 model answers · no clone of this project",
         "- Laptop: answers · Windows 11 Home x64 · grants on there: agents",
         "  16 CPUs (AMD Ryzen 9), 12% busy · 20 of 64 GB memory free · GPU: none nvidia-smi sees",
-        "  no coding agent signed in · no models answer · no clone of this project",
+        "  no coding agent signed in · no models answer · no clone of this project · Workers use this machine’s own Codex speed. Update Filament there to inherit speed.",
         "- Old box: answers · Windows 11 Pro x64 · grants on there: agents",
         "  its CPUs, memory, GPU and coding agents unsaid",
-        "  its models unsaid · clone of this project at D:\\src\\widgets on a detached HEAD",
+        "  its models unsaid · clone of this project at D:\\src\\widgets on a detached HEAD · Workers run as chats and may appear in Codex Recents. Update Filament there for worker history controls. · Workers use this machine’s own Codex speed. Update Filament there to inherit speed.",
         "- Away: does not answer now (No Filament answers at https://10.0.0.9:7443)",
         `Launch a sub-agent there with machine: "<its name>" — its report comes back here.`,
         RUN_EVERYWHERE_LINE,

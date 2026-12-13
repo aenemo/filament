@@ -35,7 +35,7 @@ describe("connector recovery over the composer", () => {
     let notices = [item];
     let can = true;
     const chat = createMcpRecovery({
-      allowed: () => can, onManage: () => opened.push("manage"), onToast: (s) => toasts.push(s),
+      allowed: () => can, onManage: (target) => opened.push(target), onToast: (s) => toasts.push(s),
     }, {
       h: fakeH, open: (url) => opened.push(url), later: (fn) => timers.push(fn),
       dialog: /** @type {any} */ ((/** @type {any} */ d) => {
@@ -107,6 +107,16 @@ describe("connector recovery over the composer", () => {
     assert.equal(t.calls.filter(([p]) => p === "/mcp-servers/test").length, 1);
   });
 
+  // (fails before: #31 — Connectors opened the list with no way to distinguish the plugin)
+  test("Connectors on a plugin sign-in warning names the same plugin", async () => {
+    const t = setup();
+    t.setChain("one");
+    const fromPlugin = { ...item, plugin: "issues@m" };
+    await t.show([fromPlugin]);
+    button(t.el, "Connectors").dispatch("click");
+    assert.deepEqual(t.opened, [{ server: "issues", plugin: "issues@m" }]);
+  });
+
   test("cancel frees the account, dismiss hides only this warning and view-only drops actions", async () => {
     const t = setup();
     t.setChain("one");
@@ -118,7 +128,7 @@ describe("connector recovery over the composer", () => {
     assert.equal(t.calls.filter(([p, m]) => p === "/mcp-servers/sign-in/wait" && m === "DELETE").length, 1);
     await t.tick();
     button(t.el, "Connectors").dispatch("click");
-    assert.equal(t.opened.at(-1), "manage");
+    assert.deepEqual(t.opened.at(-1), { server: "issues" });
     button(t.el, "Dismiss").dispatch("click");
     await t.refresh();
     assert.equal(textOf(t.el), "");
@@ -268,7 +278,7 @@ const listOf = (o = {}) => ({ scope: "all", at: "global", label: "all chats", pr
  * The list on the fake DOM with a recording server, dialog, menu and confirm.
  * @param {{ scope?: string, at?: string, answer?: any, reply?: (path: string, method: string, body: any) => any, confirm?: boolean, imports?: boolean,
  *   more?: (row: any) => { text: string }[], openPlugin?: (id: string) => void, welcome?: boolean, adding?: { q: string },
- *   finish?: { plugin: string, title: string }, movePlace?: (scope: string, q: string) => void, setUp?: (place: string, plugin: string, title: string) => void }} [o]
+ *   focus?: { server: string, plugin?: string }, finish?: { plugin: string, title: string }, movePlace?: (scope: string, q: string) => void, setUp?: (place: string, plugin: string, title: string) => void }} [o]
  */
 const listWith = (o = {}) => {
   /** @type {{ path: string, method: string, body: any }[]} */
@@ -307,7 +317,7 @@ const listWith = (o = {}) => {
   };
   const list = createMcpList(
     { scope: o.scope || "all", at: o.at, onToast: (msg, kind) => toasts.push([msg, kind]), now: () => 1_758_000_100_000, imports: o.imports, more: o.more, openPlugin: o.openPlugin, welcome: o.welcome,
-      adding: o.adding, finish: o.finish, movePlace: o.movePlace, setUp: o.setUp },
+      adding: o.adding, focus: o.focus, finish: o.finish, movePlace: o.movePlace, setUp: o.setUp },
     /** @type {any} */ ({ h: fakeH, drawIn: fakeDrawIn, api, dialog, menu: (/** @type {any[]} */ items, /** @type {any} */ mo) => menus.push({ items, o: mo }), confirm: async (/** @type {any} */ q) => { asks.push(q); return o.confirm ?? true; },
       open: (/** @type {string} */ u) => opened.push(u), later: (/** @type {() => void} */ fn) => timers.push(fn), pick: (/** @type {any} */ p) => picks.push(p),
       welcome: (/** @type {any} */ wo, /** @type {any} */ wio) => (welcomes.push({ o: wo, io: wio }), fakeH("div", { class: "cwel", "data-key": "welcome" }, "Connect your first service")),
@@ -350,6 +360,43 @@ const partOf = (sheet, key) => {
   assert.ok(found, `a part "${key}" in: ${textOf(sheet.body)}`);
   return found;
 };
+
+// (fails before: #31 — a selected server whose launcher was missing looked switched off)
+test("a connector notice opens only that plugin's row and offers Test and Disable for this chat", async () => {
+  const scope = "chat:c1";
+  const focus = { server: "github", plugin: "tools@m" };
+  const target = row({ from: "plugin", plugin: focus.plugin, own: false, on: false, selected: true, individual: true,
+    readiness: { blocked: true, kind: "launcher", words: "runner was not found on PATH." } });
+  const answer = listOf({ scope, at: "session", label: "this chat", servers: [linearRow(), target] });
+  const t = listWith({ scope, at: "session", answer, focus });
+  await flush();
+  assert.equal(t.sheets.length, 1);
+  assert.equal(t.calls.filter((c) => c.method !== "GET").length, 0);
+  const sheet = t.sheets[0];
+  const problem = partOf(sheet, "problem");
+  assert.match(textOf(problem), /runner was not found/);
+  assert.equal(statusOf(target, "session", 0, "this chat").cls, "bad");
+  const off = statusOf({ ...target, selected: false, switchedAt: "plugin" }, "session", 0, "this chat");
+  assert.equal(off.cls, "idle");
+  assert.equal(off.lead, "Off by default");
+  assert.match(off.rest, /runner was not found/, "visible before enabling it");
+  assert.equal(buttonsOf(t.el).find((b) => b.attrs["aria-label"] === "Use github")?.attrs["aria-checked"], "true");
+  button(sheet.foot, "Test").dispatch("click");
+  await flush();
+  const post = t.calls.filter((c) => c.method === "POST");
+  assert.deepEqual(post.map((c) => c.body), [{ scope, server: { name: "github", plugin: true, owner: focus.plugin } }]);
+  button(partOf(sheet, "problem"), "Disable for this chat").dispatch("click");
+  await flush();
+  const writes = t.calls.filter((c) => c.method === "PUT");
+  assert.deepEqual(writes.map((c) => c.path), ["/mcp-servers/chat%3Ac1/github"]);
+  assert.deepEqual(writes[0].body, { enabled: false, owner: focus.plugin });
+  const other = listWith({ scope, at: "session", answer, focus: { ...focus, plugin: "another@m" } });
+  await flush();
+  assert.equal(other.sheets.length, 0);
+  t.setAnswer(listOf({ ...answer, servers: [row()] }));
+  await t.list.refresh();
+  assert.equal(sheet.closed, true, "a namesake must not take over an open sheet");
+});
 
 describe("the words (pure)", () => {
   test("arguments typed as one line: quoted parts kept whole, and written back so they read the same", () => {
@@ -1769,7 +1816,7 @@ describe("where the list is mounted", () => {
   // sheet's row points there)
   test("a chat's What it may do sheet draws the shared list, the rules sheet points to it; the editor takes a page's part by path", () => {
     const sheet = read("src/ui/harness/setup-sheet.js");
-    assert.match(sheet, /mcp \|\|= spec\.mcp \? createMcpList\(\{ scope: `chat:\$\{chainId\}`, at: "session", onToast: o\.onToast, title: "Connectors for this chat", openPlugin: [^\n]*\}\) : null;/);
+    assert.match(sheet, /mcp \|\|= spec\.mcp \? createMcpList\(\{ scope: `chat:\$\{chainId\}`, at: "session", focus: o\.connector, onToast: o\.onToast, title: "Connectors for this chat", openPlugin: [^\n]*\}\) : null;/);
     assert.match(sheet, /may: \{ title: "What it may do", [^\n]*mcp: true \}/);
     assert.match(sheet, /const parts = id === "rules" \? \{ "plugins\.mcp": mcpElsewhere\(\) \} : \{\};/);
     assert.match(read("src/ui/lib/settings/editor.js"), /paths\.map\(\(p\) => parts\[p\] \|\| knobRow\(p, knobs\[p\], doc, cb, view\)\)/);
@@ -1850,7 +1897,7 @@ describe("a plugin's connectors (the Designer's of 10-26)", () => {
     assert.deepEqual(t.menus[0].items.map((/** @type {any} */ i) => i.label || i.type), ["Test now", "Details…", "Open guard"]);
     t.menus[0].items[0].onClick();
     await flush();
-    assert.deepEqual(t.calls.at(-2), { path: "/mcp-servers/test", method: "POST", body: { scope: "all", server: { name: "guard-notes", plugin: true } } }, "by its name: the page holds no value of it");
+    assert.deepEqual(t.calls.at(-2), { path: "/mcp-servers/test", method: "POST", body: { scope: "all", server: { name: "guard-notes", plugin: true, owner: "guard@e50" } } }, "by its name: the page holds no value of it");
     t.menus[0].items[2].onClick();
     assert.deepEqual(opened, ["guard@e50"]);
     waiting.dispatch("click");
@@ -1865,7 +1912,7 @@ describe("a plugin's connectors (the Designer's of 10-26)", () => {
     assert.deepEqual(opened, ["guard@e50", "guard@e50"]);
     assert.deepEqual(buttonsOf(s.foot).map((b) => textOf(b)), ["Test", "Close"], "no Edit or Remove: its plugin's");
     const w = await detailsOf(t, "guard-remote");
-    assert.equal(textOf(partOf(w, "problem")), "Needs its token before it works.|Finish setup…");
+    assert.equal(textOf(partOf(w, "problem")), "Needs its token before it works.|Disable for All chats|Finish setup…");
     button(partOf(w, "problem"), "Finish setup…").dispatch("click");
     assert.deepEqual([t.picks.at(-1).finish, t.picks.at(-1).scope], ["guard@e50", "all"]);
   });
@@ -1921,6 +1968,54 @@ describe("a plugin's connectors (the Designer's of 10-26)", () => {
 
   // (fails before: yes — the owner's of 12-10: a plugin that brings connectors alone, switched off for a project, left
   // that project's list; in a list with no Where buttons its row had no switch at all)
+  test("Finish setup for an individual switch uses the place where the connector is on", async () => {
+    const pending = theirs({ individual: true, pluginPlace: "all", switchedHere: true, on: false, waits: ["Token"] });
+    const t = listWith({ scope: "project:p1", at: "project", answer: listOf({ scope: "project:p1", at: "project", servers: [pending] }) });
+    await flush();
+    button(t.el, "Finish setup…").dispatch("click");
+    assert.equal(t.picks[0].scope, "project:p1");
+    assert.equal(t.picks[0].server, "guard-notes");
+  });
+
+  // (fails before: yes — #31, a project switch disappeared at All chats after a plugin update)
+  test("All chats shows individual project overrides even after a change to the plugin default", async () => {
+    const body = /** @type {any} */ (fakeH("div", {}));
+    const plugin = "guard@e50";
+    const row = theirs({ plugin, name: "guard-notes" });
+    const off = theirs({ plugin, name: "guard-extra", individual: true, on: false, switchedAt: "plugin" });
+    const paths = /** @type {string[]} */ ([]);
+    const api = async (/** @type {string} */ path) => {
+      paths.push(path);
+      if (path === "/memory/projects") return { projects: [] };
+      if (path === "/mcp-servers/where") return {
+        places: [{ place: "project:l", label: "Lumen", kind: "project" }], states: {}, plugins: {},
+        pluginStates: { "guard-notes": { "project:l": { plugin, on: false, set: false } }, "guard-extra": { "project:l": { plugin, on: true, set: true } } },
+      };
+      if (path.includes("/where?")) return { places: [], at: {}, chats: { on: 0, off: 0 } };
+      return listOf({ servers: [row, off] });
+    };
+    renderMcpServers(body, {}, /** @type {any} */ ({ h: fakeH, api, menu: () => {}, list: { h: fakeH, drawIn: fakeDrawIn, api, popover: () => ({ place() {}, close() {} }) } } ));
+    await flush();
+    const [a, b] = allWith(body, "mcps-row");
+    assert.match(textOf(a), /On · not in Lumen$/);
+    assert.match(textOf(b), /On in Lumen$/);
+    allWith(a, "lib-where")[0].dispatch("click");
+    await flush();
+    assert.equal(paths.at(-1), "/mcp-servers/where?name=guard-notes");
+  });
+
+  // (fails before: yes — #31, a connector with its own default only had its plugin's switch)
+  test("a connector off by default has its own chat switch and says why it is off", async () => {
+    const off = theirs({ individual: true, on: false, switchedAt: "plugin" });
+    const t = listWith({ scope: "chat:c1", at: "session", answer: listOf({ scope: "chat:c1", at: "session", label: "this chat", servers: [off] }) });
+    await flush();
+    assert.match(textOf(t.el), /Off by default/);
+    allWith(t.el, "set-switch")[0].dispatch("click");
+    await flush();
+    assert.deepEqual(t.calls.find((c) => c.method === "PUT"), { path: "/mcp-servers/chat%3Ac1/guard-notes", method: "PUT", body: { enabled: true } });
+    assert.equal(t.calls.some((c) => c.path.includes("/plugins/installed/")), false);
+  });
+
   test("a connector-only plugin off at the place stands off: Off for it, nothing to test, its switch turns its plugin on here; on, its switch turns it off here; waiting, its switch reads on", async () => {
     const gh = { name: "github", plugin: "github@official", pluginTitle: "GitHub", pluginOnly: true, spec: { name: "github", url: "https://api.githubcopilot.com/mcp/" } };
     const servers = [theirs({ ...gh, on: false, pluginOff: true, offHere: true, waits: [] }), theirs({ name: "notes", pluginOnly: true }), theirs({ name: "wait", pluginOnly: true, on: false, waits: ["Token"] }), theirs({ name: "more" })];

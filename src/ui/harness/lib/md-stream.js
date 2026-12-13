@@ -317,8 +317,9 @@ export function renderBlock(b) {
         // also the honest fallback when mermaid cannot load or cannot parse it.
         return `<div class="mermaid-block" data-src="${esc(encodeURIComponent(code))}"><div class="code-block" data-lang="mermaid"><div class="code-head"><span class="code-lang">mermaid</span><span class="grow"></span><button type="button" class="code-copy" aria-label="Copy source">${ICONS.copy}</button></div><pre class="code"><code>${esc(code)}</code></pre></div></div>`;
       }
-      const head = `<div class="code-head"><span class="code-lang">${esc(lang)}</span><span class="grow"></span><button type="button" class="code-wrap" aria-label="Wrap lines">${ICONS.wrap}</button><button type="button" class="code-copy" aria-label="Copy code">${ICONS.copy}</button></div>`;
-      return `<div class="code-block"${lang ? ` data-lang="${esc(lang)}"` : ""}${b.closed ? "" : " data-open=\"\""}>${head}<pre class="code"><code>${esc(code)}</code></pre></div>`;
+      const draft = lang === "draft";
+      const head = `<div class="code-head"><span class="code-lang">${draft ? "Draft" : esc(lang)}</span><span class="grow"></span><button type="button" class="code-wrap" aria-label="Wrap lines" aria-pressed="${draft}">${ICONS.wrap}</button><button type="button" class="code-copy" aria-label="${draft ? "Copy draft" : "Copy code"}">${ICONS.copy}</button></div>`;
+      return `<div class="code-block${draft ? " wrap" : ""}"${lang ? ` data-lang="${esc(lang)}"` : ""}${b.closed ? "" : " data-open=\"\""}>${head}<pre class="code"><code>${esc(code)}</code></pre></div>`;
     }
     case "heading": {
       const m = /^(#{1,6})\s+(.*)$/.exec(b.text.trim());

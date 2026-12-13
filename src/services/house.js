@@ -1,6 +1,6 @@
 // @ts-check
 // The house key: how Filament tells its own calls through its front door — the loop's ticks, sub-agents, memory's model
-// calls and its engine, the assistant, housekeeping, pings, replays — from a client's.
+// calls and its engine, housekeeping, pings, replays — from a client's.
 // One random secret per process, minted at start and held in memory only (the memory engine's child process is
 // handed it at spawn); a house call authenticates with it instead of an inbound key. The lineage headers and
 // Filament's own user agents mean something only on a request that presents it: a client may send any header it

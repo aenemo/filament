@@ -298,7 +298,7 @@ test("the developer's own sub-agent is the agent's to stop, its report going whe
   const self = await others(w, 3, { origin: "self", as: "reviewer", prompt: "what the turn did", description: "Looks again", why: "the turn ended" });
   const box = await others(w, 4, { origin: "flow", as: "reviewer", may: "read", prompt: "[Filament: you are one box of a flow]\n\nYour part: the review", description: "Flow: Reviewer", deliver: false, waits: true });
   await assert.rejects(t.call({ agent_id: self.id, stop: true }), { message: `Reviewer (${self.id}) started by itself, for the developer: it is theirs to stop, not yours` });
-  await assert.rejects(t.call({ agent_id: box.id, stop: true }), { message: `Reviewer (${box.id}) is a box of a flow, and its end is its flow's: it is the developer's to stop — or yours with the flow tool (box, do: stop) where you drive that flow in place` });
+  await assert.rejects(t.call({ agent_id: box.id, stop: true }), { message: `Reviewer (${box.id}) is a box of a workflow, and its end is its workflow's: it is the developer's to stop — or yours with the flow tool (box, do: stop) where you drive that workflow in place` });
   assert.equal(w.steers.length, 2, "neither was stopped");
   assert.deepEqual([w.registry.get(self.id)?.status, w.registry.get(box.id)?.status], ["running", "running"]);
   for (const x of [self, box]) {

@@ -142,7 +142,7 @@ export async function situate(ctx, { memory, config, plugins, skills }) {
     // their skills and commands beside your skills — for the loop and a coding agent alike; and the files of your
     // skills on there (HarnessV4_Skills_Plan S1-6).
     const projectId = sit.project?.id && sit.project.id !== "none" ? String(sit.project.id) : null;
-    const withPlugins = doc && plugins ? plugins.into(doc, { project: projectId, chat: chainId || null, cwd: String(headers["x-filament-cwd"] || sit.project?.cwd || "") }) : doc;
+    const withPlugins = doc && plugins ? plugins.into(doc, { upstream: ctx.route?.upstream, project: projectId, chat: chainId || null, cwd: String(headers["x-filament-cwd"] || sit.project?.cwd || "") }) : doc;
     sit.settings = withPlugins && skills ? skills.into(withPlugins) : withPlugins;
     // Filament's own texts stay out of what the model sees (D11): replies it wrote itself and cues it placed are
     // removed from the history right here, for every request of an identified session except /v1/responses. The
@@ -177,7 +177,7 @@ export async function situate(ctx, { memory, config, plugins, skills }) {
     const doc = pre?.settings || (chainRef ? requestDocument(docFor(String(chainRef)), composed) : null);
     // Its plugins' values set for its project or Space reach it as they would any chat of the project.
     const project = row?.project_id && row.project_id !== "none" ? String(row.project_id) : null;
-    const withPlugins = doc && plugins ? plugins.into(doc, { project, chat: chainRef ? String(chainRef) : null, cwd: String(headers["x-filament-cwd"] || "") }) : doc;
+    const withPlugins = doc && plugins ? plugins.into(doc, { upstream: ctx.route?.upstream, project, chat: chainRef ? String(chainRef) : null, cwd: String(headers["x-filament-cwd"] || "") }) : doc;
     const settings = withPlugins && skills ? skills.into(withPlugins) : withPlugins;
     if (settings) settingsOnly = { settings, composed };
   }

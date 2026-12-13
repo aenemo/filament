@@ -209,7 +209,7 @@ describe("its chats take no turn Filament starts (a real Filament)", () => {
   test("a goal's round is refused in an archived project and stays owed; brought back, the round goes when it is asked for", async () => {
     const { id, project } = await chatIn("goal");
     await send(id, "hello");
-    /** @type {any} */ (shim.app).memory.setGoal(id, { ...newGoal("the parser ships", { now: Date.now() }), status: "active", acceptedAt: Date.now(), drive: { on: true, round: 1, cap: 20, halted: null } });
+    /** @type {any} */ (shim.app).memory.setGoal(id, { ...newGoal("the parser ships", { now: Date.now() }), status: "active", slice: "Test the parser", acceptedAt: Date.now(), drive: { on: true, round: 1, cap: 20, halted: null } });
     assert.equal(shim.app.sessions.oweGoal(id), true, "its next round is owed");
     await archiveProject(project, true);
     const refused = await ask(id, { by: "goal" });

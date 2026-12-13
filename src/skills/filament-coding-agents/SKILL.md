@@ -65,8 +65,9 @@ its server tells you as it connects; `filament` stands for that line here.
 
 | Ask | Command | Changes nothing? |
 | --- | --- | --- |
-| The agents, each account and who it is signed in as; each version, the tested one, updates under way; what a running turn follows of a model or effort change | `filament agents [list]` (`--json`) | yes |
-| Each account's plan: its fullest window, spent until when, signed out, not installed here; how many can run a turn now | `filament agents limits` (`--json`) | yes |
+| Signed-in accounts, versions, updates and mid-turn model or effort changes | `filament agents [list]` (`--json`) | yes |
+| Plans, resets, availability, account orders and payment approval | `filament agents limits` (`--json`) | yes |
+| Preview an order without sending a message | `filament agents preview <id> chat <chat>` or `agents preview <id> model <model>` (`--json`) | yes |
 | Look again for the ones installed | `filament agents detect` | no |
 | Install one, in Filament's terminal | `filament agents install <id>` (`claude-code`, `codex`, `cursor`, `antigravity-acp`…) | no |
 | Let Filament run it, or stop that | `filament agents connect <id>`, `agents off <id>` | no |
@@ -74,8 +75,8 @@ its server tells you as it connects; `filament` stands for that line here.
 | An account added beside its Default, renamed, turned off or on, removed | `filament agents account add <id> <name>`, `agents account rename\|on\|off\|remove <id> --account <name>` | no |
 | Every agent checked, one real word each (costs a little) | `filament doctor --turn`, or `--agent <id>` for one | yes |
 
-Your shell runs `filament agents`, `agents list` and `agents limits` without asking, with `--json` or `--help` alone; every other
-command here asks the person first. `--account <name>` picks one of an agent's accounts for `sign-in`, `check` and
+Local read-only forms are `filament agents`, `agents list`, `agents limits` and both `agents preview` forms.
+Only `--json` and `--help` flags apply. `--account <name>` picks one of an agent's accounts for `sign-in`, `check` and
 `sign-out`; `check` alone reads each that is on. `account remove` asks (`--yes` asks nothing); the Default keeps its
 name and stays: `agents off <id>` turns it off.
 
@@ -132,49 +133,57 @@ name and stays: `agents off <id>` turns it off.
 
 ## Accounts and plans
 
-- An agent can keep several accounts (Settings › Coding agents › **Add account**, or `filament agents account add`);
-  `--account <name>` picks one. Switching a chat's account asks first, as switching its model does (skill
-  **filament-chats**).
-- **Library › Accounts & limits**: every account's plan at once — each window's use, an even pace's mark, its reset
-  — and the chats spending it, each marked lead, thread or agent. One read over ten minutes ago is checked as the
-  page opens; **Check all** and a card's ↻ are the person's press. Settings › Coding agents' account meters link there.
-  Its row in the left bar draws a bar per account and how many can run now (*3/4*): red only when none can; an
-  account whose agent's program isn't on this computer runs nothing here.
-  `filament agents limits` says the same in words: pick an account that can run before a long job.
+- Add an account in Settings › Coding agents or with `filament agents account add`. Select it with
+  `--account <name>`. A chat's account switch follows its model switch rules (see **filament-chats**).
+- **Library › Accounts & limits** shows usage, pace, resets and spending chats. It refreshes after ten
+  minutes on open or via **Check all** or ↻. The sidebar shows availability (*3/4*), red at zero.
+- **Set order**, then choose **Automatic** in the local chat’s model picker. Manual picks clear it.
+  Only the person can approve paid use. For limits and safe continuation load **filament-proxy**.
+
+## Codex speed
+
+The tuning chip's **Speed** applies from next turn. **Inherit** lets Codex choose, **Standard** overrides
+Fast, **Fast** requests priority and may use more credits. `/status` shows requests, never confirms service.
+Refresh models in **Settings › Coding agents** if unavailable.
+
+## Codex worker history
+
+- `filament agents` shows **Blocked** is the default on shared profiles. **Shared** allows workers in
+  Codex Recents. **Separate** saves resumable workers elsewhere.
+- **Add account** or `filament agents account add codex Workers`, then `filament agents sign-in codex --account Workers`.
+  In the chat's **Agents** tab, pick a model from the new account under **Agents run on**.
+  Launch and per-card choices win. Plain plan tasks use the chat model. Lists skip blocked profiles.
+  Never copy sign-ins or replay a failed resume.
+- Only on explicit request, confirm **Share worker history…** or run `filament agents account workers codex share --account Default`.
+  **Block shared worker history** or `filament agents account workers codex block --account Default` stops sharing.
+  Use the real label. History stays intact.
 
 ## A switch while its turn runs
 
-A model or level picked while an agent's turn runs is asked on the card over the box (skill **filament-chats**):
-**At its next step** or **From its next turn**. Its next step is a call of the agent's own ended with none running.
+The default is **At its next step**, once the agent's calls and hooks finish. With Settings › Experimental ›
+**Ask before a handoff** enabled, choose that or **From its next turn**. An unanswered card waits for next turn.
 
-- **Codex** takes another of its models or levels there: Filament interrupts its turn (nothing undone) and its next
-  turn in the same thread names the change; its model is told to go on where it left off. Where its hook after a call
-  is still to come, the switch waits for it. Fast mode and the tier wait for its next turn, as does another mode.
-- **Claude Code** (adapter 0.93.0 or later) **and Grok Build / Cursor** (2.0 or later): cut at that step, the
-  session set to the change, the turn carried on in the same session, its mode kept. What the session refuses (a level the new model lacks among
-  levels it has) is said and set back, and the agent goes on; a session that does not go back ends the turn there,
-  saying why, and the next turn sets it on the chat's model and level. On Claude Code a model of another window size
-  (`opus` to `opus[1m]`) waits for the next turn (its session keeps the compaction line it opened with). A model it runs in a process of its own is offered the step, and the turn
-  says there that it cannot: its next turn takes it. An adapter older than 0.93.0, as it said at its start, is offered
-  its next turn alone, the card saying why.
-- **Antigravity, Grok Build 1.x, Qoder, Cursor's SDK, other ACP agents**: a change of their own model or level waits for
-  their next turn; the card says so, and why.
-- `filament agents` says which: its MID-TURN column (`inTurn` in `--json`) names what each agent's running turn
-  follows (*model, effort*), as it said at its last start, else *next turn*.
-- **Another engine or account** (another agent, Filament's loop, another login, another `model.window`): every agent's
-  turn ends at its next step (none of its own background agents at work, never at the call that proposes a plan), and
-  Filament starts the next turn there carrying what the card chose, or where nobody chose (Settings › Experimental ›
-  Ask before a handoff off, the default: the change is taken at the next step with no card, a quiet line saying so)
-  what the card recommends, picked as that turn starts (into an agent: `words`, `fold`, `fold+2`, `plain`;
-  into Filament's loop: `send` as it is, or `fold`, every tool call folded to one line with no model call; either way,
-  or a summary first: `handoff`, `side`). A `side` summary's writer is the side model, or one picked on the card for
-  this switch alone. What is sent meanwhile waits; a Stop wins; a turn ending first moves nothing.
-- After it: the footer, the record and memory's outcome name the model the turn ended on, and agents it launches
-  after the switch run on that model. Codex counts no usage by model, so its footer names the one it ended on.
-- From a shell: `filament set model.name <model> --chat <id> --now`, with `--carry <form>` for a move (and
-  `--side-model <model>` with `--carry side`, the summary's writer this once); without
-  `--now` the running turn goes on as it is, and its next turn takes the change, Ask before a handoff on or off. `--now` answers its own change alone:
-  one waiting that also moves a setting the command did not set is refused, the setting written, for the card.
+- **Codex** interrupts and continues in the same thread on the selected model and level. Completed work stays.
+  Mode and tier changes wait for next turn.
+- **Claude Code** (adapter 0.93.0+) and **Grok Build / Cursor** (2.0+) continue in the same session and mode.
+  If setting the model or effort fails, Filament restores the prior selection. If that fails too, it explains
+  and stops. The next turn uses the chat's settings. Claude Code window changes (`opus` to `opus[1m]`) wait
+  for a new turn because the session keeps its compaction line. A separate process can decline at the step.
+- **Antigravity, Grok Build 1.x, Qoder, Cursor's SDK, older Claude adapters and other ACP agents** change
+  model or effort next turn. See the card for why and `filament agents` for MID-TURN (`inTurn` in `--json`).
+- **Changing engine, account or `model.window`** ends the turn at the next safe step, outside plan proposals
+  and once its own background agents finish. Filament starts the next turn with the selected history or the
+  recommended form that fits at launch. Agents take `words`, `fold`, `fold+2` or `plain`. The loop takes
+  `send` or `fold` (one line per tool call without a model call). Either can summarize first with `handoff`
+  or `side`. The card can pick a side model for this move alone. Stop cancels. If the turn ends first,
+  only a held message starts the next turn.
+- **Messages waiting in Filament** follow an approved step to the selected account. A message already handed
+  to the agent stays there. Until handoff you can edit or delete a waiting message. If the switch fails, check
+  the bubble and use **Copy to draft**. Check the reply before resending if delivery is unconfirmed.
+- The footer, record, memory outcome and subsequent agents use the final model. Codex has no per-model usage.
+- `filament set model.name <model> --chat <id> --now` applies only its own switch. If other settings also need
+  approval, it saves the setting and leaves the card. For a move use `--carry <form>` and optionally
+  `--side-model <model>` with `--carry side`. Omit `--now` for next turn regardless of the handoff setting.
 
 ## Filament's tools in each agent
 

@@ -1591,6 +1591,8 @@ html.app-frame .zc-sheet { height: calc(100dvh - var(--bar-h) - 20px); }
 }
 .a-md code { background: color-mix(in srgb, var(--color-tag) 50%, transparent); border-radius: 6px; padding: 2px 6px; margin: 0 2px; font-size: var(--text-ui-sm); font-family: var(--mono); }
 .a-md pre.code code { background: none; padding: 0; margin: 0; border-radius: 0; }
+.a-md .code-block[data-lang="draft"] pre.code,
+.a-md .code-block[data-lang="draft"] pre.code code { font: inherit; }
 .tok-comment { color: var(--color-foreground-subtlest); font-style: italic; }
 .tok-string, .tok-number, .tok-keyword, .tok-function, .tok-tag { color: inherit; }
 .a-md ul, .a-md ol { margin: 4px 0 8px; padding-left: 22px; }
@@ -2059,6 +2061,10 @@ html.app-frame .zc-sheet { height: calc(100dvh - var(--bar-h) - 20px); }
 .sp-count { margin-left: auto; font-family: var(--mono); font-size: var(--text-ui-sm); color: var(--color-foreground-subtlest); }
 .sp-pill { margin-left: auto; border-radius: 999px; padding: 1px 8px; font-size: var(--text-ui-xs); background: color-mix(in srgb, var(--color-success) 16%, transparent); color: var(--color-success); }
 .sp-pill.paused { background: color-mix(in srgb, var(--color-warning) 16%, transparent); color: var(--color-warning); }
+.goal-preview { min-width: 0; padding: 6px 8px; font-size: var(--text-ui-caption); }
+.goal-preview > summary { cursor: pointer; color: var(--color-foreground-subtle); }
+.goal-instructions, .card-goal .card-value, .goal-assumptions { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.goal-instructions { margin-top: 6px; line-height: 1.5; }
 .sp-goal-text { padding: 0 8px; font-size: var(--text-ui-base); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .sp-spend { padding: 0 8px; font-family: var(--mono); font-size: var(--text-ui-sm); color: var(--color-foreground-subtle); }
 .sp-actions { display: flex; gap: 4px; padding: 0 4px; }

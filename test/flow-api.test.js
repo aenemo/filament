@@ -71,7 +71,7 @@ describe("a flow beside a chat, through a throwaway Filament", () => {
       if (turn.includes("You are Reviewer, in step 3")) return anthropicReply("Verdict: go\n\nThe plan, the architecture and the mocks agree.", { model: "m-1" });
       if (turn.includes("You are Orchestrator, in step 4") || turn.includes("You are Bug Hunter, in step 5")) return anthropicReply("The parser is built.", { model: "m-1" });
       // The main agent, asked with /flow: a draft that names an agent nobody has, then the right one, then its words.
-      if (turn.includes("the developer typed /flow")) {
+      if (turn.includes("the developer requested a workflow with /workflow or its alias /flow")) {
         if (!text.includes("tu_flow_1")) return flowCall("tu_flow_1", { action: "draft", title: DRAWN.title, steps: [{ boxes: [{ id: "qa", agent: "qa", words: "Test it." }] }, ...DRAWN.steps] });
         if (!text.includes("tu_flow_2")) return flowCall("tu_flow_2", { action: "draft", ...DRAWN });
         return anthropicReply("I drew the flow: the plan first, the Skeptic checks it before the hunt, and the hunt reads both.", { model: "m-1" });
@@ -124,7 +124,7 @@ describe("a flow beside a chat, through a throwaway Filament", () => {
   test("a draft outside a /flow is refused in words, and nothing is drawn", async () => {
     const r = await shim.api(`/api/sessions/${sid}/turns`, { method: "POST", body: { content: "draw a flow on your own", stream: false } });
     assert.equal(r.status, 200, await r.clone().text());
-    assert.ok(seen.some((x) => x.includes("Not drawn: a flow is drawn only when the person asks for one with /flow")));
+    assert.ok(seen.some((x) => x.includes("Not drawn: a workflow is drawn only when the person asks for one with /workflow")));
     assert.equal((await flows()).length, 0);
   });
 
@@ -133,7 +133,7 @@ describe("a flow beside a chat, through a throwaway Filament", () => {
     const r = await shim.api(`/api/sessions/${sid}/turns`, { method: "POST", body: { content: words, flow: true, stream: false } });
     assert.equal(r.status, 200, await r.clone().text());
     assert.equal(r.headers.get("x-filament-flow"), "1");
-    const asked = seen.find((x) => x.includes("the developer typed /flow"));
+    const asked = seen.find((x) => x.includes("the developer requested a workflow with /workflow or its alias /flow"));
     assert.ok(asked);
     assert.match(asked, /- pm: PM, /);
     assert.match(asked, /- bughunter: Bug Hunter, reads only/);
@@ -196,7 +196,7 @@ describe("a flow beside a chat, through a throwaway Filament", () => {
     // it and for what (p8c's review: the main chat opened the pictures of the teams beside it alone).
     /** @type {any} */ (shim.app).memory.archive.addChainVisual(boxChatId, { id: "v_box", title: "Parser bugs", code: "<svg></svg>" });
     const pic = /** @type {any} */ (shim.app).subagents.picture(sid, "Parser bugs");
-    assert.deepEqual([pic.found?.by, pic.found?.task, pic.found?.code], ["Bug Hunter in this chat's flow", "Hunt for bugs in the parser.", "<svg></svg>"], JSON.stringify(pic));
+    assert.deepEqual([pic.found?.by, pic.found?.task, pic.found?.code], ["Bug Hunter in this chat's workflow", "Hunt for bugs in the parser.", "<svg></svg>"], JSON.stringify(pic));
     // The flow can be done before the last model call in the main chat. Count only after it arrives.
     const main = await until(async () => {
       const t = await transcript(sid);
@@ -206,7 +206,7 @@ describe("a flow beside a chat, through a throwaway Filament", () => {
     const asked = seen.length;
     const boxFlow = await shim.api(`/api/sessions/${boxChatId}/turns`, { method: "POST", body: { content: "plan more", flow: true, stream: false } });
     assert.equal(boxFlow.status, 400);
-    assert.match(String((await boxFlow.json()).error), /a flow box's own chat draws no flow/);
+    assert.match(String((await boxFlow.json()).error), /a workflow box's own chat draws no workflow/);
     assert.equal(seen.length, asked);
     // The end: one turn of Filament's own in the main chat.
     assert.equal(main.boundaries.filter((/** @type {any} */ b) => b.type === "team").length, 0, "no team mark in the main chat");
@@ -229,7 +229,7 @@ describe("a flow beside a chat, through a throwaway Filament", () => {
     assert.equal(bad.status, 404);
     const none = await shim.api(`/api/sessions/${sid}/flows/fl-nope/start`, { method: "POST", body: {} });
     assert.equal(none.status, 404);
-    assert.match((await none.json()).error, /no flow of this chat answers/);
+    assert.match((await none.json()).error, /no workflow of this chat answers/);
     const saved = await shim.api(`/api/sessions/${sid}/flows`, { method: "POST", body: { saved: "nope", goal: "x" } });
     assert.equal(saved.status, 404);
     const shipped = await (await shim.api("/api/flows/saved")).json();
@@ -267,7 +267,9 @@ describe("a flow beside a chat, through a throwaway Filament", () => {
     const kept = await k.json();
     assert.equal(k.status, 200, JSON.stringify(kept));
     const savedList = await (await shim.api("/api/flows/saved")).json();
-    assert.deepEqual(savedList.flows.map((/** @type {any} */ f) => [f.name, f.shipped]), [["Plan, check, build, hunt", true], ["Dark mode flow", false]]);
+    assert.deepEqual(savedList.flows.map((/** @type {any} */ f) => [f.name, f.shipped]), [["Plan, check, build, hunt", true], ["Single issue", true], ["GitLab milestone", true], ["Dark mode flow", false]]);
+    const copy = await shim.api(`/api/sessions/${sid}/flows/${fid}/keep`, { method: "POST", body: { name: "Dark-mode flow", copy: true } });
+    assert.equal(copy.status, 409);
     const again = await (await shim.api(`/api/sessions/${sid}/flows`, { method: "POST", body: { saved: kept.saved.key, goal: "a light mode too" } })).json();
     assert.deepEqual([again.flow.state, again.flow.goal, again.flow.steps.length, again.flow.steps[4].boxes[0].needs], ["draft", "a light mode too", 5, ["build"]]);
   });
@@ -359,6 +361,7 @@ describe("a flow's writer in its own worktree, through a throwaway Filament (OA5
   });
   /** A chat in a folder, one turn in, and the flow drawn there by hand: its id. @param {string} cwd */
   const flowIn = async (cwd) => {
+    const start = seen.length;
     const made = await shim.api("/api/sessions", { method: "POST", body: { cwd, model: "m-1", preset: "plain" } });
     const sid = String((await made.json()).id);
     const first = await shim.api(`/api/sessions/${sid}/turns`, { method: "POST", body: { content: "build the lexer", stream: false } });
@@ -372,13 +375,21 @@ describe("a flow's writer in its own worktree, through a throwaway Filament (OA5
       const f = await (await shim.api(`/api/sessions/${sid}/flows/${b.flow.id}`)).json();
       return f.state === "done" || f.state === "holds" ? f : null;
     }, "the flow's end", { timeoutMs: 60_000 });
-    return { sid, done };
+    // The workflow finishes before its lead replies. The first turn was the person's request.
+    if (done.state === "done") {
+      await until(async () => {
+        const t = await (await shim.api(`/api/sessions/${sid}/transcript`)).json();
+        return t.turns[1]?.final || null;
+      }, "the main agent's answer to the workflow's report", { timeoutMs: 30_000 });
+    }
+    const reports = seen.slice(start).filter((x) => x.includes("a flow beside this chat finished") && x.includes("The lexer"));
+    return { done, reports };
   };
   const same = (/** @type {unknown} */ a, /** @type {string} */ b) => assert.equal(String(a).replace(/\\/g, "/").toLowerCase(), b.replace(/\\/g, "/").toLowerCase());
 
   test("in a git project: the build in the flow's own worktree on its branch, the gate reading it there, your folder untouched, nothing merged; the end says where (cases 1, 2, 3)", async () => {
     const head = git(repo, ["rev-parse", "HEAD"]);
-    const { done } = await flowIn(repo);
+    const { done, reports } = await flowIn(repo);
     const boxes = done.steps.flatMap((/** @type {any} */ x) => x.boxes);
     assert.equal(done.state, "done", JSON.stringify([done.hold, boxes.map((/** @type {any} */ b) => [b.name, b.state, b.error]), leadTools]));
     assert.equal(done.place.kind, "worktree");
@@ -393,18 +404,21 @@ describe("a flow's writer in its own worktree, through a throwaway Filament (OA5
     assert.deepEqual([git(repo, ["rev-parse", "HEAD"]), git(repo, ["symbolic-ref", "--short", "HEAD"]), git(repo, ["status", "--porcelain"])], [head, "main", ""]);
     assert.ok(git(repo, ["branch", "--list", "flow-the-lexer"]).includes("flow-the-lexer"));
     // Its end goes to the main agent as a turn of Filament's own, once the flow is done.
-    const end = await until(async () => seen.find((x) => x.includes("a flow beside this chat finished") && x.includes("The lexer")) || null, "its end at the main agent", { timeoutMs: 30_000 });
+    assert.equal(reports.length, 1);
+    const [end] = reports;
     assert.match(String(end), /Works in: the worktree [^"]*proj-flow-the-lexer, on branch flow-the-lexer/);
     assert.match(String(end), /Nothing of it is merged/);
   });
 
   test("outside git: it writes in the folder, and its card says so (case 4)", async () => {
-    const { done } = await flowIn(plain);
+    const { done, reports } = await flowIn(plain);
     const boxes = done.steps.flatMap((/** @type {any} */ x) => x.boxes);
     assert.equal(done.state, "done", JSON.stringify([done.hold, boxes.map((/** @type {any} */ b) => [b.name, b.state, b.error])]));
     assert.deepEqual([done.place.kind, done.place.why], ["folder", "it is not in a git repository"]);
     assert.deepEqual(boxes[0].place, done.place);
     assert.equal(readFileSync(join(plain, "built.txt"), "utf8"), "BUILT\n");
+    assert.equal(reports.length, 1);
+    assert.match(reports[0], /Works in: the folder — it is not in a git repository/);
   });
 });
 
@@ -524,7 +538,7 @@ describe("a flow In place, through a throwaway Filament (OA4)", () => {
       const f = await flowNow(fid);
       return f.state === "stopped" ? f : null;
     }, "the flow stopped with the turn", { timeoutMs: 30_000 });
-    assert.deepEqual([stopped.acts.at(-1).by, stopped.acts.at(-1).what], ["person", "stopped the turn that drove it, and the flow with it"]);
+    assert.deepEqual([stopped.acts.at(-1).by, stopped.acts.at(-1).what], ["person", "stopped the turn that drove it, and the workflow with it"]);
     assert.equal(stopped.steps[0].boxes[0].state, "stopped");
   });
 
@@ -549,7 +563,7 @@ describe("a flow In place, through a throwaway Filament (OA4)", () => {
     assert.deepEqual([held.state, held.drives, held.hold?.kind], ["holds", false, "driver"]);
     assert.match(String(held.lost), /^your agent's turn failed: .*the model refuses this drive/);
     assert.equal(held.steps[1].boxes[0].state, "waits");
-    assert.equal(held.line, "Flow · step 2 of 2 · your agent's turn ended");
+    assert.equal(held.line, "Workflow · step 2 of 2 · your agent's turn ended");
   });
 });
 
@@ -576,7 +590,7 @@ describe("Run as a flow, through a throwaway Filament (OA6)", () => {
       const turn = turnOf(call.body?.messages || []);
       seen.push(text);
       // The press: a /flow with the same words — no offer there.
-      if (turn.includes("the developer typed /flow")) {
+      if (turn.includes("the developer requested a workflow with /workflow or its alias /flow")) {
         if (!text.includes("tu_offer_4")) return flowCall("tu_offer_4", { action: "offer" });
         return anthropicReply("I will draw it.", { model: "m-1" });
       }
@@ -627,9 +641,9 @@ describe("Run as a flow, through a throwaway Filament (OA6)", () => {
     const r = await shim.api(`/api/sessions/${sid}/turns`, { method: "POST", body: { content: WORDS, stream: false } });
     assert.equal(r.status, 200, await r.clone().text());
     const last = seen.at(-1) || "";
-    assert.ok(last.includes("Offered: a Run as a flow button stands under your reply"), last.slice(-1500));
+    assert.ok(last.includes("Offered: a Run as a workflow button stands under your reply"), last.slice(-1500));
     assert.ok(last.includes("Not offered: this reply offers it already: one a reply."), "case 3: one shows");
-    assert.ok(last.includes("Not drawn: a flow is drawn only when the person asks for one with /flow, or presses Run as a flow"), "case 2");
+    assert.ok(last.includes("Not drawn: a workflow is drawn only when the person asks for one with /workflow, or presses Run as a workflow"), "case 2");
     assert.deepEqual((await rows()).map((t) => t.flowOffer === true), [false, true], "the button stands under that reply alone");
     assert.equal((await (await shim.api(`/api/sessions/${sid}/flows`)).json()).flows.length, 0, "the offer drew nothing");
   });
@@ -638,14 +652,14 @@ describe("Run as a flow, through a throwaway Filament (OA6)", () => {
     const r = await shim.api(`/api/sessions/${sid}/turns`, { method: "POST", body: { content: WORDS, flow: true, stream: false } });
     assert.equal(r.status, 200, await r.clone().text());
     assert.equal(r.headers.get("x-filament-flow"), "1");
-    assert.ok((seen.at(-1) || "").includes("Not offered: their message is /flow already: draft its flow (action draft)."));
+    assert.ok((seen.at(-1) || "").includes("Not offered: their message is /workflow already: draft its workflow (action draft)."));
     const turns = await rows();
     assert.deepEqual([turns.at(-1).flow, turns.at(-1).flowOffer], [true, undefined]);
   });
 
   test("a turn stopped after its offer ends without its reply: no button", async () => {
     const run = shim.api(`/api/sessions/${sid}/turns`, { method: "POST", body: { content: "lint it, then test it, then ship it", stream: false } });
-    await until(async () => (seen.some((x) => x.includes("tu_offer_5") && x.includes("Offered: a Run as a flow")) ? true : null), "the offer made");
+    await until(async () => (seen.some((x) => x.includes("tu_offer_5") && x.includes("Offered: a Run as a workflow")) ? true : null), "the offer made");
     const stop = await shim.api(`/api/sessions/${sid}/stop`, { method: "POST", body: {} });
     assert.equal(stop.status, 200, await stop.clone().text());
     await (await run).text();
@@ -674,7 +688,7 @@ describe("Run as a flow, through a throwaway Filament (OA6)", () => {
     const r = await shim.api(`/api/sessions/${cid}/turns`, { method: "POST", body: { content: `~mcpcall flow ${JSON.stringify({ action: "offer" })}`, stream: false } });
     const said = JSON.stringify(await r.json());
     assert.equal(r.status, 200, said);
-    assert.match(said, /mcp:Offered: a Run as a flow button stands under your reply/);
+    assert.match(said, /mcp:Offered: a Run as a workflow button stands under your reply/);
     const turns = (await (await shim.api(`/api/sessions/${cid}/transcript`)).json()).turns;
     assert.equal(turns.at(-1).flowOffer, true);
   });

@@ -11,14 +11,15 @@ import { tagOf } from "./agent-cards.js";
  * leaving it, or switching to one with no list of its own, keeps the backing model and the effort the chat runs at,
  * each on its own, and the prompt cache with them.
  * @param {any} settings  the session view's settings
- * @returns {{ name?: string, effort?: string }}
+ * @returns {{ name?: string, effort?: string, accountPriority?: string }}
  */
 export function orchestratorPins(settings) {
-  /** @type {{ name?: string, effort?: string }} */
+  /** @type {{ name?: string, effort?: string, accountPriority?: string }} */
   const pins = {};
   const model = settings?.effective?.model;
   if (settings?.sources?.["model.name"] === "orchestrator" && model?.name) pins.name = String(model.name);
   if (settings?.sources?.["model.effort"] === "orchestrator" && model?.effort) pins.effort = String(model.effort);
+  if (pins.name && model?.accountPriority) pins.accountPriority = model.accountPriority;
   return pins;
 }
 

@@ -206,7 +206,7 @@ test("the page's tick and a read of the list draw the bar no more than they must
 // after)
 test("a new chat draws the bar once, as it is shown", () => {
   const app = readFileSync("src/ui/harness/app.js", "utf8");
-  const made = app.slice(app.indexOf("function newChat("), app.indexOf("let chooserSets = 0;"));
+  const made = app.slice(app.indexOf("function newChat("), app.indexOf("function setChooserFolder("));
   assert.ok(made.includes("selectChat(chat.id);"), "newChat found");
   assert.doesNotMatch(made, /sidebar\.drawOpen\(\)/);
   const shown = app.slice(app.indexOf("function selectChat("), app.indexOf("function setTitle("));

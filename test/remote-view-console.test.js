@@ -2,7 +2,7 @@
 // client's (ui/lib/api.js), the harness's and the console's one place (the review of p4-view-ui, fx-view-console).
 // (fails before: yes — a view-only device's console never opened: its boot read the templates, which the server
 // refuses that device, and it stood "Filament is not answering", retrying every 5 seconds; its client sent every write,
-// and the server's refusal reached its page in the server's words; the Assistant's and the Lab's requests went past
+// and the server's refusal reached its page in the server's words; the Lab's requests went past
 // the client. Checked in Electron 45 against a throwaway Filament over its network listener, paired view-only.)
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -24,7 +24,7 @@ test("every client the pages make asks no write on a view-only device's page, in
     setViewOnly(true);
     assert.equal(viewOnlyNow(), true);
     for (const client of [one, other]) {
-      for (const [method, path] of [["POST", "/config"], ["PUT", "/config"], ["DELETE", "/keys/k1"], ["PATCH", "/sessions/c1"], ["HEAD", "/state"], ["post", "/assistant/reset"], ["POST", "/remote/sign-out/x"]]) {
+      for (const [method, path] of [["POST", "/config"], ["PUT", "/config"], ["DELETE", "/keys/k1"], ["PATCH", "/sessions/c1"], ["HEAD", "/state"], ["post", "/dry-run"], ["POST", "/remote/sign-out/x"]]) {
         await assert.rejects(client(path, { method, body: {} }), (e) => {
           assert.equal(e.message, VIEW_ONLY_REFUSED, `${method} ${path}`);
           assert.equal(e.status, 403);
@@ -87,20 +87,16 @@ test("the console sets the gate wherever it reads /api/state, and its streams' w
   assert.match(app, /setViewOnly\(viewOnlyOf\(st\)\);\n  \$\("#config-actions"\)\.classList\.toggle\("hidden", viewOnlyNow\(\)\);/, "no Save changes");
   assert.match(app, /setStatus\("ok", `Running on port \$\{st\.config\.server\.port\}\$\{viewOnlyNow\(\) \? " · view-only: this device changes nothing" : ""\}`\);/);
   assert.match(app, /`Running on port \$\{state\.meta\.port\} · live\$\{viewOnlyNow\(\) \? " · view-only: this device changes nothing" : ""\}`/, "and as its stream opens");
-  const assistant = read("../src/ui/pages/assistant.js");
-  assert.match(assistant, /const send = async \(text\) => \{\n      if \(!text\.trim\(\)\) return;\n[^\n]*\n      if \(viewOnlyNow\(\)\) \{ toast\(VIEW_ONLY_REFUSED, "err"\); return; \}/, "the Assistant's message");
-  assert.ok(assistant.indexOf("if (viewOnlyNow())") < assistant.indexOf('fetch("/api/assistant/chat"'));
   const lab = read("../src/ui/pages/lab.js");
   assert.match(lab, /const send = async \(\) => \{\n[^\n]*\n      if \(viewOnlyNow\(\)\) return toast\(VIEW_ONLY_REFUSED, "err"\);\n      const r = buildRequest\(\);/, "the Lab's request");
 });
 
 // (fails before: yes — the review of fx-view-console: an edit on a view-only console marked it unsaved, which held
-// every live redraw back with no Discard to undo it; New chat and Run dry run, refused, said nothing; Download CSV on
+// every live redraw back with no Discard to undo it; Run dry run, refused, said nothing; Download CSV on
 // Usage put the server's refusal in the console's place)
 test("a view-only console holds no edit back, says each refusal, and downloads the usage it reads", async () => {
   const app = read("../src/ui/app.js");
   assert.match(app, /function markDirty\(v = true\) \{ if \(v && viewOnlyNow\(\)\) return; state\.dirty = v;/, "never unsaved");
-  assert.match(read("../src/ui/pages/assistant.js"), /onclick: async \(\) => \{ let r; try \{ r = await api\("\/assistant\/reset", \{ method: "POST", body: \{ sessionId: A\.sessionId \} \}\); \} catch \(\/\*\* @type \{any\} \*\/ e\) \{ return toast\(e\.message, "err"\); \}/, "New chat");
   assert.match(read("../src/ui/pages/lab.js"), /let r; try \{ r = await api\("\/dry-run", \{ method: "POST", body: \{ format: fmtSel\.value, body, headers \} \}\); \} catch \(\/\*\* @type \{any\} \*\/ e\) \{ return toast\(e\.message, "err"\); \}/, "Run dry run");
   const { viewReads } = await import("../src/http/admin/remote.js");
   assert.equal(viewReads("GET", "/usage/days.csv"), true, "the days it reads, as a file");

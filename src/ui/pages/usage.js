@@ -21,7 +21,7 @@ export function usage() {
     memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel, memBackfillControl,
     memResultsTable, memSummary, commandsDoc,
     memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h, store,
-    md, mdDoc, mdBlock, setHtml, statusPill, phaseOf,
+    md, mdDoc, setHtml, statusPill, phaseOf,
   } = /** @type {any} */ (ui);
 
 
@@ -74,9 +74,9 @@ export function usage() {
         const mem = m?.total || {}; const c = cli.cost || 0, k = mem.cost || 0;
         splitBox.replaceChildren(
           // "Client traffic", not "your tools": the durable split is memory's own calls versus everything else, so
-          // Filament's health pings, its dashboard assistant and clients' housekeeping pings are counted here too.
+          // Filament's health pings and clients' housekeeping pings are counted here too.
           // Naming them is honest; calling the card "your tools" would overstate what you sent.
-          stat("Client traffic", fmt.usd(c), `${fmt.n(cli.requests || 0)} request(s): your tools, plus health pings, the console's assistant and housekeeping — everything charted below`),
+          stat("Client traffic", fmt.usd(c), `${fmt.n(cli.requests || 0)} request(s): your tools, plus health pings and housekeeping — everything charted below`),
           stat("Memory's own calls", fmt.usd(k), k || mem.requests ? `${fmt.n(mem.requests || 0)} call(s): learning, recall rewrites, compaction summaries and their slices, the engine` : "none in this period"),
           stat("Combined", fmt.usd(c + k), listDiffers(c + k, (cli.listCost || 0) + (mem.listCost || 0)) ? `what this period paid, both sides together · ${fmt.usd((cli.listCost || 0) + (mem.listCost || 0))} at list price` : "what this period actually cost, both sides together"),
           h("div", { class: "card stat" }, h("div", { class: "label" }, "See the calls"), h("div", { class: "sub", style: "margin-top:6px" },

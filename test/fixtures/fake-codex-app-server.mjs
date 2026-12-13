@@ -21,9 +21,18 @@
 //   ~fail            the turn fails on the plan's usage limit
 //   ~fail-unsaid     the same, its end leaving the error to the notification before it
 //   ~fail-spent      the same after a model call — its words, its usage — as a turn whose next call hits the limit
+//   ~fail-tool       the same after a completed command, with no answer text
+//   ~fail-read       the same after a file read with a confirmed result
+//   ~fail-ps         the same after a PowerShell file read
+//   ~fail-bash       the same after a Bash file read
+//   ~fail-effect     the same after a command with an external effect labelled as a read
+//   ~fail-open       the same while a command is still unresolved
+//   ~fail-edit       the same after adding the test file FAKE_CODEX_WRITE_ONCE
 //   ~fail-calls      the same after two model calls, each with its usage
 //   ~nextfails       an echo, and the thread's next turn fails on the plan's usage limit, saying and spending nothing
 //   ~reroute         an echo, Codex having moved the turn to gpt-6-nano (model/rerouted)
+//   ~latereroute     move a ~hooked turn after the test lets it finish
+//   ~earlyreroute    report the move before acknowledging turn/start
 //   ~nextreroute     (anywhere in a turn's words) the thread's next turn Codex moves off the model it was started on,
 //                    to gpt-6-nano
 //   ~stray-child     a sub-agent thread of this thread's that no reported call spawned
@@ -100,16 +109,19 @@
 // its window; FAKE_CODEX_READONLY=1 makes workspace-write read-only, as on an unset-up Windows, and `all` full access
 // too, as a managed machine's requirements would;
 // FAKE_CODEX_SLOW_START_MS: thread/start answers after this long, so a turn can be caught while its thread opens.
+// FAKE_CODEX_SPENT=0 reports available plan usage with no credits. FAKE_CODEX_FAIL_QUIET=busy refuses before work.
+// FAKE_CODEX_FAIL_QUIET=marked refuses only a message containing ~quota-here.
 // FAKE_CODEX_FAIL_QUIET=1: every turn fails on the plan's usage limit after a model call that said nothing, its usage alone.
 // FAKE_CODEX_INIT_GATE: a file; initialize is answered once it is there.
 // FAKE_CODEX_THREAD_MODEL: the model a thread says it is on as it starts or resumes, whatever it was asked for.
+// FAKE_CODEX_REPLY: a fixed model response instead of the default echo (for structured output).
 // FAKE_CODEX_SERVED=1: a thread's start lists every MCP server its config gives it and logs them whole (`servedOf`).
 // FAKE_CODEX_CALLS names a file each message the fake hears is appended to. FAKE_CODEX_SPENT=1: the plan's 5-hour
 // window is spent (Codex says `rate_limit_reached`), the account has no credits and two reset credits, and
 // `account/rateLimitResetCredit/consume` spends one — its key once, `alreadyRedeemed` again. FAKE_CODEX_CONSUME_LOST=1
 // loses the first one's answer, an error in its place, as a timeout would.
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { personWords } from "./person-words.mjs";
@@ -135,12 +147,13 @@ const signedOut = () => {
 };
 /** The sign-in under way: its id and how it ends early. @type {{ id: string, timer: any } | null} */
 let login = null;
+const initial = existsSync(homeAuth) ? JSON.parse(readFileSync(homeAuth, "utf8")) : null;
 /**
  * The account signed in; `~account-change` signs another in. An OpenAI API key's login (`account/login/start` of type
  * `apiKey`) keeps the key in CODEX_HOME, as Codex keeps it in its auth.json, and reads as Codex's `apiKey` account in
  * every app-server started after; a key that doesn't start `sk-` is refused, in words that repeat it.
  */
-let account = /** @type {any} */ (existsSync(homeAuth) && JSON.parse(readFileSync(homeAuth, "utf8")).OPENAI_API_KEY ? { type: "apiKey" } : { type: "chatgpt", email: "dev@example.com", planType: "plus" });
+let account = /** @type {any} */ (initial?.OPENAI_API_KEY ? { type: "apiKey" } : { type: "chatgpt", email: initial?.email || "dev@example.com", planType: "plus" });
 /** Whether the plan is spent (FAKE_CODEX_SPENT), its reset credits left, and the keys a credit was spent with. */
 let spent = env.FAKE_CODEX_SPENT === "1";
 let resetCredits = 2;
@@ -153,6 +166,23 @@ let nextId = 1000;
 const waiting = new Map();
 /** @type {Map<string, { id: string, cwd: string, name: string | null, parent: string | null, heard?: string[], ephemeral?: boolean, injected?: boolean }>} */
 const threads = new Map();
+// FAKE_CODEX_HISTORY points at a test's empty profile. Its files outlive the process and unloads. Never
+// persist the thread's launch config, hooks or MCP addresses. The first turn makes a new thread listable.
+const history = env.FAKE_CODEX_TEST_HOME && env.CODEX_HOME === env.FAKE_CODEX_TEST_HOME ? env.FAKE_CODEX_TEST_HOME : env.FAKE_CODEX_HISTORY;
+/** @param {string} id */
+const record = (id) => history && /^[a-f0-9-]{36}$/.test(id) ? join(history, id + ".json") : null;
+/** @param {string} id */
+function saved(id) {
+  const file = record(id);
+  return file && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+}
+/** @param {any} thread */
+function persist(thread) {
+  if (!history || !thread || thread.ephemeral) return;
+  const { id, cwd, name, parent, heard, archived } = thread;
+  const file = record(id);
+  if (file) writeFileSync(file, JSON.stringify({ id, cwd, name, parent, heard, archived: !!archived }));
+}
 /** The turn running per thread: its id, how an interrupt ends it, what it does with words steered in, whether it is a
  *  review, which takes none, whether its Stop hook runs now (`stopping`), and whether it refuses words steered then
  *  (`refusesAtStop`). @type {Map<string, { id: string, onInterrupt: (() => void) | null, onSteer?: ((text: string, pictures?: number) => void) | null, review?: boolean, stopping?: boolean, refusesAtStop?: boolean }>} */
@@ -244,6 +274,16 @@ const ask = (method, params) =>
     send({ id, method, params });
   });
 const tick = () => new Promise((r) => setTimeout(r, 5));
+/** A switch test holds one boundary at a time and observes arrival before releasing it. @param {string} phase */
+async function boundary(phase) {
+  const dir = env.FAKE_CODEX_TICK_DIR;
+  if (!dir) return;
+  const hold = join(dir, "hold-" + phase);
+  if (!existsSync(hold)) return;
+  writeFileSync(join(dir, "at-" + phase), "");
+  while (existsSync(hold)) await tick();
+}
+
 /** A thread let go of, answered after FAKE_CODEX_DROP_MS where that is set. @param {string} method @param {string} threadId */
 const dropped = async (method, threadId) => {
   if (!env.FAKE_CODEX_DROP_MS) return;
@@ -251,11 +291,18 @@ const dropped = async (method, threadId) => {
   if (env.FAKE_CODEX_CALLS) appendFileSync(env.FAKE_CODEX_CALLS, JSON.stringify({ method: `${method} answered`, params: { threadId } }) + "\n");
 };
 
+// Codex reports the thread setting on open, never the served tier on completion.
+/** @param {any} p */
+const threadSpeed = (p) => env.FAKE_CODEX_TIERS ? { serviceTier: p.serviceTier ?? env.FAKE_CODEX_THREAD_TIER ?? null } : {};
 const MODELS = [
   {
     id: "gpt-6-astra",
     model: "gpt-6-astra",
     displayName: "GPT-6-Astra",
+    ...(env.FAKE_CODEX_TIERS ? {
+      serviceTiers: [{ id: "priority", name: "Fast", description: "Fast mode" }],
+      additionalSpeedTiers: ["fast"], defaultServiceTier: null,
+    } : {}),
     description: "Latest frontier agentic coding model.",
     hidden: false,
     isDefault: true,
@@ -266,6 +313,7 @@ const MODELS = [
     id: "gpt-5.6-terra",
     model: "gpt-5.6-terra",
     displayName: "GPT-5.6-Terra",
+    ...(env.FAKE_CODEX_TIERS ? { serviceTiers: [], additionalSpeedTiers: [], defaultServiceTier: null } : {}),
     hidden: false,
     isDefault: false,
     defaultReasoningEffort: "low",
@@ -403,7 +451,10 @@ async function hook(threadId, turnId, event, fields) {
 /** What the thread's model heard, for a summary of it. @param {string} threadId @param {string} text */
 const heardBy = (threadId, text) => {
   const t = threads.get(threadId);
-  if (t) t.heard = [...(t.heard || []), text];
+  if (t) {
+    t.heard = [...(t.heard || []), text];
+    persist(t);
+  }
 };
 /**
  * One of Codex's own calls, with its hooks around it: refused before it runs (`refused`, the reason its model reads as
@@ -543,7 +594,16 @@ function ticks(threadId, turnId) {
  */
 async function command(threadId, turnId, item) {
   const ran = (/** @type {any} */ given) => (given?.command && given.command !== item.command ? { ...item, command: given.command, commandActions: [{ type: "unknown", command: given.command }] } : item);
-  const h = await called(threadId, turnId, { id: item.id, tool: "Bash", input: { command: item.command } }, async (given) => (whole(threadId, turnId, ran(given)), String(item.aggregatedOutput || "")));
+  const h = await called(threadId, turnId, { id: item.id, tool: "Bash", input: { command: item.command } }, async (given) => {
+    const step = ran(given);
+    if (item.id.startsWith("tick_") && env.FAKE_CODEX_TICK_DIR && existsSync(join(env.FAKE_CODEX_TICK_DIR, "hold-tool"))) {
+      notify("item/started", { threadId, turnId, item: { ...step, status: "inProgress" } });
+      await boundary("tool");
+      notify("item/completed", { threadId, turnId, item: step });
+      await boundary("hook");
+    } else whole(threadId, turnId, step);
+    return String(item.aggregatedOutput || "");
+  });
   if (h.context) running.get(threadId)?.onSteer?.(h.context);
   return h;
 }
@@ -560,6 +620,7 @@ async function idle(threadId) {
 function end(threadId, turnId, status, error = null) {
   const over = () => {
     running.delete(threadId);
+    if (history && status === "interrupted") seen(status, threadId);
     notify("turn/completed", { threadId, turn: { id: turnId, status, error, items: [] } });
     turnDials.delete(threadId);
   };
@@ -593,6 +654,7 @@ async function compactThread(threadId, turnId) {
   usage(threadId, turnId, 120000, 118000, 2400);
   const thread = threads.get(threadId);
   if (thread) thread.heard = [`[compacted: ${(thread.heard || []).join(" | ")}]`];
+  persist(thread);
   end(threadId, turnId, "completed");
 }
 
@@ -772,11 +834,13 @@ async function play(threadId, turnId, text) {
   // A fork that weighs the person's message beside its thread's running turn (k16, steer-fork.js CODER_STEER_FORK_NOTE):
   // it says what it was forked with and heard (`weigh fork`), then its verdict, a message of its own: a question's
   // (`~asks`), more work's (`~more`), else a correction. Read from the thread's cache, as a fork of it is.
-  if (text.startsWith("[Filament: from here on you are a fork of the agent whose conversation is above: a copy")) {
+  const sideQuestion = text.startsWith("Answer this side question using the conversation so far.");
+  if (sideQuestion || text.startsWith("[Filament: from here on you are a fork of the agent whose conversation is above: a copy")) {
     const message = text.slice(text.lastIndexOf("\n\n") + 2);
     const t = threads.get(threadId);
     // Filament's tools as the fork's own address lists them, as Codex lists a forked thread's servers anew.
-    seen("weigh fork", threadId, { heard: (t?.heard || []).slice(0, -1), message, mcpUrl: t?.mcpUrl ?? null, hooks: [...(t?.hooks || [])], ephemeral: t?.ephemeral === true, tools: await listedAt(t?.mcpUrl ?? null) });
+    seen(sideQuestion ? "side fork" : "weigh fork", threadId, { heard: (t?.heard || []).slice(0, -1), message, mcpUrl: t?.mcpUrl ?? null, hooks: [...(t?.hooks || [])], ephemeral: t?.ephemeral === true, tools: await listedAt(t?.mcpUrl ?? null) });
+    if (sideQuestion && /~reroute\b/.test(message)) notify("model/rerouted", { threadId, turnId, fromModel: "gpt-6-astra", toModel: "gpt-6-nano", reason: "capacity" });
     // `~forktries`: it first runs a command that asks approval, then calls Filament's tasks and recall over its own MCP
     // address, and says each answer (`fork tried`).
     if (/~forktries\b/.test(message)) {
@@ -796,7 +860,7 @@ async function play(threadId, turnId, text) {
     await say(
       threadId,
       turnId,
-      /~asks\b/.test(message)
+      sideQuestion ? "The answer on the side." : /~asks\b/.test(message)
         ? "Verdict: question\nThe docs folder has three files.\nLetter: The person asked what the docs folder holds; it changes nothing of your work."
         : /~more\b/.test(message)
           ? 'Verdict: work\n```json\n[{"id": "docs", "name": "Read the docs folder"}]\n```\nLetter: The person wants the docs read too: take them after this.'
@@ -830,7 +894,12 @@ async function play(threadId, turnId, text) {
     }
     return end(threadId, turnId, "completed");
   }
-  if (env.FAKE_CODEX_FAIL_QUIET === "1") {
+  if (env.FAKE_CODEX_FAIL_QUIET === "busy") {
+    const error = { message: "Overloaded", codexErrorInfo: "serverOverloaded", additionalDetails: null };
+    notify("error", { threadId, turnId, error, willRetry: false });
+    return end(threadId, turnId, "failed", error);
+  }
+  if (env.FAKE_CODEX_FAIL_QUIET === "1" || (env.FAKE_CODEX_FAIL_QUIET === "marked" && text.includes("~quota-here"))) {
     usage(threadId, turnId, 1400, 1000, 50);
     const error = { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null };
     notify("error", { threadId, turnId, error, willRetry: false });
@@ -989,7 +1058,26 @@ async function play(threadId, turnId, text) {
     await say(threadId, turnId, `the sub-agent's decision: ${JSON.stringify(decision)}`);
     return end(threadId, turnId, "completed");
   }
-  if (script === "fail" || script === "fail-unsaid" || script === "fail-spent" || script === "fail-calls") {
+  if (script === "fail" || script === "fail-unsaid" || script === "fail-spent" || script === "fail-calls" || script === "fail-tool" || script === "fail-open" || script === "fail-edit" || script === "fail-read" || script === "fail-effect" || script === "fail-ps" || script === "fail-bash") {
+    if (["fail-read", "fail-effect", "fail-ps", "fail-bash"].includes(script)) {
+      const cmd = script === "fail-ps" ? "powershell.exe -Command 'Get-Content notes.txt'" :
+        script === "fail-bash" ? "/bin/bash -lc 'cat notes.txt'" :
+        script === "fail-read" ? "cat notes.txt" : "powershell.exe -Command 'npm run deploy'";
+      await command(threadId, turnId, { type: "commandExecution", id: "read_before_limit", command: cmd, cwd: ".", status: "completed", commandActions: [{ type: "read", path: "notes.txt", command: cmd }], aggregatedOutput: "note amber", exitCode: 0, durationMs: 2 });
+    }
+    if (script === "fail-open") {
+      notify("item/started", { threadId, turnId, item: { type: "commandExecution", id: "cmd_pending", command: "npm test", cwd: ".", status: "inProgress" } });
+    }
+    if (script === "fail-edit" && env.FAKE_CODEX_WRITE_ONCE) {
+      const changes = [{ path: env.FAKE_CODEX_WRITE_ONCE, kind: { type: "add" }, diff: "@@ -0,0 +1 @@\n+amber\n" }];
+      notify("item/started", { threadId, turnId, item: { type: "fileChange", id: "patch_once", changes, status: "inProgress" } });
+      writeFileSync(env.FAKE_CODEX_WRITE_ONCE, "amber\n", { flag: "wx" });
+      notify("item/completed", { threadId, turnId, item: { type: "fileChange", id: "patch_once", changes, status: "completed" } });
+    }
+    if (script === "fail-tool") {
+      const cmd = "git status --short";
+      await command(threadId, turnId, { type: "commandExecution", id: "cmd_before_limit", command: cmd, cwd: ".", status: "completed", commandActions: [{ type: "unknown", command: cmd }], aggregatedOutput: "", exitCode: 0, durationMs: 2 });
+    }
     if (script === "fail-spent") {
       await say(threadId, turnId, "Starting on it.");
       usage(threadId, turnId, 1400, 1000, 50);
@@ -1240,6 +1328,7 @@ async function play(threadId, turnId, text) {
       ticks(threadId, turnId);
       while (!existsSync(join(dir, "done"))) await tick();
     }
+    if (/~latereroute\b/.test(text)) notify("model/rerouted", { threadId, turnId, fromModel: "gpt-6-astra", toModel: "gpt-6-nano", reason: "capacity" });
     return end(threadId, turnId, "completed");
   }
   if (script === "waitfor") {
@@ -1251,7 +1340,7 @@ async function play(threadId, turnId, text) {
   }
   const holds = /~holds (\d+)/.exec(text);
   usage(threadId, turnId, holds ? Number(holds[1]) : 900, 0, 12);
-  await say(threadId, turnId, `Echo: ${text}`);
+  await say(threadId, turnId, env.FAKE_CODEX_REPLY ?? `Echo: ${text}`);
   end(threadId, turnId, "completed");
 }
 
@@ -1270,7 +1359,7 @@ async function handle(msg) {
   switch (msg.method) {
     case "initialize":
       while (env.FAKE_CODEX_INIT_GATE && !existsSync(env.FAKE_CODEX_INIT_GATE)) await new Promise((r) => setTimeout(r, 20));
-      return reply({ userAgent: "filament/0.154.0 (fake; test)", codexHome: ".", platformFamily: "test", platformOs: "test" });
+      return reply({ userAgent: `filament/${env.FAKE_CODEX_VERSION || "0.154.0"} (fake; test)`, codexHome: ".", platformFamily: "test", platformOs: "test" });
     case "account/read":
       return reply(signedOut() ? { account: null, requiresOpenaiAuth: env.FAKE_CODEX_SIGNED_OUT !== "provider" } : { account, requiresOpenaiAuth: true });
     case "account/rateLimits/read": {
@@ -1278,7 +1367,7 @@ async function handle(msg) {
       if (env.FAKE_CODEX_LIMITS_FAIL === "1") return refuse(-32603, "failed to fetch codex rate limits");
       // The second account's plan has no weekly window.
       const weekly = account.email === "dev@example.com" ? { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1791900000 } : null;
-      if (env.FAKE_CODEX_SPENT === "1") {
+      if (env.FAKE_CODEX_SPENT === "1" || env.FAKE_CODEX_SPENT === "0") {
         const now = Math.round(Date.now() / 1000);
         const left = Array.from({ length: resetCredits }, (_, i) => ({ id: `rc_${i}`, grantedAt: now - 86400, expiresAt: now + (10 + i * 10) * 86400, resetType: "codexRateLimits", status: "available", title: null }));
         reply({
@@ -1344,8 +1433,10 @@ async function handle(msg) {
       return reply({ outcome: "reset" });
     }
     case "model/list": {
+      if (env.FAKE_CODEX_TIERS === "offline") return refuse(-32603, "list offline");
       // Two pages: the first model, then the rest.
-      const all = p.includeHidden ? MODELS : MODELS.filter((m) => !m.hidden);
+      const models = env.FAKE_CODEX_TIERS === "switch" && account?.planType === "pro" ? MODELS.map((m) => ({ ...m, serviceTiers: [] })) : MODELS;
+      const all = p.includeHidden ? models : models.filter((m) => !m.hidden);
       return reply(p.cursor === "2" ? { data: all.slice(1), nextCursor: null } : { data: all.slice(0, 1), nextCursor: "2" });
     }
     case "windowsSandbox/readiness":
@@ -1371,9 +1462,10 @@ async function handle(msg) {
       return reply({ data: (Array.isArray(p.cwds) && p.cwds.length ? p.cwds : ["."]).map((/** @type {string} */ cwd) => ({ cwd, hooks, errors: [], warnings: [] })) });
     }
     case "thread/start": {
+      if (env.FAKE_CODEX_START_GATE) while (!existsSync(env.FAKE_CODEX_START_GATE)) await tick();
       if (env.FAKE_CODEX_SLOW_START_MS) await new Promise((r) => setTimeout(r, Number(env.FAKE_CODEX_SLOW_START_MS)));
       const id = randomUUID();
-      threads.set(id, { id, cwd: p.cwd, name: null, parent: null, mcpUrl: p.config?.["mcp_servers.filament"]?.url || null, hooks: trustedIn(p.config), servers: Object.fromEntries(Object.entries(p.config || {}).filter(([k]) => /^mcp_servers\.[^.]+$/.test(k)).map(([k, v]) => [k.slice(12), v])) });
+      threads.set(id, { id, cwd: p.cwd, name: null, parent: null, ephemeral: p.ephemeral === true, mcpUrl: p.config?.["mcp_servers.filament"]?.url || null, hooks: trustedIn(p.config), servers: Object.fromEntries(Object.entries(p.config || {}).filter(([k]) => /^mcp_servers\.[^.]+$/.test(k)).map(([k, v]) => [k.slice(12), v])) });
       // The thread's own config beside its servers: what of Codex's own it holds back (bridge.js CODEX_HOLDS).
       const config = Object.fromEntries(Object.entries(p.config || {}).filter(([k, v]) => !k.startsWith("mcp_servers.") && typeof v !== "object"));
       // And Filament's server's entry, less its address, which carries the thread's token: how Codex is to offer its
@@ -1381,43 +1473,75 @@ async function handle(msg) {
       const { url: _url, ...ownServer } = p.config?.["mcp_servers.filament"] || {};
       seen("open", id, { cwd: p.cwd ?? null, system: p.developerInstructions ?? null, servers: Object.keys(p.config || {}).filter((k) => /^mcp_servers\.[^.]+$/.test(k)).map((k) => k.slice(12)), tools: await listedAt(threads.get(id)?.mcpUrl ?? null), mcpInstructions: await instructionsAt(threads.get(id)?.mcpUrl ?? null), hooks: [...trustedIn(p.config)], config, ownServer: p.config?.["mcp_servers.filament"] ? ownServer : null });
       if (env.FAKE_CODEX_SERVED && env.FAKE_CODEX_SEEN) seen("served", id, { servers: await servedOf(p.config) });
-      reply({ thread: { id, cwd: p.cwd }, model: env.FAKE_CODEX_THREAD_MODEL || p.model || "gpt-6-astra", sandbox: sandboxOf(p.sandbox), approvalPolicy: p.approvalPolicy, cwd: p.cwd });
+      if (env.FAKE_CODEX_TIERS === "change-on-open") notify("account/updated", { authMode: "chatgpt", planType: "pro" });
+      reply({ ...threadSpeed(p), thread: { id, cwd: p.cwd, ...(env.FAKE_CODEX_NO_TEMP_ACK ? {} : { ephemeral: p.ephemeral === true }) }, model: env.FAKE_CODEX_THREAD_MODEL || p.model || "gpt-6-astra", sandbox: sandboxOf(p.sandbox), approvalPolicy: p.approvalPolicy, cwd: p.cwd });
       return notify("thread/started", { thread: { id, cwd: p.cwd, parentThreadId: null } });
     }
-    case "thread/resume":
-      if (env.FAKE_CODEX_RESUME_FAIL === "1") return refuse(-32600, `no rollout found for thread id ${p.threadId}`);
-      threads.set(p.threadId, { id: p.threadId, cwd: p.cwd, name: null, parent: null, heard: threads.get(p.threadId)?.heard || [], mcpUrl: p.config?.["mcp_servers.filament"]?.url || threads.get(p.threadId)?.mcpUrl || null, hooks: trustedIn(p.config), servers: Object.fromEntries(Object.entries(p.config || {}).filter(([k]) => /^mcp_servers\.[^.]+$/.test(k)).map(([k, v]) => [k.slice(12), v])) });
-      return reply({ thread: { id: p.threadId, cwd: p.cwd }, model: env.FAKE_CODEX_THREAD_MODEL || p.model || "gpt-6-astra", sandbox: sandboxOf(p.sandbox), cwd: p.cwd });
+    case "thread/resume": {
+      const prior = threads.get(p.threadId) || saved(p.threadId);
+      if (prior?.archived) return refuse(-32600, "session is archived");
+      if (env.FAKE_CODEX_RESUME_FAIL === "1" || (history && !prior)) return refuse(-32600, `no rollout found for thread id ${p.threadId}`);
+      threads.set(p.threadId, { ...prior, id: p.threadId, cwd: p.cwd || prior?.cwd, name: null, parent: null, heard: prior?.heard || [], mcpUrl: p.config?.["mcp_servers.filament"]?.url || threads.get(p.threadId)?.mcpUrl || null, hooks: trustedIn(p.config), servers: Object.fromEntries(Object.entries(p.config || {}).filter(([k]) => /^mcp_servers\.[^.]+$/.test(k)).map(([k, v]) => [k.slice(12), v])) });
+      return reply({ ...threadSpeed(p), thread: { id: p.threadId, cwd: p.cwd }, model: env.FAKE_CODEX_THREAD_MODEL || p.model || "gpt-6-astra", sandbox: sandboxOf(p.sandbox), cwd: p.cwd });
+    }
     case "thread/fork": {
-      const from = threads.get(p.threadId);
+      const from = threads.get(p.threadId) || saved(p.threadId);
+      if (from?.archived) return refuse(-32600, "session is archived");
       if (!from) return refuse(-32600, `no rollout found for thread id ${p.threadId}`);
       const id = randomUUID();
       const cwd = p.cwd || from.cwd;
       threads.set(id, { id, cwd, name: null, parent: null, heard: [...(from.heard || [])], ephemeral: p.ephemeral === true, mcpUrl: p.config?.["mcp_servers.filament"]?.url || null, hooks: trustedIn(p.config), servers: Object.fromEntries(Object.entries(p.config || {}).filter(([k]) => /^mcp_servers\.[^.]+$/.test(k)).map(([k, v]) => [k.slice(12), v])) });
+      persist(threads.get(id));
       if (p.config) seen("fork", id, { from: p.threadId, hooks: [...trustedIn(p.config)] });
-      reply({ thread: { id, cwd, forkedFromId: p.threadId, ephemeral: p.ephemeral === true }, model: p.model || "gpt-6-astra", sandbox: sandboxOf(p.sandbox), approvalPolicy: p.approvalPolicy, cwd });
+      await boundary("fork");
+      const confirmed = !env.FAKE_CODEX_NO_TEMP_ACK && !(env.FAKE_CODEX_TICK_DIR && existsSync(join(env.FAKE_CODEX_TICK_DIR, "no-temp")));
+      reply({ ...threadSpeed(p), thread: { id, cwd, forkedFromId: p.threadId, ...(confirmed ? { ephemeral: p.ephemeral === true } : {}) }, model: p.model || "gpt-6-astra", sandbox: sandboxOf(p.sandbox), approvalPolicy: p.approvalPolicy, cwd });
       return notify("thread/started", { thread: { id, cwd, parentThreadId: null, forkedFromId: p.threadId } });
     }
     case "thread/inject_items":
       if (env.FAKE_CODEX_INJECT_FAIL === "1") return refuse(-32602, "invalid items");
       if (threads.has(p.threadId)) threads.get(p.threadId).injected = true;
+      if (env.FAKE_CODEX_LOG_ACTIONS === "1") {
+        const replies = (p.items || []).filter((/** @type {any} */ i) => i?.role === "assistant");
+        seen("actions", p.threadId, { text: replies.flatMap((/** @type {any} */ i) => i.content.map((/** @type {any} */ c) => c.text)).join("\n\n") });
+      }
       // What the thread is handed as its history, but the model's own past words: a seed's summary and what came back
       // after it, an archive's copy, a catch-up's turns.
       seen("history", p.threadId, { text: (p.items || []).filter((/** @type {any} */ i) => i?.role !== "assistant").flatMap((/** @type {any} */ i) => (Array.isArray(i?.content) ? i.content : []).map((/** @type {any} */ c) => String(c?.text ?? ""))).filter(Boolean).join("\n\n") });
+      await boundary("history");
       return reply({});
-    case "thread/list":
-      return reply({ data: [...threads.values()].filter((t) => !t.ephemeral).map((t) => ({ id: t.id, cwd: t.cwd, name: t.name, preview: "a fake thread", parentThreadId: t.parent, createdAt: 1791300000, updatedAt: 1791300100 })), nextCursor: null });
+    case "thread/loaded/list":
+      return reply({ data: [...threads.keys()], nextCursor: null });
+    case "thread/archive":
+    case "thread/unarchive": {
+      const thread = saved(p.threadId);
+      if (!thread) return refuse(-32600, "no saved thread");
+      thread.archived = msg.method === "thread/archive";
+      persist(thread);
+      threads.delete(p.threadId);
+      return reply({});
+    }
+    case "thread/list": {
+      const rows = history ? readdirSync(history).filter((n) => n.endsWith(".json")).map((n) => saved(n.slice(0, -5))).filter(Boolean) : [...threads.values()];
+      return reply({ data: rows.filter((t) => !t.ephemeral && !!t.archived === !!p.archived).map((t) => ({ id: t.id, cwd: t.cwd, name: t.name, preview: "a fake thread", parentThreadId: t.parent, createdAt: 1791300000, updatedAt: 1791300100 })), nextCursor: null });
+    }
     case "thread/unsubscribe":
-      return dropped(msg.method, p.threadId).then(() => reply({}));
+      await dropped(msg.method, p.threadId);
+      if (history) threads.delete(p.threadId);
+      return reply({});
     case "thread/compact/start": {
       if (!threads.has(p.threadId)) return refuse(-32600, `thread not found: ${p.threadId}`);
       reply({});
       return compactThread(p.threadId, `turn_${randomUUID().slice(0, 8)}`);
     }
-    case "thread/delete":
+    case "thread/delete": {
+      const file = record(p.threadId);
+      if (file) rmSync(file, { force: true });
       threads.delete(p.threadId);
       return dropped(msg.method, p.threadId).then(() => reply({}));
+    }
     case "turn/start": {
+      if (history && !threads.has(p.threadId)) return refuse(-32600, `thread not found: ${p.threadId}`);
       const turnId = `turn_${randomUUID().slice(0, 8)}`;
       const text = personWords((p.input || []).filter((/** @type {any} */ i) => i.type === "text").map((/** @type {any} */ i) => i.text).join("\n"));
       const busy = running.get(p.threadId);
@@ -1426,12 +1550,18 @@ async function handle(msg) {
         reply({ turn: { id: turnId, status: "inProgress", items: [] } });
         return busy.onSteer?.(text);
       }
+      if (env.FAKE_CODEX_TIERS === "limited") return send({ id: msg.id, error: {
+        code: -32000, message: "Plan exhausted", data: { errorKind: "usageLimitExceeded" },
+      } });
+      if (env.FAKE_CODEX_TIERS === "refuse" && p.serviceTierForTurn === "priority") return refuse(-32602, "Fast unavailable on this plan");
       running.set(p.threadId, { id: turnId, onInterrupt: null });
       const thread = threads.get(p.threadId);
-      if (thread) thread.heard = [...(thread.heard || []), text];
+      heardBy(p.threadId, text);
       // A turn a `~nextreroute` turn before it marked: Codex moves it off the model it was started on.
+      await boundary("start");
       const rerouted = !!thread?.rerouteNext;
       if (thread) thread.rerouteNext = /~nextreroute\b/.test(text);
+      if (/~earlyreroute\b/.test(text)) notify("model/rerouted", { threadId: p.threadId, turnId, fromModel: "gpt-6-astra", toModel: "gpt-6-nano", reason: "capacity" });
       reply({ turn: { id: turnId, status: "inProgress", items: [] } });
       if (rerouted) notify("model/rerouted", { threadId: p.threadId, turnId, fromModel: String(p.model || "gpt-6-astra"), toModel: "gpt-6-nano", reason: "capacity" });
       return play(p.threadId, turnId, text);
@@ -1449,6 +1579,7 @@ async function handle(msg) {
       return turn.onSteer?.(words, pictures);
     }
     case "turn/interrupt": {
+      await boundary("interrupt");
       reply({});
       const turn = running.get(p.threadId);
       if (turn?.id === p.turnId) turn.onInterrupt?.();

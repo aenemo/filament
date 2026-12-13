@@ -162,9 +162,9 @@ describe("the pool over the API", () => {
   test("a body that is no pool is refused in the pool's own words", async () => {
     /** @type {[any, string][]} */
     const refused = [
-      [{}, '"pool" must be a list of { model, effort? } rows: the models sub-agents run on, in order — model "" is the main agent\'s'],
+      [{}, '"pool" must be a list of { model, effort?, codexSpeed? } rows: the models sub-agents run on, in order — model "" is the main agent\'s'],
       [{ pool: [] }, '"pool" needs one row at least: a session with no seat could run no agent'],
-      [{ pool: [{ model: "a-card", n: 3 }] }, '"pool" [0] holds "n": a row is { model, effort? }'],
+      [{ pool: [{ model: "a-card", n: 3 }] }, '"pool" [0] holds "n": a row is { model, effort?, codexSpeed? }'],
     ];
     for (const [body, error] of refused) {
       const r = await call("POST", "/subagents/seats", body);

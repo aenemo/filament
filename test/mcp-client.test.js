@@ -90,6 +90,31 @@ function httpFixture(extraEnv = {}) {
 }
 
 describe("MCP client — pure", () => {
+  // (fails before: #31 — the pool kept stderr in both the first failure and the retry delay)
+  test("an explicit Test clears only that connector’s wait and keeps startup details private", async () => {
+    let attempts = 0;
+    const pool = createMcpPool({ failedWaitMs: 30_000, connect: async () => {
+      attempts++;
+      throw new McpError("MCP server local exited (code 3): /private/folder --arg sensitive-value");
+    } });
+    const spec = { name: "local", command: "/private/folder/helper", args: ["sensitive-value"] };
+    const other = { ...spec, args: ["unrelated"] };
+    try {
+      const first = await pool.servers("one", [spec], { env: { PATH: "/private" } });
+      await pool.servers("two", [other]);
+      const held = await pool.servers("one", [spec], { env: { PATH: "/private" } });
+      assert.match(String(first[0].problem), /exited \(code 3\)/);
+      assert.doesNotMatch(JSON.stringify([first, held]), /private|sensitive-value|--arg/);
+      assert.equal(attempts, 2);
+      pool.tested(spec);
+      await pool.servers("one", [spec], { env: { PATH: "/private" } });
+      await pool.servers("two", [other]);
+      assert.equal(attempts, 3);
+    } finally {
+      await pool.closeAll();
+    }
+  });
+
   test("messagesFromHttp reads a JSON body, a JSON batch and an SSE stream; specKey changes with anything that changes the server; tool names are recognised", () => {
     assert.deepEqual(messagesFromHttp('{"jsonrpc":"2.0","id":1,"result":{}}', "application/json"), [{ jsonrpc: "2.0", id: 1, result: {} }]);
     assert.deepEqual(messagesFromHttp('[{"id":1},{"id":2}]', "application/json").map((m) => m.id), [1, 2]);
@@ -376,9 +401,13 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
     const unheard = [];
     const hear = (/** @type {unknown} */ e) => unheard.push(e);
     process.on("unhandledRejection", hear);
-    const c = await connectMcp({ name: "ask", command: process.execPath, args: [FIXTURE, "--ask-back"] }, { cwd: dir, timeoutMs: 10_000 });
+    const c = await connectMcp({ name: "ask", command: process.execPath, args: [FIXTURE, "--ask-back", "--stderr"] }, { cwd: dir, timeoutMs: 10_000 });
     try {
-      await assert.rejects(c.call("ask_back", {}, { timeoutMs: 5_000 }), /MCP server ask exited/);
+      await assert.rejects(c.call("ask_back", {}, { timeoutMs: 5_000 }), (/** @type {any} */ e) => {
+        assert.match(e.message, /MCP server ask exited/);
+        assert.equal(e.data?.output, undefined, "an in-flight tool error never carries stderr");
+        return true;
+      });
       await new Promise((r) => setTimeout(r, 1500)); // the question comes after the exit, and its answer fails then
     } finally {
       process.off("unhandledRejection", hear);
@@ -586,8 +615,13 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
     assert.deepEqual(lines, ["warn mcp fx: taskkill could not start (spawn EPERM); killing the server directly"]);
   });
 
-  test("stdio: a server that exits before answering and a command that does not exist are refused in words, with stderr's last line", async () => {
-    await assert.rejects(connectMcp({ name: "dead", command: process.execPath, args: [FIXTURE, "--stderr", "--crash"] }, { cwd: dir, timeoutMs: 5000 }), /MCP server dead exited \(code 3\): fixture: hello from stderr/);
+  // (fails before: #31 — the program's last line reached the chat in the error message)
+  test("stdio startup keeps stderr on the private diagnostic alone", async () => {
+    await assert.rejects(connectMcp({ name: "dead", command: process.execPath, args: [FIXTURE, "--stderr", "--crash"] }, { cwd: dir, timeoutMs: 5000 }), (/** @type {any} */ e) => {
+      assert.equal(e.message, "MCP server dead exited (code 3)");
+      assert.equal(e.data.output, "fixture: hello from stderr");
+      return true;
+    });
     await assert.rejects(connectMcp({ name: "ghost", command: "no-such-binary-filament-xyz" }, { cwd: dir, timeoutMs: 5000 }), /MCP server ghost (could not start|exited)/);
     await assert.rejects(connectMcp({ name: "mute", command: process.execPath, args: ["-e", "setTimeout(()=>{}, 5000)"] }, { cwd: dir, timeoutMs: 400 }), /mute: initialize did not answer within 0 s/);
   });
@@ -1055,6 +1089,7 @@ describe("MCP tools through the loop", () => {
     // (fails before: yes — s6 g-ui: a server the agent could not reach was said on the record alone, and the chat's MCP
     // servers panel said nothing of how its agent was given each)
     const notices = events.filter((e) => e.type === "agent-notice");
+    assert.deepEqual(notices[0].connector, { server: "broken" });
     assert.deepEqual(notices.map((e) => [e.round, e.severity, e.title]), [[0, "warning", "MCP server broken could not be reached: Filament's own agent has none of its tools"]]);
     assert.match(String(notices[0].description), /^MCP server broken exited \(code 3\)/);
     const events2 = (await (await shim.api(`/api/runs/${encodeURIComponent(r2.rid)}/events?limit=500`)).json()).events || [];

@@ -89,8 +89,8 @@ test("the page says a change in the same words: the row's name, then the value's
   assert.equal(settingChangeWords("context.carry"), "A fresh agent session carries: the default");
   assert.deepEqual(
     [settingChangeWords("context.compaction.follow", false), settingChangeWords("context.compaction.follow", true), settingChangeWords("context.compaction.follow")],
-    ["Filament's copy keeps every turn", "Filament's copy kept in step with the agent", "Filament's copy: the default"],
-    "HarnessV4_Tasks C29",
+    Array(3).fill("Background copy summaries (retired)"),
+    "historical changes cannot imply that background summaries still run",
   );
   assert.equal(settingChangeWords("context.compaction.method", undefined), "Makes room by: the default");
   // A sub-agent's view beside its model; the task alone says nothing.

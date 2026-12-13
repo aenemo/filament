@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cardName, evenPace, footOf, renderAccounts, resetLine, resetsAhead, spendersOf, spendWords, STALE_MS } from "../src/ui/harness/library/accounts.js";
 import { LIMIT_BARS, limitsGlance } from "../src/ui/lib/accounts.js";
+import { accountActs } from "../src/ui/harness/lib/account-acts.js";
 import { barsSvg } from "../src/ui/harness/widgets/kit.js";
 import { nowRows } from "../src/ui/harness/lib/now.js";
 import { LIBRARY_PAGES, parseRoute, routeFor } from "../src/ui/harness/lib/router.js";
@@ -34,6 +35,27 @@ const row = (o = {}) => ({
   upstream: "claude-code", name: "Claude Code", type: "acp", agent: "claude-code", agentName: "Claude Code", here: true, says: true,
   login: null, account: null, label: "Default", added: false, home: null, style: "folder", oneAccount: null,
   ways: [{ id: "web", name: "On the web", description: "" }], signsOut: true, signingIn: null, lastSignIn: null, ...o,
+});
+
+// (fails before: yes — a worker could write personal history with no confirmation)
+test("the Codex account menu asks before enabling shared worker history and can block it again", async () => {
+  const calls = /** @type {any[]} */ ([]);
+  let ok = false;
+  const acts = accountActs(/** @type {any} */ ({ keeper: { keep() {} }, paint() {}, toast: assert.fail }), {
+    confirm: async () => ok,
+    api: async (url, o) => { calls.push([url, o.method, o.body]); return {}; },
+  });
+  /** @param {any} r */
+  const item = (r) => /** @type {any[]} */ (acts.items(r)).find((i) => /worker history/i.test(i.label));
+  const codex = row({ upstream: "codex", agent: "codex", type: "codex", workerHistory: "blocked" });
+  assert.equal(item(row()), undefined);
+  assert.equal(item({ ...codex, workerHistory: "separate" }), undefined);
+  await item(codex).onClick();
+  assert.deepEqual(calls, []);
+  ok = true;
+  await item(codex).onClick();
+  await item({ ...codex, workerHistory: "shared" }).onClick();
+  assert.deepEqual(calls, [true, false].map((shareWorkerHistory) => ["/agent-accounts/codex", "PATCH", { shareWorkerHistory }]));
 });
 
 /** Claude's Default four-fifths into its weekly Opus window; its Work spent; Codex with a reset credit; Cursor that reports no windows; Grok not heard from; Qoder turned off. */
@@ -92,7 +114,7 @@ const groups = () => {
 
 /**
  * The page on the fake DOM. Every call of the routes, of Check now, of the sheets and of Now is recorded.
- * @param {{ rows?: any[], entries?: any[], viewOnly?: boolean, now?: () => any }} [o]
+ * @param {{ rows?: any[], entries?: any[], viewOnly?: boolean, now?: () => any, approve?: boolean }} [o]
  */
 function open(o = {}) {
   let list = o.rows ?? rows();
@@ -112,6 +134,10 @@ function open(o = {}) {
   const dialogs = [];
   /** @type {any[][]} */
   const menus = [];
+  /** @type {any[]} */
+  const writes = [];
+  /** @type {any[]} */
+  const asks = [];
   const acts = fakeH("span");
   const body = fakeH("div");
   const page = renderAccounts(/** @type {any} */ (body), {
@@ -130,8 +156,10 @@ function open(o = {}) {
     h: /** @type {any} */ (fakeH),
     api: async (path, x) => {
       calls.push([x?.method || "GET", path]);
+      if (x?.body) writes.push(x.body);
       return {};
     },
+    confirm: async (q) => { asks.push(q); return !!o.approve; },
     dialog: /** @type {any} */ ((/** @type {any} */ d) => { dialogs.push(d); return { close() {} }; }),
     menu: /** @type {any} */ ((/** @type {any[]} */ items) => void menus.push(items)),
     every: (fn, ms) => {
@@ -139,7 +167,7 @@ function open(o = {}) {
       return () => {};
     },
   });
-  return { body, acts, page, calls, checks, opened, signIns, installs, dialogs, menus, ticks };
+  return { body, acts, page, calls, writes, asks, checks, opened, signIns, installs, dialogs, menus, ticks };
 }
 
 /** A card by its account. @param {any} body @param {string} upstream */
@@ -539,4 +567,70 @@ test("the page is the Library's, its row in the left bar shows every account, an
   assert.match(bar, /const g = limitsGlance\(cb\.limits\?\.rows\(\) \|\| \[\]\);/);
   assert.match(readFileSync("src/ui/harness/app.js", "utf8"), /limits: accountKeeper,/);
   assert.match(readFileSync("src/ui/harness/settings/agents.js", "utf8"), /routeFor\("library", \{ page: "accounts" \}\) \}, "Library › Accounts & limits"\)/);
+});
+
+const ordered = (until = 0) => rows().slice(0, 2).map((r, i) => ({
+  ...r,
+  account: { ...r.account, at: T },
+  priority: {
+    policy: { order: ["claude-code", "claude-code-work"] },
+    failover: false, askHandoff: true,
+    payment: i ? { billing: "extra", review: until ? null : "current", until: until || null,
+      credits: { balance: "37", at: T, source: "balance" },
+      extra: { spent: 470, limit: 1000, currency: "USD", at: T, source: "/usage" } } : { billing: "plan" },
+  },
+}));
+
+test("account order edits stay local through refresh, keep the previous policy and never approve payment", async () => {
+  const list = ordered();
+  const { body, dialogs, calls, writes, page } = open({ rows: list });
+  assert.match(textOf(body), /Backups off/);
+  assert.match(textOf(body), /Ask before a handoff/);
+  buttonsOf(body).find((b) => textOf(b) === "Edit order")?.dispatch("click");
+  const d = dialogs[0];
+  assert.equal(d?.title, "Claude Code account order");
+  const move = buttonsOf(d.body).find((b) => b.attrs["aria-label"] === "Move Work up");
+  assert.ok(move);
+  move.dispatch("click");
+  one(d.body, "acl-return").checked = true;
+  one(d.body, "acl-stop").checked = true;
+  const limit = one(d.body, "acl-ceiling");
+  limit.value = "0.5";
+  const save = d.actions.find((/** @type {any} */ a) => a.label === "Save order");
+  save.onClick();
+  assert.match(textOf(d.body), /whole number/);
+  assert.deepEqual(calls, []);
+  list[0].label = "Personal";
+  page.paint();
+  limit.value = "0";
+  save.onClick();
+  await settle();
+  assert.deepEqual(calls, [["PUT", "/account-priorities/claude-code"]]);
+  assert.deepEqual(writes, [{ was: { order: ["claude-code", "claude-code-work"] },
+    policy: { order: ["claude-code-work", "claude-code"], returnToPrimary: true, onPaymentDenied: "stop", monthlyLimitCents: 0 } }]);
+  assert.deepEqual(list[0].priority.policy.order, ["claude-code", "claude-code-work"]);
+  const disabled = open({ rows: list });
+  buttonsOf(disabled.body).find((b) => textOf(b) === "Edit order")?.dispatch("click");
+  disabled.dialogs[0].actions.find((/** @type {any} */ a) => a.label === "Disable").onClick();
+  await settle();
+  assert.deepEqual(disabled.writes, [{ was: list[0].priority.policy, policy: null }]);
+  assert.doesNotMatch(textOf(open().body), /Edit order|Set order/);
+});
+
+test("automatic paid use shows separate balances, requires a decision and expires, and can be revoked", async () => {
+  for (const approve of [false, true]) {
+    const { body, calls, asks, writes } = open({ rows: ordered(), approve });
+    assert.match(textOf(body), /37 credits/);
+    assert.match(textOf(body), /\$4\.70 of \$10\.00 spent this month/);
+    buttonsOf(body).find((b) => textOf(b) === "Allow paid use…")?.dispatch("click");
+    await settle();
+    assert.match(asks[0]?.description, /Work.*without a spending cap/);
+    assert.match(asks[0]?.description, /one hour/);
+    assert.deepEqual(calls, approve ? [["POST", "/agent-accounts/claude-code-work/payment"]] : []);
+    assert.deepEqual(writes, approve ? [{ billing: "extra", review: "current", durationMs: H, uncapped: true }] : []);
+  }
+  const { body, calls } = open({ rows: ordered(T + H) });
+  buttonsOf(body).find((b) => textOf(b) === "Revoke")?.dispatch("click");
+  await settle();
+  assert.deepEqual(calls, [["DELETE", "/agent-accounts/claude-code-work/payment"]]);
 });

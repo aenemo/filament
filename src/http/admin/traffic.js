@@ -16,7 +16,7 @@ import { usageBreakdown } from "../../app/usage-breakdown.js";
 
 // Whose calls a dashboard query wants: `client` (the default — your tools), `memory` (Filament's own model calls) or
 // `all` (one feed). Every usage endpoint defaults to `client` so nothing that meant "your traffic" — the Usage page,
-// the Home charts, the budget alert, the assistant's get_usage — silently changes meaning; the Traffic tabs ask for
+// the Home charts, the budget alert — silently changes meaning; the Traffic tabs ask for
 // `all` explicitly. Anything unrecognised falls back to `client` rather than widening the view by accident.
 function scopeParam(searchParams) {
   const s = String(searchParams?.get?.("scope") || "").trim();

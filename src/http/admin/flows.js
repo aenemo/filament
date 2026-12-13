@@ -36,12 +36,12 @@ const BOX_ACTS = ["stop", "skip", "retry", "hand-on", "take"];
 export function flowRoutes(a) {
   /** @returns {import("../../app/flow-runner.js").FlowRunner} */
   const flows = () => {
-    if (!a.flows) throw Object.assign(new Error("flows need Filament's archive"), { status: 409 });
+    if (!a.flows) throw Object.assign(new Error("workflows need Filament's archive"), { status: 409 });
     return a.flows;
   };
   /** @returns {import("../../services/saved-flows.js").SavedFlows} */
   const saved = () => {
-    if (!a.savedFlows) throw Object.assign(new Error("saved flows need Filament's data folder"), { status: 409 });
+    if (!a.savedFlows) throw Object.assign(new Error("saved workflows need Filament's data folder"), { status: 409 });
     return a.savedFlows;
   };
   return [

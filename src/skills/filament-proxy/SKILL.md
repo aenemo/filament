@@ -13,9 +13,9 @@ description: Load it when the person asks to connect a tool to Filament, route a
    The key is the person's to copy (Settings › Connect other apps, or the console's Home): never print it whole.
 3. Routes decide which upstream answers a model name: the first match, top to bottom.
 4. Backups are used only with failover on (`rules.resilience.failover`, off at first).
-5. Routes, upstreams and rules change in the console (then **Save changes**), the console's Assistant (then
-   **Apply**), the harness's Settings › Providers (**Add a provider**, **Backups ›**, the failover switch), or the
-   admin API. From a shell: `filament keys add` and `keys remove --also` make and remove a provider with its route,
+5. In the console, edit routes and upstreams in **Destinations** and rules in **Settings**, then press
+   **Save changes**. The harness offers Settings › Providers (**Add a provider**, **Backups ›**, the failover
+   switch). You can also use the admin API or the CLI. `filament keys add` and `keys remove --also` make and remove a provider with its route,
    `filament keys set <id> <field> <value>` changes one field (`name`, `enabled`, `baseUrl`, `billing`,
    `hiddenModels`, `models`, `prefix`…; `keys show <id>` says them), `filament routes backups <model>
    <provider>=<model there>` sets a model's backups, `filament settings set rules.<path> <value>` a request rule
@@ -81,7 +81,7 @@ description: Load it when the person asks to connect a tool to Filament, route a
 
 1. Settings › Providers › **Add a provider**. **Which one**: **OpenAI Compatible** or **Anthropic Compatible** first,
    for any server that speaks that API (vLLM, a company gateway, a router), then OpenAI, Anthropic, Google Gemini, and
-   the rest of the catalogue by name. The welcome tour's Connect a model lists the same tiles in the same order.
+   the rest of the catalogue by name. The welcome tour lists the same tiles in **BYOK (optional)** after **Coding agents**.
 2. **Its plan** where the provider offers several (each with its own address), **Its address needs** where its address
    takes a value (a region, a resource name), or **Its address** for a compatible one.
 3. **The key**: the person pastes it here, never in a chat. A keyless server skips it.
@@ -96,6 +96,31 @@ empty for no limit), **Tune ›** (what it can do here and its list price), **Ba
 pickers (its name still answers), **Hide all** / **Show all**, and **Add a model by name** for one the list leaves out.
 A coding agent's account is under Settings › Coding agents instead, and every account's plan at once in Library ›
 **Accounts & limits** (skill **filament-coding-agents**).
+
+## Automatic coding agent accounts
+
+- In **Library › Accounts & limits**, the person uses **Set order** for one coding agent. The first
+  connection is primary. Each local chat opts in through the model picker. Choose **Use manual** to leave
+  the order. The order never authorizes a different model, effort, Codex Speed or worker profile.
+- Read `filament agents limits --json` for saved orders and billing. Use
+  `filament agents preview codex chat <id>` to check the chat or
+  `filament agents preview codex model <model>` for a model. This may refresh readings. It sends no
+  message and reserves nothing. Check **Backups** if only the original account can run.
+- A move can share chat history with the destination. **Ask before a handoff** requires confirmation.
+  If a background turn would switch accounts, it stops. Confirm the change in the chat to proceed.
+  If Filament cannot identify the previous account after a restart, choose one manually. Automatic
+  switches need history seeding for a fresh session or catch-up for a returning one.
+  A working account stays selected unless an enabled return to primary has fresh evidence of room.
+  A reset time, a generic rate limit or an outage alone cannot trigger a plan handoff.
+- Unknown billing blocks automatic use. Extra usage (including credits) and metered accounts need
+  separate approval from the person. Approval is uncapped, covers all chats using the order and expires
+  within an hour or at restart. Any monthly ceiling blocks automatic paid starts. Never assume consent.
+- **Same as the main agent** requires the same eligible plan and sign-in that answered. Refresh stale
+  readings in **Accounts & limits**. After restart, a new chat turn must confirm the account. Workers
+  cannot inherit paid approval. Respect explicit worker choices and the paired machine’s own settings.
+- **Continue on** can repeat the message. After work, the optional `model.accountRecovery` permits one
+  new turn after a confirmed plan limit if Filament can verify the work. Check the original turn’s
+  status first. If paused, review effects and send only the remaining task in a new message.
 
 ## When a provider fails
 
@@ -154,7 +179,6 @@ A coding agent's account is under Settings › Coding agents instead, and every 
 - **Destinations**: Upstreams (Test connection, models, prices, **+ Add**), Routes, Models.
 - **Lab**: Playground (real requests), Dry run.
 - **Settings**: inbound keys (Rotate), server, observability, alerts, raw config; Rules; Templates.
-- **Assistant**: configure by chatting; it works on a draft and saves only on **Apply**.
 - Edits stay in the page until **Save changes**.
 
 ## Endpoints

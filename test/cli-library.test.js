@@ -151,6 +151,12 @@ describe("filament library, against a running Filament", () => {
     assert.deepEqual([card.workers.parallelize, card.workers.ask, card.workers.models], [true, ["reviewer", "builder"], ["brain-b", "brain-c"]], "the workers' models kept");
     assert.equal((await run(["library", "agents", "edit", "lead", "--ask", "default"])).code, EXIT.ok);
     assert.equal((await read("/agents")).saved.find((/** @type {any} */ c) => c.tag === "lead").workers.ask, null, "default: the chat's list");
+    // (fails before: yes — a per-worker speed disappeared from the CLI's view of the orchestrator)
+    const speeds = await run(["library", "agents", "edit", "lead", "--json-stdin"], JSON.stringify({
+      workers: { byCard: { reviewer: [{ model: "codex/astra", effort: "high", codexSpeed: "standard" }] } },
+    }));
+    assert.equal(speeds.code, EXIT.ok, speeds.text);
+    assert.match((await run(["library", "agents", "show", "lead"])).out.join("\n"), /@reviewer on codex\/astra \(high\) · Codex speed standard/);
     const used = await run(["library", "agents", "use", "lead", "on"]);
     assert.equal(used.code, EXIT.usage, used.text);
     assert.match(used.text, /@lead is an orchestrator: it leads a chat and is never asked as a worker/);

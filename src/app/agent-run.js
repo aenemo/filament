@@ -159,6 +159,7 @@ const unfenced = (s) => {
  * @property {any} outTimer
  * @property {string} output  everything the command said
  * @property {number | null} exitCode
+ * @property {import("../adapters/agents/turn-bridge.js").LoopCall} [executed]  A shell command the agent presented as a file read or search.
  * @property {string} result  the result's words as the agent showed them
  * @property {boolean} cut  the turn's end cut it: the archive answers it in the loop's words
  * @property {string} file  the file it made (an image an agent generated)
@@ -231,7 +232,7 @@ const unfenced = (s) => {
  * @param {string} [o.agent]  the agent's name, which its own compactions' marks say
  * @param {((pictures: ({ data: string } | { path: string })[]) => { images: any[], notKept: { count: number, why: string } | null }) | null} [o.keepImages]
  *   the run log's keeper of the pictures a call handed the model (HarnessV4_Tasks U9): its `tool-end` names what it kept
- * @param {((call: { kind: string, title: string, rawInput: any, locations: any[], name: string }) => boolean) | null} [o.reads]
+ * @param {((call: { kind: string, title: string, rawInput: any, locations: any[], name: string, executed?: import("../adapters/agents/turn-bridge.js").LoopCall }) => boolean) | null} [o.reads]
  *   whether the chat's gate reads a call as only reading — a command, an MCP server's tool —, asked of a call the
  *   agent's own message names (Claude's): such a call's start says no `command`. None, and every command and MCP
  *   call says one
@@ -643,6 +644,14 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     }
   };
 
+  /** @param {Call} c */
+  const editPaths = (c) => {
+    const input = inputOf(c);
+    const named = [c.file, ...c.locations.map((l) => l?.path), input?.file_path, input?.path, input?.notebook_path];
+    return named.filter((p) => typeof p === "string" && p).map((p) => hostPath(p))
+      .map((p) => (isAbsolute(p) ? resolve(p) : root ? resolve(root, p) : null));
+  };
+
   /**
    * The files a call says it writes as it starts (`edits`), for the keeper of a chat's own times
    * (app/watchers/own-times.js): a call that writes by its card or its kind, as its end's `writes` reads one — a
@@ -655,9 +664,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
   const edits = (c, card) => {
     if (card.kind === "shell" || c.kind === "execute" || !(WRITING_CARDS.has(card.kind) || WRITING_KINDS.has(c.kind))) return null;
     try {
-      const input = inputOf(c);
-      const named = [c.file, ...c.locations.map((l) => l?.path), input?.file_path, input?.path, input?.notebook_path].filter((p) => typeof p === "string" && p);
-      return editsSaid(named.map((p) => hostPath(p)).map((p) => (isAbsolute(p) ? resolve(p) : root ? resolve(root, p) : null)));
+      return editsSaid(editPaths(c));
     } catch {
       return true;
     }
@@ -828,10 +835,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       wroteSinceSnapshot = true;
       // Its own files are the ones its call named (HarnessV4_Git_Plan GWC-9); what changed while a command ran is not.
       if (c.card?.kind === "shell" || c.kind === "execute") roundWrote.command = true;
-      else for (const said of [c.file, ...c.locations.map((l) => l?.path)]) {
-        const p = typeof said === "string" && said ? hostPath(said) : "";
-        if (p && (isAbsolute(p) || root)) roundWrote.own.add(isAbsolute(p) ? p : join(/** @type {string} */ (root), p));
-      }
+      else for (const path of editPaths(c)) if (path) roundWrote.own.add(path);
     }
     const sub = subs.get(c.id);
     if (sub && !sub.ended && !sub.background) endSub(sub, c.ok ? "completed" : how.stopped ? "cancelled" : "failed", result);
@@ -976,6 +980,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       c.pictures = picturesIn(ev.content);
     }
     if (ev.rawOutput != null && !c.ended && !c.result) c.result = typeof ev.rawOutput === "string" ? ev.rawOutput : textOf(ev.rawOutput) || JSON.stringify(ev.rawOutput);
+    if (ev.executed) c.executed = ev.executed;
     if (ev.exitCode != null) c.exitCode = Number(ev.exitCode);
     if (typeof ev.file === "string" && ev.file) c.file = ev.file;
     if (typeof ev.model === "string" && ev.model) c.model = ev.model;
@@ -1609,7 +1614,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
         case "agent-notice":
           // What the agent tells the person beside its answer (HarnessV4_Tasks C21): the page draws it on its own line,
           // in the round it came in — before the agent's first model call, round 0. A sub-agent's says so.
-          return publish({ type: "agent-notice", round, severity: String(ev.severity || "info"), title: String(ev.title || ""), ...(ev.description ? { description: String(ev.description) } : {}), ...(ev.subagent ? { subagent: true } : {}) });
+          return publish({ type: "agent-notice", round, severity: String(ev.severity || "info"), title: String(ev.title || ""), ...(ev.description ? { description: String(ev.description) } : {}), ...(ev.connector?.server ? { connector: { server: String(ev.connector.server), ...(ev.connector.plugin ? { plugin: String(ev.connector.plugin) } : {}) } } : {}), ...(ev.subagent ? { subagent: true } : {}) });
         case "usage":
           return onUsage(ev);
         case "raw":
@@ -1829,6 +1834,50 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       for (const c of calls.values()) if (!c.nested && !c.ended) return false;
       for (const s of subs.values()) if (s.background && !s.ended) return false;
       return true;
+    },
+    // Recovery needs evidence of completion, including calls that the end
+    // of a failed run closed for display without receiving a real result.
+    recoveryWork() {
+      const completed = [];
+      let commands = 0;
+      const files = new Set();
+      let reason = subs.size ? "Check the coding agent’s workers before continuing." : "";
+      for (const c of calls.values()) {
+        if (c.cut || !c.ended || !c.ok || c.nested || c.sub) {
+          reason = "A tool has no confirmed successful outcome. Check its work before continuing.";
+          break;
+        }
+        const name = nameOf(c);
+        const input = inputOf(c);
+        if (filaments(c) || c.card?.kind === "mcp") {
+          reason = "Check the tool’s external effects before continuing.";
+          break;
+        }
+        if (c.executed !== undefined || c.kind === "execute" || c.card?.kind === "shell" || c.exitCode != null) {
+          commands++;
+          let read = false;
+          const rawInput = c.executed?.input ?? input;
+          try {
+            read = c.exitCode === 0 && !!reads?.({ kind: "execute", title: c.title, rawInput, locations: c.locations, name, executed: c.executed });
+          } catch {}
+          if (!read) {
+            reason = "Check the command’s outcome and any external effects before continuing.";
+            break;
+          }
+        } else if (WRITING_KINDS.has(c.kind) || WRITING_CARDS.has(String(c.card?.kind))) {
+          const paths = c.card && edits(c, c.card);
+          if (!Array.isArray(paths) || !paths.length || c.kind === "move") {
+            reason = "The changed files could not be identified.";
+            break;
+          }
+          for (const file of paths) files.add(file);
+        } else if (c.kind !== "read" && c.kind !== "search") {
+          reason = "A tool’s effects could not be verified.";
+          break;
+        }
+        completed.push(c.id);
+      }
+      return { completed, commands, files: [...files], reason };
     },
     /** What the turn did, counted for the request's record. */
     counts() {

@@ -136,17 +136,18 @@ export function pluginItem(id, title, { call = api } = {}) {
  * A connector of yours: its where, and its switch at a place (PUT /mcp-servers/:scope/:name `{ enabled }`; null takes
  * the place's switch back alone, its account, loading and note kept: the owner's call 13). A place where nothing holds
  * it, here or beneath, has no switch to press; one that holds it itself has nothing to go back to.
- * @param {string} name @param {{ call?: (path: string, o?: any) => Promise<any> }} [o]
+ * @param {string} name @param {{ call?: (path: string, o?: any) => Promise<any>, plugin?: string }} [o]
  * @returns {WhereItem}
  */
-export function connectorItem(name, { call = api } = {}) {
+export function connectorItem(name, { call = api, plugin } = {}) {
   return {
     kind: "connector",
     name,
+    floor: !!plugin,
     read: () => call(`/mcp-servers/where?name=${enc(name)}`),
     write: (place, on) => call(`/mcp-servers/${enc(place)}/${enc(name)}`, { method: "PUT", body: { enabled: on } }),
-    held: (s) => (!s.own && s.set == null && !s.from && !s.on ? "Nothing here or beneath holds it: add it here to use it" : null),
-    resettable: (s) => s.set != null && !s.own,
+    held: (s) => plugin ? (s.plugin === plugin ? null : "This plugin does not supply the connector here") : (!s.own && s.set == null && !s.from && !s.on ? "Nothing here or beneath holds it: add it here to use it" : null),
+    resettable: (s) => s.set != null && !s.own && (!plugin || s.plugin === plugin),
     note: (s) =>
       [s.own ? "its own here" : "", s.pickedHere ? "account picked here" : "", s.loadHere ? "tool loading set here" : "", s.noteHere ? "a note here" : "", s.unread ? "its list here is not read" : ""]
         .filter(Boolean)
@@ -233,7 +234,7 @@ export function whereList(item, o, io = {}) {
       const canReset = s.set != null && (p.kind !== "all" || !!item.floor) && (item.resettable ? item.resettable(s, p) : true);
       // What a Reset goes back to: a project's Space where the Space says so itself, else All chats (Filament's default
       // beneath All chats). The where routes name no place beneath one that says its own word.
-      const beneath = p.kind === "all" ? "Filament's default" : p.space && where.at?.[p.space]?.set != null ? nameOf(p.space) : "All chats";
+      const beneath = p.kind === "all" ? (s.plugin ? "its plugin" : "Filament's default") : p.space && where.at?.[p.space]?.set != null ? nameOf(p.space) : "All chats";
       const more = item.note?.(s, p) || "";
       const sub = [p.kind === "space" ? `${p.shows ?? 0} project${p.shows === 1 ? "" : "s"}` : p.space ? `in ${nameOf(p.space)}` : "", p.archived ? "archived" : ""].filter(Boolean).join(" · ");
       return m(

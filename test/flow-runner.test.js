@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { createFlowRunner, GO_ON_LINE } from "../src/app/flow-runner.js";
 import { createFlowStore } from "../src/services/flow-store.js";
 import { createSavedFlows } from "../src/services/saved-flows.js";
-import { FLOW_DRIVE_HEAD, FLOW_END_HEAD, FLOW_NEWS_HEAD, FLOW_RESTART_HEAD, FLOW_START_HEAD, VERDICT_RULE } from "../src/core/flow.js";
+import { FLOW_DRIVE_HEAD, FLOW_END_HEAD, FLOW_NEWS_HEAD, FLOW_RESTART_HEAD, FLOW_START_HEAD, VERDICT_RULE, newsMark, newsOf } from "../src/core/flow.js";
 import { SHIPPED_CARDS } from "../src/services/agent-cards.js";
 import { OWN_CARDS } from "./helpers/flow-cards.js";
 import { sessionRoutes } from "../src/http/admin/sessions.js";
@@ -50,7 +50,7 @@ const EXAMPLE = {
 /** A flow of plain steps, each box needing the step before's. @param {any[][]} steps */
 const plain = (steps) => ({ ...EXAMPLE, steps: steps.map((boxes) => ({ boxes })) });
 
-function world({ kind = "harness", withPlaces = false } = {}) {
+function world({ kind = "harness", withPlaces = false, roster = ROSTER } = {}) {
   /** @type {Map<string, Set<(m: any) => void>>} */
   const topics = new Map();
   const events = {
@@ -256,7 +256,7 @@ function world({ kind = "harness", withPlaces = false } = {}) {
         w.dropped.push([id]);
         chains.delete(id);
       },
-      roster: () => ROSTER,
+      roster: () => roster,
       postTurn: async (chain, body) => {
         if (starting.has(chain)) {
           starting.delete(chain);
@@ -471,7 +471,7 @@ describe("gates (cases 2, 3)", () => {
     let v = w.runner.get("c1", f.id);
     assert.equal(v.state, "holds");
     assert.deepEqual(v.hold, { kind: "gate", box: "check" });
-    assert.equal(v.line, "Flow · step 3 of 5 · Reviewer asks you");
+    assert.equal(v.line, "Workflow · step 3 of 5 · Reviewer asks you");
     assert.deepEqual(boxNamed(w, f.id, "Reviewer").verdict, { go: false, why: "two files it names do not exist" });
     assert.ok(w.alerts.some((a) => /Reviewer says not yet/.test(a.text)));
     assert.equal(w.fired.length, 0, "the build waits");
@@ -547,8 +547,8 @@ describe("your review (OA-D10)", () => {
     const v = w.runner.get("c1", f.id);
     assert.equal(v.state, "running", "your review holds the flow as running, never cut by a restart");
     assert.equal(boxNamed(w, f.id, "Your review").state, "asking");
-    assert.equal(v.line, "Flow · step 3 of 4 · your review");
-    assert.ok(w.alerts.some((a) => /Your review in your flow "Reviewed"/.test(a.text)));
+    assert.equal(v.line, "Workflow · step 3 of 4 · your review");
+    assert.ok(w.alerts.some((a) => /Your review in your workflow "Reviewed"/.test(a.text)));
     assert.equal(w.fired.length, 0);
     assert.throws(() => w.runner.box("c1", f.id, "you", "stop"), /your review has no run to stop/);
     assert.throws(() => w.runner.decide("c1", f.id, { action: "on", box: "you", line: "x".repeat(700) }), /your line is 600 characters at most/);
@@ -690,7 +690,7 @@ describe("a restart (case 7, FL-D19)", () => {
     assert.equal(w.runner.reconcile(), 1);
     let v = w.runner.get("c1", f.id);
     assert.equal(v.state, "cut");
-    assert.equal(v.line, "Flow · step 2 of 2 · stopped by a restart");
+    assert.equal(v.line, "Workflow · step 2 of 2 · stopped by a restart");
     assert.deepEqual(v.steps[1].boxes.map((b) => b.state), ["cut", "cut"]);
     assert.equal(boxNamed(w, f.id, "PM").state, "done", "done boxes stay done");
     assert.equal(w.posted.length, 0, "nothing goes on by itself");
@@ -748,7 +748,7 @@ describe("team boxes that need the person (cases 10, 11, 12)", () => {
     const { w, f } = await atBuild();
     await w.team("t1", "asking");
     assert.equal(boxNamed(w, f.id, "Orchestrator").state, "asking");
-    assert.equal(w.runner.get("c1", f.id).line, "Flow · step 4 of 5 · Orchestrator asks you");
+    assert.equal(w.runner.get("c1", f.id).line, "Workflow · step 4 of 5 · Orchestrator asks you");
     assert.ok(w.alerts.some((a) => /Orchestrator asks you/.test(a.text)));
     await w.team("t1", "working");
     await w.team("t1", "done", { n: 3, text: "Built." });
@@ -784,7 +784,7 @@ describe("seats, edits and the draft (cases 13, 15, 17, 18)", () => {
     const f = started(w);
     assert.equal(boxNamed(w, f.id, "PM").state, "seat");
     assert.equal(boxNamed(w, f.id, "PM").waiting, "This chat runs at most 4 agents at once");
-    assert.equal(w.runner.get("c1", f.id).line, "Flow · step 1 of 5 · waits for a seat");
+    assert.equal(w.runner.get("c1", f.id).line, "Workflow · step 1 of 5 · waits for a seat");
     w.subs.get(w.sub("pm").id).waiting = null;
     w.events.publish("subagents", { type: "subagent", chainId: "c1", id: w.sub("pm").id, status: "running" });
     assert.equal(boxNamed(w, f.id, "PM").state, "working");
@@ -799,7 +799,7 @@ describe("seats, edits and the draft (cases 13, 15, 17, 18)", () => {
     assert.equal(v.steps.length, 4);
     assert.equal(v.steps[0].boxes[0].words, "Plan a desktop app.", "the running step stays");
     assert.deepEqual(v.steps[3].boxes[0].needs, ["plan", "arch", "mocks", "check"], "its needs stay with it");
-    assert.throws(() => w.runner.edit("c1", f.id, { steps: [steps[0]] }), /a flow of one box/);
+    assert.throws(() => w.runner.edit("c1", f.id, { steps: [steps[0]] }), /a workflow of one box/);
   });
   // (fails before: yes — the review of 12-07: an edit of the steps to come asked the cards of the steps that ran as they
   // stand now, so a card deleted since refused every edit, while nothing could change those steps)
@@ -849,7 +849,7 @@ describe("seats, edits and the draft (cases 13, 15, 17, 18)", () => {
   test("deleted from the Agents tab: refused until it ended; then the flow, each thread its boxes ran and its boxes' chats go with it", async () => {
     const w = world();
     const f = started(w);
-    await assert.rejects(w.runner.removeAll("c1", f.id), /the flow has not ended: stop it first/);
+    await assert.rejects(w.runner.removeAll("c1", f.id), /the workflow has not ended: stop it first/);
     assert.deepEqual([w.forgot, w.dropped, w.runner.list("c1").length], [[], [], 1], "nothing went");
     await w.end(w.sub("pm").id, "THE PLAN");
     await w.end(w.sub("engineer").id, "THE ARCHITECTURE");
@@ -890,10 +890,10 @@ describe("seats, edits and the draft (cases 13, 15, 17, 18)", () => {
     assert.ok(v.forgot.length >= 1);
     assert.equal(v.runner.list("c1").length, 0);
   });
-  test("a team's own chat draws no flow; a draft that does not hold is refused at Start, in its words, and tells nobody", async () => {
+  test("a team's own chat draws no workflow; a draft that does not hold is refused at Start, in its words, and tells nobody", async () => {
     const t = world({ kind: "team" });
-    assert.throws(() => t.runner.create("c1", EXAMPLE), /a team's own chat draws no flow/);
-    assert.throws(() => t.runner.draftBy("c1", EXAMPLE), /a team's own chat draws no flow/);
+    assert.throws(() => t.runner.create("c1", EXAMPLE), /a team's own chat draws no workflow/);
+    assert.throws(() => t.runner.draftBy("c1", EXAMPLE), /a team's own chat draws no workflow/);
     const w = world();
     const d = w.runner.create("c1", plain([[teamBox("builders", "a"), teamBox("builders", "b")]]));
     assert.match(String(d.problem), /two writers side by side change the same files/);
@@ -907,7 +907,7 @@ describe("seats, edits and the draft (cases 13, 15, 17, 18)", () => {
     const d = w.runner.fromSaved("c1", "plan-check-build-hunt", "a desktop app for the harness");
     assert.deepEqual([d.drawn, d.title, d.goal, d.steps.length, d.problem], ["saved", "Plan, check, build, hunt", "a desktop app for the harness", 5, null]);
     assert.deepEqual(d.steps.map((s) => s.boxes.map((b) => [b.id, b.needs])), [[["plan", []]], [["arch", ["plan"]], ["mocks", ["plan"]]], [["check", ["plan", "arch", "mocks"]]], [["build", ["plan", "arch", "mocks", "check"]]], [["hunt", ["build"]]]]);
-    assert.match(d.steps[2].why, /the Reviewer's not yet holds the flow/);
+    assert.match(d.steps[2].why, /the Reviewer's not yet holds the workflow/);
     // ("Teams, improved and kept" of 11-03: Product plans and draws the screens, a Builder the architecture, the Reviewer is the gate)
     assert.deepEqual(d.steps.map((s) => s.boxes.map((b) => b.agent)), [["product"], ["builder", "product"], ["reviewer"], ["orchestrator"], ["bughunter"]]);
     const kept = w.runner.keep("c1", d.id, { name: "My plan flow" });
@@ -916,7 +916,7 @@ describe("seats, edits and the draft (cases 13, 15, 17, 18)", () => {
     assert.equal(again.steps[2].boxes[0].gate, true);
     assert.deepEqual(again.steps[4].boxes[0].needs, ["build"]);
     assert.equal(again.steps[1].why, d.steps[1].why);
-    assert.throws(() => w.runner.fromSaved("c1", "nope", "x"), /no saved flow answers to "nope"/);
+    assert.throws(() => w.runner.fromSaved("c1", "nope", "x"), /no saved workflow answers to "nope"/);
   });
 });
 
@@ -927,7 +927,7 @@ describe("the main agent's draft (OA3, OA-D6)", () => {
   ];
   test("only after a /flow; its words the goal; nothing runs; a second draft in the same ask replaces the first", () => {
     const w = world();
-    assert.throws(() => w.runner.draftBy("c1", { steps: STEPS }), /a flow is drawn only when the person asks for one with \/flow/);
+    assert.throws(() => w.runner.draftBy("c1", { steps: STEPS }), /a workflow is drawn only when the person asks for one with \/workflow/);
     w.runner.asked("c1", "plan and build a game engine");
     assert.deepEqual(w.chains.get("c1").meta.flowAsk, { goal: "plan and build a game engine", at: NOW, drafted: null });
     const d = w.runner.draftBy("c1", { title: "Game engine", steps: STEPS });
@@ -959,7 +959,7 @@ describe("the main agent's draft (OA3, OA-D6)", () => {
     const d = w.runner.draftBy("c1", { steps: STEPS });
     w.runner.start("c1", d.id);
     assert.equal(w.chains.get("c1").meta.flowAsk, undefined);
-    assert.throws(() => w.runner.draftBy("c1", { steps: STEPS }), /only when the person asks for one with \/flow/);
+    assert.throws(() => w.runner.draftBy("c1", { steps: STEPS }), /only when the person asks for one with \/workflow/);
     w.runner.asked("c1", "plan it again");
     const hand = w.runner.create("c1", { goal: "by hand", steps: STEPS });
     w.runner.remove("c1", hand.id);
@@ -975,12 +975,12 @@ describe("the main agent's draft (OA3, OA-D6)", () => {
     const d = w.runner.draftBy("c1", { steps: STEPS });
     w.runner.asked("c1", null);
     assert.equal(w.chains.get("c1").meta.flowAsk, undefined);
-    assert.throws(() => w.runner.draftBy("c1", { steps: STEPS }), /only when the person asks for one with \/flow/);
+    assert.throws(() => w.runner.draftBy("c1", { steps: STEPS }), /only when the person asks for one with \/workflow/);
     const e = w.runner.editBy("c1", { steps: [STEPS[0], { boxes: [{ id: "build", team: "builders", words: "Build it in Rust", needs: ["plan"] }] }] });
     assert.equal(e.id, d.id);
     assert.equal(e.steps[1].boxes[0].words, "Build it in Rust");
     assert.equal(e.steps[1].why, "", "an edit gives its steps whole");
-    assert.throws(() => w.runner.editBy("c1", { steps: [{ boxes: [{ agent: "pm", words: "alone" }] }] }), /a flow of one box/);
+    assert.throws(() => w.runner.editBy("c1", { steps: [{ boxes: [{ agent: "pm", words: "alone" }] }] }), /a workflow of one box/);
     assert.equal(w.runner.get("c1", d.id).steps[1].boxes[0].words, "Build it in Rust", "a refusal leaves it as it was");
     assert.equal(w.runner.editBy("c1", { title: "Renamed" }).title, "Renamed", "a title alone keeps the steps");
     assert.equal(w.runner.get("c1", d.id).steps.length, 2);
@@ -992,11 +992,11 @@ describe("the main agent's draft (OA3, OA-D6)", () => {
   });
   test("read: whether it may draft now, the chat's flows newest first with its own drafts marked, and the person's worker agents and orchestrators", () => {
     const w = world();
-    assert.match(w.runner.read("c1"), /^The person's newest message is no \/flow: you may not draft a flow now[\s\S]*No flow stands in this chat\.[\s\S]*Their worker agents \(a box's "agent"\):/);
+    assert.match(w.runner.read("c1"), /^The person's newest message is no \/workflow: you may not draft a workflow now[\s\S]*No workflow stands in this chat\.[\s\S]*Their worker agents \(a box's "agent"\):/);
     w.runner.asked("c1", "plan it");
     w.runner.draftBy("c1", { title: "Mine", steps: STEPS });
     const r = w.runner.read("c1");
-    assert.match(r, /^The person's newest message is \/flow: you may draft its flow \(action draft\)\./);
+    assert.match(r, /^The person's newest message is \/workflow: you may draft its workflow \(action draft\)\./);
     assert.match(r, /<flow id="[^"]+" title="Mine" state="draft">[\s\S]*<\/flow>\n\(a draft of yours: you may change it until the person starts it\)/);
     assert.match(r, /- build: Orchestrator \(orchestrator, writes\) · needs plan \(PM\) · "Build it"/);
   });
@@ -1071,7 +1071,7 @@ describe("a team box's chat stopped or failed, and a team box sent back", () => 
     w.runner.decide("c1", f.id, { action: "back", to: boxNamed(w, f.id, "Orchestrator").id, line: "run the tests" });
     await settled();
     const box = () => boxNamed(w, f.id, "Orchestrator");
-    assert.deepEqual([box().state, box().error], ["asking", "it asks you a question: open its chat to answer — what the flow sent it goes once you have"]);
+    assert.deepEqual([box().state, box().error], ["asking", "it asks you a question: open its chat to answer — what the workflow sent it goes once you have"]);
     assert.equal(w.posted.length, 1);
     w.postStatus = 200;
     await w.team("t1", "working");
@@ -1160,6 +1160,194 @@ describe("a writer beside your chat: the flow's own worktree (OA5)", () => {
   const tree = (name) => ({ kind: "worktree", name, branch: name, folder: `H:/repo-${name}`, cwd: `H:/repo-${name}` });
   const MADE = tree("flow-plan-a-desktop-app");
 
+  test("a GitLab milestone drafts offline, waits for scope, checks one worktree and leaves acceptance to the person", async () => {
+    const w = world({ withPlaces: true });
+    w.ownPlace = tree;
+    const d = w.runner.fromSaved("c1", "recipe:gitlab-milestone", "M8 snapshot, issue 37. Only fix the empty list.");
+    assert.deepEqual([d.state, d.problem, d.canCopy], ["draft", null, true]);
+    assert.deepEqual([w.launched, w.ownCalls, w.fired, w.notices], [[], [], [], []]);
+    w.runner.start("c1", d.id);
+    const triage = w.sub("product");
+    assert.equal(triage.spec.may, "read");
+    assert.match(triage.spec.prompt, /M8 snapshot/);
+    await w.end(triage.id, "Ready 37. Blocked 38.");
+    const current = () => w.runner.get("c1", d.id);
+    assert.equal(current().steps[1].boxes[0].state, "asking");
+    assert.deepEqual([w.ownCalls, w.fired], [[], []]);
+    w.runner.decide("c1", d.id, { action: "on", box: "scope", line: "Only 37, keep the header" });
+    await settled();
+    assert.equal(w.fired.length, 1);
+    assert.match(w.fired[0].input.handoff, /Ready 37[\s\S]*Only 37, keep the header/);
+    await w.team("t1", "done", { n: 2, text: "Empty state built. Widget tests passed." });
+    const review = w.sub("reviewer");
+    assert.equal(review.spec.may, "read");
+    assert.equal(review.spec.cwd, w.fired[0].cwd);
+    assert.match(review.spec.prompt, /Only 37, keep the header[\s\S]*Empty state built/);
+    await w.end(review.id, "Verdict: go\nReviewed the diff.");
+    const verify = w.sub("builder");
+    assert.equal(verify.spec.may, "read");
+    assert.equal(verify.spec.cwd, review.spec.cwd);
+    assert.match(verify.spec.prompt, /Only 37, keep the header[\s\S]*Empty state built[\s\S]*Reviewed the diff/);
+    await w.end(verify.id, "Verdict: go\nVerified the widget.");
+    assert.equal(current().steps.at(-1)?.boxes[0].state, "asking");
+    assert.equal(w.delivered.length, 0);
+    w.runner.decide("c1", d.id, { action: "on", box: "accept" });
+    await settled();
+    assert.equal(current().state, "done");
+    assert.equal(w.ownCalls.length, 1);
+  });
+
+  test("a milestone copy repeats checks on revised work without crossing the approved scope", async () => {
+    const w = world({ withPlaces: true });
+    w.ownPlace = tree;
+    const draft = w.runner.fromSaved("c1", "recipe:gitlab-milestone", "Private milestone");
+    const copy = w.runner.keep("c1", draft.id, { name: "My milestone", copy: true });
+    assert.doesNotMatch(JSON.stringify(copy), /Private milestone/);
+    const { id } = w.runner.fromSaved("c1", copy.key, "Issue 37");
+    const current = () => w.runner.get("c1", id);
+    w.runner.start("c1", id);
+    await w.end(w.sub("product").id, "Issue 37 ready.");
+    w.runner.decide("c1", id, { action: "on", box: "scope", line: "Only 37" });
+    await settled();
+    await w.team("t1", "done", { n: 1, text: "First build" });
+    const first = w.sub("reviewer");
+    await w.end(first.id, "Verdict: go\nFirst review");
+    await w.end(w.sub("builder").id, "Verdict: not yet — missing evidence");
+    w.runner.decide("c1", id, { action: "back", to: "build", line: "Add checks" });
+    await settled();
+    await w.team("t1", "done", { n: 2, text: "Second build" });
+    const second = w.sub("reviewer");
+    assert.notEqual(second.id, first.id);
+    assert.match(second.spec.prompt, /Second build/);
+    await w.end(second.id, "Verdict: go\nSecond review");
+    assert.doesNotMatch(w.sub("builder").spec.prompt, /First review/);
+    await w.end(w.sub("builder").id, "Verdict: go\nSecond verification");
+    const choices = current().steps[5].boxes[0].backTo;
+    assert.deepEqual(choices?.map((x) => x.id), ["build", "review", "verify"]);
+    assert.deepEqual(choices?.map((x) => x.checks.length), [2, 1, 0]);
+    assert.throws(() => w.runner.decide("c1", id, { action: "back", box: "accept", to: "triage" }), /new workflow/);
+    w.runner.decide("c1", id, { action: "back", box: "accept", to: "build", line: "Fix the edge case" });
+    await settled();
+    assert.deepEqual(current().steps.slice(3).map((s) => s.boxes[0].state), ["waits", "waits", "waits"]);
+    assert.equal(current().steps[4].boxes[0].past.length, 2);
+    await w.team("t1", "done", { n: 3, text: "Third build" });
+    await w.end(w.sub("reviewer").id, "Verdict: go\nThird review");
+    assert.match(w.sub("builder").spec.prompt, /Only 37[\s\S]*Third build[\s\S]*Third review/);
+    await w.end(w.sub("builder").id, "Verdict: go\nThird verification");
+    assert.equal(current().steps[5].boxes[0].state, "asking");
+    assert.equal(w.ownCalls.length, 1);
+    assert.equal(w.fired.length, 1);
+    assert.match(String(copy.requirements), /milestone snapshot/);
+  });
+
+  test("a skipped issue check stays skipped when the build is revised", async () => {
+    const w = world();
+    const { id } = w.runner.fromSaved("c1", "recipe:single-issue", "Issue 37");
+    w.runner.start("c1", id);
+    await settled();
+    await w.team("t1", "done", { n: 1, text: "Build" });
+    await w.end(w.sub("reviewer").id, "", { ok: false, status: "failed", error: "No seat" });
+    w.runner.box("c1", id, "review", "skip");
+    await w.end(w.sub("builder").id, "Verdict: not yet — missing check");
+    w.runner.decide("c1", id, { action: "back", to: "build" });
+    await settled();
+    await w.team("t1", "done", { n: 2, text: "New build" });
+    assert.equal(w.launched.filter((s) => s.spec.as === "reviewer").length, 1);
+    assert.match(w.sub("builder").spec.prompt, /New build[\s\S]*skipped="yes"/);
+    await w.end(w.sub("builder").id, "Verdict: go");
+    const accept = w.runner.get("c1", id).steps[3].boxes[0];
+    assert.deepEqual(accept.backTo?.map((x) => x.id), ["build", "verify"]);
+    w.runner.decide("c1", id, { action: "back", box: "accept", to: "build" });
+    assert.equal(w.runner.get("c1", id).steps[1].boxes[0].state, "skipped");
+  });
+
+  test("an issue revision repeats parallel read-only gates and never silently repeats a writer", async () => {
+    for (const gate of [true, false]) {
+      const w = world();
+      const d = w.runner.fromSaved("c1", "recipe:single-issue", "Issue 37");
+      const steps = structuredClone(d.steps);
+      const verify = steps[2].boxes[0];
+      verify.needs = ["build"];
+      steps[1].boxes[0].gate = gate;
+      steps[1].boxes[0].readOnly = gate;
+      if (!gate) {
+        steps[1].boxes[0].agent = "builder";
+        verify.agent = "reviewer";
+      }
+      steps[1].boxes.push(verify);
+      steps.splice(2, 1);
+      w.runner.edit("c1", d.id, { steps });
+      w.runner.start("c1", d.id);
+      await settled();
+      await w.team("t1", "done", { n: 1, text: "Build" });
+      await w.end(w.sub(gate ? "reviewer" : "builder").id, "Verdict: go");
+      const mark = newsMark(w.runner.get("c1", d.id));
+      await w.end(w.sub(gate ? "builder" : "reviewer").id, "Verdict: not yet — regression");
+      const held = w.runner.get("c1", d.id);
+      const updates = String(newsOf(mark, held)?.text);
+      const choices = held.steps[1].boxes[1].backTo;
+      assert.deepEqual(choices?.map((x) => x.checks), gate ? [["Reviewer"]] : []);
+      if (gate) assert.match(updates, /build \(Orchestrator\), also repeating Reviewer/);
+      else assert.doesNotMatch(updates, /build \(Orchestrator\)/);
+      const revise = () => w.runner.decide("c1", d.id, { action: "back", to: "build" });
+      if (!gate) {
+        assert.throws(revise, /new workflow/);
+        assert.equal(w.posted.length, 0);
+        continue;
+      }
+      revise();
+      await settled();
+      await w.team("t1", "done", { n: 2, text: "Revised build" });
+      assert.equal(w.launched.length, 4);
+      for (const tag of ["builder", "reviewer"]) assert.match(w.sub(tag).spec.prompt, /Revised build/);
+    }
+  });
+
+  test("an issue gate sent back after an override must earn a fresh verdict", async () => {
+    const w = world();
+    const { id } = w.runner.fromSaved("c1", "recipe:single-issue", "Issue 37");
+    w.runner.start("c1", id);
+    await settled();
+    await w.team("t1", "done", { n: 1, text: "Build" });
+    const reviewer = w.sub("reviewer").id;
+    await w.end(reviewer, "Verdict: not yet — unclear");
+    w.runner.decide("c1", id, { action: "on" });
+    await w.end(w.sub("builder").id, "Verdict: go");
+    w.runner.decide("c1", id, { action: "back", box: "accept", to: "review", line: "Check again" });
+    await w.end(reviewer, "Verdict: not yet — defect");
+    const f = w.runner.get("c1", id);
+    assert.deepEqual(f.hold, { kind: "gate", box: "review" });
+    assert.equal(f.steps[1].boxes[0].goneOn, false);
+    assert.equal(f.steps[2].boxes[0].state, "waits");
+  });
+
+  test("a missing reviewer can be replaced before Start, a copy omits the goal and a failed gate holds verification", async () => {
+    const w = world({ roster: { cards: ROSTER.cards.filter((c) => c.tag !== "reviewer") } });
+    const d = w.runner.fromSaved("c1", "recipe:single-issue", "PRIVATE ISSUE TEXT");
+    assert.match(String(d.problem), /reviewer/);
+    assert.throws(() => w.runner.start("c1", d.id), /reviewer/);
+    assert.equal(w.fired.length, 0);
+    const steps = structuredClone(d.steps);
+    steps[1].boxes[0].agent = "skeptic";
+    const changed = w.runner.edit("c1", d.id, { steps });
+    assert.equal(changed.problem, null);
+    const kept = w.runner.keep("c1", d.id, { name: "Custom issue", copy: true });
+    assert.doesNotMatch(JSON.stringify(kept), /PRIVATE ISSUE TEXT/);
+    assert.match(String(kept.requirements), /acceptance criteria/);
+    assert.throws(() => w.runner.keep("c1", d.id, { name: "Custom issue", copy: true }), /already/);
+    const other = w.runner.fromSaved("c1", kept.key, "Another issue");
+    assert.equal(other.requirements, kept.requirements);
+    assert.equal(other.recheck, true);
+    assert.deepEqual([other.goal, other.steps[1].boxes[0].agent, other.problem], ["Another issue", "skeptic", null]);
+    assert.match(String(w.runner.fromSaved("c1", "recipe:single-issue", "New issue").problem), /reviewer/);
+    w.runner.start("c1", d.id);
+    await settled();
+    await w.team("t1", "done", { n: 2, text: "Built" });
+    await w.end(w.sub("skeptic").id, "Verdict: not yet — missing test");
+    assert.equal(w.runner.get("c1", d.id).hold?.kind, "gate");
+    assert.equal(w.sub("builder"), undefined);
+  });
+
   test("its first writing orchestrator box makes the flow's worktree, named for the flow; every box after it works there, those before it in the folder; the end says where, nothing merged (cases 1, 2, 3)", async () => {
     const w = world({ withPlaces: true });
     w.ownPlace = tree;
@@ -1181,7 +1369,7 @@ describe("a writer beside your chat: the flow's own worktree (OA5)", () => {
     // (case 3) The end says where its changes are; nothing merged.
     const end = String(w.delivered[0].text);
     assert.match(end, /<flow-end title="Plan a desktop app">\nWorks in: the worktree H:\/repo-flow-plan-a-desktop-app, on branch flow-plan-a-desktop-app — made from the folder's last commit/);
-    assert.match(end, /^2\. Orchestrator \(orchestrator, writes in the flow's worktree on branch flow-plan-a-desktop-app\) — done; its changes are on branch flow-plan-a-desktop-app, in the worktree H:\/repo-flow-plan-a-desktop-app$/m);
+    assert.match(end, /^2\. Orchestrator \(orchestrator, writes in the workflow's worktree on branch flow-plan-a-desktop-app\) — done; its edits are in the worktree H:\/repo-flow-plan-a-desktop-app \(branch flow-plan-a-desktop-app\)\. Check git status --short in each repository\. Merging a branch omits uncommitted edits$/m);
     assert.match(end, /^3\. Skeptic \(gate\) — go; Bug Hunter \(orchestrator, reads only\) — done$/m);
     assert.match(end, /Nothing of it is merged/);
   });
@@ -1236,7 +1424,7 @@ describe("a writer beside your chat: the flow's own worktree (OA5)", () => {
     assert.match(String(told?.description), /works on branch flow-a-lexer/);
     await w.team("t1", "done", { n: 1, text: "LEXED" });
     const done = String(w.notices.filter((n) => String(n.text).startsWith(FLOW_NEWS_HEAD)).at(-1)?.text);
-    assert.match(done, /Orchestrator is done; its changes are on branch flow-a-lexer, in the worktree H:\/repo-flow-a-lexer, nothing merged\./);
+    assert.match(done, /Orchestrator is done; its edits are in the worktree H:\/repo-flow-a-lexer \(branch flow-a-lexer\)\. Check git status --short in each repository\. Merging a branch omits uncommitted edits, nothing merged\./);
     assert.equal(w.sub("skeptic").spec.cwd, lexer.cwd);
   });
 });
@@ -1378,7 +1566,7 @@ describe("the flows hunt of 10-23: one worktree a flow, the steps whole, a chat 
     await settled();
     w.gone.add(MADE.cwd);
     await w.team("t1", "done", { n: 2, text: "BUILT" });
-    const gone = "its flow's worktree H:/repo-flow-plan-a-desktop-app is gone: put it back, or start the flow again";
+    const gone = "its workflow's worktree H:/repo-flow-plan-a-desktop-app is gone: put it back, or start the workflow again";
     assert.equal(w.launched.length, 0, "no model asked");
     assert.equal(boxNamed(w, f.id, "Skeptic").error, `it could not start: ${gone}`);
     assert.equal(w.runner.get("c1", f.id).state, "holds");
@@ -1457,13 +1645,13 @@ describe("In place (OA4)", () => {
     assert.equal(news(w).length, n0 + 1, "one word a burst");
     assert.match(lastNews(w), /- PM is done\.\n- Started: Reviewer \(check\)\./);
     assert.match(lastNews(w), /<flow-result step="1" box="PM" id="plan">\nTHE PLAN\n<\/flow-result>/);
-    assert.equal(news(w).at(-1).description, 'the flow "A parser": PM done · Reviewer started');
+    assert.equal(news(w).at(-1).description, 'the workflow "A parser": PM done · Reviewer started');
     // (case 4) A gate's not yet: the agent is told what it may do there; the person's alert says it, or they, decide.
     await w.end(w.sub("reviewer").id, "Verdict: not yet — no numbers\n\nIt needs numbers.");
     assert.match(lastNews(w), /Reviewer, the gate, says not yet: no numbers\./);
     assert.match(lastNews(w), /The flow waits at Reviewer \(check\): decide — "do": "go" goes on past it; "do": "back" with "to" sends a box it needs back with your why \(plan \(PM\)\)/);
-    assert.match(w.alerts.at(-1).text, /Reviewer says not yet in your flow "A parser": your agent decides, or you do/);
-    assert.equal(w.runner.get("c1", f.id).line, "Flow in place · step 2 of 4 · Reviewer asks your agent or you");
+    assert.match(w.alerts.at(-1).text, /Reviewer says not yet in your workflow "A parser": your agent decides, or you do/);
+    assert.equal(w.runner.get("c1", f.id).line, "Workflow in place · step 2 of 4 · Reviewer asks your agent or you");
     assert.throws(() => w.runner.actBy("c1", { action: "box", box: "check", do: "go" }), /say why/);
     const back = w.runner.actBy("c1", { action: "box", box: "check", do: "back", to: "plan", why: "add the numbers" });
     assert.equal(back.did, "sent PM back from Reviewer");
@@ -1528,12 +1716,12 @@ describe("In place (OA4)", () => {
       ["agent", "retried Engineer", ""],
       ["agent", "changed the steps to come", "a check at the end"],
     ]);
-    assert.throws(() => w.runner.actBy("c1", { action: "box", box: "arch", do: "go", why: "x" }), /the flow does not wait at Engineer/);
-    assert.throws(() => w.runner.actBy("c1", { action: "box", box: "nope", do: "skip" }), /name a box of the flow by its id \("box"\): plan, mocks, arch, look/);
+    assert.throws(() => w.runner.actBy("c1", { action: "box", box: "arch", do: "go", why: "x" }), /the workflow does not wait at Engineer/);
+    assert.throws(() => w.runner.actBy("c1", { action: "box", box: "nope", do: "skip" }), /name a box of the workflow by its id \("box"\): plan, mocks, arch, look/);
     assert.throws(() => w.runner.actBy("c1", { action: "box", box: "arch", do: "sing" }), /"do" is stop, skip or retry/);
     const w2 = world();
     started(w2);
-    assert.throws(() => w2.runner.actBy("c1", { action: "stop" }), /you drive no flow now/);
+    assert.throws(() => w2.runner.actBy("c1", { action: "stop" }), /you drive no workflow now/);
   });
   // (fails before: yes — the owner's of 11-05: the steps to come it sent whole dropped what the person picked for each)
   test("a flow it drives: the steps to come it sends whole keep each box's model and effort where its id, kind and agent stand", async () => {
@@ -1561,15 +1749,15 @@ describe("In place (OA4)", () => {
     const stopped = w.runner.get("c1", f.id);
     assert.equal(stopped.state, "stopped");
     assert.ok(w.stopped.includes(w.sub("pm").id), "its box at work stopped");
-    assert.deepEqual(/** @type {any[]} */ (stopped.acts).at(-1), { n: 1, at: NOW, by: "person", what: "stopped the turn that drove it, and the flow with it" });
+    assert.deepEqual(/** @type {any[]} */ (stopped.acts).at(-1), { n: 1, at: NOW, by: "person", what: "stopped the turn that drove it, and the workflow with it" });
     const g = await inPlace(w);
     w.facts.c1 = { busy: false, asking: false, last: { n: 3, final: false, failed: true, why: "the provider answered 529", stopped: false } };
     w.events.publish("turns", { type: "turn", chainId: "c1", holder: null });
     await settled();
     const held = w.runner.get("c1", g.id);
     assert.deepEqual([held.state, held.hold, held.drives, held.lost], ["holds", { kind: "driver", box: "" }, false, "your agent's turn failed: the provider answered 529"]);
-    assert.equal(held.line, "Flow · step 1 of 4 · your agent's turn ended");
-    assert.match(w.alerts.at(-1).text, /Your flow "A parser" waits for you: your agent's turn failed/);
+    assert.equal(held.line, "Workflow · step 1 of 4 · your agent's turn ended");
+    assert.match(w.alerts.at(-1).text, /Your workflow "A parser" waits for you: your agent's turn failed/);
     assert.equal(w.runner.drives("c1"), null, "no turn owes it now");
     await w.end(w.sub("pm").id, "THE PLAN");
     assert.equal(w.sub("reviewer"), undefined, "nothing new starts until the person chooses");
@@ -1590,12 +1778,12 @@ describe("In place (OA4)", () => {
     const w = world();
     const d = w.runner.create("c1", GATED);
     w.facts.c1 = { busy: true, asking: false, last: null };
-    await assert.rejects(w.runner.startInPlace("c1", d.id), /a turn runs in your chat: start the flow in place once it ends, or beside your chat now/);
+    await assert.rejects(w.runner.startInPlace("c1", d.id), /a turn runs in your chat: start the workflow in place once it ends, or beside your chat now/);
     w.facts.c1 = { busy: false, asking: true, last: null };
     await assert.rejects(w.runner.startInPlace("c1", d.id), /a question waits for your answer/);
     w.facts.c1 = { busy: false, asking: false, last: null };
     w.postStatus = 409;
-    await assert.rejects(w.runner.startInPlace("c1", d.id), /your agent's turn did not start, so the flow did not: the chat refused it/);
+    await assert.rejects(w.runner.startInPlace("c1", d.id), /your agent's turn did not start, so the workflow did not: the chat refused it/);
     const back = w.runner.get("c1", d.id);
     assert.deepEqual([back.state, back.inPlace, back.drives, back.startedAt], ["draft", false, false, null]);
     assert.equal(w.launched.length, 0);
@@ -1614,7 +1802,7 @@ describe("In place (OA4)", () => {
     assert.equal(w.notices.length, 1);
     assert.ok(String(w.notices[0].text).startsWith(FLOW_RESTART_HEAD));
     assert.match(w.notices[0].text, /, and cut PM at work: each is yours to retry or skip with your flow tool/);
-    assert.equal(w.notices[0].description, 'the flow "A parser": Filament restarted, 1 box cut');
+    assert.equal(w.notices[0].description, 'the workflow "A parser": Filament restarted, 1 box cut');
     assert.equal(w.runner.drives("c1"), null, "a cut flow owes nothing until it goes on");
     assert.equal(w.runner.actBy("c1", { action: "box", box: "plan", do: "retry" }).did, "retried PM");
     assert.equal(w.runner.get("c1", f.id).state, "running");
@@ -1641,9 +1829,9 @@ describe("the flows at work, every chat's, for Now", () => {
     const d = w.runner.create("c1", plain([[ask("pm", "Plan.", { id: "plan" })], [{ id: "you", review: true, words: "Right?", needs: ["plan"] }], [ask("skeptic", "Doubt.", { needs: ["you"] })]]));
     assert.deepEqual(w.runner.live(), [], "a draft is not at work");
     w.runner.start("c1", d.id);
-    assert.deepEqual(w.runner.live(), [{ chainId: "c1", id: d.id, state: "running", line: "Flow · step 1 of 3", asks: false, at: NOW }]);
+    assert.deepEqual(w.runner.live(), [{ chainId: "c1", id: d.id, state: "running", line: "Workflow · step 1 of 3", asks: false, at: NOW }]);
     await w.end(w.sub("pm").id, "PLAN");
-    assert.deepEqual(w.runner.live(), [{ chainId: "c1", id: d.id, state: "running", line: "Flow · step 2 of 3 · your review", asks: true, at: NOW }], "your review asks you");
+    assert.deepEqual(w.runner.live(), [{ chainId: "c1", id: d.id, state: "running", line: "Workflow · step 2 of 3 · your review", asks: true, at: NOW }], "your review asks you");
     // Read again from the store, as after a restart of the page's server before anything moved.
     assert.deepEqual(w.make().live(), w.runner.live());
     w.runner.stop("c1", d.id);
@@ -1660,7 +1848,7 @@ describe("the flows at work, every chat's, for Now", () => {
     w.runner = w.make();
     assert.deepEqual(w.runner.live().map((x) => [x.id, x.state]), [[f.id, "running"]], "read before the restart's word");
     assert.equal(w.runner.reconcile(), 1);
-    assert.deepEqual(w.runner.live().map((x) => [x.chainId, x.id, x.state, x.line, x.asks]), [["c1", f.id, "cut", "Flow · step 1 of 2 · stopped by a restart", true]], "it waits for your Go on");
+    assert.deepEqual(w.runner.live().map((x) => [x.chainId, x.id, x.state, x.line, x.asks]), [["c1", f.id, "cut", "Workflow · step 1 of 2 · stopped by a restart", true]], "it waits for your Go on");
     w.runner.goOn("c1", f.id);
     await settled();
     assert.deepEqual(w.runner.live().map((x) => [x.state, x.asks]), [["running", false]]);
@@ -1676,7 +1864,7 @@ describe("the flows at work, every chat's, for Now", () => {
     assert.ok(m, "GET /sessions/holders has a row");
     const res = { status: 0, body: "", headersSent: false, setHeader() {}, getHeader() {}, writeHead(/** @type {number} */ s) { this.status = s; this.headersSent = true; return this; }, write(/** @type {string} */ c) { this.body += c; }, end(/** @type {string} */ c = "") { this.body += c; }, on() {} };
     await m.handler(/** @type {any} */ ({ req: { headers: {}, method: "GET", socket: { remoteAddress: "127.0.0.1" }, on() {} }, res, path: "/sessions/holders", method: "GET", params: m.params }), /** @type {any} */ ({}));
-    assert.deepEqual(JSON.parse(res.body).flows, [{ chainId: "c1", id: d.id, state: "running", line: "Flow · step 1 of 2", asks: false, at: NOW }]);
+    assert.deepEqual(JSON.parse(res.body).flows, [{ chainId: "c1", id: d.id, state: "running", line: "Workflow · step 1 of 2", asks: false, at: NOW }]);
   });
 });
 
@@ -1689,8 +1877,8 @@ describe("orchestrator flow boxes: nested-flow guard and read-only scope", () =>
     const tid = w.fired[0].id;
     assert.equal(w.fired[0].settings.loop.tools.flow, false, "flow tool switched off in box chat settings");
     assert.equal(w.chains.get(tid).meta.flowBox.id, f.id);
-    assert.throws(() => w.runner.create(tid, EXAMPLE), /a flow box's own chat draws no flow/);
-    assert.throws(() => w.runner.draftBy(tid, EXAMPLE), /a flow box's own chat draws no flow/);
+    assert.throws(() => w.runner.create(tid, EXAMPLE), /a workflow box's own chat draws no workflow/);
+    assert.throws(() => w.runner.draftBy(tid, EXAMPLE), /a workflow box's own chat draws no workflow/);
   });
 
   test("read-only orchestrator keeps main chat permissions (readsAs) and creates no worktree; explicit readOnly narrows permissions", async () => {

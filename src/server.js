@@ -25,7 +25,6 @@ import { httpDestination } from "./adapters/providers/http.js";
 import { filamentDestination, forgetOffline } from "./adapters/providers/filament.js";
 import { fetchLimitsLifted } from "./adapters/providers/fetch.js";
 import { UsageStore, redactSecrets } from "./services/records.js";
-import { houseAuth } from "./services/house.js";
 import { loopbackPost } from "./services/loopback.js";
 import { OpLog, wireMemoryOps, wireHealthOps } from "./services/oplog.js";
 import { watchLoopStalls } from "./services/loop-stall.js";
@@ -40,6 +39,8 @@ import { createChangesKept } from "./services/changes-kept.js";
 import { censusOf, postCensus } from "./services/memory-log.js";
 import { staticMemory } from "./http/static.js";
 import { createLiveWords } from "./services/live-words.js";
+import { createAccountPayments } from "./services/account-payments.js";
+import { createAccountRoutes } from "./app/sessions/account-route.js";
 import { createAgentAccounts } from "./services/agent-accounts.js";
 import { createMachine } from "./services/machine.js";
 import { UNREAD_DEVICE, createDevices, fullControl, heldGrant } from "./services/devices.js";
@@ -80,7 +81,6 @@ import { createBrowsers } from "./app/browser/registry.js";
 import { BROWSER } from "./app/agent/browser-tool.js";
 import { filamentsOwn } from "./core/browser.js";
 import { ruleFor, rulesFrom } from "./app/agent/rules.js";
-import { Assistant } from "./app/assistant.js";
 import { addedFoldersOf, createAgentLoopTurn, exposedWords, folderVerdict, loopConfig, newFolderRefusal, outsideRootsWords, parseAgentModel, plainModelProblem, shareKeptOut } from "./app/agent/turn.js";
 import { judgedOutside, permissionMode } from "./app/agent/tools.js";
 import { createLspPool } from "./adapters/lsp/pool.js";
@@ -236,7 +236,6 @@ import { FILAMENT } from "./core/relay-words.js";
 import { createWorktreeCopies } from "./app/sessions/copies.js";
 import { captureEnvironment, cachedCapture, clockOf, cliCommand } from "./app/agent/environment.js";
 import { initTokenCalib, disposeTokenCalib } from "./services/token-calib.js";
-import { describeDiff } from "./services/config/diff.js";
 import { teamsSpendOf, usageOf } from "./services/spend.js";
 import { readBody, checkInboundAuth, loopbackTrusted, readsEverySession } from "./http/guards.js";
 import { createTelemetry, installKindOf, officialBuild, takeInstallChoice } from "./services/telemetry.js";
@@ -881,23 +880,23 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   /** @type {import("./app/agent/flow-tool.js").FlowDeps} */
   const flowTool = {
     draft: (chainId, input) => {
-      if (!flowRunner) throw noFlows("a flow");
+      if (!flowRunner) throw noFlows("a workflow");
       return flowRunner.draftBy(chainId, input);
     },
     edit: (chainId, input) => {
-      if (!flowRunner) throw noFlows("a flow");
+      if (!flowRunner) throw noFlows("a workflow");
       return flowRunner.editBy(chainId, input);
     },
-    read: (chainId) => (flowRunner ? flowRunner.read(chainId) : "No flow stands in this chat: flows need Filament's archive."),
+    read: (chainId) => (flowRunner ? flowRunner.read(chainId) : "No workflow stands in this chat: workflows need Filament's archive."),
     // A flow the person started In place, which the main agent drives (OA4).
     act: (chainId, input) => {
-      if (!flowRunner) throw noFlows("a flow");
+      if (!flowRunner) throw noFlows("a workflow");
       return flowRunner.actBy(chainId, input);
     },
     // Run as a flow (OA6, OA-D14): marked on the person's turn that runs, once; the page hears it on the feed and draws
     // the button at the turn's end — the turn's row says it after.
     offer: (chainId) => {
-      if (!flowRunner || !deps.sessions) throw noFlows("a flow");
+      if (!flowRunner || !deps.sessions) throw noFlows("a workflow");
       const id = deps.sessions.offerFlowInTurn(chainId);
       events.publish("turns", { type: "flow-offer", chainId: id });
     },
@@ -1092,7 +1091,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   });
   // Codex over its own app-server (HarnessV3-ACP AC2-1). What Codex says of itself is kept beside what the ACP agents
   // declared, in the one profile store.
-  const codexBridge = new CodexBridge({ log, stateFile: join(dataDir, "codex-sessions.json"), profiles: bridge.profiles });
+  const codexBridge = new CodexBridge({ log, stateFile: join(dataDir, "codex-sessions.json"), profiles: bridge.profiles, upstreams: () => config.get().upstreams || [] });
   // The sessions Filament runs in the coding agents, by the agent's own id: a chat one of them holds is a session
   // already, so the Import section passes it over (HarnessV4_Import_Plan IM-4).
   memory.agentSessionIds = () => {
@@ -1244,7 +1243,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   const churnWatch = createCacheChurnWatch({ onAlert: pushAlert });
   usage.setOnFinishRecord(churnWatch.note);
 
-  const { cfgForModels, persistModelCache, windowForModel, discoveryOf, adopt: adoptModels, askAgent, listed, ownNames, keyedFor, labelsFor, noteAgentWindow, noteOutputCeiling, close: closeModelCache } = createModelCache({
+  const { cfgForModels, persistModelCache, windowForModel, discoveryOf, adopt: adoptModels, askAgent, listed, ownNames, keyedFor, labelsFor, noteAgentWindow, noteCodexOffers, noteOutputCeiling, close: closeModelCache } = createModelCache({
     dataDir,
     config,
     log,
@@ -1255,6 +1254,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
       modelBook.stale();
     },
   });
+  codexBridge.onOffers = noteCodexOffers;
   // More than one account per coding agent (HarnessV3-ACP AC3-7): accounts added, renamed and removed, and signed in
   // and out in each agent's own way, in a terminal or on the agent's page; the open pages hear each change as
   // `accounts`. Where an agent doesn't say who it runs as itself — Codex and Cursor's SDK always do, an ACP agent as its
@@ -1367,43 +1367,6 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   // And so is the list Claude Code gave itself: a bridge started afresh reads from it whether a name typed on the card
   // is one Claude Code lists, which runs where every listed model does (acp/bridge.js `#customModel`).
   bridge.listedOf = ownNames;
-
-  // The assistant talks to a model through Filament's own front door, so routing, rules and translation apply.
-  const assistant = new Assistant({
-    getConfig: config.get,
-    describeDiff,
-    dataDir,
-    log,
-    usage,
-    memory,
-    alertsList: () => alerts.list,
-    unreadable: () => config.unreadable(),
-    dryRun: (input, draft) => dryRunWith(config.get, wireApiFor, input, draft || config.get()),
-    listModels: async () => aggregateModels(await cfgForModels(false), { discover }),
-    testUpstream: async (id) => {
-      const u = findUpstream(config.get(), id);
-      return u
-        ? testUpstream(u, config, destinationFor)
-        : { ok: false, error: `upstream "${id}" not found in the saved config` };
-    },
-    // No clock (HarnessV3-FailurePoints §4 A): the console's chat hanging up ends the call.
-    callModel: async (body, { signal = null } = {}) => {
-      const r = await loopbackPost(`${selfBase()}/v1/messages`, {
-        headers: {
-          "content-type": "application/json",
-          ...houseAuth(),
-          "user-agent": "filament-assistant/0.1",
-          "x-session-id": `assistant-${body.model}`,
-        },
-        body: JSON.stringify({ ...body, stream: false }),
-        signal,
-      });
-      const j = await r.json().catch(() => ({ type: "error", error: { message: `HTTP ${r.status}` } }));
-      if (!r.ok && j.type !== "error")
-        return { type: "error", error: { message: j.error?.message || `HTTP ${r.status}` } };
-      return j;
-    },
-  });
 
   // Upstreams (wireApi = auto) whose Responses endpoint served a request their Chat Completions endpoint refused, by
   // id — the server has no Chat Completions —, or by id and model (`wireApiKey`) — the model asked for Responses:
@@ -2018,7 +1981,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   // launch asks this, a pool of each of its rows, and the Agents page of a card's own model.
   // Nor does one whose provider said it cannot serve this account, while that holds (HarnessV3-TaskGraph-v2 TG2-D54): a
   // coding agent's too.
-  /** @returns {Parameters<typeof subagentProblem>[0]} */
+  /** @returns {Required<Pick<import("./core/model-choice.js").Book, "cfg" | "problem" | "account" | "held">>} */
   const launchChecks = () => {
     const cfg = config.get();
     return {
@@ -2033,6 +1996,13 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   };
   /** @param {string} name @param {string} [wire] @returns {string | null} */
   const subagentModelProblem = (name, wire) => subagentProblem(launchChecks(), name, wire);
+  /** Storage rules for a worker do not apply to a chat or a linked thread. @param {string} name */
+  const workerProblem = (name) => {
+    const cfg = config.get();
+    const id = agentSessionOf(cfg, name);
+    const up = id && findUpstream(cfg, id);
+    return up ? destinationFor(up)?.agent?.workerProblem?.(up) ?? null : null;
+  };
   // What a row of a session's pool needs of its model (HarnessV4_Tasks E15 step 8): why it cannot run an agent, how
   // many agents its provider takes at once — what a 429 taught, never the requests a minute its headers state (the
   // review of 11-05; a call's own wait reads those, dispatch/attempt.js) — and its price per million tokens for the
@@ -2181,7 +2151,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   // The plugins installed (B2): each copied at its commit into the data folder, its values per place, its updates; what
   // those on at a chat's place bring joins its settings as each request reads them (B3), its servers with the switch,
   // account and load the place picked for them in its Connectors.
-  const plugins = createPlugins({ dataDir, sources: pluginSources, log, mcpLayers: (where) => mcpServers?.layersAt(where) ?? [], spaceOf: (id) => memory.spaceOf(id) });
+  const plugins = createPlugins({ dataDir, config, sources: pluginSources, log, mcpLayers: (where) => mcpServers?.layersAt(where) ?? [], spaceOf: (id) => memory.spaceOf(id) });
   pluginsOfCards = plugins;
   // Your teams onto orchestrator cards, once (app/teams-moved.js): now that the plugins' agents reach the card store, as
   // a team may name one of them.
@@ -2201,6 +2171,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   // feed, so the left bar's Skills counts again at once.
   const skillStore = createSkillStore({ dataDir, shippedDir: join(__dirname, "skills"), log, onChanged: () => events.publish("config", { type: "skills-changed" }) });
   skillsOfCards = skillStore;
+  memory.skillAliases = () => skillStore.aliases();
   // A made skill's books (HarnessV4_Skills_Plan step 2): split into parts, a table of contents, a full-text index.
   const skillLibrary = createSkillLibrary({ log });
   /**
@@ -2342,6 +2313,8 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
    * @type {(chainId: string) => Promise<{ status: number, body: any }>}
    */
   let switchTurn = async (_chainId) => ({ status: 503, body: { error: "Filament is starting" } });
+  /** @type {(id: string, source: number) => Promise<{ status: number, body: any }>} */
+  let recoveryTurn = async () => ({ status: 503, body: { error: "Filament is starting" } });
   // Letters between chats (the owner's of 11-04): a chat's agent writes another chat with its envelope tool, and the
   // registry delivers it sealed — into that chat's running turn, or woken for it.
   // One between a thread and its lead is kept for both chats' cards, and the `turns` topic says so: a page showing either
@@ -2430,7 +2403,22 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     log,
   });
   const stopSayingWatchers = events.subscribe("space", () => chatWatching.moved());
+  const payments = createAccountPayments({ config, accounts });
+  const accountBook = () => ({
+    ...launchChecks(), now: Date.now(), payments,
+    families: modelBook.now()?.families || [],
+  });
+  const accountRoute = createAccountRoutes({
+    read: accountBook,
+    fresh: () => modelBook.fresh(),
+    refresh: async (id) => {
+      const up = findUpstream(config.get(), id);
+      if (up && isAgentUpstream(up)) await logins.check(up);
+    },
+    payments,
+  });
   const sessions = createSessions({
+    accountRoute,
     memory,
     config,
     pipeline,
@@ -2554,6 +2542,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     // A move to another engine, provider or account the person made while the chat's turn ran: that turn ended at its
     // next step, and this one goes on there (the owner's of 12-05).
     switchTurn: (chainId) => switchTurn(chainId),
+    recoveryTurn: (id, source) => recoveryTurn(id, source),
     idleWake,
     // Each message of the person's tells letters which chats its agent may write to (the owner's of 11-04).
     letters,
@@ -2742,19 +2731,34 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     reported: ({ chainId, launchedBy, agentId, agentType, model, sentModel, task, report, calls }) =>
       memory.observe({ type: "subagent.report", chain: chainId, turn: memory.archive?.turnOfRequest(chainId, launchedBy) ?? null, id: agentId, agentType, model, sentModel, task, report, calls }),
     modelProblem: subagentModelProblem,
+    workerProblem,
     modelFacts: subagentModelFacts,
     agentOf: (name) => agentSessionOf(config.get(), name),
     // A launch that names its model as a person says it (HarnessV4_Tasks E23): matched against the picker's models at
     // the provider named, with why it cannot run in words; the effort it runs at; and the list a launcher reads.
     chooseModel: async (name, provider, prefer = null, within = null) => chooseModelOf(name, provider, choiceBook(await modelBook.fresh()), { prefer, within }),
     effortOf: (model, wanted, asked) => effortOfModel(model, wanted, { cfg: config.get(), families: modelBook.now()?.families || [] }, { asked }),
-    modelList: async (ask, seats) => modelListOf(ask, choiceBook(await modelBook.fresh()), { seats }),
+    modelList: async (ask, seats) => {
+      const book = choiceBook(await modelBook.fresh());
+      return modelListOf(ask, { ...book, problem: (name) => book.problem(name) || workerProblem(name) }, { seats });
+    },
     mark: (chainId, m) => (memory?.archive?.hasChain(chainId) ? sessions.subagentMark(chainId, m) : null),
     // A team's own chat of an older Filament is kept to read: no work starts there, nor a report goes into it.
     keptToRead: (chainId) => (chainRow(chainId)?.kind === "team" ? PAST_TEAM_WORDS : null),
     // Parallelize tasks off: a sub-agent the chat's agent launches that may change files waits on a card for the person's
     // yes (held-launch.js, the owner's of 11-14).
     holdsWriters: holdsWritersNow,
+    sameAccount: (chainId, model, answeredBy) => {
+      const selected = effectiveOf(chainId)?.model?.name;
+      if (!selected || selected === model) return true;
+      return answeredBy === upstreamOfModel(config.get(), selected);
+    },
+    sameConversation: (chainId, turn, compaction) => {
+      const archive = memory?.archive;
+      const t = archive?.getTurn(turn);
+      return !!archive && t?.chain_id === chainId && !t.meta?.rewound && !t.meta?.command &&
+        archive.newestCompactionId(chainId) === compaction && !archive.turnAfter(chainId, turn);
+    },
     // The chat's newest turn as the archive numbers it: a card for sub-agents that change files follows it (held-launch.js).
     newestTurn: (chainId) => {
       try {
@@ -2848,7 +2852,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
         ].filter((x) => x.v?.id);
         if (!drawn.length) return [];
         const box = mark ? boxOf(mark) : null;
-        const by = b ? `the ${String(b.name || b.team || "team")} team beside this chat` : `${box?.name || "a box"} in this chat's flow`;
+        const by = b ? `the ${String(b.name || b.team || "team")} team beside this chat` : `${box?.name || "a box"} in this chat's workflow`;
         const task = String(b ? b.ask || "" : box?.words || "");
         return drawn.map(({ v, where, at }) => ({ chain: id, d: { id: String(v.id), title: String(v.title || ""), bytes: Number(v.bytes) || 0, ...where }, by, task, at: Number(v.at) || Number(at) || 0 }));
       });
@@ -3015,6 +3019,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   const postResume = (/** @type {string} */ chainId) => postOwnTurn(chainId, { by: "resume" });
   cardUnanswered = (chainId) => postOwnTurn(chainId, { by: "unanswered" });
   switchTurn = (chainId) => postOwnTurn(chainId, { by: "switch" });
+  recoveryTurn = (id, source) => postOwnTurn(id, { by: "recovery", source });
   /** The turn Filament sends a chat as a background command ends (HarnessV4_Four_Plan E21, FO-D49). */
   const postWake = (/** @type {string} */ chainId) => postOwnTurn(chainId, { by: "wake" });
   // Another agent's report that came for the agent while no turn ran wakes the chat too (the owner's of 10-28). A chat it
@@ -4089,12 +4094,18 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   // Settings › MCP servers (HarnessV4_Settings_Plan HS-1): each place's list, written one server at a time. Import from
   // other apps reads Claude Desktop's file under APPDATA and Codex's under CODEX_HOME where they are set. A Space's
   // dashboards reach a project's servers through it too (HarnessV4_Space_Plan S4a).
-  mcpServers = createMcpServers({ sessions, memory, config, tests: mcpTests, reach: mcpReach, appData: process.env.APPDATA || "", codexHome: process.env.CODEX_HOME || "", signIns: mcpSignIns, log,
+  mcpServers = createMcpServers({ sessions, memory, config, tests: mcpTests, reach: mcpReach,
+    tested: (chat, spec) => {
+      agentLoop.connectorTested(spec);
+      connectors.tested(chat ? `chain:${chat}` : null, spec);
+    },
+    appData: process.env.APPDATA || "", codexHome: process.env.CODEX_HOME || "", signIns: mcpSignIns, log,
     ownName: (id) => { try { return spaceStore.get(id).own?.name || null; } catch { return null; } },
     // A place's list shows the servers its plugins on bring (the Designer's of 10-26), marked with their plugin.
-    pluginServers: (p) => plugins.serversAt(pluginPlaces.onAt(p.scope), { project: p.projectId, chat: p.chainId, cwd: p.cwd }).map((s) => ({ ...s, onPlace: pluginPlaces.placeOn(s.plugin, p.scope) })),
+    pluginDefaults: plugins.serverDefaults,
+    pluginServers: (p) => plugins.serversAt(pluginPlaces.onAt(p.scope), { project: p.projectId, chat: p.chainId, cwd: p.cwd, model: p.model }).map((s) => ({ ...s, onPlace: pluginPlaces.placeOn(s.plugin, p.scope) })),
     // A plugin that brings connectors alone stands for them under Connectors: off at a place, its row stays there, off.
-    pluginsOff: (p) => plugins.serversOff(pluginPlaces.onAt(p.scope), { project: p.projectId, chat: p.chainId, cwd: p.cwd }).map((s) => ({ ...s, offHere: pluginPlaces.at(s.plugin, p.scope).here })) });
+    pluginsOff: (p) => plugins.serversOff(pluginPlaces.onAt(p.scope), { project: p.projectId, chat: p.chainId, cwd: p.cwd, model: p.model }).map((s) => ({ ...s, offHere: pluginPlaces.at(s.plugin, p.scope).here })) });
   threadViews = createThreadViews({ memory, devices, machines, self: () => machine.get().id, quiet: wordsOwn, sessions, runs, liveWords });
   const handleAdmin = createAdminHandler({
     config,
@@ -4106,6 +4117,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     bridge,
     agentBridges,
     accounts,
+    payments,
     logins,
     codingAgents,
     agentUpdates,
@@ -4115,7 +4127,6 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     threadViews,
     mcpSignIns,
     providers,
-    assistant,
     alerts,
     events,
     runs,
@@ -4203,6 +4214,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     community: createCommunity({ fetch: overrides.communityFetch || globalThis.fetch }),
     connectorCatalogue,
     subagentModelProblem,
+    workerProblem,
     subagentModelFacts,
     subagents,
     graphs,
@@ -4874,8 +4886,9 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
           // streams close below, which no wait would follow.
           const othersEnded = Promise.all([...atStop].map((fn) => fn().catch(() => {})));
           await Promise.race([Promise.all([disposeBackgroundShells(), agentsEnded, othersEnded]), new Promise((r) => setTimeout(r, SHELLS_STOP_MS + 1000).unref())]);
-          // What the agents said of their accounts as they ended is on the disk before Filament goes.
-          await Promise.race([accounts.saved(), new Promise((r) => setTimeout(r, 3000).unref())]);
+          // Drain updates that arrived as the agents exited, then keep old timers off the next instance's files.
+          const saved = Promise.all([accounts.saved(), ...agentBridges.map((b) => b.finishSaves())]);
+          await Promise.race([saved, new Promise((r) => setTimeout(r, 3000).unref())]);
           // A worktree's copy ends where it is, its record saying Filament stopped (HarnessV4_Four_Plan FOC-70).
           await Promise.race([copies.stopAll(), new Promise((r) => setTimeout(r, 3000).unref())]);
           disposeSpills();

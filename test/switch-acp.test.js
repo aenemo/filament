@@ -220,6 +220,18 @@ describe("Claude Code's turn, its model or effort switched while it runs", () =>
   };
   /** What an upstream's agent was sent, in order: each prompt's words, and its session's model and settings then. @param {string} id */
   const sentTo = (id) => lines(join(dir, `${id}-prompts.jsonl`)).map((p) => ({ text: String(p.text), model: p.model, config: p.config }));
+
+  test("automatic accounts reject an ACP fallback at launch", async () => {
+    for (const [modelId, effort] of [["missing", "high"], ["opus[1m]", "max"]]) {
+      const upstream = up("auto-" + effort);
+      await assert.rejects(bridge.run({
+        upstream, modelId, effort, format: "anthropic", body: bodyOf("wait"), conversationId: upstream.id,
+        signal: new AbortController().signal, onEvent: quiet, beforePrompt: quiet,
+      }), { code: "ACCOUNT_CHANGED" });
+      assert.equal(sentTo(upstream.id).length, 0);
+    }
+  });
+
   /**
    * A `~steps` turn on `modelId` and `effort`, whose switch hands `ask` (a change or none) from as its first step runs,
    * which then ends. `onEvent`: what the test does with each event besides keeping it.
@@ -483,6 +495,41 @@ describe("through the app: Claude Code follows a change of the chat's effort or 
     const words = await reply;
     return { runId, words, pending, sent: sentTo(up).slice(since) };
   };
+
+  // (fails before: yes — the new prompt named the effort change alone)
+  test("pending steers go to Claude at its new effort, in order, and are read there", async () => {
+    const chat = await newChat("cc/sonnet", "low");
+    rmSync(gate("cc"), { force: true });
+    const since = sentTo("cc").length;
+    const { runId, reply } = await turn(chat.id, "~steps");
+    const ids = [];
+    const notes = ["marker-one", "marker-two"];
+    try {
+      await until(() => sentTo("cc").length > since || null, "the turn under way");
+      await settings(chat.at, { model: { effort: "high" } });
+      await step(chat.at);
+      for (const text of notes) {
+        const r = await shim.api(`/api/runs/${encodeURIComponent(runId)}/steer`, { method: "POST", body: { kind: "note", text, from: "harness" } });
+        assert.equal(r.status, 200, await r.clone().text());
+        ids.push((await r.json()).message.id);
+      }
+      assert.ok(!(await runEvents(runId)).some((e) => e.type === "steer-read"));
+    } finally {
+      writeFileSync(gate("cc"), "");
+      await reply;
+    }
+    const sent = sentTo("cc").slice(since);
+    assert.deepEqual(sent.map((s) => s.config?.effort), ["low", "high"]);
+    assert.deepEqual(sent[1].text.match(/marker-\w+/g), notes);
+    const events = await runEvents(runId);
+    assert.deepEqual(events.filter((e) => e.type === "steer-read").flatMap((e) => e.ids), ids);
+    assert.ok(events.findIndex((e) => e.type === "steer-read") > events.findIndex((e) => e.type === "switched"));
+    await (await turn(chat.id, "continue normally")).reply;
+    const later = sentTo("cc").slice(since + 2);
+    assert.equal(later.length, 1);
+    assert.match(later[0].text, /continue normally/);
+    assert.doesNotMatch(later[0].text, /marker-one|marker-two/);
+  });
 
   // (fails before: yes — the server said Claude Code takes a change of its effort at its next turn and refused the step;
   // the turn ran to its end at the level it began on)

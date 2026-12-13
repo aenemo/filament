@@ -83,8 +83,8 @@ test("the words where both kinds are in view say which: a sub-agent, the main ag
   assert.equal(carryOnWords("t3", { resumes: null }), "I sent t3 back to a new agent — carry on.");
   assert.equal(deliveredWords({ deliveries: 1 }), "with 1 message from agents");
   // A flow's start told to the main agent is Filament's word, not an agent's (HarnessV4_OneAgent_Plan OA3, OA-D8).
-  assert.equal(deliveredWords({ deliveries: 1, flowStarts: 1 }), "with the flow you started");
-  assert.equal(deliveredWords({ deliveries: 4, flowStarts: 2, shellExits: 1 }), "with the 2 flows you started and 1 message from agents and 1 background shell exit");
+  assert.equal(deliveredWords({ deliveries: 1, flowStarts: 1 }), "with the workflow you started");
+  assert.equal(deliveredWords({ deliveries: 4, flowStarts: 2, shellExits: 1 }), "with the 2 workflows you started and 1 message from agents and 1 background shell exit");
   assert.deepEqual(OUTCOME_FILTERS.map((f) => f.label), ["All", "Turns", "Agents"]);
   assert.equal(SECTIONS.find((/** @type {any} */ s) => s.id === "agents")?.title, "Engine and agents");
 });

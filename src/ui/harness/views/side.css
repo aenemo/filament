@@ -228,6 +228,12 @@ html.app-frame .zc-sheet.sd-gear-sheet { height: auto; }
 .sd-head > .sd-beside { flex: none; }
 .sd-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .sd-scroll > .sav-body { max-width: 760px; }
+.sd-btw-head { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--text-ui-sm); }
+.sd-btw { max-width: 760px; margin: 0 auto; padding: 20px; line-height: 1.55; overflow-wrap: anywhere; }
+.sd-btw-question, .sd-btw-answer { white-space: pre-wrap; }
+.sd-btw-question { font-weight: 500; }
+.sd-btw-answer, .sd-btw-usage { margin-top: 16px; }
+.sd-btw-usage { font-size: var(--text-ui-caption); color: var(--inst-label-2); }
 .sd-asks { flex: none; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 20px 8px; box-sizing: border-box; }
 /* A call that waits for you scrolls in the room a short window leaves, the box whole under it. */
 .sd-asks:not(.hidden) { flex: 0 1 auto; min-height: 0; overflow-y: auto; }

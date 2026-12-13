@@ -20,7 +20,7 @@ export function concepts() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf,
   } = /** @type {any} */ (ui);
 
@@ -216,7 +216,7 @@ export function guide() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf, getStarted, startFacts,
   } = /** @type {any} */ (ui);
 
@@ -279,7 +279,7 @@ export function docs() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf,
   } = /** @type {any} */ (ui);
 

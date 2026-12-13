@@ -1044,12 +1044,19 @@ export function agentHomeVar(u) {
 export function agentOwnInstructions(u, env = {}) {
   if (u?.type === "cursor-sdk") return null;
   const own = currentAgent(u)?.ownInstructions;
-  if (!own) return null;
+  return own ? { own, folder: agentAccountFolder(u, env) } : null;
+}
+
+/** The profile folder the agent will read, including an override in its launch environment.
+ * @param {Parameters<typeof agentLaunchEnv>[0]} u
+ * @param {Record<string, unknown>} [env] */
+export function agentAccountFolder(u, env = {}) {
   const name = agentHomeVar(u);
+  if (!name) return null;
   const all = { ...env, ...agentLaunchEnv(u) };
-  const key = name ? (process.platform === "win32" ? Object.keys(all).findLast((k) => k.toUpperCase() === name.toUpperCase()) : name) : null;
+  const key = process.platform === "win32" ? Object.keys(all).findLast((k) => k.toUpperCase() === name.toUpperCase()) : name;
   const set = key ? all[key] : null;
-  return { own, folder: typeof set === "string" && set.trim() ? set.trim() : null };
+  return typeof set === "string" && set.trim() ? set.trim() : null;
 }
 /**
  * An ACP upstream's names for the common modes (agent, plan, ask), read as each turn sets its mode: the catalogue's for

@@ -8,7 +8,7 @@
 // Nothing here guesses: what an agent didn't say stays unsaid.
 import { readFileSync } from "node:fs";
 import { isAgentUpstream } from "../core/schema.js";
-import { mergeWindows, modelGroups, SAME_PERIOD_MS, sameIdentity } from "../core/agent-limits.js";
+import { bounds, claudeScope, mergeWindows, modelGroups, SAME_PERIOD_MS, sameIdentity } from "../core/agent-limits.js";
 
 /** @typedef {import("../core/agent-limits.js").Identity} Identity */
 /** @typedef {import("../core/agent-limits.js").PlanWindow} PlanWindow */
@@ -32,6 +32,7 @@ const WARN_PERCENT = 80;
  * knew said it, and `plan`, the plan's name as a report of its usage gave it, which names no login (AccountReport).
  * @typedef {{ identity: Identity | null, identityAt: number | null, identitySource: string | null,
  *   windows: KeptWindow[], extra: ExtraUsage | null, credits: Credits | null, resetCredits: ResetCredits | null,
+ *   extraReading?: { source: string, at: number }, creditReading?: { source: string, at: number },
  *   reached: string | null, noWindows: string | null, at: number, everyModel?: boolean, plan?: string | null }} KeptAccount
  */
 
@@ -92,6 +93,8 @@ const blank = (at) => ({ identity: null, identityAt: null, identitySource: null,
 const letGoOfPlan = (a) => {
   Object.assign(a, { windows: [], extra: null, credits: null, resetCredits: null, reached: null, noWindows: null });
   delete a.everyModel;
+  delete a.extraReading;
+  delete a.creditReading;
   delete a.plan;
 };
 
@@ -156,24 +159,39 @@ export function createAgentAccounts({ file = null, write = null, log = () => {},
     if (r.whole && !r.windows?.length) {
       a.windows = [];
       a.extra = null;
+      delete a.extraReading;
       delete a.everyModel;
     } else if (r.windows?.length) {
-      const heard = new Set(r.windows.map((w) => w.id));
+      const heard = new Map(r.windows.map((w) => [w.id, w]));
       // A whole reading's windows are the plan's: one it no longer names is gone.
-      a.windows = mergeWindows(r.whole ? a.windows.filter((w) => heard.has(w.id)) : a.windows, r.windows).map((w) => {
+      a.windows = mergeWindows(a.windows, r.windows, r.whole).map((w) => {
         const kept = /** @type {KeptWindow | undefined} */ (a.windows.find((k) => k.id === w.id));
-        if (!heard.has(w.id)) return /** @type {KeptWindow} */ (w);
+        const next = heard.get(w.id);
+        if (!next) return /** @type {KeptWindow} */ (w);
+        // A reset time by itself cannot confirm an older share or refusal.
+        if (kept && next.usedPercent == null && next.status == null && (w.usedPercent != null || w.status != null))
+          return { ...w, at: kept.at, source: kept.source, readings: kept.readings };
         const readings = [...(kept?.readings || [])];
         const lastR = readings[readings.length - 1];
-        if (w.usedPercent != null && (!lastR || lastR.usedPercent !== w.usedPercent || lastR.resetsAt !== w.resetsAt))
+        if (next.usedPercent != null && w.usedPercent != null && (!lastR || lastR.usedPercent !== w.usedPercent || lastR.resetsAt !== w.resetsAt))
           readings.push({ at: t, usedPercent: w.usedPercent, resetsAt: w.resetsAt });
         return { ...w, at: t, source: r.source, readings: readings.slice(-READINGS) };
       });
     }
     // Each of Claude's channels says its own part of its extra usage (core/agent-limits.js ExtraUsage): what one says
     // joins what the other said.
-    if (r.extra) a.extra = { ...a.extra, ...r.extra };
-    if (r.credits) a.credits = r.credits;
+    if (r.extra) {
+      a.extra = { ...a.extra, ...r.extra };
+      // An event about whether extra usage is on says nothing about its monthly figures.
+      if (r.extra.spent !== undefined && r.extra.limit !== undefined && r.extra.currency !== undefined)
+        a.extraReading = { source: r.source, at: t };
+      else if (r.extra.spent !== undefined || r.extra.limit !== undefined || r.extra.currency !== undefined)
+        delete a.extraReading;
+    }
+    if (r.credits) {
+      a.credits = r.credits;
+      a.creditReading = { source: r.source, at: t };
+    }
     if (r.resetCredits) a.resetCredits = r.resetCredits;
     if (r.reached !== undefined) a.reached = r.reached;
     if (r.everyModel !== undefined) a.everyModel = r.everyModel;
@@ -238,12 +256,13 @@ export function createAgentAccounts({ file = null, write = null, log = () => {},
     const t = now();
     const windows = a.windows.map((w) => {
       const { readings, ...rest } = w;
-      return { ...rest, state: windowState(w, t), pace: paceOf(w, t) };
+      return { ...claudeScope(w.id, w.label), ...rest, state: windowState(w, t), pace: paceOf(w, t) };
     });
     const fullest = windows
       .filter((w) => w.state !== "reset")
       .sort((x, y) => RANK[y.state] - RANK[x.state] || (y.usedPercent ?? 0) - (x.usedPercent ?? 0))[0];
-    const spent = windows.filter((w) => w.state === "spent" && !w.models?.length);
+    const exhausted = windows.filter((w) => w.state === "spent" && !w.models?.length);
+    const spent = exhausted.filter((w) => bounds(w, null));
     const groups = modelGroups(windows);
     const groupsSpent = !!a.everyModel && groups.length > 0 && groups.every((g) => g.spent);
     // The whole account's spent windows each free it as the last resets; its groups, as the first is free.
@@ -256,7 +275,7 @@ export function createAgentAccounts({ file = null, write = null, log = () => {},
     // otherwise.
     const reached = a.reached === "rate_limit_reached" && a.windows.some((w) => w.resetsAt != null && w.resetsAt > a.at && w.resetsAt <= t) ? null : a.reached;
     // A window spent past which extra usage pays still reads spent; the account has room.
-    const covers = spent.length > 0 && extraCovers(a.extra, spent);
+    const covers = (spent.length > 0 || groups.some((g) => g.spent)) && extraCovers(a.extra, exhausted);
     return {
       // The plan a usage report named is whoever is signed in's, where their identity names none.
       identity: a.identity && a.identity.kind !== "none" && !a.identity.plan && a.plan ? { ...a.identity, plan: a.plan } : a.identity,
@@ -265,11 +284,13 @@ export function createAgentAccounts({ file = null, write = null, log = () => {},
       identitySource: a.identitySource,
       windows,
       fullest: fullest?.id ?? null,
-      spent: (spent.length > 0 && !covers) || !!reached || groupsSpent,
+      spent: ((spent.length > 0 || groupsSpent) && !covers) || !!reached,
       extraCovers: covers,
       freeAt,
       extra: a.extra,
       credits: a.credits,
+      ...(a.creditReading && { creditReading: a.creditReading }),
+      ...(a.extraReading && { extraReading: a.extraReading }),
       resetCredits: a.resetCredits,
       reached,
       noWindows: a.noWindows,
@@ -311,6 +332,8 @@ export function createAgentAccounts({ file = null, write = null, log = () => {},
 const stripTimes = (a) => ({
   ...a,
   identityAt: null,
+  creditReading: a.creditReading?.source,
+  extraReading: a.extraReading?.source,
   at: 0,
   windows: a.windows.map((w) => ({ ...w, at: 0, readings: w.readings.map((r) => ({ ...r, at: 0 })) })),
 });

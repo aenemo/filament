@@ -73,7 +73,7 @@ describe("the envelopes' words", () => {
     assert.deepEqual([envelopeWords(team, { alone: true }).state, envelopeWords(team, { alone: true }).opened], ["Not opened in this run", false], "a thread's card knows only its run");
     assert.equal(envelopeWords(scout, { alone: true }).state, "Opened at step 2");
     assert.equal(envelopeFrom({ description: 'the flow "Ship it"', via: "flow" }), 'the flow "Ship it"');
-    assert.equal(envelopeFrom({ description: "", via: "flow" }), "a flow");
+    assert.equal(envelopeFrom({ description: "", via: "flow" }), "a workflow");
     assert.equal(envelopeFrom({ description: "" }), "another agent");
     assert.equal(envelopeOpenedWords({ n: 7, description: "Old one", by: "wait" }), "The agent opened envelope 7, from “Old one”, as it waited: its report joined the conversation here");
     assert.equal(envelopeOpenedWords({ n: 3, description: "the Bug Hunter team", via: "team", by: "tool" }), "The agent opened envelope 3, from the Bug Hunter team: its report joined the conversation here");

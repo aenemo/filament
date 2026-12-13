@@ -268,6 +268,7 @@ describe("another machine's agents' fence", () => {
     assert.deepEqual([j.machine?.id, j.device?.scope, j.viewer], [there.machine.id, "agent", "remote"]);
     assert.deepEqual(j.takes, [...AGENT_TAKES]);
     assert.ok(AGENT_TAKES.includes("mode"), "a chat's mode by its name");
+    assert.ok(AGENT_TAKES.includes("codex-speed"), "a worker's Codex speed");
     // (fails before: yes — the swarm's review of 11-10: its shells' programs were said by their paths, a user's folder in them)
     assert.deepEqual(Object.keys(j.system.shell).sort(), ["kind", "name"], "a shell by its kind and name alone");
     assert.ok(j.system.powershell === null || Object.keys(j.system.powershell).sort().join() === "kind,name");

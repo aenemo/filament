@@ -342,6 +342,8 @@ describe("the page's send (startThere)", () => {
     const tune = runOnTune("high", { "model.fast": true, "model.window": 1_000_000, "model.thinking.budget": 16000, "model.other": 1 }, null, true);
     assert.deepEqual(tune, { effort: "high", fast: true, window: 1_000_000, thinking: 16000 });
     assert.deepEqual(runOnTune("", {}), {});
+    assert.deepEqual(runOnTune("", { "model.codexSpeed": "standard" }), { codexSpeed: "standard" });
+    assert.deepEqual(runOnTune("", { "model.codexSpeed": "fast" }, { "model.codexSpeed": "inherit" }), { codexSpeed: "inherit" });
     // (fails before: yes — the second read of x84: an untouched chat's effort, this machine's defaults' level on its
     // chip, was pinned there, and Auto picked went as nothing, so that machine's defaults won over it)
     assert.deepEqual(runOnTune("high", {}), {}, "untouched: that machine's own defaults decide");

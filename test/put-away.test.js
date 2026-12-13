@@ -103,7 +103,7 @@ test("a page put away closes each stream it holds, once; one released first is l
 
 // The pages boot a DOM at import: their holds are read from the source.
 // (fails before: yes — none of them let go of its stream when the page was put away)
-test("the page's other streams are held as they open and released as they end: the turn's reply, the console's events, a request of the Playground's or the Assistant's, a terminal", () => {
+test("the page's other streams are held as they open and released as they end: the turn's reply, the console's events, a Playground request, a terminal", () => {
   const read = (/** @type {string} */ p) => readFileSync(p, "utf8");
   const app = read("src/ui/harness/app.js");
   const send = app.slice(app.indexOf("async function sendMessage("), app.indexOf("/** One message into a run's mailbox"));
@@ -120,9 +120,6 @@ test("the page's other streams are held as they open and released as they end: t
   const lab = read("src/ui/pages/lab.js");
   assert.match(lab, /aborter = new AbortController\(\);[^\n]*\n\s*\/\/[^\n]*\n\s*const letGo = holdWhileShown\(\(\) => aborter\?\.abort\(\)\);/);
   assert.match(lab, /letGo\(\); sendBtn\.disabled = false; stopBtn\.classList\.add\("hidden"\);/);
-  const assistant = read("src/ui/pages/assistant.js");
-  assert.match(assistant, /A\.aborter = new AbortController\(\);\s*\/\/[^\n]*\n\s*const letGo = holdWhileShown\(\(\) => A\.aborter\?\.abort\(\)\);/);
-  assert.match(assistant, /letGo\(\); live\.remove\(\); setBusy\(false\);/);
   // A terminal's stream is its view's, which the Terminal pane and the sign-in sheet both show (HarnessV3-ACP AC3-7).
   const terminal = read("src/ui/harness/lib/xterm.js");
   assert.match(terminal, /const ws = new WebSocket\([^\n]*\n\s*(\/\/[^\n]*\n\s*)+let putAway = false;\s*const letGo = holdWhileShown\(\(\) => \{\s*putAway = true;\s*ws\.close\(\);\s*\}\);/);

@@ -80,25 +80,23 @@ and (with `--open`) opens the harness once a model can answer, the console's Hom
 do not start it by hand at all: the desktop app starts it, keeps it running and can start at logon (see
 [The desktop app](#the-desktop-app)).
 
-**The welcome tour.** The first time the harness opens on a data folder with no chat yet, and every time it opens while
-nothing can answer — no coding agent connected and no model listed —, the welcome tour opens over it and sets Filament up step by step: ten steps on a rail at its left, in three groups — *Set up*: **Welcome**,
-**Connect a model**, **Default model**, **How it asks**, **Memory**, **Your chats**, **Your work**; *Discover*: **Agents**,
-**Everything else**; *Start*: **Ready** — any one a click away, with Previous, Next (a quiet Finish on the last, where
-there is nothing left to skip), Skip for now, and ← → between them; it opens on Next, so Enter goes on. Each step says why it matters and writes the real setting, the one Settings shows; under each
-step's name the rail says what is set (*3 models*, *Opus 5.5 · High*, *Edit automatically*, *On*, *42 chats found*…).
-- **Welcome:** what Filament is in three lines; the rail beside it is the steps ahead.
-- **Connect a model:** whether anything can answer yet, in a line read again as you connect. Then the coding agents
-  found on this computer, each connected and signed in on the spot (the sign-in's own sheet opens, and the tour comes
-  back as it closes), or installed; Look again reads them anew. Or your own key: every option Settings › Providers'
-  Add a provider has, as its own tiles in its order (OpenAI Compatible, Anthropic Compatible, OpenAI, Anthropic, Google
-  Gemini, then the rest by name), Qoder's sign-in aside. A tile picked asks what it needs: a compatible one its
-  address and a key only if the server asks for one, a provider with several plans its plan, one whose address takes a
-  value (a workspace) that value. Added and tried at once (✓ it answers, with its models; ✗ why not), the keys already
-  added said saved, masked. Connect is a quiet button; a sign-in, the one thing yours to do, stands out.
-- **Default model:** the composer's model picker with the message box's own effort chip beside it — its levels, Auto,
-  and what each means — on the model new chats start on: Settings › General's *New chats start on*; Use the default goes
-  back to the model the message box had last. The effort it sets is your defaults' (`model.effort`), which every new
-  chat starts from. With nothing to answer yet, it leads back to Connect a model.
+**The welcome tour.** Filament opens the tour the first time you open the harness with no chats. It also opens
+when no coding agent is connected and no model is listed. The eleven steps are grouped under *Set up*, *Discover*
+and *Start*. Select any step, use **Previous** and **Next**, or press ← and →. **Skip for now** closes the tour.
+Open it again with `/welcome` to resume where you left off. Each change takes effect in Settings as you make it.
+
+- **Welcome** introduces Filament.
+- **Coding agents** lets you use an existing subscription through a supported agent such as Claude Code or Codex.
+  Choose **Connect** and sign in if prompted. No provider API key is needed. The tour returns to this step after
+  sign-in or installation. **Look again** checks for newly installed agents.
+- **BYOK (optional)** means *Bring your own key*. If your agent is ready, choose **Next** to continue without
+  entering a key. To use a provider instead, pick a tile, choose a plan if asked, and enter the key. For a compatible
+  server, enter its address and a key only if it needs one. **Add and test** checks the connection and shows the
+  model count or the reason it failed. Saved keys appear masked. The tiles follow Settings › Providers, with OpenAI
+  Compatible and Anthropic Compatible first, then OpenAI, Anthropic, Google Gemini and the rest by name.
+- **Default model** uses the same picker and effort control as the message box. Select the model new chats start
+  on or use the default to keep the last model you used. Effort sets `model.effort` in your defaults. If there
+  are no models yet, you can return to either connection page.
 - **How it asks:** the four modes as cards, from the least the agent may do to the most — Read-only, Ask before
   changes, Edit automatically (Filament's default), Full access, warned of — the one new chats start in lit; a pick
   writes Settings › Permissions' *New chats start in*.
@@ -129,8 +127,9 @@ step's name the rail says what is set (*3 models*, *Opus 5.5 · High*, *Edit aut
   may bring in by itself — Builder and Reviewer always, your other agents ticked here as in Library › Agents.
 - **Everything else:** the rest of Filament by area — Plan and run, Agents, Your code, Memory and Spaces, Everywhere —
   each card saying where it is, an example to try where one fits; an example picked goes into the message box.
-- **Ready:** what you set — what answers, where new chats start, how they ask, memory, your chats, the first chat's folder — each
-  with **Change**, and **Start your first chat**, on that model and in that folder; or one of three examples.
+- **Ready** shows how many models can answer. Use **Change** beside **Coding agents** or **BYOK (optional)** to
+  revisit that connection. Check the default model, permissions, memory, chats and folder, then choose **Start your
+  first chat** or try an example.
 
 Finished, skipped or closed, it does not open by itself again for that data folder (`ui.welcome.seen`), in the app or
 a browser — unless nothing can answer yet: then it opens each time the harness does, until something is connected. The command center's **Welcome tour** (Ctrl+K), the help menu's, and `/welcome` open it again, at the step
@@ -164,26 +163,27 @@ did not type.
 | `filament setup` | Set Filament up at a terminal, a step at a time, each one skippable: start Filament if none runs; connect and sign in the coding agents you have (Claude Code, Codex…); add a provider's API key, typed as stars; memory on or off and the cheap side model it learns with — and why it wants one; then where it stands, and the harness opened, paired as `filament open` pairs it. |
 | `filament status` | Whether Filament runs, where and since when, how many models can answer, the keys (masked at a terminal; to an agent's shell or a script only `set`), the coding agents and who each is signed in as, and memory. `--json` also says its ways in over https as they stand: `network` (asked for, the port it listens on, why not) and `tailnet` (asked for, served, why not). |
 | `filament keys` · `keys add [provider]` · `keys show <id>` · `keys set <id> <field> <value>` · `keys test <id>` · `keys remove <id>` | Your providers and their keys. `add` asks which provider, listed as Add a provider lists them (or takes its id: `openai`, `anthropic`, `gemini`, `openrouter`…); `openai-compatible` or `anthropic-compatible`, the first two, adds a server that speaks that API at its address (`--address`, asked where not given), with a key only where one is typed or piped in and its host's word as its prefix unless `--prefix` names one. Else its plan where it has several (`--plan`), its models' prefix (`--prefix`), its name, what the model picker calls it (`--name`; left out, the provider's, as *Anthropic 2* where you have one already; a name another has is refused with a free one, which a terminal offers), and the key, typed as stars — or reads it from stdin with `--key-stdin`; a key is never taken from the command line, which a shell's history keeps. It then asks the provider whether the key works (`--no-test` skips that). `show` says one provider's fields (its address, whether its key is set, its prefix, billing, the models it hides, the routes that name it); `set` changes one as Settings › Providers does: `name`, `enabled` (on or off), `baseUrl`, `type`, `billing` (metered, plan or default), `authStyle`, `wireApi`, `modelsPath`, `discoverModels`, `hiddenModels` and `models` (names with commas, or none), `prefix`. `keys set <id> key` takes a new key typed as stars or piped in (`--key-stdin`); `keys set <id> headers --json-stdin` takes headers from stdin by name (null takes one out), their values never said back. An address moved while its key is kept is the person's press while the desktop app runs. `remove` asks first (`--yes` does not); a provider a route names stays, said with the routes, until `--also` removes them with it. `keys` alone (or `keys list`) lists them, each key masked at your terminal and only `set` to an agent's shell or a script. |
-| `filament agents` · `agents limits` · `agents connect <id>` · `agents sign-in <id>` · `agents check <id>` · `agents sign-out <id>` · `agents install <id>` · `agents off <id>` · `agents detect` · `agents account add\|rename\|on\|off\|remove <id>` | Your coding agents. `limits` says each account on and where its plan stands, as Library › **Accounts & limits** does: its fullest window and when it resets, spent and when it is free again, signed out (with the line that signs it in), not installed here (with the line that installs its agent), or nothing said yet; then how many accounts can run a turn now. `account add <id> <name>` adds another account beside the agent's Default as Settings › Coding agents' **Add account** does — with a folder of its own where the agent keeps its login in one, none of its Default's keys (neither one pasted at a sign-in nor a variable of its environment whose name ends in KEY, TOKEN, SECRET, PASSWORD, PASSWD or CREDENTIALS, as `ANTHROPIC_API_KEY` does; `MAX_THINKING_TOKENS` goes with it), and a name no other account of the agent has, never Default; an agent turned off takes none until it is connected again, and one whose accounts were each turned off takes one beside them: `sign-in <id> --account <name>` signs it in next. `account rename`, `on` and `off` (off keeps its sign-in and runs nothing on it) and `remove` (asks first; `--yes` does not) take `--account <name>`; the Default keeps its name and stays, and `agents off` turns the agent off. `sign-in` opens the agent's page in your browser and waits for it (a code to type there, where it has one), or gives you the line to run in a terminal and checks once you press Enter; `--way` picks a sign-in where it has several, and a key's way (`--way api-key`) asks for the key, typed as stars, or takes it piped in with `--key-stdin`; `--no-open` only prints the page's address. `sign-in`, `check` and `sign-out` take `--account <name or id>` for an account other than the Default. Over SSH, or on a server with no display, it opens nothing and prints the page: for Codex pick ChatGPT on another device (`--way chatgpt-code`) and type its code in any browser; Claude Code's line runs in another SSH terminal. |
+| `filament agents` · `agents limits` · `agents connect <id>` · `agents sign-in <id>` · `agents check <id>` · `agents sign-out <id>` · `agents install <id>` · `agents off <id>` · `agents detect` · `agents account add\|rename\|on\|off\|remove <id>` · `agents account workers codex share\|block --account <name>` | Your coding agents. `filament agents` shows the worker history setting for each Codex account. `share` allows worker threads to appear in that profile’s Recents. `block` prevents further worker turns on the shared profile. `limits` says each account on and where its plan stands, as Library › **Accounts & limits** does: its fullest window and when it resets, spent and when it is free again, signed out (with the line that signs it in), not installed here (with the line that installs its agent), or nothing said yet; then how many accounts can run a turn now. `account add <id> <name>` adds another account beside the agent's Default as Settings › Coding agents' **Add account** does — with a folder of its own where the agent keeps its login in one, none of its Default's keys (neither one pasted at a sign-in nor a variable of its environment whose name ends in KEY, TOKEN, SECRET, PASSWORD, PASSWD or CREDENTIALS, as `ANTHROPIC_API_KEY` does; `MAX_THINKING_TOKENS` goes with it), and a name no other account of the agent has, never Default; an agent turned off takes none until it is connected again, and one whose accounts were each turned off takes one beside them: `sign-in <id> --account <name>` signs it in next. `account rename`, `on` and `off` (off keeps its sign-in and runs nothing on it) and `remove` (asks first; `--yes` does not) take `--account <name>`; the Default keeps its name and stays, and `agents off` turns the agent off. `sign-in` opens the agent's page in your browser and waits for it (a code to type there, where it has one), or gives you the line to run in a terminal and checks once you press Enter; `--way` picks a sign-in where it has several, and a key's way (`--way api-key`) asks for the key, typed as stars, or takes it piped in with `--key-stdin`; `--no-open` only prints the page's address. `sign-in`, `check` and `sign-out` take `--account <name or id>` for an account other than the Default. Over SSH, or on a server with no display, it opens nothing and prints the page: for Codex pick ChatGPT on another device (`--way chatgpt-code`) and type its code in any browser; Claude Code's line runs in another SSH terminal. |
 | `filament models` | The models a chat can run on, each as the message box takes it. |
 | `filament routes` · `routes show <model>` · `routes backups <model> <provider>=<model there> …` | Whether failover is on, the models with backups (where each goes first, then its backups in order) and the routes set in the console; one model's; a model's backups set as **Backups ›** in Settings › Providers sets them (`--none`: none). A backup is a provider's API, never a coding agent. Failover is `filament settings set rules.resilience.failover true`; the console's own routes stay the console's. |
 | `filament space issues --project <folder, name or id>` | Read the issues on this board, with their last service statuses, board columns and local moves. Add `--json` for cards and counts. |
 | `filament space [settings]` · `space set model\|effort\|asks <value>` · `space routines` · `space routine <id> [model <name>]`, with `--project <folder, name or id>` | Settings › Space from the command line: the model every Space's agents run on where a Space sets none, its effort and what an app's ask does (`ask`, `run` or `chat`); with `--project`, one Space's own, as its ⋯ › **Space settings…** sets them (`--unset` takes one away). `routines` lists a Space's routines and watchers with the model each runs on; `routine <id> model <name> [--effort <level>]` picks a routine's model as its sheet does (`--unset`: its Space's). A model that names a coding agent's mode, and `asks run`, are the person's press while the desktop app runs; a routine is proposed and switched on on its card. |
 | `filament memory` · `memory on` · `memory off` · `memory model <name, auto or off>` | Memory, and the model it learns with (`off`: it learns nothing from finished sessions, and still records them). |
-| `filament chats` · `chats archived` · `chats stop\|archive\|unarchive\|detach\|pin\|unpin <id>` · `chats archive <id> --threads` · `chats rename <id> <title>` · `filament chat [--chat <id>] [--model <name>] [--folder <path>] <message>` | Your newest chats (pinned ones marked, a thread as `(thread of <its lead's id>)` and a lead with how many threads it started; `--json` gives `threadOf` and `threads`; `archived` lists the archived); one's turn stopped (`--force`: Force stop), archived or back, pinned or let go, or renamed, as the sidebar and Stop do (deleting one stays the harness's). `archive` is the page's Archive: a thread's own folder put away and its branch kept, unless it holds uncommitted work; a chat with threads goes alone (Only this chat), the command saying how many stay, and `--threads` takes every thread under it too (Archive all), which `unarchive` brings back with it and names. `detach` makes a thread a chat of its own, its folder and branch kept; a chat that is no thread is refused (exit 2). Send one its message (a new chat where `--chat` names none, on `--model` or else the model new chats start on while the picker offers it), the reply printed as it comes. The message may come on stdin, and goes as typed, past the questions a send can ask in the harness. Where the agent asks you something — a permission, a question, a sub-agent's call — at a terminal it is asked there, its answers numbered, and the turn goes on; with no terminal (or a form of several questions) the command says so and ends (exit 4), naming the ask's id: answer it in the harness, where the turn waits, or by `POST /api/sessions/<chat>/asks/<ask>/answer`. Ctrl+C stops watching; the turn goes on. A thread that runs on another machine takes no message here: `filament chat` says where it runs and ends (exit 1, not 5), and you write in it on that machine. |
+| `filament chats move <id>` with `--project <id, name or folder>`, `--outside` or `--undo` | Preview the move or undo. Check the folder, settings and memories, then repeat the same command with `--confirm <value>` using the value shown. With `--json`, use `version` for a move or `undo` for Undo. |
+| `filament chats` · `chats archived` · `chats stop\|archive\|unarchive\|detach\|pin\|unpin <id>` · `chats archive <id> --threads` · `chats rename <id> <title>` · `filament chat [--chat <id>] [--model <name>] [--folder <path>] <message>` | Your newest chats (pinned ones marked, a thread as `(thread of <its lead's id>)` and a lead with how many threads it started; `--json` gives `threadOf` and `threads`; `archived` lists the archived); one's turn stopped (`--force`: Force stop), archived or back, pinned or let go, or renamed, as the sidebar and Stop do (deleting one stays the harness's). `archive` is the page's Archive: a thread's own folder put away and its branch kept, unless it holds uncommitted work; a chat with threads goes alone (Only this chat), the command saying how many stay, and `--threads` takes every thread under it too (Archive all), which `unarchive` brings back with it and names. `detach` makes a thread a chat of its own, its folder and branch kept; a chat that is no thread is refused (exit 2). A plain new chat starts in **No Project**. For coordinated worktrees use the same `--folder` as the repository preview. If omitted, the source is the terminal folder locally or the newest chat’s folder on the remote machine. For local chats, `--folder .` uses your terminal folder. With `--machine`, use `--folder <full path there>`. The remote server resolves relative paths from its own working folder. Send one its message (a new chat where `--chat` names none, on `--model` or else the model new chats start on while the picker offers it), the reply printed as it comes. The message may come on stdin, and goes as typed, past the questions a send can ask in the harness. Where the agent asks you something — a permission, a question, a sub-agent's call — at a terminal it is asked there, its answers numbered, and the turn goes on; with no terminal (or a form of several questions) the command says so and ends (exit 4), naming the ask's id: answer it in the harness, where the turn waits, or by `POST /api/sessions/<chat>/asks/<ask>/answer`. Ctrl+C stops watching; the turn goes on. A thread that runs on another machine takes no message here: `filament chat` says where it runs and ends (exit 1, not 5), and you write in it on that machine. |
 | `filament threads <chat>` · `threads letters <chat>` · `threads start <chat> --brief <words> [--title <t>] [--as <orchestrator or agent>] [--model <m>] [--provider <p>] [--effort <level>] [--folder <path>] [--on-machine <name>] [--notify] [--yes] [--copy]` · `threads back <thread>` | A chat's lead, and each thread its agent started: its id and title, whether it waits on you, is at work or rests, the machine it runs on where that is another (its state there, and why where that machine does not answer or it is out of reach), its own branch (for one on another machine, the branch its work comes back onto here), whether it is archived (`--json` gives them whole). `letters` lists the chat's letters with its threads and its lead: when, from or to whom, the subject and the first words. `start` starts a thread of that chat as its agent's thread tool does, with every field the tool takes (`--on-machine` is the tool's `machine`, since `--machine` names the Filament a command talks to), held to the tool's checks: the chat's switch for the thread tool, the starts each message of yours allows, how deep threads go. No turn runs to ask you, so your yes comes on the command line: `--yes` for a folder the chat's mode and rules would ask about, as they would its agent's write there (without it the command says which folder and ends, exit 2; one they refuse, in Read only or by a deny rule, stays refused), `--copy` for a project's first copy to another machine (without it the command says how many files and how big, and ends, exit 2). While the desktop app runs on this computer, a copy goes on your press alone, as Run on's send does: ask for the thread in the chat, whose card asks you, or start it from a device paired with full control. A refused start ends with exit 1, never 5: none reads as a busy chat. Once started, it says how to write in the thread: `filament chat --chat <id>`, or on its machine for one there; the chat's agent is told of it once, with its next turn. `back` brings what a thread on another machine changed there onto its branch here now, as Bring back does, waiting for that machine an hour at most: it says what came (git's conflict markers, files kept off the branch) or that nothing new came; exit 2 for a chat that is no thread on another machine, 1 where it keeps no branch here or that machine refuses until its next turn ends, 5 where it was cut short (asked again later). An agent's shell reads a chat's threads unasked; its letters, `back` and a start are judged as any command it runs. A letter is written by a chat's agent, with its envelope tool. |
 | `filament desk map [--json]` | Lists saved desktop connections and incoming app and agent access on this computer. To check live routes, load and available models, open **Settings › Remote access › Machine map** on the local desktop and choose **Refresh**. Select machines and choose **Review links** to preview them. **Allow agents** lets agents start chats and run commands as you on that machine. It also enables Run on. Each approval takes effect individually. Closing the map leaves all approved links in place. |
 | `filament desk` · `desk hide <machine>` · `desk show <machine>` | The other machines this computer's desktop app drives (read from its own machines file), each with whether its chats and threads are listed in the app's left bar — every machine's are by default —, `--json` too. `hide` leaves a machine's chats out of the bar, Now, Needs you and Ctrl+K, as the left bar's Machines, its **⋯** in the machines menu and its **Left bar** pill in Settings › Remote access do; `show` lists them again. A machine is named by its name or its id; a name two machines share is refused with their ids, and one left out that the app no longer drives is said and shown again by its id. It moves the data folder's `ui.desk.hidden` against the setting as it stands, so a move made meanwhile elsewhere holds. It is this computer's left bar: `--machine` is refused. An agent's shell lists them unasked; `hide` and `show` are judged as any command it runs. |
 | `filament settings get <path>` · `settings set <path> <value>` | One setting by its path, as Settings' rows name it (`memory.enabled`, `telemetry.enabled`…), and the request rules the console's Rules page sets (`rules.resilience.failover`, `rules.cache.ttl`; a pattern is checked before it is kept). A credential is never set here, nor the headers every request is sent with (`rules.headers.set`). |
 | `filament library agents` · `library agents show\|add\|edit\|remove\|use <tag>` | Library › Agents from the command line: the worker agents, then the orchestrators. `add` makes a saved agent (`--name`, `--good-for`, `--thinks`, `--may read\|copy\|edit`, `--models a,b` first choice first, `--sees none\|folded\|window`, `--tools-off`, `--may-run`, `--from <tag>` to copy one), or with `--orchestrator` an orchestrator (`--models` its backing models, `--workers-models a,b`, `--ask <tags>\|none\|default`, `--parallel on\|off`); `edit` takes the same flags, and a shipped one `--put-back <fields>` or `--reset`; `--json-stdin` hands in the whole card as JSON (each model's effort, an orchestrator's per-worker overrides). `use <tag> on\|off` is the page's *Your agent may use it*, for worker agents. `remove` asks first (`--yes` does not). What the Library's page weighs is weighed here: a card that runs commands unasked, one more agent your agent may use by itself, and an orchestrator given more workers to ask or its file-editing workers side by side are your press while the desktop app runs. |
-| `filament library connectors` · `library skills` · `library plugins` · `library flows`, each `list`, `show` and the rest, with `--chat <id>` or `--project <folder, name or id>` (else every chat) | Connectors (MCP servers), skills and plugins at a place, and the saved flows, from the command line. `connectors add <name> --command <program> --args a,b` (the program alone; its arguments in `--args`, a JSON list where one holds a comma or starts with `--`) or `--url <address>` (`--type sse`, `--note`, `--tools-off a,b`: its tools no agent is given) adds one; its env and headers, which may hold keys, go on stdin alone (`--json-stdin`), and `show` never says their values; `edit` keeps what it does not name (env and headers by name, `null` taking one out; `--note ""` clears the note, `--tools-off ""` gives every tool back); `on`, `off`, `inherit` (the place's switch taken back alone), `test` (connects and lists its tools), `remove` (on one that comes from beneath, all the place says of it: its switch, account, loading and note), `tidy` (takes out of the place's list what its chats cannot read). `where <name>`, for skills and plugins too, says where it stands at every place (all chats, each Space, each project), and why. `skills add --path <folder>`, `--git <repository>` or `--make <name>` (added off, as on the page; `--on` turns it on where it is added), `skills write <name> < SKILL.md`, `on`, `off`, `inherit`, `update`, `remove`. `plugins` says where each is on (at `--chat` or `--project`, there), `plugins on\|off\|inherit <id>`. `flows draft <key> --chat <id> <goal>` puts a saved flow in a chat as a draft, whose Start stays yours. Removals ask first (`--yes`). A connector added, changed (but for its note), switched on or tested, and a plugin switched on, are your press while the desktop app runs, as on their pages — so is a removal, a reset or a fix that starts a server there or beneath (one switched off at the place, or one a list the chats could not read held back); sign-ins and installs stay the pages'. |
+| `filament library connectors` · `library skills` · `library plugins` · `library workflows`, each `list`, `show` and the rest, with `--chat <id>` or `--project <folder, name or id>` (else every chat) | Connectors (MCP servers), skills and plugins at a place, and the saved workflows, from the command line. `connectors add <name> --command <program> --args a,b` (the program alone; its arguments in `--args`, a JSON list where one holds a comma or starts with `--`) or `--url <address>` (`--type sse`, `--note`, `--tools-off a,b`: its tools no agent is given) adds one; its env and headers, which may hold keys, go on stdin alone (`--json-stdin`), and `show` never says their values; `edit` keeps what it does not name (env and headers by name, `null` taking one out; `--note ""` clears the note, `--tools-off ""` gives every tool back); `on`, `off`, `inherit` (the place's switch taken back alone), `test` (connects and lists its tools), `remove` (on one that comes from beneath, all the place says of it: its switch, account, loading and note), `tidy` (takes out of the place's list what its chats cannot read). `where <name>`, for skills and plugins too, says where it stands at every place (all chats, each Space, each project), and why. `skills add --path <folder>`, `--git <repository>` or `--make <name>` (added off, as on the page; `--on` turns it on where it is added), `skills write <name> < SKILL.md`, `on`, `off`, `inherit`, `update`, `remove`. `plugins` says where each is on (at `--chat` or `--project`, there), `plugins on\|off\|inherit <id>`. `workflows draft <key> --chat <id> <goal>` puts a saved workflow in a chat as a draft, whose Start stays yours. Removals ask first (`--yes`). A connector added, changed (but for its note), switched on or tested, and a plugin switched on, are your press while the desktop app runs, as on their pages — so is a removal, a reset or a fix that starts a server there or beneath (one switched off at the place, or one a list the chats could not read held back); sign-ins and installs stay the pages'. |
 | `filament set <setting> <value>` · `set <setting> --unset` · `settings show`, each with `--chat <id>`, `--project <folder, name or id>` or `--defaults` | A chat's settings as its own `/set` and `/settings` say them: one chat's, a project's chats', or your defaults for every chat that has not chosen its own, from its next request (`filament set model.effort high --defaults`). The setting is named as `/set` names it, its dotted name or an ending of it alone (an ending of several, or a group's name as `model` is, is said back with each it could mean), and its value typed as `/set` takes it. A project holds only its repository's own settings (`privacy.learn`, `privacy.index`…) and refuses the rest in words. `set model.name <model> --defaults` is the model new chats start on, Settings › General's *New chats start on*. On a chat whose turn runs, a change of `model.name`, `model.effort`, `model.fast`, `model.flex` or `model.window` says the switch that turn may follow; `--now` switches it at its next step (`--carry <form>`: what a move to another engine or account carries), as the card over the box does. `settings show` lists what is not Filament's default there, each with where it comes from; a setting or a prefix after `show` narrows it, `--all` lists every one. A change that lets agents do more unasked is refused here while the desktop app runs: it is your press there, as on the page. |
 | `filament open [console] [--no-open]` · `filament stop [--force]` · `filament restart [--force]` | Open the harness (or the console) in your browser, paired by a one-time link as this computer's own browser: Settings › Remote access lists its pairing, which a later one takes the place of, and Filament answers it as this computer, from here or an SSH tunnel's other end alone. The link opens at 127.0.0.1, and the page moves on to this Filament's own name under localhost (`http://filament-….localhost:<port>`) to pair there, so the browser's cookie goes to no other port of this computer; a browser that cannot open that name (Safari) is told so and pairs nothing. `--no-open` says the link instead, for a browser at a tunnel's other end (open it at the tunnel's own address and port). While the Filament app runs here, its tray's **Open in browser** does it, and `filament open` opens the pairing page, which asks for a code from the app's Settings › Remote access; with `--machine`, that machine's page asks for a code. `filament status` says the harness by `filament open`, and `filament setup` opens it so. Stop Filament once no turn runs (`--force`: now). The Filament app's is quit with the app — which asks where a turn runs —, as the app starts its Filament again whenever it stops by itself. `restart` stops it where something starts it again — the app, systemd, or a Windows host's scheduled task — and refuses one started by hand. Under systemd both go through `systemctl --user`, and under the task through its runner's stop file, so neither starts again what was stopped. |
 | `filament service install` · `service status` · `service logs` · `service uninstall` | On a Linux server: run Filament under systemd's user manager — started at boot, and again 3 s after it ends by itself. `install` writes `~/.config/systemd/user/filament.service` (no root) running the installed Filament by its stable path (`~/.local/share/filament/current`, so an update starts at the next restart) on this data folder, with `--port` where given; a Filament run by hand is stopped first, once no turn runs. Starting at boot with no one logged in needs lingering — `loginctl enable-linger $USER`, which it checks and says. `status` (`--json`) says whether it runs and starts at boot, what it runs, lingering and its log's last lines; `logs` follows the log (journalctl). Refused where there is no systemd user manager (WSL without systemd, a container). On a Windows host installed by `install.ps1`: Task Scheduler's task `\Filament\Filament`, registered from `<data folder>\service\task.xml` to start at boot with no one logged in, as you without your password (S4U: it reaches no network share, and Credential Manager is closed to it). Registering and removing it takes an administrator: a PowerShell opened as administrator, or SSH as one. Its runner starts Filament again 3 s after it ends by itself, less and less often where it ends as it starts; its log is `<data folder>\service\server.log`, which `logs` follows. `status --json` has Linux's keys. One task a machine: a task another data folder's is refused. With it installed, `filament start`, `stop` and `restart` go through it. On a Mac installed by `install.sh`: launchd's LaunchAgent `~/Library/LaunchAgents/com.filamentdev.server.plist` (no root), its runner starting Filament as a Windows host's does, at login; `install` writes its LaunchDaemon beside the runner's files and says the one `sudo` line that installs it, which starts Filament at boot with no one logged in. `status --json` has Linux's keys, `linger` saying whether the LaunchDaemon is installed, and `bootLine` its `sudo` line where the one installed is none or another. `filament start`, `stop` and `restart` go through its runner, with no `sudo`. With the app, on a Mac or a Windows PC, the Filament app starts at logon. |
 | `filament pair [--view]` | On the machine Filament runs on — its own Filament, whatever `FILAMENT_MACHINE` says: a code good for five minutes and one claim, with a link for each address the network's listener answers at (Settings › Remote access › Reach this machine on my network) and the tailnet's where Filament is served there — what Settings › Remote access makes. Reached another way, an SSH tunnel say, there is no link: `connect` takes the address and the code. A link on the network comes with the certificate's fingerprint, which the browser's warning must show; a tailnet link has none. While the Filament app runs there, the code is made in the app instead (Settings › Remote access › Pair with a code › Make a code). The device it pairs drives this Filament as you do; `--view` pairs one that reads alone (see [Remote access](#remote-access-this-filament-from-another-machine)). |
 | `filament update [--check \| --version <v> \| --back] [--force \| --wait]` | On a Linux server or a Mac installed by `install.sh`, or a Windows host installed by `install.ps1`: the newest release of the kind installed, its SHA-512 checked, `current` pointed at it, and the Filament its service runs (systemd, a Windows host's scheduled task, or a Mac's launchd) restarted on it once no turn runs (`--force`: now; `--wait`: wait for the turn). `--check` only says whether one is out, `--version` takes that release and `--back` goes to the version kept before. A version that does not come up is left for the one before ([Filament on a server](server.md#7-update-and-roll-back)). |
 | `filament connect <link>` · `connect <address> <code> [--code <code>] [--fingerprint <SHA-256>] [--name <this device>]` | On another machine: connect its command line to the Filament the link names. That Filament is asked who it is first, the code claimed, and the device's token kept in this machine's data folder (`remotes.json`, yours alone to read), never printed. Over https it trusts the certificate the link names, or `--fingerprint`, and no other; an address with no scheme is https, and plain http goes to an address on the machine itself alone. Connected to that machine already, the device it had signs out there; one that says a kept machine's id from another address takes its place only where the two are shown to be one machine: the kept address, asked with the token kept for it, lists the device just claimed, or, where it no longer answers as itself, the new address lists the device kept for it. The token just claimed goes to the address it was claimed at alone. Else two machines may say one id, the device just claimed signs out, and `filament disconnect` comes first. |
-| `--machine <name>` · `--url <address>` | Send any command to a machine `connect` connected (`FILAMENT_MACHINE` does the same): `filament status --machine Workstation`. Its token goes only to the machine it was paired with — another answering at that address is refused (exit 3) — and a device revoked there is said so, with how to connect again. `setup` and `pair` run on their own machine, `stop` quits no other machine's app, and `chat` needs no inbound key there — with no `--folder`, it works in that machine's newest chat's folder. `open` says the browser pairs on its own. |
+| `--machine <name>` · `--url <address>` | Send any command to a machine `connect` connected (`FILAMENT_MACHINE` does the same): `filament status --machine Workstation`. Its token goes only to the machine it was paired with — another answering at that address is refused (exit 3) — and a device revoked there is said so, with how to connect again. `setup` and `pair` run on their own machine, `stop` quits no other machine's app, and `chat` needs no inbound key there — a plain new chat without `--folder` starts in **No Project** on that machine. Give the full path there to choose a folder. `open` says the browser pairs on its own. |
 | `filament machines` · `filament disconnect <machine>` | The machines this command line is connected to, and beside them the agents' devices the desktop app keeps (`agent` in the `as` column); sign out of one there, and forget it. `disconnect`, as `--machine`, names your own device for a machine: the agents' device goes by Revoke on this machine's card in that machine's Settings › Remote access, or, while it does not answer, by **Forget** on the line *What this machine may do on <machine>* in the app's. |
 | `filament devices` · `devices revoke <device>` · `devices rename <device> <name>` | The devices paired with this Filament — this computer's browsers paired by `filament open`, other machines' browsers, apps and command lines, and their agents' devices — with what each may do and when it was last seen; revoke one (its token stops, and what it holds open closes) or rename it. |
 | `filament help <command>` | One command's words in full. `--json` gives a command's answer as JSON. Its exit code: 0 done, 1 failed, 2 typed wrong, 3 no Filament answers, 4 needs you (a terminal, a browser), 5 busy (a turn runs), 6 another Filament of the data folder starts or runs (`filament start`), 130 stopped. |
@@ -341,10 +341,10 @@ five minutes, or twenty from all, and the pairing page says when to try again.
   says so where the box, New chat and the terminal's + would be, and offers none of them, nor anything else that writes
   a chat — Fork, Retry, Rewind, Pin, Rename, Archive, Delete, the model, mode and effort, by mouse, key or Ctrl+K — nor
   answers what waits for you over the box. Every press in or beside the open chat that acts on it is gone there — a
-  Stop, Cancel, Don't try again, Undo, Apply, Send to main agent, an answer, a sub-agent's or a flow's — while what it
+  Stop, Cancel, Don't try again, Undo, Apply, Send to main agent, an answer, a sub-agent's or a workflow's — while what it
   says stays, and each comes back once the device is paired Full; the welcome tour never opens there. The console at
   `/` opens for it too, for its traffic and usage: its status line says view-only, it has no Save changes, and anything there that would
-  write — a setting, the Assistant, a request from the Lab — is refused on the page, with nothing sent.
+  write — a setting or a request from the Lab — is refused on the page, with nothing sent.
 
 Whatever the device, three things stay on this machine: the inbound keys (a chat's turn from a paired page needs none),
 `filament setup`, and pairing itself — a code is made here alone.
@@ -621,7 +621,7 @@ their chats:
   unasked, reads what you can;
 - act as you once **Full control** is on with Agents: the last pill on their device's line, which asks first in
   words that say what it crosses, and goes off with Agents. Their chats then run as yours do there: offered
-  Filament's tools that reach past a folder (artifacts, the Space, threads, flows, the browser, skills, the web), that
+  Filament's tools that reach past a folder (artifacts, the Space, threads, workflows, the browser, skills, the web), that
   machine's MCP servers, skills and your instruction files, with memory as your chats have it, their sub-agents' too;
   in any folder but Filament's data folder, a home folder and a credentials folder among them; in the mode they start
   in, with *auto* as yours, command tasks and checks run and a brief's grants lift asks, as if **Without asking** and
@@ -732,7 +732,7 @@ they go to that chat — or pick another machine. One whose answer never came ma
 look, and your words wait here too; the next send goes to that chat alone, never a second one. Each new chat's Start
 keeps its own words: gone to another chat meanwhile, your words wait in this one's box, above what you typed there
 since, and never over what you typed in another new chat: they come back when you open this one. A send that fails on
-the way puts your words back in the box too. A first message there goes as plain words: files, a brief, `/flow`, `/plan`, `/goal`,
+the way puts your words back in the box too. A first message there goes as plain words: files, a brief, `/workflow`, `/plan`, `/goal`,
 `/steer-fork` and **@names** are refused, as is asking your agents before it — send them in the chat there once it
 opens. The project menu's rows say the other machines a project is on too (*also on Studio*), as their chats say it.
 
@@ -1590,7 +1590,7 @@ ask. What Filament found and did is kept in
 | Its reasoning | Thinking blocks in the order they happened when your tool is connected in Anthropic format. In OpenAI format, the thoughts before the reply's first text are a native reasoning block and every later thought is a quoted paragraph (`> 💭 …`) inside the text, in order, because OpenAI-style chat apps keep one reasoning block and one text block per reply and would paint a later thinking block under all the text. `acp.thoughts`: `auto` (this), `thinking-block`, `text`, `hide`. |
 | Each tool call | One short line, `⚙ Read src/app.js`, or `⚙ run \`npm test\`` for a shell command, so you can follow along (`acp.toolActivity`). Long commands are cut to one line and shown as code, because chat apps would otherwise format their `$` signs as mathematics. File edits are counted (lines added and removed) for `/cost`. |
 | Token usage and cost | Exact when the agent reports them (Claude Code reports tokens, cache hits, cost and how full its context is; Codex its input, cached input and output tokens; Antigravity and Qoder CLI each turn's tokens with its answer, where they send them); otherwise Filament's own estimate (class-weighted per token type) and marked as such. A coding agent's upstream is never calibrated itself; where the agent names the model its turns were counted under (Claude Code does) and one of your API upstreams has learned that model, the estimate of Filament's copy of the chat borrows that factor — Settings → Observability shows the row. |
-| Its published slash commands | Listed by a Filament chat's `/commands` and under Home → Agents; typed commands the agent owns are passed straight through. |
+| Its published slash commands | Listed by a Filament chat's `/commands` and under Home → Agents; the composer reserves `/workflow` and `/flow` for Filament. |
 
 ### The working directory
 
@@ -2019,7 +2019,7 @@ sidebar has seven places, each with tabs along the top of the page:
 | Lab | Playground · Dry run | send real requests, or see what would be sent |
 | Settings | General · Rules · Templates · Prompts | address, keys, the agent loop, logging and alerts; global rules; ready-made bundles; the prompts Filament writes |
 
-Below them: **Assistant** (configure by chatting), **Help** (Docs, Concepts, Start here) and **Search**
+Below them are **Help** (Docs, Concepts, Start here) and **Search**
 (`Ctrl+K` jumps anywhere, copies the key, explains a model name). **Save changes** (top right) writes your
 configuration edits (routes, upstreams, rules, the General tab, prompts and memory's settings); until
 you press it they live in the browser only, and **Discard** throws them away. When the configuration is saved
@@ -2214,20 +2214,6 @@ Ready-made bundles of settings. **Preview** shows exactly which settings would c
 | Maximum quality | `xhigh` by default, 1-hour cache, thinking visible. |
 | Full observability / Summary logging / Quiet logging | How much of each request to keep. |
 
-### Assistant
-
-Configure Filament by chatting. Pick an answering model (any non-agent upstream you have), ask in plain words ("route
-glm-* to my OpenRouter upstream and make thinking visible"), and the assistant reads and edits a **draft** of your configuration
-through tools: `get_config`, `set_config_value`, `add_upstream`, `remove_upstream`, `add_route`, `move_route`,
-`remove_route`, `apply_template`, `list_templates`, `list_models`, `test_upstream`, `dry_run`, `validate`,
-`get_recent_requests`, `get_request`, `search_reference`. Nothing is saved until you press **Apply**; **Discard**
-throws the draft away; **Stop** abandons a slow answer. A working indicator shows what it is doing.
-
-It also answers from the shipped guides (`search_docs` / `read_docs` — ask "how does X work"), reads live data
-(`get_usage`, `get_alerts`, `get_memory_status`, `memory_sessions`, `memory_items`, `memory_recall`), can
-remember, forget and force-learn in your real memory (those act immediately, not through the draft), and opens the
-right page for you (`open_page` arrives as a clickable chip in the chat).
-
 ### Playground
 
 Send real requests to every endpoint exactly as an Anthropic-style or OpenAI-style client would: chat (with images,
@@ -2274,8 +2260,8 @@ with your own overlay for the agent loop.
 ## 12. Chat commands
 
 Typed as a normal message and answered by Filament; most call no model, cost nothing and count no tokens (setting a
-`/goal` sizes it with one call; `/subagent` and `/btw` run an agent; a compaction — `/compact`, `/autofit` — has a
-model write its summary, unless it folds, or a coding agent compact its own context; `/resume` and `/flow` hand the
+`/goal` sizes it with one call; `/subagent` runs an agent and `/btw` asks a fork; a compaction — `/compact`, `/autofit` — has a
+model write its summary, unless it folds, or a coding agent compact its own context; `/resume` and `/workflow` hand the
 agent a turn). An outside client's chat (Cursor, Claude Code…) is a plain proxy with memory: there Filament
 answers memory's commands alone (`@mem …`, `/goal …`), and the rest go to its model or its coding agent as typed.
 
@@ -2286,7 +2272,7 @@ In a chat Filament runs with a **coding agent**:
 | `/sessions` | The sessions the agent knows about: name, id, folder, last activity, and the model name that resumes each. |
 | `/resume <id or title words>` | Attach this chat to that session. Ambiguous words list the candidates. |
 | `/new` | Start a fresh agent session for this chat. |
-| `/status` | This chat's agent and version, login, model, mode, effort, context fill, MCP servers, requests and tokens spent in this session, upstream health. |
+| `/status` | This chat's agent and version, login, model, mode, effort, Codex speed requests where applicable, context fill, MCP servers, requests and tokens spent in this session, upstream health. |
 | `/cost` | Like Claude CLI's `/cost`: total cost, API and wall-clock durations, code changes (lines added and removed), usage by model, prompt-cache statistics. |
 | `/commands` | Every command the agent publishes, with what each one does. Those are typed exactly as shown and run by the agent itself. |
 | `/compact [what to keep]` | In the harness, where the agent compacts its own context when asked (Claude Code, Codex): it does, told what to keep, and the compaction is listed with the session's, with Undo until your next message; otherwise passed to the agent when it offers the command, or an explanation (the agent manages its own context) with the current context fill. |
@@ -2301,33 +2287,48 @@ In a chat Filament runs with an **API model** (Anthropic, OpenAI-compatible, Qod
 | `/cost` | Cost, durations, usage by model and cache statistics for this chat. |
 | `/help` | The list plus the model-name tricks. |
 
-In a chat Filament runs, the harness's, Filament answers more: `/set`, `/unset`, `/settings`, `/graph`, `/autofit`, `/subagent` and `/btw` on any route, `/compact` on an API model, and `/autocompact` on a coding
-agent; the harness's own box reads `/compaction`, `/flow`, `/plan`, `/craft` and `/rewind` (§23). [COMMANDS.md](COMMANDS.md)
+In a chat Filament runs, the harness's, Filament answers more: `/set`, `/unset`, `/settings`, `/graph`, `/autofit`, `/subagent` on any route, `/btw` on chats that support forks, `/compact` on an API model, and `/autocompact` on a coding
+agent; the harness's own box reads `/compaction`, `/workflow`, `/plan`, `/craft` and `/rewind` (§23). [COMMANDS.md](COMMANDS.md)
 lists them all. Anything else that starts with `/` is sent to the model or agent as text.
 
-**A goal, driven.** `/goal <text>` sizes a goal with one call and proposes the slice one developer with the assistant
-can finish; `/goal accept` makes it active. In a chat Filament runs, the goal then drives itself round by round: the
-command's answer starts round 1, and each turn that ends with the agent's reply starts the next — Filament's own turn,
-drawn as *Filament went on by itself — the goal's round 3 of 20*. It halts when the agent ends a reply with
-`[goal: done]` (the slice is finished and checked: you look, then `/goal done`) or `[goal: blocked: <why>]` (it needs
-you: answer in the chat, then `/goal go`), when you press Stop, when you type `/goal hold`, when you write to the
-agent, or after 20 rounds or 2 hours, whichever comes first. A reply
-that ends `[goal: waiting]` — a background command it started will wake it, say — starts no round; neither does one
-while a sub-agent or a coding agent's own task it started still works, or a wake is on its way: the turn that
-wakes it decides again. Threads it started at work hold the round too: a thread's letter wakes the agent, and that
-turn decides again (a thread still at work holds it still); where the last one ends with no letter, the round goes
-then. The 2 hours are read as every turn ends while it drives, one that waits for a wake too; the 20
-count only the rounds Filament starts. Where the time runs out, a come-back the agent had set is dropped with it, as
-your Stop drops one, and Filament's line to the agent says so. A message of yours while it drives — or a note into the
-round under way — halts it: your message goes to the agent as ever, and no round starts by itself until `/goal go`. Your answer to a question the agent
-asked is no such message: its turn drives on as a round does. Another command between rounds moves nothing. Where
-the rounds or the time ran out, or you wrote, the agent's next turn opens with Filament's line saying why the drive
-halted — once; your message's row says *with word of why your goal halted*. **Hold** — on the goal's card or in the
-chat's status panel, or `/goal hold` typed while a round runs — holds it at once: the round under way ends, and no
-other starts. `/goal go` drives on from where it halted, or from where it stands where a round never came, with 20
-rounds and 2 hours more. The goal's
-card and the chat's status panel say where it stands, with **Hold** or **Go on**. A goal counts no money: nothing of it stops for what it spent. An outside client's goal
-rides its system prompt the same way but is never driven: its turns are its own to send.
+**Set a Goal.** Write `/goal <text>` in a chat. Filament saves the request and asks a model for an estimate
+and a suggested slice of work. Filament uses the chat model when it can call that model directly.
+Otherwise it uses a memory model. If the estimate fails or arrives incomplete, the request stays
+on file. Use `/goal slice <text>` to supply your own scope.
+
+Open **Full goal instructions** on the card or type `/goal status` to check what the agent will receive.
+`/goal accept` authorizes only the slice. The original request accompanies it so the agent can apply its constraints
+and acceptance criteria. The agent should stop and ask if the two conflict. For example, if you asked for a
+migration that must leave production untouched, accepting a slice to write tests still rules out changing production.
+
+- `/goal slice <text>` edits the slice before or after acceptance. Editing retires the estimate's first step and
+  assumptions. The original request stays intact. A held Goal stays held. Close the Goal and propose another to
+  change the original request.
+- Card actions apply to the version you reviewed. If the Goal has changed, use `/goal status` to review it again.
+  If Filament warns that the saved Goal may be incomplete, compare it with your original message before
+  resuming. Filament cannot reconstruct missing requirements from the stored Goal.
+- To keep the cached prefix stable, Filament sends a change with the next message. The system prompt catches up
+  at compaction. A coding agent gets the current instructions again when its own compaction drops them.
+  Both the previous instructions and an edit can occupy context until then. If there is too little room for a
+  round, shorten the slice or choose a larger window. Review the Goal again and use `/goal accept` for a
+  proposal or `/goal go` for a paused Goal. Outside clients receive the provider's own size errors.
+
+**Automatic rounds.** In a Filament chat, accepting starts the first round. Each reply starts the next until
+the agent finishes, needs you or reaches 20 rounds or 2 hours, whichever comes first. These limits do not cap
+spending. An outside client sends its own turns.
+
+- `[goal: done]` pauses the work for you to check. Use `/goal done` to close the Goal, or `/goal go` to continue.
+  If the agent says `[goal: blocked: <why>]`, answer it, then use `/goal go`.
+- `[goal: waiting]` lets a background job wake the chat. Filament also waits for running sub-agents, agent tasks
+  and pending wake-ups. A thread's letter wakes the chat. If the last thread finishes without a letter,
+  Filament can start the next round then.
+- **Hold** on the card or in chat status, or `/goal hold`, lets the current round finish and prevents another.
+  Stop or a message from you also pauses automatic rounds. Answering the agent's question lets the work continue.
+  Commands between rounds leave progress alone. When you send a message or the round or time limit is reached,
+  the agent hears why the Goal paused on its next turn. Running out of time cancels a scheduled return.
+- **Go on** or `/goal go` starts a fresh allowance of 20 rounds and 2 hours. Only rounds Filament starts count
+  towards the round limit. Filament checks elapsed time at the end of each turn, including a turn waiting for a wake-up.
+  `/goal done` and `/goal abandon` close the Goal and keep its record.
 
 ---
 
@@ -2615,7 +2616,6 @@ with `lapsed: true` and `days`. Mutating calls from a browser page must come fro
 | `GET /api/sessions/<id>/browser`, `POST /api/sessions/<id>/browser`, `GET /api/sessions/<id>/browser/shot` | A chat's browser: its tabs, who has it, the sites its agent may act on and what it does now; the Browser pane's acts (`{ "act": "take" \| "give" \| "navigate" \| "back" \| "forward" \| "reload" \| "select" \| "new" \| "close" \| "forbid" \| "clear" \| "size", "url", "tab", "site", "size", "width", "height", "fit", "hand" }`); a picture of the page shown (204 with none). |
 | `GET /api/browser`, `GET /api/browser/host` (a WebSocket) | Whether the agent has a browser now: the desktop app's, or Chrome found on this machine; the app's socket — no `Origin` (a page always sends one), and on loopback Filament's inbound key as a Bearer token with the owner key beside it (`x-filament-owner`): the inbound key alone, which every agent here may hold, is refused (403) unless `server.loopbackTrust` is `legacy`; at the network or tailnet door, a full device's sign-in (its cookie, or its token as a Bearer), its app's link pinged every 15 seconds. A view-only device or an agents' device is refused 403, a sign-in it does not know 401. |
 | `GET /api/migrate/9router`, `POST /api/migrate/9router` | Preview and run the import from a local 9router installation. |
-| `GET /api/assistant/models`, `GET /api/assistant/session?id=`, `POST /api/assistant/chat`, `/apply`, `/discard`, `/reset` | The configuration assistant. |
 
 ---
 
@@ -2807,9 +2807,8 @@ computer too, where `server.loopbackTrust` is `token`: memory's tools, briefing,
   is no press key, and a code or a grant goes through from any caller Filament knows.
 - **Secrets are encrypted at rest** (AES-256-GCM, `secret.key`): upstream API keys, Qoder tokens, the admin token,
   inbound keys, and credentials inside agent environment variables and custom headers (anything whose name looks like a
-  key, token, secret, password or authorization). They are masked in the console, in configuration diffs and for the
-  assistant — which sees that a key is set, never any part of it — and re-merged on save; config.json is readable by
-  its owner alone. An unreadable `secret.key` is never replaced silently: Filament stops and tells you.
+  key, token, secret, password or authorization). The console and configuration diffs mask secrets. Filament merges them back
+  in on save. Only the owner can read config.json. An unreadable `secret.key` is never replaced silently: Filament stops and tells you.
 - **Logs are redacted**: Anthropic / OpenAI / Google / GitHub / Qoder-style keys, Bearer tokens and JSON fields named
   like credentials are blanked before a body is stored, and so is the value of every header sent upstream whose name
   looks like a credential (`api-key`, `x-goog-api-key`, `cookie` …).
@@ -3133,7 +3132,7 @@ excluded model is left out in any chat. Memory's own tools go with it: none on t
 MCP server to a coding agent. A harness chat keeps its own turns all the same — the history its model reads and what
 its page shows after a reload — but nothing of it is captured or learned, and memory finds none of its turns for
 another chat; an outside client's chat is recorded not at all. Filament's own tools stay the chat's, kept on its
-session: the task graph, pictures, artifacts, flows, threads, the browser, coming back later, its MCP servers
+session: the task graph, pictures, artifacts, workflows, threads, the browser, coming back later, its MCP servers
 and the folders it adds are offered as in any chat, to Filament's agent and a coding agent alike; the New Task board
 and Overview say memory leaves the chat out, and why. An orchestrator leads there as in any chat, on Filament's loop or
 on a coding agent, and memory stays out of its work: its workers' calls carry none of memory's tools, they are handed no
@@ -3290,6 +3289,12 @@ back whole in its next step, and a long read through memory (`filament_recall` t
 goes on for as many calls as it takes, bounded as the rest of its turn is. With the chat's memory tools switched off, the agent is not told of them,
 and a call it makes anyway shows as *Remember* or *Recall*, Failed, with the reason: "Not run: memory's tools are off in
 this chat".
+
+When a coding agent handles a one-shot memory or summary request, Filament uses a temporary session.
+Codex must confirm the thread is temporary before it receives the prompt. With supported Claude Code
+adapters, Filament requests a session with saving switched off. Filament withholds the prompt from adapters
+that lack temporary sessions. A temporary call can still cost tokens.
+You can find its usage in Traffic and search the memories it produced in Filament.
 
 Settings → Memory holds memory's **Model** — first for every memory call, with an effort chip (low unless you pick
 another), which Settings › Experimental can have name chats too — and a row to the command that gives another agent
@@ -3532,7 +3537,7 @@ or `may product`, and a row under **This chat** says where it stands now and wha
 makes it, for this chat only, the way its own control would (the line's chip, the tune popover, the model chip, Your
 agent may use); a value it has already, or one it cannot take, is a line saying why. Its **Settings** scope (Tab) shows
 what else to type, each example a press that types it. `/` in the box lists every command Filament answers, in groups:
-**Everyday** first (/btw, /steer-fork, /subagent, /status, /cost, /help, /flow, /plan, /craft, /settings), then **Make room** —
+**Everyday** first (/btw, /steer-fork, /subagent, /status, /cost, /help, /workflow, /plan, /craft, /settings), then **Make room** —
 /compaction, /compact, /autofit and /autocompact, each saying how it differs — then the rest
 under their own groups' names. **Ctrl+F** finds inside the open chat. With no folder open yet, the bar says **Open a folder to start** (Ctrl+O).
 A chat opened from the left bar opens on its **Chat** tab, whichever tab you left it on — Agents, Plan, a pane on top;
@@ -3713,9 +3718,9 @@ rewind, context and compaction), **filament-memory** (what it keeps, its tools, 
 and restoring one, importing chats from other agents), **filament-agents** (sub-agents, saved agents, envelopes and
 letters, the task graph), **filament-threads** (the thread tool's fields and limits, where a thread works, one on
 another machine, letters with its lead, the Threads pane, `filament threads`), **filament-orchestrators** (a chat or thread an orchestrator leads,
-Orchestrator and Bug Hunter, its backing model switched mid-turn, what its workers run on, making and editing one), **filament-flows** (asking for one with `/flow`, drawing
-and changing a draft, boxes, gates and your reviews, Start beside your chat or In place, the flow's worktree, saved
-flows), **filament-tools** (the shell and its environment, background commands,
+Orchestrator and Bug Hunter, its backing model switched mid-turn, what its workers run on, making and editing one), **filament-workflows** (also available as **filament-flows**, asking for one with `/workflow`, drawing
+and changing a draft, boxes, gates and your reviews, Start beside your chat or In place, the workflow's worktree, saved
+workflows), **filament-tools** (the shell and its environment, background commands,
 come_back, how an agent reaches connectors, skills, pictures, artifacts, the browser), **filament-connectors**
 (Library › Plugins & Connectors: adding a connector, signing in, a second account, Get plugins, a plugin's sheet and
 its hooks), **filament-spaces** (the board, apps,
@@ -3750,6 +3755,51 @@ links here. With no coding agent signed in, the page lists the agents to sign in
 Search, Now (its badge orange while something needs you, blue while something works; pointing at it lists Now), your
 projects, the Library and Settings. You can also drag the bar's edge left until the bar fades, then release.
 Ctrl+B brings the bar back at its previous width. In Ctrl+K, type `pin` to pin or unpin the current chat.
+
+### Choosing a coding agent account automatically
+
+1. In **Library › Accounts & limits**, choose **Set order** beside a coding agent with separate accounts.
+   Include only accounts you’re willing to share this chat’s history with. Move the preferred account to
+   the top and choose **Save order**. **Edit order** changes the list for every chat using it.
+2. Open the model picker in a local chat. Choose **Manual** beside the account, then **Preview automatic
+   selection**. Check the eligible accounts and the reasons for any exclusions. Choose **Use automatic**
+   for this chat. You can also do this before the first message. A turn in progress keeps its account.
+3. Choose **Automatic** and **Use manual**, or pick a model manually, to stop using the order for this chat.
+   **Disable** in the order editor removes the order. Chats still requesting it must switch to manual
+   selection or get a new order before they can use it again.
+
+**Backups** must be on to use another account. Filament checks the route, model, effort, Codex Speed,
+permissions and current plan readings before sending. It can skip an unavailable account. It stays on
+a working backup unless you choose to return to primary and a newer reading confirms room. A reset time
+alone is insufficient. **Ask before a handoff** lets you review the transfer of chat history.
+With it on, a background turn that would move the chat to another account stops. Send a message
+in the chat to review and confirm the change. If Filament cannot identify the previous account after a
+restart, choose one manually. An automatic switch stops if a fresh session cannot take the chat history
+or a returning session cannot catch up on missed turns.
+
+**Paid use needs separate approval.** A metered account or a plan with extra usage or credits can incur
+charges. Choose **Allow paid use…** only if you accept uncapped charges on that account for all chats using
+the order. Approval ends after an hour, at restart or when revoked. **Revoke** blocks new paid starts.
+Work already sent may still cost money. Any monthly ceiling, including zero, blocks automatic paid use
+because the agent cannot guarantee a cap. You can have Filament stop at an unapproved account or skip it.
+
+**Same as the main agent** uses the account that answered, including after a switch. A local worker can
+inherit that account only while Filament can confirm the same sign-in and an eligible plan. Paid approval
+for a chat does not extend to its workers. If the plan reading expires, refresh it in **Accounts & limits**.
+After a restart, send a new chat message to confirm the account before launching a worker that inherits it.
+Explicit worker choices and paired machines keep their own account and history settings.
+
+If the plan runs out before work begins, Filament can try another eligible account. A busy server or a
+generic rate limit alone won’t trigger that switch. **Continue on** resends the original message when
+available. After work has begun, the optional continuation checkbox allows one new turn on a different
+account if Filament can verify what finished and transfer the history safely. The original turn shows
+where work continued or why it paused. Check edits and tool results before sending a new message that
+describes only what remains.
+
+Use `filament agents limits --json` for orders and billing. For example, `filament agents preview codex
+chat <id>` checks a local chat’s model and tuning. `filament agents preview codex model <model>` checks
+a model alone. Both can refresh readings. Neither sends a message or reserves an account. The next turn
+checks again. While the desktop app is running, enable Automatic and continuation there.
 
 **A project's Space** is where the project's chats and you plan together: who works where, on what, and what
 happened. A project has none until you add something to it: right-click the project in the left bar (or its **⋯**)
@@ -4995,7 +5045,7 @@ already written and preserves later edits. Review any files it flags before retr
 from the project list leaves its files and existing chats alone. From the CLI, start with
 `filament help repositories`.
 
-Start and `filament repositories status` list the project's thread, fork and flow worktrees too.
+Start and `filament repositories status` list the project's thread, fork and workflow worktrees too.
 Archive children before their parent. Restoring a child recreates any archived parents first.
 Deleting a child chat archives its clean worktrees and keeps its branches. If the worktrees still
 have edits or another chat uses them, they stay open. Check the named set before trying again.
@@ -5019,11 +5069,23 @@ If you only need to read another repository from an ordinary chat, you can keep 
 
 ### Before the first message: the Start
 
-A chat needs no folder of yours: with none picked — **Work outside a project** in the chooser, or nothing chosen yet —
-its first message makes it in **Everything**, a folder of Filament's own in its data folder (`%APPDATA%\Filament\
-Everything` on Windows), made the first time, whose project gathers such chats under Projects. Where the agents may
-not work there (`agentLoop.roots` lists other folders), the send says so and asks you to pick a project folder or add
-that one. A chat is not made in a folder outside `agentLoop.roots`, whichever agent it runs, a coding agent's included, and Add project adds none there: the send says so. A folder on a network share (`\\host\share\…`) is judged before Filament asks the share anything: with roots listed, one whose share no root names is outside; with none listed, it is a folder like any other, and where Filament listens beyond this machine its own agent refuses it before asking, as it refuses every folder there. The check that drops gone folders from the folder list never asks a share.
+**No Project** comes first in the chooser. A plain new chat starts there even if you have another project's chat open.
+Starting from a specific project keeps that choice. An IDE window scoped to a project stays in that project.
+The first send in **No Project** creates Filament's own `Everything` folder if needed
+(`%APPDATA%\Filament\Everything` on Windows). Existing chats and folders keep their locations.
+If `agentLoop.roots` excludes the folder, choose a project or add that folder to the allowed roots. A chat is not made in a folder outside `agentLoop.roots`, whichever agent it runs, a coding agent's included, and Add project adds none there: the send says so. A folder on a network share (`\\host\share\…`) is judged before Filament asks the share anything: with roots listed, one whose share no root names is outside; with none listed, it is a folder like any other, and where Filament listens beyond this machine its own agent refuses it before asking, as it refuses every folder there. The check that drops gone folders from the folder list never asks a share.
+
+**Moving a chat between projects.** While the desktop app runs locally, preview and confirm in the app.
+Open the chat's **⋯** menu and choose **Move to project…**, or drag the chat
+onto a project heading. You can also choose **No Project**. Check the next working folder, settings and memories
+in the preview before you press **Move chat**. The conversation keeps its history and ID. Files and uncommitted
+changes stay in their original folders. Only the listed memories move. Global memory stays as it was.
+The next message uses the destination's instructions and permissions. Earlier approvals stay behind.
+
+Use **Undo move…** before doing more work. Filament checks the chat, its memories and both projects again.
+If they changed, preview a new move. Finish pending work first and let a warm prompt cache expire. Linked threads,
+managed worktrees and coding agent sessions tied to a folder can prevent a move. In that case, start a new
+chat in the destination.
 
 In the desktop app the chooser also lists your other machines, under *Your other machines*, a row each as soon as you
 open it; its projects open beside it once that machine answers, newest first, read with this app's sign-in there (a
@@ -5120,7 +5182,7 @@ why: the loop's switches for what its own tools do — files, commands, the web'
 works as for the loop: the permission mode, memory, the instruction files and **Also tell it…** — each file its own
 program does not read is given in its context, so it ends up with the loop's set, none of it twice —, the
 chat's skills, memory's tools, the switches of what Filament hands it under **From Filament** — the
-browser, pictures, artifacts, the Space, threads and flows —, the MCP servers, the agents Filament launches for it, and its
+browser, pictures, artifacts, the Space, threads and workflows —, the MCP servers, the agents Filament launches for it, and its
 compaction, whose row is its own way to make room. The
 first request's figure counts only what Filament adds. A model answering as plain chat (one whose provider is switched
 off, which the loop does not run) has the tools, the sub-agents, the skills and the instructions greyed the same way.
@@ -5732,6 +5794,18 @@ plugin that brings nothing but its connector stands for it in every place's list
 there; its **Where** button (its switch in a chat's or a Space's list) turns it on or off for a place, and **Remove…**
 in ⋯ uninstalls it, off everywhere.
 
+**When one connector fails to start.** Press **Open connector** on the warning to see the affected connector in
+that chat. Check its startup message. A missing program, working folder or required file needs fixing on the machine
+that runs the chat. A helper that requires a connection supplied by Codex Desktop needs that host. Increasing its
+timeout won't help. Filament skips known unavailable connectors and leaves the others available. An unconfirmed
+launcher can still work. **Test** or **Test again** checks a runnable connector once and leaves its switch alone.
+**Disable for** the named place turns off that connector there.
+
+In a shell, `filament library connectors show <name> --chat <id>` shows its status. Use
+`filament library connectors where <name>` to check its switches, `off <name> --chat <id>` to disable it in that
+chat, or `inherit <name> --chat <id>` to reset just its switch. While the desktop app runs, use its buttons for
+actions that start a program.
+
 The form, **Set up a connector by hand** (*Add for this chat only* in a chat's own list, or Not listed?), opens on
 **Paste JSON…**: the block a server's page gives (Claude Desktop's or Cursor's `mcpServers`, VS Code's `servers`)
 fills it, and a block with several servers fills the sheet with each in turn, saved one by one. Else it asks a name,
@@ -5772,7 +5846,7 @@ button; ⋯ offers Sign in on any server reached over HTTP. Sign in opens the se
 allow Filament there, the tab says you can close it, and the row says *Signed in on mcp.linear.app*. Then a test runs and
 shows the tools. Until you finish, the row waits, with *Open it again* and *Cancel*. It waits as long as you take.
 
-A plugin installed or turned on from Library › Plugins & Connectors that brings a server over the web goes on to that
+A plugin installed or turned on from Library › Plugins & Connectors that brings an enabled server over the web goes on to that
 server's setup: the page's *Connectors* part turns to the place and comes into sight, with "Linear is added for Northwind. Sign in on mcp.linear.app so its
 tools can reach your account", **Later** and **Sign in**.
 
@@ -6087,7 +6161,7 @@ everywhere, and what it saved while it ran stays unless you tick *Also delete wh
 its sheet and a Space's **⋯ › Plugins…** are the ways.
 One on for a Space of yours is on in every project that Space shows ("Every
 chat in this Space and in the 3 projects it shows"), and a project turns it off for itself. Where it is on, a chat gets
-its MCP servers on demand, named `<plugin>` or `<plugin>-<server>` (one of yours of that name keeps it), its paths
+its enabled MCP servers on demand, named `<plugin>` or `<plugin>-<server>` (one of yours of that name keeps it), its paths
 (`${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}`, `${CLAUDE_PROJECT_DIR}`) and that place's values filled in — the
 narrowest place wins: a chat, its project, its Space, all chats —; and its skills and commands, behind its one line
 under # Plugins. The Start board's connector chips say
@@ -6100,6 +6174,12 @@ plugin asks for, a name its servers read that nothing of Filament's fills — `$
 header, `${API_KEY}` in an environment — is a value too, titled in words ("Personal access token"), a secret where its
 name says so, needed unless it names a default (`${HOST:-https://…}`): as in Claude Code, Filament's own environment
 fills it where it holds that name, and a value set for the place fills it over that.
+
+*Connector switches.* Import respects `enabled: false` and `disabled: true`. Turning a plugin on leaves those
+connectors off. For a plugin with several connectors, use **Where** on one connector to change just that one.
+**Reset** returns to the inherited switch and keeps the account, note and loading choice. If two connector names
+would come out the same, Filament gives them distinct names and keeps each name through updates. Where an existing
+switch could belong to either connector, both start off. Choose each one separately.
 
 *Its hooks* stay off until you tick **Let its hooks run** as you install it, or press **Let its hooks run** beside a
 place on its sheet (**Stop its hooks** stops them there). Turned on for another place, it runs its hooks there as they
@@ -6173,7 +6253,7 @@ but its screenshots are files in the temp folder, outside the project, which the
   turn it answers only reads: its tip names the orchestrator and the chat's own mode, its menu says the same in a line
   at its head and still sets the chat's own mode — the one the chat has again after **Standard agent** or an
   orchestrator that edits —, and Overview's *What it may do* says *only reads while Bug Hunter is its orchestrator*
-  under its title. A chat started read-only in a folder it shares (a read-only orchestrator's thread or flow box) reads
+  under its title. A chat started read-only in a folder it shares (a read-only orchestrator's thread or workflow box) reads
   so whatever its orchestrator or mode. In every
   mode a command that only reads runs without asking, such as `ls`, `grep` or `wc` on the project's files, after a `cd` into
   one of its folders too, piped through `cut`, `sort`, `uniq` or `tr` as well (never `sort -o`, nor `uniq` with a second
@@ -6807,7 +6887,9 @@ What differs is how an agent takes your words while it works, and what it does n
   run is no longer kept shows the row under the turn instead.
 
 The agent's own slash commands open the composer's `/` menu, under the agent's name; one picked goes to the agent as
-you send it. Each chat is its own agent session, even two opened with the same words. A turn that waits for its
+you send it. The composer reserves `/workflow` and its alias `/flow` for Filament, even if the agent
+offers a command with the same name. Other commands such as `/workflow-status` still reach the agent.
+Each chat is its own agent session, even two opened with the same words. A turn that waits for its
 agent to say its commands says so ("waiting for Claude Code to say its commands"); an agent Filament has seen
 say none is not waited for.
 
@@ -6816,6 +6898,32 @@ failed turn, so a reload shows them, and the next turn, a compaction and a new a
 message you send again after a failed or cut turn counts once at the agent. Where Claude's adapter fails a turn
 Claude had already finished (work it left running behind it), the turn is kept as done and the adapter's
 complaint is in its Details. A note you type into a running turn goes whole, whatever its length.
+
+### Copy a draft from a reply
+
+Ask Filament or a coding agent to “write the email in a `draft` fence and explain your choices below it.”
+You can make the same request with `filament chat`. The terminal prints the Markdown. Open the chat in
+the app or browser to use the buttons.
+
+```draft
+Subject: Friday’s build
+
+Hi Sam,
+
+The build is ready to test. Can you check the save screen before lunch?
+
+Thanks,
+Alex
+```
+
+Use **Copy draft** in the block header to copy the subject and body together. The label, fences and
+surrounding explanation stay behind. Spaces, blank lines and literal Markdown come through unchanged.
+**Wrap lines** starts on and affects only the display. Each block has its own controls, including in a
+reviewer's side panel. For several versions, ask for a separate draft block for each.
+
+If the draft includes code fences, use more backticks around the draft than anywhere inside it.
+For example, enclose a prompt containing three-backtick code blocks with four backticks followed by
+`draft` on the opening line and four backticks alone on the closing line.
 
 ### Pictures the agent draws
 
@@ -6860,8 +6968,8 @@ needs with Filament's `envelope` tool, `{"picture": "<its name>"}`, and reads it
 what and when — so an answer with four large mocks costs a line until the agent wants one, and then that one alone.
 A name that matches none lists this chat's pictures, newest first; one whose code is no longer kept says so. Its
 work reads *Opened a picture* and the name. Claude Code, Codex and Cursor open them the same way, over Filament's
-tools; an agent without the envelope tool reads the names alone. A flow's end names the pictures its boxes
-drew the same way (*Its boxes drew …*), each box's line counting them; your agent opens them by name as it opens a helper's. A flow's box
+tools; an agent without the envelope tool reads the names alone. A workflow's end names the pictures its boxes
+drew the same way (*Its boxes drew …*), each box's line counting them; your agent opens them by name as it opens a helper's. A workflow's box
 card counts its pictures beside its artifacts.
 
 **Pictures from Claude desktop.** A Claude Code chat made in Claude desktop's Code tab can hold pictures drawn with
@@ -7191,7 +7299,7 @@ copy*: where it can, it starts your app in its copy, goes through it in the brow
   hears the card's words. A patch an agent applies through its shell is its edits, which the level judges. The card's face says *Web off*, or how many
   are off, and its whole **Goes without**.
 - **Its skills.** Every agent's editor, an orchestrator's too, has **Skills**: the skills of your Library it carries
-  wherever it runs, whoever starts it (you, your agent, an orchestrator, a flow), as many as you like. **Add a skill**
+  wherever it runs, whoever starts it (you, your agent, an orchestrator, a workflow), as many as you like. **Add a skill**
   lists the Library's; each one added has two ways to load. **In full** (a new one's start) puts its whole text in the
   agent's instructions from its start: ready at once, and its length counts in every request. **On demand** gives the
   agent its name and what it is for, and the agent loads it with the skill tool when its work needs it; an agent with
@@ -7236,6 +7344,27 @@ They are the same agents whether the main agent is Filament's own or a coding ag
   it: you, the main agent, or itself. Its thread says "ran on its card's grant `npm test`". Never an install, a step
   that cannot be undone or a bare program name: the editor refuses those. A command that reaches your folder, a
   deny or ask rule of yours, and a read-only session still win. A card that only reads has none, and the list is empty unless you write one.
+- **Codex worker speed.** On a Codex model row, **Follow chat** uses the active Codex chat's speed preference
+  when available. If the worker can't use it, check the worker's turn details for the speed it requested instead.
+  With no preference, the machine running the worker supplies its own defaults. **Inherit** lets Codex choose
+  independently of the parent chat. **Standard** and **Fast** require support on the worker's account.
+  A fresh worker can try the next model in your list if the first can't take the requested speed. A follow-up
+  stays with its worker. Update both machines to pass worker speed choices between them.
+- **Codex worker history.** Workers need saved threads for follow-ups. Filament blocks workers on your usual
+  Codex profile by default, including on existing installations. To keep workers out of personal Recents, open
+  **Settings › Coding agents** and use **Add account**. Sign in again using the same plan if you like. In your
+  chat's **Agents** tab, open the gear and pick a model from that account under **Agents run on**. A model you
+  name at launch or under **Who runs on what** takes priority. If you use a card's **Model** or an orchestrator's
+  worker list, select the account's model there. For plan tasks in a plain chat, change the chat model itself.
+  A new worker can skip a blocked profile in its list. A follow-up stops if the worker's profile is blocked.
+  To let workers appear in your usual Recents, choose **Share worker history…** on that account's menu and
+  confirm. **Block shared worker history** stops subsequent worker turns there. Ordinary chats and linked threads
+  still use the account you picked for them. On paired machines, check the account where the worker runs. If the
+  machine list warns that workers run as chats, update Filament there before sending work that should stay private.
+
+  Changing this setting leaves existing Codex history alone. A title or preview can match a personal chat or
+  a worker you still need. Filament cannot reliably tell which of those threads you continued in Codex, so it
+  leaves archiving to you. Open a thread in Codex and check its latest messages before archiving it.
 - **Its models, first choice first, each at an effort.** A card names its models in order: its editor's **Model** has
   a *first* and each *then*, each with how hard it thinks beside it (*The main agent's* until you pick one), and the
   card reads "Claude Opus 5.5, then Claude Fable 5.1". A launch runs on the first that can run now and has room; where
@@ -7339,7 +7468,7 @@ task graph's, and a coding agent's own. Each agent is a **thread**.
 - **The list** on the left, headed **Agents** (its tooltip: *Everyone working for this chat*) and a count beside it
   (*2 need you · 1 at work*; with neither, how many are done), with **New agent** under its head, groups them by what
   each needs of you: *Needs you* (it asks you something, or its changes wait for
-  **Apply**), *Working* and *Done*. In each part the newest comes first, agents and flows together, by when
+  **Apply**), *Working* and *Done*. In each part the newest comes first, agents and workflows together, by when
   each began its newest work; past the newest six done, the rest fold under **Earlier**. A row wears its role's
   glyph on a tile, its state in the tile's corner: a turning ring while it
   works, an orange *!* when it asks you, a green arrow with changes to apply, a red cross when it failed. Beside it
@@ -7348,19 +7477,19 @@ task graph's, and a coding agent's own. Each agent is a **thread**.
   the card, *task t3* for the task graph's, *by itself*, or
   *Claude Code's own*; the one fact that matters now, in its state's colour: while it works, the call it is in (*read
   src/core/pool.js*); *wants to run npm test* while it asks you; *answered*, *sent*, *2 files to apply*, *stopped*,
-  *failed* or *cut off*; and its cost. A done row stands quiet, in gray. A flow's row stands in its part as an agent's,
+  *failed* or *cut off*; and its cost. A done row stands quiet, in gray. A workflow's row stands in its part as an agent's,
   a bar under it for each of its steps: green done, blue at work, orange where it waits for you, red failed, gray
-  stopped, faint not begun. At the list's foot, under the head *Flows*, stand **Your agent's work** while your agent
-  has sent agents of its own (see *Flows*), and **Flows**. Where your agent started
+  stopped, faint not begun. At the list's foot, under the head *Workflows*, stand **Your agent's work** while your agent
+  has sent agents of its own (see *Workflows*), and **Workflows**. Where your agent started
   threads, a quiet line under the list, *This chat also has 3 threads · 1 needs you* (its threads' own among them),
   opens the Threads pane: a thread is a chat of its own, not a row here (see *Threads*). In a narrow window the list
   folds into a menu in the bar over the thread. With nobody yet, the list says *Nobody works for this chat yet*, and
   what New agent does.
 - **Delete, for cleanup.** Right-click a row, or press **Delete** on it, and its menu holds one red item. **Delete
   thread…** takes an agent's thread off the chat: what it was asked and what it answered, a report kept aside for you,
-  and its changes not yet applied (the confirm counts them). **Delete flow…** takes a flow off with its boxes'
+  and its changes not yet applied (the confirm counts them). **Delete workflow…** takes a workflow off with its boxes'
   threads and chats; its worktree and branch stay. Each asks once, and cannot be
-  undone. What already reached your agent stays in the chat. Something at work is not deleted: the item is there but off, saying *It is at work: stop it first* (a flow:
+  undone. What already reached your agent stays in the chat. Something at work is not deleted: the item is there but off, saying *It is at work: stop it first* (a workflow:
   *It has not ended*). A thread the task graph still asks for, a box's chat alone and a coding agent's own agent have
   nothing to delete here.
 - **The gear** beside the list's title (narrow, in the bar over the thread) opens **Agents in this chat**: *Overrides
@@ -7511,7 +7640,7 @@ task graph's, and a coding agent's own. Each agent is a **thread**.
   Stop, and no message is sent to it (a message would be read only at its next step). The chat's row reads "Stopped
   sub-agent". What the agent did so far reaches the main agent the way its report would have, said as stopped at its
   own asking; its changes stay in its own copy, and a follow-up takes it up again where it stopped. An agent Filament
-  started by itself for you, and a box of a flow, are yours to stop, not the main agent's.
+  started by itself for you, and a box of a workflow, are yours to stop, not the main agent's.
 - **An agent you called asks you.** In *Edit automatically* a command that changes something needs your yes, and in
   *Ask before changes* every edit does too. An agent you called from the Agents tab, or with `/subagent`, waits for it: the
   question stands in its thread and above the chat's box, with **Allow**, **Always allow** for that kind of
@@ -7531,10 +7660,20 @@ task graph's, and a coding agent's own. Each agent is a **thread**.
   as if Filament had never stopped. A thread a restart cut, one that began as a copy of your agent, or one whose
   conversation is not there whole (a message of it over the archive's 1 MB cap) starts a fresh agent instead, which
   first reads the session and what was said in the thread; the thread says so where that happens.
-- **`/btw <question>`**, typed in the chat's own box, asks the Reviewer on the side, as New agent does on Ask: its thread
-  opens in the Agents tab, working or idle, and the main agent never sees the words. Sent to a harness session any other
-  way — its turns route, say — it is `/subagent start=ask <question>` by its shorter name, and the answer comes as the
-  command's own; an outside client's goes to its model as typed.
+- **`/btw <question>`** asks a read-only fork of this conversation, while the agent works or between turns. It uses
+  the last confirmed model, account and effort, even if you have a change waiting. Only the fork sees your question.
+  The answer stays in the **Agents** tab while the chat is open. **Stop** there cancels just that question.
+  **Ask** and `/subagent start=ask` use the Reviewer separately.
+  - Filament can use a recent request from its own loop or a supported Codex or Claude Code session fork.
+    Keeping the same prompt prefix lets the provider reuse its cache. The tab shows cache reads only when reported.
+    If Codex changes the parent model while the fork opens, Filament holds back the question.
+    If Codex redirects a question already sent, Filament requests a stop and discards the reply. The call may still count toward usage.
+  - If there is no safe fork, for example after a restart, the composer restores the question and attachments.
+    A new reply in the chat can make another fork available. Filament never tries another model for a side question.
+    A model borrowed from a paired machine cannot confirm which account would answer a second call.
+    In that case, or if a coding agent answered a model call without a session to fork, the question stays with you.
+  - In a terminal, use `filament chat --chat <id> "/btw What did the test prove?"`. The answer prints there.
+    In an outside client, the command goes to that client's model as typed.
 - **A thread that failed** or was cut off offers **Retry**: the same agent is asked the same question again, in that
   same thread — its next exchange, from where its conversation stood. A question it never began on is sent once, as it
   was; one it had begun working on is asked again after what it did, with Filament's word that it failed.
@@ -7643,7 +7782,7 @@ a change whose check failed goes in only with a reason.
 
 **Make one, step by step.** Library › **Agents** › **New orchestrator…** (beside **New agent…**; saving starts
 nothing):
-1. **Tag**: what chats, threads and flows name it (24 characters; it stays once saved). **Name** and **Good for**.
+1. **Tag**: what chats, threads and workflows name it (24 characters; it stays once saved). **Name** and **Good for**.
 2. **How it thinks**: how it leads, up to 4,000 characters.
 3. **Skills**: the Library's skills it leads with, each **In full** or **On demand**, as a worker card's (**Its
    skills**, above). Its workers carry their own cards' skills, not its.
@@ -7674,11 +7813,11 @@ chat's list, or name tags); `library agents edit <tag>` takes the same flags, an
 or `--reset`. `--json-stdin` takes what the flags leave out: each model's effort, and the workers' efforts and
 per-worker overrides.
 
-**Threads and flows.** A thread your agent starts with the `thread` tool can be led by one: its `as` names the
+**Threads and workflows.** A thread your agent starts with the `thread` tool can be led by one: its `as` names the
 orchestrator, and its `model` and `effort` then pick the backing; `filament threads start <chat> --brief <words> --as
 bughunter` does the same. A bug hunt on the side is a Bug Hunter thread whose brief names the range: it works in a
-chat of its own under yours, and reports back by letter. A flow's orchestrator box runs as a thread chat of the flow,
-on its worktree; an orchestrator a flow's box runs starts no flow of its own.
+chat of its own under yours, and reports back by letter. A workflow's orchestrator box runs as a thread chat of the workflow,
+on its worktree; an orchestrator a workflow's box runs starts no workflow of its own.
 
 **What became of Teams.** Teams, their Experimental switch, `/team`, the `team` tool, a team's Brief and a lead's
 read-along are gone: an orchestrator does a lead's work, and its workers are sub-agents. At the update, a chat a team
@@ -7687,7 +7826,7 @@ Verifier: Bug Hunter). A team you made became an orchestrator of yours under its
 workers' models with it; a shipped team you changed gave its models to Orchestrator or Bug Hunter, and its changed
 words, members or check to an orchestrator of yours. The left bar's card **Teams became orchestrators** says what
 moved, with **Open** (Library › Agents). A team's own chat stays as a read-only "↳ name" link under the chat it worked
-for, readable with no new turns, and a saved flow's team box reads as the orchestrator that took its place.
+for, readable with no new turns, and a saved workflow's team box reads as the orchestrator that took its place.
 
 ### Custom agents: a chat run as one of your agents
 
@@ -7709,21 +7848,21 @@ holds where it runs as a sub-agent, not here, so Reviewer leading a chat in Edit
 switches hold. The sub-agents it launches are the chat's own, as they are a standard agent's. A thread runs as one
 too — the thread tool's `as`, or `filament threads start <chat> --as reviewer` —, in its starter's mode, on a branch
 of its own like any thread that may change files; on another machine, as that machine's agent of the same tag, where
-its Filament is new enough. A flow's box runs your agents as workers. From the box, `/set model.meta reviewer` and
+its Filament is new enough. A workflow's box runs your agents as workers. From the box, `/set model.meta reviewer` and
 `/unset model.meta`; from a shell,
 `filament set model.meta reviewer --chat <id>` (while the desktop app runs, your press).
 
 ### Envelopes: other agents' results while your agent works
 
 When another agent finishes while your main agent is in the middle of its work — a sub-agent it sent in the
-background, a saved agent it asked, a thread's letter, a flow's end — the result does not land in front of it whole. It comes **sealed**: one line with its number, who
+background, a saved agent it asked, a thread's letter, a workflow's end — the result does not land in front of it whole. It comes **sealed**: one line with its number, who
 sent it and what it is about, in the sender's own words, and the agent finishes the step it is on:
 
 > [Filament: envelope 1, sealed — from sub-agent sa_4ff20533 ("Hunt the parser"): Two found in the parser. Finish what you
 > are doing first, then open it with Filament's envelope tool …]
 
 - **The subject is the sender's.** An agent's report is asked to start with a `Subject:` line. Where one wrote
-  none, Filament's line stands in: how it ended, or a flow's how its boxes ended.
+  none, Filament's line stands in: how it ended, or a workflow's how its boxes ended.
 - **Your agent opens them when it chooses**, with its `envelope` tool: the oldest first — one, a number of them, or
   all — never one picked out of order. It reads each whole, as it would have without the envelope.
 - **Opened by itself where nothing would be pulled away.** What lands while your agent *waits* for its agents comes
@@ -7739,10 +7878,10 @@ sent it and what it is about, in the sender's own words, and the agent finishes 
   could not open would be lost.
 - **In the chat**, each envelope is a card where it landed: *Envelope 2 from Reviewer*, its subject under
   it, and at its right *Sealed* — then *Opened at step 5* (*, as it waited*), or *Opened in turn 4, at step 2* where a
-  later turn opened it. **Open** goes to whoever sent it: the thread's chat, the flow, or the agent's thread. Filament's
+  later turn opened it. **Open** goes to whoever sent it: the thread's chat, the workflow, or the agent's thread. Filament's
   reminder and its list are rows of their own, and the agent's own call is one too: *Opened envelopes · the oldest*,
   with what it read behind it. In an agent's thread, a card says what that run knows: *Opened at step N*, else *Not
-  opened in this run*. A flow's card says *Sent to your agent as an envelope: it opens it when it reaches a stopping
+  opened in this run*. A workflow's card says *Sent to your agent as an envelope: it opens it when it reaches a stopping
   point* of its end.
 - **Over the box**, a line says when envelopes wait unopened for your agent — *An envelope waits unopened for your
   agent, from “Map the slowness fixes”*, or how many and whose the oldest is; hover it for each one's sender and
@@ -8036,39 +8175,55 @@ another machine of yours to run it on.
 - **Every engine.** Filament's own agent, Claude Code and the other ACP agents, Codex and Cursor start threads the same
   way, through Filament's tool, on another machine too. Deleting a thread takes its link with it.
 
-### Flows: your agents and orchestrators in steps
+<a id="flows-your-agents-and-orchestrators-in-steps"></a>
 
-A **flow** runs your saved agents and orchestrators in steps beside a chat: *Product plans it; a Builder draws the
-architecture and Product the screens from the plan; the Reviewer reads all three; Orchestrator builds*. Steps run top to bottom, and a step starts
-once every box of the step before it is done; a step's boxes run side by side. Each box names the boxes it **needs**,
-from the steps before its own, and is handed your words and their results — nothing else — each whole up to 60,000
-characters, 120,000 in all, and a box is told where one was cut to fit. Started beside your chat, your chat stays
-yours while it runs: your agent is told the flow at its Start and hears its end, and reads nothing of it in between.
-Started **In place**, your agent drives it in a turn of its own (below).
+### Workflows with your agents and orchestrators
 
-- **Ask your agent for one.** Type `/flow` and your words — *`/flow build a small game engine: plan it, mock the
-  editor, check both, then build it`* — and Send. Your agent designs the flow with its **flow** tool: who does what, in
+Follow the [Workflow cookbook](WORKFLOWS.md) to try an issue or a GitLab milestone, check the result,
+and recover after a restart. Use `/workflow` in chat to ask for a draft, or `filament library workflows`
+at the terminal to browse saved workflows. The old `/flow` and `filament library flows` commands still work.
+
+A **workflow** runs your saved agents and Orchestrators in steps. For example, Product drafts a
+plan. A Builder proposes an architecture while Product designs the screens. A Reviewer checks all
+three reports before the Orchestrator builds.
+
+Steps run in order. A step waits for every box in the previous step to finish or be skipped. Boxes
+in one step can run together. Each box gets your objective and the results of the earlier boxes it
+**needs**, up to 60,000 characters each and 120,000 combined. Filament flags shortened results.
+Check the box's chat context setting separately.
+
+With **Beside your chat**, you can keep chatting while the workflow runs. Your agent hears about
+the start with your next message and can receive a summary when the workflow ends. With **In place**,
+your agent drives the workflow in its own turn.
+
+- **Ask your agent for one.** Type `/workflow` and your words — *`/workflow build a small game engine: plan it, mock the
+  editor, check both, then build it`* — and Send. Your agent designs the workflow with its **`flow`** tool: who does what, in
   which order, which results each box needs, and a line on why each step is where it is; it says the why in its reply
-  too. The row says */flow · for your agent to design*. It can only use the agents and orchestrators you have; one you named
-  that is not there, it swaps for the nearest or asks you. While a turn runs, `/flow` waits in the queue and goes as a
-  message of its own when the turn ends; a turn that waits for your answer is answered first; `/flow` alone is refused in words. Your agent never starts a flow: the draft only stands.
-- **Run as a flow.** You need not know to type `/flow`. When a message of yours without it lays out three or more
+  too. The row says *Workflow draft requested*. It can only use the agents and orchestrators you have; one you named
+  that is not there, it swaps for the nearest or asks you. While a turn runs, `/workflow` waits in the queue and goes as a
+  message of its own when the turn ends; a turn that waits for your answer is answered first; `/workflow` alone is refused in words. Your agent never starts a workflow: the draft only stands.
+- **Run as a workflow.** You need not know to type `/workflow`. When a message of yours without it lays out three or more
   steps in order, or a point where you would review, your agent may answer it as it would and put a **Run as a
-  flow** button under its reply. Pressing it sends `/flow` with that message's words, as if you had typed it (while
-  a turn runs it waits in the queue). The offer draws nothing and starts nothing: only `/flow` or your press lets
-  your agent draft, and only your Start runs a flow. A reply offers it once at most. It does not offer on a `/flow`,
+  workflow** button under its reply. Pressing it sends `/workflow` with that message's words, as if you had typed it (while
+  a turn runs it waits in the queue). The offer draws nothing and starts nothing: only `/workflow` or your press lets
+  your agent draft, and only your Start runs a workflow. A reply offers it once at most. It does not offer on a `/workflow`,
   a command, an answer to its question, or a turn you stopped. The button stays under that
-  reply after a reload. Claude Code, Codex and Cursor offer it the same way, through Filament's tools.
+  reply after a reload. Coding agents with access to Filament's `flow` tool can offer it too.
 - **Three kinds of box.** *Agent*: one of your saved agents, at its own level — one that edits may edit — or **Reads
   only**; its report is what it hands on, and pages it publishes are artifacts. *Orchestrator*: Orchestrator, Bug Hunter or
   one of yours, run as a thread of the chat is, in a linked chat of its own, where it leads its own workers; it writes
-  unless the orchestrator reads only (Bug Hunter) or the box does — where, below. *You*: **your review** — when its step comes, the flow holds and asks you, over the message box and with an
+  unless the orchestrator reads only (Bug Hunter) or the box does — where, below. *You*: **your review** — when its step comes, the workflow holds and asks you, over the message box and with an
   alert: **Go on** (with a line of yours, handed to the boxes that need it), **Send back to** a box it needs (with
-  your line; you review again), or **Stop the flow**. Two boxes that write are never in one step.
+  your line; you review again), or **Stop the workflow**. Only one Orchestrator in a step can write to the workflow's working folder.
 - **A gate** is an agent box, never in the first step, that checks the boxes it needs: its answer begins `Verdict: go`
-  or `Verdict: not yet — why`. *Not yet*, or no verdict, holds the flow and asks you: **Send back to** a box it needs
+  or `Verdict: not yet — why`. *Not yet*, or no verdict, holds the workflow and asks you: **Send back to** a box it needs
   (with a line of yours, which goes with the gate's answer; the gate reads again), **Go on anyway**, or **Stop the
-  flow**. Nothing loops by itself; a gate's earlier answers stay on its box.
+  workflow**. Nothing loops by itself; a gate's earlier answers stay on its box.
+  In **Single issue** and **GitLab milestone**, sending work back also repeats completed read-only gates
+  between that box and the decision, including gates alongside the decision. Skipped boxes stay skipped.
+  You cannot send a change back across another approval or a writing step. Check the list of gates that
+  will run again before you confirm. In the original **Plan, check, build, hunt** workflow, only the
+  chosen box and the decision repeat.
 - **The draft** stands over the message box: its steps, each with its why, each box with what it needs (in orange where
   a need is no longer before it), a line with its size and the seats it takes, who drew it, and why it cannot start
   where it cannot. Change it by telling your agent — *make the review come before the build* — or by hand: a box's ↑
@@ -8077,87 +8232,96 @@ Started **In place**, your agent drives it in a turn of its own (below).
   box before it), what it sees of the chat, the model it runs on and how hard it thinks (an agent box's agent, an
   orchestrator box's backing model; *As its card says*, an orchestrator box's *As its orchestrator says*, else), a gate or reads only, **Remove the box**. **Edit…**
   gives its name and your words as fields, **Add a box** at each step's end and **Add a step** under them. Or draw one
-  yourself on the Agents tab's **Flows** row: what it is for, then **Start from** nothing or a saved flow, then **New
-  flow**. **Tell my agent when done** is on unless you turn it off; **Discard** puts your words back in the box.
+  yourself in **Agents → Workflows**. Press **Ctrl+K** and search for **Browse workflow recipes** or a built-in
+  recipe by name. Choose a starting point, preview the steps, enter the objective and select **New workflow**.
+  **Tell my agent when done** is on unless you turn it off; **Discard** puts your words back in the box.
   **Start** runs it beside your chat; **Start ▾** offers **Beside your chat** and **In place**. Nothing runs before.
-- **While it runs**, the header says where it is (*Flow · step 2 of 3*; orange while it waits for you, gray after a
-  restart) and opens it; the Agents tab has a **Flow** row with its boxes at work under it, its sub-agents and
+- **While it runs**, the header says where it is (*Workflow · step 2 of 3*; orange while it waits for you, gray after a
+  restart) and opens it; the Agents tab has a **Workflow** row with its boxes at work under it, its sub-agents and
   orchestrators' chats no rows of their own. Its pane shows the steps: each box with its badge and a line (*at work · 3 min*,
   *waits for a seat on GLM 5.3*, *Verdict: not yet — two files it names do not exist · $0.48*). Pick a box for what it
   was asked, what it was handed and its answer (**Read it whole** for a long one), and **Open its thread** or **Open
   its chat**, **Stop**, **Skip** or **Retry**. **Edit the steps to come…** changes a box of a step that has not
-  started. A box that fails or is stopped holds the flow: **Retry**, **Skip** (the boxes after it are told it was
-  skipped) or **Stop the flow**. An orchestrator box whose agent asks you, or whose reply ends on a question, asks you: **Open its
+  started. A box that fails or is stopped holds the workflow: **Retry**, **Skip** (the boxes after it are told it was
+  skipped) or **Stop the workflow**. An orchestrator box whose agent asks you, or whose reply ends on a question, asks you: **Open its
   chat to answer**, and where its reply ends on a question, **Hand on anyway** too.
-- **Where it writes.** In a git project, the flow's first orchestrator box that writes makes a **worktree of the flow's own**
-  when it starts — `<the repository's folder>-flow-<its title>`, beside it, on branch `flow-<its title>` (the title in
-  lower case with dashes, at most 24 characters; the first free name where it is taken), from your folder's last commit, its project's worktree template copied in — and its orchestrator works there. Every box after
-  it works there too — a gate reads what was built, an orchestrator after it goes on from it — never in your chat's folder, so
-  your agent may edit its own files meanwhile without a clash; a box sent back or retried goes on in it. The card says
-  *Works in its own worktree · branch flow-the-lexer* under its head (its folder on the tip), a writing box's tag names
-  the branch, a picked box says *Its changes are on branch …, in the worktree …*, and the header's tip says the writer
-  is not in this folder. The end message — and, In place, your agent's word as it is made and as each box ends — says
-  where the changes are, and that **nothing is merged**: the branch is yours to merge or let go. What you have not
-  committed is not in it unless you bring it (below). In a folder that is not a git repository, or one with no commit
-  yet, the box writes in the folder and the card says so (*Works in your folder*, in orange, with why); a worktree git
-  will not make otherwise fails the box in words, and nothing writes in your folder instead.
-- **Your uncommitted edits.** A sub-agent's copy starts from your folder as it stands; a flow's worktree starts from its
+- **Where it writes.** In a single Git repository with a commit, the first writing Orchestrator creates a
+  worktree beside your folder from its last commit. Filament copies the project's worktree template.
+  The folder is `<the repository's folder>-flow-<its title>` and the branch is `flow-<its title>`.
+  Filament uses up to 24 characters of the title in lowercase with dashes and chooses a free name.
+  Later boxes, retries and revisions use this worktree. A gate can inspect the files there while
+  you continue working in the original folder. Look for *Works in its own worktree · branch
+  flow-the-lexer* on the card. Select a writing box to see the path. The end message also names it.
+  If the project has no Git repository or no commit yet, the box writes directly in the project
+  folder. The card shows *Works in your folder* and explains why. If Git should be able to create
+  a worktree but fails, the box stops with an error.
+- **Coordinated repositories.** A chat in a worktree set gives the workflow a separate set. The
+  folder on the card contains a worktree for each repository. Check each member's files and setup
+  separately. The single-repository template copy does not apply here.
+- **Check the worktree before integrating.** Run `git status --short` in each repository. Review new files and
+  staged and unstaged edits as well as commits. Filament does not automatically commit or merge the
+  work. Merging the branch brings over committed changes only. Commit the intended changes there
+  when authorized, or transfer the reviewed edits separately. Check the result before removing the
+  worktree.
+- **Your uncommitted edits.** A sub-agent's copy starts from your folder as it stands; a workflow's worktree starts from its
   last commit. Where your folder holds uncommitted files, a draft with an orchestrator box that writes says so plainly — *Its
   first orchestrator that writes starts a new branch from your folder's last commit, so your 3 uncommitted files stay here* —
   with **Bring my uncommitted edits** under it, off unless you switch it on. On, the worktree is given a copy of them as
   it is made, before its orchestrator reads a file: each changed, added or deleted file, and each untracked one git does
   not ignore, written as it stands in your folder and left uncommitted there — what you staged comes in unstaged.
-  Nothing is committed, no branch but the flow's own is touched, and your folder keeps its files, its index and its
+  Nothing is committed, no branch but the workflow's own is touched, and your folder keeps its files, its index and its
   edits as they were: it is a copy, not a move. A link or a submodule is no plain file and stays, named. The card's
   *Works in its own worktree* line then says *your 3 uncommitted files brought* (or *nothing uncommitted to bring*), its
-  tip which stayed, and your agent hears it with where the flow works. A copy git cannot make takes the worktree back
+  tip which stayed, and your agent hears it with where the workflow works. A copy git cannot make takes the worktree back
   and fails the box in words, with **Retry**: its orchestrator never builds on less than you asked for. The count follows your
-  folder as the list reads it again — as a flow moves, and as your chat's turn ends.
+  folder as the list reads it again — as a workflow moves, and as your chat's turn ends.
 - **Seats.** Agent boxes are your own sub-agents: they take room under their models' limits and wait for a slot where none
   is free, never failing for want of one. An orchestrator box runs in its own chat, as a thread does; your review takes
   none.
-- **Your agent hears of it twice.** At **Start**, the flow as it stands — your changes in it — goes to your agent with
-  your next message (it does not wake it); that message says *with the flow you started*. With **Tell my agent when done** on, one message reaches it at the end — a
-  line for each box and the last step's results whole — drawn in your chat as *A flow beside this chat finished*; while
+- **Your agent hears of it twice.** At **Start**, the workflow as it stands — your changes in it — goes to your agent with
+  your next message (it does not wake it); that message says *with the workflow you started*. With **Tell my agent when done** on, one message reaches it at the end — a
+  line for each box and the last step's results whole — drawn in your chat as *A workflow beside this chat finished*; while
   your agent's turn runs, it waits for the turn to end. The card says where it went, and **Send its end** where it did
   not.
 - **In place** (**Start ▾ › In place**) opens a turn of your agent through the route a message takes — refused while a
-  turn runs in the chat or a question waits for you. Its row says *You started a flow in place — the agent drives it in
-  this turn*; the header says *Flow in place · step 1 of 3*. Filament starts each step as a flow beside does, and each box's end
+  turn runs in the chat or a question waits for you. Its row says *You started a workflow in place — the agent drives it in
+  this turn*; the header says *Workflow in place · step 1 of 3*. Filament starts each step as a workflow beside does, and each box's end
   reaches your agent in that turn as one word of Filament's, its result whole (a row under the turn says *The main agent
-  read Filament's word here: …*); a burst of changes is one word. With its flow tool it may **stop**, **skip** or
+  read Filament's word here: …*); a burst of changes is one word. With its `flow` tool it may **stop**, **skip** or
   **retry** a box, at a gate that says not yet **go on** past it or **send back** a box it needs, **edit** the steps not
-  yet started, or **stop** the flow — each with a why you read on the flow's card (*Your agent sent Product back from
+  yet started, or **stop** the workflow — each with a why you read on the workflow's card (*Your agent sent Product back from
   Reviewer — give the parts an order*, the three newest) — or leave a gate to you: its alert says *your agent decides, or you
   do*. **Your review is yours alone**: it waits for you, its card says *your agent waits for you too*, and your agent
-  hears what you decide; it hears whatever you do to the flow. Type meanwhile and your message steers the turn, or
+  hears what you decide; it hears whatever you do to the workflow. Type meanwhile and your message steers the turn, or
   waits in the queue, as in any running turn. No end message follows: your agent hears the end in its turn, which then
-  ends. **Stop** on the turn stops the flow. A turn that fails, or ends before the flow did, leaves the flow holding:
+  ends. **Stop** on the turn stops the workflow. A turn that fails, or ends before the workflow did, leaves the workflow holding:
   *Your agent stopped driving it*, with why (*Your agent's turn failed: … (HTTP 400)*); the boxes at work go on and
   nothing new starts; **Go on beside** runs the rest beside your chat (its end then comes as one message), or **Stop
-  the flow**. After a restart your agent's turn goes on by itself and is told what the restart cut: each cut box is its
+  the workflow**. After a restart your agent's turn goes on by itself and is told what the restart cut: each cut box is its
   to retry or skip; your **Go on** with no turn of the chat running runs it beside your chat.
-- **After a restart** nothing goes on by itself: a flow that ran says **Stopped by a restart**, each box that was at work
-  too, and an orchestrator box's chat says it waits for its flow's **Go on**. **Go on** is the one press: its orchestrator boxes go on
-  where they were cut (their chats say *Your flow asked it to go on*), its cut agent boxes start again, and the steps
-  after them run. A flow that waited at a gate or your review still waits. A `/flow` your agent had not answered yet is
-  still its to draw.
-- **The flow tool** is a harness chat's own agent's, from its first message: read, draft and edit — never start; on a
-  flow you started in place, **box** and **stop** too. A
-  sub-agent has none, nor an orchestrator a flow's box runs. The **Flows** switch on the Start board's Tools card
-  leaves it out of a chat (`flow` in `loop.tools`); a `/flow` then tells your agent so, and it says what it would draw. A
-  coding agent reaches it over Filament's MCP server, and Cursor as one of its custom tools.
-- **Saved flows.** **Save as a flow…** keeps a flow's steps, their whys and its boxes with what each needs under a
-  name, without your words; the Flows row lists them with the one Filament ships, *Plan, check, build, hunt* (Product →
-  a Builder's architecture and Product's mocks → the Reviewer's gate → Orchestrator → Bug Hunter), and **Forget**
-  takes one of yours away. A box of a flow that names a card Filament does not ship is never converted: it says which
-  card does that work. A flow saved with a team box reads it as the orchestrator that took the team's place.
-- **Where they are kept.** A chat's flows live in Filament's data folder, `flows/<chat>.json`; saved flows in
-  `flows-saved.json`. **Remove** takes an ended flow off its chat's list; its boxes' threads and chats stay.
-  Deleting the chat deletes its flows, each box at work stopped first.
-- **Your agent's own work, as a flow.** Once your agent has sent an agent of its own in a chat — no flow — the
-  Agents tab's list ends, under its *Flows* head, with a **Your agent's work** row (*4 agents, 5 asks in 4 steps · 1 at
-  work · $0.05*), its state in its glyph's corner and a bar under it for each step, as a flow's row has. Its pane draws those agents in a flow's steps: a step is what one of your agent's replies sent off, side by
+- **After a restart**, a workflow interrupted beside your chat says **Stopped by a restart**.
+  Check partial changes before pressing **Go on**. Interrupted Orchestrators continue in their chats.
+  Interrupted workers start again. A workflow waiting at a gate or your review still waits for a
+  decision. A pending `/workflow` request stays with the agent that received it.
+- **The `flow` tool.** Your chat's agent can read, draft and edit a workflow. Only you can start it.
+  For a workflow you start in place, the agent can also act on boxes and stop the run. Sub-agents and
+  Orchestrators inside a workflow have no `flow` tool. Coding agents reach it through Filament's MCP server.
+  The **Workflows** switch on the Start board's Tools card controls `flow` in `loop.tools`. With it off,
+  `/workflow` asks your agent to describe the steps in its reply.
+- **Saved workflows.** Open **Agents → Workflows → Start from** and choose **Single issue**,
+  **GitLab milestone** or **Plan, check, build, hunt**. Read the setup note and replace missing agents
+  in **Edit…**. Older workflows with a team box use the Orchestrator that took the team's place.
+  **Save as a workflow…** keeps the steps, instructions, dependencies and setup note. Your objective
+  and results stay in the current chat. Remove any issue details you wrote into the instructions first.
+  Use **Save a copy…** for a variant. Give it a distinct name unless you choose to allow replacement
+  of an existing personal workflow. On an older host, use **Save as a workflow…** with a new name.
+  **Forget** removes a personal workflow.
+- **Where they are kept.** A chat's workflows live in Filament's data folder, `flows/<chat>.json`; saved workflows in
+  `flows-saved.json`. **Remove** takes an ended workflow off its chat's list; its boxes' threads and chats stay.
+  Deleting the chat deletes its workflows, each box at work stopped first.
+- **Your agent's own work, as a workflow.** Once your agent has sent an agent of its own in a chat — no workflow — the
+  Agents tab's list ends, under its *Workflows* head, with a **Your agent's work** row (*4 agents, 5 asks in 4 steps · 1 at
+  work · $0.05*), its state in its glyph's corner and a bar under it for each step, as a workflow's row has. Its pane draws those agents in a workflow's steps: a step is what one of your agent's replies sent off, side by
   side, and a step below came later. Each step's line says what had happened by then, true by the clock: *After your
   message 2: “…”*, *After Reviewer and Product answered*, *While Builder still worked*, *After Reviewer was cut off*, *Later,
   in another turn*. Each box has its face, its badge (*At work*, *Asks you*, *Failed*, *Stopped*, *Cut off*; a done one a quiet tick),
@@ -8165,7 +8329,7 @@ Started **In place**, your agent drives it in a turn of its own (below).
   coding agent launched of its own *Claude Code's own*. Press a box for who sent it, its step, what it was asked and
   its answer (their first 4,000 characters), and **Open its thread**; press it again to fold it. Past twelve steps the
   oldest fold under **Earlier steps**. It is a picture of what happened: nothing in it runs, and Stop, Retry and Apply
-  stay on each thread. A follow-up you sent an agent, an agent you started or a flow's are not in it. A
+  stay on each thread. A follow-up you sent an agent, an agent you started or a workflow's are not in it. A
   thread that does not say which reply sent it — a coding agent's own agent never does — goes in one step with those
   that started within three seconds of the step's first, while none of the step had ended.
 
@@ -8452,7 +8616,7 @@ waiting for that call, and the rest of the graph goes on. A hang-up is no stop: 
 how it ended with its next turn. A restart fails the tasks it cut, and leaves a task whose
 check it cut done, unchecked; the planner hears both with its next turn.
 
-The Plan page draws the graph live, between turns too, in steps from top to bottom, as a flow is drawn: a step for each
+The Plan page draws the graph live, between turns too, in steps from top to bottom, as a workflow is drawn: a step for each
 depth of needs, its tasks side by side in one row, which never wraps. A row's order comes from the order the tasks were
 added and from their needs, never from their state, so nothing moves while the work goes on; tasks side by side in a
 step can run at the same time. A soft curve runs from each task to each task that needs it, straight down the gaps of
@@ -8537,7 +8701,7 @@ it with **Open the hunt**, the hunt's conversation. Your agent reads it wherever
 `tasks show`, the task whole, *where you are* at a turn's start: *found by Reviewer's hunt on t1*. A `found_by` that
 names no bug hunt sent from a task — another agent of the chat, an id of none, a hunt of an earlier graph — is refused
 in words, and `""` takes the mark away, the task's needs as they stand. The hunt and its task are kept with the
-chat, so all of it holds across a restart. The page follows the work as it moves on, down and sideways. Each task's end the planner heard is a row of its own in the conversation. A flow and *Your agent's
+chat, so all of it holds across a restart. The page follows the work as it moves on, down and sideways. Each task's end the planner heard is a row of its own in the conversation. A workflow and *Your agent's
 work* mark a finished box with the same quiet tick.
 
 **The task graph, live.** The first time a chat's agent makes a task graph while you watch, the Plan opens beside the
@@ -8920,9 +9084,10 @@ make room by themselves. Cursor and the other coding agents take none: when a me
 — what its context held as its last exchange ended (Filament's estimate where the agent says nothing, against a
 128,000-token window where nobody knows its own), with the message itself — it first writes the summary of its work so
 far, in its own session, and a fresh session of it takes the message up from that summary, after the notes its first
-message carried (where its worktree is, its brief). Where it writes none, its own model writes the summary from
-Filament's copy of the conversation, in a session of its own; where neither can, the message goes on in its session as
-it stands. Its thread says *Making room in its conversation…* while the summary is written — a Stop then sends nothing
+message carried (where its worktree is, its brief). If the agent writes no summary, Filament can ask that same
+model to summarize its copy of the conversation only when the adapter supports temporary sessions. For Cursor
+and other adapters without that support, or if the second attempt fails, the message continues in the current
+session. Its thread says *Making room in its conversation…* while the summary is written — a Stop then sends nothing
 — and then *Room made in its conversation: its earlier exchange summarized by itself, a fresh session going on from the
 summary · 182k → a 2.4k-token summary*. What the summary cost counts in the exchange's spend.
 
@@ -9023,18 +9188,12 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   the question, and `sendAsIs` takes the form it suggests. A switch made while a turn runs is asked on the card over
   the box instead, with the same forms for a move ([Switching the model or effort while a turn
   runs](#switching-the-model-or-effort-while-a-turn-runs)).
-- **Filament's copy stays the agent's size.** Filament keeps its own copy of the chat for those fresh starts. Tool
-  output stays out of it (Words), and where the agent compacts its own context and hands its summary over, as
-  Claude Code does, the copy starts from that summary too, at no model call: the Compaction pane lists it.
-- **Codex and Cursor hand no summary over,** so Filament writes the copy's summary itself. Once the turn has ended,
-  the compaction model (else memory's) summarizes the turns before the newest for the copy alone, in the
-  background. A row under the last turn says "Filament's copy: …" while it runs, with **Stop**. The agent's own
-  session goes on untouched. The same happens when the copy passes your line while the agent is under its own.
-  It is written only once it makes the copy smaller: a few short turns are kept as they are, at no model call.
-  The row it leaves has no Undo. The sheet's **Filament's copy** row, under Advanced, says who writes it and holds the switch
-  (*Keep the copy in step*, on by default). Off, the copy keeps every turn, and a start that does not fit asks first.
-- **However long the session grows,** a summary is written from the summary before it and the turns since, never
-  from the first turn; and a message costs what the copy holds to compose, not what the archive holds.
+- **What happens to Filament's copy.** Filament saves every turn. When the agent shares its own summary,
+  Filament reuses it without a second model call. If the agent shares none, the saved history can grow larger than
+  the live context. Neither event starts a background summary. The context ring follows the live agent.
+- **Starting again.** A session that can resume gets the work it missed. A fresh session reads the saved history
+  in the chosen form. If it needs more room, your compaction and handoff settings apply. A summary starts
+  from the previous summary and the turns since. You can still use **Compact now** yourself.
 - **The ring after a switch.** Until the agent has answered once, the ring shows Filament's copy as an estimate, and
   its popover says so. Then the agent's own count takes over.
 
@@ -9082,12 +9241,25 @@ its next turn, waits for that turn, the line saying why; so does one from your d
 every chat on them takes at its next turn. An answer given from the CLI or the API stands.
 
 While it waits, a line says when the next step comes: once you answer what the agent asks, once the call running now
-ends, or once its next call ends. If the turn ends first, your next message runs on the change (or, for another
-engine, asks how the new side starts, as any switch between turns does). The card shows in every tab of the chat,
-answered from any of them; **Change** answers again until the step takes it, and **Wait for its next turn** takes the
+ends, or once its next call ends. The card shows in every tab of the chat. Answer it from any tab.
+**Change** answers again until the step takes it, and **Wait for its next turn** takes the
 step back. A view-only device draws none. Switching back to what the turn runs on clears it, and a newer change
 replaces it, unanswered. Its ways answer the keyboard, as the compaction and handoff cards' do: Tab reaches the one
 picked, the arrow keys move between them and pick, and the focus stays where it is as the card redraws.
+
+**Messages waiting for a switch.** Choose **At its next step** and the messages still waiting in Filament
+go to the selected model in order, including their pictures. A bubble names the destination. You can **Edit**
+or **Delete** the message until Filament hands it over. The switch stops any fork still weighing that message
+aside. Messages the agent already took stay with it.
+
+If the turn finishes before that step, held messages start the next turn on the selected model. With none held,
+your next message uses the change or asks how to start on the new engine. **Stop** cancels the handoff.
+If you withdraw the switch, Filament holds the messages until you approve another switch or take them back.
+
+**Received** means the destination acknowledged the message. If the switch fails, check the bubble.
+**Not sent** and **Delivery unconfirmed** offer **Copy to draft**. It puts the message and pictures before
+anything you've typed. Check the reply before resending when delivery is uncertain. Filament won't send
+the held message again on its own or try a backup account.
 
 **What follows inside the turn, and what waits.** Which changes a turn can take at its next step depends on what runs
 it:
@@ -9119,9 +9291,17 @@ it:
 - **Codex** takes another of its models or levels: at its next step (a call of its own ended, nothing running)
   Filament interrupts its turn, nothing undone, and its next turn in the same thread names the new model and level,
   its model told in a line to go on from where it left off. Where Codex's hook after a call is still to come, the
-  switch waits for it. Fast mode and the tier wait for its next turn (the card: "Codex takes a change of its model or
-  effort inside the running turn, any other at its next turn"), and so does a name with another mode ("Codex changes
-  its mode at its next turn").
+  switch waits for it. Changes to mode or speed wait for the next turn.
+  Open the tuning chip beside the model and choose **Speed** independently of reasoning effort. **Inherit** lets
+  Codex choose. **Standard** overrides even a Fast default. **Fast** requests priority and may use more plan
+  allowance or credits. The exact rate is unknown. Filament checks the offer again before sending. If the choice
+  is unavailable, refresh models under **Settings › Coding agents**, update Codex or choose an available speed.
+  The choice stays in effect until changed. From the CLI, use `filament set model.codexSpeed fast --chat <id>`
+  (also `standard` or `inherit`). Use `filament set model.codexSpeed --unset --chat <id>` to follow your
+  default in Filament again. If you haven't set one, Codex chooses. Speed is independent of the project.
+  Check `filament settings show model.codexSpeed --chat <id>` or Filament's `/status` for
+  availability, the next choice and the last request. Codex can report a thread default without confirming the
+  speed that served a request.
 - **Claude Code** (its adapter 0.93.0 or later) **and Grok Build / Cursor** (2.0 or later) take another model or level the same way: cut at
   the next step, the session set to the change as a turn's start sets it, and the turn carried on in the same
   session; the session's mode stays as it is. What the session did not take (not offered, refused, answered with
@@ -9253,6 +9433,11 @@ your computer's light or dark, until you pick Light or Dark (the desktop app's t
 shimmering words standing still, as your computer's reduce-motion setting has them; Off, none — and font sizes, and
 under *Chat* what the chat shows: reasoning, todos, the tool groups, where its status stands, and
 *Performance mode*, which shows the part of a reply still being written as plain text until it is done.
+
+Chat animations pause when the page is hidden. On KDE X11, the desktop app also pauses motion when KWin reports
+that the window is on another virtual desktop. This check uses `/usr/bin/xprop` when available. Pinned windows
+and windows without a desktop report follow normal page visibility. Work continues, and the chat shows the latest
+reply when you return. You can choose **Animations** separately in each browser or desktop app.
 
 **How new chats behave.** The pages under **New chats** hold what a chat takes where it has not chosen its own.
 *Applies to* at the top of each says where a change reaches: all chats (your defaults), a Space of yours (its own

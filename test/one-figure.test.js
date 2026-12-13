@@ -49,6 +49,25 @@ describe("the popover's parts", () => {
     assert.deepEqual(src.rows, [["System & tools", 3500], ["Memory blocks", 500], ["Conversation", 6000]]);
   });
 
+  test("a Goal note is excluded from the final round's conversation, while the system pin stays out of its messages", () => {
+    const memory = { composition: { goal: 5000, goalPin: 3000, goalNoteChars: 8000, goalHistoryChars: 8200 } };
+    const composition = { userText: 10000, subagents: 2000, system: 16000, tools: 4000 };
+    const rec = { memory, view: { composed: true, fixedTokens: 2000 }, context: { last: { held: 8000, composition } } };
+    const src = contextSources(rec);
+    assert.deepEqual(src.rows, [["System & tools", 2000], ["Goal", 5000], ["Sub-agents", 500], ["Conversation", 500]]);
+    assert.equal(src.mismatch, null);
+  });
+
+  test("a Goal reserved in the composition has one row and never becomes System & tools", async () => {
+    const { stampComposed } = await import("../src/app/pipeline/stages/composed.js");
+    for (const tools of [0, 3000]) {
+      const rec = /** @type {any} */ ({ tokens: { input: 10000 }, memory: { composition: { goal: 2000 } } });
+      stampComposed(rec, { fixedTokens: tools + 2000, goalTokens: 2000, shapedTokens: 5000 }, { messages: [] }, "anthropic");
+      assert.equal(rec.view.fixedTokens, tools || undefined);
+      assert.deepEqual(contextSources(rec).rows, [["System & tools", 3000], ["Goal", 2000], ["Conversation", 5000]]);
+    }
+  });
+
   // (fails before: no — L4's mutation pass: a record whose prompt and tools nobody weighed kept `fixedTokens: 0`, a
   // claim that nothing rode beside the history, where a client's own prompt and tools did)
   test("a session turn whose prompt and tools Filament does not weigh: its record leaves the figure out, never says 0", async () => {

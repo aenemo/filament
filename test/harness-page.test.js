@@ -181,6 +181,24 @@ test("md-stream: a fence closes on its own run alone, as long or longer and noth
   assert.deepEqual(splitBlocks("```py\nprint(1)\n```   \nafter").map((b) => b.kind), ["fence", "paragraph"], "spaces after the run are no words");
 });
 
+test("md-stream: only a draft fence starts wrapped and keeps the entire draft literal", () => {
+  const text = "\nSubject: A & B\n\n  Hi, 雪!  \n\t**unchanged** <a> [link](https://example.org)\n```\n";
+  const src = ["Intro", "````draft", text, "````", "After", "~~~text", "normal", "~~~"].join("\n");
+  const one = mdChat(src.replaceAll("\n", "\r\n"), null);
+  assert.deepEqual(one.blocks.map(b => b.kind), ["paragraph", "fence", "paragraph", "fence"]);
+  const draft = one.html[1];
+  assert.match(draft, /class="code-block wrap" data-lang="draft"/);
+  assert.ok(draft.includes('aria-label="Copy draft"') && draft.includes('aria-pressed="true"'));
+  assert.ok(draft.includes("<code>" + text.replace("&", "&amp;").replace("<a>", "&lt;a&gt;") + "</code>"));
+  assert.doesNotMatch(draft, /<a |<b>|Intro|After|data-open/);
+  assert.equal(langOf("draft"), null);
+  assert.match(one.html[3], /class="code-block" data-lang="text"/);
+  assert.doesNotMatch(one.html[3], /Copy draft|aria-pressed="true"/);
+  const two = mdChat(src + "\n\nMore", one);
+  assert.equal(two.html[1], draft);
+  assert.doesNotMatch(mdChat("~~~draft sample\nbody\n~~~", null).out, /Copy draft/);
+});
+
 test("md-stream: the cache reuses closed blocks; only the open tail re-renders", () => {
   const one = mdChat("# title\n\npara one\n\n```\ncode\n```\n\nopen", null);
   const two = mdChat("# title\n\npara one\n\n```\ncode\n```\n\nopen and more", one);
@@ -1907,7 +1925,22 @@ test("cardEl: each kind draws from its data; a button yields its command; an unk
 
   const goal = cardEl({ kind: "goal", v: 1, state: "proposed", title: "Goal proposed", text: "x", estimate: { sizeClass: "days", achievableSlice: "s", assumptions: [], firstStep: "f" }, actions: [{ label: "Accept", command: "/goal accept" }] }, {}, { h: fakeH });
   assert.ok(goal, "the goal card draws");
-  assert.equal(buttonsOf(goal)[0].kids.at(-1), "Accept");
+  const old = buttonsOf(goal)[0];
+  assert.equal(old.kids.at(-1), "Review goal", "an unversioned historical card cannot accept today's proposal");
+  sent.length = 0;
+  const instructions = "Only list the fixtures\n    " + "x".repeat(2001) + "\nPreserve every original. 🧭";
+  const command = "/goal accept @0123456789abcdef01234567";
+  const latest = cardEl({
+    kind: "goal", v: 1, state: "proposed", title: "Goal proposed", text: "Inspect fixtures", slice: "List names", instructions,
+    estimate: { sizeClass: "days", achievableSlice: null, assumptions: [], firstStep: null },
+    actions: [{ label: "Accept", command }],
+  }, { onCommand: (c) => sent.push(c) }, { h: fakeH });
+  assert.ok(textOfEl(latest).includes(instructions));
+  assert.doesNotMatch(textOfEl(latest), /no slice proposed/);
+  const accept = buttonsOf(latest)[0];
+  assert.equal(accept.kids.at(-1), "Accept");
+  accept.attrs.onclick();
+  assert.deepEqual(sent, [command]);
 
   assert.equal(cardEl({ kind: "chart", v: 1 }, {}, { h: fakeH }), null, "a kind the page doesn't know falls back to the text");
   assert.equal(cardEl(null), null);

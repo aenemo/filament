@@ -5,6 +5,7 @@
 // as a delivered reply does, so Filament's own loops can tell a provider's failure from Filament's own refusal and try
 // it again (HarnessV3-AtHome AH-F4); `x-should-retry: false` when its adapter judged another try pointless.
 import { findUpstream } from "../../../core/routing.js";
+import { LINE_HEADER, SEEN_HEADER } from "../../../adapters/agents/compactions.js";
 import { namesAgentUpstream, namesMachineUpstream } from "../../../core/schema.js";
 import { forAnotherMachine, modelsLentTo } from "../../../services/devices.js";
 import { addsNothing } from "../../../core/conversation.js";
@@ -61,6 +62,7 @@ export const dispatch = (agentTurn) => async (ctx, deps) => {
   const cfg = config();
   const { res, format, body, raw, headers, requested, route, rec, candidates, t0 } = ctx;
   const trail = createFailoverTrail(rec);
+  const automatic = ctx.pre?.api === "session" ? ctx.pre.accountRoute : null;
   // A turn of a coding agent's own goes to the agent whose cycle it shows, and to no other (HarnessV3-ACP AC3-9).
   const ownCycle = ctx.pre?.api === "session" ? ctx.pre.ownCycle ?? null : null;
   // The harness turn's lock: an agent's steps before its session is up are said on it (HarnessV3-FailurePoints §5.1
@@ -171,6 +173,10 @@ export const dispatch = (agentTurn) => async (ctx, deps) => {
     const told = sendFailure(res, format, status, errorBody(format, status, said), said, { "x-filament-request-id": rec.id, ...head });
     finish(rec, { status: "error", httpStatus: told, ...(told !== status ? { _upstreamStatus: status } : {}), error: said });
   };
+  if (ctx.forkSettings && (ctx.forkSettings.deref() !== cfg || candidates.length !== 1 || destination(findUpstream(cfg, candidates[0].upstream))?.agent)) {
+    failWith(409, "The original model and connection could not be confirmed. Ask again after the next reply.");
+    return "replied";
+  }
   for (let i = 0; i < candidates.length; i++) {
     if (ownCycle && candidates[i].upstream !== ownCycle.upstream) continue;
     // An ACP agent can be the primary or a fallback; if it fails before producing output, the next candidate runs.
@@ -195,24 +201,48 @@ export const dispatch = (agentTurn) => async (ctx, deps) => {
       failWith(403, said);
       return "replied";
     }
+    if (automatic) {
+      if (!ctx.client.abort.signal.aborted) await automatic.refreshAccount();
+      const why = !destination(candUp)?.agent || ctx.client.abort.signal.aborted
+        ? "The account is no longer available or the turn was stopped."
+        : automatic.begin(candUp.id, body.model);
+      if (why) {
+        failWith(409, why);
+        return "replied";
+      }
+    }
     if (destination(candUp)?.agent) {
       rec.attempt = i + 1;
       trail.servedBy(candUp.id, i); // an agent taking over after a failed provider is a failover too
-      const sent = await whileHeld(forAgent(body, candUp.id));
+      const transfer = automatic?.transfer;
+      const received = transfer ? { ...headers } : headers;
+      if (transfer) {
+        if (transfer.seen) received[SEEN_HEADER] = transfer.seen;
+        else delete received[SEEN_HEADER];
+        delete received[LINE_HEADER];
+        if (transfer.line) received[LINE_HEADER] = String(transfer.line);
+        stampComposed(rec, transfer.composition, transfer.body, format);
+      }
+      // agentContext lifts memory blocks out of the messages in place. Keep
+      // the prepared message intact for a possible change of account.
+      const source = transfer?.body ?? body;
+      const prepared = automatic?.more ? { ...source, messages: source.messages.map((/** @type {any} */ m) => ({ ...m })) } : source;
+      const sent = await whileHeld(forAgent(prepared, candUp.id));
       const r = await whileHeld(agentTurn.turn({
         res,
         format,
         body: sent,
         raw,
-        inboundHeaders: headers,
+        inboundHeaders: received,
         requested,
         route,
         candidate: candidates[i],
         upstream: candUp,
         rec,
         clientAbort: ctx.client.abort,
-        isLast: !!ownCycle || i === candidates.length - 1,
-        nextAgent: agentNext(i),
+        accountRoute: automatic,
+        isLast: automatic ? !automatic.more : !!ownCycle || i === candidates.length - 1,
+        nextAgent: automatic ? automatic.more : agentNext(i),
         runOpen: !!heldRun,
         carried,
         // Where the turn failed before this agent, on a provider's word: a failure of its own says them all.
@@ -231,18 +261,20 @@ export const dispatch = (agentTurn) => async (ctx, deps) => {
         // Who began it, where not the person (core/turn-by.js).
         by: ctx.pre?.api === "session" ? ctx.pre.by ?? null : null,
         // What the agent the session moved to is handed with its first prompt (sessions/reattach.js `handoverFor`).
-        handover: ctx.pre?.api === "session" ? ctx.pre.handover ?? null : null,
+        handover: transfer ? transfer.handover : ctx.pre?.api === "session" ? ctx.pre.handover ?? null : null,
         session: ctx.pre?.api === "session",
         ownCycle,
         phase,
         named,
-        reseed: reseedAt(candUp.id),
+        reseed: transfer ? "ask" : reseedAt(candUp.id),
         // The session's compaction line as it stands, read at each of its agent's steps (acp/room-step.js).
-        lineNow: ctx.pre?.api === "session" ? ctx.pre.lineNow ?? null : null,
+        lineNow: transfer ? () => transfer.line : ctx.pre?.api === "session" ? ctx.pre.lineNow ?? null : null,
+        workerSpeed: ctx.pre?.api === "session" ? ctx.pre.workerSpeed : undefined,
         // A change of the chat's model or effort made while the turn runs, which the turn tells what it holds so far.
         switching: ctx.pre?.api === "session" ? ctx.pre.switching ?? null : null,
       }));
       if (r?.failedEarly) {
+        if (automatic && automatic.upstream !== candUp.id) candidates.push({ upstream: automatic.upstream, upstreamModel: route.upstreamModel });
         trail.lastError = { status: 502, message: r.error };
         // An agent's failure is the trail's as a provider's is: its headline, and under it what the agent wrote as
         // it ended (HarnessV4_Tasks B10).

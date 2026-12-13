@@ -312,6 +312,7 @@ describe("/subagent (E23-D1, D5)", () => {
     assert.deepEqual([plain.model, plain.provider, plain.effort, plain.prompt], ["kimi-k3", null, null, "look"]);
     const f = /** @type {any} */ (parseSubagentCommand("/subagent ask sa_0123abcd effort=max check again"));
     assert.deepEqual([f.action, f.arg], ["unknown", "ask (a follow-up runs on the model and the effort its launch gave it: leave effort= out, or launch a new sub-agent)"]);
-    assert.deepEqual([/** @type {any} */ (parseSubagentCommand("/btw why?")).effort, /** @type {any} */ (parseSubagentCommand("/btw why?")).provider], [null, null]);
+    const aside = parseSubagentCommand("/btw effort=max provider=other why?");
+    assert.deepEqual(aside, { action: "btw", command: "/btw", raw: "/btw effort=max provider=other why?", prompt: "effort=max provider=other why?" });
   });
 });

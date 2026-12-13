@@ -135,8 +135,11 @@ test("the bar reads the chats a change names alone, the whole list where it name
 // (fails before: yes — the review of 11-30: a send's end in the open chat, the commonest turn's end, read the whole list)
 test("a send's end reads its chat's row alone", () => {
   const app = readFileSync("src/ui/harness/app.js", "utf8");
-  const end = app.slice(app.indexOf("  const undone = chat.undoneIds || new Set();"), app.indexOf("headerModule.refreshGit();\n}"));
-  assert.ok(end.length > 0);
+  const start = app.indexOf("  const undone = chat.undoneIds || new Set();");
+  const stop = app.indexOf("\n}", start);
+  assert.ok(start >= 0 && stop > start);
+  const end = app.slice(start, stop);
+  assert.match(end, /headerModule\.refreshGit\(\);/);
   assert.match(end, /sidebar\.chatsMoved\(\[chat\.chainId\]\);\n {2}nowIn\(chat\);/);
   assert.doesNotMatch(end, /sidebar\.load\(/);
   const owed = app.slice(app.indexOf("  // The read this send's end owes (`hydrateAfterSend`)"), app.indexOf("  // The view follows the turn (D7)"));

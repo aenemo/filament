@@ -81,13 +81,13 @@ describe("the flow tool's calls", () => {
       if (offered.length) throw refused(409, "this reply offers it already: one a reply");
       offered.push(chain);
     } }, "c1"));
-    assert.deepEqual(await flowCall({ action: "offer" }, at), { ok: true, text: "Offered: a Run as a flow button stands under your reply; their press sends /flow with their words, and you draft it then. Nothing is drawn now: answer them as you would." });
+    assert.deepEqual(await flowCall({ action: "offer" }, at), { ok: true, text: "Offered: a Run as a workflow button stands under your reply; their press sends /workflow with their words, and you draft it then. Nothing is drawn now: answer them as you would." });
     assert.deepEqual(await flowCall({ action: "offer" }, at), { ok: false, error: "Not offered: this reply offers it already: one a reply." });
     assert.deepEqual([offered, d.calls], [["c1"], []], "one offer, and nothing drawn");
-    assert.deepEqual(await flowCall({ action: "offer" }, /** @type {any} */ (flowAtOf(deps(), "c1"))), { ok: false, error: "Not offered: this chat offers no flow here." });
+    assert.deepEqual(await flowCall({ action: "offer" }, /** @type {any} */ (flowAtOf(deps(), "c1"))), { ok: false, error: "Not offered: this chat offers no workflow here." });
     const broken = /** @type {any} */ (flowAtOf({ ...deps(), offer: () => { throw new Error("disk full"); } }, "c1"));
     await assert.rejects(flowCall({ action: "offer" }, broken), /disk full/);
-    assert.deepEqual(cardOf("flow", { action: "offer" }), { kind: "flow", title: "Offer Run as a flow", subject: "" });
+    assert.deepEqual(cardOf("flow", { action: "offer" }), { kind: "flow", title: "Offer Run as a workflow", subject: "" });
     assert.match(FLOW_TOOL.description, /offer, without \/flow, where their message lays out three or more steps in order or a review point: it puts a Run as a flow button under your reply \(their press is their \/flow\), draws nothing, and is used once a reply\./);
   });
   test("box and stop act on a flow it drives (OA4): what it did and where the flow stands; a refusal in its words", async () => {
@@ -107,21 +107,21 @@ describe("the flow tool's calls", () => {
     };
     assert.deepEqual(await flowCall({ action: "box", box: "plan", do: "skip", why: "not needed" }, at), {
       ok: true,
-      text: "Done: you skipped PM. Flow in place · step 1 of 1 — PM at work. The person reads it on the flow; what comes of it reaches you here as it lands.",
+      text: "Done: you skipped PM. Workflow in place · step 1 of 1 — PM at work. The person reads it on the workflow; what comes of it reaches you here as it lands.",
     });
     assert.deepEqual(acts[0], { action: "box", box: "plan", do: "skip", why: "not needed" });
     assert.deepEqual(await flowCall({ action: "box", box: "nope", do: "skip" }, at), { ok: false, error: "Not done: name a box of the flow by its id." });
-    assert.deepEqual(await flowCall({ action: "stop" }, { ...at, act: undefined }), { ok: false, error: "Not done: no flow of this chat is driven here." });
+    assert.deepEqual(await flowCall({ action: "stop" }, { ...at, act: undefined }), { ok: false, error: "Not done: no workflow of this chat is driven here." });
     assert.deepEqual(FLOW_TOOL.input_schema.properties.do.enum, ["stop", "skip", "retry", "go", "back"]);
     // An edit of the steps to come of a flow it drives says so.
     const r = await flowCall({ action: "edit", steps: [] }, at);
-    assert.ok(r.ok && r.text.startsWith("Changed: the steps to come of the flow you drive"));
+    assert.ok(r.ok && r.text.startsWith("Changed: the steps to come of the workflow you drive"));
     // Its rows in the turn name the box and what it did to it.
-    assert.deepEqual(cardOf("flow", { action: "box", box: "trends", do: "skip", why: "no trends" }), { kind: "flow", title: "Act on the flow", subject: "Skip trends" });
-    assert.deepEqual(cardOf("flow", { action: "box", box: "check", do: "back", to: "plan", why: "an order" }), { kind: "flow", title: "Act on the flow", subject: "Send plan back from check" });
-    assert.deepEqual(cardOf("flow", { action: "box", box: "check", do: "go", why: "fine" }), { kind: "flow", title: "Act on the flow", subject: "Go on past check" });
-    assert.deepEqual(cardOf("flow", { action: "stop", why: "wrong goal" }), { kind: "flow", title: "Stop the flow", subject: "wrong goal" });
-    assert.deepEqual(cardOf("flow", { action: "read" }), { kind: "flow", title: "Flows beside this chat", subject: "" });
+    assert.deepEqual(cardOf("flow", { action: "box", box: "trends", do: "skip", why: "no trends" }), { kind: "flow", title: "Act on the workflow", subject: "Skip trends" });
+    assert.deepEqual(cardOf("flow", { action: "box", box: "check", do: "back", to: "plan", why: "an order" }), { kind: "flow", title: "Act on the workflow", subject: "Send plan back from check" });
+    assert.deepEqual(cardOf("flow", { action: "box", box: "check", do: "go", why: "fine" }), { kind: "flow", title: "Act on the workflow", subject: "Go on past check" });
+    assert.deepEqual(cardOf("flow", { action: "stop", why: "wrong goal" }), { kind: "flow", title: "Stop the workflow", subject: "wrong goal" });
+    assert.deepEqual(cardOf("flow", { action: "read" }), { kind: "flow", title: "Workflows beside this chat", subject: "" });
   });
 
   test("a call after the person switched it off is refused in words; a chat that draws none has no place to call", async () => {

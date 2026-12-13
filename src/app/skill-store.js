@@ -29,7 +29,7 @@ import { clip } from "../core/text.js";
 /**
  * A skill as the page shows it: a record's words, or one Filament ships (`shipped`, from `filament`), with its SKILL.md's
  * description and whether its folder is still there.
- * @typedef {{ name: string, kind: SkillRecord["kind"] | "shipped", from: string, fromWords: string, path: string,
+ * @typedef {{ name: string, previous?: string, kind: SkillRecord["kind"] | "shipped", from: string, fromWords: string, path: string,
  *   description: string, there: boolean, at: number, url?: string, ref?: string, sha?: string }} SkillView
  */
 
@@ -183,7 +183,8 @@ function headOfText(text, dir) {
   const { meta, body } = parseSkillFile(text);
   const raw = String((Array.isArray(meta.name) ? meta.name[0] : meta.name) || basename(dir)).trim();
   const description = clip(Array.isArray(meta.description) ? meta.description.join(" ") : meta.description, 300);
-  return { name: SKILL_NAME_RE.test(raw) ? raw : slugOf(raw), description, body };
+  const previous = typeof meta.previous === "string" && SKILL_NAME_RE.test(meta.previous) ? meta.previous : "";
+  return { name: SKILL_NAME_RE.test(raw) ? raw : slugOf(raw), description, body, ...(previous ? { previous } : {}) };
 }
 
 /** Each store's skills.json parsed, kept while the file stands: the list is read at every look; callers must not mutate it. */
@@ -194,8 +195,8 @@ const listsKept = keptReads((text) => JSON.parse(text));
  */
 const headsKept = keptReads(
   (text, path) => {
-    const { name, description } = headOfText(text, dirname(path));
-    return Object.freeze({ name, description });
+    const { name, description, previous } = headOfText(text, dirname(path));
+    return Object.freeze({ name, description, previous });
   },
   { max: 2 * STORE_MAX, weigh: (h) => h.name.length + h.description.length },
 );
@@ -203,7 +204,7 @@ const headsKept = keptReads(
 /**
  * A skill folder's name and description as its SKILL.md reads now (`headsKept`), from one look at the file: null where
  * the folder holds none; its folder's name where the file is there and cannot be read, as `skillHead` gives it.
- * @param {string} dir @returns {Readonly<{ name: string, description: string }> | null}
+ * @param {string} dir @returns {Readonly<{ name: string, description: string, previous?: string }> | null}
  */
 function keptHead(dir) {
   const file = join(dir, "SKILL.md");
@@ -279,6 +280,8 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
       return false;
     });
   };
+  /** @type {ReadonlyMap<string, string> | null} */
+  let aliases = null;
   /** @param {SkillRecord[]} list */
   const writeAll = (list) => {
     mkdirSync(ownDir, { recursive: true });
@@ -286,6 +289,7 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
     writeFileSync(tmp, JSON.stringify({ version: 1, skills: list }, null, 2), { flush: true });
     renameSync(tmp, listFile);
     listsKept.forget(listFile);
+    aliases = null;
     try {
       onChanged();
     } catch (e) {
@@ -321,7 +325,7 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
     for (const name of dirs) {
       const dir = join(shippedDir, name);
       const head = keptHead(dir);
-      if (head) out.push({ name: head.name, kind: "shipped", from: "filament", fromWords: FROM_WORDS.filament, path: dir, description: head.description, there: true, at: 0 });
+      if (head) out.push({ name: head.name, ...(head.previous ? { previous: head.previous } : {}), kind: "shipped", from: "filament", fromWords: FROM_WORDS.filament, path: dir, description: head.description, there: true, at: 0 });
     }
     return out;
   };
@@ -345,13 +349,30 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
   /** Every skill by its name without case: yours, then those Filament ships under a name none of yours has. */
   const everyView = () => {
     const mine = all().map(view);
-    const names = new Set(mine.map((s) => s.name.toLowerCase()));
-    return [...mine, ...shipped().filter((s) => !names.has(s.name.toLowerCase()))];
+    // A shipped rename keeps its earlier name for saved settings. A personal entry always owns its spelling.
+    const built = shipped();
+    const names = new Set([...mine, ...built].map((s) => s.name.toLowerCase()));
+    const personal = new Set(mine.map((s) => s.name.toLowerCase()));
+    const out = [...mine];
+    for (const s of built) {
+      const former = s.previous?.toLowerCase();
+      if (former && names.has(former)) delete s.previous;
+      else if (former) names.add(former);
+      if (!personal.has(s.name.toLowerCase())) out.push(s);
+      else if (s.previous) out.push({ ...s, name: s.previous });
+    }
+    return out;
+  };
+  /** @param {SkillView[]} views */
+  const byName = (views) => {
+    const index = new Map(views.map((s) => [s.name.toLowerCase(), s]));
+    for (const s of views) if (s.previous) index.set(s.previous.toLowerCase(), s);
+    return index;
   };
   /** One skill, yours or shipped, by its name. @param {string} name */
   const one = (name) => {
     const want = String(name || "").toLowerCase();
-    const s = everyView().find((x) => x.name.toLowerCase() === want);
+    const s = byName(everyView()).get(want);
     if (!s) throw refused(404, `There is no skill named ${String(name).slice(0, 64)} in your skills.`);
     return s;
   };
@@ -374,7 +395,7 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
    */
   function addFolders(dirs, kindOf) {
     const list = all();
-    const taken = new Map(everyView().map((s) => [s.name.toLowerCase(), s]));
+    const taken = byName(everyView());
     const kept = new Set(list.map((r) => pathKey(r.path)));
     /** @type {SkillRecord[]} */
     const added = [];
@@ -427,6 +448,17 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
   }
 
   const api = {
+    /** Only unclaimed former names share a switch. Keep the map until the Library changes. */
+    aliases() {
+      if (aliases) return aliases;
+      /** @type {Map<string, string>} */
+      const names = new Map();
+      for (const s of everyView())
+        if (s.previous && s.previous !== s.name) names.set(s.previous.toLowerCase(), s.name.toLowerCase());
+      aliases = names;
+      return aliases;
+    },
+
     /** Every skill, yours then Filament's own. */
     list() {
       return everyView();
@@ -444,7 +476,7 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
     /** Whether a skill of that name is kept here. @param {string} name */
     has(name) {
       const want = String(name || "").toLowerCase();
-      return everyView().some((s) => s.name.toLowerCase() === want);
+      return byName(everyView()).has(want);
     },
 
     /**
@@ -455,7 +487,7 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
      */
     found({ cwd = "" } = {}) {
       const kept = new Map(all().map((r) => [pathKey(r.path), r.name]));
-      const taken = new Map(everyView().map((s) => [s.name.toLowerCase(), s.name]));
+      const taken = byName(everyView());
       return agentFoldersOf({ home, env, cwd }).map((a) => {
         /** @type {Set<string>} */
         const seen = new Set();
@@ -466,7 +498,7 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
             seen.add(pathKey(dir));
             const head = skillHead(dir);
             const added = kept.get(pathKey(dir)) || null;
-            const clash = added ? null : taken.get(head.name.toLowerCase()) || null;
+            const clash = added ? null : taken.get(head.name.toLowerCase())?.name || null;
             skills.push({ name: head.name, description: head.description, path: dir, folder, added: !!added, clash });
           }
         const tilde = (/** @type {string} */ f) => (pathKey(f).startsWith(pathKey(home) + sep) ? `~${f.slice(resolve(home).length)}` : f);
@@ -584,8 +616,8 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
     remove(name) {
       const r = record(name);
       if (!r) {
-        if (shipped().some((s) => s.name.toLowerCase() === String(name).toLowerCase())) throw refused(409, `${name} comes with Filament: turn it off where it is on instead.`);
-        throw refused(404, `There is no skill named ${String(name).slice(0, 64)} in your skills.`);
+        one(name);
+        throw refused(409, `${name} comes with Filament: turn it off where it is on instead.`);
       }
       const rest = all().filter((x) => x.name.toLowerCase() !== r.name.toLowerCase());
       writeAll(rest);
@@ -722,19 +754,29 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
       const on = Array.isArray(doc?.skills?.on) ? doc.skills.on : [];
       const views = everyView().filter((s) => s.there);
       if (!on.length && !views.length) return doc;
-      const every = new Map(views.map((s) => [s.name.toLowerCase(), s]));
-      /** @type {{ name: string, path: string }[]} */
+      const every = byName(views);
+      const taken = new Set();
+      /** @type {import("./agent/skills.js").YourSkill[]} */
       const yours = [];
       /** @type {string[]} */
       const gone = [];
       for (const e of on) {
-        const s = typeof e?.name === "string" ? every.get(e.name.toLowerCase()) : undefined;
-        if (s) yours.push({ name: s.name, path: join(s.path, "SKILL.md") });
+        const key = typeof e?.name === "string" ? e.name.toLowerCase() : "";
+        const s = every.get(key);
+        if (s) {
+          if (taken.has(s)) continue;
+          taken.add(s);
+          const name = s.previous && s.previous.toLowerCase() === key ? s.previous : s.name;
+          const alias = name === s.name ? s.previous : s.name;
+          yours.push({ name, path: join(s.path, "SKILL.md"), ...(alias ? { alias } : {}) });
+        }
         // One Filament turns on itself and does not ship here is nobody's to miss.
-        else if (typeof e?.name === "string" && !SKILLS_ON_SHIPPED.some((x) => x.name.toLowerCase() === e.name.toLowerCase())) gone.push(e.name);
+        else if (key && !SKILLS_ON_SHIPPED.some((x) => x.name.toLowerCase() === key)) gone.push(e.name);
       }
-      const taken = new Set(yours.map((y) => y.name.toLowerCase()));
-      const library = views.filter((s) => !taken.has(s.name.toLowerCase())).map((s) => ({ name: s.name, path: join(s.path, "SKILL.md"), description: s.description }));
+      const library = views.filter((s) => !taken.has(s)).map((s) => ({
+        name: s.name, path: join(s.path, "SKILL.md"), description: s.description,
+        ...(s.previous && s.previous !== s.name ? { alias: s.previous } : {}),
+      }));
       return { ...doc, skills: { ...doc?.skills, yours, ...(gone.length ? { gone } : {}), ...(library.length ? { library } : {}) } };
     },
   };

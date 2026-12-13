@@ -25,8 +25,9 @@ const DRIVE_TIME = `${DRIVE_MS / 3_600_000} hours`;
  * `/goal go` began it again, which its time counts from — none on a drive begun before the time cap, which has none;
  * `halted`, why it waits for the person — the agent's done or blocked, their Stop, the cap of rounds or of time, their
  * words, their hold.
- * @typedef {{ kind: "done" | "blocked" | "stopped" | "cap" | "time" | "typed" | "held" | "leftout", why?: string, at: number, told?: boolean, comeBack?: boolean }} Halt
+ * @typedef {{ kind: "done" | "blocked" | "stopped" | "cap" | "time" | "typed" | "held" | "leftout" | "instructions", why?: string, at: number, told?: boolean, comeBack?: boolean }} Halt
  *   `leftout`: Memory settings left the chat out, so the goal rides none of its requests — `why` in their words;
+ *   `instructions`: Filament could not fit or confirm the round's goal instructions.
  *   `typed`: the person wrote to the agent while it drove; `told`: the agent's turn carried its line (`haltLine`);
  *   `comeBack`: its time's halt dropped a come-back the agent had set (the session service's), which its line says
  * @typedef {{ on: boolean, round: number, cap: number, since?: number, halted: Halt | null }} Drive
@@ -148,6 +149,7 @@ export function driveWords(drive) {
   if (h.kind === "cap") return `halted after ${drive.cap} rounds, for you to look: /goal go drives ${DRIVE_ROUNDS} more`;
   if (h.kind === "time") return `halted after ${DRIVE_TIME} of driving (round ${drive.round}), for you to look: /goal go drives on, ${DRIVE_ROUNDS} rounds or ${DRIVE_TIME} more`;
   if (h.kind === "typed") return `halted as you wrote to the agent at round ${drive.round}: /goal go drives on`;
+  if (h.kind === "instructions") return `halted before round ${drive.round + 1}. ${h.why} Use /goal go to retry this goal.`;
   if (h.kind === "leftout") return `memory leaves this chat out (${h.why || "a Memory setting"}): the goal rides none of its requests now — /goal done or /goal abandon closes it`;
   return `held at round ${drive.round}: /goal go drives on`;
 }
@@ -165,6 +167,7 @@ export function driveShort(drive) {
   if (h.kind === "cap") return `Halted after ${drive.cap} rounds`;
   if (h.kind === "time") return `Halted after ${DRIVE_TIME}`;
   if (h.kind === "typed") return `Halted as you wrote · round ${drive.round}`;
+  if (h.kind === "instructions") return `Halted before round ${drive.round + 1}. ${h.why}`;
   if (h.kind === "leftout") return "Halted: memory leaves this chat out";
   return `Held at round ${drive.round}`;
 }

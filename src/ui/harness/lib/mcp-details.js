@@ -17,7 +17,7 @@ import { menu, pageViewOnly, sheet } from "./ui.js";
 import { whereList } from "./where.js";
 import { connectorTile } from "./connector-pick.js";
 import { segStep } from "../widgets/kit.js";
-import { LOAD_FOR, LOAD_WORDS, MAIN_ACCOUNT, NOTE_MAX, OLD_SSE, agoWords, joinArgs, layerWords, loadOf, namesAccount, needsWords, reachLine, signInOf, statusOf } from "./mcp-list.js";
+import { LOAD_FOR, LOAD_WORDS, MAIN_ACCOUNT, NOTE_MAX, OLD_SSE, agoWords, joinArgs, layerWords, loadOf, namesAccount, needsWords, reachLine, selectedHere, signInOf, statusOf } from "./mcp-list.js";
 
 /** How many tools the Tools part names before it counts the rest. */
 export const TOOLS_SHOWN = 24;
@@ -45,6 +45,7 @@ const hostOf = (url) => {
  */
 export function problemOf(row, now = Date.now()) {
   if (row.plugin && row.waits?.length) return { kind: "waits", words: `${needsWords(row.waits)} before it works.` };
+  if (row.selected && row.readiness?.blocked) return { kind: "reach", words: row.readiness.words };
   const t = row.test;
   const r = row.reach;
   if (r?.problem && (!t || r.at > t.at)) return { kind: "reach", words: String(/** @type {any} */ (reachLine(row, now))?.text || r.problem) };
@@ -121,7 +122,7 @@ export function accountsOf(row, where, place) {
  * The sheet, open.
  * @param {{ name: string, scope: string, place: string, row: () => any, item: import("./where.js").WhereItem | null, now?: () => number,
  *   watch: (fn: (rows: any[]) => void) => () => void, onChange: () => void, onToast?: (msg: string, kind?: string) => void,
- *   acts: { test: (row: any) => Promise<void> | void, edit?: (row: any) => void, remove?: (row: any) => void, removePlugin?: (row: any) => void,
+ *   acts: { test: (row: any) => Promise<void> | void, disable?: (row: any) => Promise<void> | void, edit?: (row: any) => void, remove?: (row: any) => void, removePlugin?: (row: any) => void,
  *     openPlugin?: (id: string) => void, finish?: (row: any) => void, signIn: (row: any, account?: string, pick?: boolean) => Promise<void> | void,
  *     signOut: (row: any, account: string, forget: boolean) => Promise<void> | void, another: (row: any) => void, cancel: (row: any) => void, again: (row: any) => void } }} o
  *   `name`: the connector's; `scope`: the place the list shows, `place` its name ("All chats", "Lumen", "this chat");
@@ -358,7 +359,7 @@ export function openConnectorDetails(o, io = {}) {
     const st = statusOf(row, layerOfScope(o.scope), now(), o.place);
     const editable = !!row.spec && !row.plugin;
     // Off with its plugin, nothing of it reaches the place to test.
-    const ready = !!row.spec && !row.waits?.length && !row.pluginOff;
+    const ready = !!row.spec && !row.waits?.length && !row.pluginOff && !row.needsSetup;
     head.replaceChildren(
       m("span", { class: "mcps-letter is-lg", "aria-hidden": "true" }, connectorTile(row)),
       m("div", { class: "mcpd-title" }, m("h3", {}, o.name), m("div", { class: `mcps-st is-${st.cls}`, ...(st.title ? { title: st.title } : {}) }, m("b", {}, st.lead), st.rest ? ` ${st.rest}` : null)));
@@ -369,6 +370,7 @@ export function openConnectorDetails(o, io = {}) {
         m("p", {}, m("b", {}, p.words), p.output ? " What it printed:" : null),
         p.output ? m("pre", { class: "mcpd-out" }, p.output) : null,
         m("div", { class: "mcpd-inline" },
+          selectedHere(row) && o.acts.disable ? btn(`Disable for ${o.place}`, "outline", () => void o.acts.disable?.(row), { writes: true }) : null,
           p.kind === "waits" && o.acts.finish ? btn("Finish setup…", "default", () => o.acts.finish?.(row), { writes: true }) : null,
           p.kind !== "waits" && editable && o.acts.edit ? btn("Edit its settings…", "outline", () => o.acts.edit?.(row), { writes: true }) : null,
           p.kind !== "waits" && ready ? btn("Test again", "outline", () => void o.acts.test(row), { html: ICONS.zap, writes: true }) : null))]
@@ -451,7 +453,7 @@ export function openConnectorDetails(o, io = {}) {
   const body = m("div", { class: "mcpd-body" }, problem, signPart, whereEl ? m("section", { class: "mcpd-part", "data-key": "where" }, whereEl.el) : null, settings, tools, reach, runs);
   // Each draw of the list's rows: this row as it stands now; gone, the sheet closes.
   const stop = o.watch((rows) => {
-    const next = rows.find((r) => r.name === o.name && !r.orphan) || null;
+    const next = rows.find((r) => r.name === o.name && r.plugin === row.plugin && !r.orphan) || null;
     if (!next) return void panel.close();
     row = next;
     draw();

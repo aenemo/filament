@@ -155,7 +155,7 @@ test("the status panel's Stops and the goal's presses: gone on a view-only page;
   try {
     p.set(/** @type {any} */ ({
       turn: { phase: "ended", startedAt: null, round: 0, error: "" }, now: Date.now(),
-      goal: { text: "Ship the parser", status: "proposed" },
+      goal: { text: "Ship the parser", status: "proposed", slice: "Inspect tests", instructions: "Only inspect tests", revision: "123456789abc123456789abc" },
       commands: [{ id: "bg_1", command: "npm test", startedAt: Date.now() - 1000, agent: null, cwd: "", line: "", logPath: null }],
       terminals: [{ id: "t1", cwd: "H:/work", createdAt: Date.now() }],
     }));

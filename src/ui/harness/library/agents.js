@@ -29,11 +29,12 @@ import { h } from "../../lib/dom.js";
 import { api } from "../lib/api.js";
 import { ICONS } from "../lib/icons.js";
 import { confirmDialog } from "../lib/ui.js";
-import { prettyModel } from "../lib/families.js";
+import { prettyModel, codexSpeedName } from "../lib/families.js";
 import { keepingFocus } from "../lib/keep-focus.js";
 import { createModelSelect } from "../composer/model.js";
 import { cardIcon, cardTone, parallelWriters, listed, seesWords, askAfter, usedByWords, skillsWords, toolsOffWords, CHANGE_WORDS, COPY_HOLDS, MAY_WORDS, NO_WORDS, ORCHESTRATOR_MAY_WORDS, RUNS_HINT, SKILL_LOAD_WORDS, TOOL_WORDS } from "../lib/agent-cards.js";
-import { effortChip } from "../lib/effort-chip.js";
+import { workerSpeedOf } from "../lib/pool.js";
+import { effortChip, workerSpeedChip } from "../lib/effort-chip.js";
 import { SUBAGENT_VIEW_WORDS } from "../../lib/context-words.js";
 import { effortsIn, modelList } from "./model-list.js";
 import { line as formRow, openEditorSheet, part, shippedMarks } from "./editor-sheet.js";
@@ -110,13 +111,14 @@ const normalizeWorkers = (w) => {
   const models = Array.isArray(w?.models) ? w.models.map(String).filter(Boolean) : [];
   const efforts = effortsIn(models, w?.efforts);
   const rawBy = w?.byCard && typeof w.byCard === "object" ? w.byCard : {};
-  /** @type {Record<string, { model: string, effort?: string }[]>} */
+  /** @type {Record<string, { model: string, effort?: string, codexSpeed?: string }[]>} */
   const byCard = {};
   for (const tag of Object.keys(rawBy).sort()) {
     const rows = Array.isArray(rawBy[tag]) ? rawBy[tag] : [];
     const clean = rows.map((/** @type {any} */ r) => ({
       model: String(r?.model ?? "").trim(),
       ...(r?.effort ? { effort: String(r.effort) } : {}),
+      ...workerSpeedOf(r?.codexSpeed),
     }));
     if (clean.length) byCard[tag] = clean;
   }
@@ -229,9 +231,9 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
     const list = Array.isArray(w?.models) ? w.models : [];
     return list.length ? list.map((/** @type {string} */ x) => prettyModel(x)).join(", then ") : NO_WORKERS;
   };
-  /** A per-worker override's rows in words. @param {readonly { model: string, effort?: string }[]} rows */
+  /** A per-worker override's rows in words. @param {readonly { model: string, effort?: string, codexSpeed?: string }[]} rows */
   const byCardRowWords = (rows) =>
-    rows.map((r) => `${r.model ? prettyModel(r.model) : "Same as backing model"}${r.effort ? ` (${r.effort})` : ""}`).join(", then ");
+    rows.map((r) => `${r.model ? prettyModel(r.model) : "Same as backing model"}${r.effort ? ` (${r.effort})` : ""}${r.codexSpeed ? ` · Speed ${codexSpeedName(r.codexSpeed)}` : ""}`).join(", then ");
   /**
    * Full summary of an orchestrator's worker delegation settings; one that only reads (`may`) runs no parallel editing
    * workers, its switch on or not (lib/agent-cards.js `parallelWriters`). @param {any} w @param {string} may
@@ -258,10 +260,19 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
   const always = () => st.data?.always || [];
   /** Whose place a card takes where your agent may use it: a copy of Builder or Reviewer. @param {any} c @returns {string | null} */
   const placeOf = (c) => (!c.shipped && always().includes(c.from) ? c.from : null);
-  /** The Library's skills a card may carry, by name and what each is for (`GET /agents` `library`). @returns {{ name: string, description: string }[]} */
+  /** The Library's skills a card may carry, by name and what each is for (`GET /agents` `library`). @returns {{ name: string, description: string, previous?: string }[]} */
   const library = () => st.data?.library || [];
+  const skillsByName = () => {
+    const held = new Map(library().map((s) => [s.name.toLowerCase(), s]));
+    for (const s of library()) if (s.previous) held.set(s.previous.toLowerCase(), s);
+    return held;
+  };
   /** The skills of a card the Library no longer holds: left out where it runs, until they are back. @param {any} c @returns {string[]} */
-  const skillsGone = (c) => (c.skills || []).map((/** @type {any} */ s) => String(s.name)).filter((n) => !library().some((s) => s.name.toLowerCase() === n.toLowerCase()));
+  const skillsGone = (c) => {
+    if (!c.skills?.length) return [];
+    const held = skillsByName();
+    return c.skills.map((/** @type {any} */ s) => String(s.name)).filter((/** @type {string} */ n) => !held.has(n.toLowerCase()));
+  };
   /** A card's skills in words, each with how it loads: "release-checks in full and pr-review on demand". @param {any} c */
   const skillsListWords = (c) => listed((c.skills || []).map((/** @type {any} */ s) => `${s.name} ${(SKILL_LOAD_WORDS[s.load]?.name || s.load).toLowerCase()}`));
 
@@ -794,7 +805,7 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
     /** How hard it thinks on each: the list's rows' efforts, changed in place. @type {Record<string, string>} */
     const efforts = mode === "new" ? {} : effortsIn(models, c.efforts);
     const modelHint = m("span", { class: "tset-hint" }, "A different model family from your agent's gives a more independent view. ");
-    /** What each model's check said: why it cannot run an agent now, or why that could not be checked. @type {Map<string, { problem?: string, unchecked?: string }>} */
+    /** What each model's check said: why it cannot run an agent now, or why that could not be checked. @type {Map<string, { problem?: string, workerProblem?: string, unchecked?: string }>} */
     const heard = new Map();
     /** Repaint every model list in this editor when a health check resolves. */
     let paintLists = () => list.paint();
@@ -803,17 +814,18 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
       if (!name || heard.has(name)) return;
       heard.set(name, {});
       call(`/subagents/model-problem?model=${encodeURIComponent(name)}`)
-        .then((r) => { heard.set(name, r?.problem ? { problem: String(r.problem) } : {}); paintLists(); })
+        .then((r) => { heard.set(name, { problem: r?.problem, workerProblem: r?.workerProblem }); paintLists(); })
         .catch((e) => { heard.set(name, { unchecked: errText(e) }); paintLists(); });
     };
     /** Health note renderer for any model priority list in this editor. @param {() => readonly string[]} getList */
-    const noteFor = (getList) => (/** @type {string} */ name, /** @type {number} */ at) => {
+    const noteFor = (getList, worker = true) => (/** @type {string} */ name, /** @type {number} */ at) => {
       if (!name) return null;
       const h = heard.get(name);
       if (h?.unchecked) return m("p", { class: "aset-problem", role: "status" }, m("span", { class: "aset-hint" }, `Whether an agent can run on “${prettyModel(name)}” could not be checked: ${h.unchecked}`));
-      if (!h?.problem) return null;
+      const problem = h?.problem || (worker && h?.workerProblem);
+      if (!problem) return null;
       const all = getList();
-      return m("p", { class: "aset-problem", role: "status" }, `An agent cannot run on “${prettyModel(name)}” now: ${h.problem}`,
+      return m("p", { class: "aset-problem", role: "status" }, `An agent cannot run on “${prettyModel(name)}” now: ${problem}`,
         m("span", { class: "aset-hint" }, at < all.length - 1 ? " — it can still be saved; the next on the list runs meanwhile." : " — it can still be saved; its card says this until the model can run one."));
     };
     const list = modelList({
@@ -828,7 +840,7 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
       ...(io.menu ? { menu: io.menu } : {}),
       none: isMeta ? NO_BACKING : "Same as the main agent, unless this chat sets its own",
       changed: () => { models.forEach(check); mark(); },
-      note: noteFor(() => models),
+      note: noteFor(() => models, !isMeta),
     });
     models.forEach(check);
 
@@ -856,8 +868,8 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
       : null;
     if (isMeta) wModels.forEach(check);
 
-    /** Per-worker overrides (`workers.byCard`): tag -> [{ model, effort }]. @type {Map<string, { model: string, effort: string }[]>} */
-    const byCard = new Map(Object.entries(wInit.byCard).map(([t, rows]) => [t, rows.map((r) => ({ model: r.model, effort: r.effort || "" }))]));
+    /** Per-worker overrides (`workers.byCard`): tag -> [{ model, effort, codexSpeed }]. @type {Map<string, { model: string, effort: string, codexSpeed?: string }[]>} */
+    const byCard = new Map(Object.entries(wInit.byCard).map(([t, rows]) => [t, rows.map((r) => ({ ...r, effort: r.effort || "" }))]));
     if (isMeta) for (const rows of byCard.values()) for (const r of rows) if (r.model) check(r.model);
     const byCardEl = m("div", { class: "aset-bycard" });
     const addByCard = m("select", {
@@ -885,7 +897,10 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
               if (!picked) return;
               const dup = rows.findIndex((x, idx) => idx !== i && x.model === picked);
               if (dup >= 0) rows.splice(dup, 1);
-              if (picked !== r.model) r.effort = "";
+              if (picked !== r.model) {
+                r.effort = "";
+                delete r.codexSpeed;
+              }
               r.model = picked;
               check(picked);
               paintByCard();
@@ -909,7 +924,7 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
           });
           const hasBacking = rows.some((x, idx) => idx !== i && x.model === "");
           const useBacking = r.model && !hasBacking
-            ? m("button", { class: "ed-link", type: "button", "aria-label": `Use backing model for ${wName}`, onclick: () => { r.model = ""; r.effort = ""; paintByCard(); mark(); } }, "Use backing")
+            ? m("button", { class: "ed-link", type: "button", "aria-label": `Use backing model for ${wName}`, onclick: () => { r.model = ""; r.effort = ""; delete r.codexSpeed; paintByCard(); mark(); } }, "Use backing")
             : null;
           const takeOut = rows.length > 1
             ? m("button", { class: "sm ghost tset-del", type: "button", "aria-label": `Take ${r.model ? prettyModel(r.model) : "Same as backing model"} out of ${wName}`, onclick: () => { rows.splice(i, 1); paintByCard(); mark(); } }, "Take out")
@@ -920,6 +935,16 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
               m("span", { class: "tset-model-n" }, i ? "then" : "first"),
               sel.el,
               ef.el,
+              workerSpeedChip({
+                model: r.model || models[0] || "", families: st.families, label: `Codex speed for ${wName}`,
+                value: r.codexSpeed, mk: m, menu: io.menu,
+                onChange: (speed) => {
+                  if (speed) r.codexSpeed = speed;
+                  else delete r.codexSpeed;
+                  paintByCard();
+                  mark();
+                },
+              }),
               useBacking,
               takeOut),
             noteEl,
@@ -1141,11 +1166,11 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
     };
     /** The skills as `skillRows` stands: a row each — its name, what it is for, how it loads, Take out —, then Add a skill. */
     function paintSkills() {
-      const held = new Map(library().map((s) => [s.name.toLowerCase(), s]));
+      const held = skillsByName();
       skillKeys.clear();
       skillsEl.replaceChildren(...skillRows.map((r, i) => {
         const s = held.get(r.name.toLowerCase());
-        const out = m("button", { class: "sm ghost tset-del", type: "button", "aria-label": `Take ${r.name} out`, onclick: () => {
+        const out = m("button", { class: "sm ghost tset-del", type: "button", "aria-label": `Take ${s?.name || r.name} out`, onclick: () => {
           skillRows.splice(i, 1);
           paintSkills();
           mark();
@@ -1155,13 +1180,13 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
         const seg = loadSeg(r);
         skillKeys.set(r.name, { on: seg.on, out });
         return formRow(m, {
-          label: m("span", { class: "aset-skill-name" }, r.name),
+          label: m("span", { class: "aset-skill-name" }, s?.name || r.name),
           sub: !s ? "Not in your Library now: left out where it runs, until it is back"
             : s.description ? m("span", { class: "aset-skill-desc", title: s.description }, s.description) : null,
           cls: `aset-skill${s ? "" : " is-missing"}`,
         }, m("div", { class: "aset-skill-ctl" }, seg.el, out));
       }));
-      const free = library().filter((s) => !skillRows.some((r) => r.name.toLowerCase() === s.name.toLowerCase()));
+      const free = library().filter((s) => !skillRows.some((r) => held.get(r.name.toLowerCase()) === s));
       addSkill.replaceChildren(
         m("option", { value: "", selected: "" }, skillRows.length ? "Add another skill…" : "Add a skill…"),
         ...free.map((s) => m("option", { value: s.name, ...(s.description ? { title: s.description } : {}) }, skillChoiceWords(s))));
@@ -1193,7 +1218,7 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
     const currentWorkers = () => normalizeWorkers({
       models: [...wModels],
       efforts: effortsIn(wModels, wEfforts),
-      byCard: Object.fromEntries([...byCard.entries()].map(([t, rows]) => [t, rows.map((r) => ({ model: r.model, ...(r.effort ? { effort: r.effort } : {}) }))])),
+      byCard: Object.fromEntries(byCard),
       ask: askCustom ? [...askSet] : null,
       parallelize,
     });
@@ -1320,7 +1345,7 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
         wList?.paint();
         byCard.clear();
         for (const [t, rows] of Object.entries(s.byCard || {})) {
-          byCard.set(t, /** @type {any[]} */ (rows).map((r) => ({ model: r.model, effort: r.effort || "" })));
+          byCard.set(t, /** @type {any[]} */ (rows).map((r) => ({ model: r.model, effort: r.effort || "", ...workerSpeedOf(r.codexSpeed) })));
           for (const r of /** @type {any[]} */ (rows)) if (r.model) check(r.model);
         }
         paintByCard();
@@ -1415,7 +1440,7 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
       ? [
           part(m, "", [
             mode === "edit"
-              ? formRow(m, { label: "Tag", sub: "It stays: chats and flows name it" }, m("code", { class: "tset-code aset-tag" }, `@${c.tag}`))
+              ? formRow(m, { label: "Tag", sub: "It stays: chats and workflows name it" }, m("code", { class: "tset-code aset-tag" }, `@${c.tag}`))
               : formRow(m, { label: "Tag", sub: "Short identifier for this orchestrator" }, tagIn),
             formRow(m, { label: labelled("Name", "name") }, nameIn),
             movedAt("name"),

@@ -159,7 +159,7 @@ describe("flowOf: a flow's shape", () => {
 
 describe("checkFlow: the refusals, in words", () => {
   test("the owner's example passes", () => assert.equal(checkFlow(example(), ROSTER), null));
-  test("a team chat draws no flow", () => assert.match(String(checkFlow(example(), ROSTER, { teamChat: true })), /a team's own chat draws no flow/));
+  test("a team chat draws no flow", () => assert.match(String(checkFlow(example(), ROSTER, { teamChat: true })), /a team's own chat draws no workflow/));
   test("a flow of one box points at a thread, an ask, or what a review needs", () => {
     const orch = flowOf({ goal: "g", steps: [{ boxes: [{ agent: "orchestrator", words: "w" }] }] }, ROSTER, { id: "f", chainId: "c", at: 0 });
     assert.match(String(checkFlow(orch, ROSTER)), /start a thread as Orchestrator instead/);
@@ -210,7 +210,7 @@ describe("checkFlow: the refusals, in words", () => {
     assert.deepEqual([...brokenNeeds(f)], [["arch", ["Designer"]]]);
     const g = example();
     box(g, "hunt").needs = ["ghost"];
-    assert.match(String(checkFlow(g, ROSTER)), /Bug Hunter \(step 5\) needs "ghost", which is no box of this flow/);
+    assert.match(String(checkFlow(g, ROSTER)), /Bug Hunter \(step 5\) needs "ghost", which is no box of this workflow/);
     assert.deepEqual([...brokenNeeds(g)], [["hunt", ["ghost"]]]);
     const h = example();
     box(h, "hunt").needs = ["hunt"];
@@ -257,7 +257,7 @@ describe("checkFlow: the refusals, in words", () => {
     assert.match(String(checkFlow(g, ROSTER)), /PM \(step 1\): say what it is asked/);
     const h = example();
     h.goal = "";
-    assert.match(String(checkFlow(h, ROSTER)), /say what the flow is for/);
+    assert.match(String(checkFlow(h, ROSTER)), /say what the workflow is for/);
     const k = example();
     k.steps = Array.from({ length: FLOW_LIMITS.steps + 1 }, (_, i) => ({ why: "", boxes: [{ ...k.steps[0].boxes[0], id: `x${i}`, needs: [] }] }));
     assert.match(String(checkFlow(k, ROSTER)), /10 steps at most/);
@@ -480,18 +480,18 @@ describe("what the main agent reads of a flow (OA-D6, OA-D8)", () => {
     assert.match(l, /^- builder: Builder, edits in its own copy — /m);
     assert.match(l, /^- bughunter: Bug Hunter, reads only/m);
     assert.match(l, /^- orchestrator: Orchestrator, writes/m);
-    assert.match(l, /Two boxes that write never share a step\. In a git project the flow works in a worktree of its own from its first writing orchestrator box on, never in this chat's folder/);
+    assert.match(l, /Two boxes that write never share a step\. In a git project the workflow works in a worktree of its own from its first writing orchestrator box on, never in this chat's folder/);
     assert.doesNotMatch(l, /^- buildlead: Builders, (reads|edits|runs)/m, "a team's own Lead is its team's (OA-D4)");
     assert.match(l, /\n\]$/);
     assert.match(flowAskLine(SERVED, { off: true }), /Filament's flow tool is off in this chat, so you cannot draw it/);
     // (fails before: yes — the bug round of 10-23: a coding agent Filament's tools do not reach was told of a switch
     // that could not help)
-    assert.match(flowAskLine(SERVED, { off: "switch" }), /the chat's settings turn it on \(its Tools, Flows\); you may describe/);
+    assert.match(flowAskLine(SERVED, { off: "switch" }), /the chat's settings turn it on \(its Tools, Workflows\); you may describe/);
     const agent = flowAskLine(SERVED, { off: "agent" });
-    assert.match(agent, /this chat's coding agent takes no MCP server over HTTP, and Filament's tools reach a coding agent that way alone, so you cannot draw it\. Say so: the person draws it by hand in the Agents tab, under Flows; you may describe the steps you would draw\.\]$/);
-    assert.match(flowAskLine(SERVED, { off: "plain" }), /this chat is a plain chat, whose model runs no tools, so you cannot draw it\. Say so: the person draws it by hand in the Agents tab, under Flows, or runs this chat on Filament's agent loop; you may describe/);
+    assert.match(agent, /this chat's coding agent takes no MCP server over HTTP, and Filament's tools reach a coding agent that way alone, so you cannot draw it\. Say so: the person draws it by hand in the Agents tab, under Workflows; you may describe the steps you would draw\.\]$/);
+    assert.match(flowAskLine(SERVED, { off: "plain" }), /this chat is a plain chat, whose model runs no tools, so you cannot draw it\. Say so: the person draws it by hand in the Agents tab, under Workflows, or runs this chat on Filament's agent loop; you may describe/);
     assert.doesNotMatch(agent, /settings turn it on/);
-    assert.match(flowAskLine(SERVED, { off: "none" }), /Filament keeps no flows here, so you cannot draw it\. Say so; you may describe/);
+    assert.match(flowAskLine(SERVED, { off: "none" }), /Filament keeps no workflows here, so you cannot draw it\. Say so; you may describe/);
     assert.match(rosterWords({ cards: [] }), /Their worker agents \(a box's "agent"\):\n\(none\)\nTheir orchestrators \(a box's "agent", leads a linked thread and delegates to workers\):\n\(none\)/);
   });
 });
@@ -505,7 +505,7 @@ describe("where a flow works (OA5)", () => {
     assert.equal(ownName({ id: "fl-9", title: "…" }), "flow-fl-9");
   });
   test("its lines: where a box's changes are, and where the flow works — a worktree, or the folder and why", () => {
-    assert.equal(placeLine(TREE), "its changes are on branch flow-plan-a-desktop-app, in the worktree H:/filament-flow-plan-a-desktop-app");
+    assert.equal(placeLine(TREE), "its edits are in the worktree H:/filament-flow-plan-a-desktop-app (branch flow-plan-a-desktop-app). Check git status --short in each repository. Merging a branch omits uncommitted edits");
     assert.equal(placeLine({ kind: "folder", folder: "H:/x", why: "it is not in a git repository" }), "its changes are in the folder");
     assert.equal(placeLine(null), "");
     assert.match(worksIn(TREE), /^Works in: the worktree H:\/filament-flow-plan-a-desktop-app, on branch flow-plan-a-desktop-app — made from the folder's last commit when its first writing box started; every box after it works there, never in your folder, and nothing of it is merged\.$/);
@@ -524,7 +524,7 @@ describe("where a flow works (OA5)", () => {
     box(f, "build").startedAt = 5;
     const t = flowText(f, ROSTER);
     assert.match(t, /^What it is for: .*\nWorks in: the worktree H:\/filament-flow-plan-a-desktop-app/m);
-    assert.match(t, /^- build: Orchestrator \(orchestrator, writes in the flow's worktree on branch flow-plan-a-desktop-app\) · /m);
+    assert.match(t, /^- build: Orchestrator \(orchestrator, writes in the workflow's worktree on branch flow-plan-a-desktop-app\) · /m);
     const n = newsOf(mark, f);
     assert.match(String(n?.text), /- Works in: the worktree H:\/filament-flow-plan-a-desktop-app/);
     assert.match(String(n?.short), /works on branch flow-plan-a-desktop-app/);
@@ -534,7 +534,7 @@ describe("where a flow works (OA5)", () => {
     box(f, "check").verdict = { go: true, why: "" };
     const m = endMessage(f, ROSTER);
     assert.match(m, /<flow-end title="Plan a desktop app for the harness">\nWorks in: the worktree/);
-    assert.match(m, /^4\. Orchestrator \(orchestrator, writes in the flow's worktree on branch flow-plan-a-desktop-app\) — done; its changes are on branch flow-plan-a-desktop-app, in the worktree H:\/filament-flow-plan-a-desktop-app$/m);
+    assert.match(m, /^4\. Orchestrator \(orchestrator, writes in the workflow's worktree on branch flow-plan-a-desktop-app\) — done; its edits are in the worktree H:\/filament-flow-plan-a-desktop-app \(branch flow-plan-a-desktop-app\)\. Check git status --short in each repository\. Merging a branch omits uncommitted edits$/m);
     assert.match(m, /on the flow's own branch, in its worktree, or in the folder[\s\S]*Nothing of it is merged/);
   });
   // (fails before: yes — HarnessV4_DesignPass_Plan, case 13: neither said a box's pictures)
@@ -558,19 +558,19 @@ describe("where a flow works (OA5)", () => {
 describe("the status line and the seats", () => {
   test("where the flow is and what it waits for", () => {
     const f = example();
-    assert.equal(flowLine(f), "Flow · drawn, not started");
+    assert.equal(flowLine(f), "Workflow · drawn, not started");
     f.state = "running";
-    assert.equal(flowLine(f), "Flow · step 1 of 5");
+    assert.equal(flowLine(f), "Workflow · step 1 of 5");
     f.steps[0].boxes[0].state = "seat";
-    assert.equal(flowLine(f), "Flow · step 1 of 5 · waits for a seat");
+    assert.equal(flowLine(f), "Workflow · step 1 of 5 · waits for a seat");
     done(f.steps[0].boxes[0], "p");
     for (const b of f.steps[1].boxes) done(b, "x");
     const gate = done(f.steps[2].boxes[0], "Verdict: not yet");
     gate.verdict = { go: false, why: "" };
     Object.assign(f, { state: "holds", hold: { kind: "gate", box: gate.id } });
-    assert.equal(flowLine(f), "Flow · step 3 of 5 · Reviewer asks you");
+    assert.equal(flowLine(f), "Workflow · step 3 of 5 · Reviewer asks you");
     f.state = "cut";
-    assert.equal(flowLine(f), "Flow · step 3 of 5 · stopped by a restart");
+    assert.equal(flowLine(f), "Workflow · step 3 of 5 · stopped by a restart");
     assert.equal(boxOf(f, gate.id)?.step, 2);
     // Your review, when its step comes.
     const g = example();
@@ -578,7 +578,7 @@ describe("the status line and the seats", () => {
     g.state = "running";
     done(box(g, "plan"), "p");
     for (const b of g.steps[1].boxes) done(b, "x");
-    assert.equal(flowLine(g), "Flow · step 3 of 5 · your review");
+    assert.equal(flowLine(g), "Workflow · step 3 of 5 · your review");
   });
   test("the widest step's agent boxes", () => assert.equal(seatsOf(example()), 2));
   test("legacy completed builders box still counts as writes, demoted orchestrator card is refused by checkFlow, and seatsOf respects live roster", () => {
@@ -604,4 +604,39 @@ describe("the status line and the seats", () => {
     assert.equal(again.steps[0].boxes[0].meta, true);
     assert.match(String(checkFlow(again, demotedRoster)), /is now a worker agent, not an orchestrator/);
   });
+});
+
+// Recipe keys live outside the space of names a person can save, including files kept by an older Filament.
+test("a personal Single issue survives the new recipes, a reload and a conflicting copy", () => {
+  const dir = mkdtempSync(join(tmpdir(), "flow-recipes-"));
+  try {
+    const steps = [{ boxes: [{ kind: "agent", agent: "product", words: "My issue checklist" }] }];
+    writeFileSync(join(dir, "flows-saved.json"), JSON.stringify({ version: 1, flows: { "single-issue": { name: "Single issue", steps, at: 1 } } }));
+    const saved = createSavedFlows({ dataDir: dir });
+    assert.deepEqual(saved.list().map((f) => f.key), ["plan-check-build-hunt", "recipe:single-issue", "recipe:gitlab-milestone", "single-issue"]);
+    for (const key of ["recipe:single-issue", "recipe:gitlab-milestone"]) {
+      const recipe = saved.find(key);
+      assert.ok(recipe?.shipped);
+      assert.throws(() => saved.remove(key), /ships/);
+      const draft = flowOf({ goal: "one issue", steps: recipe.steps }, SERVED, { id: "f", chainId: "c", at: 0 });
+      assert.equal(checkFlow(draft, SERVED), null);
+      assert.equal(draft.steps.at(-1)?.boxes[0].kind, "review");
+      assert.throws(() => saved.save({ name: "Single-issue!", copy: true, steps: recipe.steps }), /already/);
+      recipe.steps[0].boxes[0].words = "Changed in a draft";
+      assert.notEqual(saved.find(key)?.steps[0].boxes[0].words, "Changed in a draft");
+    }
+    const single = saved.find("recipe:single-issue");
+    assert.ok(single);
+    saved.save({ ...single, name: "My issue", copy: true });
+    const again = createSavedFlows({ dataDir: dir });
+    assert.equal(again.find("single-issue")?.steps[0].boxes[0].words, "My issue checklist");
+    assert.equal(again.find("my-issue")?.shipped, false);
+    assert.match(String(again.find("my-issue")?.requirements), /acceptance criteria/);
+    assert.equal(again.find("my-issue")?.recheck, true);
+    assert.equal(again.find("single-issue")?.recheck, undefined);
+    again.remove("single-issue");
+    assert.ok(again.find("recipe:single-issue")?.shipped);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -13,7 +13,7 @@ import { orderOf, poolRows } from "../lib/pool.js";
 import { createPoolChip } from "./pool.js";
 import { group, row } from "./kit.js";
 
-/** @typedef {{ model: string, effort?: string }} Row */
+/** @typedef {{ model: string, effort?: string, codexSpeed?: string }} Row */
 /** @typedef {{ tag: string, name: string, model?: string | null, models?: readonly string[], efforts?: Record<string, string>, always?: boolean, from?: string | null, partOf?: string | null, meta?: boolean }} RunsOnCard */
 /** @typedef {{ tag: string, name: string, workers?: { models?: readonly string[], efforts?: Record<string, string>, byCard?: Record<string, readonly Row[]> } | null }} RunsOnMeta */
 /**
@@ -71,9 +71,9 @@ export function runsOnLines(io) {
   const list = orderOf(poolRows(io.everyone()));
   const chatPoolOwn = io.ownList ? io.ownList() : false;
   // Bare as the server reads it (subagents.js `isBarePool`): the main agent's model alone at no effort of its own. A row
-  // that names an effort is the chat's own list, which comes before the orchestrator's and the cards' own.
+  // that names an effort or speed is the chat's own list, which comes before the orchestrator's and the cards' own.
   const everyone = poolRows(io.everyone());
-  const barePool = everyone.length === 1 && !everyone[0].model && !everyone[0].effort;
+  const barePool = everyone.length === 1 && !everyone[0].model && !everyone[0].effort && !everyone[0].codexSpeed;
   const cards = io.cards().filter((c) => !c.meta);
   const meta = io.meta?.() || null;
   const metaWorkersRows = meta?.workers?.models?.length ? libraryRows(meta.workers.models, meta.workers.efforts) : null;

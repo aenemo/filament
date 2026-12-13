@@ -14,8 +14,9 @@
 // API is used.
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { pushNote, appendNotes } from "../../../core/notes.js";
 import { limitsKey, withLifts } from "../../../core/tool-limits.js";
 import { readToml } from "../../../core/toml.js";
@@ -37,7 +38,7 @@ import { toolsOffBlocks } from "../../../core/tools-off.js";
 import { MCP_CHANGE_BLOCK, mcpChangeNote } from "../../../core/mcp-change.js";
 import { COMPACTED_WORDS, EARLIER_WORDS, compactionOf, earlierTriesOf, lineOf, moveFor, seenOf } from "../compactions.js";
 import { idleDropOp, idleStep } from "../idle.js";
-import { writeWhole } from "../whole-file.js";
+import { sessionSaves, writeWhole } from "../whole-file.js";
 import { CodexProcess, codexProfile } from "./app-server.js";
 import { CODEX_LIFTS, CODEX_SCHEMA_BYTES, codexServers, serversFor } from "../chat-servers.js";
 import { PROBE_WAIT_MS, agentEnv } from "../agent-process.js";
@@ -51,9 +52,9 @@ import { CODEX_HOOK_MOST, FILAMENT_SERVER, codexHookAnswer, codexHookFlags, hook
  *   modelId: string | null, mode: string, title: string | null, seenUserTurns: number | null, policy: string | null,
  *   effort?: string | null, context?: { used: number, size?: number } | null,
  *   given?: import("../context.js").ContextState, toolsGraph?: boolean, toolsMemory?: boolean, toolsReport?: boolean, toolsAsksLead?: string, toolsLaunch?: string, toolsVisuals?: boolean, toolsArtifacts?: boolean, toolsThread?: boolean, toolsFlow?: boolean, toolsBrowser?: boolean, toolsSkills?: boolean, toolsSpace?: boolean, toolsOffNamed?: string[], toolsMcp?: string, toolsShape?: string | null, toolsDoor?: import("../../../core/ports.js").McpDoor | null,
- *   mcpToken?: string | null, basedOn?: number, before?: any, made?: boolean, fresh?: boolean, harness?: boolean,
+ *   sessionPurpose?: "chat" | "worker" | "job", mcpToken?: string | null, basedOn?: number, before?: any, made?: boolean, fresh?: boolean, harness?: boolean,
  *   opened?: any, chatServers?: string[], fenced?: boolean, ownAtDoor?: boolean, said?: { model: string, asked: string | null } | null,
- *   readOnlySaid?: boolean, mcpHeard?: string[] }} CodexConv
+ *   threadSpeed?: "standard" | "fast" | null, readOnlySaid?: boolean, mcpHeard?: string[] }} CodexConv
  *   `said`: the model the thread said it is on as it last opened, with the one it was asked for then.
  *   `readOnlySaid`: the chat was told that Codex works read-only in it (`#sandboxNote`).
  *   `given`: what the thread has of Filament's context. `toolsGraph`: whether it was given the task graph's tool as it
@@ -147,6 +148,28 @@ const heldSaid = (config) => {
   const kinds = /** @type {CodexHeld[]} */ (Object.keys(CODEX_HOLDS)).filter((k) => holdsWhole(CODEX_HOLDS[k], config));
   const tools = Object.values(CODEX_HELD_FOR).filter((h) => holdsWhole(h.config, config) && !kinds.some((k) => CODEX_HOLDS[k] === h.config)).flatMap((h) => h.tools);
   return [...kinds.map((k) => HELD_WORDS[k]), ...tools].join(", ") || "nothing";
+};
+const workerHistoryProblem = "Shared Codex history is blocked by default. In Settings › Coding agents, use Add account for separate history or Share worker history to allow workers in Recents.";
+/** @param {Record<string, unknown>} env */
+const codexHome = (env) => {
+  const key = process.platform === "win32" ? Object.keys(env).findLast((k) => k.toUpperCase() === "CODEX_HOME") : "CODEX_HOME";
+  return key ? String(env[key] ?? "").trim() : "";
+};
+/** A candidate for separate storage. The bridge checks the actual folders again before sending.
+ * @param {any} upstream @param {readonly any[]} upstreams */
+const workerProfile = (upstream, upstreams) => {
+  const home = String(upstream.acp?.home || "").trim();
+  if (!home || !isAbsolute(home) || codexHome(agentLaunchEnv(upstream)) !== home) return null;
+  const usual = join(homedir(), ".codex");
+  const personal = String(process.env.CODEX_HOME || "").trim() || usual;
+  const others = new Set([usual, personal]);
+  for (const peer of upstreams) {
+    if (peer.type !== "codex" || peer.id === upstream.id) continue;
+    const folder = codexHome(agentLaunchEnv(peer));
+    if (folder) others.add(folder);
+  }
+  for (const dir of others) if (!relative(home, dir)) return null;
+  return { home, others: [...others] };
 };
 /** The person's own Codex config: its `config.toml`, in the CODEX_HOME the upstream's process reads. @param {any} upstream */
 const codexConfigFile = (upstream) => join(String(agentLaunchEnv(upstream).CODEX_HOME || process.env.CODEX_HOME || "").trim() || join(homedir(), ".codex"), "config.toml");
@@ -351,6 +374,39 @@ const sandboxPolicy = (mode) =>
       ? { type: "readOnly", networkAccess: false }
       : { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 
+/** A thread setting describes the default only. Neither the listing nor the turn result proves what was served.
+ * @param {unknown} tier @returns {"fast" | "standard" | null} */
+const speedOf = (tier) => tier === "priority" ? "fast" : tier === "default" ? "standard" : null;
+
+/** The stable turn/start override was verified from 0.163.0. Use the actual handshake, never the profile fallback.
+ * @param {string} version @param {any} item @returns {import("../../../core/routing.js").CodexSpeedOffer} */
+function speedOffer(version, item) {
+  const supported = Number(/^0\.(\d+)\.\d+$/.exec(version)?.[1]) >= 163;
+  const fast = supported && Array.isArray(item?.serviceTiers) && item.serviceTiers.some((/** @type {any} */ t) => t?.id === "priority");
+  const def = speedOf(item?.defaultServiceTier);
+  return { supported, fast, default: def === "fast" && !fast ? null : def };
+}
+
+/** @param {string} message @param {boolean} [beforePrompt] */
+const speedUnavailable = (message, beforePrompt = false) => Object.assign(new Error(message), { code: "CODEX_SPEED_UNAVAILABLE", beforePrompt });
+
+/** @param {string} version @param {any[]} items @param {string | null} model */
+function offerFor(version, items, model) {
+  return speedOffer(version, items.find((m) => m?.id && !m.hidden && (model ? model === (m.model || m.id) : m.isDefault)));
+}
+
+/** Only turn/start takes this override. Setting serviceTier would also change future turns.
+ * @param {string} choice @param {import("../../../core/routing.js").CodexSpeedOffer} offer */
+function speedForTurn(choice, offer) {
+  if (choice === "inherit") return {};
+  if (!offer.supported)
+    throw speedUnavailable("This Codex version cannot confirm per-turn speed support. Update Codex or set Speed to Inherit.", true);
+  if (choice === "standard") return { serviceTierForTurn: "default" };
+  if (choice !== "fast" || !offer.fast)
+    throw speedUnavailable("Codex did not offer Fast for this model on this account. Refresh its models or choose Standard or Inherit.", true);
+  return { serviceTierForTurn: "priority" };
+}
+
 /** The names a client can ask for: each model, and each model with an effort it takes. @param {any[]} items */
 export function expandCodexModels(items) {
   /** @type {string[]} */
@@ -455,9 +511,10 @@ const historyItem = (m) =>
     : { type: "message", role: "user", content: [{ type: "input_text", text: m.text }] };
 
 export class CodexBridge extends TurnBridge {
-  /** @param {{ log?: (level: string, msg: string) => void, stateFile?: string | null, profiles?: { put: (id: string, p: any) => void } | null }} [o] */
-  constructor({ log = () => {}, stateFile = null, profiles = null } = {}) {
+  /** @param {{ log?: (level: string, msg: string) => void, stateFile?: string | null, profiles?: { put: (id: string, p: any) => void } | null, upstreams?: () => readonly any[] }} [o] */
+  constructor({ log = () => {}, stateFile = null, profiles = null, upstreams = () => [] } = {}) {
     super({ log });
+    this.upstreams = upstreams;
     this.stateFile = stateFile;
     /** Where Codex's profile is kept, beside the ACP agents' (the ACP bridge's store). */
     this.profiles = profiles;
@@ -490,8 +547,10 @@ export class CodexBridge extends TurnBridge {
      * @type {Map<string, { loginId: string, proc: CodexProcess, end: (r: { ok: boolean, error: string | null }) => void }>}
      */
     this.logins = new Map();
-    /** @type {Map<string, { at: number, items: any[], names: string[], labels: Record<string, import("../../../core/ports.js").ModelLabel> }>} */
+    /** @type {Map<string, { at: number, items: any[], names: string[], labels: Record<string, import("../../../core/ports.js").ModelLabel>, caps: Record<string, import("../../../core/routing.js").DiscoveredCaps> }>} */
     this.modelCache = new Map();
+    /** @type {((id: string, caps: Record<string, import("../../../core/routing.js").DiscoveredCaps> | null) => void) | null} */
+    this.onOffers = null;
     /** The last 200 approval decisions, for the Agents page. @type {any[]} */
     this.permissionLog = [];
     /** The turns being read now. @type {Set<{ proc: CodexProcess, reader: ReturnType<typeof createCodexReader>, turn: LiveTurn }>} */
@@ -502,7 +561,7 @@ export class CodexBridge extends TurnBridge {
     this.writing = new Set();
     /** Fork thread -> its reader, while it weighs the person's note beside a running turn (k16, `#weighFork`). @type {Map<string, ReturnType<typeof createCodexReader>>} */
     this.weighs = new Map();
-    /** The address each weighing fork was given, by its token: its chat's thread and the turn it was forked under (`#weighAt`). @type {Map<string, { conv: CodexConv, parent: LiveTurn }>} */
+    /** The address each weighing fork was given, by its token: its chat's thread and the turn it was forked under (`#weighAt`). @type {Map<string, { conv: CodexConv, parent: LiveTurn | null }>} */
     this.weighing = new Map();
     /** A chat's thread -> what reads it while Codex compacts it, asked to (HarnessV3-ACP AC5-5). @type {Map<string, { read: (method: string, params: any) => void }>} */
     this.compacting = new Map();
@@ -518,8 +577,6 @@ export class CodexBridge extends TurnBridge {
      * @type {(() => { ports: number[], names: string[], origins: string[] }) | null}
      */
     this.ownPlaces = null;
-    /** @type {any} */
-    this.saveTimer = null;
     this.#load();
     this.timer = setInterval(() => this.sweep(), 60000);
     this.timer.unref?.();
@@ -534,11 +591,12 @@ export class CodexBridge extends TurnBridge {
       if (e?.code !== "ENOENT") this.log("warn", `[codex] could not restore the thread map from ${this.stateFile} (${e.message}); every chat starts a new thread`);
     }
   }
+  #saves = sessionSaves(() => this.#write());
   #save() {
-    if (!this.stateFile) return;
-    clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => void this.#write(), 300);
-    this.saveTimer.unref?.();
+    if (this.stateFile) this.#saves.save();
+  }
+  finishSaves() {
+    return this.#saves.close();
   }
   /**
    * Write the thread map now, a save still waiting with it. → once a write that holds it is in place, or failed, which
@@ -546,11 +604,10 @@ export class CodexBridge extends TurnBridge {
    * @returns {Promise<void>}
    */
   #write() {
-    clearTimeout(this.saveTimer);
     if (!this.stateFile) return Promise.resolve();
     let text;
     try {
-      text = JSON.stringify({ version: 1, conversations: Object.fromEntries([...this.convs].map(([k, c]) => [k, keptThread(c)])) }, null, 1);
+      text = JSON.stringify({ version: 1, conversations: Object.fromEntries([...this.convs].filter(([, c]) => c.sessionPurpose !== "job").map(([k, c]) => [k, keptThread(c)])) }, null, 1);
     } catch (/** @type {any} */ e) {
       this.log("warn", `[codex] could not save the thread map: ${e.message}`);
       return Promise.resolve();
@@ -646,6 +703,7 @@ export class CodexBridge extends TurnBridge {
     const proc = new CodexProcess({ command: acp.command || "codex", args: [...own, ...flags], env: agentLaunchEnv(upstream), envRemove: acp.envRemove, log: this.log }).start();
     proc.hookFlags = flags;
     const key = `${upstream.id}|app-server`;
+    this.modelCache.delete(upstream.id);
     this.procs.set(upstream.id, proc);
     if (turn) turn.proc = proc;
     this.#serve(proc, upstream);
@@ -723,6 +781,10 @@ export class CodexBridge extends TurnBridge {
     if (method === "account/rateLimits/updated") return this.#mergeLimits(upstream.id, params.rateLimits, false);
     if (method === "account/login/completed") return this.#loginEnded(upstream, proc, params);
     if (method === "account/updated") {
+      if (this.procs.get(upstream.id) !== proc) return;
+      proc.accountRevision++;
+      this.modelCache.delete(upstream.id);
+      this.onOffers?.(upstream.id, null);
       this.#readAccount(upstream, proc).catch((e) => this.log("debug", `[codex] account/read: ${e.message}`));
       return;
     }
@@ -733,6 +795,9 @@ export class CodexBridge extends TurnBridge {
     for (const r of [...this.summaries.values(), ...this.weighs.values()]) if (r.owns(tid, params)) return r.read(method, params);
     const compacting = this.compacting.get(tid);
     if (compacting) return compacting.read(method, params);
+    if (method === "thread/settings/updated" && params.threadSettings && Object.hasOwn(params.threadSettings, "serviceTier")) {
+      for (const c of this.convs.values()) if (c.upstreamId === upstream.id && c.sessionId === tid) c.threadSpeed = speedOf(params.threadSettings.serviceTier);
+    }
     if (method === "thread/name/updated" && typeof params.threadName === "string" && params.threadName.trim())
       for (const c of this.convs.values()) if (c.sessionId === tid) c.title = params.threadName.trim().slice(0, 120);
     const here = [...this.readers].filter((r) => r.proc === proc);
@@ -1114,7 +1179,11 @@ export class CodexBridge extends TurnBridge {
     const a = this.accounts.get(upstreamId);
     if (!a || !rl || typeof rl !== "object" || (rl.limitId && rl.limitId !== "codex")) return;
     const windows = codexWindows(rl);
-    a.windows = mergeWindows(a.windows, windows);
+    // A null slot on a complete read retires it. A sparse notification or an
+    // unreadable slot cannot erase a limit that still applies.
+    const complete = whole && windows.length > 0 &&
+      ["primary", "secondary"].every((id) => rl[id] === null || windows.some((w) => w.id === id));
+    a.windows = mergeWindows(a.windows, windows, complete);
     const credits = codexCredits(rl);
     if (credits) a.credits = credits;
     if (resetCredits) a.resetCredits = resetCredits;
@@ -1125,6 +1194,7 @@ export class CodexBridge extends TurnBridge {
     a.at = Date.now();
     this.heardAccount(upstreamId, {
       source: whole ? "account/rateLimits/read" : "account/rateLimits/updated",
+      ...(complete ? { whole: true } : {}),
       identity: a.identity,
       windows,
       credits,
@@ -1160,8 +1230,9 @@ export class CodexBridge extends TurnBridge {
   /** @param {any} upstream @param {{ force?: boolean }} [o] */
   async listModels(upstream, { force = false } = {}) {
     const c = this.modelCache.get(upstream.id);
-    if (c && !force && Date.now() - c.at < MODELS_TTL) return { names: c.names, items: c.items, labels: c.labels, source: "cache" };
+    if (c && !force && Date.now() - c.at < MODELS_TTL) return { names: c.names, items: c.items, labels: c.labels, caps: c.caps, source: "cache" };
     const proc = await this.getProcess(upstream);
+    const revision = proc.accountRevision;
     /** @type {any[]} */
     const items = [];
     /** @type {string | null} */
@@ -1172,10 +1243,40 @@ export class CodexBridge extends TurnBridge {
       cursor = r?.nextCursor || null;
       if (!cursor) break;
     }
+    if (revision !== proc.accountRevision || proc !== this.procs.get(upstream.id)) throw new Error("The Codex account changed during model discovery. Refresh its models.");
     const names = expandCodexModels(items);
     const labels = modelLabels(items);
-    this.modelCache.set(upstream.id, { at: Date.now(), items, names, labels });
-    return { names, items, labels, source: "model/list" };
+    const caps = Object.fromEntries(items.flatMap((m) => {
+      const codexSpeed = speedOffer(proc.version, m);
+      return expandCodexModels([m]).map((id) => [id, { codexSpeed }]);
+    }));
+    this.modelCache.set(upstream.id, { at: Date.now(), items, names, labels, caps });
+    this.onOffers?.(upstream.id, caps);
+    return { names, items, labels, caps, source: "model/list" };
+  }
+
+  /** A known refusal before a worker takes a seat. @param {any} upstream */
+  workerProblem(upstream) {
+    return upstream.acp?.shareWorkerHistory === true || workerProfile(upstream, this.upstreams()) ? null : workerHistoryProblem;
+  }
+
+  /**
+   * Codex saves resumable threads under CODEX_HOME. Only a separate account folder keeps
+   * them out of the usual profile.
+   * @param {any} upstream
+   * @returns {Promise<"separate" | "shared" | "blocked">}
+   */
+  async workerHistory(upstream) {
+    const candidate = workerProfile(upstream, this.upstreams());
+    if (candidate) {
+      const { home, others } = candidate;
+      const [profile, ...ordinary] = await Promise.all([
+        realpath(home).catch(() => null),
+        ...others.map((dir) => realpath(dir).catch((e) => e.code === "ENOENT" ? dir : null)),
+      ]);
+      if (profile && ordinary.every((dir) => dir && relative(profile, dir))) return "separate";
+    }
+    return upstream.acp?.shareWorkerHistory === true ? "shared" : "blocked";
   }
 
   /** The threads Codex knows, newest first, its sub-agents' left out. @param {any} upstream */
@@ -1183,8 +1284,14 @@ export class CodexBridge extends TurnBridge {
     try {
       const proc = await this.getProcess(upstream);
       const r = await proc.request("thread/list", { limit: 50 }, 30000);
+      // Keep a chat's /resume and #id out of a worker's live thread and its compaction undo.
+      const workers = new Set();
+      for (const c of this.convs.values()) {
+        if (c.sessionPurpose !== "worker") continue;
+        for (let at = c; at; at = at.before) workers.add(at.sessionId);
+      }
       const sessions = (Array.isArray(r?.data) ? r.data : [])
-        .filter((/** @type {any} */ t) => t?.id && !t.parentThreadId)
+        .filter((/** @type {any} */ t) => t?.id && !t.parentThreadId && !workers.has(t.id))
         .map((/** @type {any} */ t) => ({
           sessionId: String(t.id),
           cwd: t.cwd || null,
@@ -1578,7 +1685,7 @@ export class CodexBridge extends TurnBridge {
     // the process (the bug report's H10).
     this.usedUntilNow(this.convs);
     // The stop waits for the write too.
-    const written = this.#write();
+    const written = this.#saves.flush();
     const kills = [...this.procs.values()].map((p) => p.kill());
     this.procs.clear();
     return Promise.all([written, ...kills, this.stopLetGo()]).then(() => {});
@@ -1593,6 +1700,7 @@ export class CodexBridge extends TurnBridge {
     const turn = new LiveTurn({
       convKey,
       upstreamId: opts.upstream.id,
+      sessionPurpose: opts.sessionPurpose,
       clientTools: opts.clientTools || ClientToolset.from(opts.format, opts.body),
       bridge: acp.clientBridge || "prompts",
       onEvent: opts.onEvent || (() => {}),
@@ -1607,7 +1715,10 @@ export class CodexBridge extends TurnBridge {
     const at = { flat, convKey, cwd, turn };
     const mine = prev
       .catch(() => {})
-      .then(() => this.#runTurn(opts, at))
+      .then(() => {
+        turn.checkSession(opts, this.convs.get(convKey));
+        return this.#runTurn(opts, at);
+      })
       .catch((e) =>
         this.retrySeed(e, opts, turn, {
           session: "thread",
@@ -1620,7 +1731,10 @@ export class CodexBridge extends TurnBridge {
           },
           again: (o) => this.#runTurn({ ...opts, ...o }, "body" in o ? { ...at, flat: flattenMessages(opts.format, o.body) } : at),
         }),
-      );
+      )
+      .finally(() => {
+        if (turn.sessionPurpose === "job" && this.convs.get(convKey)?.sessionPurpose === "job") this.forgetConversation(convKey);
+      });
     this.turnQueues.set(convKey, mine);
     return this.trackTurn(turn, mine, () => {
       if (this.turnQueues.get(convKey) === mine) this.turnQueues.delete(convKey);
@@ -1725,7 +1839,8 @@ export class CodexBridge extends TurnBridge {
         ...conv.opened,
         config: { ...Object.fromEntries(Object.entries(upstreamServers).filter(([k]) => !(k in held))), ...held, ...asks, ...(again ? { [OWN_SERVER]: { ...own, url: again.url } } : {}) },
       };
-      await proc.request("thread/resume", { threadId: conv.sessionId, cwd: conv.cwd, excludeTurns: true, ...conv.opened }, 0, signal);
+      const resumed = await proc.request("thread/resume", { threadId: conv.sessionId, cwd: conv.cwd, excludeTurns: true, ...conv.opened }, 0, signal);
+      conv.threadSpeed = speedOf(resumed?.serviceTier);
       proc.loaded.add(conv.sessionId);
       proc.opened.set(conv.sessionId, conv.opened);
       this.#op(`resumed a Codex thread on ${upstream.id} (${short(conv.sessionId)})`, {
@@ -1787,10 +1902,12 @@ export class CodexBridge extends TurnBridge {
    * it runs (its notifications go there), `what` says what it is for on the record, and a stop interrupts its turn,
    * `stopped` saying so. Let go of however it ends; the app-server is not let go of meanwhile (the bug report's P3).
    * @param {CodexProcess} proc @param {any} upstream @param {CodexConv} conv
-   * @param {{ config: Record<string, unknown> | undefined, text: string, signal: AbortSignal | null, held: Map<string, ReturnType<typeof createCodexReader>>, what: string, stopped: string }} o
+   * @param {{ config: Record<string, unknown> | undefined, text: string, signal: AbortSignal | null, held: Map<string, ReturnType<typeof createCodexReader>>, what: string, stopped: string, serviceTierForTurn?: string, question?: { current: () => boolean, model: string, effort: string | null, images: import("../../../core/media.js").SteerImage[] } }} o
    * @returns {Promise<{ text: string, usage: ReturnType<ReturnType<typeof createCodexReader>["usage"]>["usage"] }>}
    */
-  async #askFork(proc, upstream, conv, { config, text, signal, held, what, stopped }) {
+  async #askFork(proc, upstream, conv, { config, text, signal, held, what, stopped, serviceTierForTurn, question }) {
+    const model = question ? question.model : conv.modelId;
+    const effort = question ? question.effort : conv.effort;
     const settings = proc.opened.get(conv.sessionId);
     const out = { text: "", tools: [], linesAdded: 0, linesRemoved: 0, title: null, agentModel: null, error: null };
     let forkId = "";
@@ -1798,22 +1915,44 @@ export class CodexBridge extends TurnBridge {
     let reader = null;
     /** @type {() => void} */
     let unhook = () => {};
+    let moved = false;
+    let interrupted = false;
     const interrupt = () => {
       const turnId = reader?.turnId();
-      if (turnId) void proc.request("turn/interrupt", { threadId: forkId, turnId }, 15000).catch(() => {});
+      if (!turnId || interrupted) return;
+      interrupted = true;
+      void proc.request("turn/interrupt", { threadId: forkId, turnId }, 15000).catch(() => {});
     };
     signal?.addEventListener("abort", interrupt, { once: true });
     const free = this.working(proc, upstream.id);
+    const separate = (/** @type {string} */ id) => id && id !== conv.sessionId && !proc.loaded.has(id) && !this.weighs.has(id) && !this.summaries.has(id);
+    const late = (/** @type {any} */ reply) => {
+      const id = String(reply?.thread?.id || "");
+      if (separate(id) && !proc.exited) void proc.request("thread/unsubscribe", { threadId: id }, 15000).catch(() => {});
+    };
     try {
       const made = await proc.request(
         "thread/fork",
-        { ...settings, ...(config ? { config: Object.fromEntries(Object.entries(config).filter(([k]) => k !== HOOKS_STATE)) } : {}), threadId: conv.sessionId, cwd: conv.cwd, ephemeral: true, excludeTurns: true, approvalPolicy: "untrusted", sandbox: "read-only", ...(conv.modelId ? { model: conv.modelId } : {}) },
+        { ...settings, ...(config ? { config: Object.fromEntries(Object.entries(config).filter(([k]) => k !== HOOKS_STATE)) } : {}), threadId: conv.sessionId, cwd: conv.cwd, ephemeral: true, excludeTurns: true, approvalPolicy: "untrusted", sandbox: "read-only", ...(model ? { model } : {}) },
         0,
         signal,
+        late,
       );
-      forkId = String(made?.thread?.id || "");
-      if (!forkId) throw new Error("Codex forked no thread (its thread/fork answered without one)");
-      const r = createCodexReader({ threadId: forkId, out, onEvent: () => {}, notes: [], turn: { bridgePlan: () => false }, version: proc.version });
+      const id = String(made?.thread?.id || "");
+      if (!separate(id)) throw new Error("Codex did not return a separate thread for the fork.");
+      forkId = id;
+      if (question && (made.thread.ephemeral !== true || made.thread.forkedFromId !== conv.sessionId || made.model !== model ||
+        made.sandbox?.type !== "readOnly" || made.approvalPolicy !== "untrusted" || !question.current()))
+        throw new Error("Codex could not confirm a temporary read-only fork of this thread on the same model. The question was not sent.");
+      const r = createCodexReader({
+        threadId: forkId, out, onEvent: () => {}, notes: [], turn: { bridgePlan: () => false }, version: proc.version,
+        onRerouted: (name) => {
+          if (question && name !== model) {
+            moved = true;
+            interrupt();
+          }
+        },
+      });
       reader = r;
       held.set(forkId, r);
       this.#op(`forked a Codex thread on ${upstream.id} ${what} (${short(forkId)})`, {
@@ -1822,13 +1961,15 @@ export class CodexBridge extends TurnBridge {
         ref: { upstreamId: upstream.id, sessionId: forkId },
       });
       if (signal?.aborted) throw new Error("stopped before Codex was asked");
-      const res = await proc.request("turn/start", { threadId: forkId, input: [{ type: "text", text, text_elements: [] }], ...(conv.effort ? { effort: conv.effort } : {}) });
+      const input = [{ type: "text", text, text_elements: [] }, ...(question?.images || []).map((p) => ({ type: "image", url: `data:${p.mediaType};base64,${p.data}` }))];
+      const res = await proc.request("turn/start", { threadId: forkId, input, ...(effort ? { effort } : {}), ...(serviceTierForTurn ? { serviceTierForTurn } : {}) });
       r.turnId(String(res?.turn?.id || ""));
       // A stop while the turn was being started had no turn to interrupt yet.
-      if (signal?.aborted) interrupt();
+      if (signal?.aborted || moved) interrupt();
       const exit = proc.ending(`its fork ${what}`);
       unhook = exit.unhook;
       const ended = /** @type {any} */ (await Promise.race([r.ended, exit.gone]));
+      if (moved) throw new Error("Codex moved the side question to another model. Filament stopped the fork without retrying.");
       if (signal?.aborted || String(ended?.status) === "interrupted") throw new Error(stopped);
       if (String(ended?.status) === "failed") throw codexError(ended?.error || out.error);
       return { text: out.text, usage: r.usage().usage };
@@ -1842,6 +1983,42 @@ export class CodexBridge extends TurnBridge {
         : Promise.resolve()
       ).finally(free);
     }
+  }
+
+  /**
+   * Keep the identity of the confirmed turn, without keeping its reader or reopening a thread that has since closed.
+   * @param {string} key @param {CodexConv} conv @param {CodexProcess} proc @param {string} upstreamId
+   * @param {{ name: string | null }} selected @param {string | null} effort @param {string | undefined} tier
+   * @returns {import("../turn-bridge.js").SideFork}
+   */
+  #sideFork(key, conv, proc, upstreamId, selected, effort, tier) {
+    const parent = new WeakRef(conv);
+    const processRef = new WeakRef(proc);
+    const revision = proc.accountRevision;
+    const id = conv.sessionId;
+    return async (text, images, signal, same) => {
+      const thread = this.convs.get(key);
+      const server = this.procs.get(upstreamId);
+      const model = selected.name;
+      const current = () => selected.name === model && same() && this.convs.get(key) === thread && thread?.sessionId === id && this.turns.get(id)?.conv === thread &&
+        this.procs.get(upstreamId) === server && !!server && !server.exited && server.accountRevision === revision && server.loaded.has(id);
+      if (!model || !thread || !server || thread !== parent.deref() || server !== processRef.deref() || !current())
+        throw new Error("Codex no longer holds this thread on the original account. Wait for another reply.");
+      const config = /** @type {Record<string, any>} */ (server.opened.get(id)?.config || {});
+      const given = addressGiven(addressKept(String(config[OWN_SERVER]?.url || "")));
+      if (!given) throw new Error("This Codex thread cannot give the fork a separate tool connection.");
+      this.weighing.set(given.token, { conv: thread, parent: null });
+      try {
+        const r = await this.#askFork(server, { id: upstreamId }, thread, {
+          config: { ...config, [OWN_SERVER]: { ...config[OWN_SERVER], url: given.url } },
+          text, signal, serviceTierForTurn: tier, held: this.weighs, what: "for a side question",
+          stopped: "The side question was stopped.", question: { model, effort, images, current },
+        });
+        return { text: r.text, usage: r.usage, model, effort };
+      } finally {
+        this.weighing.delete(given.token);
+      }
+    };
   }
 
   /**
@@ -1867,10 +2044,10 @@ export class CodexBridge extends TurnBridge {
    * MT-20): forked as the thread stands (`#askFork`), Filament's server at an address of the fork's own (`#weighAt`),
    * so nothing it calls is taken for the turn's and its calls are refused but reading; prompted once; → its words and
    * what it spent. A stop (`signal`) interrupts it; it is let go of however it ends.
-   * @param {LiveTurn} turn @param {any} upstream @param {string} prompt @param {AbortSignal} signal
+   * @param {LiveTurn} turn @param {any} upstream @param {string} prompt @param {AbortSignal} signal @param {string} [serviceTierForTurn]
    * @returns {Promise<{ text: string, usage: { input: number, cacheRead: number, cacheWrite: number, output: number } | null }>}
    */
-  async #weighFork(turn, upstream, prompt, signal) {
+  async #weighFork(turn, upstream, prompt, signal, serviceTierForTurn) {
     const can = this.#forkable(turn);
     if (can !== true) throw new Error(can);
     const t = /** @type {any} */ (turn);
@@ -1880,7 +2057,7 @@ export class CodexBridge extends TurnBridge {
     const given = /** @type {{ url: string, token: string }} */ (addressGiven(addressKept(String(config[OWN_SERVER].url))));
     this.weighing.set(given.token, { conv, parent: turn });
     try {
-      const r = await this.#askFork(proc, upstream, conv, { config: { ...config, [OWN_SERVER]: { ...config[OWN_SERVER], url: given.url } }, text: prompt, signal, held: this.weighs, what: "to weigh the person's message", stopped: "stopped while the fork weighed the message" });
+      const r = await this.#askFork(proc, upstream, conv, { config: { ...config, [OWN_SERVER]: { ...config[OWN_SERVER], url: given.url } }, text: prompt, signal, serviceTierForTurn, held: this.weighs, what: "to weigh the person's message", stopped: "stopped while the fork weighed the message" });
       return { text: r.text, usage: r.usage ? { input: r.usage.input, cacheRead: r.usage.cacheRead, cacheWrite: r.usage.cacheWrite, output: r.usage.output } : null };
     } finally {
       this.weighing.delete(given.token);
@@ -2161,11 +2338,11 @@ export class CodexBridge extends TurnBridge {
    * reaches the turn's events, it asks nobody, its calls are refused but reading (http/mcp.js `weighs`), and no hook of
    * Filament's runs in it: its hooks are its own (`ownHooks`), with no handle to answer them, so one that came would be
    * said as a fault (http/agent-hooks.js).
-   * @param {{ conv: CodexConv, parent: LiveTurn }} w @returns {import("../../../core/ports.js").McpContext}
+   * @param {{ conv: CodexConv, parent: LiveTurn | null }} w @returns {import("../../../core/ports.js").McpContext}
    */
   #weighAt(w) {
     const { hookTool: _tool, hookAnswer: _answer, hookFault: _fault, ...base } = /** @type {any} */ (this.#mcpAt(w.conv));
-    return { ...base, asOpened: this.ownOpened.get(String(w.conv.mcpToken || "")) ?? null, turn: null, turnId: null, emit: null, permit: null, judgeNow: null, modeNow: null, askPerson: null, rulesAsk: null, writing: false, weighs: true, ownHooks: true };
+    return { ...base, asOpened: this.ownOpened.get(String(w.conv.mcpToken || "")) ?? null, turn: null, turnId: null, emit: null, permit: null, judgeNow: null, modeNow: null, askPerson: null, rulesAsk: null, writing: !w.parent, weighs: !!w.parent, ownHooks: true };
   }
 
   /**
@@ -2215,14 +2392,54 @@ export class CodexBridge extends TurnBridge {
     const reminders = flat.reduce((n, m) => n + (m.reminders || 0), 0);
     if (reminders) notes.push(`codex: ${reminders} <system-reminder> block(s) from the client removed (they address the client's own model, not the agent)`);
     const proc = await this.getProcess(upstream, { turn, signal });
+    if (turn.sessionPurpose === "worker") {
+      if (codexHome(proc.env) !== codexHome(agentLaunchEnv(upstream))) {
+        throw Object.assign(new Error("The Codex profile changed. Reconnect this account before running a worker."), { code: "WORKER_HISTORY_BLOCKED" });
+      }
+      if (await this.workerHistory(upstream) === "blocked") {
+        throw Object.assign(new Error(workerHistoryProblem), { code: "WORKER_HISTORY_BLOCKED" });
+      }
+    }
+    const revision = proc.accountRevision;
+    // A previous account notification may still have its account/read in flight.
+    if (opts.beforePrompt && revision) await this.#readAccount(upstream, proc);
     await this.#signedIn(upstream, proc);
     // What trusts Filament's hooks in a thread this turn opens with Filament's server (codex/hooks.js).
     const hookTrust = await this.#hookTrust(proc, signal);
-    const models = await this.listModels(upstream).catch((e) => {
+    const requested = turn.sessionPurpose === "job" ? "inherit" : opts.codexSpeed ?? "inherit";
+    const inherited = turn.sessionPurpose === "worker" && opts.codexSpeedInherited === true;
+    const models = await this.listModels(upstream, { force: requested === "fast" }).catch((e) => {
+      if (requested === "fast" && !inherited) throw speedUnavailable("Codex could not check Fast on this account. Refresh its models and try again.");
       notes.push(`codex: model list unavailable (${String(e.message).slice(0, 120)})`);
       return { items: [], names: [] };
     });
     const sel = selectCodexModel(modelId, effort, models.items, upstream.models || []);
+    /** A pending message is for one selection. Do not send it on the usual fallback. @param {typeof sel} selection */
+    const unavailable = (selection) => selection.notes.some((n) => typeof n !== "string" && (n.kind === "model-not-offered" || n.kind === "effort-not-applied"));
+    const missing = sel.notes.some((n) => typeof n !== "string" && n.kind === "model-not-offered");
+    if (requested !== "inherit" && missing && !inherited)
+      throw speedUnavailable("Codex did not offer this model. Choose an available model before setting its speed.", true);
+    const offer = offerFor(proc.version, models.items, sel.model);
+    /** Only a parent's preference can yield. Never request priority on a fallback model. @param {typeof offer} target */
+    const choiceFor = (target, fallback = false) => {
+      if (!inherited || requested === "inherit") return requested;
+      if (!target.supported) return "inherit";
+      return requested === "fast" && (!target.fast || fallback) ? "standard" : requested;
+    };
+    const choice = choiceFor(offer, missing);
+    if (choice !== requested) notes.push(`codex: inherited speed ${requested} is unavailable for this worker. Using ${choice === "inherit" ? "the Codex default" : "Standard"}.`);
+    const speed = speedForTurn(choice, offer);
+    const checkAccount = (sending = false) => {
+      const changed = revision !== proc.accountRevision || proc !== this.procs.get(upstream.id);
+      if (requested !== "inherit" && changed)
+        throw speedUnavailable("The Codex account changed while preparing the turn. Check the account and speed before trying again.");
+      if (!opts.beforePrompt) return;
+      if (changed) throw Object.assign(new Error("The Codex account changed while preparing the turn."), { code: "ACCOUNT_CHANGED" });
+      opts.beforePrompt(this.#accountRecord(upstream.id), sending);
+    };
+    if (opts.beforePrompt && (!models.items.length || unavailable(sel)))
+      throw Object.assign(new Error("Codex could not confirm the selected model and effort on this account."), { code: "ACCOUNT_CHANGED" });
+    if (opts.reserved && unavailable(sel)) throw new Error("Codex did not offer the selected model and effort. The waiting messages were not sent.");
     for (const n of sel.notes) typeof n === "string" ? notes.push(n) : pushNote(notes, structured, n);
     const mode = /^(plan|ask|read-only)$/i.test(String(opts.mode || acp.mode || "agent")) ? "plan" : "agent";
     // Plan mode reads only, whatever the policy or the switch: Codex's sandbox read-only, every command it does not
@@ -2419,10 +2636,12 @@ export class CodexBridge extends TurnBridge {
       if (lineMoved) notes.push(`codex: thread ${short(conv.sessionId)} opened again: it opened with ${lineHeld ? `a compaction line of ${Number(lineHeld).toLocaleString()} tokens` : "no compaction line"}, and Codex keeps a loaded thread's auto-compact limit as it opened`);
       if (ownMoved && !toolsMoved) notes.push(`codex: thread ${short(conv.sessionId)} opened again: it opened holding back Codex's own ${heldSaid(heldWas || {})}, and holds back its ${heldSaid(holdConfig)} now`);
     }
+    if (opts.refreshAccount) await opts.refreshAccount();
     if (conv && proc.loaded.has(conv.sessionId)) {
       reused = true;
       if (!resumed) notes.push(`codex: thread ${short(conv.sessionId)} reused (turn ${conv.turns + 1})`);
     } else if (conv) {
+      if (opts.beforePrompt) checkAccount();
       try {
         const openSettings = openWith();
         onEvent({ type: "step", step: "resuming" });
@@ -2438,6 +2657,9 @@ export class CodexBridge extends TurnBridge {
         if (!resumed) notes.push(`codex: thread ${short(conv.sessionId)} loaded again`);
       } catch (/** @type {any} */ e) {
         if (signal?.aborted) throw e;
+        if (turn.sessionPurpose === "worker") {
+          throw Object.assign(new Error(`Codex could not resume the worker's thread ${short(conv.sessionId)}. Check the original account and try again. No new thread was started. ${String(e.message).slice(0, 120)}`, { cause: e }), { code: "WORKER_RESUME_FAILED" });
+        }
         notes.push(`codex: could not resume thread ${short(conv.sessionId)} (${String(e.message).slice(0, 120)}); starting a new one`);
         this.convs.delete(convKey);
         heardWas = conv?.mcpHeard ?? null;
@@ -2448,15 +2670,26 @@ export class CodexBridge extends TurnBridge {
     if (!conv) {
       const openSettings = openWith();
       onEvent({ type: "step", step: "opening" });
-      opened = await proc.request("thread/start", { cwd, ephemeral: false, ...openSettings }, 0, signal);
+      const temporary = turn.sessionPurpose === "job";
+      // A stop can win the race with thread/start. Release even a thread whose id arrived after the caller left.
+      const release = (/** @type {any} */ reply) => {
+        const id = reply?.thread?.id;
+        if (id) void proc.request("thread/unsubscribe", { threadId: id }, 15000).catch((e) => this.log("debug", `[codex] thread/unsubscribe ${short(id)}: ${e.message}`));
+      };
+      if (opts.beforePrompt) checkAccount();
+      opened = await proc.request("thread/start", { cwd, ...openSettings, ephemeral: temporary }, 0, signal, temporary ? release : null);
       const threadId = String(opened?.thread?.id || "");
       if (!threadId) throw new Error("Codex started no thread (thread/start answered without one)");
+      if (temporary && opened.thread.ephemeral !== true) {
+        release(opened);
+        turn.requireTemporary(upstream, false);
+      }
       proc.loaded.add(threadId);
       proc.opened.set(threadId, openSettings);
       started = true;
       const title = String(last.text || "").replace(/\s+/g, " ").trim().slice(0, 60) || null;
       // Fresh until the chat goes in: a turn stopped first leaves the next to hand it over (the bug report's L21).
-      conv = { ...this.#newConv(upstream, threadId, cwd, title, base ?? 0), fresh: true };
+      conv = { ...this.#newConv(upstream, threadId, cwd, title, base ?? 0), sessionPurpose: turn.sessionPurpose, fresh: true };
       this.convs.set(convKey, conv);
       this.#op(`started a Codex thread on ${upstream.id} (${short(threadId)})`, {
         sub: "new",
@@ -2466,12 +2699,14 @@ export class CodexBridge extends TurnBridge {
       notes.push(`codex: new Codex thread ${short(threadId)}`);
     }
     const threadId = conv.sessionId;
-    // A harness chat's, whose turns name its compaction: its record outlives idleness (`idleStep`).
-    if (base != null) conv.harness = true;
+    // Workers also keep their session through idle sweeps, for follow-ups after a rest or restart.
+    conv.sessionPurpose = turn.sessionPurpose;
+    if (base != null || turn.sessionPurpose === "worker") conv.harness = true;
     if (mcpToken) this.pendingMcp.delete(mcpToken);
     if (opened) {
       // The model the thread says it is on as it opens, with the one it was asked for then: the thread's own word,
       // which a turn asked for the same model is answered by whatever it was asked.
+      conv.threadSpeed = speedOf(opened.serviceTier);
       conv.said = opened.model ? { model: String(opened.model), asked: sel.model || null } : null;
       if (toldReadOnly) conv.readOnlySaid = true;
       sandboxSaid = await this.#sandboxNote(proc, opened, want, notes, conv);
@@ -2605,6 +2840,8 @@ export class CodexBridge extends TurnBridge {
     // it goes out (`told`): a turn stopped between told it only the first (the bug report's L21). History Codex refused
     // goes in the prompt, and with it.
     let inPrompt = false;
+    if (opts.refreshAccount) await opts.refreshAccount(carry.length > 0);
+    checkAccount();
     if (carry.length)
       try {
         await proc.request("thread/inject_items", { threadId, items: carry }, 0, signal);
@@ -2653,6 +2890,7 @@ export class CodexBridge extends TurnBridge {
       // The model: the thread's own word where it opened asked for what this turn asks (`conv.said`) — another than
       // the one asked for is the one that answers —, else the one asked for; a turn Codex moves names its own
       // (items.js `model/rerouted`).
+      codexSpeed: { choice, ...(choice !== requested ? { inherited: requested } : {}), thread: conv.threadSpeed ?? null, served: null },
       /** @type {any} */ account: this.#accountRecord(upstream.id),
       /** @type {string | null} */ agentModel: (conv.said && conv.said.asked === (sel.model || null) ? conv.said.model : null) || sel.model || conv.modelId || null,
       /** @type {string | null} */ title: null,
@@ -2671,10 +2909,13 @@ export class CodexBridge extends TurnBridge {
     const state = /** @type {import("../context.js").ContextState} */ (conv.given);
     /** Codex compacted the thread during this turn, after the turn's prompt (AC-R4). */
     let compactedHere = false;
+    // A reroute can arrive after turn/start. Retain just the latest model with the fork, never the whole reader.
+    const sideModel = { name: out.agentModel };
     const reader = createCodexReader({
       threadId,
       out,
       onEvent: heard,
+      onRerouted: (name) => { sideModel.name = name; },
       notes,
       turn,
       version: proc.version,
@@ -2720,7 +2961,10 @@ export class CodexBridge extends TurnBridge {
       const hooked = hooksIn(proc.opened.get(threadId)) && typeof turn.toolsAt?.hookAnswer === "function" ? { hooks: /** @type {const} */ (true), hookMost: CODEX_HOOK_MOST, vetoes: /** @type {const} */ (true), atStop: /** @type {const} */ (true), hookAfterEnd: /** @type {const} */ (true), shellPatches: /** @type {const} */ (true), rewrites: /** @type {const} */ (true), heard: (/** @type {string} */ text) => tookWithin(conv, userTurns, text) } : {};
       // A fork of the thread weighs the person's note while Codex works on (k16, MT-20), where its version forks a thread
       // and Filament's hooks reach the turn: the fork's verdict goes to Codex with them, as Filament's own words do.
-      const forks = !!hooked.hooks && codexProfile(proc.version).sessions.fork ? { fork: { can: () => this.#forkable(turn), weigh: (/** @type {string} */ prompt, /** @type {AbortSignal} */ s) => this.#weighFork(turn, upstream, prompt, s) } } : {};
+      const forks = !!hooked.hooks && codexProfile(proc.version).sessions.fork ? { fork: { can: () => this.#forkable(turn), weigh: async (/** @type {string} */ prompt, /** @type {AbortSignal} */ s) => {
+        checkAccount();
+        return this.#weighFork(turn, upstream, prompt, s, speed.serviceTierForTurn);
+      } } } : {};
       // Each `turn/start` names its model and effort: a change of the chat's the turn follows from its next prompt, in
       // the same thread (`follows`, app/acp-turn.js `followInTurn`).
       /** @type {import("../turn-bridge.js").Steer} */
@@ -2728,6 +2972,19 @@ export class CodexBridge extends TurnBridge {
         at: "live",
         images: true,
         follows: "prompt",
+        accepts: (name, level) => {
+          const items = this.modelCache.get(upstream.id)?.items ?? models.items;
+          const next = selectCodexModel(name, level, items, upstream.models || []);
+          if (unavailable(next)) return false;
+          try {
+            checkAccount();
+            const target = offerFor(proc.version, items, next.model);
+            speedForTurn(choiceFor(target), target);
+            return true;
+          } catch (e) {
+            return /** @type {Error} */ (e).message;
+          }
+        },
         ...hooked,
         ...forks,
         // What of its standing context steers it, said again right after its own compaction took it (context.js).
@@ -2751,11 +3008,13 @@ export class CodexBridge extends TurnBridge {
         onEvent(sandboxSaid);
         conv.readOnlySaid = true;
       }
+      if (opts.refreshAccount) await opts.refreshAccount(carry.length > 0);
       if (signal?.aborted) {
         started("");
         out.stopReason = "cancelled";
         return out;
       }
+      checkAccount(true);
       // The thread has the message once it goes out (the bug report's L21).
       told(conv, { userTurns, command: false });
       if (mcpNote) {
@@ -2763,8 +3022,10 @@ export class CodexBridge extends TurnBridge {
         notes.push(`codex: told ${agentTitle(upstream)} the chat's MCP servers changed since its last turn (${[mcpNote.gone.length ? `gone: ${mcpNote.gone.join(", ")}` : "", mcpNote.added.length ? `new: ${mcpNote.added.join(", ")}` : ""].filter(Boolean).join("; ")})`);
       }
       // No signal: a stop while the turn is being started waits for its id, to interrupt it.
-      const starting = proc.request("turn/start", { threadId, input, ...(sel.model ? { model: sel.model } : {}), ...(sel.effort ? { effort: sel.effort } : {}), ...override }).catch((/** @type {any} */ e) => {
+      const starting = proc.request("turn/start", { threadId, input, ...(sel.model ? { model: sel.model } : {}), ...(sel.effort ? { effort: sel.effort } : {}), ...speed, ...override }).catch((/** @type {any} */ e) => {
         started("");
+        if (choice !== "inherit" && typeof e?.code === "number" && !e.data?.errorKind)
+          throw speedUnavailable(`Codex refused the turn with Speed set to ${choice}. ${e.message}`);
         throw e;
       });
       // The message is out: the turn says so until Codex's first word (HarnessV3-FailurePoints §5.1 item 2).
@@ -2772,6 +3033,8 @@ export class CodexBridge extends TurnBridge {
       const res = await starting;
       reader.turnId(String(res?.turn?.id || ""));
       started(reader.turnId() || "");
+      if (reader.turnId() && out.agentModel && revision === proc.accountRevision && codexProfile(proc.version).sessions.fork && turn.sessionPurpose === "chat")
+        onEvent({ type: "side-fork", ask: this.#sideFork(convKey, conv, proc, upstream.id, sideModel, sel.effort || null, speed.serviceTierForTurn) });
       // A stop while the turn was being started had no turn to interrupt yet.
       if (signal?.aborted) await turn.cancel();
       const exit = proc.ending("the turn");

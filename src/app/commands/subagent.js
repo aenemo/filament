@@ -30,12 +30,12 @@ const usageOf = (cfg) => [
   "- `/subagent send <id>` — pass a report you kept (`wait=on`, or the harness's launch with its report kept aside) on to the agent.",
   "- `/subagent changes <id>` — what a sub-agent changed in its own worktree: the files and the diff.",
   "- `/subagent apply <id>` — bring those changes into this session's folder. A file changed here meanwhile is merged with them; if any change overlaps, nothing is applied and you hear which files. Works after a restart too.",
-  "- `/btw <question>` — a side question, the `ask` start by its shorter name: the Reviewer reads this conversation, changes nothing and answers here; nothing goes to the session's agent.",
+  "- `/btw <question>` — ask a read-only fork of this conversation on the same model and effort. The answer stays on the side.",
   "- `/subagent ask <id> <follow-up>` — continue its conversation (\"check again\") in the context it already has; `changes=…` before the follow-up hands it a change again, as a patch. Its report goes where the sub-agent's went: one whose reports you keep answers here; `wait=on|off` decides otherwise.",
 ].join("\n");
 
 /** `/btw` with nothing after it: what to type. */
-const BTW_USAGE = "`/btw` needs your question after it: `/btw <question>`. The Reviewer reads this conversation, changes nothing and answers here; nothing goes to the session's agent. It is `/subagent start=ask <question>` by its shorter name.";
+const BTW_USAGE = "`/btw` needs your question after it: `/btw <question>`. A read-only fork answers on the same model and effort.";
 
 /** @param {number} ms */
 const ago = (ms) => {
@@ -71,11 +71,18 @@ export async function answerSubagentCommand(ctx, deps, cmd) {
   const rec = openCommandRecord(ctx, deps, { upstream: ctx.route.upstream, cwd: true });
   const chainId = commandChain(ctx, deps);
   rec.memory = { chain: chainId || undefined, command: true, client: sit?.client, subagent: cmd.action };
-  const changes = [`/subagent ${cmd.action} answered by Filament`];
+  const changes = [cmd.command === BTW_WORD ? "/btw answered by Filament" : `/subagent ${cmd.action} answered by Filament`];
   const say = (/** @type {string} */ text) => answerWith(ctx, deps, rec, text, { changes, local: true });
   const usage = usageOf(deps.config());
   if (cmd.action === "help") return say(usage);
   if (cmd.action === "unknown") return say(cmd.command === BTW_WORD ? BTW_USAGE : `I did not understand \`${cmd.arg}\`.\n\n${usage}`);
+  if (cmd.action === "btw") {
+    if (!registry || !chainId) return say("There is no conversation to fork yet. Send a message first.");
+    return answerAfter(ctx, deps, rec, async () => {
+      const result = await registry.btw(chainId, cmd.prompt, { signal: ctx.pre?.signal });
+      return result.ok ? result.text : `Could not ask on the side. ${result.error}\n\nYour question\n\n${cmd.prompt}`;
+    }, { changes, local: true });
+  }
   if (!registry) return say("Sub-agents are not available in this Filament.");
   if (!chainId)
     return say(

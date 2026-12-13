@@ -7,7 +7,7 @@
 // as claude-agent-acp 0.93.0 forks one, open at once with what the fork request carries.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -188,6 +188,63 @@ describe("a fork of Claude's session weighs the person's note while it works (k1
   const since = (from, method) => callsIn(calls).slice(from).filter((c) => c.method === method);
   /** A hook address's token. @param {string} url */
   const tokenOf = (url) => String(url).replace(/^.*\/mcp\/([^/]+).*$/, "$1");
+
+  // (fails before: yes — neither the active session nor the one left open had a side-question path)
+  test("/btw forks Claude while working and while idle without steering or saving a session", async () => {
+    fresh();
+    writeFileSync(weighGate, "");
+    const id = await session();
+    const from = callsIn(calls).length;
+    const t = await turn(id, "~cached ~queue");
+    const ask = () => shim.api(`/api/sessions/${id}/btw`, { method: "POST", body: { prompt: "why? ~forktries" } });
+    let live;
+    try {
+      await said(t.runId, (e) => e.type === "round-cache", "Claude's first call");
+      live = await ask();
+    } finally {
+      for (const g of ["q1", "q2", "end"]) open(g);
+    }
+    assert.doesNotMatch(await words(t.res), /The answer on the side/);
+    for (const res of [live, await ask()]) {
+      assert.equal(res.status, 200, await res.clone().text());
+      const x = await res.json();
+      assert.deepEqual([x.text, x.model, x.upstream, x.usage?.cacheRead], ["The answer on the side.", "fake-a", "cc", 9000]);
+    }
+    const forks = since(from, "side fork");
+    const [parent] = since(from, "session/new");
+    assert.equal(forks.length, 2);
+    for (const f of forks) {
+      assert.equal(f.from, parent.sessionId);
+      assert.equal(f.model, "fake-a");
+      assert.ok(f.heard.some((/** @type {string} */ p) => p.includes("~queue")));
+      assert.ok(!f.heard.some((/** @type {string} */ p) => p.includes("why?")));
+      await until(() => since(from, "session/delete").find((c) => c.sessionId === f.sessionId), "side session deleted");
+    }
+    assert.deepEqual(since(from, "session/fork").map((c) => c.persist), [false, false]);
+    assert.equal(since(from, "fork tried").length, 2);
+    for (const a of since(from, "fork tried")) assert.deepEqual([a.read, a.edit, a.bash, a.recallError], ["deny", "deny", "deny", true]);
+    assert.ok(!(await runEvents(t.runId)).some((e) => e.type === "steer-aside"));
+  });
+
+  test("/btw stops only the Claude fork and keeps the original chat open", async () => {
+    fresh();
+    const id = await session();
+    await words((await turn(id, "original")).res);
+    const from = callsIn(calls).length;
+    const ctrl = new AbortController();
+    const req = fetch(shim.url + `/api/sessions/${id}/btw`, { method: "POST", headers: shim.headers, signal: ctrl.signal, body: JSON.stringify({ prompt: "an aside" }) });
+    try {
+      const fork = await until(() => since(from, "side fork")[0], "Claude question started");
+      ctrl.abort();
+      await assert.rejects(req, { name: "AbortError" });
+      await until(() => since(from, "session/delete").find((c) => c.sessionId === fork.sessionId), "stopped fork released");
+      assert.deepEqual(since(from, "weigh fork cancelled").map((c) => c.sessionId), [fork.sessionId]);
+      await words((await turn(id, "continue here")).res);
+      assert.equal(since(from, "session/new").length, 0);
+    } finally {
+      writeFileSync(weighGate, "");
+    }
+  });
 
   // (fails before: yes — k16, MT-20: a coding agent's turn weighed no note; it went in as one)
   test("a fork of the session, opened as the session was at an address of its own, reads but changes nothing; its Stop hook holds the turn for the verdict, whose plan and letter reach Claude", async () => {
@@ -384,7 +441,7 @@ describe("a fork of Codex's thread weighs the person's note while it works (k16,
     mkdirSync(ticks);
     shim = await startApp({
       configure: (cfg) => {
-        const env = { FAKE_CODEX_CALLS: logs.calls, FAKE_CODEX_SEEN: logs.seen, FAKE_CODEX_TICK_DIR: ticks };
+        const env = { FAKE_CODEX_CALLS: logs.calls, FAKE_CODEX_SEEN: logs.seen, FAKE_CODEX_TICK_DIR: ticks, FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1" };
         cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env, cwdDefault: folder, permissions: "allow-all" } }];
         cfg.routes = [{ match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
@@ -396,8 +453,8 @@ describe("a fork of Codex's thread weighs the person's note while it works (k16,
     await removeDirs(root);
   });
 
-  const session = async () => {
-    const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: folder, model: "codex/gpt-6-astra", preset: "plain", settings: { loop: { permissions: "auto" } } } });
+  const session = async (model = "codex/gpt-6-astra") => {
+    const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: folder, model, preset: "plain", settings: { loop: { permissions: "auto" }, model: { codexSpeed: "standard" } } } });
     assert.equal(r.status, 200, await r.clone().text());
     return String((await r.json()).id);
   };
@@ -429,6 +486,205 @@ describe("a fork of Codex's thread weighs the person's note while it works (k16,
   };
   /** An address's token. @param {string} url */
   const tokenOf = (url) => String(url).replace(/^.*\/mcp\/([^/?]+).*$/, "$1");
+
+  // (fails before: yes — a Codex chat had no way to answer a question from its own thread)
+  test("/btw asks a temporary fork of the running and idle Codex thread on its own speed and effort", async (testCase) => {
+    testCase.after(() => rmSync(join(ticks, "done"), { force: true }));
+    const id = await session("codex/gpt-6-astra-high");
+    const from = { calls: lines(logs.calls).length, seen: lines(logs.seen).length };
+    const t = await turn(id, "~hooked ~cached");
+    const ask = () => shim.api(`/api/sessions/${id}/btw`, { method: "POST", body: { prompt: "why? ~forktries", images: [{ name: "a.png", mediaType: "image/png", data: "YWJj" }] } });
+    let live;
+    try {
+      await said(t.runId, (e) => e.type === "round-cache", "Codex's first call");
+      live = await ask();
+    } finally {
+      writeFileSync(join(ticks, "done"), "");
+    }
+    assert.doesNotMatch(await words(t.res), /The answer on the side/);
+    for (const res of [live, await ask()]) {
+      assert.equal(res.status, 200, await res.clone().text());
+      const x = await res.json();
+      assert.deepEqual([x.text, x.model, x.upstream, x.usage?.cacheRead], ["The answer on the side.", "gpt-6-astra", "codex", 9000]);
+    }
+    const seen = lines(logs.seen).slice(from.seen);
+    const forks = seen.filter((s) => s.what === "side fork");
+    assert.equal(forks.length, 2);
+    const calls = lines(logs.calls).slice(from.calls);
+    const starts = calls.filter((c) => c.method === "turn/start").map((c) => c.params);
+    assert.equal(starts.length, 3);
+    assert.equal(starts[0].effort, "high");
+    assert.equal(calls.filter((c) => c.method === "thread/start").length, 1);
+    assert.equal(calls.filter((c) => c.method === "thread/fork").length, 2);
+    for (const { params: f } of calls.filter((c) => c.method === "thread/fork")) {
+      assert.deepEqual([f.threadId, f.model, f.ephemeral, f.sandbox], [starts[0].threadId, "gpt-6-astra", true, "read-only"]);
+    }
+    for (const f of forks) {
+      assert.ok(f.heard.some((/** @type {string} */ p) => p.includes("~hooked")));
+      assert.ok(!f.heard.some((/** @type {string} */ p) => p.includes("why?")));
+      const a = starts.find((c) => c.threadId === f.sessionId);
+      assert.deepEqual(a.input[1], { type: "image", url: "data:image/png;base64,YWJj" });
+      assert.deepEqual([a.serviceTierForTurn, a.effort], ["default", starts[0].effort]);
+      await until(() => lines(logs.calls).find((c) => c.method === "thread/unsubscribe" && c.params.threadId === f.sessionId), "side thread released");
+    }
+    assert.equal(seen.filter((s) => s.what === "fork tried").length, 2);
+    for (const a of seen.filter((s) => s.what === "fork tried")) assert.deepEqual([a.approval, a.recallError], ["decline", true]);
+    assert.ok(!(await runEvents(t.runId)).some((e) => e.type === "steer-aside"));
+  });
+
+  // (fails before: yes — the model was fixed at turn/start even when Codex later moved the turn)
+  test("/btw follows the model Codex reported after the turn started", async (testCase) => {
+    const done = join(ticks, "done");
+    testCase.after(() => rmSync(done, { force: true }));
+    const id = await session("codex/gpt-6-astra-high");
+    const parent = await turn(id, "~hooked ~cached ~latereroute");
+    try {
+      await said(parent.runId, (e) => e.type === "round-cache", "Codex's first call");
+    } finally {
+      writeFileSync(done, "");
+    }
+    await words(parent.res);
+    const from = lines(logs.calls).length;
+    const r = await shim.api(`/api/sessions/${id}/btw`, { method: "POST", body: { prompt: "why?" } });
+    assert.equal(r.status, 200, await r.clone().text());
+    const reply = await r.json();
+    assert.deepEqual([reply.model, reply.effort], ["gpt-6-nano", "high"]);
+    const calls = lines(logs.calls).slice(from);
+    assert.deepEqual(calls.filter((c) => c.method === "thread/fork").map((c) => c.params.model), ["gpt-6-nano"]);
+  });
+
+  // (fails before: yes — a fork opening on the first model could take the question after a reroute)
+  test("/btw withholds the question when Codex moves the parent while the fork opens", async (testCase) => {
+    const done = join(ticks, "done");
+    const gate = join(ticks, "hold-fork");
+    const atFork = join(ticks, "at-fork");
+    testCase.after(() => {
+      for (const f of [done, atFork]) rmSync(f, { force: true });
+    });
+    const id = await session();
+    const from = { calls: lines(logs.calls).length, seen: lines(logs.seen).length };
+    const parent = await turn(id, "~hooked ~cached ~latereroute");
+    let question;
+    try {
+      await said(parent.runId, (e) => e.type === "round-cache", "Codex's first call");
+      writeFileSync(gate, "");
+      question = shim.api(`/api/sessions/${id}/btw`, { method: "POST", body: { prompt: "why?" } });
+      await until(() => existsSync(atFork) || null, "fork opening on the original model");
+      writeFileSync(done, "");
+      await words(parent.res);
+    } finally {
+      writeFileSync(done, "");
+      rmSync(gate, { force: true });
+    }
+    const r = await question;
+    assert.equal(r.status, 409, await r.clone().text());
+    assert.match((await r.json()).error, /question was not sent/);
+    const calls = () => lines(logs.calls).slice(from.calls);
+    const sent = (/** @type {string} */ name) => calls().filter((c) => c.method === name).map((c) => c.params.threadId);
+    const fork = lines(logs.seen).slice(from.seen).find((s) => s.what === "fork");
+    assert.ok(fork?.sessionId && fork.from && fork.sessionId !== fork.from);
+    await until(() => sent("thread/unsubscribe").includes(fork.sessionId) || null, "stale fork released");
+    assert.deepEqual(sent("thread/unsubscribe"), [fork.sessionId]);
+    assert.deepEqual(sent("thread/fork"), [fork.from]);
+    assert.deepEqual(sent("turn/start"), [fork.from], "only the parent received a prompt");
+    assert.deepEqual(sent("turn/interrupt"), []);
+  });
+
+  // (fails before: yes — a redirected fork's reply was attributed to the original model)
+  test("/btw interrupts only the redirected Codex fork and never retries it", async (testCase) => {
+    const done = join(ticks, "done");
+    testCase.after(() => rmSync(done, { force: true }));
+    const id = await session();
+    const from = lines(logs.calls).length;
+    const t = await turn(id, "~hooked ~cached");
+    try {
+      await said(t.runId, (e) => e.type === "round-cache", "Codex's first call");
+      for (const prompt of ["~reroute", "~earlyreroute"]) {
+        const r = await shim.api(`/api/sessions/${id}/btw`, { method: "POST", body: { prompt } });
+        assert.equal(r.status, 409, await r.clone().text());
+        assert.match((await r.json()).error, /Codex moved the side question/);
+      }
+    } finally {
+      writeFileSync(done, "");
+    }
+    assert.match(await words(t.res), /ran/);
+    await words((await turn(id, "continue")).res);
+    const sent = (/** @type {string} */ name) => lines(logs.calls).slice(from).filter((c) => c.method === name).map((c) => c.params.threadId);
+    const [parent, fork, early] = sent("turn/start");
+    assert.equal(new Set([parent, fork, early]).size, 3);
+    assert.deepEqual(sent("thread/fork"), [parent, parent]);
+    assert.deepEqual(sent("turn/start"), [parent, fork, early, parent]);
+    assert.deepEqual(sent("turn/interrupt"), [fork, early]);
+    assert.deepEqual(sent("thread/unsubscribe"), [fork, early]);
+  });
+
+  test("/btw never charges a previous Codex account after the chat switches away", async () => {
+    const id = await session();
+    await words((await turn(id, "first message")).res);
+    const patch = await shim.api(`/api/sessions/${id}/settings`, { method: "PATCH", body: { patch: { model: { name: "elsewhere/model" } } } });
+    assert.equal(patch.status, 200, await patch.clone().text());
+    const mark = lines(logs.calls).length;
+    const r = await shim.api(`/api/sessions/${id}/btw`, { method: "POST", body: { prompt: "still here?" } });
+    assert.equal(r.status, 409, await r.clone().text());
+    assert.match((await r.json()).error, /account/);
+    assert.ok(!lines(logs.calls).slice(mark).some((c) => c.method === "thread/fork"));
+  });
+
+  // (fails before: yes — a second chat could advance the thread the first chat still offered to fork)
+  test("/btw never forks a thread whose latest prompt came from another chat", async () => {
+    const first = await session();
+    const second = await session();
+    const from = lines(logs.calls).length;
+    await words((await turn(first, "first chat")).res);
+    const calls = () => lines(logs.calls).slice(from);
+    const starts = () => calls().filter((c) => c.method === "turn/start").map((c) => c.params.threadId);
+    const [thread] = starts();
+    assert.ok(thread);
+    const resumed = await words((await turn(second, `/resume ${thread}`)).res);
+    await words((await turn(second, "second chat")).res);
+    assert.deepEqual(starts(), [thread, thread, thread], resumed); // the first message, /resume’s recap and the next message
+    const refused = await shim.api(`/api/sessions/${first}/btw`, { method: "POST", body: { prompt: "why?" } });
+    assert.equal(refused.status, 409, await refused.clone().text());
+    assert.ok(!calls().some((c) => c.method === "thread/fork"));
+  });
+
+  test("/btw releases late and unconfirmed Codex forks without prompting or interrupting the parent", async () => {
+    const id = await session();
+    await words((await turn(id, "original")).res);
+    const from = lines(logs.calls).length;
+    const noTemp = join(ticks, "no-temp");
+    writeFileSync(noTemp, "");
+    const path = `/api/sessions/${id}/btw`;
+    const body = { prompt: "stay private" };
+    try {
+      const refused = await shim.api(path, { method: "POST", body });
+      assert.equal(refused.status, 409);
+      assert.match((await refused.json()).error, /temporary/);
+    } finally {
+      rmSync(noTemp, { force: true });
+    }
+    const gate = join(ticks, "hold-fork");
+    const ctrl = new AbortController();
+    writeFileSync(gate, "");
+    try {
+      const req = fetch(shim.url + path, { method: "POST", headers: shim.headers, signal: ctrl.signal, body: JSON.stringify(body) });
+      await until(() => existsSync(join(ticks, "at-fork")) || null, "Codex fork is opening");
+      ctrl.abort();
+      await assert.rejects(req, { name: "AbortError" });
+    } finally {
+      rmSync(gate, { force: true });
+    }
+    const sent = (/** @type {string} */ name) => lines(logs.calls).slice(from).filter((c) => c.method === name).map((c) => c.params.threadId);
+    await until(() => sent("thread/unsubscribe").length === 2 || null, "both temporary threads released");
+    const forks = sent("thread/fork");
+    assert.equal(forks.length, 2);
+    assert.equal(forks[0], forks[1]);
+    assert.ok(!sent("thread/unsubscribe").includes(forks[0]));
+    assert.deepEqual(sent("turn/start"), []);
+    assert.deepEqual(sent("turn/interrupt"), []);
+    await words((await turn(id, "continue")).res);
+    assert.deepEqual(sent("turn/start"), [forks[0]]);
+  });
 
   // (fails before: yes — MT-20 for Codex: its turn weighed no note; it went in as one, at its next step)
   test("a fork of the thread, opened as it was at an address of its own, weighs the note while Codex works; its plan and letter reach Codex", async () => {
@@ -472,6 +728,9 @@ describe("a fork of Codex's thread weighs the person's note while it works (k16,
     // it would end.
     assert.match(reply, /^ran.*went on:\[Filament: envelope 1, sealed — from the fork that weighed the person's message: .*this is the one sealed now\.\]/s);
     await until(() => lines(logs.calls).some((c) => c.method === "thread/unsubscribe" && c.params?.threadId === fork.sessionId) || null, "the fork let go of");
+    const starts = calls.filter((c) => c.method === "turn/start");
+    assert.deepEqual(starts.map((c) => c.params.serviceTierForTurn), ["default", "default"], "the steering fork uses the running turn's speed");
+    assert.equal(forked.params.serviceTier, undefined);
     const notes = await notesOf(t.runId);
     assert.ok(notes.some((n) => /a fork of Codex's session weighs the person's message aside while it works on/.test(n)), JSON.stringify(notes));
     assert.ok(notes.some((n) => /a fork of Codex's session weighed the person's notes aside: .* tokens in, 9,000 of them read from the cache, 40 out/.test(n)), JSON.stringify(notes));

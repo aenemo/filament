@@ -127,6 +127,7 @@ describe("who runs on what", () => {
   test("a line set writes the whole map, each row at its effort; one dropped leaves the others, and none left is no map", () => {
     const { io: o } = io({ byCard: { reviewer: [{ model: "kimi-k2" }] } });
     const [security, , reviewer] = runsOnLines(o);
+    assert.deepEqual(runsOnWrite(o, security, [{ model: "cx/astra", codexSpeed: "standard" }]), { reviewer: [{ model: "kimi-k2" }], security: [{ model: "cx/astra", codexSpeed: "standard" }] });
     assert.deepEqual(runsOnWrite(o, security, [{ model: "zai/glm-5.3", effort: "max" }]), { reviewer: [{ model: "kimi-k2" }], security: [{ model: "zai/glm-5.3", effort: "max" }] });
     assert.equal(runsOnWrite(o, reviewer, null), null);
   });

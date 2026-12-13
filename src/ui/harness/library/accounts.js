@@ -20,7 +20,7 @@ import { h, morphChildren } from "../../lib/dom.js";
 import { whenPageShown } from "../lib/page-shown.js";
 import {
   accountState, checkWords, coveredWords, extraWords, fullestOf, glanceOf, hasRoom, maskEmail, notYetWords, othersOf,
-  percentWords, planTag, reachedWords, readsAs, signedInUnnamed, toneOf, untilWords, whenWords, whoOf, windowName,
+  percentWords, planTag, reachedWords, readsAs, signedInUnnamed, spentWords, toneOf, untilWords, whenWords, whoOf, windowName,
 } from "../../lib/accounts.js";
 import { accountActs } from "../lib/account-acts.js";
 import { api } from "../lib/api.js";
@@ -325,6 +325,152 @@ export function renderAccounts(body, cb, io = {}) {
     const id = whoOf(r);
     return id?.organization || (id?.email ? maskEmail(id.email) : signedInUnnamed(r.account) ? "Signed in" : "");
   };
+  /** @param {AgentRow[]} group */
+  const editOrder = (group) => {
+    const { agent, agentName } = group[0];
+    const was = group[0].priority?.policy ?? null;
+    const order = [...(was?.order || [])];
+    const list = m("div", { class: "acl-quiets" });
+    const error = m("p", { class: "cag-error", role: "alert" });
+    const back = /** @type {HTMLInputElement} */ (m("input", { type: "checkbox", class: "acl-return" }));
+    const stop = /** @type {HTMLInputElement} */ (m("input", { type: "checkbox", class: "acl-stop" }));
+    back.checked = !!was?.returnToPrimary;
+    stop.checked = was?.onPaymentDenied === "stop";
+    const ceiling = /** @type {HTMLInputElement} */ (m("input", {
+      type: "text", inputmode: "numeric", class: "zc-input acl-ceiling", value: String(was?.monthlyLimitCents ?? ""), placeholder: "No ceiling",
+    }));
+    const draw = () => {
+      const names = [...order, ...group.map((r) => r.upstream).filter((id) => !order.includes(id))];
+      list.replaceChildren(...names.map((id, i) => {
+        const row = group.find((r) => r.upstream === id);
+        const label = row?.label || id;
+        const selected = i < order.length;
+        const move = (/** @type {number} */ n) => {
+          order.splice(i, 1);
+          order.splice(i + n, 0, id);
+          draw();
+        };
+        return m("div", { class: "acl-qr" },
+          m("div", { class: "acl-who" },
+            m("div", { class: "acl-name" }, selected ? `${i + 1}. ${label}` : label),
+            m("div", { class: "acl-quiet" }, [id, row?.off ? "Off" : row ? whoWords(row) : "Unavailable"].filter(Boolean).join(" · "))),
+          selected ? iconBtn("arrowUp", `Move ${label} up`, () => move(-1), { disabled: i === 0 }) : null,
+          selected ? iconBtn("arrowDown", `Move ${label} down`, () => move(1), { disabled: i === order.length - 1 }) : null,
+          btn("outline", selected ? "Remove" : "Include", () => {
+            if (selected) order.splice(i, 1);
+            else order.push(id);
+            draw();
+          }, { disabled: !selected && !!row?.off }));
+      }));
+    };
+    draw();
+    let saving = false;
+    const save = async (disable = false) => {
+      if (saving) return;
+      if (!disable && !order.length) return error.replaceChildren("Include at least one account.");
+      const raw = ceiling.value.trim();
+      if (!disable && raw && (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))))
+        return error.replaceChildren("Enter a whole number of US cents, zero or more.");
+      const policy = disable ? null : {
+        order: [...order], returnToPrimary: back.checked, onPaymentDenied: stop.checked ? "stop" : "skip",
+        ...(raw ? { monthlyLimitCents: Number(raw) } : {}),
+      };
+      saving = true;
+      try {
+        await call(`/account-priorities/${encodeURIComponent(agent)}`, { method: "PUT", body: { was, policy } });
+        d.close(true);
+        toast(disable ? "Account order disabled. Pick an account in chats using this order." : "Order saved. Choose Automatic in the chat’s model picker to use it.");
+      } catch (/** @type {any} */ e) {
+        error.replaceChildren(String(e?.message || e));
+      } finally {
+        saving = false;
+      }
+    };
+    const d = (io.dialog || dialog)({
+      title: `${agentName} account order`,
+      description: "Include the accounts that Automatic may use. The first is primary. Changes apply to every chat using this order.",
+      guard: () => !saving,
+      body: m("div", { class: "cag-ask acl-order" }, list,
+        m("label", {}, back, " Return to primary when a new reading confirms plan time is available"),
+        m("label", {}, stop, " Stop instead of skipping an account without payment approval"),
+        m("label", {}, "Monthly ceiling in US cents (optional)", ceiling),
+        m("p", { class: "acl-quiet" }, "Any ceiling blocks automatic paid use because the agent cannot guarantee a cap. Leaving it blank still requires separate approval."),
+        error),
+      actions: [
+        { label: "Cancel", variant: "outline", onClick: () => d.close() },
+        ...(was ? [{ label: "Disable", variant: "outline", onClick: () => void save(true) }] : []),
+        { label: "Save order", onClick: () => void save() },
+      ],
+    });
+  };
+
+  /** @param {AgentRow} row @param {boolean} revoke */
+  const payment = async (row, revoke) => {
+    const p = row.priority?.payment;
+    if (!p || (!revoke && !p.review)) return;
+    const name = [row.agentName, row.label, row.upstream, whoWords(row)].filter(Boolean).join(" · ");
+    const kind = p.billing === "metered" ? "metered API calls" : "extra usage, including charges after any credits run out";
+    if (!revoke && !await (io.confirm || confirmDialog)({
+      title: "Allow automatic paid use?",
+      description: `${name} can bill ${kind} without a spending cap. This applies to all chats using this order for one hour or until Filament restarts. Revoking stops new paid starts. Work already sent may still cost money.`,
+      confirmLabel: "Allow for one hour",
+    })) return;
+    try {
+      await call(`/agent-accounts/${encodeURIComponent(row.upstream)}/payment`, revoke ? { method: "DELETE" } : {
+        method: "POST", body: { billing: p.billing, review: p.review, durationMs: 3_600_000, uncapped: true },
+      });
+      toast(revoke ? "Payment approval revoked." : "Paid use approved for one hour.");
+    } catch (/** @type {any} */ e) {
+      toast(String(e?.message || e), "err");
+    }
+  };
+
+  /** @param {AgentRow} row @param {number} t */
+  const billingRow = (row, t) => {
+    const p = row.priority?.payment;
+    if (!p) return null;
+    const { credits, extra, until } = p;
+    const active = !!until && until > t;
+    const balance = credits?.unlimited ? "Unlimited credits" : credits?.balance != null ? `${credits.balance} credits` : credits?.has ? "Credits available" : "";
+    const kind = p.billing === "plan" ? "Included plan" : p.billing === "metered" ? "Metered API" : p.billing === "extra" ? "Extra usage" : "Billing unverified";
+    const note = active ? `Approved until ${whenWords(Number(until), t)}` : p.review ? "Needs payment approval" : p.billing === "plan" ? "" : p.reason;
+    const detail = [kind, note, p.busy ? "Paid turn in progress" : ""].filter(Boolean).join(" · ");
+    return m("div", { class: "acl-qr", "data-key": row.upstream },
+      m("div", { class: "acl-who" },
+        m("div", { class: "acl-name" }, row.label, row.off ? " (off)" : ""),
+        m("p", { class: "acl-quiet" }, detail),
+        credits && balance ? m("p", { class: "acl-quiet" }, `${balance} · ${credits.source} · ${ago(credits.at, t)}`) : null,
+        extra && spentWords(extra) ? m("p", { class: "acl-quiet" }, `${spentWords(extra)} · ${extra.source} · ${ago(extra.at, t)}`) : null),
+      active ? btn("outline", "Revoke", () => void payment(row, true)) :
+        p.review ? btn("outline", "Allow paid use…", () => void payment(row, false)) : null);
+  };
+
+  /** @param {AgentRow[]} rows @param {number} t */
+  const ordersOf = (rows, t) => {
+    const agents = new Set(rows.filter((r) => r.priority && (r.priority.policy || !r.off)).map((r) => r.agent));
+    if (!agents.size) return null;
+    return m("section", { class: "acl-orders", "data-key": "orders" },
+      m("h3", { class: "acl-h3" }, "Automatic account selection"),
+      m("p", { class: "acl-quiet" }, "Set an order here, then choose Automatic in a chat’s model picker. A manual pick overrides the order."),
+      ...[...agents].map((agent) => {
+        const group = rows.filter((r) => r.agent === agent && r.priority);
+        const first = group[0];
+        const p = /** @type {NonNullable<AgentRow["priority"]>} */ (first.priority);
+        const order = (p.policy?.order || []).map((id) => group.find((r) => r.upstream === id)).filter((r) => r != null);
+        return m("div", { class: "acl-quiets", "data-key": agent },
+          m("div", { class: "acl-qr" },
+            m("div", { class: "acl-who" },
+              m("div", { class: "acl-name" }, first.agentName),
+              m("p", { class: "acl-quiet" }, order.length ? order.map((r) => r.label).join(" → ") : "No order set")),
+            btn("secondary", p.policy ? "Edit order" : "Set order", () => editOrder(group))),
+          ...order.map((r) => billingRow(r, t)));
+      }),
+      m("p", { class: "acl-quiet" },
+        m("a", { href: routeFor("settings", { section: "providers" }) }, rows.find((r) => r.priority)?.priority?.failover ? "Backups on" : "Backups off"),
+        " · ", m("a", { href: routeFor("settings", { section: "experimental" }) },
+          rows.find((r) => r.priority)?.priority?.askHandoff ? "Ask before a handoff" : "Automatic handoff when history fits")));
+  };
+
   /** An account's name and plan. @param {AgentRow[]} rows @param {AgentRow} r */
   const nameOf = (rows, r) => {
     const plan = planTag(whoOf(r));
@@ -509,7 +655,8 @@ export function renderAccounts(body, cb, io = {}) {
     headActs.hidden = !signedIn;
     const put = (/** @type {any[]} */ kids) => (io.h ? root.replaceChildren(...kids) : morphChildren(root, kids));
     if (!signedIn) {
-      put([emptyState()]);
+      const orders = rows.some((r) => r.priority?.policy) && ordersOf(rows, t);
+      put(orders ? [emptyState(), orders] : [emptyState()]);
       return;
     }
     const carded = on.filter((r) => accountState(r) === "in" && r.account && (r.account.windows.some((w) => w.state !== "reset") || r.account.spent));
@@ -523,6 +670,7 @@ export function renderAccounts(body, cb, io = {}) {
         ...carded.map((r) => card(rows, r, spend.get(r.upstream) || [], t)),
         quiet.length ? m("h3", { class: "acl-h3" }, "Plans that don't report limits") : null,
         quiet.length ? m("div", { class: "acl-quiets" }, ...quiet.map((r) => quietRow(rows, r))) : null,
+        ordersOf(rows, t),
         offNames.length
           ? m("p", { class: "acl-off" }, `Off: ${offNames.join(", ")}. Their programs and switches stay in `, m("a", { href: routeFor("settings", { section: "agents" }) }, "Settings › Coding agents"), ".")
           : null),

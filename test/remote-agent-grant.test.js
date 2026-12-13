@@ -306,6 +306,19 @@ test("the store: grants off by default and kept across a restart; an old devices
   }
 });
 
+// (fails before: yes — worker overrides changed the destination's stored settings)
+test("Codex speed is a worker turn choice only, never a stored change on the other machine", () => {
+  for (const choice of ["inherit", "standard", "fast"]) {
+    for (const inherited of [false, true])
+      assert.equal(agentBodyRefusal("POST /sessions/:id/turns", { content: "go", workerSpeed: { choice, inherited } }), null);
+    const settings = { model: { codexSpeed: choice } };
+    assert.match(String(agentBodyRefusal("POST /sessions", { worker: true, settings })), /settings: model\.codexSpeed/);
+    assert.match(String(agentBodyRefusal("POST /sessions/:id/turns", { content: "go", settingsPatch: settings })), /settingsPatch: model\.codexSpeed/);
+  }
+  for (const workerSpeed of [null, "fast", { choice: "priority", inherited: true }, { choice: "fast", inherited: 1 }, { choice: "standard", inherited: false, extra: true }])
+    assert.match(String(agentBodyRefusal("POST /sessions/:id/turns", { content: "go", workerSpeed })), /workerSpeed/);
+});
+
 // (fails before: yes — any value passed as their effort: a number, a word no level is)
 test("another machine's agents set their chat's effort by a level's name, or none, at its start and in a turn", () => {
   for (const effort of ["high", "max", "model", null]) assert.equal(agentBodyRefusal("POST /sessions", { cwd: "x", settings: { model: { effort } } }), null, String(effort));

@@ -12,7 +12,7 @@ import { EXIT } from "../src/cli/client.js";
 import { runCli } from "../src/cli/main.js";
 import { runSpace } from "../src/cli/space-tools.js";
 import { routineFields } from "../src/core/routines.js";
-import { FAKE_ACP_AGENT, fakeUpstream, startApp } from "./helpers/app.js";
+import { FAKE_ACP_AGENT, FIXTURES, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 
 describe("filament agents account and filament space, against a running Filament", () => {
@@ -36,10 +36,12 @@ describe("filament agents account and filament space, against a running Filament
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [
+          { id: "codex", name: "Codex", type: "codex", enabled: true, acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], cwdDefault: projDir } },
           { id: "claude-code", name: "Claude Code (agent via ACP)", type: "acp", acp: { command: exe, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_HOME_LOGIN: "1", CLAUDE_CONFIG_DIR: join(root, "default-home"), MY_SERVICE_TOKEN: "tok-default", MAX_THINKING_TOKENS: "32000" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
         ];
         cfg.routes = [
+          { match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true },
           { match: "claude-code/*", upstream: "claude-code", upstreamModel: "{1}", enabled: true },
           { match: "brain-model", upstream: "m", upstreamModel: "brain-model", enabled: true },
           { match: "other-model", upstream: "m", upstreamModel: "other-model", enabled: true },
@@ -64,6 +66,32 @@ describe("filament agents account and filament space, against a running Filament
   };
   /** @param {string} id */
   const account = async (id) => /** @type {any} */ ((await (await shim.api("/api/agent-accounts")).json()).agents.find((/** @type {any} */ a) => a.upstream === id));
+
+  // (fails before: yes — every worker saved to the Default account and there was no way to choose)
+  test("agents account workers: sharing is explicit, reversible and stays on the chosen Codex account", async () => {
+    assert.equal((await account("codex")).workerHistory, "blocked");
+    const change = ["agents", "account", "workers", "codex", "--account", "Default"];
+    assert.equal((await run(change)).code, EXIT.usage);
+    const bad = await shim.api("/api/agent-accounts/codex", { method: "PATCH", body: { shareWorkerHistory: "true" } });
+    assert.equal(bad.status, 400);
+    assert.equal((await account("codex")).workerHistory, "blocked");
+    const yes = await run([...change, "share"]);
+    assert.equal(yes.code, 0, yes.text);
+    assert.equal((await account("codex")).workerHistory, "shared");
+    const add = await run(["agents", "account", "add", "codex", "Workers"]);
+    assert.equal(add.code, 0, add.text);
+    assert.equal((await account("codex-workers")).workerHistory, "separate");
+    const list = await run(["agents"]);
+    assert.match(list.text, /Codex worker history.*Default.*shared.*Workers.*separate/i);
+    const rows = JSON.parse((await run(["agents", "--json"])).text);
+    const cx = rows.find((/** @type {any} */ a) => a.id === "codex");
+    assert.deepEqual(cx.accounts.map((/** @type {any} */ a) => [a.label, a.workerHistory]), [["Default", "shared"], ["Workers", "separate"]]);
+    assert.equal((await run([...change, "block"])).code, 0);
+    assert.match((await run(["agents"])).text, /Codex worker history.*Default.*blocked/i);
+    assert.equal((await account("codex")).workerHistory, "blocked");
+    assert.equal((await account("codex-workers")).workerHistory, "separate");
+    assert.equal((await run(["agents", "account", "workers", "claude-code", "share"])).code, EXIT.usage);
+  });
 
   // (fails before: yes — an account beside an agent's Default was Settings › Coding agents' alone)
   test("agents account: one added beside the Default, turned off and on, renamed, and removed with its folder; the Default stays", async () => {

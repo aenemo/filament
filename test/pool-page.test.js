@@ -166,6 +166,14 @@ describe("an agent's card in the chat", () => {
   const row = (o = {}) => ({ id: "sa_1", status: "running", model: "zai/glm-5.3-flash", seat: SEAT, exchanges: [{ status: "running", startedAt: 1_000, endedAt: null }, { status: "running", startedAt: 9_000, endedAt: null }], ...o });
   const now = { known: true, now: 60_000 };
 
+  // (fails before: yes — a worker's speed downgrade was invisible in the chat)
+  test("the worker card reports the request for that exchange and a missed preference", () => {
+    const exchanges = [{ status: "done", codexSpeed: { choice: "standard", inherited: "fast", served: null } }, { status: "running" }];
+    const done = cardState({ agentId: "sa_1", exchange: 0 }, null, { ...now, row: row({ exchanges }) });
+    assert.match(cardFacts(done), /Inherited Fast unavailable · Standard requested/);
+    assert.doesNotMatch(cardFacts(cardState({ agentId: "sa_1", exchange: 1 }, null, { ...now, row: row({ exchanges }) })), /requested/);
+  });
+
   test("from the pool after the model, where a row of the list named it; the rows its launch passed on its first exchange's card only", () => {
     const first = cardState({ agentId: "sa_1", exchange: 0, at: 1_000 }, null, { ...now, row: row() });
     assert.deepEqual([first.model, first.seat], ["zai/glm-5.3-flash", { from: "from the pool", skipped: ["Skipped GLM-5.3: signed out"] }]);
@@ -193,7 +201,7 @@ describe("the list's chip and its editor", () => {
   /**
    * A chip over a stored list, with the editor's stand-ins: `pops` the editors opened, `pickers` the model pickers a
    * row or "Add a model" made, `asked` the lists the server was asked about.
-   * @param {{ rows?: any, source?: string, main?: string, facts?: any, label?: any, inherit?: { level: string, desc: string } }} [o]
+   * @param {{ rows?: any, source?: string, main?: string, families?: any[], facts?: any, label?: any, inherit?: { level: string, desc: string } }} [o]
    */
   const rig = (o = {}) => {
     const { popover, pops } = recordingPopover();
@@ -215,6 +223,7 @@ describe("the list's chip and its editor", () => {
       rows: () => st.rows,
       ...(o.source ? { source: () => String(o.source) } : {}),
       main: () => o.main || "",
+      families: () => o.families || [],
       models: () => [{ id: "zai/glm-5.3" }, { id: "kimi-k2" }],
       ...(o.facts ? { facts: async (/** @type {any} */ rows) => { asked.push(rows); return o.facts(rows); } } : {}),
       ...(o.label ? { label: o.label } : {}),
@@ -232,6 +241,28 @@ describe("the list's chip and its editor", () => {
     const effortIn = (i) => pops.at(-1).body.querySelector(".pool-rows").kids[i].querySelector(".ec");
     return { chip, el, pops, pickers, calls, asked, st, rowsText, act, menus, effortIn };
   };
+
+  // (fails before: yes — editing effort or closing the list lost the worker's Codex speed)
+  test("Codex speed on a worker survives effort changes and an explicit Inherit differs from Follow chat", () => {
+    const model = "cx/astra";
+    const rows = poolRows([{ model, codexSpeed: "fast" }]);
+    assert.equal(withEffort(rows, 0, "low")[0].codexSpeed, "fast");
+    assert.equal(withModel(rows, 0, "cx/other")[0].codexSpeed, undefined);
+    const r = rig({ rows, families: [{ id: model, members: [{ id: model }], codexSpeed: { supported: true, fast: true } }] });
+    r.el.dispatch("click");
+    r.pops[0].body.querySelector(".worker-speed").dispatch("click");
+    const choices = r.menus[0].filter((item) => item.type === "radio");
+    assert.deepEqual(choices.map((item) => item.label), ["Follow chat", "Inherit", "Standard", "Fast"]);
+    assert.ok(choices[3].checked);
+    choices[1].onClick();
+    r.pops[0].close();
+    assert.deepEqual(r.calls, [["change", [{ model, seats: Infinity, codexSpeed: "inherit" }]]]);
+    r.el.dispatch("click");
+    r.pops[1].body.querySelector(".worker-speed").dispatch("click");
+    r.menus[1].find((item) => item.label === "Follow chat").onClick();
+    r.pops[1].close();
+    assert.deepEqual(r.calls[1], ["change", [{ model, seats: Infinity }]]);
+  });
 
   // (fails before: yes — the owner's word of 11-05, "include reasoning effort across every model picker": a row of the
   // list said its model alone, and an edit wrote it back without the effort it said)

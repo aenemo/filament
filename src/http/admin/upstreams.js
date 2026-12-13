@@ -2,6 +2,8 @@
 // The admin API's upstreams area: the model list and its ping, the connection test, agent detection and login, the
 // agent/session inspectors, the coding agents' accounts and plans, the Cursor SDK's status and install, and the Qoder
 // account's device login.
+import { isDeepStrictEqual } from "node:util";
+import { changeConfig } from "../../app/config-change.js";
 import { sendJson } from "../../app/pipeline/respond.js";
 import { agentsDevice, drives, pressRefused, readBody } from "../guards.js";
 import { heldGrant } from "../../services/devices.js";
@@ -18,7 +20,7 @@ import { capsAt, placeOfName, withoutOperatorCaps, CAP_FIELDS } from "../../core
 import { priceCard, priceSourceOf, rowFieldFor, statedPricesOf, billingOf } from "../../core/pricing.js";
 import { accountIsOff, isAgentUpstream, isMachineUpstream, UPSTREAM, UPSTREAM_TYPES } from "../../core/schema.js";
 import { PROVIDERS, OTHER_KINDS, inAddOrder, providerById, providerForBaseUrl, isOtherModel } from "../../core/providers.js";
-import { CURSOR_SDK_OFF, agentUpstream, agentRoute, agentKey, agentTitle, cursorSdkHeld, cursorSdkOn, installCommand, signInLine, seededOn, KNOWN_AGENTS } from "../../core/catalogues.js";
+import { CURSOR_SDK_OFF, accountStyle, agentUpstream, agentRoute, agentKey, agentTitle, cursorSdkHeld, cursorSdkOn, installCommand, signInLine, seededOn, KNOWN_AGENTS } from "../../core/catalogues.js";
 import { normalizeConfig, validateConfig, redactConfig, coerceLeaf, selfAddress } from "../../services/config/store.js";
 import { detectAgents, detectAgentsWithStatus, programHere, startAgentLogin } from "../../adapters/agents/acp/detect.js";
 import {
@@ -107,6 +109,12 @@ export function upstreamRoutes(a) {
       here: programHere(u, known?.command),
       login: u.acp?.home ? signInLine(u, process.platform) : u.type === "cursor-sdk" ? null : known?.login || null,
       account: accounts.view(u.id),
+      ...(a.payments && accountStyle(u) ? { priority: {
+        policy: config.get().sessions?.accountPriorities?.[agent] ?? null,
+        failover: config.get().rules?.resilience?.failover === true,
+        askHandoff: config.get().experimental?.askHandoff === true,
+        payment: a.payments.view(u.id),
+      } } : {}),
       // Turned off by itself in Settings → Coding agents: listed, so it can be turned on again; nothing runs on it.
       off: u.enabled === false,
       ...(keyed ? { keyModels: { names: keyed.names, note: keyed.note } } : {}),
@@ -406,6 +414,75 @@ export function upstreamRoutes(a) {
         return sendJson(r.res, 200, { agents: await Promise.all((config.get().upstreams || []).filter(listed).map(agentRow)) });
       },
     ],
+    [
+      "PUT",
+      "/account-priorities/:agent",
+      async (r) => {
+        const body = await r.json();
+        const agent = r.params.agent;
+        const cfg = config.get();
+        if (!cfg.upstreams.some((u) => isAgentUpstream(u) && accountStyle(u) && agentKey(u) === agent))
+          return sendJson(r.res, 404, { error: "No such coding agent with separate accounts." });
+        const held = cfg.sessions?.accountPriorities?.[agent] ?? null;
+        if (!isDeepStrictEqual(body?.was, held)) return sendJson(r.res, 409, { error: "The account order changed. Open it again before saving." });
+        if (body.policy === undefined) return sendJson(r.res, 400, { error: "Give an account order or null to disable it." });
+        const next = structuredClone(cfg);
+        const orders = next.sessions.accountPriorities ??= {};
+        if (body.policy === null) delete orders[agent];
+        else orders[agent] = body.policy;
+        try {
+          changeConfig(config, next);
+        } catch (/** @type {any} */ e) {
+          return sendJson(r.res, e.status || 500, { error: e.message });
+        }
+        a.events.publish("accounts", { type: "accounts", agent });
+        return sendJson(r.res, 200, { agent, policy: config.get().sessions.accountPriorities?.[agent] ?? null });
+      },
+    ],
+    [
+      "POST",
+      "/account-priorities/:agent/preview",
+      async (r) => {
+        const { model, effort, codexSpeed, session } = (await r.json()) || {};
+        const automatic = r.params.agent;
+        if ((!model && !session) || (model != null && typeof model !== "string") || (effort != null && typeof effort !== "string") ||
+            (codexSpeed != null && typeof codexSpeed !== "string") || (session != null && typeof session !== "string"))
+          return sendJson(r.res, 400, { error: "Choose a chat or model for the account preview." });
+        try {
+          const result = await a.sessions.previewAccount(automatic, { session, model, effort, codexSpeed });
+          return sendJson(r.res, 200, result);
+        } catch (/** @type {any} */ e) {
+          return sendJson(r.res, e.status || 500, { error: e.message });
+        }
+      },
+    ],
+    [
+      "POST",
+      "/agent-accounts/:id/payment",
+      async (r) => {
+        const body = await r.json();
+        const id = r.params.id;
+        const u = agentOf(id);
+        if (!u || cursorSdkHeld(config.get(), u)) return sendJson(r.res, 404, { error: "No such active coding agent." });
+        if (a.payments.needsCheck(id, body?.review)) await logins.check(u);
+        if (!body?.review || a.payments.view(id).review !== body.review ||
+            !Number.isSafeInteger(body.durationMs) || body.durationMs <= 0 || body.durationMs > 3_600_000 ||
+            !a.payments.approve(id, { billing: body.billing, uncapped: body.uncapped, until: Date.now() + body.durationMs }))
+          return sendJson(r.res, 409, { error: "Use Check now, then confirm the billing type and duration again. Approval lasts at most one hour." });
+        a.events.publish("accounts", { type: "accounts", upstream: id });
+        return sendJson(r.res, 200, { payment: a.payments.view(id) });
+      },
+    ],
+    [
+      "DELETE",
+      "/agent-accounts/:id/payment",
+      (r) => {
+        const id = r.params.id;
+        a.payments.revoke(id);
+        a.events.publish("accounts", { type: "accounts", upstream: id });
+        return sendJson(r.res, 200, { payment: a.payments.view(id) });
+      },
+    ],
     // *Check now*: the agent asked afresh (Codex its account and plan, Cursor its key's owner, Claude's throwaway agent who
     // it runs as and its plan's usage, Antigravity's and Grok Build's own report of their plan; one that keeps who it runs
     // as to itself, its CLI's or its files' word on its sign-in, read first, whether or not its agent can be asked:
@@ -446,6 +523,10 @@ export function upstreamRoutes(a) {
       "/agent-accounts/:id",
       async (r) => {
         const body = await r.json();
+        if (body && Object.hasOwn(body, "shareWorkerHistory")) {
+          if (Object.keys(body).length !== 1) return sendJson(r.res, 400, { error: "Change worker history separately from other account settings." });
+          return changed(r, () => logins.setWorkerHistory(r.params.id, body.shareWorkerHistory));
+        }
         return changed(r, () => void logins.rename(r.params.id, String(body?.name || "")));
       },
     ],

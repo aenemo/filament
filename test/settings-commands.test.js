@@ -407,10 +407,13 @@ describe("Phase 2B: the commands in a harness chat, through the real pipeline", 
 
     // (fails before: yes — the review of b7fbcdb6a: a proposed goal's card there offered Accept, which is refused there)
     test("its card offers only closing it: Abandon for a proposed goal, Done and Abandon for an active one", async () => {
-      await goal("proposed");
-      assert.deepEqual((await said("/goal status")).rec.card?.actions, [{ label: "Abandon", command: "/goal abandon" }]);
-      await goal("active");
-      assert.deepEqual((await said("/goal status")).rec.card?.actions, [{ label: "Done", command: "/goal done" }, { label: "Abandon", command: "/goal abandon" }]);
+      const { goalRevision } = await import("../src/services/memory/goal.js");
+      const proposed = goalRevision(await goal("proposed"));
+      const prior = (await said("/goal status")).rec.card.actions;
+      assert.deepEqual(prior, [{ label: "Abandon", command: `/goal abandon @${proposed}` }]);
+      const active = goalRevision(await goal("active"));
+      assert.match((await said(prior[0].command)).text, /review.*goal status/i);
+      assert.deepEqual((await said("/goal status")).rec.card?.actions, [{ label: "Done", command: `/goal done @${active}` }, { label: "Abandon", command: `/goal abandon @${active}` }]);
     });
 
     // (fails before: yes — the review of b7fbcdb6a: a /goal command's record there named no session, where /team's and

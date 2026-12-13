@@ -254,13 +254,19 @@ describe("what a plugin on brings (app)", () => {
 });
 
 describe("through a turn", () => {
-  test("a plugin on for a chat: its server runs with the chat's value, its skills are listed and load, a command a message names rides whole", async (t) => {
+  for (const mixed of [false, true]) test("a plugin on for a chat: its server runs with the chat's value, its skills are listed and load, a command a message names rides whole" + (mixed ? " beside blocked and disabled connectors" : ""), async (t) => {
     const home = fresh("home");
     const market = join(home, ".claude", "plugins", "marketplaces", "acme");
     const log = join(home, "fixture.log");
     put(join(home, ".claude", "plugins", "known_marketplaces.json"), { acme: { source: { source: "github", repo: "acme/plugins" }, installLocation: market } });
     put(join(market, ".claude-plugin", "marketplace.json"), { name: "acme", plugins: [{ name: "fixture", source: "./plugins/fixture" }] });
-    pluginAt(join(market, "plugins", "fixture"), log);
+    const dir = join(market, "plugins", "fixture");
+    pluginAt(dir, log);
+    if (mixed) {
+      const manifest = join(dir, ".mcp.json");
+      const { mcpServers } = JSON.parse(readFileSync(manifest, "utf8"));
+      put(manifest, { mcpServers: { ...mcpServers, unavailable: { command: "./absent/runner" }, off: { command: "node", enabled: false } } });
+    }
     const root = fresh("work");
     const was = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
     process.env.USERPROFILE = home;
@@ -313,11 +319,18 @@ describe("through a turn", () => {
       return { rid: String(r.headers.get("x-filament-request-id")), body: await r.json() };
     };
     const one = await turn("say hello");
+    // #31: the unavailable sibling is named on the page alone, never in the chat's prompt.
+    const warned = async (/** @type {string} */ rid) => {
+      const log = await (await shim.api(`/api/runs/${encodeURIComponent(rid)}/events?limit=500`)).json();
+      return log.events.filter((/** @type {any} */ e) => e.type === "agent-notice" && e.connector).map((/** @type {any} */ e) => e.connector);
+    };
+    assert.deepEqual(await warned(one.rid), mixed ? [{ server: "fixture-unavailable", plugin: "fixture@acme" }] : []);
     const first = seen[0];
     const system = (/** @type {any} */ b) => (Array.isArray(b.system) ? b.system.map((x) => x.text).join("") : String(b.system || ""));
     // (fails before: each of its skills and commands rode the prompt in a line of its own)
     assert.match(system(first), /# Plugins\n.*\n- fixture — A plugin for tests \(1 skill, 1 command; connector fixture-notes\)/s);
     assert.ok(!system(first).includes("fixture:greet") && !/^- fixture:/m.test(system(first)), "the plugin's skills are not listed until it is loaded (Filament's own index is, on from Filament)");
+    assert.doesNotMatch(system(first), /fixture-unavailable|fixture-off|absent\/runner/);
     const names = first.tools.map((/** @type {any} */ x) => x.name);
     assert.ok(names.includes("skill") && names.includes("mcp"), names.join(", "));
     assert.ok(!names.some((/** @type {string} */ n) => n.startsWith("mcp__")), "on demand: its server's tools ride by name only");
@@ -349,9 +362,11 @@ describe("through a turn", () => {
     const runs = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     assert.equal(runs.find((r) => r.method === "initialize")?.env, "for-this-chat");
     const rec = await shim.record(one.rid);
-    assert.ok(!(rec.changes || []).some((/** @type {string} */ c) => /^agent: plugins — /.test(c)), (rec.changes || []).join("\n"));
+    const notes = (rec.changes || []).filter((/** @type {string} */ c) => /^agent: plugins — /.test(c));
+    assert.deepEqual(notes, mixed ? ["agent: plugins — fixture-unavailable · runner is missing or cannot run here. See Library › Plugins & Connectors."] : []);
     // A command the message names rides whole, on that message (the owner's of 11-07): the system prompt holds.
-    await turn("/fixture:configure please");
+    const two = await turn("/fixture:configure please");
+    assert.deepEqual(await warned(two.rid), []);
     const called = seen.at(-1).messages.at(-1).content.filter((/** @type {any} */ b) => b?.type === "text" && String(b.text).startsWith('<filament-context kind="skill">'));
     assert.equal(called.length, 1, JSON.stringify(seen.at(-1).messages.at(-1)));
     assert.match(called[0].text, /^<filament-context kind="skill">\nThe person called \$fixture:configure[\s\S]*Ask which flag to use, then set it\.\n<\/filament-context>$/);

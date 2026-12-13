@@ -50,9 +50,9 @@ test("the negative: a non-secret path is NOT masked, so the trail stays useful",
   assert.ok(!by["rules.maxOutputTokens"]?.secret, "and carries no secret flag");
 });
 
-// (fails before: yes — the walk named its sections by hand and left the agent loop's and the sessions' out, so an
-// assistant apply that changed only the loop's permissions said "0 changes")
-test("describeDiff walks every section, so an assistant apply cannot hide as 0 changes", () => {
+// (fails before: yes — the walk named its sections by hand and left the agent loop's and the sessions' out, so a
+// save that changed only the loop's permissions said "0 changes")
+test("describeDiff walks every section, so a save cannot hide as 0 changes", () => {
   const a = { rules: {}, server: {}, observability: {}, memory: { enabled: true }, alerts: { dailyCostUsd: 10 }, agentLoop: { enabled: true, permissions: "edit" }, sessions: { resumeAfterRestart: true }, upstreams: [], routes: [] };
   const b = structuredClone(a);
   b.memory.enabled = false;

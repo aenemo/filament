@@ -9,7 +9,7 @@ import { PLUGINS_ON, mergePluginsOn, pluginOnProblem } from "../services/session
 
 /**
  * A place a plugin is turned on at, as the sheet names it.
- * @typedef {{ place: string, at: "global" | "project" | "session", projectId: string | null, chainId: string | null, label: string }} PluginPlace
+ * @typedef {{ place: string, at: "global" | "project" | "session", projectId: string | null, chainId: string | null, label: string, cwd?: string, model?: string }} PluginPlace
  */
 /**
  * A place a page lists where a setting is kept: your defaults (`all`), a Space of your own with how many projects it
@@ -101,11 +101,11 @@ export function placeLayers({ sessions, memory, config, ownName = () => null }, 
     if (m[1] === "project") {
       const p = archive().getProject(m[2]);
       if (!p) throw refused(404, "There is no such project.");
-      return { place: `project:${p.id}`, at: "project", projectId: p.id, chainId: null, label: ownName(p.id) || p.name || p.cwd || p.id };
+      return { place: `project:${p.id}`, at: "project", projectId: p.id, chainId: null, cwd: p.cwd, label: ownName(p.id) || p.name || p.cwd || p.id };
     }
     const info = sessions.launchInfo(m[2]);
     if (!info) throw refused(404, "There is no such chat.");
-    return { place: `chat:${m[2]}`, at: "session", projectId: info.projectId || null, chainId: m[2], label: "this chat" };
+    return { place: `chat:${m[2]}`, at: "session", projectId: info.projectId || null, chainId: m[2], cwd: info.cwd, model: info.model, label: "this chat" };
   }
 
   /**
@@ -245,9 +245,10 @@ export function createPluginPlaces(deps) {
       return { place: p.place, label: p.label, on: !!now, hooks: !!now?.hooks, here: own };
     },
 
-    /** The project a place reads beneath it — a chat's, a project's own —; null for your defaults. @param {unknown} place */
-    projectOf(place) {
-      return placeOf(place).projectId;
+    /** The project and working folder a connector reads here. @param {unknown} place */
+    contextOf(place) {
+      const p = placeOf(place);
+      return { project: p.projectId, cwd: p.cwd || "", ...(p.model ? { model: p.model } : {}) };
     },
 
     /**

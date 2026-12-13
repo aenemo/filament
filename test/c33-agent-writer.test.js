@@ -85,6 +85,7 @@ describe("a summary's call to a coding agent's model", () => {
     assert.doesNotMatch(out.text, /Read File|thinking about it|Filament/);
     const sent = lines(log).at(-1);
     assert.equal(sent.cwd, join(shim.dataDir, "agent-calls"), "a folder of Filament's, not the agent's default nor a project");
+    assert.equal(lines(calls).find((c) => c.method === "session/new" && c.sessionId === sent.sessionId)?.persist, false, "no Claude transcript for the summary");
     assert.equal(sent.mcp, 0, "none of Filament's tools are offered");
     assert.match(sent.text, new RegExp(`^Summarize the conversation below for a later model\\.\\n\\n${OWN_CALL_WORDS.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n\\nUser: may I have permission`));
     // Its record is memory's own call, with its purpose: the time a summary takes is read from such records.

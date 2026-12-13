@@ -11,6 +11,9 @@ const ALPHA = "C:\\evals\\alpha";
 const BETA = "C:\\evals\\beta";
 /** A search's result ids and projects, as the model's tool answers. @param {string} out */
 const results = (out) => JSON.parse(out).results.map((/** @type {any} */ r) => ({ id: r.id, project: r.project }));
+/** A whole memory id, including dossier citations. A random session id can contain "i1".
+ * @param {string} text @param {string} id */
+const hasClaim = (text, id) => text.match(/\bi\d+\b/g)?.includes(id) ?? false;
 /** The newest message a request carried, its memory block included. @param {any} r */
 const newest = (r) => {
   const m = r.body.messages.at(-1);
@@ -33,14 +36,14 @@ test("a memory of one project stays out of another's briefing, turn block, sub-a
     const first = await beta.send("where does the kestrel exporter write its batches?");
     const pid = first.sit.project.id;
     assert.notEqual(pid, alpha);
-    assert.ok(!first.seen.includes(far) && !first.seen.includes("cold bucket"), `another project's claim, in the briefing: ${first.seen}`);
+    assert.ok(!hasClaim(first.seen, far) && !first.seen.includes("cold bucket"), `another project's claim, in the briefing: ${first.seen}`);
     assert.ok(!first.seen.includes(`[s:${typed.prep.chain}:`), "nor the words typed in its sessions");
     assert.ok(first.seen.includes(`[${everywhere} fact`), `what holds in every project: ${first.seen}`);
     const second = await beta.send("and how often does the kestrel exporter write its batches to a bucket?");
-    assert.ok(!newest(second.r).includes(far) && !newest(second.r).includes(`s:${typed.prep.chain}:`), `another project's, in the turn block: ${newest(second.r)}`);
+    assert.ok(!hasClaim(newest(second.r), far) && !newest(second.r).includes(`s:${typed.prep.chain}:`) && !newest(second.r).includes("cold bucket"), `another project's, in the turn block: ${newest(second.r)}`);
     // A sub-agent's brief, with no briefing riding beside it: what the task matches, its project's and everywhere's.
     const brief = await w.svc.scope({ role: "agent", project: pid }).brief({ purpose: "subagent", task: "find where the kestrel exporter writes its batches" });
-    assert.ok(!brief.text.includes(far) && !brief.text.includes("cold bucket"), `another project's, in a sub-agent's brief: ${brief.text}`);
+    assert.ok(!hasClaim(brief.text, far) && !brief.text.includes(`s:${typed.prep.chain}:`) && !brief.text.includes("cold bucket"), `another project's, in a sub-agent's brief: ${brief.text}`);
     assert.ok(brief.text.includes(`[${everywhere} fact`), brief.text);
   }));
 
@@ -94,7 +97,8 @@ test("a chat in no folder is recalled what holds in every project alone: neither
     const everywhere = (await w.svc.scope({ role: "owner" }).remember("The osprey importer is the user's name for any mail import.", { kind: "fact" })).id;
     await w.settle();
     const other = await w.session("loose-2", { cwd: null }).send("when does the osprey importer read the inbox folder?");
-    for (const id of [none, alpha, `s:${loose.prep.chain}:`]) assert.ok(!other.seen.includes(id), `${id} in a folderless chat's recall: ${other.seen}`);
+    assert.ok(!other.seen.includes(`s:${loose.prep.chain}:`), other.seen);
+    for (const id of [none, alpha]) assert.ok(!hasClaim(other.seen, id), `${id} in a folderless chat's recall: ${other.seen}`);
     assert.ok(other.seen.includes(`[${everywhere} fact`), other.seen);
     // Asked for every project's, its search names each line's: a folderless chat's as one in no folder.
     const model = w.svc.scope({ role: "model", project: "none", chain: other.prep.chain });

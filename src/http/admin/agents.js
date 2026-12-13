@@ -104,16 +104,16 @@ export function agentCardRoutes(a) {
     /** @type {Record<string, { default?: { model: string, passed: { model: string, why: string }[] }, byCard?: Record<string, { model: string, passed: { model: string, why: string }[] }> }>} */
     const workerFallbacks = {};
     /** @param {readonly string[]} list */
-    const healthOf = (list) => {
+    const healthOf = (list, worker = true) => {
       // Empty model string ("") in a byCard row stands for the active backing model, which is always runnable here.
-      const whys = list.map((m) => ({ model: m, why: m ? modelProblem(m) : null }));
+      const whys = list.map((m) => ({ model: m, why: m ? modelProblem(m) || (worker ? a.workerProblem(m) : null) : null }));
       const at = whys.findIndex((w) => !w.why);
       if (list.length && at < 0) return { problem: list.length === 1 ? String(whys[0].why) : whys.map((w) => `${w.model}: ${w.why}`).join("; "), fallback: null };
       if (at > 0) return { problem: null, fallback: { model: list[at], passed: whys.slice(0, at).map((w) => ({ model: w.model, why: String(w.why) })) } };
       return { problem: null, fallback: null };
     };
     for (const c of cards.list()) {
-      const own = healthOf(c.models || []);
+      const own = healthOf(c.models || [], !c.meta);
       if (own.problem) problems[c.tag] = own.problem;
       else if (own.fallback) fallbacks[c.tag] = own.fallback;
       if (c.meta && c.workers) {
@@ -147,7 +147,7 @@ export function agentCardRoutes(a) {
   /** @type {ReturnType<typeof import("../../app/skill-store.js").createSkillStore> | null} */
   const skillStore = a.skillStore ?? null;
   /** The Library's skills a card may carry, for the editor's Skills: those whose folder is there, by name and what each is for. */
-  const library = () => (skillStore ? skillStore.list().filter((s) => s.there).map((s) => ({ name: s.name, description: s.description })) : []);
+  const library = () => (skillStore ? skillStore.list().filter((s) => s.there).map((s) => ({ name: s.name, description: s.description, ...(s.previous && s.previous !== s.name ? { previous: s.previous } : {}) })) : []);
   /** Whom a session's main agent may ask unless the session chose its own list: the config's, as it is written. */
   const ask = () => (Array.isArray(config.get().agentLoop?.subagents?.ask) ? config.get().agentLoop.subagents.ask.map(String) : []);
   /** @param {string[]} tags */
@@ -193,7 +193,9 @@ export function agentCardRoutes(a) {
       "/subagents/model-problem",
       guard((r) => {
         const model = String(r.url.searchParams.get("model") || "").trim().replace(/^agent\//, "");
-        return sendJson(r.res, 200, { model, problem: model ? modelProblem(model) : null });
+        const problem = model ? modelProblem(model) : null;
+        const workerProblem = model && !problem ? a.workerProblem(model) : null;
+        return sendJson(r.res, 200, { model, problem, ...(workerProblem ? { workerProblem } : {}) });
       }),
     ],
     [

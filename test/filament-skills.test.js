@@ -169,8 +169,8 @@ test("the agent tool's fields filament-agents lists are the tool's, and filament
 
 // (fails before: yes — flows had one paragraph in filament-agents, and no skill said how a person makes, starts or
 // drives one)
-test("filament-flows names every action of the flow tool, each field it says, what box does, and the flow's limits", () => {
-  const body = skillOf("filament-flows").body;
+test("filament-workflows names every action of the flow tool, each field it says, what box does, and the flow's limits", () => {
+  const body = skillOf("filament-workflows").body;
   const table = body.slice(body.indexOf("| Action |"), body.indexOf("\n\n", body.indexOf("| Action |")));
   const rows = [...table.matchAll(/^\| `([a-z]+)` \|/gm)].map((m) => m[1]);
   assert.deepEqual(rows, [...FLOW_ACTIONS]);
@@ -195,6 +195,9 @@ test("filament-chats says a running turn, archiving and the panes by the page's 
   const ui = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? ui(join(dir, d.name)) : d.name.endsWith(".js") ? [readFileSync(join(dir, d.name), "utf8")] : []));
   const page = ui(join(import.meta.dirname, "..", "src", "ui")).join("\n");
   const body = skillOf("filament-chats").body.replace(/\s+/g, " ");
+  assert.match(body, /Full goal instructions/);
+  assert.match(body, /`draft` fence.*Copy draft.*Wrap lines/);
+  assert.match(body, /\/goal slice <text>.*first step/);
   for (const l of ["Interrupt and send", "Stop and compact", "Weigh aside first", "Force stop", "Run in background", "Remembered rules", "Archive project", "Unarchive", "Show archived", "Compact now…", "Just send from now on", "Send as it is", "Grid as they open", "One column", "Tabs in one pane", "Over the chat", "Hide panes", "Pop out", "In a window of its own"]) {
     assert.ok(page.includes(`"${l}`), `the page says ${l}`);
     assert.ok(body.includes(l), `filament-chats says ${l}`);
@@ -214,6 +217,8 @@ test("filament-memory names every row of Settings › Memory, and filament-proxy
   // The compatible addresses' tiles are the page's shared list's (ui/lib/providers.js `CUSTOM`).
   const page = ["settings/providers.js", "lib/model-rows.js", "../lib/providers.js"].map((f) => readFileSync(join(settings, f), "utf8")).join("\n");
   const proxy = skillOf("filament-proxy").body.replace(/\s+/g, " ");
+  assert.doesNotMatch(proxy, /\bAssistant\b|\/api\/assistant\//);
+  assert.match(proxy, /\*\*Save changes\*\*/);
   for (const l of ["Add a provider", "Which one", "OpenAI Compatible", "Anthropic Compatible", "Its plan", "Its address needs", "Its address", "The key", "Prefix", "Test", "Filter models", "Remove this provider…", "Agents at once", "Tune ›", "Backups ›", "Hide all", "Add a model by name"]) {
     assert.ok(page.includes(`"${l}"`), `the providers page says ${l}`);
     assert.ok(proxy.includes(`**${l}**`), `filament-proxy says ${l}`);
@@ -223,6 +228,7 @@ test("filament-memory names every row of Settings › Memory, and filament-proxy
 // (fails before: yes — no skill said Settings page by page: an agent asked where a row is guessed)
 test("filament-settings names every Settings page, every row its search lists, and the setting behind each schema row", () => {
   const body = skillOf("filament-settings").body.replace(/\s+/g, " ");
+  assert.match(body, /KDE X11.*xprop.*work continues/i);
   for (const s of SECTIONS) assert.ok(body.includes(s.label), `the skill names the page ${s.label}`);
   // A project's line in a row's place, and the page's own title: no row of their own to name.
   const notRows = new Set(["Told and given in every chat", "How earlier turns reach the model"]);
@@ -232,6 +238,27 @@ test("filament-settings names every Settings page, every row its search lists, a
       else if (r.label && !notRows.has(r.label)) assert.ok(body.includes(`**${r.label}**`), `${page}: the skill names the row ${r.label}`);
     }
   }
+});
+
+test("the account skills distinguish a preview, a paid start and a continuation", () => {
+  const proxy = skillOf("filament-proxy").body;
+  for (const words of ["agents preview codex chat", "agents preview codex model", "uncapped", "model.accountRecovery", "Continue on"])
+    assert.ok(proxy.includes(words), words);
+  for (const name of ["filament-settings", "filament-chats", "filament-coding-agents"])
+    assert.match(skillOf(name).body, /\*\*filament-proxy\*\*/);
+});
+
+// (fails before: yes — no guidance on saving a worker separately from personal Codex history)
+test("worker and memory skills explain Codex history, consent and remote support", () => {
+  const coding = skillOf("filament-coding-agents").body;
+  assert.match(coding, /agents account workers codex share --account Default/);
+  assert.match(coding, /agents account workers codex block --account Default/);
+  assert.match(coding, /Share worker history/);
+  assert.match(coding, /Blocked\*\* is the default/);
+  assert.match(coding, /chat's \*\*Agents\*\* tab, pick a model from the new account under \*\*Agents run on/i);
+  assert.match(skillOf("filament-agents").body, /Codex Recents/);
+  assert.match(skillOf("filament-machines").body, /Codex Recents/);
+  assert.match(skillOf("filament-memory").body, /temporary session/);
 });
 
 // (fails before: yes — filament-agents said a card's parts in a line, and no step of making one by its labels)
@@ -332,11 +359,11 @@ test("filament-connectors says Library › Plugins & Connectors, and filament-to
   const pages = [
     {
       skill: "filament-connectors",
-      page: read(["library/plugins.js", "library/get-plugins.js", "library/plugin-sheet.js", "lib/mcp-list.js", "lib/mcp-details.js", "lib/connector-pick.js", "lib/show-for.js", "lib/where.js", "settings/mcp-servers.js", "settings/mcp-events.js"]),
+      page: read(["library/plugins.js", "library/get-plugins.js", "library/plugin-sheet.js", "lib/mcp-list.js", "lib/mcp-details.js", "lib/connector-pick.js", "lib/show-for.js", "lib/where.js", "settings/mcp-servers.js", "settings/mcp-events.js", "conversation/timeline.js"]),
       labels: [
         ...PLUGIN_TABS.map((t) => t.label),
         "Show for", "Event access…", "Allow webhooks", "Webhook URL", "Refresh", "Grant access", "Copy token", "Revoke", "Back to All chats", "Reset", "Import from other apps…", "Add connector", "Add a connector", "Not listed? Set one up by hand…", "Set up a connector by hand", "Paste JSON…", "More options", "Time limits", "Test", "Save",
-        "Test now", "Details…", "Edit…", "Plugin details…", "Undo", "Remove…", "Test again", "Edit its settings…", "Settings for", "Tools for Filament's agent", "On demand", "Always loaded", "Note for agents",
+        "Open connector", "Disable for", "Test now", "Details…", "Edit…", "Plugin details…", "Undo", "Remove…", "Test again", "Edit its settings…", "Settings for", "Tools for Filament's agent", "On demand", "Always loaded", "Note for agents",
         "Sign in", "Sign in here", "Paste the address…", "Sign in with another account…", "Sign out…", "Forget…", "Finish setup…", "Save and test",
         "On this computer", "See them", "Get plugins", "Refresh its list", "Add a marketplace…", "Add Anthropic's marketplace", "Open", "Add…", "Where it's on", "Turn off", "Turn on for…", "Values for", "Save values", "Check for updates", "Uninstall…", "Details",
       ],

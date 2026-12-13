@@ -1,6 +1,6 @@
 // @ts-check
 // The welcome tour (the owner's FTUE, rebuilt 11-05: "top-notch, covering every feature, configuring Filament step by
-// step"): a sheet in the window's middle, its ten steps on a rail at its left — Set up: Welcome, Connect a model,
+// step"): a sheet in the window's middle, its steps on a rail at its left — Set up: Welcome, Coding agents, BYOK,
 // Default model, How it asks, Memory, Your chats, Your work; Discover: Agents, Everything else; Start: Ready.
 // Each step says why it matters and writes the real setting through the routes Settings uses (and the command line's),
 // so what it sets is what Settings shows — Your chats (the owner's of 11-12) lists the other coding agents' single
@@ -46,9 +46,16 @@ export const WELCOME_STEPS = Object.freeze([
   {
     id: "connect",
     group: "Set up",
-    label: "Connect a model",
-    title: "Connect what you already use",
-    why: "Filament runs the coding agents you already pay for on your own sign-in, and any provider's models on its API key. One of either is enough to start.",
+    label: "Coding agents",
+    title: "Connect a coding agent",
+    why: "Use your existing subscription by signing in through a supported coding agent such as Claude Code or Codex. No provider API key is needed.",
+  },
+  {
+    id: "byok",
+    group: "Set up",
+    label: "BYOK (optional)",
+    title: "Bring your own key (BYOK)",
+    why: "This step is optional. If your coding agent is ready, choose Next to pick a default model. You can add a provider later in Settings.",
   },
   {
     id: "model",
@@ -259,8 +266,8 @@ export function noneSays(data) {
  * @typedef {{ step?: number, seen?: number[], folder?: string, chats?: boolean, picked?: Picks, agents: { now: () => any, listen: (fn: (list: any) => void) => () => void, keep: (list: any) => void },
  *   accounts: { rows: () => any[], listen: (fn: () => void) => () => void, check?: (upstream: string) => Promise<void> },
  *   signIn: (upstream: string, back: () => void) => void, install: (id: string, back: () => void) => void, onStep?: (i: number, id: string) => void,
- *   onDone?: (how: "finish" | "skip" | "close") => void, onExample?: (text: string) => void, onSettings?: (section: string) => void,
- *   onStart?: () => void, pickFolder?: (path?: string) => Promise<string | null>, folders?: () => string[],
+ *   onDone?: (how: "finish" | "skip" | "close") => void, onExample?: (text: string, folder: string) => void, onSettings?: (section: string) => void,
+ *   onStart?: (folder: string) => void, pickFolder?: (path?: string) => Promise<string | null>, folders?: () => string[],
  *   onSessions?: () => void, onToast?: (msg: string, kind?: string) => void }} WelcomeOpts
  */
 
@@ -284,11 +291,11 @@ export const FEATURES = Object.freeze([
   { id: "graph", area: "Plan and run", icon: "listTodo", title: "The task graph", line: "Work of more than one step is planned as tasks in their order, drawn live on the Plan tab beside the chat.", where: "Plan tab · Alt+5", example: "Plan the migration to the new API as a task graph before you start." },
   { id: "plan", area: "Plan and run", icon: "listTodo", title: "/plan", line: "The agent plans first and asks before it changes anything.", where: "The message box", example: "/plan add sign-in with GitHub" },
   { id: "parallel", area: "Plan and run", icon: "gitFork", title: "Tasks in parallel", line: "Tasks of the plan that can run at once go to side agents, each in its own worktree: the agent suggests them on a card, or starts them itself with Parallelize tasks on.", where: "The card in the chat · Settings › Experimental" },
-  { id: "flow", area: "Plan and run", icon: "repeat", title: "/flow", line: "A flow of steps the agents run in order, with checks between them.", where: "The message box", example: "/flow" },
+  { id: "flow", area: "Plan and run", icon: "repeat", title: "/workflow", line: "A workflow of steps the agents run in order, with checks between them.", where: "The message box", example: "/workflow" },
   { id: "goal", area: "Plan and run", icon: "rocket", title: "/goal", line: "A goal the agent drives toward round after round, until it is met or needs you.", where: "The message box", example: "/goal all tests pass on Windows" },
   { id: "steer", area: "Plan and run", icon: "messageSquare", title: "Send while it works", line: "Send while a turn runs: your message joins it at its next step. /steer-fork weighs it aside first.", where: "The message box, while a turn runs" },
   { id: "rewind", area: "Plan and run", icon: "history", title: "Rewind and fork", line: "Go back to an earlier message, its files too (/rewind, or Esc twice in an empty box); a fork tries another way from any turn.", where: "/rewind · Fork at this turn, Ctrl+Shift+F" },
-  { id: "btw", area: "Agents", icon: "plus", title: "Ask on the side", line: "A question or a job for another agent while the main one works; its answer waits in the Agents tab.", where: "Agents tab · Alt+A · /btw", example: "/btw what does the retry logic do?" },
+  { id: "btw", area: "Agents", icon: "plus", title: "Ask on the side", line: "Ask a read-only fork of this chat on the same model and effort. See its reply in Agents.", where: "Chat · /btw", example: "/btw what does the retry logic do?" },
   { id: "orchestrators", area: "Agents", icon: "crown", title: "Orchestrators", line: "Pick one under the model picker's Orchestrators tab: it leads the chat on the model behind it and hands the work to worker agents on the models you choose. Orchestrator builds; Bug Hunter finds bugs and checks them.", where: "The model picker · Orchestrators" },
   { id: "letters", area: "Agents", icon: "mail", title: "Letters", line: "The main agent and its sub-agents write each other while they work; a reply wakes the one that waits.", where: "The Agents tab" },
   { id: "threads", area: "Agents", icon: "messagesSquare", title: "Threads", line: "A chat's agent starts threads, chats of their own for big parts of the work: each one's state, its request and its last letter on a card, answered in place.", where: "The panes · Threads, while a chat has threads" },
@@ -425,7 +432,13 @@ export function openWelcome(o, io = {}) {
   let how = "close";
   /** The listeners a step drew with, undone as it is left. @type {(() => void)[]} */
   let offs = [];
+  /** A connection can finish after Next. Refresh only the controls on the current step. @type {(() => void) | null} */
+  let refreshConnections = null;
+  /** @type {((providers: any[] | null) => void) | null} */
+  let showProviders = null;
   const stop = () => {
+    refreshConnections = null;
+    showProviders = null;
     for (const off of offs.splice(0)) off();
   };
   /** What each step has set, said under its name on the rail. @type {Record<string, string>} */
@@ -510,6 +523,7 @@ export function openWelcome(o, io = {}) {
               "button",
               {
                 type: "button",
+                "aria-label": facts[st.id] ? `${st.label}, ${facts[st.id]}` : st.label,
                 class: `wel-step${i === at ? " on" : ""}${seen.has(i) && i !== at ? " done" : ""}`,
                 ...(i === at ? { "aria-current": "step" } : {}),
                 onclick: () => go(i),
@@ -521,6 +535,7 @@ export function openWelcome(o, io = {}) {
         ),
       ),
     );
+    rail.querySelector(".wel-step.on")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     prev.toggleAttribute("disabled", at === 0);
     next.textContent = at === N - 1 ? "Finish" : "Next";
     // The last step's own Start your first chat is the one to press: Finish steps back, and there is nothing to skip.
@@ -554,14 +569,14 @@ export function openWelcome(o, io = {}) {
 
   /** An example prompt, picked: it goes to the message box, and the tour closes. @param {string} text */
   const example = (text) =>
-    m("button", { type: "button", class: "wel-example", title: "Put it in the message box", onclick: () => { end("finish"); o.onExample?.(text); } }, text.startsWith("/") ? m("code", {}, text) : m("span", {}, text));
+    m("button", { type: "button", class: "wel-example", title: "Put it in the message box", onclick: () => { end("finish"); o.onExample?.(text, folder); } }, text.startsWith("/") ? m("code", {}, text) : m("span", {}, text));
   /** A section of a step: its heading, its words, what it holds. @param {string} title @param {string} lead @param {...any} kids */
   const part = (title, lead, ...kids) => m("div", { class: "wel-part" }, m("h4", {}, title), lead ? m("p", { class: "wel-lead" }, lead) : null, ...kids);
 
   // What the rail says before a step is opened: what answers, where new chats start, how they ask, memory.
   /** @param {any} r `GET /start` */
   const connectFact = (r) => {
-    if (r?.connected) note("connect", r.connected.ok ? count(Number(r.connected.models) || 0, "model") : unlistedOf(r.connected).length ? "Models not listed yet" : "Nothing yet");
+    if (r?.connected) note("welcome", r.connected.ok ? count(Number(r.connected.models) || 0, "model") : unlistedOf(r.connected).length ? "Models not listed yet" : "Nothing yet");
     if (r?.memory && !(r.memory.enabled && facts.memory?.startsWith("On"))) note("memory", r.memory.enabled ? "On" : "Off");
   };
   /**
@@ -631,7 +646,17 @@ export function openWelcome(o, io = {}) {
     const lv = name ? levelOf(name) : "";
     note("model", name ? `${modelName(name)}${lv ? ` · ${levelWords(lv)}` : ""}` : "");
   };
-  void call("/start").then(connectFact, () => {});
+  // The rail outlives the page that asked. A slower reply must not undo a newer one.
+  let startRead = 0, startShown = 0;
+  const readStartFacts = async () => {
+    const n = ++startRead;
+    const r = await call("/start");
+    if (n > startShown && s.el.isConnected) {
+      startShown = n;
+      connectFact(r);
+    }
+    return r;
+  };
   void call("/defaults/settings").then((d) => modeFact(String(d?.flat?.["loop.permissions"] || "edit")), () => {});
   // The families, so the rail names the model as its picker does — not by an id that spells its level.
   void call("/models?all=1").then((c) => {
@@ -678,6 +703,61 @@ export function openWelcome(o, io = {}) {
   // Back from a sign-in's sheet (`aside`): the note the rail had, and a run under way, are read again.
   if (o.chats) readChats();
 
+  /** Both connection pages show the total across agents and providers. @param {HTMLElement} box @param {string} empty */
+  const connectionStatus = (box, empty) => {
+    const status = m("div", { class: "wel-status", role: "status" }, "Checking what can answer…");
+    box.append(status);
+    let reading = 0;
+    const readStart = () => {
+      if (!box.isConnected) return;
+      const n = ++reading;
+      void readStartFacts().then((r) => {
+        if (n !== reading || !box.isConnected) return;
+        const c = r?.connected || {};
+        const unlisted = unlistedOf(c);
+        status.hidden = false;
+        status.className = `wel-status ${c.ok ? "ok" : "warn"}`;
+        if (c.ok) status.textContent = `✓ Filament can answer on ${count(Number(c.models) || 0, "model")}. Go on, or connect more.`;
+        else if (unlisted.length) status.replaceChildren(...unlistedLine(unlisted, readStart));
+        else status.textContent = empty;
+      }, () => {
+        if (n === reading && box.isConnected) status.hidden = true;
+      });
+    };
+    refreshConnections = readStart;
+    readStart();
+    return readStart;
+  };
+  let providerRead = 0;
+  const readProviders = () => {
+    const n = ++providerRead;
+    void call("/upstreams").then((r) => {
+      if (n !== providerRead || !s.el.isConnected) return;
+      const keys = (r?.upstreams || []).filter((/** @type {any} */ u) => !u.agent && (u.key?.stored || u.provider?.keyless));
+      note("byok", keys.length ? count(keys.length, "provider") : "");
+      showProviders?.(keys);
+    }, () => {
+      if (n === providerRead && s.el.isConnected) showProviders?.(null);
+    });
+  };
+  /** @param {any[]} entries */
+  const connectedAgents = (entries) => entries.filter((e) => e.state === "connected");
+  const agentFact = () => {
+    const entries = o.agents.now()?.entries;
+    if (!entries) return "Not read";
+    const n = connectedAgents(entries).length;
+    const words = n ? `${n} connected` : "";
+    note("connect", words);
+    return words || "None connected";
+  };
+  const connectionFinished = (provider = false) => {
+    if (!s.el.isConnected) return;
+    if (provider) readProviders();
+    else agentFact();
+    if (refreshConnections) refreshConnections();
+    else void readStartFacts().catch(() => {});
+  };
+
   /** @type {Record<string, (box: HTMLElement) => void>} */
   const PAGES = {
     // ① What Filament is, and what the tour sets.
@@ -694,62 +774,34 @@ export function openWelcome(o, io = {}) {
       );
     },
 
-    // ② The coding agents you already use, connected and signed in here — or a provider's key, added and tried.
+    // ② The coding agents you already use, connected and signed in here.
     connect(box) {
-      const status = m("div", { class: "wel-status", role: "status" }, "Checking what can answer…");
-      let reading = 0;
-      /** What can answer now (`GET /start`): the banner, and the rail. */
-      const readStart = () => {
-        const n = ++reading;
-        void call("/start").then((r) => {
-          if (n !== reading || !box.isConnected) return;
-          connectFact(r);
-          const c = r?.connected || {};
-          const unlisted = unlistedOf(c);
-          status.className = `wel-status ${c.ok ? "ok" : "warn"}`;
-          if (c.ok) status.textContent = `✓ Filament can answer on ${count(Number(c.models) || 0, "model")}. Go on, or connect more.`;
-          else if (unlisted.length) status.replaceChildren(...unlistedLine(unlisted, readStart));
-          else status.textContent = "Nothing can answer yet: connect a coding agent or add a provider's key below — either is enough.";
-        }, () => {
-          if (n === reading && box.isConnected) status.hidden = true;
-        });
-      };
-      readStart();
-
+      const readStart = connectionStatus(box, "Nothing can answer yet. Connect an agent here or choose Next to use a provider key.");
       const list = m("div", { class: "wel-rows" }, m("p", { class: "wel-muted" }, "Looking for your coding agents…"));
       // The agents not on this computer, folded: kept across repaints, so one opened stays open.
       const moreRows = m("div", { class: "wel-rows" });
       const moreCount = m("span", {});
       const more = /** @type {HTMLDetailsElement} */ (m("details", { class: "wel-more", hidden: "" }, m("summary", {}, moreCount), moreRows));
       const look = button({ label: "Look again", variant: "ghost", size: "sm", onClick: () => void call("/coding-agents").then((l) => o.agents.keep(l), (e) => o.onToast?.(e.message, "err")) });
-      const have = m("div", { class: "wel-rows" });
-      const form = m("div", { class: "wel-form" }, m("p", { class: "wel-muted" }, "Reading the providers…"));
-      const said = m("p", { class: "wel-said", role: "status" });
       box.append(
-        status,
         m("section", { class: "wel-agents wel-part" },
           m("div", { class: "wel-titled" }, m("h4", {}, "Your coding agents"), look),
-          m("p", { class: "wel-lead" }, "Claude Code, Codex, Cursor, Antigravity… run here on your own sign-in, so no key is needed for them."),
           list,
           more),
-        m("section", { class: "wel-keys wel-part" },
-          m("h4", {}, "Or your own key"),
-          m("p", { class: "wel-lead" }, "Any provider's API key, or the address of a server that speaks OpenAI's or Anthropic's API: a gateway, a router, a model server on your network. Pick one, and Filament tries it as it is added."),
-          have,
-          form,
-          said),
       );
       /** The accounts being asked who is signed in, and those asked once already while the step shows. */
       const checking = new Set();
       const asked = new Set();
-      /** The agents connected when the banner was last read: one more, or one less, reads it again. */
-      let connected = "";
+      /** The agents connected when the banner was last read. @type {string | null} */
+      let connected = null;
       const paint = () => {
         const entries = o.agents.now()?.entries || [];
         const rows = o.accounts.rows() || [];
-        const now = entries.filter((e) => e.state === "connected").map((e) => e.id).join(",");
+        const active = connectedAgents(entries);
+        const now = active.map((e) => e.id).join(",");
         if (now !== connected) {
-          if (connected) readStart();
+          if (connected !== null) readStart();
+          agentFact();
           connected = now;
         }
         if (!entries.length) return void list.replaceChildren(m("p", { class: "wel-muted" }, "Looking for your coding agents…"));
@@ -766,7 +818,7 @@ export function openWelcome(o, io = {}) {
         }
         const mine = entries.filter((e) => e.installing || e.state === "connected" || e.state === "ready" || e.state === "off");
         const others = entries.filter((e) => !mine.includes(e));
-        list.replaceChildren(...(mine.length ? mine.map(row) : [m("p", { class: "wel-muted" }, "None of them is on this computer yet: install one below.")]));
+        list.replaceChildren(...(mine.length ? mine.map(row) : [m("p", { class: "wel-muted" }, "No coding agents found. Install one below or choose Next to use a provider.")]));
         moreRows.replaceChildren(...others.map(row));
         moreCount.textContent = `More coding agents (${others.length})`;
         more.hidden = !others.length;
@@ -784,8 +836,12 @@ export function openWelcome(o, io = {}) {
                   variant: act.kind === "sign-in" ? "default" : "ghost",
                   size: "sm",
                   onClick: () => {
-                    if (act.kind === "connect") void call(`/coding-agents/${encodeURIComponent(e.id)}/connect`, { method: "POST" }).then((l) => o.agents.keep(l), (err) => o.onToast?.(err.message, "err"));
-                    else if (act.kind === "sign-in") aside((back) => o.signIn(String(act.upstream), back));
+                    if (act.kind === "connect") {
+                      void call(`/coding-agents/${encodeURIComponent(e.id)}/connect`, { method: "POST" }).then((l) => {
+                        o.agents.keep(l);
+                        if (!box.isConnected) connectionFinished();
+                      }, (err) => o.onToast?.(err.message, "err"));
+                    } else if (act.kind === "sign-in") aside((back) => o.signIn(String(act.upstream), back));
                     else if (act.kind === "install") aside((back) => o.install(e.id, back));
                   },
                 });
@@ -794,15 +850,29 @@ export function openWelcome(o, io = {}) {
       };
       offs.push(o.agents.listen(paint), o.accounts.listen(paint));
       paint();
+    },
 
-      const paintHave = () =>
-        void call("/upstreams").then((r) => {
-          const keys = (r?.upstreams || []).filter((u) => !u.agent && (u.key?.stored || u.provider?.keyless));
-          // A key short enough to mask whole reads as dots alone, like a spinner: said in words.
-          const saved = (/** @type {any} */ u) => `✓ Key saved${/\w/.test(String(u.key?.masked || "")) ? ` · ${u.key.masked}` : ""}`;
-          have.replaceChildren(...keys.map((u) => m("div", { class: "wel-row wel-signed-in" }, m("span", { class: "wel-row-name" }, u.name || u.id), m("span", { class: "wel-row-state" }, u.provider?.keyless ? "No key needed" : saved(u)))));
-        }, () => {});
-      paintHave();
+    // ③ A provider's key or a compatible server.
+    byok(box) {
+      connectionStatus(box, "Nothing can answer yet. Add a provider here or choose Previous to connect a coding agent.");
+      const have = m("div", { class: "wel-rows" });
+      const form = m("div", { class: "wel-form" }, m("p", { class: "wel-muted" }, "Reading the providers…"));
+      const said = m("p", { class: "wel-said", role: "status" });
+      box.append(
+        m("section", { class: "wel-keys wel-part" },
+          m("h4", {}, "Providers and compatible servers"),
+          m("p", { class: "wel-lead" }, "Choose a provider to add its API key, or enter the address of an OpenAI or Anthropic compatible server. Filament tests the connection when you add it."),
+          have,
+          form,
+          said),
+      );
+      showProviders = (keys) => {
+        if (!keys) return;
+        // A key short enough to mask whole reads as dots alone, like a spinner: said in words.
+        const saved = (/** @type {any} */ u) => `✓ Key saved${/\w/.test(String(u.key?.masked || "")) ? ` · ${u.key.masked}` : ""}`;
+        have.replaceChildren(...keys.map((u) => m("div", { class: "wel-row wel-signed-in" }, m("span", { class: "wel-row-name" }, u.name || u.id), m("span", { class: "wel-row-state" }, u.provider?.keyless ? "No key needed" : saved(u)))));
+      };
+      readProviders();
       void call("/providers").then((r) => {
         // Every key Filament takes, as Settings › Providers' Add a provider lists it (the owner's of 12-05): the
         // compatible addresses, OpenAI, Anthropic and Google Gemini first, the rest by name; each tile the sheet's own.
@@ -901,13 +971,11 @@ export function openWelcome(o, io = {}) {
             const id = String(made?.upstream?.id || prefix);
             said.textContent = `Added ${p.name} as "${id}" — trying it…`;
             /** @type {any} */
-            const t = await call(`/upstreams/${encodeURIComponent(id)}/test`);
+            const t = await call(`/upstreams/${encodeURIComponent(id)}/test`).finally(() => connectionFinished(true));
             said.textContent = t?.ok
               ? `✓ ${id} answers${t.ms != null ? ` in ${t.ms} ms` : ""}${Number.isFinite(t.models) ? `: ${t.models} model${t.models === 1 ? "" : "s"}` : ""}.`
               : `✗ ${id} did not answer: ${t?.error || `HTTP ${t?.status}`}`;
             said.className = `wel-said ${t?.ok ? "ok" : "bad"}`;
-            paintHave();
-            readStart();
           } catch (/** @type {any} */ e) {
             said.textContent = `✗ ${e?.message || e}`;
             said.className = "wel-said bad";
@@ -919,12 +987,14 @@ export function openWelcome(o, io = {}) {
       }, (e) => form.replaceChildren(m("p", { class: "wel-said bad" }, `The providers did not read: ${e.message}`)));
     },
 
-    // ③ The model new chats start on, and its effort: Settings › General's New chats start on, the composer's tuning.
+    // ④ The model new chats start on, and its effort: Settings › General's New chats start on, the composer's tuning.
     model(box) {
       /** The catalogue the picker lists, read as this step opens. */
       const cat = { models: /** @type {any[]} */ ([]), families: /** @type {any[]} */ ([]) };
       const catalogue = { models: () => cat.models, families: () => cat.families, accounts: () => o.accounts.rows() || [] };
       const said = m("p", { class: "wel-said", role: "status" });
+      // Read the saved effort once. Relisting models must leave a choice made here alone.
+      let defaults = io.pref ? null : call("/defaults/settings").catch(() => null);
       const shown = () => pref.get() || pref.last();
       const words = () => (pref.get() ? "Every new chat starts on it." : pref.last() ? "The message box's model now: choose one, and every new chat starts on it." : "None chosen yet: choose one, and every new chat starts on it.");
       /** A choice kept for the data folder: one the server refused is said where the step says what it did, and the
@@ -964,6 +1034,7 @@ export function openWelcome(o, io = {}) {
           // What the message box starts on, so its own chip.
           tuning: true,
           onPick: (level) => {
+            defaults = null;
             const was = shown();
             const at = modelAt(was);
             // A level that runs capped without extended thinking turns thinking on with it, as the composer's pick does.
@@ -993,32 +1064,45 @@ export function openWelcome(o, io = {}) {
         said,
         m("p", { class: "wel-muted" }, "Settings › General keeps where new chats start."),
       );
-      // Your defaults read with the models, where they are the ones it sets: a tour opened before the page first read
-      // them shows their effort, not Default.
-      void Promise.all([call("/models?all=1"), call("/state").catch(() => null), io.pref ? null : call("/defaults/settings").catch(() => null)]).then(([c, st, d]) => {
-        if (!box.isConnected) return;
-        const kept = d?.flat?.["model.effort"];
-        if (d) state.newChatEffort = typeof kept === "string" && kept ? kept : null;
-        cat.models = withProviders(c?.models || c?.data || [], st);
-        cat.families = c?.families || [];
-        if (!cat.models.length) {
-          const none = m("div", { class: "wel-status warn" }, "Nothing can answer yet, so there is no model to choose: connect a coding agent or add a key first.");
-          holder.replaceChildren(none, button({ label: "Connect a model", variant: "default", onClick: () => go(1) }));
-          // Set up, its models never listed: the click that lists them, and the step drawn again with them.
-          void call("/start").then((r) => {
-            const unlisted = unlistedOf(r?.connected);
-            if (unlisted.length && box.isConnected) none.replaceChildren(...unlistedLine(unlisted, () => box.isConnected && go(at)));
-          }, () => {});
-          return;
+      let reading = 0;
+      const readModels = async () => {
+        const n = ++reading;
+        try {
+          const [c, st, d] = await Promise.all([call("/models?all=1"), call("/state").catch(() => null), defaults]);
+          if (n !== reading || !box.isConnected) return;
+          if (defaults && d) {
+            defaults = null;
+            const kept = d.flat?.["model.effort"];
+            state.newChatEffort = typeof kept === "string" && kept ? kept : null;
+          }
+          cat.models = withProviders(c?.models || c?.data || [], st);
+          cat.families = c?.families || [];
+          if (!cat.models.length) {
+            const none = m("div", { class: "wel-status warn" }, "Nothing can answer yet. Connect a coding agent or add a provider to choose a model.");
+            holder.replaceChildren(none, m("div", { class: "wel-line" },
+              button({ label: "Connect a coding agent", variant: "default", onClick: () => go(stepAt("connect")) }),
+              button({ label: "Bring your own key", variant: "ghost", onClick: () => go(stepAt("byok")) })));
+            // Set up, its models never listed: the click that lists them, and the step drawn again with them.
+            void call("/start").then((r) => {
+              const unlisted = unlistedOf(r?.connected);
+              if (unlisted.length && box.isConnected) none.replaceChildren(...unlistedLine(unlisted, () => box.isConnected && go(at)));
+            }, () => {});
+            return;
+          }
+          families = cat.families;
+          if (!row.row.isConnected) holder.replaceChildren(row.row);
+          row.relist();
+          row.show(shown(), words(), levelOf(shown()));
+          modelFact();
+        } catch (/** @type {any} */ e) {
+          if (n === reading && box.isConnected) holder.replaceChildren(m("p", { class: "wel-said bad" }, `The models did not read: ${e?.message || e}`));
         }
-        families = cat.families;
-        row.relist();
-        row.show(shown(), words(), levelOf(shown()));
-        modelFact();
-      }, (e) => holder.replaceChildren(m("p", { class: "wel-said bad" }, `The models did not read: ${e?.message || e}`)));
+      };
+      refreshConnections = () => { void readStartFacts().catch(() => {}); void readModels(); };
+      void readModels();
     },
 
-    // ④ What the agent may do on its own: the four modes, Settings › Permissions' New chats start in.
+    // ⑤ What the agent may do on its own: the four modes, Settings › Permissions' New chats start in.
     asks(box) {
       const cards = m("div", { class: "wel-modes", role: "radiogroup", "aria-label": "New chats start in" }, m("p", { class: "wel-muted" }, "Reading how new chats start…"));
       const said = m("p", { class: "wel-said", role: "status" });
@@ -1074,7 +1158,7 @@ export function openWelcome(o, io = {}) {
       }, (e) => box.isConnected && cards.replaceChildren(m("p", { class: "wel-said bad" }, `How new chats start did not read: ${e?.message || e}`)));
     },
 
-    // ⑤ Memory, the model it learns with, its engine — and chats named by that model.
+    // ⑥ Memory, the model it learns with, its engine — and chats named by that model.
     memory(box) {
       const state = m("div", { class: "wel-rows" }, m("p", { class: "wel-muted" }, "Reading memory…"));
       box.append(
@@ -1202,7 +1286,7 @@ export function openWelcome(o, io = {}) {
       void paint();
     },
 
-    // ⑥ The chats you had in other coding agents, chosen and brought in from here (the owner's of 11-12: "it should
+    // ⑦ The chats you had in other coding agents, chosen and brought in from here (the owner's of 11-12: "it should
     // show the individual chat that one can select or select all to bring in"): the single chats a run could bring,
     // by agent, each with its tick, none chosen at first; the chosen ones come in as one run of Settings › Import's —
     // its bar and Stop —, and how far back the list reaches and whether memory reads what comes in are that page's
@@ -1383,7 +1467,7 @@ export function openWelcome(o, io = {}) {
       readChats();
     },
 
-    // ⑦ A project folder to work in.
+    // ⑧ A project folder to work in.
     work(box) {
       const here = m("div", { class: "wel-rows" });
       box.append(part("A project folder", keysIn("Open the folder of a project you work on: your first chat starts there. Ctrl+O opens another one any time."), here));
@@ -1407,7 +1491,7 @@ export function openWelcome(o, io = {}) {
       paintFolder();
     },
 
-    // ⑧ Who works in a chat, and whom your agent may bring in by itself: Library › Agents' ticks.
+    // ⑨ Who works in a chat, and whom your agent may bring in by itself: Library › Agents' ticks.
     team(box) {
       const agents = m("div", { class: "wel-rows" }, m("p", { class: "wel-muted" }, "Reading your agents…"));
       box.append(
@@ -1455,7 +1539,7 @@ export function openWelcome(o, io = {}) {
       }, (e) => box.isConnected && agents.replaceChildren(m("p", { class: "wel-said bad" }, `Your agents did not read: ${e?.message || e}`)));
     },
 
-    // ⑨ The rest of Filament, by area, each with where it is and an example where one fits.
+    // ⑩ The rest of Filament, by area, each with where it is and an example where one fits.
     discover(box) {
       const areas = ["All", ...new Set(FEATURES.map((f) => f.area))];
       let area = "All";
@@ -1474,10 +1558,10 @@ export function openWelcome(o, io = {}) {
       paint();
     },
 
-    // ⑩ What was set, each with its way back, and the first chat.
+    // ⑪ What was set, each with its way back, and the first chat.
     ready(box) {
       const list = m("div", { class: "wel-summary" }, m("p", { class: "wel-muted" }, "Reading what you set…"));
-      const start = button({ label: "Start your first chat", variant: "default", onClick: () => { end("finish"); o.onStart?.(); } });
+      const start = button({ label: "Start your first chat", variant: "default", onClick: () => { end("finish"); o.onStart?.(folder); } });
       box.append(
         list,
         m("div", { class: "wel-cta" }, start),
@@ -1486,12 +1570,12 @@ export function openWelcome(o, io = {}) {
       );
       // Come here by Next, the keys go on to the first chat: a second Enter would have pressed Finish, starting none.
       if (globalThis.document?.activeElement === next) start.focus();
-      /** @param {string} label @param {string} value @param {string} id @param {boolean} [warn] */
-      const line = (label, value, id, warn = false) =>
-        m("div", { class: `wel-row${warn ? " wel-warn" : ""}`, "data-step": id },
+      /** @param {string} label @param {string} value @param {string} id */
+      const line = (label, value, id) =>
+        m("div", { class: "wel-row", "data-step": id },
           m("span", { class: "wel-row-name" }, label),
           m("span", { class: "wel-row-state" }, value),
-          button({ label: "Change", variant: "ghost", size: "sm", onClick: () => go(WELCOME_STEPS.findIndex((st) => st.id === id)) }));
+          button({ label: "Change", variant: "ghost", size: "sm", onClick: () => go(stepAt(id)) }));
       // The chats brought in, as the rail says them — read here where Your chats was never opened, and kept up as a run moves.
       const chatsLine = () => (chats.st.data ? chatsFact(chats.st.data, chats.st.run.import) : chats.st.failed ? "Not read" : "Looking for them…");
       shows = () => {
@@ -1500,28 +1584,47 @@ export function openWelcome(o, io = {}) {
       };
       offs.push(() => { shows = () => {}; });
       if (!chats.st.data && !chats.st.failed) readChats();
-      void Promise.all([call("/start").catch(() => null), call("/defaults/settings").catch(() => null)]).then(([st, d]) => {
-        if (!box.isConnected) return;
-        connectFact(st);
+      const agents = line("Coding agents", agentFact(), "connect");
+      offs.push(o.agents.listen(() => {
+        const state = agents.querySelector(".wel-row-state");
+        if (state) state.textContent = agentFact();
+      }));
+      const providers = line("BYOK (optional)", "Reading…", "byok");
+      showProviders = (keys) => {
+        const state = providers.querySelector(".wel-row-state");
+        if (state) state.textContent = !keys ? "Not read" : keys.length ? count(keys.length, "provider") : "None added";
+      };
+      readProviders();
+      let reading = 0;
+      const readSummary = async () => {
+        const n = ++reading;
+        const [st, d] = await Promise.all([readStartFacts().catch(() => null), call("/defaults/settings").catch(() => null)]);
+        if (n !== reading || !box.isConnected) return;
         if (st?.memory?.enabled && st.memory.learnsWith && !st.memory.chosen) note("memory", `On · ${modelName(st.memory.learnsWith)}`);
         const c = st?.connected;
         const mode = MODES.find((x) => x.id === String(d?.flat?.["loop.permissions"] || "edit"));
         const name = pref.get() || pref.last();
         const lv = name ? levelOf(name) : "";
         const mem = st?.memory;
+        const available = c ? (c.ok ? `${count(Number(c.models) || 0, "model")} can answer` : unlistedOf(c).length ? `${listed(unlistedOf(c))}: models not listed yet` : "Nothing can answer yet") : "Not read";
         list.replaceChildren(
-          line("Models", c ? (c.ok ? `${count(Number(c.models) || 0, "model")} can answer` : unlistedOf(c).length ? `${listed(unlistedOf(c))}: models not listed yet` : "Nothing can answer yet") : "Not read", "connect", !!c && !c.ok),
+          m("p", { class: c && !c.ok ? "wel-status warn" : "wel-muted" }, available),
+          agents,
+          providers,
           line("New chats start on", name ? `${modelName(name)}${lv ? ` · ${levelWords(lv)} effort` : ""}${pref.get() ? "" : " (until you choose one)"}` : "The model you pick in the chat", "model"),
           line("How it asks", mode ? mode.label : "Not read", "asks"),
           line("Memory", mem ? (mem.enabled ? `On${!mem.learnsWith ? ", no model for it yet" : mem.chosen ? ", learning with each chat's own model" : `, learning with ${modelName(mem.learnsWith)}`}` : "Off") : "Not read", "memory"),
           line("Your chats", chatsLine(), "import"),
-          line("First chat in", folder || "No folder yet: Change picks one, or your first chat asks", "work"),
+          line("First chat in", folder || "No Project. Choose Change to pick a folder.", "work"),
         );
-      });
+      };
+      refreshConnections = () => void readSummary();
+      void readSummary();
     },
   };
 
   go(at);
+  if (!startRead) void readStartFacts().catch(() => {});
   // The sheet focuses its ×; the way on is Next, which Enter presses.
   next.focus();
   return { close: () => s.close(), go, step: () => at };

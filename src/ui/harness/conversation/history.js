@@ -593,6 +593,17 @@ export function cardStands(turns, turn) {
   return i >= 0 && !list.slice(i + 1).some(personsOwn);
 }
 
+/** Account news can arrive before the transcript read that it supersedes.
+ * @param {any} turn @param {any} row */
+export function takeAccountReceipt(turn, row) {
+  if (row.accountChoice) turn.accountChoice = row.accountChoice;
+  if (row.accountRecoveryOf) turn.accountRecoveryOf = row.accountRecoveryOf;
+  const saved = turn.accountRecovery;
+  const next = row.accountRecovery;
+  if (next && (!saved || (saved.state !== "continued" && (next.revision || 0) > (saved.revision || 0))))
+    turn.accountRecovery = next;
+}
+
 /**
  * The chat's turns after a hydrate, in turn order: the server's, except where this page keeps its own drawn copy
  * (`keptPageTurns`). Another tab's turn can follow one this page sent (decision 22), so the page's own turns are not
@@ -620,6 +631,9 @@ export function mergedTurns(pageTurns, serverTurns) {
     // Its question left unanswered since it was drawn — the person went on with a coding agent, here or in another tab:
     // the server's mark, which the footer says.
     if (s.unanswered) t.unanswered = s.unanswered;
+    takeAccountReceipt(t, s);
+    if (s.steerMove && (!t.steerMove || t.steerMove.status === "pending")) t.steerMove = s.steerMove;
+    if (s.receivedSteers) t.receivedSteers = s.receivedSteers;
   }
   // A turn the page gave way to the server's copy of is drawn from it.
   const taken = new Set(mine.map((t) => served.get(t)).filter(Boolean));
@@ -694,6 +708,8 @@ export function transcriptTurns(transcript, was = null) {
       return old;
     }
     const made = madeTurn(t, i, ids);
+    const previous = had.get(t.turnId);
+    if (previous?.accountRecovery) takeAccountReceipt(made, { accountRecovery: previous.accountRecovery });
     madeOf.set(made, { raw: t, next, read });
     return made;
   });
@@ -820,6 +836,8 @@ export function transcriptTurns(transcript, was = null) {
       blocks: t.command ? [] : tail.blocks,
       commandText: t.command ? textOf(t.final?.content) : null,
       steers: [],
+      ...(t.steerMove ? { steerMove: t.steerMove } : {}),
+      ...(t.receivedSteers?.length ? { receivedSteers: t.receivedSteers } : {}),
       segments: [],
       toolCalls: tally ? tally.calls + tail.toolCalls : undefined,
       toolLegs: tally ? tally.legs + tail.toolLegs : undefined,
@@ -843,6 +861,9 @@ export function transcriptTurns(transcript, was = null) {
       client: t.client || null,
       clientLabel: t.clientLabel || null,
       facts: t.facts || null,
+      ...(t.accountChoice ? { accountChoice: t.accountChoice } : {}),
+      ...(t.accountRecovery ? { accountRecovery: t.accountRecovery } : {}),
+      ...(t.accountRecoveryOf ? { accountRecoveryOf: t.accountRecoveryOf } : {}),
       card: t.card || null,
       window: t.window || null,
       // The work the transcript held back: how many messages it has, where the next stretch begins (null: all of it
@@ -943,6 +964,14 @@ export function heldWords(held) {
   if (held.failed) return { text: `This turn's work could not be read: ${held.failed}`, action: "Try again" };
   if (held.reading || !held.next) return { text: held.next ? "Reading more of this turn's work…" : "Reading this turn's work…", action: "" };
   return { text: `${n(held.next)} of ${n(held.total)} steps of this turn's work are shown.`, action: "Show more" };
+}
+
+/** Speed belongs to the last visible exchange even if it measured no tokens.
+ * @param {any[]} turns @param {string} upstream */
+export function lastReplySpeed(turns, upstream) {
+  const reply = turns?.findLast((t) => !t.rewound && !t.command && !unsent(t) && !["streaming", "open", "paused"].includes(t.status));
+  if (reply?.facts) return reply.facts.upstream === upstream ? reply.facts.codexSpeed ?? null : null;
+  return reply?.rec?.upstream === upstream ? reply?.rec?.acp?.codexSpeed ?? null : null;
 }
 
 /**

@@ -323,6 +323,8 @@ export function foldTurnFacts(prev, rec, { own = false, round = false } = {}) {
       // `answeredAs`) both names — with the words Filament said under the turn (`said`) on the turn that said them.
       if (rec.acp?.agentModel) f.agentModel = String(rec.acp.agentModel);
       else delete f.agentModel;
+      if (rec.acp?.codexSpeed) f.codexSpeed = rec.acp.codexSpeed;
+      else delete f.codexSpeed;
       const other = rec.acp?.otherModel;
       if (other?.chosen && other?.answered) f.otherModel = { chosen: String(other.chosen), answered: String(other.answered), ...(other.said ? { said: String(other.said) } : {}) };
       else delete f.otherModel;

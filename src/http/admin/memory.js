@@ -282,6 +282,11 @@ export function memoryRoutes(a) {
   };
   /** Each project's folder, by its id, as the list reads them now. @returns {Map<string, string>} */
   const projectFolders = () => new Map((memory.projects() || []).map((/** @type {any} */ p) => [String(p.id), String(p.cwd || "")]));
+  /** Mark only Filament's own project, even if another has its name. @param {any[]} rows */
+  const markOutside = (rows) => {
+    const id = a.everything?.projectId?.();
+    return id ? rows.map((p) => p?.id === id ? { ...p, outside: true } : p) : rows;
+  };
   /**
    * Each turn's changes answers, kept while what they rest on holds (`turnBasis`): every tree card reads its turn's first
    * rows, the command center its newest turn's whole, and one turn's read was 65 s of git (the owner's of 11-17). The
@@ -542,9 +547,10 @@ export function memoryRoutes(a) {
           agentsOf: agentsName,
         }));
         // `remotes=1`: each with its repository's remote's key (`withRemotes`), as another machine's app lists them.
-        if (q.get("remotes") !== "1") return sendJson(r.res, 200, { sessions });
+        const outsideProject = q.get("outside") === "1" ? a.everything?.projectId?.() : undefined;
+        if (q.get("remotes") !== "1") return sendJson(r.res, 200, { sessions, outsideProject });
         const folders = projectFolders();
-        return sendJson(r.res, 200, { sessions: await withRemotes(sessions, (s) => folders.get(String(s.project ?? "")) || String(s.cwd || "")) });
+        return sendJson(r.res, 200, { outsideProject, sessions: await withRemotes(sessions, (s) => folders.get(String(s.project ?? "")) || String(s.cwd || "")) });
       }),
     ],
     // What memory did for one turn (HarnessV3-Memory M6-1): what it showed, said at the calls, filed and asks.
@@ -690,8 +696,17 @@ export function memoryRoutes(a) {
       "/memory/sessions/:id/move",
       guard(async (r) => {
         const b = await r.json();
-        if (!b?.project) return sendJson(r.res, 400, { error: "project is required" });
-        return sendJson(r.res, 200, memory.moveSession(r.params.id, String(b.project)));
+        // Clients send "to" because older servers immediately moved a chat on seeing "project", even for a preview.
+        if (b?.to !== undefined) {
+          if (b.project !== undefined || typeof b.to !== "string" || !b.to.trim()) return sendJson(r.res, 400, { error: "Choose one destination." });
+          b.project = b.to;
+        }
+        try {
+          return sendJson(r.res, 200, await a.sessions.moveProject(r.params.id, b, a.everything));
+        } catch (/** @type {any} */ e) {
+          if (Number.isInteger(e?.status)) return sendJson(r.res, e.status, { error: e.message });
+          throw e;
+        }
       }),
     ],
     [
@@ -714,7 +729,7 @@ export function memoryRoutes(a) {
       "/memory/projects",
       // `remotes=1`: each with its repository's remote's key (`withRemotes`).
       guard(async (r) => {
-        const projects = memory.projects();
+        const projects = markOutside(memory.projects() || []);
         if (r.url.searchParams.get("remotes") !== "1") return sendJson(r.res, 200, { projects });
         return sendJson(r.res, 200, { projects: await withRemotes(projects || [], (p) => String(p.cwd || "")) });
       }),
@@ -743,7 +758,8 @@ export function memoryRoutes(a) {
       guard(async (r) => {
         const b = await r.json();
         const paths = (Array.isArray(b?.paths) ? b.paths : []).slice(0, 64).map((p) => String(p || "").trim());
-        return sendJson(r.res, 200, { projects: memory.projectsOf(paths.map((p) => (isAbsolute(p) && !networkShare(p) ? p : ""))) });
+        const projects = memory.projectsOf(paths.map((p) => (isAbsolute(p) && !networkShare(p) ? p : "")));
+        return sendJson(r.res, 200, { projects: markOutside(projects) });
       }),
     ],
     // Everything (the owner's of 10-30): the folder of Filament's own a chat outside any project works in, and its

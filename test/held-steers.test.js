@@ -108,7 +108,7 @@ describe("the page's wiring", () => {
     const queues = send.indexOf("!agentTakesWords(chat.live.steer)");
     assert.ok(queues > 0 && queues < send.indexOf("if (chat.live && chat.live.runId && !chat.live.turn.paused) {"));
     // A veto too, where the agent's run says it hears one (k2: its hook before a call carries it).
-    assert.match(send, /const kind = modifier === "veto" && \(!agentTurn \|\| chat\.live\.vetoes === true\) \? "veto" : "note";\s+(?:\/\/[^\n]*\s+|const (?:interrupt|how|images|files|over) = [^\n]*\s+|: [^\n]*\s+|if \(attachments\.length [^\n]*\s+return refuse\([^\n]*\s+)*try \{\s+const out = await steerPost/, "a coding agent's turn takes notes: Ctrl+Enter is one too");
+    assert.match(send, /const kind = modifier === "veto" && \(!agentTurn \|\| chat\.live\.vetoes === true\) \? "veto" : "note";\s+(?:\/\/[^\n]*\s+|const (?:interrupt|how|images|files|over) = [^\n]*\s+|: [^\n]*\s+|if \(attachments\.length [^\n]*\s+return refuse\([^\n]*\s+)*const source = chat\.live\.turn;\s+try \{\s+const out = await steerPost/, "a coding agent's turn takes notes: Ctrl+Enter is one too");
     // (fails before: yes — found by the Bug Hunter, 10-19: a team's result held here was said sent at once, its card's
     // Send gone, though no run had read it yet) It is held with its result and the person's own words, and said sent
     // only once the run takes it.

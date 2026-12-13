@@ -71,7 +71,7 @@ export function sessionStartBody(chat, cwd, model, title = "", perm = "", effort
   // When an orchestrator defines its own backing model priority list and the user hasn't explicitly overridden the
   // backing model for this chat, pass "" for top-level `model` so the server's `withMetaBacking` resolves `card.models`
   // dynamically (with `source: "orchestrator"` and automatic health fallback).
-  const omitModel = !!meta && chat.metaPinsModel === true && !chat.backingTouched;
+  const omitModel = !!meta && chat.metaPinsModel === true && !chat.backingTouched && !chat.held?.["model.accountPriority"];
   /** @type {any} */
   const body = { cwd, model: omitModel ? "" : model, ...worksInPart(chat.worksIn) };
   // A name given is the name; without one the server names the session by its first message that reaches the model.

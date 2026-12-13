@@ -709,7 +709,7 @@ describe("the Setup wizard is retired (LD-D2)", () => {
     assert.ok(!/\bsetup\b/.test(app), "nothing in the shell names it");
     const pages = ["src/ui/app.js", ...readdirSync("src/ui/pages").map((f) => `src/ui/pages/${f}`)];
     for (const f of pages) assert.ok(!/\bSCENARIOS\b|\bwiz\b/.test(readFileSync(f, "utf8")), `${f} still names the wizard's state`);
-    for (const f of [...pages, "src/app/assistant.js"]) assert.ok(!/[Ss]etup wizard|first-run wizard/.test(readFileSync(f, "utf8")), `${f} still points at the wizard`);
+    for (const f of pages) assert.ok(!/[Ss]etup wizard|first-run wizard/.test(readFileSync(f, "utf8")), `${f} still points at the wizard`);
   });
 
   test("Home and Start here draw the one builder; Home's hero is honest before a model can answer", () => {
@@ -913,8 +913,10 @@ describe("the harness never strands a newcomer (LD-D4)", () => {
     const start = app.indexOf("async function makeSession(chat, model, permissions, effort, title) {");
     assert.ok(start >= 0);
     const make = app.slice(start, app.indexOf("\n}", start));
+    const body = make.indexOf("  const body = sessionStartBody(startChoiceOf(chat), chat.cwd, model, title, permissions, effort, composer.heldSettings());");
+    const folder = make.indexOf('const home = await api("/memory/projects/everything"');
+    assert.ok(body >= 0 && body < folder && folder < make.indexOf('const request = api("/sessions"'), "the question's title and tuning are taken before waiting for a folder");
     assert.ok(make.includes([
-      "  const body = sessionStartBody(startChoiceOf(chat), chat.cwd, model, title, permissions, effort, composer.heldSettings());",
       '  const request = api("/sessions", { method: "POST", body });',
       "  const row = await (choice?.repositories ? watchCheckout(choice, request) : request);",
       "  if (title) chat.title = row.title || title;",

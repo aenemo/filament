@@ -4,7 +4,7 @@
 // (which archived the raw turn and attached its blocks) and before the context stamp. Filament sends a client's history
 // as it came. A native session's turn is stamped by the `composed` stage with the composer's own report. Agents keep
 // their own history, and /v1/responses bodies are rebuilt from `pre.responsesBody`, so neither is measured here.
-// Filament's own calls (a summary's slice, the learner, the assistant) are one-turn prompts, not conversations: never
+// Filament's own calls (a summary's slice, the learner) are one-turn prompts, not conversations: never
 // stamped.
 import { composition } from "../../../core/fold.js";
 import { segmentTurns } from "../../../core/turns.js";

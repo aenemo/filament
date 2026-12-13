@@ -12,7 +12,7 @@
 // kind too — their own words in their chat —, read as the person's by none of what marks the person's writing.
 
 /**
- * @typedef {"person" | "wake" | "goal" | "resume" | "unanswered" | "switch" | "sync" | "beside" | "flow" | "thread" | "watch" | "guide" | "routine" | "ask" | "team" | "agent"} TurnBy
+ * @typedef {"person" | "wake" | "goal" | "resume" | "recovery" | "unanswered" | "switch" | "sync" | "beside" | "flow" | "thread" | "watch" | "guide" | "routine" | "ask" | "team" | "agent"} TurnBy
  * @typedef {{
  *   person: boolean,
  *   woken: boolean,
@@ -50,6 +50,8 @@ export const TURN_BY = Object.freeze({
   goal: kind({ person: false, woken: true, line: true, opens: false, input: true, flag: "goal", what: "the goal's round" }),
   // Going on with a turn a restart cut off (sessions/resume-cut.js).
   resume: kind({ person: false, woken: true, line: true, opens: false, input: true, flag: "resume", what: "the resume" }),
+  // A new turn after a verified interruption, claimed once by the sending chat.
+  recovery: kind({ person: false, woken: true, line: true, opens: false, input: true, flag: null, what: "the account continuation" }),
   // Filament's no for the person to a permission card the loop's turn paused on, nobody answered in its wait
   // (core/card-wait.js): the paused turn goes on past it.
   unanswered: kind({ person: false, woken: true, line: true, opens: false, input: true, flag: null, what: "Filament's answer to a card nobody answered" }),
@@ -60,9 +62,9 @@ export const TURN_BY = Object.freeze({
   sync: kind({ person: false, woken: false, line: false, opens: false, input: true, flag: "sync", what: "the sync" }),
   // A flow's end reaching the main agent, or the turn a flow started In place opens (core/flow.js); a team's result on
   // turns from before Teams became orchestrators.
-  beside: kind({ person: false, woken: true, line: false, opens: false, input: true, flag: "beside", what: "the flow's word" }),
+  beside: kind({ person: false, woken: true, line: false, opens: false, input: true, flag: "beside", what: "the workflow's word" }),
   // A flow's line to its team box: go on, or sent back from its gate (app/flow-runner.js).
-  flow: kind({ person: false, woken: false, line: false, opens: false, input: true, flag: "byFilament", what: "the flow's line" }),
+  flow: kind({ person: false, woken: false, line: false, opens: false, input: true, flag: "byFilament", what: "the workflow's line" }),
   // A thread's brief, its starter's agent's words (core/threads.js).
   thread: kind({ person: false, woken: false, line: false, opens: false, input: true, flag: "thread", what: "the thread's brief" }),
   // A watcher's wake of the chat that proposed it (app/routines.js `wakeChat`).

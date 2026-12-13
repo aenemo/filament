@@ -3,7 +3,7 @@
 // Electron shell import; a silent change here is a silent change on every surface.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { esc, headingLinks, md, mdDoc, mdBlock } from "../src/ui/lib/md.js";
+import { esc, headingLinks, md, mdDoc } from "../src/ui/lib/md.js";
 import { fmt, serverBase } from "../src/ui/lib/format.js";
 import { createApi } from "../src/ui/lib/api.js";
 import { commitFocused } from "../src/ui/lib/dom.js";
@@ -83,10 +83,10 @@ describe("ui/lib/md", () => {
     assert.equal(mdDoc("![a cat](https://cdnjs.cloudflare.com/x.png)", "h", { held: false }), '<p><img src="https://cdnjs.cloudflare.com/x.png" alt="a cat" loading="lazy"></p>', "an artifact's page, whose policy keeps its pictures to its hosts");
     assert.equal(mdDoc("![x](data:image/png;base64,AAA)", "h", { held: false }), '<p><img src="data:image/png;base64,AAA" alt="x" loading="lazy"></p>', "and its pictures by data");
   });
-  test("mdBlock is the chat-bubble subset", () => {
+  test("mdDoc escapes a code block before a list and a paragraph", () => {
     assert.equal(
-      mdBlock("```\n<>\n```\n\n- item\n\npara"),
-      "<pre>&lt;&gt;\n</pre><ul><li>item</li></ul><p>para</p>",
+      mdDoc("```\n<>\n```\n\n- item\n\npara"),
+      "<pre><code>&lt;&gt;</code></pre>\n<ul><li>item</li></ul>\n<p>para</p>",
     );
   });
   test("the console's pages write no single-asterisk italics: md() draws code and bold only, so a *word* prints its asterisks", () => {

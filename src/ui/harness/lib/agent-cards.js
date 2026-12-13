@@ -12,7 +12,7 @@ import { CHAT_LINK } from "./labels.js";
 import { listOf } from "../../lib/lists.js";
 
 /**
- * @typedef {{ models: string[], efforts?: Record<string, string>, byCard?: Record<string, { model: string, effort?: string }[]>,
+ * @typedef {{ models: string[], efforts?: Record<string, string>, byCard?: Record<string, { model: string, effort?: string, codexSpeed?: string }[]>,
  *   ask?: string[] | null, parallelize?: boolean }} CardWorkers
  * @typedef {{ tag: string, name: string, goodFor: string, thinks: string, may: "read" | "copy" | "edit",
  *   model: string | null, models?: string[], efforts?: Record<string, string>,

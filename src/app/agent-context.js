@@ -385,7 +385,7 @@ export function agentContext({ format, body, graph, trailer = false, edits = fal
     ...(work === "main" && asks && !ask ? [askBlock()] : []),
     ...(work && ownArtifacts ? [ownArtifactsBlock(ownArtifacts)] : []),
     ...(work && care ? [careBlock(work)] : []),
-    ...system.map((b) => ({ id: b.kind, text: memoryBlock(b.kind, b.text), gone: goneOf(b.kind) })),
+    ...system.map((b) => ({ id: b.kind, text: memoryBlock(b.kind, b.text), gone: goneOf(b.kind), ...(b.kind === GOAL_BLOCK_KIND ? { steers: true } : {}) })),
   ];
   if (graph) standing.push({ id: GRAPH_TOOL, text: `<filament-context kind="tasks">\n${CODER_GRAPH_TEXT}\n</filament-context>`, gone: GRAPH_GONE, tool: GRAPH_TOOL });
   if (graph && parallel && launch) standing.push({ id: PARALLEL_BLOCK, text: `<filament-context kind="parallel">\n${CODER_PARALLEL_TEXT}\n</filament-context>`, gone: PARALLEL_GONE, tool: GRAPH_TOOL });

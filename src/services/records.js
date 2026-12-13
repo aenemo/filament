@@ -248,7 +248,7 @@ export function headersAreInternal(headers) {
 }
 
 // Which records a query wants. `client` is the default everywhere except the Traffic tabs, so every existing consumer
-// (the Usage page, the daily rollups, the budget alert, the assistant, the `/cost` command) keeps its meaning: this
+// (the Usage page, the daily rollups, the budget alert and the `/cost` command) keeps its meaning: this
 // change makes memory's calls VISIBLE, it does not silently fold them into anyone's totals.
 export function recordInScope(rec, scope = "client") {
   if (scope === "all") return true;
@@ -953,7 +953,7 @@ export class UsageStore extends EventEmitter {
     out.cost = Math.round(out.cost * 1e4) / 1e4;
     out.listCost = Math.round(out.listCost * 1e4) / 1e4;
     // Timing per model (the leaderboard's speed columns): means over the requests that reported them; the
-    // raw sums are working fields and never leave (the Assistant's get_usage reads the same buckets).
+    // raw sums are working fields and never leave.
     for (const bm of Object.values(out.byModel)) {
       if (bm.ttftN) bm.avgTtftMs = Math.round(bm.ttftSum / bm.ttftN);
       if (bm.tpsN) bm.avgTps = Math.round((bm.tpsSum / bm.tpsN) * 10) / 10;

@@ -15,7 +15,7 @@ import { comboOf, matchShortcut } from "../src/ui/harness/shortcuts.js";
 import { createViews } from "../src/ui/harness/views/host.js";
 import { GEAR_LINE, GEAR_TITLE, createSideView } from "../src/ui/harness/views/side.js";
 import { pdfRefused } from "../src/ui/harness/composer/attachments.js";
-import { typedOf } from "../src/ui/harness/composer/slash.js";
+import { commandRows, typedOf } from "../src/ui/harness/composer/slash.js";
 import { createHeldAsks } from "../src/ui/harness/lib/held-asks.js";
 import { ACT_ON_REPORT, deliveryFact, freshWords, noBoxWhy, sendChoices, sentWords } from "../src/ui/harness/lib/subagents.js";
 import { toldWords } from "../src/ui/harness/lib/agent-words.js";
@@ -984,14 +984,16 @@ describe("Side: the view", () => {
 
   // (fails before: yes — HarnessV4_Tasks E15 step 5 (BW-16, AG-130): the tab had no launch but its own box's; and
   // built on the shortcuts' rows, `/btw` typed before the tab had ever shown was refused: they were not read yet)
-  test("/btw from the chat's box: a launch that names the Ask start, the server's to fill; the tab's draft stays; its thread opens; a refusal is the server's own words", async () => {
+  test("/btw asks on the original chat without a worker, keeps the tab draft and shows the answer or refusal", async () => {
     const { io, view, chat, el, threads } = viewOf();
     view.paint(chat);
     shortcut(el, "Try it in a copy").dispatch("click");
     io.calls.length = 0;
     assert.equal(await view.ask(chat, "why is it slow?", [{ kind: "text", name: "log.txt", text: "took 9 s" }, { kind: "image", name: "a.png", type: "image/png", data: "QUJD" }]), null);
-    assert.deepEqual(io.calls, [["launch", { start: "ask", prompt: "why is it slow?\n\nFile: log.txt\n```\ntook 9 s\n```", images: [{ name: "a.png", mediaType: "image/png", data: "QUJD" }] }]]);
-    assert.deepEqual([chat.side.open, chat.side.draft, threads.at(-1).o.id], ["s9", draftOn("job", "builder"), "s9"], "its thread shows; the tab's own draft stays as it was");
+    assert.deepEqual(io.calls, [["btw", "c1", { prompt: "why is it slow?\n\nFile: log.txt\n```\ntook 9 s\n```", images: [{ name: "a.png", mediaType: "image/png", data: "QUJD" }] }]]);
+    assert.deepEqual(chat.side.draft, draftOn("job", "builder"));
+    assert.equal(threads.length, 0, "no worker thread");
+    assert.match(textOf(el), /The disk was busy\./);
     io.calls.length = 0;
     assert.match(String(await view.ask({ id: "draft", chainId: null }, "x")), /^A side question reads the session: send a first message/);
     assert.deepEqual(io.calls, [], "no session, no launch");
@@ -999,13 +1001,71 @@ describe("Side: the view", () => {
     // `undefined` under its name) A side question hands its agent pictures and text: a PDF is refused in words.
     assert.equal(await view.ask(chat, "what does it say?", [{ kind: "pdf", name: "report.pdf", type: "application/pdf", data: "JVBERi0=" }]), pdfRefused("report.pdf"));
     assert.deepEqual(io.calls, [], "a PDF asks no agent");
-    // The tab never shown: no shortcut's row is read, no card either — the launch goes all the same.
-    const cold = viewOf({ starts: () => [], cards: () => [] });
-    assert.equal(await cold.view.ask(cold.chat, "x"), null);
-    assert.deepEqual([cold.io.calls, cold.chat.side.open], [[["launch", { start: "ask", prompt: "x" }]], "s9"]);
-    const full = viewOf({ launch: async () => { throw new Error("The limit is 4 at once, and 4 are running. Wait for one to finish."); } });
-    await assert.rejects(full.view.ask(full.chat, "x"), /^Error: The limit is 4 at once/);
-    assert.equal(full.chat.side?.open ?? null, null, "no thread opened");
+    for (const rows of [[], [{ model: "other/model", effort: "low", seats: 1 }]]) {
+      const cold = viewOf({ starts: () => [], cards: () => [], pool: () => ({ rows }), facts: () => ({ ...FACTS, limit: { max: rows.length, running: rows.length } }), launch: () => assert.fail("used a worker") });
+      assert.equal(await cold.view.ask(cold.chat, "model=x effort=low?"), null);
+      assert.deepEqual(cold.io.calls, [["btw", "c1", { prompt: "model=x effort=low?" }]]);
+    }
+    const full = viewOf({ btw: async () => { throw new Error("No current request to fork."); } });
+    full.view.paint(full.chat);
+    const before = full.view.pane(full.chat);
+    await assert.rejects(full.view.ask(full.chat, "x"), /^Error: No current request to fork/);
+    assert.equal(full.view.pane(full.chat), before);
+    assert.deepEqual(full.chat.side.questions, []);
+    assert.equal(full.threads.length, 0);
+  });
+
+  // (fails before: yes — /btw launched a worker. The side pane couldn't stop just one fork or show its own usage.)
+  test("/btw stops only the selected question and shows each answer and its reported usage in the original chat", async () => {
+    const pending = /** @type {any[]} */ ([]);
+    const { view, chat, el, threads } = viewOf({
+      rows: () => [agentRow("s1")],
+      btw: (/** @type {string} */ chain, /** @type {any} */ body, /** @type {AbortSignal} */ signal) => new Promise((resolve, reject) => {
+        pending.push({ chain, body, signal, resolve });
+        signal.addEventListener("abort", () => reject(signal.reason));
+      }),
+    });
+    view.paint(chat);
+    const first = view.ask(chat, "one");
+    const id = view.pane(chat);
+    const second = view.ask(chat, "two");
+    assert.match(textOf(one(el, "sd-btw-head")), /Asking/);
+    buttonSaying(el, "Stop").dispatch("click");
+    assert.equal(await second, "Side question stopped.");
+    assert.deepEqual(pending.map((p) => [p.chain, p.body.prompt, p.signal.aborted]), [["c1", "one", false], ["c1", "two", true]]);
+    assert.equal(view.pane(chat), id);
+    const third = view.ask(chat, "three");
+    const latest = view.pane(chat);
+    pending[0].resolve({ text: "first reply", upstream: "primary", model: "alpha", effort: "high", usage: { input: 80, output: 6, cacheRead: 40 } });
+    assert.equal(await first, null);
+    assert.equal(view.pane(chat), latest);
+    assert.equal(textOf(one(el, "sd-btw-question")), "three");
+    view.open(id);
+    assert.match(textOf(one(el, "sd-btw-head")), /primary · alpha · high/);
+    assert.equal(textOf(one(el, "sd-btw-usage")), "80 in · 6 out · 40 read from cache");
+    assert.equal(buttonSaying(el, "Stop"), undefined);
+    view.paint({ id: "chat-2", chainId: "c2", turns: [] });
+    pending[2].resolve({ text: "third reply", model: "alpha", usage: { input: 90, output: 12 } });
+    assert.equal(await third, null);
+    assert.doesNotMatch(textOf(el), /third reply/);
+    assert.equal(view.badge(chat)?.text, "1");
+    view.paint(chat);
+    assert.equal(textOf(one(el, "sd-btw-answer")), "first reply");
+    view.open(latest);
+    assert.equal(view.badge(chat), null);
+    assert.equal(textOf(one(el, "sd-btw-answer")), "third reply");
+    assert.equal(textOf(one(el, "sd-btw-usage")), "90 in · 12 out");
+    assert.equal(threads.length, 0);
+    const last = view.ask(chat, "four");
+    view.open("s1");
+    view.close();
+    pending[3].resolve({ text: "last reply", model: "alpha" });
+    await last;
+    assert.equal(threads.length, 1, "a late answer cannot reopen a worker in a hidden tab");
+    assert.equal(threads[0].closed, true);
+    const restored = { id: "reopened", chainId: "c1", turns: [], sideQuestions: { open: latest, questions: chat.side.questions } };
+    view.paint(restored);
+    assert.equal(textOf(one(el, "sd-btw-answer")), "third reply");
   });
 
   // (fails before: yes — typed while a turn ran, `/btw …` went into that turn as a note: the main agent read the words;
@@ -1022,7 +1082,7 @@ describe("Side: the view", () => {
     const app = readFileSync(new URL("../src/ui/harness/app.js", import.meta.url), "utf8");
     assert.match(app, /onSide: async \(\{ question, files \}\) => \{\n    try \{\n      const why = await views\.side\.ask\(question, files\);\n      if \(why\) toast\(why, "err"\);\n      return !why;/);
     const host = readFileSync(new URL("../src/ui/harness/views/host.js", import.meta.url), "utf8");
-    assert.match(host, /const why = await side\.ask\(chat, question, files\);\n        if \(!why\) show\("side"\);/, "the tab shows once the thread is open");
+    assert.ok(host.includes('return side.ask(chat, question, files, () => show("side"));'), "show Stop as soon as the request begins");
   });
 
   // (fails before: yes — `/btw` picked from the `/` panel put "/btw <question> " in the box, and the question typed
@@ -1030,9 +1090,20 @@ describe("Side: the view", () => {
   test("a command picked from the / panel puts its own words in the box, never the name of what to type", () => {
     assert.deepEqual(["/btw <question>", "/subagent ask <id> <follow-up>", "/autofit <30-95>", "/subagent list", "/status", "-low … -max"].map(typedOf),
       ["/btw ", "/subagent ask ", "/autofit ", "/subagent list ", "/status ", "-low … -max "]);
-    const slash = readFileSync(new URL("../src/ui/harness/composer/slash.js", import.meta.url), "utf8");
-    // Since UX7 the rows are `commandRows`'s, in groups (test/ctrl-k-settings.test.js: every row inserts typedOf(label)).
-    assert.ok(slash.includes("const nameOf = (c) => String(c.command || `/${c.name || c}`);") && slash.includes("insert: typedOf(name)"), "the panel's command rows insert it");
+    const rows = commandRows({ commands: [
+      { command: "/btw <question>", name: "ignored" },
+      { command: "/subagent ask <id> <follow-up>" },
+      { name: "status" },
+      "cost",
+      { command: "/flow <words>" },
+    ] }, "");
+    assert.deepEqual(rows.map(({ label, insert }) => [label, insert]), [
+      ["/btw <question>", "/btw "],
+      ["/status", "/status "],
+      ["/cost", "/cost "],
+      ["/workflow <words>", "/workflow "],
+      ["/subagent ask <id> <follow-up>", "/subagent ask "],
+    ]);
   });
 
   // (fails before: yes — a refused launch closed the popover with the words in it)

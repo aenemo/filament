@@ -245,7 +245,7 @@ describe("the Agents tab's foot row", () => {
     assert.deepEqual(ofClass(row, "sd-bars").kids.map((/** @type {any} */ b) => b.attrs.class), ["is-done", "is-works"]);
     assert.ok(ofClass(row, "is-run"), "at work: the turning badge");
     assert.equal(ofClass(row, "sd-row-fact").attrs.class, "sd-row-fact is-works");
-    assert.equal(textOf(ofClass(view.el, "is-feet")), "Flows", "the foot's head");
+    assert.equal(textOf(ofClass(view.el, "is-feet")), "Workflows", "the foot's head");
     row.dispatch("click");
     assert.equal(painted.at(-1), WORK_ITEM, "its pane is the picture");
     const none = viewOf(null, []);

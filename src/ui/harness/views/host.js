@@ -40,7 +40,7 @@ const TABS = {
   overview: { label: "Overview", icon: "layoutDashboard", tip: "Everything about this chat: what it is doing, what it has used, and how it is set up", shortcut: "view-overview" },
   plan: { label: "Plan", icon: "listTodo", tip: "The plan: the task graph and the checklist", shortcut: "view-plan" },
   // Sub Agents, the owner's name of 10-18 (HarnessV4_Tasks U12-D1); its id and address stay `side`.
-  side: { label: "Agents", icon: "users", tip: "Everyone working for this chat: whom you asked, the jobs given, its flows, those on their own", shortcut: "view-side" },
+  side: { label: "Agents", icon: "users", tip: "Everyone working for this chat: whom you asked, the jobs given, its workflows, those on their own", shortcut: "view-side" },
 };
 
 /** How long a pulse gathers the run's events before the views repaint, ms. */
@@ -177,7 +177,7 @@ export function createViews(o) {
     flows: () => !!o.parts.flow,
     work: () => (o.parts.work ? o.parts.work.row() : null),
   };
-  const side = createSideView({ ...o.side, teams: parts }, { h: mk, ...(o.place ? { place: o.place } : {}), ...(o.modelSelect ? { modelSelect: o.modelSelect } : {}), ...o.sideSeams });
+  const side = createSideView({ ...o.side, teams: parts, questionsChanged: () => paintBadges() }, { h: mk, ...(o.place ? { place: o.place } : {}), ...(o.modelSelect ? { modelSelect: o.modelSelect } : {}), ...o.sideSeams });
   const sideEl = mk("div", { class: "vw vw-side", role: "tabpanel", "aria-label": "Agents" }, side.el);
   const overviewEl = mk("div", { class: "vw vw-overview", role: "tabpanel", "aria-label": "Overview" }, o.overview.el);
   /** Whether the Agents view follows a thread now: it lets go when another view shows. */
@@ -526,15 +526,12 @@ export function createViews(o) {
         if (viewOf(chat) === "side") side.begin(start);
       },
       /**
-       * `/btw` from the chat's own box (HarnessV4_Tasks E15 step 5, BW-16): the Ask shortcut's launch with these
-       * words; the tab shows once its thread is open.
+       * Show the side question at send time. A late reply must not change the current tab or chat.
        * @param {string} question @param {any[]} [files]
        * @returns {Promise<string | null>}  why it cannot start, or null
        */
       async ask(question, files) {
-        const why = await side.ask(chat, question, files);
-        if (!why) show("side");
-        return why;
+        return side.ask(chat, question, files, () => show("side"));
       },
       /** Open this chat's Agents in this chat gear sheet directly (e.g. from the picker's Workers… button). */
       openGear() {

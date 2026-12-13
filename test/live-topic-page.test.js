@@ -18,6 +18,7 @@ import { APP_SRC, NOOP, lift } from "./helpers/app-lift.js";
 import { readsOnShow, readSince, noteUnseenTurn } from "../src/ui/harness/lib/release.js";
 import { transcriptWhole, writtenSince } from "../src/ui/harness/lib/transcript-since.js";
 import * as waiting from "../src/ui/harness/waiting.js";
+import { flowWordsOf } from "../src/ui/harness/lib/flow.js";
 import { stopReached, forceOutcome } from "../src/ui/harness/lib/stops.js";
 import { withoutAsked } from "../src/ui/harness/conversation/interaction.js";
 import { mergedTurns, placeBoundary, runningOn, endedOn } from "../src/ui/harness/conversation/history.js";
@@ -85,7 +86,7 @@ function page(chats) {
       fns.selectChat("n1");
     },
   };
-  const fns = lift(["selectChat", "drawChat?", "drawnChat?", "leaveDeleted", "openSession", "setAgentTasks?", "movingHere?", "movingMark?", "movesHere?", "movingHeard?", "heardMove?", "sessionLetGo?", "clientTurnEnded?", "resyncHolder?", "afterFeedGap"], scope);
+  const fns = lift(["selectChat", "drawChat?", "drawnChat?", "leaveDeleted", "openSession", "setAgentTasks?", "movingHere?", "movingMark?", "movesHere?", "projectMoved?", "refreshMoved?", "movingHeard?", "heardMove?", "sessionLetGo?", "clientTurnEnded?", "resyncHolder?", "afterFeedGap"], scope);
   Object.assign(scope, fns);
   return { state, fns, scope, said, turnFeed: feedHandler("turn", scope), tasksFeed: () => feedHandler("agent-tasks", scope) };
 }
@@ -368,6 +369,49 @@ describe("the holders the page is told of: another tab's turn is followed, a cha
     p.turnFeed({ type: "turn", chainId: "s-c1", holder: null });
     assert.deepEqual([p.said.filter((s) => s.startsWith("read")), /** @type {any} */ (chat).hydrateAfterSend], [[], true], "the chat's own send runs: its end reads it");
     assert.equal(waiting.MOVE_WINDOW, MOVE.window, "the page's word for a move's window is the server's");
+  });
+
+  // (fails before: a project move reloaded the transcript even on refusal and left the old project on the chat)
+  test("a project move updates the folder in place only after success, even across windows and late reads", async () => {
+    const chat = /** @type {any} */ ({ id: "c1", chainId: "s-c1", cwd: "/home", projectId: "home", title: "Design", turns: [], view: { holder: null } });
+    const p = page([chat]);
+    p.fns.selectChat(chat.id);
+    p.said.length = 0;
+    const turns = chat.turns;
+    p.turnFeed({ type: "turn", chainId: chat.chainId, holder: { ...MOVE, projectMove: true } });
+    p.turnFeed({ type: "turn", chainId: chat.chainId, holder: null });
+    assert.deepEqual(p.said, ["view c1", "view c1"]);
+    assert.ok(!chat.movedAt);
+    assert.equal(chat.cwd, "/home");
+
+    const answers = /** @type {Function[]} */ ([]);
+    Object.assign(p.scope, {
+      api: () => new Promise((r) => answers.push(r)),
+      folderIn: { dispatchEvent: () => p.said.push("folder " + chat.cwd) },
+      headerModule: { setChat: () => p.said.push("project " + chat.projectId) },
+      rail: standIn({}), views: standIn({}), commandCenter: standIn({}),
+    });
+    const moved = feedHandler("sessions-moved", p.scope);
+    const event = { type: "sessions-moved", chainIds: [chat.chainId] };
+    moved(event);
+    moved(event);
+    answers[1]({ projectId: "next", cwd: "/next" });
+    await settled();
+    answers[0]({ projectId: "home", cwd: "/home" });
+    await settled();
+    assert.deepEqual([chat.projectId, chat.cwd, chat.title], ["next", "/next", "Design"]);
+    assert.equal(chat.turns, turns);
+    assert.deepEqual(p.said, ["view c1", "view c1", "project next", "folder /next"]);
+
+    // An answer to this window's POST can arrive after another window has already undone it.
+    moved(event);
+    answers[2]({ projectId: "home", cwd: "/home" });
+    await settled();
+    p.fns.refreshMoved(["s-c1"]);
+    answers[3]({ projectId: "home", cwd: "/home" });
+    await settled();
+    assert.deepEqual([chat.projectId, chat.cwd], ["home", "/home"]);
+    assert.deepEqual(p.said.slice(4), ["project home", "folder /home"]);
   });
 
   // (fails before: yes — on c97b98c59 nothing marked a move as this page's own, so its release could not be told from
@@ -734,6 +778,28 @@ function pageLift(scope, post, more = []) {
 }
 
 describe("a message that waits for a running turn", () => {
+  // (fails before: yes — the response drew a second bubble on whichever turn now held the chat)
+  test("a late steer response stays on its source turn across a model handoff", async () => {
+    const source = { n: 1 };
+    const next = { n: 2 };
+    const chat = { id: "c1", chainId: "s-c1", turns: [source], live: { runId: "r1", runKind: "agent-turn", turn: source } };
+    const destination = { id: 5, name: "next-model" };
+    const shown = /** @type {any[]} */ ([]);
+    const scope = {
+      state: { currentId: chat.id }, chatOf: () => chat,
+      steerPost: async (/** @type {string} */ runId) => {
+        assert.equal(runId, "r1");
+        chat.turns.push(next);
+        chat.live = { runId: "r2", runKind: "agent-turn", turn: next };
+        return { message: { id: "s1", destination } };
+      },
+      transcript: { addSteer: (/** @type {any} */ t, /** @type {any} */ s) => shown.push([t.n, s.id, s.destination]) },
+    };
+    const send = sendLift(scope, async () => assert.fail("no new turn"));
+    await send("hold these words", [], "normal");
+    assert.deepEqual(shown, [[1, "s1", destination]]);
+  });
+
   // (fails before: yes — on c97b98c59 the row's Stop was looked at again at the queue's ticks alone, two seconds apart:
   // after a coding agent's own turn gave the session to another harness tab's turn, the row went on offering Stop it and
   // go first until the next tick, and the stop route stops whichever harness turn holds the session)
@@ -905,24 +971,32 @@ describe("a message that waits for a running turn", () => {
     const saved = [];
     /** @type {any[]} */
     const armed = [];
+    /** @type {any[]} */
+    const sent = [];
     const chat = /** @type {any} */ ({ id: "c1", chainId: "s-c1", cwd: "H:/w/proj", model: "m-1", turns: [{ n: 1, status: "done" }], live: null });
     const send = sendLift(
       {
         state: { currentId: "c1" },
         chatOf: (/** @type {string} */ id) => (id === "c1" ? chat : null),
-        flowWordsOf: (/** @type {string} */ t) => (t.startsWith("/flow ") ? t.slice(6) : null),
+        flowWordsOf,
         besideStore: { main: () => null, knownChat: () => null },
         wstore: { save: (/** @type {string} */ _id, /** @type {any} */ p) => void saved.push(p), clear() {}, read: () => null },
         armWaiting: (/** @type {any} */ _c, /** @type {any} */ _t, /** @type {any} */ p) => void armed.push(p),
         toast: () => {},
       },
-      async () => ({ reply: { httpStatus: 409, errorBody: { holder: MOVE } } }),
+      async (o) => {
+        sent.push(o);
+        return { reply: { httpStatus: 409, errorBody: { holder: MOVE } } };
+      },
     );
     const overrules = [{ agentId: "a1", exchange: 1, name: "Reviewer", question: "q", answer: "a" }];
     await send("/flow ship it", []);
+    await send("/workflow ship it", []);
+    const request = [[{ type: "text", text: "ship it" }], true, false];
+    assert.deepEqual(sent.map((o) => [o.content, o.flow, o.plan]), [request, request]);
     await send("Switched to Ask", [], "normal", { modeSwitch: true, ours: true });
     await send("go on", [], "normal", { sendAsIs: true, carry: "summary", overrules });
-    assert.deepEqual(saved.map((p) => [p.text, p.opts]), [["/flow ship it", {}], ["Switched to Ask", { modeSwitch: true }], ["go on", { sendAsIs: true, carry: "summary", overrules }]]);
+    assert.deepEqual(saved.map((p) => [p.text, p.opts]), [["/flow ship it", {}], ["/workflow ship it", {}], ["Switched to Ask", { modeSwitch: true }], ["go on", { sendAsIs: true, carry: "summary", overrules }]]);
     assert.deepEqual(armed, saved, "armed as it is kept");
     const w = waitingPage();
     const { chat: held, q } = w.waitOn(MOVE, { text: "/flow ship it", opts: { modeSwitch: true, carry: "summary" } });
@@ -992,17 +1066,21 @@ describe("a message that waits for a running turn", () => {
       posts++;
       return {};
     });
-    const { sendOrQueue } = lift(["sendMessage", "compactingBetween?", "movingBetween?", "sendOrQueue"], scope);
+    const { sendOrQueue, goalAction } = lift(["sendMessage", "compactingBetween?", "movingBetween?", "sendOrQueue", "goalAction"], { ...scope, sessionChat: () => chat });
     assert.equal(await sendOrQueue("/goal accept"), "queue");
     await sendOrQueue("continue", { ours: true });
     assert.deepEqual([posts, enqueued, toasts], [0, ["/goal accept", "continue"], ["Queued behind the message waiting for this chat", "Queued behind the message waiting for this chat"]]);
+    const approval = "/goal accept @0123456789abcdef01234567";
+    await goalAction(chat, approval);
+    assert.deepEqual(enqueued, ["/goal accept", "continue", approval]);
+    assert.equal(posts, 0);
     // Each way of sending from outside the box goes through it.
     /** @type {[string, RegExp][]} */
     const ways = [
       ["a line from a sub-agent's view to the main agent", /start: \(line\) => \{\s*views\.show\("chat"\);\s*void sendOrQueue\(line\);/],
       ["a task's carry-on", /if \(carries\) void sendOrQueue\(carryOnWords\(/],
       ["Resume's continue", /void sendOrQueue\("continue", \{ ours: true \}\)\.then\(/],
-      ["a card's command", /onCommand: \(chat, command\) => \{\s*if \(typeof command === "string" && command\.trim\(\)\) void sendOrQueue\(command\.trim\(\)\);/],
+      ["a card's command", /onCommand: \(chat, command\) => \{\s*if \(typeof command !== "string" \|\| !command\.trim\(\)\) return;\s*if \(\/\^\\\/goal\\b\/\.test\(command\)\) void goalAction\(chat, command\.trim\(\)\);\s*else void sendOrQueue\(command\.trim\(\)\);/],
       ["a decision's answer", /answer: \(chat, text\) => \{ if \(text\) void sendOrQueue\(text\);/],
       ["a widget's command", /command: \(text\) => \{ void sendOrQueue\(text\); \}/],
     ];
@@ -1324,6 +1402,25 @@ describe("a message that waits for a running turn", () => {
     const turns = history.mergedTurns(drawn, withReadRuns(read, drawn, keptOfTurn));
     assert.deepEqual(turns.map((t) => t.limitTaken ?? null), [taken, null]);
     assert.deepEqual(meterRecords.get(turns[0]), { rec: 3 }, "the meter's record goes with it, as it did");
+  });
+
+  test("reloading an account interruption updates the original live turn and ignores an older receipt", () => {
+    const source = { n: 1, turnId: 42, requestIds: ["req"], open: true, facts: { error: "spent" } };
+    const accountChoice = { from: "home", upstream: "office", billing: "plan" };
+    const pending = { state: "paused", revision: 1, attempted: true };
+    const hold = { ...pending, revision: 2, reason: "File changed." };
+    const read = (accountRecovery) => history.transcriptTurns({ turns: [{ ...source, accountChoice, accountRecovery },
+      { n: 2, turnId: 43, requestIds: ["resume"], accountRecoveryOf: 42 }] });
+    const page = { n: 1, status: "error", requestId: "req", accountRecovery: pending };
+    const [first, second] = history.mergedTurns([page], read(hold));
+    assert.equal(first, page);
+    assert.deepEqual(first.accountChoice, accountChoice);
+    assert.deepEqual(first.accountRecovery, hold);
+    assert.equal(second.accountRecoveryOf, 42);
+    assert.deepEqual(history.mergedTurns([first], read(pending))[0].accountRecovery, hold);
+    const done = { state: "continued", to: "other", revision: 3 };
+    assert.deepEqual(history.mergedTurns([first], read(done))[0].accountRecovery, done);
+    assert.deepEqual(history.mergedTurns([first], read(hold))[0].accountRecovery, done);
   });
 
   // (fails before: yes — the lead of 11-02: the read's copy of the turn held no word of the page's, [true, false], so its
@@ -2752,7 +2849,7 @@ test("a chat made ready while another is shown by then keeps the box's mode and 
   const box = { perm: "plan", effort: "high" };
   const state = { currentId: "c1", models: [] };
   const folderIn = { value: "", dispatchEvent() {} };
-  const chat = { id: "c1", chainId: null, cwd: "", model: "m-1", turns: [] };
+  const chat = { id: "c1", chainId: null, cwd: "H:/gone", model: "m-1", turns: [] };
   const switched = () => {
     state.currentId = "c2";
     box.perm = "default";
@@ -2765,13 +2862,11 @@ test("a chat made ready while another is shown by then keeps the box's mode and 
     folderIn,
     state,
     chatOf: (/** @type {string} */ id) => (id === chat.id ? chat : { id }),
-    // Everything made, then the folder its session meets gone and another picked: the person goes to c2 during each.
-    api: async () => (switched(), { cwd: "D:/data/Everything" }),
-    sidebar: { load() {} },
+    // The person goes to c2 while the session is being made and another folder is picked.
     pickProjectFolder: async () => (switched(), "H:/picked"),
     ensureSession: async (/** @type {any} */ c, /** @type {string} */ m, /** @type {string} */ perm, /** @type {string} */ effort) => {
       made.push([perm, effort]);
-      if (made.length === 1) throw new Error("the folder does not exist");
+      if (made.length === 1) { switched(); throw new Error("the folder does not exist"); }
       return "s-new";
     },
     errText: (/** @type {any} */ e) => String(e?.message || e),
@@ -2933,13 +3028,16 @@ test("the folder chip says the folder a chat moved to though its read failed; Ev
   const shown = { models: [], currentId: "e1" };
   const asking = { id: "e1", chainId: null, cwd: null, model: "m-1", turns: [] };
   const readyScope = {
-    composer: { modelName: () => "m-1", permissionMode: () => "", effortValue: () => "", openModel() {} },
+    composer: { modelName: () => "m-1", permissionMode: () => "", effortValue: () => "", heldSettings: () => ({}), openModel() {} },
     folderIn: chip,
     state: shown,
     chatOf: (/** @type {string} */ id) => (id === "e1" ? asking : { id }),
     // The person switches to another chat while Everything is made.
-    api: async () => ((shown.currentId = "other"), { cwd: "H:/everything" }),
-    ensureSession: async () => "s-new",
+    api: async (/** @type {string} */ path) => path === "/memory/projects/everything"
+      ? ((shown.currentId = "other"), { cwd: "H:/everything", project: "home" })
+      : { id: "s-new", cwd: "H:/everything" },
+    sessionStartBody: () => ({}),
+    headerModule: { setChat: (/** @type {any} */ c) => { chip.value = c.cwd; } },
     sidebar: { load() {} },
     rememberFolder() {},
     rememberModel() {},
@@ -2947,7 +3045,7 @@ test("the folder chip says the folder a chat moved to though its read failed; Ev
     lastModel: () => "",
     refuse() {},
   };
-  const r = await lift(["readySession"], readyScope).readySession(asking);
+  const r = await lift(["readySession", "ensureSession", "makeSession"], readyScope).readySession(asking);
   assert.deepEqual([r?.chat.cwd, chip.value], ["H:/everything", ""], "the chat works in Everything; the chip shown stays the other chat's");
 });
 

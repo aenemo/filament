@@ -12,7 +12,7 @@ import { isAbsolute, resolve } from "node:path";
 import { CliError, EXIT } from "./client.js";
 import { flagValue } from "./flows.js";
 import { KNOBS, formatKnobText, knobByName, parseKnobText, scopeOf } from "../services/session-settings.js";
-import { SWITCH_KNOBS } from "../app/sessions/switch-runs-on.js";
+import { SWITCH_KNOBS, codexSpeedWords } from "../app/sessions/switch-runs-on.js";
 
 export const SET_USAGE = "set <setting> <value> | set <setting> --unset — with --chat <id>, --project <folder | name | id> or --defaults; with --chat, --now [--carry <form> [--side-model <model>]] switches a turn running there at its next step";
 export const SHOW_USAGE = "settings show --chat <id> | --project <folder | name | id> | --defaults [<setting or prefix>] [--all]";
@@ -101,7 +101,8 @@ export async function runSet(client, r) {
   const sideModel = flagValue(r.flags, "side-model").trim();
   if ("side-model" in r.flags && !sideModel) throw new CliError("--side-model names the model that writes the summary: --side-model <model>", EXIT.usage);
   if (sideModel && carry !== "side") throw new CliError("--side-model goes with --carry side: it names the side model that writes that summary, this once", EXIT.usage);
-  if (now && !SWITCH_KNOBS.includes(path)) throw new CliError(`--now switches a running turn's model or effort: ${SWITCH_KNOBS.join(", ")}`, EXIT.usage);
+  if (now && path === "model.codexSpeed") throw new CliError("Codex speed takes effect on the next turn. Omit --now to save it.", EXIT.usage);
+  if (now && !SWITCH_KNOBS.includes(path)) throw new CliError(`--now switches a running turn's model or effort: ${SWITCH_KNOBS.filter((p) => p !== "model.codexSpeed").join(", ")}`, EXIT.usage);
   const place = await placeOf(client, r.flags, SET_USAGE);
   if (now && place.kind !== "chat") throw new CliError("--now switches the turn running in one chat: with --chat <id>", EXIT.usage);
   // A new chat's model is no chat's setting: the data folder's `ui.newChatModel`, which every device starts on.
@@ -167,7 +168,7 @@ async function runningSwitch(client, chat, { now, carry, sideModel, path, wrote,
   // off): with --now there is nothing to answer, but a --carry, and without it the change waiting is more than this
   // command's own.
   if (p.asks === false && p.follows === true && !carry)
-    return { lines: [stepLine(p)], json: { running: true, pending: p, answered: null } };
+    return { lines: stepLines(p), json: { running: true, pending: p, answered: null } };
   if (!now)
     return {
       lines: [`A turn runs in this chat on ${sw.on.name}: it goes on there, and its next turn uses ${p.name}. --now switches it at its next step${moves ? `: it ends there, and the next turn goes on on ${p.name} (--carry <form> says what it carries)` : ""}.`],
@@ -181,7 +182,7 @@ async function runningSwitch(client, chat, { now, carry, sideModel, path, wrote,
   const answered = await client.post(at, { when: "step", id: p.id, ...(carry ? { carry } : {}), ...(sideModel ? { sideModel } : {}) });
   const q = answered?.switch?.pending || p;
   return {
-    lines: [stepLine(q)],
+    lines: stepLines(q),
     json: { running: true, pending: q, answered: "step" },
   };
 }
@@ -191,11 +192,12 @@ async function runningSwitch(client, chat, { now, carry, sideModel, path, wrote,
  * other side, with what it carries; any other goes on in it, a level saying what becomes of its cache
  * (core/effort-marks.js). @param {any} q  the change, as the switch says it
  */
-function stepLine(q) {
+function stepLines(q) {
   const cache = q.kind === "effort" ? (q.cache === "keeps" ? ", its cache kept" : ", its cache written once more") : "";
-  return q.kind === "engine"
+  const change = q.kind === "engine"
     ? `The running turn ends at its next step, and Filament starts the next turn on ${q.name}${q.carry ? `, carrying ${q.carry}${q.sideModel ? ` written by ${q.sideModel}` : ""}` : ""}.`
     : `The running turn goes on on ${q.name} from its next step${cache}.`;
+  return ["Pending messages follow the switch. Check their delivery in the chat before resending.", change];
 }
 
 /**
@@ -275,12 +277,13 @@ const underOf = async (client, sources, kind) =>
  */
 export async function runShow(client, r) {
   const place = await placeOf(client, r.flags, SHOW_USAGE);
-  /** @type {any} */
-  const doc = await client.get(place.route);
-  const flat = (place.kind === "project" ? doc?.resolved?.flat : doc?.flat) || {};
-  const sources = (place.kind === "project" ? doc?.resolved?.sources : doc?.sources) || {};
   const ask = String(r.words[0] || "").trim();
   const exact = ask ? knobByName(ask) : null;
+  const speed = place.kind === "chat" && exact && "path" in exact && exact.path === "model.codexSpeed";
+  /** @type {any} */
+  const doc = await client.get(speed ? place.route + "?speed=1" : place.route);
+  const flat = (place.kind === "project" ? doc?.resolved?.flat : doc?.flat) || {};
+  const sources = (place.kind === "project" ? doc?.resolved?.sources : doc?.sources) || {};
   // A name that ends more than one setting (`learn`: memory.learn, privacy.learn) shows each; anything else not a
   // setting's name is a prefix.
   const several = exact && "candidates" in exact && exact.candidates.length ? exact.candidates : null;
@@ -302,6 +305,7 @@ export async function runShow(client, r) {
       ? []
       : [ask ? `No setting of ${place.words} is named ${ask}: filament ${SHOW_USAGE.replace(" [<setting or prefix>] [--all]", " --all")} lists them all.` : `Nothing is set for ${place.words}: it runs on Filament's defaults. --all lists every setting.`];
   if (startsOn) lines.push(startLine);
+  if (speed && doc.codexSpeed) lines.push(codexSpeedWords(doc.codexSpeed));
   const settings = rows.map((x) => ({ ...x, from: x.from === "global" ? (under[x.path] === "dashboard" ? "dashboard" : "yours") : x.from }));
-  return { lines, json: { place: place.kind, settings, ...(startsOn ? { newChatModel: model } : {}) } };
+  return { lines, json: { place: place.kind, settings, ...(startsOn ? { newChatModel: model } : {}), ...(speed && doc.codexSpeed ? { codexSpeed: doc.codexSpeed } : {}) } };
 }

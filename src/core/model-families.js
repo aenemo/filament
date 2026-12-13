@@ -199,6 +199,14 @@ function carrySettings(fam, offers, lead, axes) {
     const levels = own.levels.filter((l) => offers.every((o) => o.effort?.levels.includes(l)));
     if (levels.length) fam.effort = { via: "setting", levels, default: own.default && levels.includes(own.default) ? own.default : null, ...(own.capWithoutThinking ? { capWithoutThinking: own.capWithoutThinking } : {}) };
   }
+  if (first.codexSpeed && offers.every((o) => o.codexSpeed)) {
+    const tier = first.codexSpeed;
+    fam.codexSpeed = {
+      supported: offers.every((o) => o.codexSpeed?.supported),
+      fast: offers.every((o) => o.codexSpeed?.fast),
+      default: offers.every((o) => o.codexSpeed?.default === tier.default) ? tier.default : null,
+    };
+  }
   if (!axes.speed && offers.every((o) => o.speed && String(o.speed.options) === String(first.speed?.options))) fam.speed = first.speed;
   if (!axes.thinking && offers.every((o) => o.thinking)) fam.thinking = first.thinking;
   if (!axes.window && offers.every((o) => o.window && String(o.window.options) === String(first.window?.options))) fam.window = first.window;
@@ -210,6 +218,7 @@ function carrySettings(fam, offers, lead, axes) {
  * @typedef {{ id: string, effort: string | null, speed: string | null, thinking: string | null, window: number | null, context_window?: number }} FamilyMember
  * @typedef {{ id: string, upstream: string, kind: "variants" | "model" | "other", members: FamilyMember[],
  *   effort: { via: "name" | "setting", levels: string[], plain?: boolean, default: string | null, capWithoutThinking?: string } | null,
+ *   codexSpeed?: import("./routing.js").CodexSpeedOffer,
  *   speed: { via: "name" | "setting", options: string[], multiplier?: number, flexMultiplier?: number, wire?: "anthropic" | "openai" } | null,
  *   thinking: { via: "name" | "setting", options: string[] } | null,
  *   price?: { input: number, output: number } | null,
@@ -378,6 +387,7 @@ function plainFamily(cfg, m) {
     kind: "model",
     members: [{ id: m.id, effort: null, speed: null, thinking: null, window: null, ...(m.context_window ? { context_window: m.context_window } : {}) }],
     effort,
+    ...(caps?.codexSpeed ? { codexSpeed: caps.codexSpeed } : {}),
     // `wire` says how it is asked for — Anthropic's `speed` (its 2.5× figure) or a provider's own fields — for the copy.
     speed: fast || flex ? { via: "setting", options: speeds, ...(multiplier ? { multiplier } : {}), ...(flexX ? { flexMultiplier: flexX } : {}), wire: /** @type {"anthropic" | "openai"} */ (caps?.wire) } : null,
     thinking: thinks ? { via: "setting", options: ["off", "on"] } : null,

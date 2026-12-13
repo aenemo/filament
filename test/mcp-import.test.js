@@ -142,6 +142,39 @@ describe("the files, as Filament's servers", () => {
     assert.deepEqual(["Brave Search", "GitHub_MCP", "42-things", "日本", "a".repeat(40) + "-"].map(nameFrom), ["brave-search", "github-mcp", "things", "server", "a".repeat(32)]);
   });
 
+  // (fails before: yes — direct JSON imports kept the switch only for local commands)
+  test("disabled JSON addresses stay off, including SSE", () => {
+    const source = foundSources({ home: HOME, platform: "win32" })[0];
+    const got = foundIn(source, JSON.stringify({ mcpServers: {
+      remote: { url: "https://off.example.test", disabled: true },
+      stream: { serverUrl: "https://off.example.test/sse", type: "sse", disabled: true },
+    } }));
+    assert.deepEqual(got.map((s) => [s.from, s.spec.enabled, s.notes]), [["remote", false, ["Off in its app: it comes in off"]], ["stream", false, ["Off in its app: it comes in off"]]]);
+  });
+
+  // (fails before: yes — #31, direct import ignored a second or malformed switch)
+  test("direct imports treat conflicting or invalid connector switches like plugin manifests", () => {
+    const [json, , toml] = foundSources({ home: HOME, platform: "win32" });
+    const got = foundIn(json, JSON.stringify({ mcpServers: {
+      off: { command: "fixture", enabled: false },
+      invalid: { command: "fixture", disabled: "true" },
+      active: { command: "fixture", enabled: true, disabled: false },
+    } }));
+    assert.deepEqual(got.map((s) => s.spec.enabled), [false, false, undefined]);
+    const conflict = foundIn(toml, '[mcp_servers.fixture]\ncommand = "fixture"\nenabled = true\ndisabled = true');
+    assert.equal(conflict[0].spec.enabled, false);
+  });
+
+  // #31 control: a direct Codex import already respects both switches.
+  test("direct Codex imports keep a disabled launcher and HTTP connector off", () => {
+    const source = foundSources({ home: HOME, platform: "win32" })[2];
+    const got = foundIn(source, [
+      "[mcp_servers.repl]", 'command = "node"', "enabled = false",
+      "[mcp_servers.remote]", 'url = "https://off.example.test/mcp"', "enabled = false",
+    ].join("\n"));
+    assert.deepEqual(got.map((s) => [s.from, s.spec.enabled]), [["repl", false], ["remote", false]]);
+  });
+
   // (fails before: yes — HC-133)
   test("Codex's tokens from its environment come with a note; a server it has off comes in off", () => {
     const [CODEX_SOURCE] = foundSources({ home: HOME, platform: "win32" }).slice(2);

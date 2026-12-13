@@ -56,7 +56,7 @@ export function alertNote(list, seen, since, quiet = {}, now = Date.now()) {
     seen.delete(id);
   }
   if (!fresh.length) return null;
-  if (fresh.length === 1) return { title: upper(cut(fresh[0].kind || "alert", 40)), text: cut(fresh[0].text), tone: "warning" };
+  if (fresh.length === 1) return { title: fresh[0].kind === "flow" ? "Workflow" : upper(cut(fresh[0].kind || "alert", 40)), text: cut(fresh[0].text), tone: "warning" };
   return { title: `${fresh.length} alerts`, text: `${cut(fresh[0].text, 180)} — and ${fresh.length - 1} more on the card.`, tone: "warning" };
 }
 

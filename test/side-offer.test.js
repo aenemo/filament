@@ -915,8 +915,8 @@ describe("end to end: the agent's suggestion through a real Filament", () => {
     const path = await chat("agent/brain-words");
     up.reset();
     await send(path, { content: "plan the release", flow: true });
-    const flow = up.received.map((c) => lastTexts(c.body)[0] || "").find((t) => t.startsWith("[Filament: the developer typed /flow"));
-    assert.match(String(flow), /this chat's model takes no tools, so you cannot draw it\. Say so: the person draws it by hand in the Agents tab, under Flows, or runs this chat on a model that takes tools; you may describe/);
+    const flow = up.received.map((c) => lastTexts(c.body)[0] || "").find((t) => t.startsWith("[Filament: the developer requested a workflow with /workflow or its alias /flow"));
+    assert.match(String(flow), /this chat's model takes no tools, so you cannot draw it\. Say so: the person draws it by hand in the Agents tab, under Workflows, or runs this chat on a model that takes tools; you may describe/);
   });
   after(async () => {
     await shim?.stop();

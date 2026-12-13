@@ -18,7 +18,7 @@ import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
 import { CHAT_KEPT_MS, idleStep } from "../src/adapters/agents/idle.js";
 import { settled } from "../src/adapters/agents/whole-file.js";
-import { FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
+import { FAKE_ACP_AGENT, FIXTURES, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 
 const quiet = () => {};
@@ -60,6 +60,11 @@ const idleOnDisk = (file, key) => {
   j.conversations[key].lastUsed -= 2 * HOUR;
   writeFileSync(file, JSON.stringify(j));
 };
+/** @param {AcpBridge | CodexBridge | CursorSdkBridge} bridge */
+async function closeBridge(bridge) {
+  await bridge.shutdown();
+  await bridge.finishSaves();
+}
 /** Until a turn of the bridge's has said something. */
 const saying = () => {
   /** @type {() => void} */
@@ -104,9 +109,9 @@ describe("an ACP agent's chats", () => {
     dir = mkdtempSync(join(tmpdir(), "filament-kept-acp-"));
     bridge = new AcpBridge(/** @type {any} */ ({ log: quiet }));
   });
-  after(() => {
-    bridge.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+  after(async () => {
+    await closeBridge(bridge);
+    await removeDirs(dir);
   });
   /** @param {string} id */
   const up = (id) => ({
@@ -125,6 +130,19 @@ describe("an ACP agent's chats", () => {
   /** @param {AcpBridge} b @param {any} upstream @param {string} text @param {AbortSignal | null} [signal] */
   const turn = (b, upstream, text, signal = null) =>
     b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: "chat", signal, onEvent: () => {} });
+
+  // (fails before: yes — the agent received a helper even where opening it could save the transcript)
+  test("an ACP agent without temporary sessions receives no job and its normal chat still works", async () => {
+    const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
+    const upstream = up("acp-no-temporary");
+    try {
+      await assert.rejects(b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf("a job"), conversationId: "own:one", sessionPurpose: "job", onEvent: () => {} }), /temporary session.*provider/i);
+      assert.equal(lines(join(dir, "acp-no-temporary-calls.jsonl")).some((c) => c.method === "session/new"), false);
+      assert.equal((await turn(b, upstream, "a normal chat")).stopReason, "end_turn");
+    } finally {
+      b.shutdown();
+    }
+  });
 
   // (fails before: yes — the sweep read the chat as idle from before its turn began, and the agent's process from the
   // turn's start: two hours into the turn it dropped the chat, closed its session and stopped the agent under it)
@@ -157,7 +175,7 @@ describe("an ACP agent's chats", () => {
       await turn(first, upstream, "hello");
       const [key] = chatOf(first, "acp-failed");
       await until(() => savedChat(stateFile, key), "the chat saved");
-      await first.shutdown();
+      await closeBridge(first);
       idleOnDisk(stateFile, key);
       again = new AcpBridge(/** @type {any} */ ({ log: quiet, stateFile }));
       await assert.rejects(turn(again, upstream, "please ~rpcrefuse this"));
@@ -165,8 +183,7 @@ describe("an ACP agent's chats", () => {
       assert.ok(again.convs.has(key), "the chat is kept");
       await until(() => savedChat(stateFile, key)?.lastUsed > Date.now() - HOUR, "the failure's end saved, for a restart to read");
     } finally {
-      first.shutdown();
-      again?.shutdown();
+      await closeBridge(again ?? first);
     }
   });
 
@@ -182,7 +199,7 @@ describe("an ACP agent's chats", () => {
       await until(() => lines(join(dir, "acp-busy-prompts.jsonl")).some((p) => p.text === "keep me ~quiet"), "the prompt to reach the agent");
       await downAndAfter(b, stateFile, ["acp-done", "acp-busy"], running);
     } finally {
-      b.shutdown();
+      await closeBridge(b);
     }
   });
 
@@ -348,7 +365,7 @@ describe("an ACP agent's chats", () => {
       assert.equal(b.convs.has(key), false);
       assert.deepEqual(ops.filter((o) => o.sub === "idle").map((o) => /^forgot an idle chat's agent session on acp-rest \(/.test(o.title)), [true], "and the ops log says so");
     } finally {
-      b.shutdown();
+      await closeBridge(b);
     }
   });
 
@@ -359,7 +376,7 @@ describe("an ACP agent's chats", () => {
     const closes = up("acp-sub");
     const holds = { ...up("acp-sub-open"), acp: { ...up("acp-sub-open").acp, env: { FAKE_ACP_CALLS: join(dir, "acp-sub-open-calls.jsonl"), FAKE_ACP_ALLOW_LOAD: "1" } } };
     /** @param {any} upstream */
-    const at = (upstream) => ({ upstream, format: "anthropic", cwdHint: dir, conversationId: "subagent:sa_00000001" });
+    const at = (upstream) => ({ upstream, format: "anthropic", cwdHint: dir, conversationId: "subagent:sa_00000001", sessionPurpose: "worker" });
     /** @param {any} upstream @param {any} body */
     const say = (upstream, body) => b.run({ ...at(upstream), modelId: "fake-a", body, signal: null, onEvent: () => {} });
     try {
@@ -370,6 +387,8 @@ describe("an ACP agent's chats", () => {
       const [, chat] = chatOf(b, "acp-sub");
       assert.deepEqual([chat.sessionId, chat.procKey], [first.sessionId, null], "the chat keeps its session, held by no process");
       await b.restByRequest({ ...at(closes), body: bodyOf("one") });
+      assert.equal(b.sweep(Date.now() + 2 * HOUR), 0, "the worker is still resumable after the idle limit");
+      await assert.rejects(b.run({ ...at(closes), sessionPurpose: "chat", body: seeded() }), /purpose/);
       const out = await say(closes, seeded());
       assert.deepEqual([out.sessionId, out.seeded, out.reused], [first.sessionId, false, true], "the follow-up goes on in the same session, unseeded");
       const said = lines(calls);
@@ -449,6 +468,34 @@ describe("a chat map's save cut short", () => {
   /** A chat as each bridge's map holds one. @param {string} id */
   const chat = (id) => ({ sessionId: `s-${id}`, agentId: `a-${id}`, upstreamId: id, cwd: tmpdir(), turns: 1, lastUsed: Date.now(), idleMs: HOUR });
 
+  // (fails before: yes — a final session update set a 300 ms timer after shutdown's write. It could replace
+  // a later instance's whole map with the former instance's fewer chats, seen in other-model.test.js.)
+  test("a restart keeps the last update during shutdown and fences off the old map's later saves", async () => {
+    const app = await startApp({ keep: true });
+    const file = join(app.dataDir, "acp-sessions.json");
+    const bridge = app.app.acp;
+    const old = bridge.convs;
+    const end = bridge.shutdown.bind(bridge);
+    old.set("first", chat("before"));
+    bridge.shutdown = async () => {
+      await end();
+      old.absorbUpdate("s-before", { sessionUpdate: "current_mode_update", currentModeId: "closing" });
+    };
+    try {
+      await app.stop();
+      const next = new SessionMap({ stateFile: file });
+      next.load();
+      next.set("second", chat("after"));
+      await next.flush();
+      old.absorbUpdate("s-before", { sessionUpdate: "current_mode_update", currentModeId: "late" });
+      await old.flush();
+      assert.equal(savedChat(file, "second")?.sessionId, "s-after", "no old write can remove a newer session");
+      assert.equal(savedChat(file, "first")?.mode, "closing", "the last update while stopping was saved");
+    } finally {
+      await removeDirs(app.dataDir);
+    }
+  });
+
   // (fails before: yes — the bug hunt of 10-30, AGT-2: each bridge wrote its map over its file in place, so a save cut
   // short left the file torn, and at the next start every chat lost its agent session at once)
   test("leaves the map its file held whole: the ACP agents', Codex's and Cursor's, each chat in it reopened at the next start", async () => {
@@ -520,9 +567,9 @@ describe("Codex's chats", () => {
     dir = mkdtempSync(join(tmpdir(), "filament-kept-codex-"));
     bridge = new CodexBridge({ log: quiet });
   });
-  after(() => {
-    bridge.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+  after(async () => {
+    await closeBridge(bridge);
+    await removeDirs(dir);
   });
   /** @param {string} id */
   const up = (id) => ({
@@ -566,7 +613,7 @@ describe("Codex's chats", () => {
       await turn(first, upstream, "hello");
       const [key] = chatOf(first, "cx-failed");
       await until(() => savedChat(stateFile, key), "the chat saved");
-      await first.shutdown();
+      await closeBridge(first);
       idleOnDisk(stateFile, key);
       again = new CodexBridge({ log: quiet, stateFile });
       await assert.rejects(turn(again, upstream, "~fail"));
@@ -574,8 +621,7 @@ describe("Codex's chats", () => {
       assert.ok(again.convs.has(key), "the chat is kept");
       await until(() => savedChat(stateFile, key)?.lastUsed > Date.now() - HOUR, "the failure's end saved, for a restart to read");
     } finally {
-      first.shutdown();
-      again?.shutdown();
+      await closeBridge(again ?? first);
     }
   });
 
@@ -592,7 +638,7 @@ describe("Codex's chats", () => {
       await said.heard;
       await downAndAfter(b, stateFile, ["cx-done", "cx-busy"], running);
     } finally {
-      b.shutdown();
+      await closeBridge(b);
     }
   });
 
@@ -721,7 +767,7 @@ describe("Codex's chats", () => {
       assert.equal(b.sweep(Date.now() + CHAT_KEPT_MS + HOUR), 1, "a chat unused past the long limit is let go");
       assert.equal(b.convs.has(key), false);
     } finally {
-      b.shutdown();
+      await closeBridge(b);
     }
   });
 
@@ -731,8 +777,9 @@ describe("Codex's chats", () => {
   test("a sub-agent's exchange ended: Codex unloads its thread, the chat keeps it, and the follow-up resumes it, unseeded", async () => {
     const b = new CodexBridge({ log: quiet });
     const upstream = up("cx-sub");
+    Object.assign(upstream.acp, { home: dir });
     const calls = join(dir, "cx-sub.jsonl");
-    const at = { upstream, format: "anthropic", cwdHint: dir, conversationId: "subagent:sa_00000001" };
+    const at = { upstream, format: "anthropic", cwdHint: dir, conversationId: "subagent:sa_00000001", sessionPurpose: "worker" };
     /** @param {any} body */
     const say = (body) => b.run({ ...at, modelId: "gpt-6-astra", body, signal: undefined, onEvent: () => {} });
     try {
@@ -761,9 +808,9 @@ describe("Cursor's chats", () => {
     dir = mkdtempSync(join(tmpdir(), "filament-kept-cursor-"));
     bridge = new CursorSdkBridge(/** @type {any} */ ({ log: quiet, loader: SDK }));
   });
-  after(() => {
-    bridge.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+  after(async () => {
+    await closeBridge(bridge);
+    await removeDirs(dir);
   });
   /** @param {string} id */
   const up = (id) => ({ id, name: id, type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: dir, permissions: "allow-all", sessionIdleMinutes: 60 } });
@@ -833,7 +880,37 @@ describe("Cursor's chats", () => {
       assert.equal(b.sweep(Date.now() + CHAT_KEPT_MS + HOUR), 1, "a chat unused past the long limit is let go");
       assert.equal(b.convs.has(key), false);
     } finally {
+      await closeBridge(b);
+    }
+  });
+
+  // (fails before: yes — a helper could open a saved Cursor agent)
+  test("Cursor SDK refuses a one-shot job before it creates a saved agent", async () => {
+    const b = new CursorSdkBridge(/** @type {any} */ ({ log: quiet, loader: SDK }));
+    try {
+      await assert.rejects(b.run({ upstream: up("cur-job"), modelId: "grok-4.6", format: "anthropic", body: bodyOf("a job"), conversationId: "own:one", sessionPurpose: "job", onEvent: () => {} }), /temporary session.*provider/i);
+      assert.equal(b.agents.size, 0);
+    } finally {
       b.shutdown();
+    }
+  });
+
+  // (fails before: yes — the SDK dropped a worker's session after its idle limit)
+  test("a Cursor worker stays resumable through a sweep and keeps its purpose across restart", async () => {
+    const stateFile = join(dir, "sdk-worker.json");
+    const fresh = () => new CursorSdkBridge(/** @type {any} */ ({ log: quiet, stateFile, loader: SDK }));
+    const at = { upstream: up("cur-worker"), modelId: "grok-4.6", format: "anthropic", sessionPurpose: "worker", conversationId: "subagent:sa_00000001", onEvent: () => {} };
+    let b = fresh();
+    try {
+      const first = await b.run({ ...at, body: bodyOf("one") });
+      assert.equal(b.sweep(Date.now() + 2 * HOUR), 0);
+      await closeBridge(b);
+      b = fresh();
+      await assert.rejects(b.run({ ...at, sessionPurpose: "chat", body: seeded() }), /purpose/);
+      const next = await b.run({ ...at, body: seeded() });
+      assert.deepEqual([next.sessionId, next.seeded, next.reused], [first.sessionId, false, true]);
+    } finally {
+      await closeBridge(b);
     }
   });
 
@@ -861,7 +938,7 @@ describe("Cursor's chats", () => {
       assert.equal(b.forgetConversation(key), true);
       await until(() => !savedChat(stateFile, key), "and saved gone");
     } finally {
-      b.shutdown();
+      await closeBridge(b);
     }
   });
 
@@ -877,7 +954,7 @@ describe("Cursor's chats", () => {
       await turn(first, upstream, "hello");
       const [key] = chatOf(first, "cur-failed");
       await until(() => savedChat(stateFile, key), "the chat saved");
-      await first.shutdown();
+      await closeBridge(first);
       idleOnDisk(stateFile, key);
       again = new CursorSdkBridge(/** @type {any} */ ({ log: quiet, stateFile, loader: SDK }));
       await assert.rejects(turn(again, upstream, "~fail"));
@@ -885,8 +962,7 @@ describe("Cursor's chats", () => {
       assert.ok(again.convs.has(key), "the chat is kept");
       await until(() => savedChat(stateFile, key)?.lastUsed > Date.now() - HOUR, "the failure's end saved, for a restart to read");
     } finally {
-      first.shutdown();
-      again?.shutdown();
+      await closeBridge(again ?? first);
     }
   });
 
@@ -905,7 +981,7 @@ describe("Cursor's chats", () => {
       await downAndAfter(b, stateFile, ["cur-done", "cur-busy"], running, () => stop.abort());
     } finally {
       stop.abort();
-      b.shutdown();
+      await closeBridge(b);
     }
   });
 });

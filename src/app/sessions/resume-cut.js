@@ -31,7 +31,7 @@ export const CUT_AGAIN = "it was cut again before it ran anything, and going on 
 export const TEAM_WAITS = "a team's own chat is kept to read: Teams became orchestrators";
 
 /** Why a flow's orchestrator box stays stopped (HarnessV4_Flow_Plan FL-D19): its flow goes on on the person's Go on alone. */
-export const FLOW_WAITS = "a flow's box goes on only on your word: Go on, on its flow's card";
+export const FLOW_WAITS = "a workflow's box goes on only on your word: Go on, on its workflow's card";
 
 /**
  * Why a chat does not go on by itself after a restart, whatever the switch says, or null: a flow's box — an
@@ -170,6 +170,10 @@ export function resumePlan({ archive, kept, on, notByItself = () => null, flowGo
       continue;
     }
     const turn = archive.getTurn(k.turnId);
+    if (turn?.meta?.accountRecovery || turn?.meta?.by === "recovery") {
+      mark(archive, k.turnId, { held: "Review the interrupted account change before continuing. Its work may already have run." });
+      continue;
+    }
     const message = turn?.user_hash ? archive.getMessage(turn.user_hash)?.message : null;
     // Itself a resume (core/turn-by.js): by its row's mark, or by its line where it began before turns were marked
     // (archive `bySince`).

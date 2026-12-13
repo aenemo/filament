@@ -13,7 +13,7 @@ import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { createUpdateReader } from "../src/adapters/agents/acp/updates.js";
 import { conversationKey } from "../src/core/conversation.js";
-import { alignEvents, agentNoticeWords } from "../src/ui/harness/lib/labels.js";
+import { alignEvents, alignOnto, agentNoticeWords } from "../src/ui/harness/lib/labels.js";
 import { noticesEl } from "../src/ui/harness/conversation/timeline.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { until } from "./helpers/wait.js";
@@ -92,6 +92,27 @@ test("a sub-agent in ACP's sub-agents RFD: announced running, its end idle with 
     { type: "subagent", state: "spawned", id: "k6", name: "general-purpose", description: "", kind: "general-purpose", subagent: "k1" },
   ], "waiting on a question says nothing; an end without its reason is no claim it finished; a sub-agent's own is marked");
   assert.deepEqual(notes, [], "each of them read: none is an update Filament does not draw");
+});
+
+// (fails before: #31 — a chat's startup notice offered no way to reach that connector)
+test("only this chat's connector warning opens its own server, live and settled", () => {
+  const connector = { server: "notes", plugin: "work@m" };
+  const notice = { type: "agent-notice", severity: "warning", title: "Unavailable", connector };
+  const events = [notice, { ...notice, subagent: true }, { type: "agent-notice", title: "Other" }];
+  const doc = stubDocument();
+  try {
+    for (const al of [alignOnto({}, events), alignEvents(events)]) {
+      const opened = /** @type {any[]} */ ([]);
+      const links = noticesEl(al.notices, (target) => opened.push(target)).querySelectorAll(".mcps-link");
+      assert.equal(links.length, 1);
+      assert.equal(links[0].textContent, "Open connector");
+      /** @type {HTMLElement} */ (links[0]).click();
+      assert.deepEqual(opened, [connector]);
+      assert.equal(noticesEl(al.notices).querySelectorAll(".mcps-link").length, 0);
+    }
+  } finally {
+    doc.restore();
+  }
 });
 
 // (fails before: yes — HarnessV4_Tasks C21: the page drew no notice; what it said was the reply's words, folded with

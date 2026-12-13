@@ -9,11 +9,13 @@
 // reaches the page masked, and the picks are written from the files themselves.
 import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
-import { connectMcp, reachKey, specKey } from "../../adapters/tools/mcp-client.js";
+import { launcherName } from "../../adapters/tools/plugin-launch.js";
+import { connectMcp, reachKey, specKey, stdioProblem } from "../../adapters/tools/mcp-client.js";
 import { ACCOUNT_RE, MAIN_ACCOUNT, accountOf, accountWords, addressOf } from "../../core/oauth.js";
-import { flatten, mcpEntryProblem, mcpServerProblem, validateLayer, MCP_CLOCKS_MOST } from "../../services/session-settings.js";
+import { flatten, mergePluginsOn, PLUGINS_ON, mcpEntryProblem, mcpServerProblem, validateLayer, MCP_CLOCKS_MOST } from "../../services/session-settings.js";
 import { LOADS, MCP_KNOB, NOTE_MAX, isPick, isSwitch, loadOf, maskEntry, mergeServers, noteOf, restoreList, serversOn, specOf, withAccount, withNote } from "../../services/mcp-servers.js";
 import { foundIn, foundSources, nameFrom, sameKey } from "./mcp-found.js";
+import { pluginSearchEnv } from "../agent-plugins.js";
 import { everyPlace } from "../plugin-places.js";
 import { refusal } from "./service.js";
 
@@ -22,11 +24,10 @@ import { refusal } from "./service.js";
 /**
  * Where a list is read or written: your defaults (`all`), a project's layer, or a chat's own, with the folder a test
  * starts a server in and the words the page says it in (`label`: a project by its name alone, as every page says it).
- * @typedef {{ scope: string, at: Layer, projectId: string | null, chainId: string | null, cwd: string, label: string }} Place
+ * @typedef {{ scope: string, at: Layer, projectId: string | null, chainId: string | null, cwd: string, model?: string, label: string }} Place
  */
 /**
- * A test's answer: the tools (`readOnly` where the server vouches it only reads), or what failed in words, with what
- * the program wrote before it ended. `signIn`: the server asks for a sign-in Filament does not hold (HC-142).
+ * A test's answer: the tools (`readOnly` where the server vouches it only reads), or what failed in words. `signIn`: the server asks for a sign-in Filament does not hold (HC-142).
  * @typedef {{ ok: boolean, at: number, words: string, tools?: { name: string, readOnly: boolean }[], output?: string, signIn?: boolean }} TestResult
  */
 
@@ -36,9 +37,6 @@ const listIn = (layer) => {
   return Array.isArray(v) ? v : [];
 };
 
-/** The last lines of a program's output, as a test shows them. @param {string} text */
-const lastLines = (text) => String(text || "").trim().split(/\r?\n/).slice(-12).join("\n");
-
 /**
  * A failed test in words (HC-7 to HC-10): what the person can act on, from the client's own error.
  * @param {any} e  the client's error @param {Record<string, any>} spec
@@ -46,13 +44,7 @@ const lastLines = (text) => String(text || "").trim().split(/\r?\n/).slice(-12).
  */
 export function testWords(e, spec) {
   const msg = String(e?.message || e || "");
-  const output = typeof e?.data?.output === "string" && e.data.output.trim() ? lastLines(e.data.output) : "";
-  const withOutput = (/** @type {string} */ words) => (output ? { words, output } : { words });
-  if (/could not start \(spawn .*ENOENT/.test(msg))
-    return { words: /[\\/]/.test(String(spec?.command || "")) ? `${spec.command} was not found: no program is there` : `${spec?.command} was not found on this computer's PATH` };
-  if (/could not start \(/.test(msg)) return { words: `${spec?.command} could not start: ${msg.replace(/^.*could not start \((.*)\)$/s, "$1")}` };
-  const exit = /exited \(([^)]*)\)/.exec(msg);
-  if (exit) return withOutput(`It started and ended (${exit[1]}) before it answered${output ? ". Its last lines:" : ", writing nothing"}`);
+  if (!spec.url) return { words: stdioProblem(e, launcherName(spec.command) || "The launcher", /[\\/]/.test(spec.command || "")) };
   // A server that asks for a sign-in Filament does not hold, or whose sign-in could not be renewed (HC-142, HC-148).
   if (e?.data?.signIn) {
     const why = String(e.data.words || "");
@@ -63,11 +55,11 @@ export function testWords(e, spec) {
     return { words: `The server refused: ${http[1]}. Check the Authorization header.` };
   if (http) return { words: `The server answered HTTP ${http[1]}${msg.includes(" — ") ? `: ${msg.slice(msg.indexOf(" — ") + 3)}` : ""}.` };
   const late = /did not answer within (\d+) s/.exec(msg);
-  if (late) return withOutput(`No answer in ${late[1]} s${spec?.url ? "" : "; the program was stopped"}.`);
+  if (late) return { words: `No answer in ${late[1]} s.` };
   const unreached = /(\S+ could not be reached.*)$/s.exec(msg);
   if (unreached) return { words: `${unreached[1]}.` };
   const named = typeof spec?.name === "string" ? spec.name : "";
-  return withOutput((named ? msg.replace(new RegExp(`^(MCP server )?${named}:? `), "") : msg) || "the test failed, and the client said nothing of why");
+  return { words: (named ? msg.replace(new RegExp(`^(MCP server )?${named}:? `), "") : msg) || "the test failed, and the client said nothing of why" };
 }
 
 /** A file's text, or null when nothing is there. @param {string} path @returns {Promise<string | null>} */
@@ -84,10 +76,10 @@ async function readText(path) {
 const SOURCE_WORD = Object.freeze({ "claude-desktop": "claude", cursor: "cursor", codex: "codex" });
 
 /**
- * @param {{ sessions: any, memory: any, config: { get: () => any }, tests?: Map<string, TestResult>, reach?: ReturnType<typeof import("../mcp-reach.js").createMcpReach> | null, connect?: typeof connectMcp,
+ * @param {{ sessions: any, memory: any, config: { get: () => any }, tests?: Map<string, TestResult>, reach?: ReturnType<typeof import("../mcp-reach.js").createMcpReach> | null, connect?: typeof connectMcp, tested?: (chat: string | null, spec: import("../../adapters/tools/mcp-client.js").McpSpec) => void,
  *   now?: () => number, home?: string, appData?: string, codexHome?: string, platform?: string, read?: (path: string) => Promise<string | null>,
  *   signIns?: ReturnType<typeof import("./mcp-sign-in.js").createMcpSignIns> | null, ownName?: (projectId: string) => string | null,
- *   pluginServers?: (p: Place) => import("../plugins.js").PluginServer[], pluginsOff?: (p: Place) => (import("../plugins.js").PluginServer & { offHere?: boolean })[],
+ *   pluginDefaults?: () => Map<string, any[]>, pluginServers?: (p: Place) => import("../plugins.js").PluginServer[], pluginsOff?: (p: Place) => (import("../plugins.js").PluginServer & { offHere?: boolean })[],
  *   log?: (level: string, msg: string) => void }} deps
  *   `sessions`: the sessions service — each layer's one writer (`patchDefaults`, `patchProjectSettings`,
  *   `patchSettings`) and a chat's folder (`launchInfo`)
@@ -104,7 +96,7 @@ const SOURCE_WORD = Object.freeze({ "claude-desktop": "claude", cursor: "cursor"
  *   plugin standing for its connector stays where it was switched off, as one of yours does
  *   `log`: where a place's plugins that could not be read are said
  */
-export function createMcpServers({ sessions, memory, config, tests = new Map(), reach = null, connect = connectMcp, now = Date.now, home = homedir(), appData = "", codexHome = "", platform = process.platform, read = readText, signIns = null, ownName = () => null, pluginServers = () => [], pluginsOff = () => [], log = () => {} }) {
+export function createMcpServers({ sessions, memory, config, tests = new Map(), reach = null, tested, connect = connectMcp, now = Date.now, home = homedir(), appData = "", codexHome = "", platform = process.platform, read = readText, signIns = null, ownName = () => null, pluginDefaults, pluginServers = () => [], pluginsOff = () => [], log = () => {} }) {
   const archive = () => {
     const a = memory?.archive;
     if (!a) throw refusal(503, "no archive: a project's and a chat's servers are kept in it");
@@ -117,17 +109,17 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
    */
   function placeOf(scope) {
     const s = String(scope ?? "").trim();
-    if (s === "all" || s === "") return { scope: "all", at: "global", projectId: null, chainId: null, cwd: home, label: "all chats" };
+    if (s === "all" || s === "") return { scope: "all", at: "global", projectId: null, chainId: null, cwd: "", label: "all chats" };
     const m = /^(project|chat):(.+)$/.exec(s);
     if (!m) throw refusal(400, `scope must be all, project:<id> or chat:<id>, not "${s}"`);
     if (m[1] === "project") {
       const p = archive().getProject(m[2]);
       if (!p) throw refusal(404, "no such project");
-      return { scope: `project:${p.id}`, at: "project", projectId: p.id, chainId: null, cwd: String(p.cwd || "") || home, label: ownName(p.id) || String(p.name || p.cwd || p.id) };
+      return { scope: `project:${p.id}`, at: "project", projectId: p.id, chainId: null, cwd: String(p.cwd || ""), label: ownName(p.id) || String(p.name || p.cwd || p.id) };
     }
     const info = sessions.launchInfo(m[2]);
     if (!info) throw refusal(404, "no such session");
-    return { scope: `chat:${m[2]}`, at: "session", projectId: info.projectId, chainId: m[2], cwd: String(info.cwd || "") || home, label: "this chat" };
+    return { scope: `chat:${m[2]}`, at: "session", projectId: info.projectId, chainId: m[2], cwd: String(info.cwd || ""), model: info.model, label: "this chat" };
   }
 
   /**
@@ -214,6 +206,17 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
    */
   const pluginLayer = (ps) => ({ at: "plugin", list: ps.flatMap((s) => (s.spec ? [s.spec] : [])), unread: [] });
 
+  /** Switches also apply before setup. Only use these declarations for Where, never to connect.
+   * @param {import("../plugins.js").PluginServer[]} ps */
+  const declarations = (ps) => ps.map((s) => ({ ...s.shown, plugin: s.plugin }));
+
+  /** A recovery action must still refer to the same plugin (or a direct connector).
+   * @param {Place} p @param {string} name @param {unknown} owner */
+  function checkOwner(p, name, owner) {
+    const row = list(p.scope).servers.find((r) => r.name === name && !r.orphan);
+    if (!row || ("plugin" in row ? row.plugin : null) !== owner) throw refusal(409, "This connector changed. Open its details again.");
+  }
+
   /** The place's own layer's stored list. @param {Place} p */
   const ownList = (p) => layersOf(p).find((l) => l.at === p.at)?.list || [];
 
@@ -247,6 +250,8 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
       ...(fromPlugin ? { plugin: theirs.plugin, pluginTitle: theirs.title, pluginOnly: theirs.only, pluginPlace: theirs.onPlace ?? null } : theirs && !s.orphan ? { hides: { plugin: theirs.plugin, title: theirs.title } } : {}),
       sse: spec?.type === "sse",
       from: s.from,
+      ...(fromPlugin && theirs.readiness ? { readiness: theirs.readiness } : {}),
+      ...(fromPlugin && (theirs.individual || (s.switchedAt && s.switchedAt !== "plugin")) ? { individual: true } : {}),
       on: s.on,
       switchedAt: s.switchedAt,
       replaces: s.replaces,
@@ -280,6 +285,7 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
     const spec = /** @type {Record<string, any>} */ (maskEntry(s.shown));
     return {
       name: s.name, kind: spec.url ? "http" : "stdio", spec, plugin: s.plugin, pluginTitle: s.title, pluginOnly: s.only, pluginPlace: off ? null : s.onPlace ?? null,
+      ...(s.readiness ? { readiness: s.readiness } : {}),
       ...(off ? { pluginOff: true, offHere: !!s.offHere } : {}), waits: off ? [] : s.waits,
       sse: spec.type === "sse", from: "plugin", on: false, switchedAt: null, replaces: null, orphan: false, own: false, switchedHere: false,
       account: "", pickedHere: false, load: loadOf(null), loadHere: false, note: "", noteAt: null, test: null,
@@ -309,7 +315,15 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
       const recoverable = given?.challenge && row.signIn && row.account === row.signIn.account && row.signIn.state !== "in";
       return { ...row, ...named, ...(given?.reach ? { reach: given.reach } : {}), ...(recoverable ? { recoverable: true } : {}) };
     });
-    const waiting = ps.filter((s) => !s.spec && !merged.some((m) => m.name === s.name)).map((s) => ({ ...idleRow(s), ...named }));
+    const pending = ps.filter((s) => !s.spec && !merged.some((m) => m.name === s.name));
+    const choices = pending.length ? mergeServers([{ at: "plugin", list: declarations(pending) }, ...layers.slice(1).filter((l) => !l.unread.length)]) : [];
+    const waiting = pending.map((s) => {
+      const choice = choices.find((c) => c.name === s.name);
+      const switchedAt = choice?.switchedAt ?? null;
+      const individual = !!s.individual || !!(switchedAt && switchedAt !== "plugin");
+      return { ...idleRow(s), ...named, individual, switchedAt, switchedHere: switchedAt === p.at,
+        ...(s.readiness?.blocked ? { selected: !!choice?.on, waits: [] } : choice?.on ? {} : { waits: [], needsSetup: true }) };
+    });
     const off = offs.filter((s) => !merged.some((m) => m.name === s.name)).map((s) => ({ ...idleRow(s, { off: true }), ...named }));
     return {
       scope: p.scope,
@@ -343,13 +357,14 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
     else sessions.patchSettings(p.chainId, change, { via: "MCP servers" });
   }
 
-  /**
-   * Whether the layers beneath the place have the server on: what a switch here would put back.
-   * @param {Place} p @param {string} name
-   */
-  function onBeneath(p, name) {
-    const s = beneath(p, name);
-    return s ? s.on : null;
+  /** A plugin's default may change on update. Its explicit switches stand until Reset, even where
+   * the current default agrees. A server waiting for setup can still be switched.
+   * @param {Place} p @param {string} name @param {boolean} on */
+  function follows(p, name, on) {
+    const lower = beneath(p, name);
+    if (lower) return lower.from !== "plugin" && lower.on === on;
+    if (pluginsAt(p).some((s) => s.name === name)) return false;
+    throw refusal(404, `no server named ${name} reaches ${p.label}`);
   }
 
   /**
@@ -542,6 +557,7 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
    */
   function planned(p, key, entry) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw refusal(400, "a JSON object is required: a server ({ command, args?, env?, cwd? } or { url, headers? }), { enabled }, { account }, { load } or { note }");
+    if (typeof entry.enabled === "boolean" && entry.owner !== undefined) checkOwner(p, key, entry.owner);
     if (entry.enabled === null) {
       if (Object.keys(entry).some((k) => k !== "enabled" && k !== "name")) throw refusal(400, "a switch taken back says { enabled: null } alone");
       const cur = ownList(p);
@@ -560,20 +576,13 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
     let next;
     if (switchOnly) {
       if (mine && isPick(mine)) {
-        // An inherited server this place picks an account for: the switch rides on the pick, which carries it only where
-        // it says other than the layers beneath (found by the Hunter on S4b: switched on over an "off" beneath, the pick
-        // kept no `enabled`, and the server stayed off).
-        const beneath = onBeneath(p, key);
-        if (beneath === null) throw refusal(404, `no server named ${key} reaches ${p.label}`);
         const { enabled: _was, ...pick } = mine;
-        next = cur.with(at, beneath === entry.enabled ? pick : { ...pick, enabled: entry.enabled });
+        next = cur.with(at, follows(p, key, entry.enabled) ? pick : { ...pick, enabled: entry.enabled });
       } else if (mine && !isSwitch(mine)) {
         const { enabled: _was, ...spec } = mine;
         next = cur.with(at, entry.enabled ? spec : { ...spec, enabled: false });
       } else {
-        const beneath = onBeneath(p, key);
-        if (beneath === null) throw refusal(404, `no server named ${key} reaches ${p.label}`);
-        next = beneath === entry.enabled ? cur.filter((_, i) => i !== at) : at >= 0 ? cur.with(at, { name: key, enabled: entry.enabled }) : [...cur, { name: key, enabled: entry.enabled }];
+        next = follows(p, key, entry.enabled) ? cur.filter((_, i) => i !== at) : at >= 0 ? cur.with(at, { name: key, enabled: entry.enabled }) : [...cur, { name: key, enabled: entry.enabled }];
       }
     } else {
       const newName = typeof entry.name === "string" && entry.name ? entry.name : key;
@@ -666,7 +675,7 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
     if (!s || s.orphan || !s.spec)
       return { ok: false, error: own ? `${name} is no MCP server of this Space's chats (its Connectors, or Library › Plugins & Connectors for all chats)` : `${name} is no MCP server of this project's chats (Library › Plugins & Connectors, for all chats or this project)` };
     if (!s.on) return { ok: false, error: `${name} is switched off for this ${own ? "Space (its Connectors)" : "project (Library › Plugins & Connectors)"}` };
-    return { ok: true, spec: s.spec, cwd: p.cwd };
+    return { ok: true, spec: s.spec, cwd: p.cwd || home };
   }
 
   /** Check the current connector independently of its browser wait, which itself checks this binding. @param {Place} p */
@@ -675,10 +684,13 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
     if (!chat) throw refusal(400, "Choose a chat to check its connectors.");
     const matches = [];
     if (reach && reach.of(chat).size) {
-      for (const s of mergeServers(layersOf(p).filter((l) => !l.unread.length))) {
+      const ps = pluginsAt(p);
+      for (const s of mergeServers(layersOf(p, ps).filter((l) => !l.unread.length))) {
         if (!s.on || s.orphan || !s.spec || typeof s.spec.url !== "string") continue;
         const id = reach.matching(chat, s.name, reachKey(/** @type {any} */ (s.spec), signIns?.auth))?.challenge;
-        if (id) matches.push({ name: s.name, id, url: s.spec.url, headers: /** @type {any} */ (s.spec.headers), account: s.spec.account });
+        if (!id) continue;
+        const plugin = s.from === "plugin" ? ps.findLast((x) => x.name === s.name && x.spec)?.plugin : undefined;
+        matches.push({ name: s.name, id, plugin, url: s.spec.url, headers: /** @type {any} */ (s.spec.headers), account: s.spec.account });
       }
     }
     return matches;
@@ -696,7 +708,7 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
       const status = signIns?.stateOf(s.url, s.headers, s.account);
       if (!status || status.state === "in") continue;
       const { host, account, state } = status;
-      notices.push({ name: s.name, host, account, state, id: s.id });
+      notices.push({ name: s.name, host, account, state, id: s.id, ...(s.plugin ? { plugin: s.plugin } : {}) });
     }
     return { scope: p.scope, notices };
   }
@@ -858,8 +870,8 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
    * on or off. At each: `on`; `set` the place's own word (its own server's switch, or its switch of one beneath; null
    * where it says none); `from` the place beneath whose word it follows; `own`, `switchedHere`, and the picks the
    * place keeps beside its switch (`pickedHere`, `loadHere`, `noteHere`), which a Reset keeps; `account`, the one a
-   * server over the web signs in as there; `unread` where the place's own list is not read. A plugin's server follows
-   * its plugin (app/plugin-places.js `where`), not these lists.
+   * server over the web signs in as there; `unread` where the place's own list is not read. A plugin supplies the default
+   * for its connectors beneath these lists.
    * @param {unknown} name
    */
   function where(name) {
@@ -867,7 +879,7 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
     if (!key) throw refusal(400, "say the server's name: ?name=<name>");
     // A plugin's server stands at each place as its list reads it — on where its plugin is, with the account the place
     // picks for it (a connector's Details' Sign-in part, which names the places signing in as each account).
-    const read = placesRead({ plugins: true });
+    const read = placesRead();
     const at = Object.fromEntries(read.map((r) => [r.place.place, standing(r, key)]));
     const chats = { on: 0, off: 0 };
     for (const c of memory?.archive?.chainLayers?.({ has: "mcp" }) || [])
@@ -881,26 +893,28 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
 
   /**
    * Every place read once for `where` and `whereAll`: its layers, each with what the resolver refuses in it, and the
-   * servers its chats get from those it reads; with `plugins`, the servers its plugins on bring beneath them all, as its
-   * own list reads them (`layersOf`) — no place's word, so none follows from it.
-   * @param {{ plugins?: boolean }} [o]
+   * servers its chats get from those it reads, with plugin declarations underneath.
    */
-  function placesRead({ plugins = false } = {}) {
+  function placesRead() {
+    const defaults = pluginDefaults?.();
     return everyPlace({ memory, config, ownName }, { open: true }).map((r) => {
       /** @type {{ at: Layer, place: string | null, list: any[], unread: string[] }[]} */
       const layers = r.chain.map((l) => {
         const list = listIn(l.settings);
         return { at: l.at, place: l.place, list, unread: validateLayer({ [MCP_KNOB]: list }, { at: l.at === "space" ? "project" : l.at }).errors };
       });
-      if (plugins) layers.unshift({ at: "plugin", place: null, list: pluginLayerAt(r.place.place), unread: [] });
+      const list = defaults
+        ? mergePluginsOn(r.chain.map(({ settings }) => settings?.plugins?.on ?? settings?.[PLUGINS_ON])).flatMap(({ id }) => defaults.get(id) || [])
+        : pluginLayerAt(r.place.place);
+      layers.unshift({ at: "plugin", place: null, list, unread: [] });
       return { place: r.place, layers, merged: mergeServers(layers.filter((l) => !l.unread.length)) };
     });
   }
 
-  /** The specs of the servers the plugins on at a place bring, filled in; none where the place cannot be read, said in the log. @param {string} scope */
+  /** The switches of connectors the plugins on here bring, even before setup. @param {string} scope */
   function pluginLayerAt(scope) {
     try {
-      return pluginsAt(placeOf(scope)).flatMap((s) => (s.spec ? [s.spec] : []));
+      return declarations(pluginsAt(placeOf(scope)));
     } catch (e) {
       unread("the place", scope, e);
       return [];
@@ -924,6 +938,7 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
       from: beneath,
       own,
       switchedHere,
+      ...(real?.from === "plugin" ? { plugin: real.spec?.plugin } : {}),
       pickedHere: s?.pickedAt === mine.at,
       loadHere: s?.loadAt === mine.at,
       noteHere: s?.noteAt === mine.at,
@@ -935,11 +950,20 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
   /**
    * Where every server of yours stands at every place, each place read once (the Library list's Where buttons, which
    * say the places whose own word differs: "On · not in Lumen"): by name, at each place, `on`, `set` and `from` as
-   * `where` says them. A plugin's server follows its plugin, not these lists.
+   * `where` says them. Keep a plugin’s switches apart from an unrelated server of the same name.
    */
   function whereAll() {
     const read = placesRead();
-    const names = new Set(read.flatMap((r) => r.merged.filter((s) => !s.orphan).map((s) => s.name)));
+    const names = new Set(read.flatMap((r) => r.merged.filter((s) => !s.orphan && s.from !== "plugin").map((s) => s.name)));
+    const pluginNames = new Set(read.flatMap((r) => r.merged.filter((s) => s.from === "plugin").map((s) => s.name)));
+    const pluginStates = Object.fromEntries([...pluginNames].map((name) => {
+      const entries = read.map((r) => {
+        const s = standing(r, name);
+        const plugin = s.plugin ?? null;
+        return [r.place.place, { plugin, on: !!plugin && s.on, set: plugin ? s.set : null }];
+      });
+      return [name, Object.fromEntries(entries)];
+    }));
     /** @type {Record<string, Record<string, { on: boolean, set: boolean | null, from: string | null }>>} */
     const states = {};
     for (const name of names) {
@@ -949,7 +973,7 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
         states[name][r.place.place] = { on, set, from };
       }
     }
-    return { places: read.map((r) => r.place), states };
+    return { places: read.map((r) => r.place), states, pluginStates };
   }
 
   /**
@@ -965,6 +989,8 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw refusal(400, "a JSON object is required: the server to test");
     /** @type {Record<string, any>} */
     let spec;
+    let declared;
+    let plugin;
     // A chat sends no spec. Re-resolve the enabled row before connecting and before reporting success.
     const recovered = () => {
       const here = placeOf(scope);
@@ -980,9 +1006,21 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
       spec = recovered();
     } else if (entry.plugin === true) {
       // A plugin's server, by its name: as the place starts it, its values and picks in — the page never holds them.
-      const s = mergeServers(layersOf(p).filter((l) => !l.unread.length)).find((x) => x.name === entry.name && x.from === "plugin" && x.spec);
+      const ps = pluginsAt(p);
+      const layers = layersOf(p, ps).filter((l) => !l.unread.length);
+      const effective = mergeServers(layers).find((x) => x.name === entry.name && !x.orphan);
+      const s = effective?.from === "plugin" ? effective : null;
+      const origin = ps.findLast((x) => x.name === entry.name && !!x.spec === !!s);
+      if (entry.owner !== undefined && (entry.owner !== origin?.plugin || (effective && !s)))
+        throw refusal(409, "This connector changed. Open its details again.");
+      if (!s) {
+        if (!effective && origin?.readiness?.blocked) return { ok: false, at: now(), words: origin.readiness.words };
+      }
       if (!s?.spec) throw refusal(404, `no plugin's connector named ${String(entry.name ?? "")} reaches ${p.label}`);
+      if (entry.ifOn === true && !s.on) throw refusal(409, `${s.name} is off here.`);
       spec = s.spec;
+      declared = origin?.shown;
+      plugin = origin?.plugin;
     } else {
       const sources = layersOf(p).reverse().map((l) => [l.list.find((e) => e && e.name === entry.name)].filter(Boolean));
       // Tested as the account it signs in with here, where the editor's entry names none.
@@ -995,7 +1033,8 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
     /** @type {TestResult} */
     let result;
     try {
-      const conn = await connect(/** @type {any} */ (spec), { cwd: p.cwd, auth: signIns?.auth || null });
+      const env = entry.plugin === true && !spec.url && p.model ? pluginSearchEnv(config.get(), p.model) : null;
+      const conn = await connect(/** @type {any} */ (spec), { cwd: p.cwd || home, auth: signIns?.auth || null, ...(env ? { env } : {}) });
       try {
         const tools = conn.tools.map((t) => ({ name: t.tool, readOnly: t.readOnly }));
         const reading = tools.filter((t) => t.readOnly).length;
@@ -1005,9 +1044,13 @@ export function createMcpServers({ sessions, memory, config, tests = new Map(), 
         await conn.close();
       }
     } catch (e) {
-      result = { ok: false, at: now(), ...testWords(e, spec) };
+      result = { ok: false, at: now(), ...testWords(e, declared || spec) };
     }
     if (entry.recovery !== undefined && result.ok) recovered();
+    if (result.ok) {
+      if (p.chainId) reach?.tested(p.chainId, spec.name, reachKey(/** @type {any} */ (spec), signIns?.auth), plugin);
+      tested?.(p.chainId, /** @type {any} */ (spec));
+    }
     tests.set(specKey(/** @type {any} */ (spec)), result);
     return result;
   }

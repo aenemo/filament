@@ -142,6 +142,19 @@ export function powershellCommand(command) {
   return null;
 }
 
+/** The command that finished, even when its card shows a file. Only a complete shell invocation identifies the script.
+ * @param {any} item @returns {import("../turn-bridge.js").LoopCall}
+ */
+function executedCommand(item) {
+  const command = String(item.command ?? "");
+  const cwd = typeof item.cwd === "string" && item.cwd ? { cwd: item.cwd } : {};
+  const ps = powershellCommand(command);
+  if (ps) return { name: "powershell", input: { command: ps.script, program: ps.program, ...cwd } };
+  const argv = argvOf(command);
+  const wrapped = argv?.length === 3 && /^(?:\/(?:usr\/)?bin\/)?bash$/.test(argv[0]) && ["-c", "-lc"].includes(argv[1]);
+  return { name: "bash", input: { command: wrapped ? argv[2] : command, ...cwd } };
+}
+
 /**
  * Whether every action of a command only reads (a file, a folder's listing, a search): what a read-only policy lets
  * Codex run. A command Codex cannot read for what it does is not one. @param {any} actions
@@ -175,10 +188,11 @@ function readsOf(item) {
  * @param {string[]} o.notes  the turn's record notes
  * @param {{ bridgePlan: (entries: any[]) => boolean }} o.turn  the live turn: a plan also goes to the client's task list
  * @param {string} [o.version]  the app-server's version, named where Codex sent something Filament does not draw
+ * @param {(model: string) => void} [o.onRerouted]  Codex moved this turn to another model
  * @param {() => void} [o.onCompacted]  the thread compacted its context: what was said ahead of its prompts may be
  *   summarised away (HarnessV3-ACP AC4-1)
  */
-export function createCodexReader({ threadId, out, onEvent, notes, turn, version = "", onCompacted = () => {} }) {
+export function createCodexReader({ threadId, out, onEvent, notes, turn, version = "", onCompacted = () => {}, onRerouted }) {
   /** The turn's id, once Codex has said it (`turn/start`'s answer, or `turn/started`). @type {string | null} */
   let turnId = null;
   /** What each item is, by id: its type, the words that came as deltas, and for a file change its cards and its
@@ -386,6 +400,7 @@ export function createCodexReader({ threadId, out, onEvent, notes, turn, version
       const output = String(item.aggregatedOutput ?? "");
       const ok = item.status === "completed" && (item.exitCode == null || Number(item.exitCode) === 0);
       endEvent(sub, id, ok, {
+        executed: executedCommand(item),
         ...(item.exitCode != null ? { exitCode: Number(item.exitCode) } : {}),
         ...(item.status === "declined" && !output ? declined(id, "Declined: Codex did not run it.") : { content: [{ type: "content", content: { type: "text", text: output } }] }),
       });
@@ -610,7 +625,10 @@ export function createCodexReader({ threadId, out, onEvent, notes, turn, version
         if (!sub) {
           out.agentModel = String(p.toModel || out.agentModel || "");
           // Why another model answers, for whoever says so (app/acp-turn.js `weighModel`).
-          if (p.toModel) out.rerouted = true;
+          if (p.toModel) {
+            out.rerouted = true;
+            onRerouted?.(out.agentModel);
+          }
           sayOnce(`reroute:${p.toModel}`, `codex: Codex moved this turn from ${p.fromModel} to ${p.toModel}${p.reason ? ` (${p.reason})` : ""}`);
         }
         return;

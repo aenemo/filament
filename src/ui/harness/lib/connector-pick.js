@@ -118,7 +118,10 @@ export const bringsMore = (row) => !!(row.more.skills || row.more.hooks || row.m
  * @param {any} row
  */
 export function rowWords(row) {
-  return needWords(row.needs || [], (row.servers || []).filter((/** @type {any} */ s) => s.missing && s.program).map((/** @type {any} */ s) => s.program));
+  const servers = (row.servers || []).filter((/** @type {any} */ s) => s.enabled !== false);
+  const needs = needWords(row.needs || [], servers.filter((/** @type {any} */ s) => s.missing && s.program && !s.readiness).map((/** @type {any} */ s) => s.program));
+  const reasons = servers.map((/** @type {any} */ s) => s.readiness?.words);
+  return [...new Set([needs, ...reasons].filter(Boolean))].join(" · ");
 }
 
 /**
@@ -174,7 +177,7 @@ const valuesName = (needs) => (needs.length === 1 ? lowered(needs[0].title) : `$
  * The setup sheet's words for each step (Product's redesign of 12-10, 15 and 16): a token or values it needs, a
  * sign-in — asked, waited on, signed in and tested —, a test over the web, or one that runs here; `connected` says
  * where it works.
- * @param {{ title: string, servers: { remote: boolean, host: string, runs: string }[], needs: any[] }} s @param {string} where  "all chats", a project's name
+ * @param {{ title: string, servers: { remote: boolean, host: string, runs: string, readiness?: { words: string } }[], needs: any[] }} s @param {string} where  "all chats", a project's name
  * @param {"token" | "sign-in" | "waiting" | "testing" | "signed" | "connecting" | "connected" | "local"} step @param {number} [tools]  the tools a test found
  */
 export function setupWords(s, where, step, tools = 0) {
@@ -185,7 +188,7 @@ export function setupWords(s, where, step, tools = 0) {
   if (step === "testing") return `Signed in on ${host}: testing…`;
   if (step === "signed") return `Signed in on ${host} · ${tools} tool${tools === 1 ? "" : "s"}. Tested just now.`;
   if (step === "connecting") return `Connecting to ${host}…`;
-  if (step === "local") return `${s.title} runs on this computer when a chat uses it. Test starts it, as a chat would, then stops it.`;
+  if (step === "local") return s.servers[0]?.readiness?.words || `${s.title} runs on this computer when a chat uses it. Test starts it, as a chat would, then stops it.`;
   return `${s.title} works in ${where === "all chats" ? "every chat" : `every chat in ${where}`} from its next message.`;
 }
 
@@ -228,7 +231,7 @@ export const kindOf = (row) => ((row.installedIn || []).includes("Claude Code") 
  * @param {{ scope: string, at: string, label: string, place?: string, onToast?: (msg: string, kind?: string) => void, onManual: () => void, onImport?: () => void,
  *   rows: () => any[], refresh: () => Promise<void>, signIn: (row: any, client?: { clientId?: string, clientSecret?: string }, tests?: () => boolean) => Promise<void>,
  *   backAt?: () => string, open?: (url: string) => void, cancelSignIn?: (row: any) => Promise<void>,
- *   openAgain?: (row: any) => void, paste?: (row: any) => void, watch?: (fn: (rows: any[]) => void) => () => void, finish?: string, finishTitle?: string,
+ *   openAgain?: (row: any) => void, paste?: (row: any) => void, watch?: (fn: (rows: any[]) => void) => () => void, finish?: string, finishTitle?: string, server?: string,
  *   start?: any, q?: string, movePlace?: (scope: string, q: string) => void, setUp?: (place: string, plugin: string, title: string) => void }} o
  *   `scope`: `all`, `project:<id>` — or, finishing, the chat its plugin is on for —; `at`: `global`, `project` or
  *   `session`; `label`: the place's name in a line ("" for the setup's own), and `place` as the header names it ("All
@@ -263,8 +266,6 @@ export function openConnectorPick(o, io = {}) {
   const footOf = (/** @type {any[]} */ ...buttons) => m("div", { class: "mcps-sheet-foot" }, ...buttons);
   /** A sheet's note: what a test found, a wait, a refusal. @param {"ok" | "wait" | "bad"} tone @param {any[]} kids */
   const note = (tone, ...kids) => m("div", { class: `cpick-note is-${tone}`, role: "status" }, ...kids);
-  /** A plugin's server tested as a place starts it. @param {string} place @param {string} name */
-  const testOf = (place, name) => call("/mcp-servers/test", { method: "POST", body: { scope: place, server: { name, plugin: true } } });
 
   // ---- the second step, a sheet of its own: what it still needs ---------------------------------------------------
 
@@ -276,6 +277,8 @@ export function openConnectorPick(o, io = {}) {
    */
   function setupSheet(s) {
     const place = String(s.place || o.scope);
+    /** @param {string} name */
+    const testOf = (name) => call("/mcp-servers/test", { method: "POST", body: { scope: place, server: { name, plugin: true, owner: s.plugin, ifOn: true } } });
     const at = placeWords(place, String(s.label || o.label || place));
     const body = m("div", { class: "mcps-sheet cpick-setup" });
     const d = openDialog({ title: `Finish setting up ${s.title}`, description: `Added for ${at} · ${reachOf(place)}`, glyph: m("span", { class: "mcps-letter", "aria-hidden": "true" }, tileLetters(String(s.title))), body });
@@ -319,7 +322,7 @@ export function openConnectorPick(o, io = {}) {
           await call(`/plugins/installed/${encodeURIComponent(s.plugin)}/values`, { method: "POST", body: { place, values: { ...(kept.values || {}), ...values } } });
           await o.refresh();
           status.replaceChildren(note("wait", "Testing…"));
-          const r = await testOf(place, s.servers[0].name);
+          const r = await testOf(s.servers[0].name);
           if (!r.ok && r.signIn) return signInStep(["Added", names[1], "Sign in", "Tested"], 2);
           steps(names, r.ok ? names.length : 2);
           status.replaceChildren(found(r));
@@ -341,7 +344,7 @@ export function openConnectorPick(o, io = {}) {
       /** @type {any} */
       let r;
       try {
-        r = await testOf(place, /** @type {any} */ (remote).name);
+        r = await testOf(/** @type {any} */ (remote).name);
       } catch (e) {
         r = { ok: false, words: errText(e) };
       }
@@ -414,7 +417,7 @@ export function openConnectorPick(o, io = {}) {
         /** @type {any} */
         let t;
         try {
-          t = await testOf(place, server.name);
+          t = await testOf(server.name);
         } catch (e) {
           t = { ok: false, words: errText(e) };
         }
@@ -512,7 +515,7 @@ export function openConnectorPick(o, io = {}) {
         test.setAttribute("disabled", "");
         status.replaceChildren(note("wait", "Starting it…"));
         try {
-          const r = await testOf(place, s.servers[0].name);
+          const r = await testOf(s.servers[0].name);
           steps(names, r.ok ? 2 : 1);
           status.replaceChildren(found(r));
           await o.refresh();
@@ -524,7 +527,9 @@ export function openConnectorPick(o, io = {}) {
       }
     }
 
-    if (s.needs?.length) tokenStep(["Added", needsStep(s), "Tested"]);
+    if (!s.on || !s.servers.length) {
+      body.replaceChildren(lead("No connector is on here. Use Where in Connectors to turn one on."), footOf(btn("Done", "default", () => d.close())));
+    } else if (s.needs?.length) tokenStep(["Added", needsStep(s), "Tested"]);
     else if (remote) void webStep();
     else localStep();
     return d;
@@ -532,7 +537,8 @@ export function openConnectorPick(o, io = {}) {
 
   if (o.finish) {
     // What it still needs is read first: its sheet opens on it.
-    void call(`/plugins/connectors/setup?id=${encodeURIComponent(o.finish)}&place=${encodeURIComponent(o.scope)}`).then(setupSheet, (e) => toast(errText(e), "err"));
+    const target = o.server ? `&server=${encodeURIComponent(o.server)}` : "";
+    void call(`/plugins/connectors/setup?id=${encodeURIComponent(o.finish)}&place=${encodeURIComponent(o.scope)}${target}`).then(setupSheet, (e) => toast(errText(e), "err"));
     return null;
   }
 

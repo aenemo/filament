@@ -278,8 +278,8 @@ export async function accountOf(client, word, { account = "", term = null, signI
  */
 export async function runAccount(client, r) {
   const [what = "", word = "", ...words] = r.words;
-  const usage = "usage: filament agents account add <id> <name> | account rename <id> --account <name> <new name> | account on|off|remove <id> --account <name>";
-  if (!["add", "rename", "on", "off", "remove"].includes(what) || !word) throw new CliError(usage, EXIT.usage);
+  const usage = "usage: filament agents account add <id> <name> | account rename <id> --account <name> <new name> | account on|off|remove <id> --account <name> | account workers codex share|block --account <name>";
+  if (!["add", "rename", "on", "off", "remove", "workers"].includes(what) || !word) throw new CliError(usage, EXIT.usage);
   const account = accountFlag(r.flags);
   const enc = encodeURIComponent;
   if (what === "add") {
@@ -305,6 +305,14 @@ export async function runAccount(client, r) {
   }
   const row = await accountOf(client, word, { account, term: r.term });
   const called = `${row.name}`;
+  if (what === "workers") {
+    if (words.length !== 1 || !["share", "block"].includes(words[0]) || row.type !== "codex") throw new CliError(usage, EXIT.usage);
+    if (row.workerHistory === "separate") return [`${called} already keeps worker threads in its separate Codex profile.`];
+    if (!row.workerHistory) throw new CliError("Update Filament on this machine to choose Codex worker history.", EXIT.usage);
+    const shareWorkerHistory = words[0] === "share";
+    await client.patch(`/agent-accounts/${enc(row.upstream)}`, { shareWorkerHistory });
+    return [shareWorkerHistory ? `Workers on ${called} can appear in Codex Recents.` : `Shared worker history is blocked on ${called}. Existing threads are unchanged.`];
+  }
   if (what === "rename") {
     const name = words.join(" ").trim();
     if (!name) throw new CliError(`give its new name: filament agents account rename ${word} --account ${accountWord(row)} <new name>`, EXIT.usage);
@@ -334,7 +342,10 @@ export async function runAccount(client, r) {
 export function signedInOf(entry, rows) {
   const own = accountsOf(entry, rows);
   const many = own.length > 1;
-  const accounts = own.map((r) => ({ id: String(r.upstream), label: accountLabel(r), off: r.off === true, signedIn: signedInWords(r) }));
+  const accounts = own.map((r) => ({
+    id: String(r.upstream), label: accountLabel(r), off: r.off === true, signedIn: signedInWords(r),
+    ...(r.workerHistory ? { workerHistory: r.workerHistory } : {}),
+  }));
   const signedIn = accounts.filter((a) => !a.off && a.signedIn).map((a) => (many ? `${a.label} (${a.signedIn})` : a.signedIn)).join(", ");
   const apart = many ? accounts.filter((a) => a.off || !a.signedIn).map((a) => `${a.label} ${a.off ? "off" : "not signed in"}`) : [];
   return { accounts, signedIn, apart };
@@ -406,7 +417,27 @@ export function limitsOf(rows, now = Date.now()) {
   const agentOf = (r) => String(r.agent || r.upstream);
   const accounts = on.map((r) => ({ upstream: String(r.upstream), name: String(r.name || r.upstream), agent: agentOf(r), label: accountLabel(r), ...limitOf(r, { several: on.filter((x) => agentOf(x) === agentOf(r)).length > 1, now }) }));
   const said = accounts.filter((x) => x.state !== "unknown");
-  return { accounts, ready: said.filter((x) => x.state === "ready" || x.state === "near").length, on: said.length };
+  const priorities = [];
+  const seen = new Set();
+  for (const row of rows) {
+    const policy = row?.priority?.policy;
+    if (!policy || seen.has(row.agent)) continue;
+    seen.add(row.agent);
+    const { failover, askHandoff } = row.priority;
+    priorities.push({
+      agent: row.agent, order: policy.order, failover, askHandoff,
+      returnToPrimary: !!policy.returnToPrimary, onPaymentDenied: policy.onPaymentDenied || "skip",
+      monthlyLimitCents: policy.monthlyLimitCents ?? null,
+      accounts: policy.order.map((upstream) => {
+        const item = rows.find((x) => x?.upstream === upstream);
+        const payment = item?.priority?.payment;
+        return { upstream, off: !item || !!item.off, billing: payment?.billing || null,
+          until: payment?.until > now ? payment.until : null, busy: !!payment?.busy };
+      }),
+    });
+  }
+  return { accounts, ready: said.filter((x) => x.state === "ready" || x.state === "near").length, on: said.length,
+    ...(priorities.length ? { priorities } : {}) };
 }
 
 /**

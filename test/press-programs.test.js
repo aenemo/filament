@@ -145,6 +145,8 @@ describe("what starts a program is a press, on one Filament", () => {
     const hook = { hooks: [{ on: "turn-end", command: "node -e 0" }] };
     /** @type {[string, string, any][]} */
     const rows = [
+      [`${S(id)}/settings`, "PATCH", { patch: { "model.accountPriority": "codex" } }],
+      [`${S(id)}/settings`, "PATCH", { patch: { model: { accountRecovery: true } } }],
       [`${S(id)}/settings`, "PATCH", { patch: hook }],
       [`${S(id)}/settings`, "PATCH", hook],
       [`${S(id)}/settings`, "PATCH", { patch: { "loop.verify.afterEdits": "node -e 0" } }],
@@ -303,6 +305,8 @@ describe("what starts a program is a press, on one Filament", () => {
     refused(await call("/api/plugins/installed/tool%40market/on", { method: "POST", body: { place: "all", on: true } }), "a plugin switched on");
     refused(await call("/api/plugins/installed/tool%40market/on", { method: "POST", body: { place: "all", on: true, hooks: true } }), "a plugin's hooks switched on");
     refused(await call("/api/sdk/install", { method: "POST", body: {} }), "the Cursor SDK installed");
+    refused(await call("/api/agent-accounts/coder/payment", { method: "POST", body: {} }), "a paid account approved");
+    refused(await call("/api/account-priorities/codex", { method: "PUT", body: {} }), "an automatic account order changed");
     refused(await call("/api/agent-accounts/coder/reset-credit", { method: "POST", body: {} }), "a reset credit spent");
     reached(await call("/api/plugins/installed/tool%40market/on", { method: "POST", body: { place: "all", on: false } }), "a plugin switched off");
     // The command line's `filament agents install <id>` holds no key, and installs the catalogue's entry alone.
@@ -325,7 +329,13 @@ describe("what starts a program is a press, on one Filament", () => {
     assert.notEqual(there, own);
     refused(await call(`/api/memory/sessions/${encodeURIComponent(id)}/move`, { method: "POST", body: { project: there } }), "a chat filed under another project");
     assert.equal((await call(`${S(id)}/settings`)).json.projectId, own, "the chat is where it was");
-    const moved = await call(`/api/memory/sessions/${encodeURIComponent(id)}/move`, { method: "POST", headers: PRESS, body: { project: there } });
+    const path = `/api/memory/sessions/${encodeURIComponent(id)}/move`;
+    refused(await call(path, { method: "POST", body: { to: there, preview: true } }), "preview also requires the person's press");
+    const preview = await call(path, { method: "POST", headers: PRESS, body: { to: there, preview: true } });
+    assert.equal(preview.status, 200, preview.text);
+    const body = { to: there, version: preview.json.version };
+    refused(await call(path, { method: "POST", body }), "a preview gives no permission to move");
+    const moved = await call(path, { method: "POST", headers: PRESS, body });
     assert.equal(moved.status, 200, moved.text);
     assert.equal((await call(`${S(id)}/settings`)).json.projectId, there, "with the key it is filed there");
   });

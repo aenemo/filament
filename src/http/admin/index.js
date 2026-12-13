@@ -54,7 +54,7 @@ export const REVOKED_GRACE_MS = 1000;
 
 /**
  * @param {any} a  the admin context: { config, log, usage, ops, memory, health, bridge, agentBridges, accounts, logins,
- *   codingAgents, mcp, mcpServers, mcpEvents, threadViews, mcpSignIns, providers, assistant,
+ *   codingAgents, mcp, mcpServers, mcpEvents, threadViews, mcpSignIns, providers,
  *   alerts, events, sseClients, liveAborts, qoderLogins, overrides, VERSION, startedAt, dataDir, cfgForModels,
  *   discover, catalogue, persistModelCache, discoveryOf, ownNames, keyedFor, labelsFor, dryRun, sessions,
  *   teams, agentCards, artifacts, spaces, spaceSync, dashboards, spaceDrafts, routines, results, letters, flows, savedFlows, spaceNames, projectSymbols, destinationFor, stopApi, drain, isDraining, onShutdown, runs, browsers, browserHost,

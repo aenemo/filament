@@ -42,18 +42,23 @@ const LONG_AGO = Math.floor(Date.now() / 1000) - 3600;
 
 /**
  * The files `fn` opens whole, by path (`readFileSync` as every module imports it).
- * @template T @param {() => T} fn @returns {{ value: T, read: string[] }}
+ * @template T @param {() => T} fn @returns {{ value: T, read: string[], stats: string[] }}
  */
 function opened(fn) {
   /** @type {string[]} */
   const read = [];
   const was = fs.readFileSync;
+  /** @type {string[]} */
+  const stats = [];
+  const stat = fs.statSync;
+  Object.assign(fs, { statSync: (/** @type {any} */ p, /** @type {any[]} */ ...rest) => (stats.push(String(p)), stat(p, ...rest)) });
   fs.readFileSync = /** @type {any} */ ((/** @type {any} */ p, /** @type {any[]} */ ...rest) => (read.push(String(p)), was(p, ...rest)));
   syncBuiltinESMExports();
   try {
-    return { value: fn(), read };
+    return { value: fn(), read, stats };
   } finally {
     fs.readFileSync = was;
+    Object.assign(fs, { statSync: stat });
     syncBuiltinESMExports();
   }
 }
@@ -198,6 +203,7 @@ describe("what a model round reads again", () => {
     const env = () => plugins.into(doc, { project: "p1", chat: "c1", cwd: root }).plugins.mcp.find((/** @type {any} */ m) => m.name === "fixture-notes")?.env;
     assert.deepEqual([env().FIXTURE_FLAG, env().FIXTURE_TOKEN], ["aaaa", "tok-1"]);
     const again = opened(env);
+    assert.equal(again.stats.filter((p) => p.endsWith("installed.json")).length, 1, "the round reads the plugin index once, including connector names");
     assert.deepEqual(again.read, [], "nothing opened again");
     plugins.setValues("fixture@acme", "all", { flag: "bbbb", token: "tok-2" });
     assert.deepEqual([env().FIXTURE_FLAG, env().FIXTURE_TOKEN], ["bbbb", "tok-2"], "its own write is read at once");

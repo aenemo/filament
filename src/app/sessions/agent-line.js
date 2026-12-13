@@ -173,10 +173,10 @@ export function hadSession(turns, upstream) {
  * @param {readonly any[]} turns @param {string} upstream
  * @returns {number | null}
  */
-export function ownShare(turns, upstream) {
+export function ownShare(turns, upstream, model = "") {
   for (let i = turns.length - 1; i >= 0; i--) {
     const f = turns[i].meta?.facts;
-    if (f?.upstream === upstream && Number(f.context?.own) > 0) return Number(f.context.own);
+    if (f?.upstream === upstream && (!model || !f.model || f.model === model) && Number(f.context?.own) > 0) return Number(f.context.own);
   }
   return null;
 }
@@ -187,7 +187,7 @@ export function ownShare(turns, upstream) {
  * @param {readonly any[]} turns @param {string} upstream @param {string | null | undefined} cwd
  * @returns {number | null}
  */
-export const ownShareOf = (turns, upstream, cwd) => agentOwn(upstream, cwd)?.own ?? ownShare(turns, upstream);
+export const ownShareOf = (turns, upstream, cwd, model = "") => agentOwn(upstream, cwd, model)?.own ?? ownShare(turns, upstream, model);
 
 /** When a turn was last heard from: its end, or when it failed or was cut off; 0 where nothing says. @param {any} t */
 export const endedAtOf = (t) => saidBy(t).endedAt;
@@ -229,10 +229,10 @@ export function seedRoom({ sent, max, counted }) {
  * @param {readonly any[]} turns @param {string} upstream
  * @returns {number | null}
  */
-export function namedWindow(turns, upstream) {
+export function namedWindow(turns, upstream, model = "") {
   for (let i = turns.length - 1; i >= 0; i--) {
     const said = saidBy(turns[i]);
-    if (said.upstream === upstream && said.named > 0) return said.named;
+    if (said.upstream === upstream && said.named > 0 && (!model || !turns[i].meta?.facts?.model || turns[i].meta.facts.model === model)) return said.named;
   }
   return null;
 }

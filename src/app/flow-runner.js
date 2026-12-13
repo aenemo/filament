@@ -26,7 +26,7 @@ import { relative, sep } from "node:path";
 import { possessive } from "../core/text.js";
 import { THREAD_LIMITS } from "../core/threads.js";
 import { ADDED_FOLDERS_MAX, namesMode } from "../services/session-settings.js";
-import { BOX_WORDS, FLOW_GO_ON, FLOW_LIMITS, REVIEW_NAME, backAsk, boxAsk, boxOf, boxesOf, brokenNeeds, chatRunOf, checkFlow, driveNotice, endEnvelope, endMessage, endsAsking, flowLine, flowOf, flowText, goesOnIn, isMetaBox, lineOf, live, newsMark, newsOf, noteAct, ownName, passed, restartNotice, reviewResult, rosterWords, seatsOf, startNotice, stepAt, verdictOf, writes } from "../core/flow.js";
+import { BOX_WORDS, FLOW_GO_ON, FLOW_LIMITS, REVIEW_NAME, backAsk, backChecks, backChoices, boxAsk, boxOf, boxesOf, brokenNeeds, chatRunOf, checkFlow, driveNotice, endEnvelope, endMessage, endsAsking, flowLine, flowOf, flowText, goesOnIn, isMetaBox, lineOf, live, newsMark, newsOf, noteAct, ownName, passed, restartNotice, reviewResult, rosterWords, seatsOf, startNotice, stepAt, verdictOf, writes } from "../core/flow.js";
 
 /** @param {number} status @param {string} message */
 const refused = (status, message) => Object.assign(new Error(message), { status });
@@ -230,7 +230,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
   function tellRestart(flow, cut) {
     told.set(flow.id, newsMark(flow));
     try {
-      registry().notice?.(flow.chainId, { text: restartNotice(flow, roster(), cut), description: `the flow "${lineOf(flow.title, 60)}": Filament restarted${cut.length ? `, ${cut.length === 1 ? "1 box" : `${cut.length} boxes`} cut` : ""}` });
+      registry().notice?.(flow.chainId, { text: restartNotice(flow, roster(), cut), description: `the workflow "${lineOf(flow.title, 60)}": Filament restarted${cut.length ? `, ${cut.length === 1 ? "1 box" : `${cut.length} boxes`} cut` : ""}` });
     } catch (/** @type {any} */ e) {
       log("warn", `flows: ${flow.id}'s restart was not told to ${flow.chainId}'s agent (${e?.message || e})`);
     }
@@ -257,10 +257,10 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
     const last = f.last;
     for (const flow of flows) {
       if (last?.stopped) {
-        halt(flow, PERSON, "stopped the turn that drove it, and the flow with it");
+        halt(flow, PERSON, "stopped the turn that drove it, and the workflow with it");
         continue;
       }
-      const why = last?.failed ? `your agent's turn failed${last.why ? `: ${lineOf(last.why, 300)}` : ""}` : flow.state === "cut" ? "your agent's turn ended without going on with it after the restart" : "your agent's turn ended before the flow did";
+      const why = last?.failed ? `your agent's turn failed${last.why ? `: ${lineOf(last.why, 300)}` : ""}` : flow.state === "cut" ? "your agent's turn ended without going on with it after the restart" : "your agent's turn ended before the workflow did";
       flow.drives = false;
       flow.lost = why;
       told.delete(flow.id);
@@ -269,7 +269,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
         flow.hold = { kind: "driver", box: "" };
       }
       save(flow);
-      alertOnce(`${flow.id}:driver:${flow.acts?.at(-1)?.n || 0}:${flow.state}`, `Your flow "${flow.title}" waits for you: ${why}`);
+      alertOnce(`${flow.id}:driver:${flow.acts?.at(-1)?.n || 0}:${flow.state}`, `Your workflow "${flow.title}" waits for you: ${why}`);
       log("info", `flows: ${flow.id} is driven no more (${why})`);
     }
     letGo(chainId);
@@ -300,7 +300,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
   const flowIn = (chainId, id) => {
     chatOf(chainId);
     const f = store.get(chainId, id);
-    if (!f) throw refused(404, "no flow of this chat answers to that id");
+    if (!f) throw refused(404, "no workflow of this chat answers to that id");
     return f;
   };
   /** @param {BoxRef} ref */
@@ -361,7 +361,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
    * @param {Flow} flow
    */
   const goneWords = (flow) =>
-    flow.place?.kind === "worktree" && !here(String(flow.place.cwd || "")) ? `its flow's worktree ${flow.place.folder || flow.place.cwd} is gone: put it back, or start the flow again` : null;
+    flow.place?.kind === "worktree" && !here(String(flow.place.cwd || "")) ? `its workflow's worktree ${flow.place.folder || flow.place.cwd} is gone: put it back, or start the workflow again` : null;
 
   /**
    * The sub-agent a box ran on is kept as it runs on another, or on none: its thread stays its flow's on the page.
@@ -517,12 +517,12 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
       log(stays ? "warn" : "info", `flows: the worktree ${made.folder} taken back${stays ? `; ${stays}` : ""}`);
     };
     if (info.worktreeSet) {
-      if (!worktreeSets) throw refused(409, "This flow needs the chat's worktree set.");
+      if (!worktreeSets) throw refused(409, "This workflow needs the chat's worktree set.");
       const sets = worktreeSets();
       if (flow.place) {
-        if (flow.place.kind !== "worktree" || !flow.place.setId) throw refused(409, "The flow's worktree set is missing.");
+        if (flow.place.kind !== "worktree" || !flow.place.setId) throw refused(409, "The workflow's worktree set is missing.");
         set = await sets.ready(flow.place.setId, flow.place.cwd);
-        if (set.parentSet !== info.worktreeSet) throw refused(409, "The flow's worktree set belongs to another chat.");
+        if (set.parentSet !== info.worktreeSet) throw refused(409, "The workflow's worktree set belongs to another chat.");
         place = flow.place;
       } else if (isWriter) {
         const create = sessions.create;
@@ -554,10 +554,10 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
         place = { kind: "worktree", name: set.name, branch: set.name, folder: set.root, cwd: set.root, setId: set.id, ...copied };
       } else set = await sets.ready(info.worktreeSet, info.cwd);
     } else if (flow.place?.kind === "worktree") {
-      if (flow.place.setId) throw refused(409, "This flow needs its original worktree set.");
+      if (flow.place.setId) throw refused(409, "This workflow needs its original worktree set.");
       const checkHere = places?.here || here;
       if (!checkHere(String(flow.place.cwd || "")))
-        throw refused(409, `its flow's worktree ${String(flow.place.folder || flow.place.cwd || "")} is gone: put it back, or start the flow again`);
+        throw refused(409, `its workflow's worktree ${String(flow.place.folder || flow.place.cwd || "")} is gone: put it back, or start the workflow again`);
       place = { kind: "worktree", name: String(flow.place.name || ""), branch: String(flow.place.branch || ""), folder: String(flow.place.folder || ""), cwd: String(flow.place.cwd || "") };
     } else if (!flow.place && isWriter && places) {
       const got = await places.own(String(info.cwd || ""), ownName(flow));
@@ -644,7 +644,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
     delete box.failedOn;
     if (box.kind === "review") {
       box.state = "asking";
-      alertOnce(`${flow.id}:review:${box.id}:${box.startedAt}`, `Your review in your flow "${flow.title}"`);
+      alertOnce(`${flow.id}:review:${box.id}:${box.startedAt}`, `Your review in your workflow "${flow.title}"`);
       return;
     }
     const meta = isMeta(box);
@@ -830,7 +830,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
       box.state = "asking";
       box.error = "it asks you a question: open its chat to answer";
       save(flow);
-      return alertOnce(`${key}:ask`, `${box.name} asks you, in your flow "${flow.title}"`);
+      return alertOnce(`${key}:ask`, `${box.name} asks you, in your workflow "${flow.title}"`);
     }
     const text = String(f?.last?.text || "");
     if (state === "done") {
@@ -841,7 +841,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
         box.error = "its reply ends on a question: answer it in its chat, or hand the reply on anyway";
         box.result = { text, n: Number(f?.last?.n) || 0, at: now() };
         save(flow);
-        return alertOnce(`${key}:q${f?.last?.n}`, `${box.name} ends on a question, in your flow "${flow.title}"`);
+        return alertOnce(`${key}:q${f?.last?.n}`, `${box.name} ends on a question, in your workflow "${flow.title}"`);
       }
       delete (/** @type {any} */ (box).handOn);
       box.state = "done";
@@ -900,9 +900,9 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
     const step = flow.steps[at];
     if (step.boxes.some(live)) return;
     const down = step.boxes.find((b) => b.state === "failed" || b.state === "stopped" || b.state === "cut");
-    if (down) return holdFor(flow, { kind: "box", box: down.id }, `${down.name} ${down.state === "failed" ? "failed" : "stopped"} in your flow "${flow.title}": ${flow.drives ? "your agent retries or skips it, or you do" : "Retry, Skip or Stop"}`);
+    if (down) return holdFor(flow, { kind: "box", box: down.id }, `${down.name} ${down.state === "failed" ? "failed" : "stopped"} in your workflow "${flow.title}": ${flow.drives ? "your agent retries or skips it, or you do" : "Retry, Skip or Stop"}`);
     const gate = step.boxes.find((b) => b.gate && b.state === "done" && !passed(b));
-    if (gate) return holdFor(flow, { kind: "gate", box: gate.id }, `${gate.name} says ${gate.verdict ? "not yet" : "no verdict"} in your flow "${flow.title}": ${flow.drives ? "your agent decides, or you do" : "it asks you"}`);
+    if (gate) return holdFor(flow, { kind: "gate", box: gate.id }, `${gate.name} says ${gate.verdict ? "not yet" : "no verdict"} in your workflow "${flow.title}": ${flow.drives ? "your agent decides, or you do" : "it asks you"}`);
     for (const box of step.boxes) if (box.state === "waits") startBox(flow, box, at);
     save(flow);
     // A box that could not start holds the flow at once.
@@ -918,7 +918,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
     const pictures = (/** @type {{ title: string, bytes: number }[]} */ drew) => String(registry().drewWords?.(flow.chainId, drew, "Its boxes") || "");
     flow.end = flow.tell && !flow.drives ? { text: endMessage(flow, roster(), registry().drewWords ? pictures : null), sent: null, missed: null } : null;
     save(flow);
-    alertOnce(`${flow.id}:done`, `Your flow "${flow.title}" is done`);
+    alertOnce(`${flow.id}:done`, `Your workflow "${flow.title}" is done`);
     if (flow.end) void sendEnd(flow);
   }
 
@@ -940,7 +940,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
     endWaits.add(flow.id);
     try {
       const delivery = results();
-      if (!delivery) throw new Error("no result delivery: a flow's end needs it (app/result-delivery.js)");
+      if (!delivery) throw new Error("no result delivery: a workflow's end needs it (app/result-delivery.js)");
       const how = await delivery.deliver(flow.chainId, {
         id: flow.id,
         text: flow.end.text,
@@ -1047,9 +1047,9 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
           const { flow, box } = now_;
           /** @type {any} */ (box).owed = { text, fails };
           box.state = "asking";
-          box.error = "it asks you a question: open its chat to answer — what the flow sent it goes once you have";
+          box.error = "it asks you a question: open its chat to answer — what the workflow sent it goes once you have";
           save(flow);
-          return alertOnce(`${flow.id}:${box.id}:${box.sentBack}:ask`, `${box.name} asks you, in your flow "${flow.title}"`);
+          return alertOnce(`${flow.id}:${box.id}:${box.sentBack}:ask`, `${box.name} asks you, in your workflow "${flow.title}"`);
         }
         if (r.status === 409 && r.body?.holder) {
           /** @type {any} */ (now_.box).owed = { text, fails };
@@ -1136,6 +1136,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
     return {
       ...flow,
       line: flowLine(flow),
+      ...(flow.drawn === "saved" && saved ? { canCopy: true } : {}),
       at: stepAt(flow),
       problem: flow.state === "draft" ? checkFlow(flow, r, { teamChat }) : null,
       seats: seatsOf(flow, r),
@@ -1152,6 +1153,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
             ...(isMetaBox(b, r) ? { meta: true } : {}),
             words_: BOX_WORDS[b.state],
             writes: writes(b, r),
+            ...(flow.recheck && (b.gate || b.kind === "review") ? { backTo: backChoices(flow, b) } : {}),
             needsOf: b.needs.map((n) => ({ id: n, name: boxOf(flow, n)?.box.name || n })),
             broken: broken.get(b.id) || [],
             waiting: b.state === "seat" ? String(sub?.waiting?.words || "a free seat") : null,
@@ -1168,6 +1170,24 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
   const teamChatOf = (chainId) => chatOf(chainId).kind === "team";
   /** @param {string} chainId */
   const flowBoxChatOf = (chainId) => !!chatOf(chainId).meta?.flowBox;
+
+  /** A follow-up keeps its exchange but needs a fresh verdict even after Go on anyway. @param {FlowBox} gate */
+  function resetGate(gate, followUp = false) {
+    gate.past.push({ verdict: gate.verdict, at: gate.endedAt || now(), text: String(gate.result?.text || "") });
+    Object.assign(gate, { verdict: null, result: null, goneOn: false });
+    if (followUp) return;
+    keepRan(gate);
+    Object.assign(gate, { state: "waits", run: null, error: null, startedAt: null, endedAt: null });
+  }
+
+  /** @param {Flow} flow @param {FlowBox} from @param {FlowBox} target */
+  function prepareBack(flow, from, target) {
+    if (target.kind === "review") throw refused(400, NO_REVIEW_BACK);
+    const checks = backChecks(flow, from, target.id);
+    if (!checks) throw refused(409, "Only finished read-only gates can run alongside this decision or between these steps. Start a new workflow to change earlier work.");
+    for (const gate of checks) resetGate(gate);
+    if (flow.recheck && target.gate) resetGate(target, true);
+  }
 
   /**
    * The person's review decided (OA-D10): `on` — they go on, their line its result; `back` — a box it needs goes again
@@ -1190,7 +1210,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
     if (input.action !== "back") throw refused(400, "action is on, back (with to: a box your review needs) or stop");
     const target = boxOf(flow, String(input.to ?? ""));
     if (!target || !box.needs.includes(target.box.id)) throw refused(400, "send it back to a box your review needs");
-    if (target.box.kind === "review") throw refused(400, NO_REVIEW_BACK);
+    prepareBack(flow, box, target.box);
     Object.assign(box, { state: "waits", error: null, startedAt: null, endedAt: null });
     box.sends = (box.sends || 0) + 1;
     target.box.sentBack += 1;
@@ -1301,7 +1321,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
      */
     result(chainId, id, bid) {
       const at = boxOf(flowIn(chainId, id), bid);
-      if (!at) throw refused(404, "no box of this flow answers to that id");
+      if (!at) throw refused(404, "no box of this workflow answers to that id");
       return { id: at.box.id, name: at.box.name, state: at.box.state, result: at.box.result, past: at.box.past, verdict: at.box.verdict, run: at.box.run };
     },
     /**
@@ -1320,13 +1340,15 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
     /**
      * A flow drawn by hand (Agents › Flows) or from a saved one: a draft the person reads, edits and starts. Refused in
      * a team's own chat.
-     * @param {string} chainId @param {any} input @param {{ drawn?: Flow["drawn"] }} [o]
+     * @param {string} chainId @param {any} input @param {{ drawn?: Flow["drawn"], requirements?: string, recheck?: boolean }} [o]
      */
-    create(chainId, input, { drawn = "hand" } = {}) {
-      if (teamChatOf(chainId)) throw refused(400, "a team's own chat draws no flow: draw it in its main chat");
-      if (flowBoxChatOf(chainId)) throw refused(400, "a flow box's own chat draws no flow: draw it in its main chat");
+    create(chainId, input, { drawn = "hand", requirements, recheck } = {}) {
+      if (teamChatOf(chainId)) throw refused(400, "a team's own chat draws no workflow: draw it in its main chat");
+      if (flowBoxChatOf(chainId)) throw refused(400, "a workflow box's own chat draws no workflow: draw it in its main chat");
       const flow = flowOf(input, roster(), { id: newId(), chainId, at: now(), drawn });
-      if (!flow.goal) throw refused(400, "say what the flow is for: its words head every box's ask");
+      if (requirements) flow.requirements = requirements;
+      if (recheck) flow.recheck = true;
+      if (!flow.goal) throw refused(400, "say what the workflow is for: its words head every box's ask");
       save(flow);
       return view(flow);
     },
@@ -1338,10 +1360,10 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
      * @returns {Flow}
      */
     draftBy(chainId, input) {
-      if (teamChatOf(chainId)) throw refused(400, "a team's own chat draws no flow: its main chat does");
-      if (flowBoxChatOf(chainId)) throw refused(400, "a flow box's own chat draws no flow: its main chat does");
+      if (teamChatOf(chainId)) throw refused(400, "a team's own chat draws no workflow: its main chat does");
+      if (flowBoxChatOf(chainId)) throw refused(400, "a workflow box's own chat draws no workflow: its main chat does");
       const ask = askOf(chainId);
-      if (!ask) throw refused(409, "a flow is drawn only when the person asks for one with /flow, or presses Run as a flow: do the work as you would — where their message lays out steps in order, offer the button (action offer)");
+      if (!ask) throw refused(409, "a workflow is drawn only when the person asks for one with /workflow, or presses Run as a workflow: do the work as you would — where their message lays out steps in order, offer the button (action offer)");
       const r = roster();
       const prior = ask.drafted ? store.get(chainId, ask.drafted) : null;
       const keep = prior && prior.state === "draft" ? prior : null;
@@ -1371,12 +1393,12 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
         const driven = [...store.list(chainId)].reverse().filter(drivenLive);
         const d = want ? driven.find((f) => f.id === want) : driven[0];
         if (d) {
-          if (!Array.isArray(input?.steps)) throw refused(400, "a flow you drive changes by its steps: send them whole — those up to the one at work stay as they are");
+          if (!Array.isArray(input?.steps)) throw refused(400, "a workflow you drive changes by its steps: send them whole — those up to the one at work stay as they are");
           api.edit(chainId, d.id, { steps: input.steps }, { by: "agent", why: clean(input?.why) });
           told.set(d.id, newsMark(d));
           return d;
         }
-        throw refused(409, want ? `no draft of yours answers to ${want}: one the person started or discarded is theirs now` : "no draft of yours stands in this chat: one the person started or discarded is theirs now, and /flow asks you for a new one");
+        throw refused(409, want ? `no draft of yours answers to ${want}: one the person started or discarded is theirs now` : "no draft of yours stands in this chat: one the person started or discarded is theirs now, and /workflow asks you for a new one");
       }
       const r = roster();
       const next = flowOf({ title: input?.title ?? flow.title, goal: flow.goal, steps: Array.isArray(input?.steps) ? input.steps : stepsInput(flow), tell: flow.tell }, r, { id: flow.id, chainId, at: flow.at, drawn: "agent" });
@@ -1397,11 +1419,11 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
       const flows = [...store.list(chainId)].reverse().slice(0, READ_FLOWS);
       const r = roster();
       return [
-        ask ? "The person's newest message is /flow: you may draft its flow (action draft)." : "The person's newest message is no /flow: you may not draft a flow now, only change a draft of yours that stands (action edit).",
+        ask ? "The person's newest message is /workflow: you may draft its workflow (action draft)." : "The person's newest message is no /workflow: you may not draft a workflow now, only change a draft of yours that stands (action edit).",
         "",
         flows.length
           ? flows.map((f) => `${flowText(f, r)}${f.drawn === "agent" && f.state === "draft" ? "\n(a draft of yours: you may change it until the person starts it)" : ""}${f.drives && (drivenLive(f) || f.state === "cut") ? '\n(you drive it in place: actions "box", "edit" and "stop" act on it)' : ""}`).join("\n\n")
-          : "No flow stands in this chat.",
+          : "No workflow stands in this chat.",
         "",
         rosterWords(r),
       ].join("\n");
@@ -1414,7 +1436,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
      */
     edit(chainId, id, input, who = PERSON) {
       const flow = flowIn(chainId, id);
-      if (flow.state === "done" || flow.state === "stopped") throw refused(409, "the flow has ended: draw another");
+      if (flow.state === "done" || flow.state === "stopped") throw refused(409, "the workflow has ended: draw another");
       if (typeof input?.bring === "boolean" && input.bring !== !!flow.bring) {
         if (flow.place) throw refused(409, "its worktree is made already: what it was given of your folder stays as it was");
         if (placing.has(flow.id)) throw refused(409, "its worktree is being made now: what it is given of your folder is settled");
@@ -1462,7 +1484,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
      */
     start(chainId, id) {
       const flow = flowIn(chainId, id);
-      if (flow.state !== "draft") throw refused(409, "the flow has started already");
+      if (flow.state !== "draft") throw refused(409, "the workflow has started already");
       const problem = checkFlow(flow, roster(), { teamChat: teamChatOf(chainId) });
       if (problem) throw refused(400, problem);
       flow.state = "running";
@@ -1471,7 +1493,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
       askAnswered(chainId, flow.id);
       log("info", `flows: ${flow.id} started beside ${chainId}: ${flow.steps.length} steps, ${boxesOf(flow).length} boxes`);
       try {
-        registry().notice?.(chainId, { text: startNotice(flow, roster()), description: `the flow "${lineOf(flow.title, 60)}"` });
+        registry().notice?.(chainId, { text: startNotice(flow, roster()), description: `the workflow "${lineOf(flow.title, 60)}"` });
       } catch (/** @type {any} */ e) {
         log("warn", `flows: ${flow.id}'s start was not told to ${chainId}'s agent (${e?.message || e})`);
       }
@@ -1486,7 +1508,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
      */
     async startInPlace(chainId, id) {
       const flow = flowIn(chainId, id);
-      if (flow.state !== "draft") throw refused(409, "the flow has started already");
+      if (flow.state !== "draft") throw refused(409, "the workflow has started already");
       const problem = checkFlow(flow, roster(), { teamChat: teamChatOf(chainId) });
       if (problem) throw refused(400, problem);
       /** @type {any} */
@@ -1494,8 +1516,8 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
       try {
         f = sessions.besideFacts(chainId);
       } catch {}
-      if (f?.busy) throw refused(409, "a turn runs in your chat: start the flow in place once it ends, or beside your chat now");
-      if (f?.asking) throw refused(409, "a question waits for your answer in your chat: answer it first, or start the flow beside your chat");
+      if (f?.busy) throw refused(409, "a turn runs in your chat: start the workflow in place once it ends, or beside your chat now");
+      if (f?.asking) throw refused(409, "a question waits for your answer in your chat: answer it first, or start the workflow beside your chat");
       Object.assign(flow, { state: "running", startedAt: now(), inPlace: true, drives: true, lost: null });
       told.set(flow.id, newsMark(flow));
       save(flow);
@@ -1511,7 +1533,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
         told.delete(flow.id);
         save(flow);
         letGo(chainId);
-        throw refused(409, `your agent's turn did not start, so the flow did not: ${String(r.body?.error || `HTTP ${r.status}`)}`);
+        throw refused(409, `your agent's turn did not start, so the workflow did not: ${String(r.body?.error || `HTTP ${r.status}`)}`);
       }
       askAnswered(chainId, flow.id);
       log("info", `flows: ${flow.id} started in place in ${chainId}: ${flow.steps.length} steps, ${boxesOf(flow).length} boxes`);
@@ -1531,25 +1553,25 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
       const want = input?.flow == null ? "" : String(input.flow);
       const mine = [...store.list(chainId)].reverse().filter((f) => f.drives && (drivenLive(f) || f.state === "cut"));
       const flow = want ? mine.find((f) => f.id === want) : mine[0];
-      if (!flow) throw refused(409, want ? `you drive no flow ${lineOf(want, 40)} now` : "you drive no flow now: one the person runs beside your chat is theirs to act on, and only they start one in place");
+      if (!flow) throw refused(409, want ? `you drive no workflow ${lineOf(want, 40)} now` : "you drive no workflow now: one the person runs beside your chat is theirs to act on, and only they start one in place");
       /** @type {By} */
       const me = { by: "agent", why: clean(input?.why).slice(0, FLOW_LIMITS.line) };
       const action = String(input?.action ?? "").trim().toLowerCase();
       if (action === "stop") {
         api.stop(chainId, flow.id, me);
-        return { flow, did: "stopped the flow" };
+        return { flow, did: "stopped the workflow" };
       }
       const at = boxOf(flow, String(input?.box ?? "").trim().toLowerCase());
-      if (!at) throw refused(400, `name a box of the flow by its id ("box"): ${boxesOf(flow).map((x) => x.box.id).join(", ")}`);
+      if (!at) throw refused(400, `name a box of the workflow by its id ("box"): ${boxesOf(flow).map((x) => x.box.id).join(", ")}`);
       const box = at.box;
       if (box.kind === "review") throw refused(409, "the person's review is theirs alone: it waits for them, and you hear what they decide");
       const what = String(input?.do ?? "").trim().toLowerCase();
       if (what === "go" || what === "back") {
-        if (flow.state !== "holds" || flow.hold?.kind !== "gate" || flow.hold.box !== box.id) throw refused(409, `the flow does not wait at ${box.name}: "go" and "back" answer a gate it waits at`);
-        if (!me.why) throw refused(400, 'say why ("why"): the person reads it on the flow');
+        if (flow.state !== "holds" || flow.hold?.kind !== "gate" || flow.hold.box !== box.id) throw refused(409, `the workflow does not wait at ${box.name}: "go" and "back" answer a gate it waits at`);
+        if (!me.why) throw refused(400, 'say why ("why"): the person reads it on the workflow');
         api.decide(chainId, flow.id, what === "go" ? { action: "on" } : { action: "back", to: String(input?.to ?? "").trim().toLowerCase(), line: me.why }, me);
       } else if (what === "stop" || what === "skip" || what === "retry") api.box(chainId, flow.id, box.id, what, me);
-      else throw refused(400, '"do" is stop, skip or retry — or, at a gate the flow waits at, go or back');
+      else throw refused(400, '"do" is stop, skip or retry — or, at a gate the workflow waits at, go or back');
       // What it did, it knows: the next word it hears is what came of it.
       told.set(flow.id, newsMark(flow));
       return { flow, did: flow.acts?.at(-1)?.what || what };
@@ -1569,7 +1591,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
       if (asked?.box.kind === "review") return review(flow, asked, input);
       if (flow.state === "holds" && flow.hold?.kind === "driver") {
         if (input.action === "stop") return api.stop(chainId, id, who);
-        if (input.action !== "on") throw refused(400, "your agent's turn ended before the flow did: go on beside your chat (action on), or stop it (action stop)");
+        if (input.action !== "on") throw refused(400, "your agent's turn ended before the workflow did: go on beside your chat (action on), or stop it (action stop)");
         Object.assign(flow, { state: "running", hold: null, drives: false });
         did(flow, who, "went on with it beside the chat");
         save(flow);
@@ -1577,9 +1599,9 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
         advance(flow);
         return view(flow);
       }
-      if (flow.state !== "holds" || flow.hold?.kind !== "gate") throw refused(409, "the flow does not wait at a gate now");
+      if (flow.state !== "holds" || flow.hold?.kind !== "gate") throw refused(409, "the workflow does not wait at a gate now");
       const at = boxOf(flow, flow.hold.box);
-      if (!at) throw refused(409, "the gate the flow waits at is gone");
+      if (!at) throw refused(409, "the gate the workflow waits at is gone");
       const gate = at.box;
       if (input.action === "stop") return api.stop(chainId, id, who);
       if (input.action === "on") {
@@ -1594,13 +1616,11 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
       if (input.action !== "back") throw refused(400, "action is back (with to: a box the gate needs), on or stop");
       const target = boxOf(flow, String(input.to ?? ""));
       if (!target || !gate.needs.includes(target.box.id)) throw refused(400, "send it back to a box the gate needs");
-      if (target.box.kind === "review") throw refused(400, NO_REVIEW_BACK);
       const line = clean(input.line);
       if (line.length > FLOW_LIMITS.line) throw refused(400, `your line is ${FLOW_LIMITS.line} characters at most; this is ${line.length}`);
       const answer = String(gate.result?.text || "");
-      gate.past.push({ verdict: gate.verdict, at: gate.endedAt || now(), text: answer });
-      keepRan(gate);
-      Object.assign(gate, { state: "waits", verdict: null, result: null, run: null, error: null, goneOn: false, startedAt: null, endedAt: null });
+      prepareBack(flow, gate, target.box);
+      resetGate(gate);
       gate.sends = (gate.sends || 0) + 1;
       target.box.sentBack += 1;
       flow.sentBack += 1;
@@ -1621,10 +1641,10 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
     box(chainId, id, bid, act, who = PERSON) {
       const flow = flowIn(chainId, id);
       const at = boxOf(flow, bid);
-      if (!at) throw refused(404, "no box of this flow answers to that id");
+      if (!at) throw refused(404, "no box of this workflow answers to that id");
       const { box, step } = at;
-      if (flow.state === "done" || flow.state === "stopped") throw refused(409, "the flow has ended");
-      if (flow.state === "draft") throw refused(409, "the flow has not started: change the draft instead");
+      if (flow.state === "done" || flow.state === "stopped") throw refused(409, "the workflow has ended");
+      if (flow.state === "draft") throw refused(409, "the workflow has not started: change the draft instead");
       /** The flow goes on, where it held for this box. */
       const unhold = () => {
         if (flow.state === "holds" && flow.hold?.box === box.id) {
@@ -1633,7 +1653,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
         }
       };
       if (act === "stop") {
-        if (box.kind === "review") throw refused(409, "your review has no run to stop: go on, send back, or stop the flow");
+        if (box.kind === "review") throw refused(409, "your review has no run to stop: go on, send back, or stop the workflow");
         if (!live(box)) throw refused(409, `${box.name} is not at work`);
         did(flow, who, `stopped ${box.name}`);
         // An orchestrator box still starting has no run to stop yet: it stops once it has, or never starts.
@@ -1709,9 +1729,9 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
      */
     stop(chainId, id, who = PERSON) {
       const flow = flowIn(chainId, id);
-      if (flow.state === "done" || flow.state === "stopped") throw refused(409, "the flow has ended");
-      if (flow.state === "draft") throw refused(409, "the flow has not started: discard the draft instead");
-      halt(flow, who, "stopped the flow");
+      if (flow.state === "done" || flow.state === "stopped") throw refused(409, "the workflow has ended");
+      if (flow.state === "draft") throw refused(409, "the workflow has not started: discard the draft instead");
+      halt(flow, who, "stopped the workflow");
       return view(flow);
     },
     /**
@@ -1721,7 +1741,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
      */
     goOn(chainId, id) {
       const flow = flowIn(chainId, id);
-      if (flow.state !== "cut") throw refused(409, "the flow was not stopped by a restart");
+      if (flow.state !== "cut") throw refused(409, "the workflow was not stopped by a restart");
       // Driven In place, with no turn of the chat that drives it now: the person's Go on runs it beside the chat (OA4).
       if (flow.drives) {
         /** @type {any} */
@@ -1748,7 +1768,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
      */
     send(chainId, id) {
       const flow = flowIn(chainId, id);
-      if (flow.state !== "done" || !flow.end) throw refused(409, "the flow has no end message");
+      if (flow.state !== "done" || !flow.end) throw refused(409, "the workflow has no end message");
       if (flow.end.sent) throw refused(409, "its end message went already");
       if (endWaits.has(flow.id)) throw refused(409, "its end message waits for your chat's turn to end");
       flow.end.missed = null;
@@ -1761,7 +1781,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
      */
     remove(chainId, id) {
       const flow = flowIn(chainId, id);
-      if (flow.state === "running" || flow.state === "holds" || flow.state === "cut") throw refused(409, "the flow has not ended: stop it first");
+      if (flow.state === "running" || flow.state === "holds" || flow.state === "cut") throw refused(409, "the workflow has not ended: stop it first");
       store.remove(chainId, id);
       atWork?.delete(id);
       told.delete(id);
@@ -1795,7 +1815,7 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
       } catch {}
       for (const tid of boxThreadIds) {
         try {
-          if (sessions.besideFacts(tid)?.busy) throw refused(409, "an orchestrator chat of this flow is at work: stop it first");
+          if (sessions.besideFacts(tid)?.busy) throw refused(409, "an orchestrator chat of this workflow is at work: stop it first");
         } catch (/** @type {any} */ e) {
           if (e?.status === 409) throw e;
         }
@@ -1822,12 +1842,12 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
     },
     /**
      * A drawn flow kept to start again (F6): its steps and boxes — each box's needs, each step's why — without its words.
-     * @param {string} chainId @param {string} id @param {{ name?: unknown }} input
+     * @param {string} chainId @param {string} id @param {{ name?: unknown, copy?: boolean }} input
      */
     keep(chainId, id, input = {}) {
-      if (!saved) throw refused(409, "saved flows need Filament's data folder");
+      if (!saved) throw refused(409, "saved workflows need Filament's data folder");
       const flow = flowIn(chainId, id);
-      return saved.save({ name: input.name ?? flow.title, steps: stepsInput(flow) });
+      return saved.save({ name: input.name ?? flow.title, steps: stepsInput(flow), copy: input.copy, requirements: flow.requirements, recheck: flow.recheck });
     },
     /**
      * A draft from a saved flow (F6): its steps, the person's words its goal.
@@ -1835,8 +1855,8 @@ export function createFlowRunner({ store, archive, registry, results = () => nul
      */
     fromSaved(chainId, key, goal) {
       const s = saved?.find(key);
-      if (!s) throw refused(404, `no saved flow answers to "${String(key ?? "")}"`);
-      return api.create(chainId, { title: s.name, goal: clean(goal), steps: s.steps }, { drawn: "saved" });
+      if (!s) throw refused(404, `no saved workflow answers to "${String(key ?? "")}"`);
+      return api.create(chainId, { title: s.name, goal: clean(goal), steps: s.steps }, { drawn: "saved", requirements: s.requirements, recheck: s.recheck });
     },
     /**
      * As Filament starts (FL-D19): a flow that ran when it stopped says "Stopped by a restart" — each box at work then

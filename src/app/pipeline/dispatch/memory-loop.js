@@ -68,7 +68,9 @@ export function createMemoryLoop(ctx, deps, rc) {
   // A missed request whose filament_recall rides on the chat it names (`standIn`, memory-prepare.js) stands in that chat:
   // its calls read that chat's record, and what a reply cannot carry waits where a working request's would.
   const standIn = ctx.memory?.standIn ? { ...(memState?.prep || {}), ...ctx.memory.standIn } : memState?.prep ?? null;
-  const runsMemory = !!memState?.prep?.tools || (!!ctx.flags.recallTool && !!standIn) || !!down;
+  // A side question keeps every tool schema for the prefix. No tool runs on that branch, even inside this call.
+  const question = ctx.house && ctx.headers?.["x-filament-fork"] === "btw";
+  const runsMemory = !question && (!!memState?.prep?.tools || (!!ctx.flags.recallTool && !!standIn) || !!down);
   // A loop's tick answers memory's calls itself (`ownRounds`, agent/turn.js `x-filament-answers-memory`): its reply goes
   // to it as the model wrote it, memory's calls in view, and as the reply ends Filament runs them and tells the loop what
   // each returned (`tellCalls`), which its next round hands the model whole. The loop's own limits bound them — its stop,

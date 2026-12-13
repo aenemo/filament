@@ -57,6 +57,14 @@ export function keptQueues(store) {
       }
       return false;
     },
+    /** Check for messages without taking a parked chat's queue. @param {string} chainId */
+    has(chainId) {
+      try {
+        return !!store?.getItem(keyOf(chainId));
+      } catch {
+        return false;
+      }
+    },
     /**
      * Take back what was kept for a session, once: the messages in order, and the names of files that could not be kept.
      * @param {string} chainId @returns {{ items: (string | QueuedMessage)[], lost: string[] }}

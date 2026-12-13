@@ -245,6 +245,9 @@ describe("two tabs against a real app", () => {
       assert.equal(settingsB.status, 409, "a settings write is a write");
       const compactB = await from("tabB", `/api/sessions/${encodeURIComponent(id)}/compact`, { method: "POST", body: {} });
       assert.equal(compactB.status, 409, "so is a compaction");
+      const sideB = await from("tabB", `/api/sessions/${encodeURIComponent(id)}/btw`, { method: "POST", body: { prompt: "read this?" } });
+      assert.equal(sideB.status, 409);
+      assert.equal((await sideB.json()).readOnly, true, "a side question spends tokens and needs the writing tab");
       const fitStatus = await from("tabB", `/api/sessions/${encodeURIComponent(id)}/autofit`, { method: "POST", body: { status: true } });
       assert.notEqual(fitStatus.status, 409, "auto-fit's status is a read");
       const fit = await from("tabB", `/api/sessions/${encodeURIComponent(id)}/autofit`, { method: "POST", body: {} });

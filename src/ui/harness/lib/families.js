@@ -186,8 +186,8 @@ export function needsThinking(f, level) {
 }
 
 /** @typedef {{ id: string, effort: string | null, speed: string | null, thinking: string | null, window: number | null, context_window?: number }} Member */
-/** @typedef {{ id: string, upstream: string, kind: "variants" | "model" | "other", members: Member[], effort: any, speed: any, thinking: any, window: any, context_window?: number, codingAgent?: boolean, billing?: "plan", price?: { input: number, output: number } | null, noTools?: "operator" | "endpoint", onMachine?: string }} Family */
-/** @typedef {{ effort: string | null, speed: string, thinking: string, window: number }} Tuning */
+/** @typedef {{ id: string, upstream: string, kind: "variants" | "model" | "other", members: Member[], effort: any, speed: any, codexSpeed?: { supported: boolean, fast: boolean, default: string | null }, thinking: any, window: any, context_window?: number, codingAgent?: boolean, billing?: "plan", price?: { input: number, output: number } | null, noTools?: "operator" | "endpoint", onMachine?: string }} Family */
+/** @typedef {{ effort: string | null, speed: string, codexSpeed?: string, thinking: string, window: number }} Tuning */
 
 const SUFFIX = /-(low|medium|high|xhigh|max|fast)$/i;
 
@@ -230,7 +230,7 @@ export function locate(families, name) {
  * A level is the one the wire sends: a stored level the model does not take is fitted to its levels, and one it
  * refuses without thinking (Opus: Extra high and Max) reads as the cap while thinking is off.
  * @param {{ family: Family, member: Member, fromName: Partial<Tuning> }} at
- * @param {{ effort?: string | null, fast?: boolean, flex?: boolean, window?: number | null, thinkingBudget?: number | null }} settings  the session's effective model section
+ * @param {{ effort?: string | null, codexSpeed?: string, fast?: boolean, flex?: boolean, window?: number | null, thinkingBudget?: number | null }} settings  the session's effective model section
  * @returns {Tuning}
  */
 export function tuningOf(at, settings = {}) {
@@ -245,7 +245,8 @@ export function tuningOf(at, settings = {}) {
   return {
     effort,
     // Fast wins over flex (the server's rule); flex counts only where the model offers it (Providers P5).
-    speed: byName("speed")
+    ...(f.codexSpeed ? { codexSpeed: settings.codexSpeed ?? "inherit" } : {}),
+    speed: f.codexSpeed ? "standard" : byName("speed")
       ? m.speed || "standard"
       : settings.fast === true || at.fromName.speed === "fast"
         ? "fast"
@@ -278,7 +279,11 @@ const nameAxes = (f) => /** @type {(keyof Tuning)[]} */ (["effort", "speed", "th
 /** A member's word on one axis, its plain value when its id says nothing. @param {Member} m @param {keyof Tuning} a */
 const memberValue = (m, a) => (a === "effort" ? m.effort : a === "speed" ? m.speed || "standard" : a === "thinking" ? m.thinking || "off" : m.window || 0);
 
-/** @typedef {{ name?: string | null, effort?: string | null, fast?: boolean | null, flex?: boolean | null, window?: number | null, thinking?: { budget?: number | null } | null }} ModelSection */
+/** @typedef {{ name?: string | null, accountPriority?: string | null, effort?: string | null, codexSpeed?: string, fast?: boolean | null, flex?: boolean | null, window?: number | null, thinking?: { budget?: number | null } | null }} ModelSection */
+
+/** Only a model pick can fit a preference to a new offer. A stale offer on the same model must stay visible.
+ * @param {Family} f @param {unknown} speed */
+export const fitToStandard = (f, speed) => speed === "fast" && f.codexSpeed?.supported && !f.codexSpeed.fast;
 
 /** A stored name without the loop's prefix (a session started on `agent/<model>` runs that model). @param {unknown} name */
 const bareName = (name) => String(name || "").replace(/^agent\//, "");
@@ -312,18 +317,28 @@ export function heldFlat(f, t) {
  */
 export function planWrite(f, want, o = {}) {
   const eff = o.eff || {};
+  if (o.changed === "codexSpeed") {
+    const choice = want.codexSpeed || "inherit";
+    const set = f.codexSpeed && choice !== (eff.codexSpeed || "inherit");
+    return { name: bareName(eff.name), patch: set ? { model: { codexSpeed: choice } } : null };
+  }
   const member = memberFor(f, want, o.changed || null);
   /** @type {Record<string, any>} */
   const model = {};
-  if (member.id !== bareName(eff.name)) model.name = member.id;
+  const moved = member.id !== bareName(eff.name);
+  if (moved || (!o.changed && eff.accountPriority)) {
+    model.name = member.id;
+    if (moved && !o.changed && fitToStandard(f, eff.codexSpeed)) model.codexSpeed = "standard";
+    if (o.changed && eff.accountPriority) model.accountPriority = eff.accountPriority;
+  }
   const setting = (/** @type {string} */ axis) => /** @type {any} */ (f)[axis]?.via === "setting";
   const effort = setting("effort") && want.effort && f.effort.levels.includes(want.effort) ? want.effort : null;
   if ((eff.effort || null) !== effort) model.effort = effort;
   const fast = setting("speed") && want.speed === "fast";
-  if ((eff.fast === true) !== fast) model.fast = fast;
+  if (!f.codexSpeed && (eff.fast === true) !== fast) model.fast = fast;
   // The flex tier (Providers P5) is a setting of its own beside fast; a choice writes one on and the other off.
   const flex = setting("speed") && want.speed === "flex";
-  if ((eff.flex === true) !== flex) model.flex = flex;
+  if (!f.codexSpeed && (eff.flex === true) !== flex) model.flex = flex;
   const win = setting("window") && want.window && want.window !== Number(f.window.standard) && f.window.options.includes(want.window) ? want.window : null;
   if ((Number(eff.window) || null) !== win) model.window = win;
   if (setting("thinking")) {
@@ -334,7 +349,7 @@ export function planWrite(f, want, o = {}) {
 }
 
 /** The tuning paths a session's own layer may hold — what "Use the defaults" unsets. */
-export const TUNING_PATHS = Object.freeze(["model.effort", "model.fast", "model.flex", "model.window", "model.thinking.budget"]);
+export const TUNING_PATHS = Object.freeze(["model.effort", "model.fast", "model.flex", "model.codexSpeed", "model.window", "model.thinking.budget"]);
 
 /**
  * "Use the defaults": the session's own tuning unset (only the paths its own layer holds — the layers below decide
@@ -351,7 +366,8 @@ export function planReset(f, o = {}) {
   const running = f.members.find((m) => m.id === bareName(o.eff?.name));
   if (running) for (const a of nameAxes(f)) if (!f.members.some((m) => memberValue(m, a) === want[a])) /** @type {any} */ (want)[a] = memberValue(running, a);
   const member = memberFor(f, want);
-  return { name: member.id, patch: member.id !== bareName(o.eff?.name) ? { model: { name: member.id } } : null, unset: TUNING_PATHS.filter((p) => own.has(p)) };
+  const keep = o.eff?.accountPriority ? { accountPriority: o.eff.accountPriority } : {};
+  return { name: member.id, patch: member.id !== bareName(o.eff?.name) ? { model: { name: member.id, ...keep } } : null, unset: TUNING_PATHS.filter((p) => own.has(p)) };
 }
 
 /**
@@ -363,20 +379,33 @@ export function tuningFace(f, t) {
   if (!f || !t) return { show: false, lit: 0, of: 0, label: "", fast: false, thinking: false, window: "" };
   const levels = f.effort?.levels || [];
   const at = t.effort ? levels.indexOf(t.effort) : -1;
-  const show = !!(f.effort || f.speed || f.window || f.thinking);
+  const show = !!(f.effort || f.codexSpeed || f.speed || f.window || f.thinking);
   const std = Number(f.window?.standard) || 0;
   return {
     show,
     lit: at + 1,
     of: levels.length,
     label: f.effort ? levelWords(t.effort)
+      : f.codexSpeed ? "Speed"
       : f.speed ? (t.speed === "fast" ? "Fast" : t.speed === "flex" ? "Flex" : "Standard")
         : f.window ? windowWords(t.window || std)
           : f.thinking ? (t.thinking === "on" ? "Thinking" : "No thinking") : "",
-    fast: t.speed === "fast",
+    fast: !f.codexSpeed && t.speed === "fast",
     thinking: t.thinking === "on",
     window: t.window && t.window !== std ? windowWords(t.window) : "",
   };
+}
+
+/** @param {unknown} value */
+export const codexSpeedName = (value) => value === "fast" ? "Fast" : value === "standard" ? "Standard" : "Inherit";
+
+/** A thread default is never evidence of the speed served on a particular turn. @param {any} receipt */
+export function codexSpeedReport(receipt) {
+  if (!["fast", "standard", "inherit"].includes(receipt?.choice)) return null;
+  const requested = receipt.choice === "inherit" ? "Codex default requested" : `${codexSpeedName(receipt.choice)} requested`;
+  const thread = receipt.thread ? `Thread default ${codexSpeedName(receipt.thread)}` : "Thread default unknown";
+  const text = receipt.inherited ? `Inherited ${codexSpeedName(receipt.inherited)} unavailable · ${requested}` : requested;
+  return { text, title: `${text}. ${thread}. Actual speed unconfirmed.` };
 }
 
 /** A per-million price as the tune panel's head says it. @param {number} n */

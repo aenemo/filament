@@ -127,7 +127,7 @@ export function modelRow({ lead = "", named, cls = "", catalogue, modelSelect = 
     }
     // The effort alone: speed, thinking and the window are the message box's to tune.
     tuner?.setFamily(
-      fam && takes ? { ...fam, effort: { ...fam.effort, levels, capWithoutThinking: null }, speed: null, thinking: null, window: null } : null,
+      fam && takes ? { ...fam, effort: { ...fam.effort, levels, capWithoutThinking: null }, speed: null, codexSpeed: undefined, thinking: null, window: null } : null,
       { effort: level || null, speed: "standard", thinking: "off", window: 0 },
     );
   };

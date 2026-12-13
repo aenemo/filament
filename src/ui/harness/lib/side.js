@@ -110,8 +110,8 @@ export function btwOf(text) {
 export const BTW_USAGE = "/btw needs your question after it: /btw <question>. It is asked on the side, and the main agent hears nothing of it.";
 /** A chat with no session yet: why nothing is asked on the side — `/btw` there, and Alt+A (AG-144). */
 export const NO_SESSION_YET = "A side question reads the session: send a first message, then ask on the side";
-/** The start `/btw` begins a thread on, by its name in the server's table: the Ask shortcut's. */
-export const BTW_START = "ask";
+/** The explicit Ask shortcut starts a Reviewer thread. */
+export const ASK_START = "ask";
 
 /** A draft on a shortcut: every choice follows it. @param {string | null} start @param {string} tag @returns {SideDraft} */
 export const draftOn = (start, tag) => ({ start, tag, view: null, running: null, changes: undefined, may: null, folder: false, deliver: null, model: "", effort: "", pause: false, inform: false });
@@ -125,7 +125,7 @@ const QUICK = Object.freeze(["catchup", "review", "job"]);
  */
 export const quickStarts = (shorts) => {
   const rank = (/** @type {string} */ id) => (QUICK.includes(id) ? QUICK.indexOf(id) : QUICK.length);
-  return shorts.filter((s) => s.id !== BTW_START).sort((a, b) => rank(a.id) - rank(b.id));
+  return shorts.filter((s) => s.id !== ASK_START).sort((a, b) => rank(a.id) - rank(b.id));
 };
 
 /**
@@ -803,14 +803,15 @@ export const unopened = (r, watch) =>
  * how many of their answers you have not opened (`unopened`, the rows' dots); nothing otherwise. One that started by
  * itself counts only while it asks you: it is you it waits for.
  * @param {readonly SubagentRow[]} rows @param {{ live: Set<string>, opened: Set<string> }} watch
+ * @param {number} [unreadQuestions]  answers from forks of this chat
  * @returns {import("../views/tabs.js").Badge | null}
  */
-export function sideBadge(rows, watch) {
+export function sideBadge(rows, watch, unreadQuestions = 0) {
   if (rows.some((r) => r.origin !== "agent" && r.status === "running" && yourAsk(r.progress))) return { dot: "asks", words: "an agent asks you" };
   const mine = rows.filter((r) => r.origin !== "agent" && r.origin !== "self");
   const working = mine.filter((r) => r.status === "running").length;
   if (working) return { dot: "works", words: `${working} working` };
-  const unread = mine.filter((r) => unopened(r, watch)).length;
+  const unread = unreadQuestions + mine.filter((r) => unopened(r, watch)).length;
   return unread ? { text: String(unread), words: `${unread} answer${unread === 1 ? "" : "s"} you have not opened` } : null;
 }
 
@@ -872,15 +873,15 @@ export function dropOf(x) {
   if (!t.drop) return null;
   const ran = t.drop.state !== "draft";
   return {
-    kind: "flow", id: t.drop.id, at: t.id, label: "Delete flow…",
+    kind: "flow", id: t.drop.id, at: t.id, label: "Delete workflow…",
     busy: t.drop.state === "running" || t.drop.state === "holds" || t.drop.state === "cut" ? DROP_FLOW_BUSY : null,
-    title: "Delete this flow?",
+    title: "Delete this workflow?",
     description: [
       ran ? `“${t.task}” leaves this chat, with its boxes' threads and chats.` : `“${t.task}” leaves this chat; nothing of it ran.`,
       t.drop.keeps ? "Its worktree and its branch stay: nothing of them is deleted." : "",
       "This cannot be undone.",
     ].filter(Boolean).join(" "),
-    done: "Flow deleted",
+    done: "Workflow deleted",
   };
 }
 
@@ -959,8 +960,8 @@ export function agentsBadge(side, mine, flows = { works: 0, asks: 0 }) {
   const words = [
     mine.asks ? (mine.asks === 1 ? "an agent asks you" : `${mine.asks} agents ask you`) : "",
     mine.works > mine.asks ? `${mine.works - mine.asks} working` : "",
-    flows.asks ? `${flows.asks === 1 ? "a flow waits" : `${flows.asks} flows wait`} for you` : "",
-    flows.works ? `${flows.works === 1 ? "a flow runs" : `${flows.works} flows run`}` : "",
+    flows.asks ? `${flows.asks === 1 ? "a workflow waits" : `${flows.asks} workflows wait`} for you` : "",
+    flows.works ? `${flows.works === 1 ? "a workflow runs" : `${flows.works} workflows run`}` : "",
   ].filter(Boolean).join(" · ");
   return { ...(n ? { text: String(n) } : {}), dot: asks ? "asks" : "works", words };
 }

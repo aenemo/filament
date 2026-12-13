@@ -21,6 +21,39 @@ import { rename, writeFile } from "node:fs/promises";
 const files = new Map();
 
 /**
+ * Each bridge writes its map as shutdown starts, then may hear more as its agents exit. Finish those saves once
+ * the server has drained the agents. No timer or late turn of the old instance may overwrite the next one's map.
+ * @param {() => Promise<void>} write
+ */
+export function sessionSaves(write) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  let closed = false;
+  let last = Promise.resolve();
+  function flush() {
+    if (closed) return last;
+    clearTimeout(timer);
+    timer = undefined;
+    last = write();
+    return last;
+  }
+  return {
+    save() {
+      if (closed) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void flush(), 300);
+      timer.unref?.();
+    },
+    flush,
+    close() {
+      if (timer) flush();
+      closed = true;
+      return last;
+    },
+  };
+}
+
+/**
  * `text` written as the whole of `file`, after the writes of it asked before. → once a write that holds it, or a newer
  * text, has put it in place, or failed (`failed` is told): it never rejects.
  * @param {string} file @param {string} text @param {(e: Error) => void} failed

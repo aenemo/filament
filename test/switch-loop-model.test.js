@@ -53,12 +53,14 @@ const took = (what, to) =>
 /**
  * A turn whose switch (`what`, to `to`) is taken as its second round begins, its calls answered by `answer` (the call's
  * number from 1): the bodies it sent, and how it ended.
- * @param {What} what @param {string} to @param {(n: number) => any} answer @param {any} [compact]
+ * @param {What} what @param {string} to @param {(n: number) => any} answer @param {any} [compact] @param {any} [mailbox] @param {boolean} [receiving]
  */
-const turnSwitched = async (what, to, answer, compact = null) => {
+const turnSwitched = async (what, to, answer, compact = null, mailbox = null, receiving = false) => {
   /** @type {any[]} */
   const bodies = [];
   let now = profileOn("brain-model");
+  /** @type {Array<string | null>} */
+  const destinations = [];
   let starts = 0;
   const out = await runAgentTurn({
     messages: [{ role: "user", content: [{ type: "text", text: "go" }] }],
@@ -66,19 +68,21 @@ const turnSwitched = async (what, to, answer, compact = null) => {
     root: tmpdir(),
     readerModel: "",
     profile: () => now,
+    ...(receiving ? { reserved: { upstream: "m", pictures: false } } : {}),
     takeSwitch: () => {
-      if (++starts !== 2) return null;
+      if (++starts !== (receiving ? 1 : 2)) return null;
       now = profileOn(to);
-      return took(what, to);
+      return { ...took(what, to), id: 7 };
     },
-    call: async ({ body }) => {
+    call: async ({ body, reservedUpstream }) => {
+      destinations.push(reservedUpstream ?? null);
       bodies.push(structuredClone(body));
       return answer(bodies.length);
     },
     costOf: () => 0,
     runHand: async (/** @type {string} */ name) => `${name} ran`,
     delegateRead: null,
-    mailbox: { read: () => [] },
+    mailbox: mailbox || { read: () => [] },
     permissions: null,
     tree: null,
     onEvent: () => {},
@@ -88,12 +92,51 @@ const turnSwitched = async (what, to, answer, compact = null) => {
     resume: null,
     ...(compact ? { compact } : {}),
   });
-  return { bodies, out };
+  return { bodies, out, destinations };
 };
 /** Every thinking block a body's conversation holds, by its signature. @param {any} body */
 const thoughts = (body) => body.messages.flatMap((/** @type {any} */ m) => (Array.isArray(m.content) ? m.content : [])).filter((/** @type {any} */ b) => b?.type === "thinking").map((/** @type {any} */ b) => b.signature);
 
 describe("the loop takes another model at a round's start", () => {
+  // (fails before: yes — a second switch before the receiving turn's first round took the previous one's words)
+  test("the receiving model gets its reserved input before a newer switch can take effect", async () => {
+    const { bodies, destinations } = await turnSwitched("model", "other-model", (n) =>
+      n === 1 ? reply([toolUse("r1", "read", { path: "a.txt" })]) : reply([{ type: "text", text: "done" }]), null, null, true);
+    assert.deepEqual(bodies.map((b) => b.model), ["brain-model", "other-model"]);
+    assert.deepEqual(destinations, ["m", null]);
+  });
+
+  // (fails before: yes — no switch notes went with the new model's first call)
+  test("the new model gets the switch notes with their pictures once, and only an answered call marks them read", async () => {
+    for (const ok of [true, false]) {
+      const notes = [
+        { id: "n1", kind: "note", text: "marker-first", images: [{ mediaType: "image/png", data: "YWJj" }] },
+        { id: "n2", kind: "note", text: "marker-second" },
+      ];
+      /** @type {string[]} */
+      const read = [];
+      const mailbox = {
+        read: () => [],
+        claim: (/** @type {number} */ id) => id === 7 ? notes : [],
+        took: (/** @type {{id:string}} */ m) => read.push(m.id),
+      };
+      const { bodies, out, destinations } = await turnSwitched("model", "other-model", (n) => {
+        assert.deepEqual(read, []);
+        if (n === 1) return reply([toolUse("r1", "read", { path: "a.txt" })]);
+        return ok ? reply([{ type: "text", text: "done" }]) : { ok: false, status: 400, json: { error: { message: "bad request" } } };
+      }, null, mailbox);
+      assert.deepEqual(bodies.map((b) => b.model), ["brain-model", "other-model"]);
+      assert.deepEqual(destinations, [null, "m"]);
+      assert.doesNotMatch(JSON.stringify(bodies[0]), /marker-/);
+      const last = bodies[1].messages.at(-1).content;
+      assert.equal(last[0].type, "tool_result");
+      assert.deepEqual(JSON.stringify(last).match(/marker-\w+/g), ["marker-first", "marker-second"]);
+      assert.deepEqual(last.filter((/** @type {any} */ b) => b.type === "image").map((/** @type {any} */ b) => b.source.data), ["YWJj"]);
+      assert.equal(out.status, ok ? "done" : "failed");
+      assert.deepEqual(read, ok ? ["n1", "n2"] : []);
+    }
+  });
+
   // (fails before: yes — the loop's switch kept every reply's thinking, bound to the model that wrote it, which another
   // provider refuses or never reads; and it told no switch of the model)
   test("the old model's thinking leaves before the new model's first call, which goes out on its profile; its own thinking stays", async () => {

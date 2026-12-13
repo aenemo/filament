@@ -26,6 +26,7 @@ export const RETIRED_KNOBS = Object.freeze({
   // The owner's of 12-07: "the instant fold should not keep last three turns as full. every tool call should just be
   // folded out".
   "context.compaction.keepWhole": Object.freeze({ was: 1, why: "Instant fold folds every finished turn, the newest too, and keeps none whole" }),
+  "context.compaction.follow": Object.freeze({ was: true, why: "Filament no longer calls a model in the background to summarize its copy of a coding agent's chat" }),
 });
 
 /** The retired setting a path is, or is part of (`subagents.byTeam.builders.workers`), or null. @param {string} path */

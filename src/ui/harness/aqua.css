@@ -188,6 +188,7 @@
 .tune-badge { display: inline-grid; place-items: center; }
 .tune-badge svg { width: 12px; height: 12px; stroke-width: 2.3; }
 .tune-badge.is-fast { color: var(--color-sys-orange-text); }
+.tune-badge.is-unavailable { width: 14px; height: 14px; border-radius: 50%; color: var(--color-sys-orange-text); border: 1px solid currentColor; font-size: 11px; font-weight: 700; line-height: 1; }
 .tune-badge.is-fast svg { fill: currentColor; }
 .tune-badge.is-think { color: var(--color-sys-purple-text); }
 .tune-badge.is-window { height: 16px; padding: 0 5px; border-radius: 8px; font-size: 10px; font-weight: 700; letter-spacing: 0.01em; color: var(--aq-label-2); background: var(--aq-control-hover); }
@@ -534,6 +535,7 @@
 .pool-row + .pool-row { border-top: 1px solid var(--inst-sep); }
 .pool-row-main { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto 122px auto; align-items: center; gap: 8px; }
 .pool-n { font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: center; color: var(--aq-label-3); }
+.pool-row > .worker-speed { align-self: flex-start; margin-left: 24px; }
 .pool-model { display: flex; min-width: 0; }
 .pool-model .model-chip { max-width: 100%; }
 .pool-main { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; padding: 0 6px; overflow: hidden; font-weight: 550; white-space: nowrap; text-overflow: ellipsis; color: var(--aq-label); }
@@ -597,6 +599,7 @@
 .tp-meter + .tp-caption { min-height: 2.8em; }
 .tp-think-row { cursor: pointer; }
 .tp-seg .inst-seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.tp-seg .inst-seg-btn[aria-disabled="true"] { color: var(--aq-label-3); cursor: not-allowed; }
 .tp-seg-ic { display: inline-flex; color: var(--color-sys-orange-text); }
 .tp-seg-ic svg { width: 12px; height: 12px; stroke-width: 2.4; fill: currentColor; }
 .tp-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 -14px; padding: 10px 12px 0 18px; border-top: 1px solid var(--inst-sep); font-size: 11.5px; color: var(--aq-label-2); }
@@ -1407,6 +1410,31 @@ html.app-frame-left .collapsed-rail::after { background: var(--aq-hairline); }
 .sess-group > summary:hover { background: var(--aq-control); color: var(--aq-label); }
 .sess-group summary .proj-ic { color: var(--color-sys-blue-text); }
 .sess-group summary .proj-count { margin-left: auto; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--aq-label-3); }
+.sess-row .chat-more, .now-row .chat-more { display: none; }
+@media (any-pointer: coarse) {
+  .sess-row .chat-more, .now-row .chat-more { display: inline-flex; width: 32px; height: 32px; flex: none; align-self: center; }
+}
+.project-drops:not(.hidden) {
+  display: flex; gap: 5px; position: sticky; top: 0; z-index: 2; padding: 6px;
+  background: var(--aq-panel-solid); border-bottom: 1px solid var(--aq-hairline);
+}
+.sess-scroll.scrolled:has(.project-drops:not(.hidden)) { mask-image: none; -webkit-mask-image: none; }
+.project-drops [data-move-to] {
+  flex: 1; font-size: var(--text-ui-xs); color: var(--aq-label); text-align: center;
+  border: 1px dashed var(--aq-hairline-strong); padding: 9px 4px; border-radius: 7px;
+}
+.sess-scroll [data-move-to].move-over {
+  color: var(--aq-accent); background: var(--aq-control-press); outline: 2px solid var(--aq-accent); outline-offset: -2px;
+}
+.move-project .move-body { display: grid; gap: 12px; overflow-y: auto; overflow-wrap: anywhere; min-height: 0; }
+.move-project label, .move-project .move-details { display: grid; gap: 8px; }
+.move-project select { min-width: 0; width: 100%; }
+.move-project .move-details { color: var(--aq-label-2); line-height: 1.5; }
+.move-project p { margin: 0; white-space: pre-wrap; }
+.move-project code { display: block; padding: 6px 8px; background: var(--aq-control); color: var(--aq-label); border-radius: 6px; white-space: pre-wrap; }
+.move-project summary { cursor: pointer; color: var(--aq-accent); }
+.move-project details p { margin-top: 6px; }
+.move-project [role="alert"] { color: var(--aq-label); }
 .sess-row { min-height: 30px; padding: 3px 4px 3px 10px; border-radius: 7px; }
 .sess-row:hover { background: var(--aq-control); }
 .sess-row.current { background: var(--aq-control-press); }

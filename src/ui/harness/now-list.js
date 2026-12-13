@@ -68,6 +68,7 @@ const NONE_MORE = { needs: [], works: [], done: [] };
  *   call?: typeof api, h?: typeof h,
  *   drawIn?: (host: any, nodes: any[]) => void,
  *   place?: boolean, held?: () => number, onMoved?: () => void, paint?: (draw: () => void) => void,
+ *   moveRow?: (chain: string) => { attrs: Record<string, any>, button: HTMLElement } | null,
  *   onMenu?: (row: NowRow, anchor: HTMLElement) => void, onDelete?: (row: NowRow) => void,
  *   named?: (chain: string, title: string) => number | null, card?: (el: HTMLElement, row: NowRow) => void,
  *   more?: () => import("./lib/desk.js").DeskGroups | null, onOpenMore?: (row: DeskRow) => void, onSeenMore?: (rows: DeskRow[]) => void,
@@ -489,7 +490,9 @@ export function createNow(o) {
     // Keyed (`data-key`) as the bar flies it: drawn again, a row is the element that stood, its handlers this draw's.
     const flip = there ? there.key : r.thread || r.space ? `now:${r.key}` : `chat:${r.chain}`;
     const go = () => (there ? o.onOpenMore?.(there) : o.onOpen(r));
+    const move = there || r.thread || r.space ? null : o.moveRow?.(r.chain);
     const row = mk("div", {
+      ...move?.attrs,
       class: `now-row is-${r.group}${current ? " is-current" : ""}${r.stay ? " is-stay" : ""}${there ? " is-there" : ""}${away ? " is-away" : ""}`,
       role: "button",
       tabindex: "0",
@@ -502,12 +505,16 @@ export function createNow(o) {
       onclick: go,
       onkeydown: (/** @type {KeyboardEvent} */ e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+        else if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && o.onMenu && !there && !r.thread && !r.space) {
+          e.preventDefault();
+          o.onMenu(r, /** @type {HTMLElement} */ (e.currentTarget));
+        }
         else if (e.key === "Delete" && o.onDelete && !there && !r.thread && !r.space) { e.preventDefault(); o.onDelete(r); }
       },
     }, tile,
       mk("span", { class: "now-text" }, titleOf(r), line, place),
       // A come-back's row says how long until it, where another row says how long since (the Designer's of 10-27).
-      mk("span", { class: "now-age" }, unread, r.due ? comeBackInShort(r.due, now) : ageOf(r.at, now)));
+      mk("span", { class: "now-age" }, unread, r.due ? comeBackInShort(r.due, now) : ageOf(r.at, now)), move?.button);
     if (carded) o.card?.(row, r);
     if (o.onMenu && !there && !r.thread && !r.space) {
       // The row the menu opens on is the one pressed: the element that stands, whichever draw made the handler.

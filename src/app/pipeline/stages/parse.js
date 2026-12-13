@@ -89,7 +89,13 @@ export async function parseAndAuthenticate(ctx, { config, checkInboundAuth, read
   // A call of Filament's own that sent its body as it is, read back here as its copy: each block of the copy is named
   // after the block it copies, and weighed by what that one weighed (internal-call.js `sentThrough`).
   const sent = !pre && admitted.house ? sentThrough(String(req.headers["x-filament-call"] || "")) : null;
-  ctx.weights = sent && Array.isArray(body.messages) ? namedCopies(sent.weights, sent.messages, body.messages) : null;
+  ctx.reservedUpstream = sent?.reservedUpstream ?? null;
+  ctx.forkSettings = sent?.forkSettings;
+  if (ctx.forkSettings && ctx.forkSettings.deref() !== cfg) {
+    sendJson(res, 409, errorBody(format, 409, "The conversation's connection changed before the question could be sent."));
+    return "replied";
+  }
+  ctx.weights = sent?.weights && Array.isArray(body.messages) ? namedCopies(sent.weights, sent.messages, body.messages) : null;
   ctx.setAside = admitted.setAside;
   // Whether the caller reaches every session's memory, as the caller is: Filament's own calls are made on this
   // machine.

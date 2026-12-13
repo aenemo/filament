@@ -26,7 +26,7 @@ const FILLER = new Set(
     "which who how why if not no yes ok okay hi hey").split(" "),
 );
 /** What the row says with no folder chosen: where the chat works, and what a project would offer. */
-export const OUTSIDE_WORDS = "Everything, a folder of Filament's own. Pick a project to work in its repository or a new worktree.";
+export const OUTSIDE_WORDS = "No Project uses Everything, a folder of Filament's own. Pick a project to work in its repository or a new worktree.";
 
 /** How many words a made name keeps, and its longest. */
 const NAME_WORDS = 3;

@@ -158,6 +158,23 @@ describe("the popover", () => {
     assert.match(textOf(pop.body), /A chat can also turn it off for itself, in its settings\.$/, "no count where no chat says its own");
   });
 
+  // (fails before: yes — #31, a default-off connector had no switch to press, or Reset at All chats)
+  test("a plugin's individual connector resets to its default and leaves a namesake alone", async () => {
+    const plugin = "fixture@acme";
+    const srv = serverWith({ places: PLACES.slice(0, 3), chats: { on: 0, off: 0 }, at: {
+      all: { on: true, set: true, from: null, plugin },
+      "project:w": { on: false, set: null, from: null, plugin },
+      "project:p": { on: true, set: true, from: null, own: true },
+    } });
+    const pop = await opened(connectorItem("fixture-service", { call: srv.call, plugin }));
+    const rows = pop.rows();
+    assert.equal("disabled" in switchOf(rows["project:w"]).attrs, false);
+    assert.equal("disabled" in switchOf(rows["project:p"]).attrs, true);
+    assert.equal(resetOf(rows.all)?.attrs.title, "Back to what it inherits from its plugin");
+    await press(resetOf(rows.all));
+    assert.deepEqual(srv.calls.find((c) => c.method !== "GET"), { path: "/mcp-servers/all/fixture-service", method: "PUT", body: { enabled: null } });
+  });
+
   test("a connector: no switch where nothing holds it, no Reset where a place holds it itself, its picks said; Reset takes back the switch alone", async () => {
     const srv = serverWith({
       places: PLACES.slice(0, 6),

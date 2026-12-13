@@ -10,8 +10,10 @@
 // Library redesign of 12-10) read the same looks, a repository's not kept yet looked at in the background, the page shown
 // before the rest (the owner's of 12-10: Anthropic's directory's cards, which the picker never reads, said nothing of
 // what they bring): each says the plugin installed that it is and what it brings.
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { safeEnv } from "../adapters/tools/hands.js";
+import { launcherFiles, launcherName, pluginLaunch } from "../adapters/tools/plugin-launch.js";
 import { sourceKey } from "../core/plugins.js";
 import { DIRECTORY_MARKET } from "./plugin-sources.js";
 
@@ -20,9 +22,8 @@ const LOOKS_AT_ONCE = 4;
 const HEAD_LOOK_MS = 7 * 24 * 3600_000;
 const FAILED_LOOK_MS = 3600_000;
 const LOOKS_KEPT = 3000;
-/** The kept looks' shape: 2 since a look counts its language servers and only the hooks Filament runs (12-10); one kept
- *  before is looked at again. */
-const LOOKS_VERSION = 2;
+/** A kept look includes each connector's declared default. */
+const LOOKS_VERSION = 3;
 /** How long a look in a folder of this computer is trusted before it is read again. */
 const FOLDER_LOOK_MS = 60_000;
 /** How many plugins a search names that are not read yet the picker shows. */
@@ -40,7 +41,7 @@ const refused = (status, message) => Object.assign(new Error(message), { status 
  * what it runs, and the values it needs —, and what else the plugin brings.
  * @typedef {{ from: string, market: string, marketFrom: "claude" | "codex" | "added", name: string, title: string, line: string,
  *   installedIn: string[], plugin: string | null, on: "here" | "all" | null, onIn?: string,
- *   servers: { name: string, remote: boolean, host: string, runs: string, program: string, missing: boolean }[], needs: string[],
+ *   servers: { name: string, remote: boolean, host: string, runs: string, program: string, missing: boolean, readiness?: import("../adapters/tools/plugin-launch.js").Readiness }[], needs: string[],
  *   more: { skills: number, hooks: number, commands: number, agents: number } }} ConnectorRow
  */
 
@@ -92,15 +93,15 @@ const runsOf = (spec) => {
 const PROGRAM_NAMES = { npx: "Node.js", node: "Node.js", uvx: "uv", uv: "uv", bun: "Bun", bunx: "Bun", docker: "Docker", php: "PHP", python: "Python", python3: "Python", py: "Python" };
 
 /**
- * The program a server that runs here starts, by the name a person knows it, and whether this computer lacks it: a
- * plain name is looked up as the server would be started; a path or a `${…}` in it is not checked.
- * @param {Record<string, any>} spec @param {(name: string) => boolean} onPath
+ * Show the installed connector's check where available. Otherwise check only what the source makes known here.
+ * @param {Record<string, any>} spec @param {Parameters<typeof pluginLaunch>[1]} options
+ * @param {import("../adapters/tools/plugin-launch.js").Readiness | null} [installed]  null means checked and ready
  */
-export function programOf(spec, onPath) {
-  const cmd = String(spec.command || "").trim();
-  if (!cmd || spec.url) return { program: "", missing: false };
-  const base = (cmd.split(/[\\/]/).pop() || cmd).replace(/\.(exe|cmd|bat|com)$/i, "");
-  return { program: PROGRAM_NAMES[base.toLowerCase()] || base, missing: !/[\\/$]/.test(cmd) && !onPath(cmd) };
+export function programOf(spec, options, installed) {
+  if (!spec.command || spec.url) return { program: "", missing: false };
+  const base = launcherName(spec.command).replace(/\.(exe|cmd|bat|com)$/i, "");
+  const readiness = installed === undefined ? pluginLaunch(spec, { ...options, preview: true }).readiness : installed;
+  return { program: PROGRAM_NAMES[base.toLowerCase()] || base, missing: readiness?.kind === "launcher", ...(readiness ? { readiness } : {}) };
 }
 
 /**
@@ -111,9 +112,9 @@ export function programOf(spec, onPath) {
  *     entries: (id: string, o?: { q?: string, limit?: number, offset?: number }) => { market: { id: string, name: string, updated: string }, total: number, plugins: any[] },
  *     found: () => { claude: { installed: (import("./plugin-sources.js").InstalledView & { addFrom: string })[] }, codex: { installed: (import("./plugin-sources.js").InstalledView & { addFrom: string })[] } } },
  *   plugins: { look: (entry: import("../core/plugins.js").MarketEntry, kind: "claude" | "codex") => Promise<PluginLook>, list: () => any[], get: (id: string) => any,
- *     install: (o: { from: string, name: string }) => Promise<any>, needsAt: (id: string, place: unknown, project?: string | null) => import("../core/plugin-parts.js").UserValue[] },
+ *     install: (o: { from: string, name: string }) => Promise<any>, setupAt: (id: string, place: unknown, project?: string | null, server?: string, context?: { cwd?: string, model?: string }) => { on: Set<string>, needs: import("../core/plugin-parts.js").UserValue[], readiness?: Map<string, import("../adapters/tools/plugin-launch.js").Readiness | null> } },
  *   places: { turn: (id: string, o: { place: unknown, on: unknown, hooks?: unknown }) => any,
- *     at: (id: string, place: unknown) => { place: string, label: string, on: boolean, here: boolean }, projectOf?: (place: unknown) => string | null,
+ *     at: (id: string, place: unknown) => { place: string, label: string, on: boolean, here: boolean }, contextOf?: (place: unknown) => { project: string | null, cwd: string, model?: string },
  *     placeOn?: (id: string, place: unknown) => string | null },
  *   env?: Record<string, string | undefined>, now?: () => number, log?: (level: string, msg: string) => void, atOnce?: number }} o
  */
@@ -129,24 +130,6 @@ export function createConnectorCatalogue({ dataDir, sources, plugins, places, en
   }
   /** Looks in folders of this computer, read again after a minute. @type {Map<string, { at: number, look: PluginLook | null, error: string }>} */
   const folders = new Map();
-  /** Whether a program is found on Filament's PATH, as a server it starts would find it; asked again after a minute. @type {Map<string, { at: number, found: boolean }>} */
-  const programs = new Map();
-  /** @param {string} name */
-  const onPath = (name) => {
-    const had = programs.get(name);
-    if (had && now() - had.at < FOLDER_LOOK_MS) return had.found;
-    const dirs = String(env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean);
-    const exts = process.platform === "win32" ? ["", ...String(env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)] : [""];
-    const found = dirs.some((d) => exts.some((x) => {
-      try {
-        return statSync(join(d, name + x)).isFile();
-      } catch {
-        return false;
-      }
-    }));
-    programs.set(name, { at: now(), found });
-    return found;
-  };
   /** Looks waiting or under way, by key. @type {Map<string, () => Promise<void>>} */
   const waiting = new Map();
   const running = new Set();
@@ -336,6 +319,8 @@ export function createConnectorCatalogue({ dataDir, sources, plugins, places, en
       await readFolders(entries.map((e) => ({ kind: kindOf(e.market), updated: e.market.updated, entry: e.entry })));
       const inst = installedNow();
       const words = String(q).toLowerCase().split(/\s+/).filter(Boolean);
+      const check = { env: safeEnv({ env }), isFile: launcherFiles() };
+      let context;
       /** @type {ConnectorRow[]} */
       const rows = [];
       /** The plugins the search names whose connectors are not known yet — still read, or not readable (the owner's of
@@ -392,9 +377,12 @@ export function createConnectorCatalogue({ dataDir, sources, plugins, places, en
         const id = `${e.entry.name}@${e.market.name}`;
         const plugin = inst.ids.has(id) ? id : inst.byName.get(e.entry.name) || null;
         let needs = look.asks.filter((a) => a.required && a.default == null && !(a.env && env[a.key]));
+        let installed;
         if (plugin) {
           try {
-            needs = plugins.needsAt(plugin, place);
+            context ??= places.contextOf?.(place);
+            installed = plugins.setupAt(plugin, place, context?.project, "", context);
+            needs = installed.needs;
           } catch {
             // Its record is gone between two reads: what its look says.
           }
@@ -409,7 +397,11 @@ export function createConnectorCatalogue({ dataDir, sources, plugins, places, en
           installedIn: e.installedIn,
           plugin,
           ...(plugin ? onFor(plugin, place) : { on: null }),
-          servers: look.servers.map((x) => ({ name: x.name, remote: !!x.spec.url, host: x.spec.url ? hostOf(String(x.spec.url)) : "", runs: runsOf(x.spec), ...programOf(x.spec, onPath) })),
+          servers: look.servers.map((x) => ({
+            name: x.name, ...(x.spec.enabled === false ? { enabled: false } : {}), remote: !!x.spec.url,
+            host: x.spec.url ? hostOf(String(x.spec.url)) : "", runs: runsOf(x.spec),
+            ...programOf(x.spec, { ...check, desktop: x.desktop, root: s.kind === "path" ? s.path : "" }, plugin === id ? installed?.readiness?.get(x.name) : undefined),
+          })),
           needs: needs.map((a) => a.title),
           more: { skills: look.skills, hooks: look.hooks, commands: look.commands, agents: look.agents },
         });
@@ -449,19 +441,24 @@ export function createConnectorCatalogue({ dataDir, sources, plugins, places, en
     /**
      * What a connector's plugin needs at a place before it works: its servers — the name each has in Filament, where it
      * connects or what it runs — and the values none of the places sets.
-     * @param {string} id @param {string} place
+     * @param {string} id @param {string} place @param {string} [server]
      */
-    setup(id, place) {
+    setup(id, place, server = "") {
       const p = plugins.get(id);
       const at = places.at(id, place);
+      const context = places.contextOf?.(place);
+      const setup = plugins.setupAt(id, place, context?.project, server, context);
       return {
         plugin: id,
         title: p.title,
         place: at.place,
         label: at.label,
         on: at.on,
-        servers: (p.parts?.servers || []).map((/** @type {any} */ s) => ({ name: s.as, remote: !!s.remote, host: s.remote ? hostOf(s.runs) : "", runs: s.runs, program: "", missing: false })),
-        needs: plugins.needsAt(id, place, at.place.startsWith("chat:") ? places.projectOf?.(place) || null : null),
+        servers: (p.parts?.servers || []).filter((/** @type {any} */ s) => setup.on.has(s.as)).map((/** @type {any} */ s) => {
+          const readiness = setup.readiness?.get(s.name);
+          return { name: s.as, remote: !!s.remote, host: s.remote ? hostOf(s.runs) : "", runs: s.runs, program: "", missing: readiness?.kind === "launcher", ...(readiness ? { readiness } : {}) };
+        }),
+        needs: setup.needs,
       };
     },
 

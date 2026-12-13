@@ -19,6 +19,7 @@
 // rest under their catalogue groups' names.
 import { h } from "../../lib/dom.js";
 import { api } from "../lib/api.js";
+import { FLOW_WORD, flowWordsOf } from "../lib/flow.js";
 import { ICONS } from "../lib/icons.js";
 import { WORDS } from "../lib/words.js";
 import { chatTag, fileTag, noteSkillNames } from "../lib/labels.js";
@@ -90,8 +91,11 @@ function marked(label, q) {
  */
 export const typedOf = (command) => `${command.split(/\s*</)[0]} `;
 
+const workflowCommand = `${FLOW_WORD} <words>`;
+const oldWorkflowCommand = "/flow <words>";
+
 /** The commands typed most, first in the `/` list (the design pass of 10-24, UX7). */
-const EVERYDAY = Object.freeze(["/btw <question>", "/steer-fork <message>", "/subagent <task>", "/status", "/cost", "/help", "/flow <words>", "/plan <words>", "/craft <words>", "/settings"]);
+const EVERYDAY = Object.freeze(["/btw <question>", "/steer-fork <message>", "/subagent <task>", "/status", "/cost", "/help", workflowCommand, "/plan <words>", "/craft <words>", "/settings"]);
 /**
  * The four that make room, next, each saying how it differs from the others.
  * @returns {[string, string][]}
@@ -114,7 +118,11 @@ export function commandRows(catalog, q) {
   const groups = catalog.commands?.length ? [{ title: "Commands", commands: catalog.commands }] : catalog.groups || [];
   const all = groups.flatMap((g) => (g.commands || []).map((c) => ({ c, group: String(g.title || "Commands") })));
   /** @param {any} c */
-  const nameOf = (c) => String(c.command || `/${c.name || c}`);
+  const nameOf = (c) => {
+    const name = String(c.command || `/${c.name || c}`);
+    // Paired machines may still send the old catalogue. The composer handles both spellings.
+    return name === oldWorkflowCommand ? workflowCommand : name;
+  };
   const room = new Map(roomWays());
   /** @type {Map<string, string>} */
   const lead = new Map();
@@ -125,7 +133,10 @@ export function commandRows(catalog, q) {
     const name = nameOf(x.c);
     return /** @type {Row} */ ({ section: lead.get(name) || x.group, kind: "command", label: name, insert: typedOf(name), detail: room.get(name) || x.c.summary || "", mono: true });
   };
-  const rows = all.filter((x) => !q || nameOf(x.c).toLowerCase().includes(q)).map(rowOf);
+  const rows = all.filter(({ c }) => {
+    const name = nameOf(c);
+    return !q || name.toLowerCase().includes(q) || (name === workflowCommand && oldWorkflowCommand.includes(q));
+  }).map(rowOf);
   /** The lead groups in their own order, the commands' order within each. */
   const rank = (/** @type {Row} */ r) => {
     const at = r.section === "Everyday" ? EVERYDAY.indexOf(r.label) : r.section === "Make room" ? [...room.keys()].indexOf(r.label) : 0;
@@ -287,7 +298,8 @@ export function createSlashPanel(cb) {
     if (!runId) return [];
     const r = await api(`/runs/${encodeURIComponent(runId)}/agent-commands`).catch(() => null);
     const section = `${r?.agent || "The agent"}'s commands`;
-    return (r?.commands || []).filter((/** @type {any} */ c) => !q || String(c.name).toLowerCase().includes(q))
+    // The composer handles both Workflow spellings before it sends anything to the agent.
+    return (r?.commands || []).filter((/** @type {any} */ c) => flowWordsOf(`/${c.name}`) == null && (!q || String(c.name).toLowerCase().includes(q)))
       .map((/** @type {any} */ c) => /** @type {Row} */ ({ section, kind: "agent-command", label: `/${c.name}`, insert: `/${c.name} `, detail: c.description || c.hint || "", mono: true }));
   };
   /** Your saved agents, by tag or name: choosing one writes its tag, and the message is then that agent's. @param {string} q */

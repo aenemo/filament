@@ -63,10 +63,6 @@ export const PAGES = {
     "Settings",
     "Every system prompt Filament itself writes — the agent loop per permission mode, each sub-agent type — plus your own overlay that replaces the loop's role and report lines.",
   ],
-  assistant: [
-    "Assistant",
-    "Configure Filament by chatting. The assistant reads and edits a draft of your config through tools; nothing is saved until you press Apply.",
-  ],
   playground: ["Lab", "Send real requests to every Filament endpoint and see the reply plus what Filament changed."],
   dryrun: ["Lab", "Paste a request and see the route decision and the exact body that would be sent, without sending it."],
   settings: ["Settings", "Server address, inbound API keys, the agent loop, logging detail and alerts."],
@@ -136,6 +132,7 @@ export const HUBS = {
 // A hub's own name opens its first page.
 export const TAB_ALIAS = {
   home: "overview",
+  assistant: "overview",
   traffic: "requests",
   destinations: "upstreams",
   lab: "playground",
@@ -161,7 +158,7 @@ export const TRAFFIC_VIEWS = [
   [
     "requests",
     "Requests",
-    "Every model call Filament forwarded or made itself: your tools, memory's own calls, the agent loop's ticks, compaction forks, replays, pings, the console's assistant.",
+    "Every model call Filament forwarded or made itself: your tools, memory's own calls, the agent loop's ticks, compaction forks, replays and pings.",
   ],
   [
     "all",
@@ -333,7 +330,6 @@ export function palettePages() {
   for (const [id, label] of SETTINGS_TABS) {
     add(id, id === "settings" ? "General settings" : label, PAGES[id][1], { tab: id });
   }
-  add("assistant", PAGES.assistant[0], PAGES.assistant[1], { tab: "assistant" });
   add("docs", PAGES.docs[0], PAGES.docs[1], { tab: "docs" });
   add("concepts", PAGES.concepts[0], PAGES.concepts[1], { tab: "concepts" });
   add("guide", PAGES.guide[0], PAGES.guide[1], { tab: "guide" });

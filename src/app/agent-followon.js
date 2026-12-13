@@ -2,6 +2,7 @@
 // A coding agent's turn that goes on within its request (HarnessV3-ACP AC6): Filament's words to the agent as its next
 // prompt in the same session — a graph task's sub-agent that ended without its report is asked for it — and the
 // bridge's results of the prompts joined into the one turn the request records.
+import { imageBlock } from "../core/media.js";
 import { flattenMessages, isUserTurn } from "../core/wire/flatten.js";
 
 /**
@@ -10,10 +11,12 @@ import { flattenMessages, isUserTurn } from "../core/wire/flatten.js";
  * alone in the same session, counts the chat's turns the session has as the chat will hold them; were the session
  * gone, its seed would say what came before.
  * @param {any} body @param {{ work: any[], final: any[] }} soFar @param {string} words
+ * @param {import("../core/media.js").SteerImage[]} [images]
  */
-export function followedBody(body, soFar, words) {
+export function followedBody(body, soFar, words, images = []) {
+  const content = images.length ? [...images.map((p) => imageBlock(p.mediaType, p.data)), { type: "text", text: words }] : words;
   const messages = Array.isArray(body?.messages) ? body.messages : [];
-  return { ...body, messages: [...messages, ...soFar.work, ...(soFar.final.length ? [{ role: "assistant", content: soFar.final }] : []), { role: "user", content: words }] };
+  return { ...body, messages: [...messages, ...soFar.work, ...(soFar.final.length ? [{ role: "assistant", content: soFar.final }] : []), { role: "user", content }] };
 }
 
 /**

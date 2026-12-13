@@ -4,7 +4,6 @@
 // builds; the chat commands' gate asks `filamentRuns`.
 import { findRoute, findUpstream, offWhere, offWhy, renderUpstreamModel } from "../core/routing.js";
 import { isAgentUpstream } from "../core/schema.js";
-import { parseModelSuffix } from "../core/shaping.js";
 import { readModelName } from "../core/model-caps.js";
 import { ENTRY_UPSTREAMS } from "../core/turn-facts.js";
 import { wallWords } from "../core/provider-cause.js";
@@ -17,7 +16,7 @@ import { wallWords } from "../core/provider-cause.js";
  * @param {any} cfg @param {string} name  the name as sent
  * @param {string} [base]  its base, when the caller already parsed it (the parse stage's listed and flex readings)
  */
-export function harnessRunsLoop(cfg, name, base = parseModelSuffix(name, cfg.rules).base) {
+export function harnessRunsLoop(cfg, name, base = readModelName(cfg, name).base) {
   const plain = findRoute(cfg, base) || findRoute(cfg, name);
   const up = plain ? findUpstream(cfg, plain.upstream) : null;
   return !!up && !isAgentUpstream(up);
@@ -39,7 +38,7 @@ export const agentRoute = (agent) => ({
  * @returns {string | null}
  */
 export function codingAgentOf(cfg, name) {
-  const route = findRoute(cfg, parseModelSuffix(name, cfg.rules).base) || findRoute(cfg, name);
+  const route = findRoute(cfg, readModelName(cfg, name).base) || findRoute(cfg, name);
   if (!route) return null;
   const ids = [route.upstream, ...(Array.isArray(route.fallbacks) ? route.fallbacks.map((/** @type {any} */ f) => (typeof f === "string" ? f : f?.upstream)) : [])];
   return ids.find((id) => isAgentUpstream(findUpstream(cfg, id))) || null;
@@ -64,7 +63,7 @@ export function agentSessionOf(cfg, name) {
  * @returns {string | null}
  */
 export function upstreamOfModel(cfg, name) {
-  const route = findRoute(cfg, parseModelSuffix(name, cfg.rules).base) || findRoute(cfg, name);
+  const route = findRoute(cfg, readModelName(cfg, name).base) || findRoute(cfg, name);
   return route ? String(route.upstream) : null;
 }
 
@@ -114,7 +113,7 @@ export function agentModeOf(cfg, name) {
  * @returns {string | null}
  */
 export function upstreamsOffProblem(cfg, name) {
-  const route = findRoute(cfg, parseModelSuffix(name, cfg.rules).base) || findRoute(cfg, name);
+  const route = findRoute(cfg, readModelName(cfg, name).base) || findRoute(cfg, name);
   if (!route) return null;
   const backups = cfg.rules?.resilience?.failover === true && Array.isArray(route.fallbacks) ? route.fallbacks : [];
   const ids = [...new Set([route.upstream, ...backups.map((/** @type {any} */ f) => (typeof f === "string" ? f : f?.upstream))].filter(Boolean).map(String))];
@@ -160,7 +159,7 @@ export function walledProblem(cfg, name, wallOf, now = Date.now()) {
  * @returns {{ until: number | null, why: string } | null}
  */
 export function walledUntil(cfg, name, wallOf, now = Date.now()) {
-  const base = parseModelSuffix(name, cfg.rules).base;
+  const base = readModelName(cfg, name).base;
   const route = findRoute(cfg, base) || findRoute(cfg, name);
   if (!route) return null;
   const backups = cfg.rules?.resilience?.failover === true && Array.isArray(route.fallbacks) ? route.fallbacks : [];

@@ -113,6 +113,34 @@ test("the capsule's popover drawn again as the chat's state moves keeps its rows
   assert.equal(doc.document.body.querySelector(".sc-pop"), null, "Open Agents closes the popover");
 });
 
+test("a Goal preview stays open across redraws and sends only the revision being shown", () => {
+  place = "expanded";
+  const sent = [];
+  const p = sp.createStatusPanel({ ...io, onGoal: (command) => sent.push(command) });
+  const el = /** @type {any} */ (p.el);
+  doc.document.body.append(el);
+  const goal = { status: "proposed", text: "Ship the parser", slice: "Inspect tests", instructions: "Inspect tests\n    Keep every fixture 🧭", revision: "123456789abc123456789abc", assumptions: ["Parser already exists"] };
+  try {
+    p.set({ goal });
+    const preview = el.querySelector(".goal-preview");
+    assert.ok(preview?.textContent.includes(goal.instructions));
+    assert.ok(el.textContent.includes("Parser already exists"));
+    preview.setAttribute("open", "");
+    p.set({ goal: { ...goal }, commands: [command("bg_2", "next")] });
+    assert.equal(el.querySelector(".goal-preview"), preview);
+    assert.ok(preview.hasAttribute("open"));
+    button(el, "Accept").dispatch("click");
+    assert.deepEqual(sent, [`/goal accept @${goal.revision}`]);
+    p.set({ goal: { ...goal, instructions: "", slice: null } });
+    assert.equal(button(el, "Accept"), null);
+    p.set({ goal: { ...goal, status: "done" } });
+    assert.equal(button(el, "Clear"), null);
+  } finally {
+    el.remove();
+    place = "composer";
+  }
+});
+
 // (fails before: yes — the card was made anew at every word, its display menu's button with it)
 test("the floating card drawn again keeps its rows, its Stops and its own buttons; its menu's button opens and closes the same menu", () => {
   place = "expanded";

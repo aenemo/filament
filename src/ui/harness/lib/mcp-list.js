@@ -247,7 +247,7 @@ export function chipOf(row, at, here = LAYER_WORDS[at]) {
   if (row.orphan) return { words: "removed", here: true };
   // A plugin's server waiting for a value is off for want of it, not by anyone's switch: its chip names its plugin.
   if (row.plugin && row.waits?.length) return { words: `from ${row.pluginTitle || row.plugin}`, here: false };
-  if (!row.on) return { words: row.switchedAt === at ? `off for ${here}` : "off", here: row.switchedAt === at };
+  if (!selectedHere(row)) return { words: row.switchedAt === at ? `off for ${here}` : "off", here: row.switchedAt === at };
   if (row.switchedHere) return { words: `on for ${here}`, here: true };
   if (row.plugin) return { words: `from ${row.pluginTitle || row.plugin}`, here: false };
   return { words: row.from === at ? here : layerWords(row.from, row), here: row.from === at };
@@ -266,7 +266,7 @@ export const ownAuth = (spec) => Object.keys(spec?.headers || {}).some((k) => k.
  * @param {any} row
  */
 export function signInOf(row) {
-  const can = !!row.spec?.url && !ownAuth(row.spec) && !row.orphan && !row.waits?.length;
+  const can = !!row.spec?.url && !ownAuth(row.spec) && !row.orphan && !row.waits?.length && !row.needsSetup;
   const st = String(row.signIn?.state || "");
   // `refused`: its registration turned Filament down — Sign in stays, outlined: it tries again.
   return { can, st, asks: can && (st === "asks" || st === "ended" || (st !== "waiting" && st !== "refused" && !!row.test?.signIn)), refused: can && st === "refused" };
@@ -402,6 +402,7 @@ export function rowLines(row, at, now, here = LAYER_WORDS[at], { pluginsPage = f
   // A plugin's server that waits for a value its plugin needs here: what, the same in every list (Finish setup… on
   // its row sets it where its plugin is on).
   if (row.plugin && row.waits?.length) return [{ text: needsWords(row.waits), bad: true }];
+  if (row.selected && row.readiness?.blocked) return [{ text: row.readiness.words, bad: true }];
   if (row.switchedHere) out.push({ text: row.on ? `Off beneath; ${here} switched it on` : `On ${row.plugin ? fromWords(row) : `for ${fromWords(row)}`}; ${here} switched it off` });
   else if (!row.on && row.switchedAt && row.switchedAt !== row.from) out.push({ text: `Switched off for ${layerWords(row.switchedAt, row)}` });
   else if (row.plugin) out.push({ text: `On ${fromWords(row)}${pluginsPage ? "" : " (Library › Plugins & Connectors)"}` });
@@ -432,6 +433,9 @@ export function rowLines(row, at, now, here = LAYER_WORDS[at], { pluginsPage = f
   return out;
 }
 
+/** The switch stays on through setup and a failed launch. @param {any} row */
+export const selectedHere = (row) => !!(row.on || row.selected || row.waits?.length);
+
 /** An address without its scheme or a closing slash: "mcp.linear.app/mcp". @param {string} url */
 const addressWords = (url) => String(url || "").replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/\/$/, "");
 
@@ -450,8 +454,11 @@ export function statusOf(row, at, now, place) {
   if (row.orphan) return { cls: "idle", lead: "Removed", rest: `· switched ${row.on ? "on" : "off"} for ${place}, but no connector of this name is left: Clear takes the switch away` };
   if (row.plugin && row.waits?.length) return { cls: "warn", lead: needsWords(row.waits), rest: "before it works here" };
   // A plugin that brings it alone, off at the place shown, whichever place said so.
-  if (row.pluginOff) return { cls: "idle", lead: `Off for ${place}`, rest: "" };
-  if (!row.on) return { cls: "idle", lead: `Off for ${where(row.switchedAt || row.from)}`, rest: "" };
+  const issue = row.readiness?.words && (row.readiness.blocked || !row.test) ? ` · ${row.readiness.words}` : "";
+  if (row.pluginOff) return { cls: "idle", lead: `Off for ${place}`, rest: issue.trim() };
+  if (row.selected && row.readiness?.blocked) return { cls: "bad", lead: "Unavailable", rest: `· ${row.readiness.words}`, test: true };
+  if (!row.on && row.switchedAt === "plugin") return { cls: "idle", lead: "Off by default", rest: "in its plugin" + issue };
+  if (!row.on) return { cls: "idle", lead: `Off for ${where(row.switchedAt || row.from)}`, rest: issue.trim() };
   const s = row.signIn;
   const sign = signInOf(row);
   const host = s?.host || "its server";
@@ -471,6 +478,7 @@ export function statusOf(row, at, now, place) {
   }
   if (t && !t.ok) return { cls: "bad", lead: "Failed", rest: t.words ? `· ${t.words}` : "" };
   if (t) return { cls: "ok", lead: "Working", rest: `· ${t.words} · tested ${agoWords(t.at, now)}${as ? ` · signed in${as}` : ""}` };
+  if (row.readiness?.kind === "unknown") return { cls: "idle", lead: "Unconfirmed", rest: `· ${row.readiness.words}`, test: true };
   return { cls: "idle", lead: "Not tested since Filament started", rest: s?.state === "in" ? `· signed in on ${host}${as}` : "", test: !!row.spec };
 }
 
@@ -498,7 +506,7 @@ export function countWords(rows, place, now) {
   const live = rows.filter((r) => !r.orphan);
   const n = live.length;
   if (!n) return [];
-  if (place) return [{ text: `${live.filter((r) => r.on).length} of ${n} on in ${place}` }];
+  if (place) return [{ text: `${live.filter(selectedHere).length} of ${n} on in ${place}` }];
   const word = `${n} connector${n === 1 ? "" : "s"}`;
   const states = live.map((r) => statusOf(r, "global", now, "All chats").cls);
   const needs = states.filter((c) => c === "warn").length;
@@ -846,7 +854,7 @@ export function createMcpBrowser(o, io = {}) {
  * One place's list.
  * @param {{ scope: string, at?: string, onToast?: (msg: string, kind?: string) => void, title?: string | null, now?: () => number, imports?: boolean,
  *   more?: (row: any) => { text: string, bad?: boolean, title?: string }[], onRows?: (rows: any[]) => void, openPlugin?: (id: string) => void,
- *   finish?: { plugin: string, title: string }, foot?: string | null, none?: string, add?: string, pluginsPage?: boolean, addAbove?: boolean,
+ *   focus?: { server: string, plugin?: string }, finish?: { plugin: string, title: string }, foot?: string | null, none?: string, add?: string, pluginsPage?: boolean, addAbove?: boolean,
  *   whereButtons?: boolean, welcome?: boolean, adding?: { q: string }, movePlace?: (scope: string, q: string) => void,
  *   setUp?: (place: string, plugin: string, title: string) => void }} o
  *   `scope`: `all`, `project:<id>` or `chat:<id>`; `title`: a heading over the rows (a chat's own settings have one);
@@ -940,10 +948,10 @@ export function createMcpList(o, io = {}) {
     }
   }
 
-  /** @param {any} row @param {boolean} on */
-  async function setOn(row, on) {
+  /** @param {any} row @param {boolean} on @param {boolean} [guard] */
+  async function setOn(row, on, guard = false) {
     try {
-      took(await call(path(`/${encodeURIComponent(row.name)}`), { method: "PUT", body: { enabled: on } }));
+      took(await call(path(`/${encodeURIComponent(row.name)}`), { method: "PUT", body: { enabled: on, ...(guard ? { owner: row.plugin || null } : {}) } }));
       toast(`${row.name} ${on ? "on" : "off"} for ${label()}; from the next message`);
     } catch (e) {
       refused(e);
@@ -1076,7 +1084,7 @@ export function createMcpList(o, io = {}) {
   async function test(row) {
     try {
       // A plugin's server is tested by its name: Filament fills it in as this place starts it; the page holds no value of it.
-      const server = row.plugin ? { name: row.name, plugin: true } : { name: row.name, ...row.spec };
+      const server = row.plugin ? { name: row.name, plugin: true, owner: row.plugin } : { name: row.name, ...row.spec };
       const r = await call("/mcp-servers/test", { method: "POST", body: { scope: o.scope, server } });
       toast(`${row.name}: ${r.words}`, r.ok ? "" : "err");
     } catch (e) {
@@ -1098,7 +1106,7 @@ export function createMcpList(o, io = {}) {
    */
   function addConnector(waiting = null, start = null, q = "") {
     if (!waiting && at() === "session") return void openSheet(null);
-    const place = waiting ? String(waiting.pluginPlace || o.scope) : o.scope;
+    const place = waiting && !waiting.individual ? String(waiting.pluginPlace || o.scope) : o.scope;
     const placeAt = place === "all" ? "global" : place.startsWith("project:") ? "project" : "session";
     (io.pick || openConnectorPick)({
       scope: place, at: placeAt, label: place === o.scope ? label() : "", ...(place === o.scope ? { place: placeName() } : {}),
@@ -1107,7 +1115,7 @@ export function createMcpList(o, io = {}) {
       cancelSignIn: (row) => cancelSignIn(row), openAgain: (row) => openPage(String(row.signIn?.page || "")),
       paste: (row) => pasteSheet(row, { id: String(row.signIn?.id || ""), url: String(row.signIn?.page || ""), host: row.signIn?.host }),
       watch: (fn) => { watchers.add(fn); return () => void watchers.delete(fn); },
-      ...(waiting ? { finish: String(waiting.plugin), finishTitle: String(waiting.pluginTitle || waiting.plugin) } : {}),
+      ...(waiting ? { finish: String(waiting.plugin), finishTitle: String(waiting.pluginTitle || waiting.plugin), server: waiting.name } : {}),
       ...(start ? { start } : {}), ...(q ? { q } : {}),
       ...(o.movePlace ? { movePlace: o.movePlace } : {}), ...(o.setUp ? { setUp: o.setUp } : {}),
     });
@@ -1185,10 +1193,16 @@ export function createMcpList(o, io = {}) {
   const owned = (name) => (/s$/.test(name) ? `${name}'` : `${name}'s`);
 
   /**
-   * What a row's Where reads and switches (lib/where.js): a plugin's server follows its plugin, so its places are its
-   * plugin's; a connector of yours, its own. @param {any} row
+   * A plugin with several connectors, its own default off or a separate switch leaves each connector
+   * its own Where. Where the plugin is off its row turns the plugin on first. @param {any} row
    */
-  const itemOf = (row) => (row.plugin ? pluginItem(String(row.plugin), String(row.pluginTitle || row.plugin), { call }) : connectorItem(row.name, { call }));
+  const withPlugin = (row) => row.plugin && !row.individual && (row.pluginOff ||
+    !Object.values(where?.pluginStates?.[row.name] || {}).some((/** @type {any} */ s) => s.plugin === row.plugin && s.set != null));
+
+  /** @param {any} row */
+  const itemOf = (row) => withPlugin(row)
+    ? pluginItem(String(row.plugin), String(row.pluginTitle || row.plugin), { call })
+    : connectorItem(row.name, { call, plugin: row.plugin });
 
   /**
    * A row's Where button (Product's redesign of 12-10): its state at the place shown, in words, and every place's switch
@@ -1197,7 +1211,8 @@ export function createMcpList(o, io = {}) {
    * @param {any} row
    */
   function whereEl(row) {
-    const theirs = !!row.plugin;
+    const theirs = withPlugin(row);
+    const states = row.plugin ? where?.pluginStates?.[row.name] : where?.states?.[row.name];
     const title = String(row.pluginTitle || row.plugin || "");
     const named = new Map((where?.places || []).map((/** @type {any} */ p) => [p.place, p]));
     /** @type {{ label: string, kind?: string, on: boolean }[]} */
@@ -1205,10 +1220,14 @@ export function createMcpList(o, io = {}) {
       ? []
       : theirs
         ? (where?.plugins?.[row.plugin] || []).filter((/** @type {any} */ x) => x.place !== "all").map((/** @type {any} */ x) => ({ label: String(x.label), kind: x.kind, on: !!x.on }))
-        : Object.entries(where?.states?.[row.name] || {}).filter(([p, s]) => p !== "all" && /** @type {any} */ (s).set != null).map(([p, s]) => ({ label: String(named.get(p)?.label || p), kind: named.get(p)?.kind, on: !!(/** @type {any} */ (s).on) }));
+        : Object.entries(states || {}).filter(([p, s]) => {
+          if (p === "all") return false;
+          const parent = states[named.get(p)?.space || "all"];
+          return s.set != null || (row.plugin && parent && s.on !== parent.on);
+        }).map(([p, s]) => ({ label: String(named.get(p)?.label || p), kind: named.get(p)?.kind, on: !!s.on }));
     // Waiting for a value, a plugin's server is off for want of it; its plugin is on here.
-    const on = !!row.on || !!row.waits?.length;
-    const set = theirs ? (row.pluginPlace === o.scope ? true : row.offHere ? false : null) : row.own || row.switchedHere ? !!row.on : null;
+    const on = selectedHere(row);
+    const set = theirs ? (row.pluginPlace === o.scope ? true : row.offHere ? false : null) : row.own || row.switchedHere ? on : null;
     const look = whereButtonWords("connector", { on, set, others, ...(theirs && !row.pluginOnly ? { via: title } : {}) }, o.scope);
     return whereButton(itemOf(row), look, { shown: o.scope, onChange: () => void refresh(), onToast: toast, key: "where" }, { h: m, ...(io.popover ? { popover: io.popover } : {}) });
   }
@@ -1221,13 +1240,14 @@ export function createMcpList(o, io = {}) {
   function openDetails(row) {
     openConnectorDetails({
       name: row.name, scope: o.scope, place: placeName(), now,
-      row: () => (data?.servers || []).find((/** @type {any} */ r) => r.name === row.name && !r.orphan) || null,
+      row: () => (data?.servers || []).find((/** @type {any} */ r) => r.name === row.name && r.plugin === row.plugin && !r.orphan) || null,
       item: itemOf(row),
       watch: (fn) => { watchers.add(fn); return () => void watchers.delete(fn); },
       onChange: () => void refresh(),
       onToast: toast,
       acts: {
         test: (r) => test(r),
+        disable: (r) => setOn(r, false, true),
         edit: (r) => openSheet(r),
         remove: (r) => void remove(r),
         removePlugin: (r) => void removePlugin(r),
@@ -1258,7 +1278,7 @@ export function createMcpList(o, io = {}) {
     const theirs = !!row.plugin;
     const title = String(row.pluginTitle || row.plugin || "");
     // Off with its plugin, nothing of it reaches the place to test.
-    const ready = !!row.spec && !row.waits?.length && !row.pluginOff;
+    const ready = !!row.spec && !row.waits?.length && !row.pluginOff && !row.needsSetup;
     const place = placeName();
     if (row.orphan)
       return m("div", { class: "mcps-row is-orphan", "data-name": row.name, "data-key": row.name },
@@ -1307,10 +1327,10 @@ export function createMcpList(o, io = {}) {
     if (sign.st === "waiting" && row.signIn.id) follow(String(row.signIn.id), row);
     // Its Where button on the Library's page; elsewhere a switch — none on the server of a plugin that brings more, on
     // where its plugin is; one that brings it alone switches its plugin here, on while it waits for a value.
-    const isOn = !!row.on || (theirs && !!row.waits?.length);
+    const isOn = selectedHere(row);
     const on = o.whereButtons
       ? whereEl(row)
-      : theirs && !row.pluginOnly ? null : m("button", { class: `set-switch${isOn ? " on" : ""}`, type: "button", role: "switch", "data-key": "switch", "data-writes": "", "aria-checked": isOn ? "true" : "false", "aria-label": `Use ${row.name}`, onclick: () => (theirs ? switchPlugin(row, !isOn) : setOn(row, !isOn)) });
+      : theirs && !row.pluginOnly && !row.individual ? null : m("button", { class: `set-switch${isOn ? " on" : ""}`, type: "button", role: "switch", "data-key": "switch", "data-writes": "", "aria-checked": isOn ? "true" : "false", "aria-label": `Use ${row.name}`, onclick: () => (theirs && !row.individual ? switchPlugin(row, !isOn) : setOn(row, !isOn)) });
     const st = statusOf(row, at(), now(), place);
     // A row that does not work, with no sign-in to press: its Details open on why.
     const why = st.cls === "bad" && !signBtns.length ? btn(m, "Details", "outline", () => openDetails(row), { key: "details" }) : null;
@@ -1319,14 +1339,14 @@ export function createMcpList(o, io = {}) {
     // Where a place is shown, the place an inherited server follows.
     const follows = at() !== "global" && !row.own && !theirs && !row.switchedHere ? ` · as ${row.from === "global" ? "All chats" : layerWords(row.from, row)}` : "";
     const lines = o.more ? o.more(row) : [];
-    return m("div", { class: `mcps-row${row.on || row.waits?.length ? "" : " is-off"}`, "data-name": row.name, "data-key": row.name },
+    return m("div", { class: `mcps-row${isOn ? "" : " is-off"}`, "data-name": row.name, "data-key": row.name },
       m("span", { class: "mcps-letter", "aria-hidden": "true" }, connectorTile(row)),
       m("div", { class: "mcps-text" },
         m("div", { class: "mcps-label" },
           // Its name opens its Details.
           m("button", { class: "mcps-name", type: "button", "data-key": "name", title: `${row.name}: details`, onclick: () => openDetails(row) }, row.name),
           row.own && at() !== "global" ? m("span", { class: "mcps-chip is-here" }, `${place[0].toUpperCase()}${place.slice(1)} only`) : null,
-          row.switchedHere && row.on ? m("span", { class: "mcps-chip is-here" }, `Switched on for ${place}`) : null,
+          row.switchedHere && isOn ? m("span", { class: "mcps-chip is-here" }, `Switched on for ${place}`) : null,
           loadChip ? m("span", { class: `mcps-chip${loadChip.here ? " is-here" : ""}`, title: LOAD_WORDS.core.line }, loadChip.words) : null),
         m("div", { class: `mcps-st is-${st.cls}`, ...(st.title ? { title: st.title } : {}) },
           m("b", {}, st.lead), st.rest ? ` ${st.rest}` : null,
@@ -1797,7 +1817,13 @@ export function createMcpList(o, io = {}) {
     if (el.isConnected === false) return;
     // A plugin just installed here goes on to its setup (the Designer's of 10-26), as a row's Finish setup… does; Add
     // connector's For ▾ moved the page here: its catalogue again, for this place.
-    if (o.finish) addConnector({ plugin: o.finish.plugin, pluginTitle: o.finish.title, pluginPlace: o.scope });
+    if (o.focus) {
+      const focus = o.focus;
+      const row = (data?.servers || []).find((/** @type {any} */ r) => !r.orphan && r.name === focus.server && (r.plugin || "") === (focus.plugin || ""));
+      if (row) openDetails(row);
+      else if (!failed) toast("That connector is no longer in this chat.", "err");
+      return;
+    } else if (o.finish) addConnector({ plugin: o.finish.plugin, pluginTitle: o.finish.title, pluginPlace: o.scope });
     else if (o.adding) addConnector(null, null, o.adding.q);
     return askOnce();
   });

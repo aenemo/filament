@@ -204,7 +204,7 @@ export function capChips(h, entry, opts = {}) {
   if (wins.length && opts.window !== false) out.push(chip(h, wins.map((n) => windowWithCost(w, n)).join(" · "), w.via === "name" ? "name" : caps.window.source, `Context windows a session may choose: ${wins.map((n) => n.toLocaleString("en-US")).join(", ")} tokens${w.via === "name" ? " — each a model id of its own" : ""}`, "", row("windows")));
   const mo = caps.maxOutput;
   if (mo?.tokens && (mo.source === "operator" || mo.source === "endpoint")) out.push(chip(h, `out ${winWords(mo.tokens)}`, mo.source, `Output ceiling: ${tokens(mo.tokens)} (sessions without their own max_tokens use it)`, "", row("maxOutputTokens")));
-  if (caps.tools?.available === false) out.push(chip(h, "no tools", caps.tools.source, "Takes no tools: Filament's agent answers on it in words only, memory offers it none, and the Assistant refuses it", "muted", row("tools")));
+  if (caps.tools?.available === false) out.push(chip(h, "no tools", caps.tools.source, "Takes no tools: Filament's agent answers on it in words only and memory offers it none", "muted", row("tools")));
   return out;
 }
 

@@ -133,7 +133,7 @@
  *   pluginsHeld?: (args: { upstream: any, format: string, body: any, cwdHint?: string | null, conversationId?: string | null }) => { ids: string[], hooks: boolean } | null,
  *   listSessions: (upstream: any, req?: { format: string, body: any, cwdHint?: string | null } | null) => Promise<any>,
  *   listModels: (upstream: any, opts?: { force?: boolean }) =>
- *     Promise<{ names: string[], labels?: Record<string, ModelLabel>, caps?: Record<string, { efforts?: string[] }>,
+ *     Promise<{ names: string[], labels?: Record<string, ModelLabel>, caps?: Record<string, import("./routing.js").DiscoveredCaps>,
  *       source: string, error?: string, keyed?: string[], keyNote?: string }>,
  *   offer: (upstream: any, opts?: { force?: boolean }) => Promise<any>,
  *   processInfo: (upstreamId: string) => any,
@@ -148,6 +148,8 @@
  *     done: Promise<{ ok: boolean, error: string | null, key?: string, expiresAt?: number | null }> }>,
  *   cancelSignIn?: (upstream: any) => Promise<boolean>,
  *   signsOut?: (upstream: any) => boolean,
+ *   workerProblem?: (upstream: any) => string | null,
+ *   workerHistory?: (upstream: any) => Promise<"separate" | "shared" | "blocked">,
  *   signOut?: (upstream: any) => Promise<{ forgetKey?: boolean } | void>,
  *   letGo?: (upstreamId: string) => void,
  *   lastUsedOf?: (upstreamId: string) => number,
@@ -425,7 +427,7 @@
  *   agent: AgentBridge | null,
  *   answers: RequestAnswerer | null,
  *   listModels: (opts?: { force?: boolean }) => Promise<{ names: string[], labels?: Record<string, ModelLabel>,
- *     caps?: Record<string, { efforts?: string[] }>, source: string, error?: string, cached?: string[], keyed?: string[],
+ *     caps?: Record<string, import("./routing.js").DiscoveredCaps>, source: string, error?: string, cached?: string[], keyed?: string[],
  *     keyNote?: string }>,
  *   test: () => Promise<{ ok: boolean, status?: number, ms?: number, error?: string, [k: string]: any }>,
  * }} Destination

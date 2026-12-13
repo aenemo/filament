@@ -125,7 +125,7 @@ describe("notifications", () => {
     assert.ok(note.text.length < 240);
     const one = /** @type {any} */ (alertNote([{ id: "x", at: "2026-10-22T10:02:00Z", kind: "budget", text: "y".repeat(400) }], seen, since));
     assert.equal(one.text.length, 240);
-    assert.equal(alertNote([{ id: "no-date", kind: "flow", text: "a flow asks you" }], new Set(), since)?.title, "Flow", "no time: said");
+    assert.equal(alertNote([{ id: "no-date", kind: "flow", text: "a flow asks you" }], new Set(), since)?.title, "Workflow", "no time: said");
   });
 
   // (fails before: yes — NA3b)

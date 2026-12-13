@@ -10,6 +10,7 @@
 import { h, setHtml } from "../../lib/dom.js";
 import { ICONS } from "../lib/icons.js";
 import { mdChat } from "../lib/md-stream.js";
+import { onCodeClick } from "../lib/markdown-actions.js";
 import { inlineMarks } from "../widgets/kit.js";
 import { planBody } from "../lib/labels.js";
 
@@ -427,7 +428,7 @@ export function agentAskBlock(mk, ask, io) {
   const plan = () => {
     const p = form.plan || {};
     const body = planBody(p);
-    const text = body.trim() ? mk("div", { class: "ax-plan-text a-md" }) : null;
+    const text = body.trim() ? mk("div", { class: "ax-plan-text a-md", onclick: onCodeClick }) : null;
     if (text) setHtml(text, mdChat(body, null).out);
     // Its to-dos under their own caption, so the list reads apart from the plan's text above it.
     const todos = Array.isArray(p.todos) && p.todos.length

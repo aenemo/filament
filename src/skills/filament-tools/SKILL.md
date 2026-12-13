@@ -115,7 +115,10 @@ library connectors` and `filament library plugins`: the skill **filament-connect
 - Setting `plugins.mcp`: `{name, command, args, env}` or `{name, url, headers}`; tools are `mcp__<name>__<tool>`.
   Filament takes every tool a server lists, each description whole. In Filament's loop, on demand (the default)
   costs one line per server and its tools come through `mcp`; **Always loaded** (`"load": "core"`) sends them whole.
-- A coding agent gets every server of its chat through Filament, at an address of Filament's, its tools listed whole;
+- A plugin's disabled connectors stay out of startup. A missing launcher or a required Codex Desktop connection
+  can leave one connector unavailable while the others work. Use **Open connector** on the warning to inspect it.
+  For the same chat in a shell, use `filament library connectors show <name> --chat <id>`.
+- A coding agent gets each available server of its chat through Filament, at an address of Filament's, its tools listed whole;
   Claude Code, Codex and Cursor ignore `load`. Antigravity keeps one tool budget: past it, a tool is reached through
   `mcp` alone, and Filament's context for the session names it.
 - **The door**: a coding agent's `mcp` takes `find`, `load` (a tool's words, whole), `call`, and `wait`

@@ -150,7 +150,7 @@ export function contextSources(rec, heldReal = null) {
   const mem = rec?.memory?.composition || {};
   const last = endStateOf(rec);
   const comp = last ? last.composition : view?.composition || {};
-  const standing = (mem.briefing || 0) + (mem.goal || 0);
+  const standing = (mem.briefing || 0) + (mem.goalPin ?? mem.goal ?? 0);
   /** @type {[string, number][]} */
   const memRows = [
     ["Briefing", mem.briefing || 0],
@@ -177,12 +177,16 @@ export function contextSources(rec, heldReal = null) {
   const t = rec?.tokens || {};
   const real = last ? Number(last.held) : heldReal != null ? Number(heldReal) || 0 : (Number(t.input) || 0) + (Number(t.cacheRead) || 0) + (Number(t.cacheWrite) || 0);
   const memTotal = memRows.reduce((n, [, v]) => n + v, 0);
-  const msgChars = MESSAGE_CLASSES.reduce((n, k) => n + (Number(comp[k]) || 0), 0);
+  // The composer weighs history before memory is attached. The last round and an outside client's
+  // view include the Goal notes, already itemised above. Deduct their characters on the same scale.
+  const msgChars = Math.max(0, MESSAGE_CLASSES.reduce((n, k) => n + (Number(comp[k]) || 0), 0) - (last ? mem.goalNoteChars || 0 : 0));
   const subShare = msgChars ? Math.min(1, (Number(comp.subagents) || 0) / msgChars) : 0;
   const measured = !!view || !!last;
   // The end state's conversation is its characters on the composer's calibrated scale — the composer's own count
   // is the turn's first request.
   let conversation = last ? Math.round(fmt.tokens(msgChars) * (Number(view?.factor) > 0 ? Number(view.factor) : 1)) : view ? shapedTok : 0;
+  if (!last && !view?.composed && view?.historyChars && mem.goalHistoryChars)
+    conversation = fmt.tokens(Math.max(0, view.historyChars - mem.goalHistoryChars));
   let sysTools = fixed ?? sysEst ?? 0;
   /** @type {{ estimate: number, real: number } | null} */
   let mismatch = null;

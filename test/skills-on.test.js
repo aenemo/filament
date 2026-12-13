@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KNOBS, SKILLS_ON_SHIPPED, SPACE_KNOBS, mergeSkillsOn, resolveSettings, skillOnProblem, validateLayer } from "../src/services/session-settings.js";
 import { createSkillStore } from "../src/app/skill-store.js";
-import { loadSkills } from "../src/app/agent/skills.js";
+import { calledNotes, loadSkills, skillAnswer, skillLines, taggedSkills } from "../src/app/agent/skills.js";
+import { libraryFinder, readCardSkills } from "../src/app/agent/card-skills.js";
+import { loopPrint } from "../src/app/agent/prefix.js";
 
 test("mergeSkillsOn: by name without case, broadest first; enabled false turns one off, a later entry back on", () => {
   assert.deepEqual(mergeSkillsOn([[{ name: "pdf" }, { name: "books" }], [{ name: "PDF", enabled: false }], [{ name: "books", enabled: true }]]), [{ name: "books" }]);
@@ -60,4 +62,118 @@ test("the store hands the loader the files of those on; a skill on that is gone 
   assert.deepEqual(set.problems, ["the skill gone is on here but is not in Library › Skills, or its folder is gone"]);
   assert.deepEqual(loadSkills(store.into(resolveSettings({}).effective)).skills, [], "none on: none offered, whatever the Library holds");
   rmSync(root, { recursive: true, force: true });
+});
+
+const former = "filament-flows";
+const current = "filament-workflows";
+const shippedDir = join(import.meta.dirname, "..", "src", "skills");
+
+test("the Workflow skill has one entry, both spellings, and the original cached listing for an enabled chat", (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "skills-workflow-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const store = createSkillStore({ dataDir, shippedDir, home: dataDir, env: {} });
+  assert.deepEqual(store.list().filter((s) => [former, current].includes(s.name)).map((s) => s.name), [current]);
+  assert.equal(store.get(former).path, store.get(current).path);
+  assert.ok(store.has(former) && store.has(current));
+  const find = libraryFinder(store);
+  for (const name of [former, current]) {
+    assert.throws(() => store.remove(name), { status: 409, message: name + " comes with Filament: turn it off where it is on instead." });
+    const card = readCardSkills([{ name, load: "demand" }], find);
+    assert.deepEqual(card?.missing, []);
+    assert.match(card?.demand[0].text || "", /GitLab milestone/);
+  }
+  const enabled = store.into({ skills: { on: [{ name: former }] } });
+  const before = join(dataDir, "SKILL.md");
+  writeFileSync(before, "---\nname: " + former + "\ndescription: " + "Load it when the person asks about a flow or wants work run in steps by several agents or orchestrators, or when you draft or drive one. Flows in Filament are the person's saved agents and orchestrators run in steps beside a chat (plan, build, check, hunt), drafted by the agent with /flow and the `flow` tool, started only by the person, beside the chat or in place, with gates, reviews, a worktree of its own and saved flows; it says how to make, start, drive, stop or save one." + "\n---\nOld body.");
+  const original = { skills: { yours: [{ name: former, path: before }] } };
+  assert.deepEqual(loopPrint(enabled), loopPrint(original));
+  assert.deepEqual(skillLines(loadSkills(enabled).skills), skillLines(loadSkills(original).skills));
+  for (const names of [[], [former], [current], [former, current]]) {
+    const set = loadSkills(store.into({ skills: { on: names.map((name) => ({ name })) } }));
+    assert.deepEqual(set.problems, []);
+    assert.equal(set.skills.length, names.length ? 1 : 0);
+    if (names.length) assert.match(skillAnswer(set.skills, { action: "list" }, null, set.library).text, /^- filament-workflows .*GitLab milestone/m);
+    assert.equal([...set.skills, ...set.library].filter((s) => [former, current].includes(s.name)).length, 1);
+    for (const name of [former, current]) {
+      const got = skillAnswer(set.skills, { name }, null, set.library);
+      assert.ok(got.ok, got.text);
+      assert.match(got.text, /^Skill: filament-workflows /);
+      assert.match(got.text, /recipe:gitlab-milestone/);
+      assert.ok(skillAnswer(set.skills, { name, action: "list" }, null, set.library).ok);
+      for (const call of ["$" + name, "/" + name.toUpperCase()]) {
+        assert.equal(taggedSkills(set, call).length, 1);
+        assert.match(calledNotes(set, call)[0]?.text || "", /recipe:single-issue/);
+      }
+    }
+    assert.equal(calledNotes(set, "$" + former + " $" + current).length, 1);
+    for (const words of ["GitLab milestone", "independent review", "paused Goal"]) {
+      const found = skillAnswer(set.skills, { action: "find", words }, null, set.library);
+      assert.match(found.text, /^- filament-workflows /m, words);
+    }
+  }
+});
+
+test("enabling a renamed default leaves an already enabled project's prompt and fingerprint unchanged", (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "skills-default-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const store = createSkillStore({ dataDir, shippedDir, home: dataDir, env: {} });
+  const skillAliases = store.aliases();
+  const global = { skills: { on: [{ name: current }] } };
+  const project = { skills: { on: [{ name: "filament-chats" }, { name: former }] } };
+  for (const layers of [
+    { project },
+    { space: project },
+    { session: project },
+    { project: { skills: { on: [{ name: former, enabled: false }] } }, session: { skills: { on: [{ name: former, enabled: true }] } } },
+  ]) {
+    const before = resolveSettings({ ...layers, skillAliases });
+    const after = resolveSettings({ global, ...layers, skillAliases });
+    const previous = store.into(before.effective);
+    const next = store.into(after.effective);
+    assert.deepEqual(skillLines(loadSkills(next).skills), skillLines(loadSkills(previous).skills));
+    assert.deepEqual(loopPrint(next), loopPrint(previous));
+    assert.deepEqual(after.flat["skills.on"], before.flat["skills.on"]);
+    assert.equal(after.hash, before.hash);
+  }
+  assert.deepEqual(resolveSettings({ global, skillAliases }).effective.skills.on, [{ name: "filament-skill" }, { name: current }]);
+});
+
+test("the Library applies narrower switches across a rename before selecting the chat's skills", (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "skills-layered-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const store = createSkillStore({ dataDir, shippedDir, home: dataDir, env: {} });
+  for (const [broad, narrow] of [[former, current], [current, former]]) {
+    const global = { skills: { on: [{ name: broad }] } };
+    const project = { skills: { on: [{ name: narrow, enabled: false }] } };
+    const session = { skills: { on: [{ name: narrow, enabled: true }] } };
+    const at = (/** @type {any} */ layers) => loadSkills(store.into(resolveSettings({ ...layers, skillAliases: store.aliases() }).effective)).skills.map((s) => s.name);
+    assert.deepEqual(at({ global }), ["filament-skill", broad]);
+    assert.deepEqual(at({ global, project }), ["filament-skill"]);
+    assert.deepEqual(at({ global, project, session }), ["filament-skill", former], "keep the name in use before the rename, whichever layer holds it");
+  }
+});
+
+test("an existing personal skill owns its spelling when a shipped skill changes names", (t) => {
+  for (const mine of [former, current]) {
+    const dataDir = mkdtempSync(join(tmpdir(), "skills-personal-"));
+    t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+    createSkillStore({ dataDir, home: dataDir, env: {} }).make({ name: mine, description: "Personal notes." });
+    const store = createSkillStore({ dataDir, shippedDir, home: dataDir, env: {} });
+    const other = mine === former ? current : former;
+    assert.equal(store.get(mine).kind, "made");
+    assert.equal(store.get(other).kind, "shipped");
+    const both = resolveSettings({ skillAliases: store.aliases(), global: { skills: { on: [{ name: mine }, { name: other }] } }, session: { skills: { on: [{ name: mine, enabled: false }] } } });
+    assert.deepEqual(loadSkills(store.into(both.effective)).skills.map((s) => s.name), ["filament-skill", other]);
+    const set = loadSkills(store.into({ skills: { on: [{ name: other }] } }));
+    assert.deepEqual(taggedSkills(set, "$" + mine), [mine]);
+    assert.deepEqual(taggedSkills(set, "$" + other), [other]);
+    assert.match(skillAnswer(set.skills, { name: mine }, null, set.library).text, /Personal notes/);
+    assert.match(skillAnswer(set.skills, { name: other }, null, set.library).text, /GitLab milestone/);
+    const before = store.aliases();
+    assert.equal(before.get(former), undefined);
+    assert.equal(store.aliases(), before);
+    store.remove(mine);
+    assert.equal(store.aliases().get(former), current);
+    assert.equal(before.get(former), undefined);
+  }
 });

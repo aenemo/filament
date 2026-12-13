@@ -7,6 +7,7 @@ import { open } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { projectFolderOf } from "../../project-folder.js";
+import { projectIdOf } from "../../../core/project-id.js";
 import { pinHashOf } from "../../../core/fold.js";
 import { sha256 } from "../../../core/hash.js";
 import { redactSecrets } from "../../../core/redact.js";
@@ -289,7 +290,7 @@ export class Sink {
     this.#opts.set(key, opts);
     const c = id ? { ...this.a.getChain(id), isNew: false } : this.#at(startedAt, () => this.a.chainForKey(key, opts));
     if (c.isNew) this.stats[made]++;
-    if (title && title !== c.title && !this.#held(c)) {
+    if (title && title !== c.title && !c.settings?.display?.title && !this.#held(c)) {
       this.a.setTitle(c.id, title);
       c.title = title;
     }
@@ -375,13 +376,17 @@ export class Sink {
     // The rest is the chat's that took the turns: none where the person went on with the chat and nothing went to a fork.
     const into = this.#into(chain);
     if (!into) return;
-    const opts = this.#opts.get(chain.key) || {};
     const named = title && into.meta?.syncOf ? `${title} (went on in ${this.agent || "the agent"})` : title;
-    if (named && named !== into.title) {
+    if (named && named !== into.title && !this.a.chainSettings(into.id)?.display?.title) {
       this.a.setTitle(into.id, named);
       into.title = named;
     }
-    if (at != null) this.#at(at, () => this.a.chainForKey(into.key, { ...opts, client: null }));
+    // Refresh the chat where the person filed it. Its source still names the original folder.
+    if (at != null) {
+      const opts = this.#opts.get(chain.key);
+      const cwd = (opts?.project || projectIdOf(opts?.cwd)) === into.project_id ? opts?.cwd : null;
+      this.#at(at, () => this.a.chainForKey(into.key, { project: into.project_id, cwd, client: null }));
+    }
     if (taken != null) this.a.mergeMeta(into.id, { taken });
   }
   /**

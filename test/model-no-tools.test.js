@@ -2,7 +2,7 @@
 // HarnessV4_Tasks E4 (HarnessV4_Overnight_Plan, batch 1, OC-18 to OC-32): a model that takes no tools is known before
 // it refuses. Its row on the Upstreams page says so (`tools: false`, the Tune sheet's Tools part), else its provider's
 // listing does (OpenRouter's `supported_parameters`, Mistral's `capabilities.function_calling`); nobody saying is not
-// a no. Filament's own agent then runs it in words only, memory offers it none of its tools, the Assistant refuses it,
+// a no. Filament's own agent then runs it in words only, memory offers it none of its tools,
 // the harness's picker says "No tools", and a client's own tools still go as the client sent them.
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -18,7 +18,6 @@ import { defaultsOf, RULES } from "../src/core/schema.js";
 import { normalizeConfig, validateConfig } from "../src/services/config/store.js";
 import { defaultConfig } from "../src/services/config/store.js";
 import { systemPromptFor, PROMPT_VERSION } from "../src/app/agent/prompt.js";
-import { Assistant } from "../src/app/assistant.js";
 import { familyFacts } from "../src/ui/harness/composer/model.js";
 import { capChips } from "../src/ui/lib/model-caps.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
@@ -157,25 +156,6 @@ describe("the prompt of a model that takes none", () => {
     assert.ok(graphHead, "a model that takes tools has the graph's section");
     assert.ok(!none.includes(graphHead), "a model that takes none does not");
     assert.equal(systemPromptFor({ ...base, noTools: false }), systemPromptFor(base), "a model that takes tools: the same bytes");
-  });
-});
-
-describe("the Assistant", () => {
-  // (fails before: yes — it sent its tools, and the provider refused the turn)
-  test("refuses a model that takes none before anything is sent (OC-29)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "filament-notools-asst-"));
-    try {
-      const cfg = defaultConfig();
-      cfg.upstreams = [{ id: "or", name: "or", type: "openai-compatible", baseUrl: "http://or", apiKey: "k", enabled: true, pricing: { "chat-only": { tools: false } } }];
-      cfg.routes = [{ match: "chat-only", upstream: "or", upstreamModel: "{model}", enabled: true }];
-      /** @type {any[]} */
-      const asks = [];
-      const a = new Assistant(/** @type {any} */ ({ getConfig: () => cfg, listModels: async () => ({ models: [] }), describeDiff: () => [], dataDir: dir, callModel: async (/** @type {any} */ b) => (asks.push(b), { content: [{ type: "text", text: "Done." }], stop_reason: "end_turn" }) }));
-      await assert.rejects(a.turn({ sessionId: "s1", message: "add a route", model: "chat-only" }), /chat-only takes no tools \(its row on the Upstreams page says so\), and the assistant works only through its tools/);
-      assert.equal(asks.length, 0);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 });
 

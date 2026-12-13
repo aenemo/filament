@@ -69,7 +69,7 @@ export function routes() {
     memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel, memBackfillControl,
     memResultsTable, memSummary, commandsDoc,
     memKnewCard, memTimelineCard, memBenchmarkPanels, h, store, md,
-    mdDoc, mdBlock, setHtml, statusPill, phaseOf, $,
+    mdDoc, setHtml, statusPill, phaseOf, $,
     openDrawer,
   } = /** @type {any} */ (ui);
 
@@ -283,7 +283,7 @@ export function upstreams() {
     memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel, memBackfillControl,
     memResultsTable, memSummary, commandsDoc,
     memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h, $,
-    store, md, mdDoc, mdBlock, esc, setHtml,
+    store, md, mdDoc, esc, setHtml,
     statusPill, phaseOf, openDrawer, closeDrawer, putConfig,
   } = /** @type {any} */ (ui);
 
@@ -785,7 +785,7 @@ export function models() {
     memGate, memJobPanel, memBackupsPanel, memImportPanel, memBackfillControl, memResultsTable,
     memSummary, commandsDoc, memKnewCard,
     memTimelineCard, memBenchmarkPanels, fmt, h, store, md,
-    mdDoc, mdBlock, esc, setHtml, statusPill, phaseOf,
+    mdDoc, esc, setHtml, statusPill, phaseOf,
   } = /** @type {any} */ (ui);
 
 

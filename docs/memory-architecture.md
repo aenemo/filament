@@ -850,7 +850,7 @@ The whole contract is in memory-guide chapter 10.1.
 
 **Who asks.** Every write goes through a handle from the memory port (§3, `port.js`), and the handle's role is its
 `by`. A request's tools ask as the `model`, filed in that session and turn. An agent over MCP asks as the `agent`, in
-its folder's project. `@mem` asks as the `person`, and the dashboard and its assistant as the `owner`. The person's
+its folder's project. `@mem` asks as the `person`, and the dashboard asks as the `owner`. The person's
 and the owner's word stands: it is confirmed and can bring back what was retired. A model's or an agent's write is a
 note: inferred, labelled "assistant noted". An agent's over `/mcp/memory` is its finding, named for its client (origin
 `agent`, "an agent found", 0.55, M7-D47). Only the owner sets a status directly. Since M2-3 every line memory serves is

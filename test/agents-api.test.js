@@ -187,6 +187,7 @@ describe("/api/agents", () => {
     const list = (await call("GET", "/agents")).json;
     assert.deepEqual(list.skillLoads, ["full", "demand"]);
     // The editor's Add a skill: the Library's skills, by name and what each is for.
+    assert.equal(list.library.find((/** @type {any} */ s) => s.name === "filament-workflows")?.previous, "filament-flows");
     const own = list.library.find((/** @type {any} */ s) => s.name === "filament-skill");
     assert.ok(own && own.description && Object.keys(own).join() === "name,description", JSON.stringify(list.library.slice(0, 3)));
     const made = await call("POST", "/agents", { tag: "skilled", name: "Skilled", goodFor: "Works with skills", thinks: THINKS, skills: [{ name: "FILAMENT-SKILL", load: "demand" }, "filament-agents"] });

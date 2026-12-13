@@ -561,6 +561,79 @@ describe("Codex's bridge against a fake app-server", () => {
     return { out, events };
   }
 
+  test("Codex speed discovery keeps the offer beside all efforts, including cached listings", async () => {
+    const up = fake("cx-tiers", {}, { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1" });
+    for (const source of ["model/list", "cache"]) {
+      const listing = await bridge.listModels(up);
+      assert.equal(listing.source, source);
+      for (const name of listing.names) {
+        assert.deepEqual(listing.caps?.[name]?.codexSpeed, { supported: true, fast: name.startsWith("gpt-6-astra"), default: null });
+      }
+    }
+    const old = await bridge.listModels(fake("cx-old-tiers", {}, { FAKE_CODEX_TIERS: "1" }));
+    assert.equal(old.caps?.["gpt-6-astra"]?.codexSpeed?.supported, false);
+  });
+
+  // (fails before: yes — a choice of speed never reached Codex)
+  for (const version of ["0.163.0", "0.177.1"]) test(`Codex speed overrides only the chosen turn on ${version}`, async () => {
+    const up = fake("speed-" + version, {}, { FAKE_CODEX_VERSION: version, FAKE_CODEX_TIERS: "1", FAKE_CODEX_THREAD_TIER: "priority" });
+    const opts = { conversationId: up.id, modelId: "gpt-6-astra-high" };
+    const a = await send(up, "a", opts);
+    const b = await send(up, "b", { ...opts, history: echoed("a"), codexSpeed: "fast" });
+    const c = await send(up, "c", { ...opts, history: echoed("a", "b"), codexSpeed: "standard" });
+    const d = await send(up, "d", { ...opts, history: echoed("a", "b", "c"), codexSpeed: "inherit" });
+    const requests = sent(up.id, "turn/start").map((m) => m.params);
+    assert.deepEqual(requests.map((p) => p.serviceTierForTurn), [undefined, "priority", "default", undefined]);
+    assert.ok(requests.every((p) => p.threadId === a.out.sessionId && p.model === "gpt-6-astra" && p.effort === "high"));
+    assert.equal(sent(up.id, "thread/start").length, 1);
+    assert.ok(heard(up.id).every((m) => !Object.hasOwn(m.params ?? {}, "serviceTier")));
+    for (const [i, { out }] of [a, b, c, d].entries()) {
+      assert.deepEqual(out.codexSpeed, { choice: ["inherit", "fast", "standard", "inherit"][i], thread: "fast", served: null });
+    }
+  });
+
+  // (fails before: yes — a failed discovery was mistaken for a missing offer)
+  test("Codex speed distinguishes failed discovery from a model without Fast", async () => {
+    const up = fake("cx-tier-offline", {}, { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "offline" });
+    await assert.rejects(send(up, "wait", { conversationId: up.id, codexSpeed: "fast" }), { code: "CODEX_SPEED_UNAVAILABLE", message: /could not check Fast/i });
+    assert.equal(sent(up.id, "turn/start").length, 0);
+  });
+
+  // (fails before: yes — discovery and model fallback stopped even workers with no speed of their own)
+  for (const [tiers, modelId] of [["offline", "gpt-6-astra"], ["1", "missing"]]) {
+    test(`Codex speed falls back before send only for inherited Fast when discovery cannot confirm ${modelId}`, async () => {
+      const up = fake("cx-tier-worker-" + tiers, { home: dir }, { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: tiers });
+      const opts = { conversationId: up.id, sessionPurpose: "worker", modelId, codexSpeed: "fast" };
+      await assert.rejects(send(up, "explicit", opts), { code: "CODEX_SPEED_UNAVAILABLE" });
+      const { out } = await send(up, "inherited", { ...opts, codexSpeedInherited: true });
+      assert.deepEqual(out.codexSpeed, { choice: "standard", inherited: "fast", thread: null, served: null });
+      assert.deepEqual(sent(up.id, "turn/start").map((p) => p.params.serviceTierForTurn), ["default"]);
+    });
+  }
+
+  // (fails before: yes — a worker on an older client could not start on its inherited preference)
+  test("Codex speed on an older worker uses its own default only for inherited preferences", async () => {
+    const up = fake("cx-tier-old-worker", { home: dir }, { FAKE_CODEX_VERSION: "0.154.0", FAKE_CODEX_TIERS: "1" });
+    const opts = { conversationId: up.id, sessionPurpose: "worker", codexSpeed: "standard" };
+    await assert.rejects(send(up, "explicit", opts), { code: "CODEX_SPEED_UNAVAILABLE" });
+    const { out } = await send(up, "inherited", { ...opts, codexSpeedInherited: true });
+    assert.deepEqual(out.codexSpeed, { choice: "inherit", inherited: "standard", thread: null, served: null });
+    assert.deepEqual(sent(up.id, "turn/start").map((p) => p.params.serviceTierForTurn), [undefined]);
+  });
+
+  // (fails before: yes — even an unsupported override looked successful)
+  test("Codex speed refuses unsupported versions and unoffered Fast before sending any prompt", async () => {
+    for (const [id, version, modelId, codexSpeed] of [
+      ["old", "0.154.0", "gpt-6-astra", "standard"],
+      ["unknown", "unknown", "gpt-6-astra", "fast"],
+      ["unoffered", "0.177.1", "gpt-5.6-terra", "fast"],
+    ]) {
+      const up = fake("tier-" + id, {}, { FAKE_CODEX_VERSION: version, FAKE_CODEX_TIERS: "1" });
+      await assert.rejects(send(up, "held", { conversationId: up.id, modelId, codexSpeed }), { code: "CODEX_SPEED_UNAVAILABLE" });
+      assert.equal(sent(up.id, "turn/start").length, 0);
+    }
+  });
+
   test("a new chat starts a thread with the policy's settings, its next turn goes on in it, the account rides on the record", async () => {
     const up = fake("cx-basic");
     const first = await send(up, "hello", { conversationId: "c-basic" });
@@ -615,6 +688,62 @@ describe("Codex's bridge against a fake app-server", () => {
     );
     const st = bridge.status().conversations.find((c) => c.sessionId === first.out.sessionId);
     assert.deepEqual([st?.turns, st?.live, st?.title], [2, true, "hello"], "the chat named by its first message until Codex names it");
+  });
+
+  test("Codex speed is rechecked on resume, remains per chat and never goes to memory jobs", async () => {
+    const up = fake("cx-speed-resume", {}, { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1" });
+    const [a, b, job] = await Promise.all([
+      send(up, "one", { conversationId: "speed-a", codexSpeed: "fast" }),
+      send(up, "two", { conversationId: "speed-b", codexSpeed: "standard" }),
+      send(up, "memory", { conversationId: "speed-job", codexSpeed: "fast", sessionPurpose: "job" }),
+    ]);
+    const fields = (/** @type {any} */ r) => sent(up.id, "turn/start").filter((m) => m.params.threadId === r.out.sessionId).map((m) => m.params.serviceTierForTurn);
+    assert.deepEqual([fields(a), fields(b), fields(job)], [["priority"], ["default"], [undefined]]);
+    const file = join(dir, "codex-sessions.json");
+    await until(() => existsSync(file) && readFileSync(file, "utf8").includes(a.out.sessionId), "the thread map to be saved");
+    const again = new CodexBridge({ log: quiet, stateFile: file });
+    try {
+      const args = { upstream: up, modelId: "gpt-6-astra", format: "anthropic", conversationId: "speed-a", onEvent: quiet };
+      const result = await again.run({ ...args, body: body("three", echoed("one")), codexSpeed: "standard" });
+      assert.equal(result.sessionId, a.out.sessionId);
+      await again.run({ ...args, body: body("four", echoed("one", "three")) });
+      assert.deepEqual(fields(a), ["priority", "default", undefined]);
+      assert.equal(sent(up.id, "thread/resume").length, 1);
+      assert.equal(sent(up.id, "thread/inject_items").length, 0);
+    } finally {
+      await again.shutdown();
+    }
+  });
+
+  test("automatic accounts reject a Codex fallback at launch", async () => {
+    for (const [modelId, effort] of [["missing", "high"], ["gpt-6-astra", "max"]]) {
+      const up = fake("cx-automatic-" + effort);
+      await assert.rejects(send(up, "wait", { conversationId: up.id, modelId, effort, beforePrompt: quiet }), { code: "ACCOUNT_CHANGED" });
+      assert.equal(sent(up.id, "turn/start").length, 0);
+    }
+  });
+
+  test("Codex speed holds Fast if the account changed while the thread opened", async () => {
+    const up = fake("cx-tier-race", {}, { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "change-on-open" });
+    await assert.rejects(send(up, "wait", { conversationId: up.id, codexSpeed: "fast" }), { code: "CODEX_SPEED_UNAVAILABLE", message: /account changed/i });
+    assert.equal(sent(up.id, "turn/start").length, 0);
+  });
+
+  test("a structured plan refusal at turn/start is still a quota failure when Fast was selected", async () => {
+    const up = fake("cx-tier-limit", {}, { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "limited" });
+    await assert.rejects(send(up, "try", { conversationId: up.id, codexSpeed: "fast" }), (/** @type {any} */ e) => {
+      assert.equal(classifyFailure(e).kind, "limit");
+      assert.equal(e.data?.errorKind, "usageLimitExceeded");
+      return true;
+    });
+    assert.equal(sent(up.id, "turn/start").length, 1);
+  });
+
+  test("Codex speed refusal keeps the account's reason and never replays the prompt", async () => {
+    const up = fake("cx-tier-refusal", {}, { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "refuse" });
+    await assert.rejects(send(up, "try", { conversationId: up.id, codexSpeed: "fast" }), { code: "CODEX_SPEED_UNAVAILABLE", message: /Fast unavailable on this plan/ });
+    assert.equal(sent(up.id, "turn/start").length, 1);
+    assert.equal(sent(up.id, "thread/start").length, 1);
   });
 
   test("a restart: the chat's thread is resumed from the thread map", async () => {

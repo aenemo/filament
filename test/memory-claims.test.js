@@ -16,7 +16,6 @@ import { slotOf, holdsValue } from "../src/services/memory/slots.js";
 import { MemoryBrain } from "../src/services/memory/brain.js";
 import { MemoryLearner, LEARN_PROMPT } from "../src/services/memory/learn.js";
 import { memoryCommand } from "../src/app/commands/mem.js";
-import { Assistant } from "../src/app/assistant.js";
 import { MemoryService } from "../src/memory-service.js";
 import { world } from "./fixtures/memory-world.mjs";
 import { startApp, fakeUpstream } from "./helpers/app.js";
@@ -838,21 +837,6 @@ test("M2-4: the recall tool reads the session record through the model's handle"
     assert.match(out, /## Turn 1/);
     assert.match(out, /the deploy failed on step four/);
     assert.match(out, /Step four needs the staging key\./);
-  }));
-
-test("M2-4: the dashboard's assistant acts as the owner: its remember is the owner's word, its recall and forget reach memory", () =>
-  world({}, async (w) => {
-    const a = new Assistant({ getConfig: () => w.cfg, memory: w.svc });
-    const s = a.session();
-    const r = await a.runTool(s, "memory_remember", { text: "The owner wants releases cut on Tuesdays.", kind: "preference" });
-    const it = w.svc.archive.items.get(r.itemId);
-    assert.deepEqual([it.origin, it.status, it.kind], ["owner", "confirmed", "preference"]);
-    await w.settle();
-    const found = await a.runTool(s, "memory_recall", { query: "releases cut Tuesdays" });
-    assert.ok(found.results.some((x) => x.id === r.id), JSON.stringify(found));
-    assert.equal((await a.runTool(s, "memory_forget", { id: r.id })).ok, true);
-    const ev = w.svc.archive.items.events(r.itemId).at(-1);
-    assert.deepEqual([ev.by, ev.reason], ["owner", "the owner asked the assistant to forget it"]);
   }));
 
 // An agent over MCP: its writes are an agent's, filed in the project of its folder.

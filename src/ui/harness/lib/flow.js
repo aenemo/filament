@@ -21,7 +21,7 @@ export const MOMENT_MS = 1500;
  *   result: { text: string, n?: number, at: number, cut?: boolean, made?: { title: string, address: string }[], drew?: { title: string, bytes: number }[], wrote?: boolean, more?: boolean, chars?: number } | null,
  *   verdict: { go: boolean, why: string } | null, goneOn: boolean, sentBack: number, sends?: number, error: string | null, usd: number,
  *   startedAt: number | null, endedAt: number | null, past: { verdict: { go: boolean, why: string } | null, at: number, text: string }[],
- *   ran?: string[], words_: string, writes: boolean, needsOf: { id: string, name: string }[], broken: string[], waiting: string | null, place?: BoxPlace, failedOn?: "bring" }} FlowBox
+ *   ran?: string[], words_: string, writes: boolean, backTo?: { id: string, checks: string[] }[], needsOf: { id: string, name: string }[], broken: string[], waiting: string | null, place?: BoxPlace, failedOn?: "bring" }} FlowBox
  *   `needs`: the ids of the boxes whose results it is handed (OA-D5), `needsOf` each with its name, `broken` the names of
  *   those not in an earlier step (OA3 case 5); `ran`: the sub-agents its earlier runs were; `words_`: its state in words;
  *   `writes`: a team box that writes; `place`: where one that started made its changes (OA5); `waiting`: what a box
@@ -36,13 +36,13 @@ export const MOMENT_MS = 1500;
  * @typedef {{ id: string, chainId: string, title: string, goal: string, state: "draft" | "running" | "holds" | "done" | "stopped" | "cut",
  *   steps: { why: string, boxes: FlowBox[] }[], tell: boolean, hold: { kind: "gate" | "box" | "driver", box: string } | null,
  *   end: { text: string, sent: { at: number, how: string } | null, missed: string | null, waits: boolean, lost: boolean } | null,
- *   drawn: "agent" | "hand" | "saved", at: number, startedAt: number | null, endedAt: number | null,
+ *   drawn: "agent" | "hand" | "saved", canCopy?: boolean, recheck?: boolean, at: number, startedAt: number | null, endedAt: number | null,
  *   sentBack: number, line: string, problem: string | null, seats: number, usd: number,
  *   inPlace?: boolean, drives?: boolean, lost?: string | null, acts?: FlowAct[], place?: BoxPlace | null, bring?: boolean }} Flow  `at` (the view's): the
  *   step it is at, -1 past its last; `line`: the chat's status line; `problem`: why a draft cannot start, in words;
  *   `inPlace`, `drives`: started In place, and the main agent drives it now (OA4); `lost`: why the turn that drove it
  *   ended before it did; `bring`: Bring my uncommitted edits, on
- * @typedef {{ key: string, name: string, steps: { why?: string, boxes: { id?: string, kind: string, agent: string, words: string, needs?: string[], gate?: boolean, readOnly?: boolean }[] }[], shipped: boolean }} SavedFlow
+ * @typedef {{ key: string, name: string, requirements?: string, recheck?: boolean, steps: { why?: string, boxes: { id?: string, kind: string, agent: string, words: string, needs?: string[], gate?: boolean, readOnly?: boolean }[] }[], shipped: boolean }} SavedFlow
  * @typedef {{ files: number | null, asking: boolean, failed: string | null, answered: boolean }} Uncommitted  the count
  *   a draft's card reads (OA5): how many uncommitted files its worktree would leave in the chat's folder — null where
  *   none would be made, or where it is not known — whether it is being asked now, why the last ask failed, in words, or
@@ -99,31 +99,33 @@ export const boxKindKey = (b) => (b.kind === "review" ? "review" : isChatBox(b) 
 
 /** Each kind of box in a word, as its tag says it; a gate is an agent box that says go or not yet (OA-D10). */
 export const KIND_WORDS = Object.freeze({ agent: "agent", orchestrator: "orchestrator", team: "orchestrator", review: "you" });
+const writeWhere = "Writes in its own worktree in a Git project with a commit. Otherwise it writes in your folder.";
+const orchestratorTip = "Plans and delegates to workers in a linked thread. " + writeWhere;
 /** What each kind does, for its tag's tip and the box's sheet. */
 export const KIND_TIPS = Object.freeze({
   agent: "One of your worker agents, at its own level: what it changes, it changes in its own copy, for you to keep",
-  orchestrator: "An orchestrator in a linked thread chat: plans and delegates to workers. One that writes works in a git worktree of the flow's own, never in your folder — in your folder where it is not a git repository",
-  team: "An orchestrator in a linked thread chat: plans and delegates to workers. One that writes works in a git worktree of the flow's own, never in your folder — in your folder where it is not a git repository",
-  review: "Your own review: the flow holds here until you go on, or send a box back with a line",
+  orchestrator: orchestratorTip,
+  team: orchestratorTip,
+  review: "Your own review: the workflow holds here until you go on, or send a box back with a line",
 });
 
 /** How a draft was drawn, after the flow's name. */
 export const DRAWN_WORDS = Object.freeze({
   agent: "drawn by your agent",
   hand: "drawn by hand",
-  saved: "from a saved flow",
+  saved: "from a saved workflow",
 });
 
 /** The command that asks your main agent for a flow (HarnessV4_OneAgent_Plan OA3, OA-D6). */
-export const FLOW_WORD = "/flow";
-/** What `/flow` alone says: what to type after it. */
-export const FLOW_USAGE = "/flow needs your words after it: what the flow is for. Your agent designs it from them";
+export const FLOW_WORD = "/workflow";
+/** Shown when either spelling is sent without a request. */
+export const FLOW_USAGE = "/workflow needs your words after it: what the workflow is for. Your agent designs it from them";
 /**
- * A message's `/flow` words, "" for the word alone, or null for a message that is no `/flow`.
+ * Read /workflow or its /flow alias. An empty request returns "", any other message returns null.
  * @param {string} text
  */
 export function flowWordsOf(text) {
-  const m = /^\/flow(?:\s+([\s\S]*))?$/i.exec(String(text || "").trim());
+  const m = /^\/(?:work)?flow(?:\s+([\s\S]*))?$/i.exec(String(text || "").trim());
   return m ? String(m[1] || "").trim() : null;
 }
 
@@ -289,10 +291,10 @@ export function sumLine(f, seats = null) {
 }
 
 /** What a draft says of itself before Start: each box is handed what it needs, and nothing runs yet. */
-export const DRAFT_NOTE = "Each box is handed your words and the results of the boxes it needs. Nothing runs until you press Start: beside your chat, your agent is told the flow as it stands; In place (Start ▾), your agent drives it in a turn of its own.";
+export const DRAFT_NOTE = "Each box is handed your words and the results of the boxes it needs. Nothing runs until you press Start: beside your chat, your agent is told the workflow as it stands; In place (Start ▾), your agent drives it in a turn of its own.";
 /** What Start ▾ offers (OA4): beside the chat, as Start does, or In place. */
 export const START_WAYS = Object.freeze({
-  beside: { label: "Beside your chat", desc: "Filament runs the steps; your chat stays yours, and your agent is told the flow with your next message" },
+  beside: { label: "Beside your chat", desc: "Filament runs the steps; your chat stays yours, and your agent is told the workflow with your next message" },
   inPlace: { label: "In place", desc: "A turn of your agent drives it: it hears each result as it lands, and may retry, skip, send back, or answer a gate" },
 });
 
@@ -325,7 +327,7 @@ export function worksWords(f) {
     const stays = b?.stays.length ? ` ${b.stays.slice(0, 3).join(", ")}${b.stays.length > 3 ? ` and ${b.stays.length - 3} more` : ""} stayed: not ${b.stays.length === 1 ? "a plain file" : "plain files"}.` : "";
     const brought = !b ? "" : b.files ? `\n${yourFiles(b.files)[0].toUpperCase()}${yourFiles(b.files).slice(1)} ${b.files === 1 ? "was" : "were"} copied in as uncommitted edits; your folder keeps ${b.files === 1 ? "it" : "them"}.${stays}` : `\nNothing was uncommitted in your folder to copy in.${stays}`;
     const said = !b ? "" : b.files ? ` · ${yourFiles(b.files)} brought` : " · nothing uncommitted to bring";
-    return { words: `Works in its own worktree · branch ${p.branch}${said}`, title: `${p.folder}\nMade from your folder's last commit when its first writing box started; every box after it works there, never in your folder. Nothing is merged: the branch is yours to merge, or to let go${brought}`, worktree: true };
+    return { words: `Works in its own worktree · branch ${p.branch}${said}`, title: `${p.folder}\nMade from your folder's last commit when its first writing box started. Every later box works there. Nothing is merged. ${CHECK_WORKTREE}${brought}`, worktree: true };
   }
   if (p?.kind === "folder") return { words: "Works in your folder", title: `${p.why[0].toUpperCase()}${p.why.slice(1)}: its boxes that write change your folder's files`, worktree: false };
   return null;
@@ -334,7 +336,7 @@ export function worksWords(f) {
 /** Bring my uncommitted edits, a draft's switch (OA5): off unless the person switches it on. */
 export const BRING_WORDS = Object.freeze({
   label: "Bring my uncommitted edits",
-  title: "As its first writing box starts, your folder's changed, new and deleted files are copied into the flow's worktree as uncommitted edits. Nothing is committed, and your folder keeps its own",
+  title: "As its first writing box starts, your folder's changed, new and deleted files are copied into the workflow's worktree as uncommitted edits. Nothing is committed, and your folder keeps its own",
 });
 
 /**
@@ -382,7 +384,7 @@ export function countNote(f, c) {
 export const BRING_FAILED_WORDS = Object.freeze({
   note: "Its worktree was made from your folder's last commit, but your uncommitted edits could not be copied into it, so it was taken back. Retry tries the copy again.",
   label: "Retry without my edits",
-  title: "Bring my uncommitted edits is switched off for this flow, and the box starts again: its worktree starts from your folder's last commit alone, and your uncommitted files stay here",
+  title: "Bring my uncommitted edits is switched off for this workflow, and the box starts again: its worktree starts from your folder's last commit alone, and your uncommitted files stay here",
 });
 
 /**
@@ -391,20 +393,22 @@ export const BRING_FAILED_WORDS = Object.freeze({
  */
 export const bringFailed = (f, b) => b.state === "failed" && b.failedOn === "bring" && f.bring === true && !f.place;
 
+export const CHECK_WORKTREE = "Check git status --short in each repository. Merging a branch omits uncommitted edits.";
+
 /** A writing box's tag tip (OA5): where it writes, once it started, else where it will. @param {Pick<FlowBox, "place">} b */
 export const writeTip = (b) =>
-  b.place?.kind === "worktree" ? `Writes on branch ${b.place.branch}, in the flow's own worktree: never in your folder` : b.place ? "Writes in your folder: it is not a git repository" : "Writes: in a git project, in a worktree of the flow's own, never in your folder; else in your folder";
+  b.place?.kind === "worktree" ? `Writes on branch ${b.place.branch}, in the workflow's own worktree: never in your folder` : b.place ? `Writes in your folder because ${b.place.why}.` : writeWhere;
 
 /** Where a writing box's changes are, on its sheet (OA5); null before it started. @param {Pick<FlowBox, "place" | "writes">} b */
 export const placeNote = (b) =>
-  !b.writes || !b.place ? null : b.place.kind === "worktree" ? `Its changes are on branch ${b.place.branch}, in the worktree ${b.place.folder}. Nothing is merged into your folder.` : "Its changes are in your folder: it is not a git repository.";
+  !b.writes || !b.place ? null : b.place.kind === "worktree" ? `Its edits are in the worktree ${b.place.folder} (branch ${b.place.branch}). Nothing is merged into your folder. ${CHECK_WORKTREE}` : `Its edits are in your folder because ${b.place.why}.`;
 
 /** What your agent did to a flow it drives, the newest first (OA4 case 3): the card says each with its why. @param {Flow} f @param {number} [n] */
 export const agentActs = (f, n = 3) => (f.acts || []).filter((a) => a.by === "agent").slice(-n).reverse();
 /** What Tell my agent when done says. */
 export const TELL_WORDS = Object.freeze({
   label: "Tell my agent when done",
-  title: "At the end your agent gets one message: a line for each box and the last step's results whole. It reads nothing of the flow before then",
+  title: "At the end your agent gets one message: a line for each box and the last step's results whole. It reads nothing of the workflow before then",
 });
 
 /**
@@ -416,9 +420,12 @@ export function backOffers(f, boxId) {
   if (!at) return [];
   const review = at.box.kind === "review";
   const what = review ? "your line" : "the gate's answer and your line";
-  const then = review ? "then you review again" : "then the gate reads again";
-  return at.box.needs.map((id) => boxOf(f, id)?.box).filter((b) => !!b && b.kind !== "review").map((b) => {
-    const x = /** @type {FlowBox} */ (b);
+  const again = review ? "then you review again" : "then the gate reads again";
+  const choices = at.box.backTo ?? at.box.needs.map((id) => ({ id, checks: [] }));
+  return choices.flatMap(({ id, checks }) => {
+    const x = boxOf(f, id)?.box;
+    if (!x || x.kind === "review") return [];
+    const then = checks.length ? `the checks by ${checks.join(" and ")} run again, ${again}` : again;
     return {
       id: x.id,
       label: `Send back to ${x.name}`,
@@ -432,7 +439,7 @@ export function backOffers(f, boxId) {
 /** What a gate that held says on its card: its name and verdict, and why. @param {FlowBox} g */
 export function gateWords(g) {
   const head = g.verdict ? `${g.name} — not yet` : `${g.name} gave no verdict`;
-  const why = g.verdict ? g.verdict.why || "Its answer says not yet, with no reason on its line." : "Its answer has no Verdict line, so the flow holds as for not yet.";
+  const why = g.verdict ? g.verdict.why || "Its answer says not yet, with no reason on its line." : "Its answer has no Verdict line, so the workflow holds as for not yet.";
   // How many times it sent a box back (its own count: `sentBack` is a box's sent back to it).
   const n = g.sends || 0;
   return { head, why, back: n ? `sent back ${n === 1 ? "once" : `${n} times`}` : "" };
@@ -506,9 +513,9 @@ export function flowRow(f, now) {
     way: "flow",
     group,
     key: "",
-    name: "Flow",
+    name: "Workflow",
     look: { icon: "waypoints", tone: fig.tone === "warn" ? "orange" : f.state === "stopped" || f.state === "cut" ? "gray" : "cyan" },
-    tag: f.state === "draft" ? "drawn" : "flow",
+    tag: f.state === "draft" ? "drawn" : "workflow",
     task: f.title,
     fact: f.state === "draft" ? (f.problem ? "cannot start yet" : "waits for your Start") : f.state === "done" ? [fig.words, endWords(f)?.send ? "its end did not go" : ""].filter(Boolean).join(" · ") : fig.words,
     tone,
@@ -567,6 +574,37 @@ export function needsWords(b) {
 /** A saved flow's steps in a line: "Product → Builder, Product → Reviewer ⛉ → Builders → BugHunters". @param {SavedFlow} s @param {(b: any) => string} nameOf */
 export const savedLine = (s, nameOf) => s.steps.map((st) => st.boxes.map((b) => `${nameOf(b)}${b.gate ? " ⛉" : ""}`).join(", ")).join(" → ");
 
+/** The pane and Ctrl+K share one catalogue. A save or deletion retires even a read still in flight.
+ * @param {() => Promise<{ flows: SavedFlow[] }>} read @param {() => void} changed */
+export function createSavedFlows(read, changed) {
+  /** @type {SavedFlow[] | null} */
+  let rows = null;
+  let reading = false;
+  let failed = false;
+  let version = 0;
+  return {
+    rows: () => rows,
+    failed: () => failed,
+    async load(refresh = false) {
+      if (reading && !refresh) return;
+      const mine = ++version;
+      failed = false;
+      reading = true;
+      try {
+        const result = await read();
+        if (mine !== version) return;
+        rows = Array.isArray(result?.flows) ? result.flows : [];
+      } catch {
+        if (mine !== version) return;
+        rows = [];
+        failed = true;
+      }
+      reading = false;
+      changed();
+    },
+  };
+}
+
 /** The routes a flow's press goes through. @param {string} chainId @param {typeof api} [call] */
 export const flowRoutes = (chainId, call = api) => {
   const base = `/sessions/${encodeURIComponent(chainId)}/flows`;
@@ -595,7 +633,7 @@ export const flowRoutes = (chainId, call = api) => {
     goOn: (id) => call(`${one(id)}/go-on`, { method: "POST", body: {} }),
     /** @param {string} id @returns {Promise<{ flow: Flow }>} */
     send: (id) => call(`${one(id)}/send`, { method: "POST", body: {} }),
-    /** @param {string} id @param {{ name?: string }} body @returns {Promise<{ saved: SavedFlow }>} */
+    /** @param {string} id @param {{ name?: string, copy?: boolean }} body @returns {Promise<{ saved: SavedFlow }>} */
     keep: (id, body) => call(`${one(id)}/keep`, { method: "POST", body }),
     /** A box's result whole. @param {string} id @param {string} bid */
     result: (id, bid) => call(`${one(id)}/boxes/${encodeURIComponent(bid)}`),

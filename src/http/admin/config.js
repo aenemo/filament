@@ -1,10 +1,8 @@
 // @ts-check
 // The admin API's config area: the schema and templates, reading and saving the configuration, the fields the
-// harness's pages write one by one, the inbound keys, the dry-run route tester, the failover switch, the 9router
-// import, and the dashboard assistant's session and apply endpoints.
+// harness's pages write one by one, the inbound keys, the dry-run route tester, the failover switch and the 9router import.
 import { sendJson } from "../../app/pipeline/respond.js";
-import { schemaAsJson, isAgentUpstream } from "../../core/schema.js";
-import { aggregateModels } from "../../core/routing.js";
+import { schemaAsJson } from "../../core/schema.js";
 import {
   normalizeConfig,
   validateConfig,
@@ -25,7 +23,7 @@ import { configAsksLess } from "../../services/session-settings.js";
 
 // Flattened to strings on purpose: the op log bounds every detail value, and an array of objects would be stored
 // as "[obj]" placeholders — an audit trail that says something changed without saying what. ONE helper shared by
-// the save, template-apply and assistant-apply paths, and by a stale draft's refusal, so they never drift apart.
+// the save and template-apply paths and by a stale draft's refusal, so they never drift apart.
 const configChangesForOp = (diff) => changeLines(diff);
 
 /**
@@ -95,7 +93,7 @@ const keysShut = (r) => {
  * @returns {import("../router.js").RouteRow[]}
  */
 export function configRoutes(a) {
-  const { config, log, ops, assistant, dryRun, cfgForModels, discover, listening = () => null } = a;
+  const { config, log, ops, dryRun, listening = () => null } = a;
   const failover = async (r) => {
     if (r.method === "POST") {
       const body = (await r.json()) || {};
@@ -161,9 +159,7 @@ export function configRoutes(a) {
         const restartNeeded =
           (merged.server.port !== config.get().server.port || merged.server.host !== config.get().server.host) &&
           (!at || merged.server.port !== at.port || merged.server.host !== at.host);
-        // The audit trail that never existed: `describeDiff` was already computed for the template preview and the
-        // assistant, then thrown away. It is redacted, so it is safe to persist. Computed BEFORE config.set replaces the
-        // live object, or there is nothing left to compare against.
+        // Capture the redacted diff before config.set replaces the live object.
         const diff = describeDiff(config.get(), merged);
         config.set(merged);
         config.save({ forget });
@@ -331,125 +327,6 @@ export function configRoutes(a) {
         config.save();
         log("info", `9router import: ${report.map((x) => `${x.provider}:${x.action}`).join(", ")}`);
         return sendJson(res, 200, { ok: true, report, config: redactConfig(config.get()) });
-      },
-    ],
-    // ---- dashboard assistant ----
-    [
-      "GET",
-      "/assistant/models",
-      async (r) => {
-        const m = await aggregateModels(await cfgForModels(false), { discover });
-        const acpIds = new Set(
-          (config.get().upstreams || []).filter((u) => isAgentUpstream(u)).map((u) => u.id),
-        );
-        return sendJson(r.res, 200, {
-          models: m.models
-            .filter((x) => !acpIds.has(x.upstream) && x.source !== "effort-variant")
-            .map((x) => ({ id: x.id, upstream: x.upstream })),
-        });
-      },
-    ],
-    [
-      "GET",
-      "/assistant/session",
-      (r) => {
-        const s = assistant.session(r.url.searchParams.get("id") || undefined);
-        return sendJson(r.res, 200, {
-          sessionId: s.id,
-          model: s.model || null,
-          transcript: s.transcript,
-          pendingChanges: assistant.pending(s),
-          valid: validateConfig(s.draft).ok,
-        });
-      },
-    ],
-    [
-      "POST",
-      "/assistant/chat",
-      async (r) => {
-        const { res, json } = r;
-        const input = await json();
-        if (!input?.message) return sendJson(res, 400, { error: "message is required" });
-        res.writeHead(200, {
-          "content-type": "text/event-stream; charset=utf-8",
-          "cache-control": "no-cache",
-          connection: "keep-alive",
-          "x-accel-buffering": "no",
-        });
-        res.flushHeaders?.();
-        const send = (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
-        const s = assistant.session(input.sessionId || undefined);
-        send({ type: "session", sessionId: s.id });
-        // The assistant's calls have no clock (HarnessV3-FailurePoints §4 A): the console hanging up ends them.
-        const hangUp = new AbortController();
-        res.on("close", () => {
-          if (!res.writableEnded) hangUp.abort();
-        });
-        try {
-          await assistant.turn({
-            sessionId: s.id,
-            message: String(input.message),
-            model: input.model,
-            onEvent: send,
-            signal: hangUp.signal,
-          });
-        } catch (/** @type {any} */ e) {
-          send({ type: "error", message: e.message });
-        }
-        res.end();
-        return;
-      },
-    ],
-    [
-      "POST",
-      "/assistant/apply",
-      async (r) => {
-        const { res, json } = r;
-        const input = await json();
-        const s = assistant.session(input?.sessionId || undefined);
-        const merged = normalizeConfig(assistant.applied(s));
-        const v = validateConfig(merged);
-        if (!v.ok) return sendJson(res, 400, { error: "draft is invalid", errors: v.errors });
-        if (plantsKeys(r, merged, config.get())) return sendJson(res, 403, { error: KEYS_SET_HERE });
-        const unpressed = pressNeeded(r, merged, config.get());
-        if (unpressed) return sendJson(res, 403, { error: unpressed, press: true });
-        const changes = describeDiff(config.get(), merged);
-        config.set(merged);
-        config.save();
-        log("info", `assistant applied ${changes.length} change(s)`);
-        // The assistant editing the config is the most invisible write there is — a chat message that changes routing.
-        // Same op shape as a hand save, different sub, so the audit trail says who drove the change.
-        ops.record(
-          "config",
-          `the console's assistant applied ${changes.length} change${changes.length === 1 ? "" : "s"}`,
-          {
-            sub: "assistant",
-            detail: { count: changes.length, changes: configChangesForOp(changes) },
-          },
-        );
-        assistant.resetDraft(s.id);
-        s.transcript.push({ role: "system", text: `Applied ${changes.length} change(s).`, ts: Date.now() });
-        return sendJson(res, 200, { ok: true, changes, config: redactConfig(config.get()) });
-      },
-    ],
-    [
-      "POST",
-      "/assistant/discard",
-      async (r) => {
-        const input = await r.json();
-        const s = assistant.resetDraft(input?.sessionId || undefined);
-        s.transcript.push({ role: "system", text: "Draft changes discarded.", ts: Date.now() });
-        return sendJson(r.res, 200, { ok: true });
-      },
-    ],
-    [
-      "POST",
-      "/assistant/reset",
-      async (r) => {
-        const input = await r.json();
-        if (input?.sessionId) assistant.sessions.delete(input.sessionId);
-        const s = assistant.session(undefined);
-        return sendJson(r.res, 200, { sessionId: s.id });
       },
     ],
   ];

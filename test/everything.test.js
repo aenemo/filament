@@ -23,6 +23,9 @@ describe("Everything: the folder and project of a chat outside any project", () 
   });
 
   test("its folder is made in the data folder the first time, its project is named Everything, and a chat there stands under it", async () => {
+    const folder = join(shim.dataDir, "Everything");
+    await shim.api("/api/memory/projects?remotes=1");
+    assert.equal(existsSync(folder), false, "listing choices never creates a folder");
     const r = await shim.api("/api/memory/projects/everything", { method: "POST", body: {} });
     assert.equal(r.status, 200, await r.clone().text());
     const home = await r.json();
@@ -32,6 +35,9 @@ describe("Everything: the folder and project of a chat outside any project", () 
     assert.deepEqual(again, home, "the same folder and project each time");
     const projects = (await (await shim.api("/api/memory/projects")).json()).projects;
     assert.deepEqual(projects.filter((/** @type {any} */ p) => p.id === home.project).map((/** @type {any} */ p) => p.name), ["Everything"]);
+    assert.deepEqual(projects.filter((/** @type {any} */ p) => p.outside).map((/** @type {any} */ p) => p.id), [home.project], "the picker identifies the managed project independently of its name");
+    const of = await (await shim.api("/api/memory/projects/of", { method: "POST", body: { paths: [home.cwd, "", join(shim.dataDir, "work", "Everything")] } })).json();
+    assert.deepEqual(of.projects.map((/** @type {any} */ p) => p?.outside), [true, undefined, undefined], "a recent folder is identified even before the sidebar loads");
     const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: home.cwd, model: "m-1", title: "Outside" } });
     assert.equal(made.status, 200, await made.clone().text());
     const id = String((await made.json()).id);

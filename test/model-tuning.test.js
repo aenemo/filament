@@ -14,13 +14,14 @@ import { priceCard, estimateCost } from "../src/core/pricing.js";
 import { listedWhole, listedParse } from "../src/core/routing.js";
 import { defaultsOf, RULES } from "../src/core/schema.js";
 import { normalizeConfig, validateConfig } from "../src/services/config/store.js";
-import { familyName, planWrite } from "../src/ui/harness/lib/families.js";
+import { familyName, planWrite, planReset, tuningOf, tuningFace } from "../src/ui/harness/lib/families.js";
 import { createModelSelect, familyFacts } from "../src/ui/harness/composer/model.js";
 import { createEffortControl } from "../src/ui/harness/composer/effort.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { settingsChangeOfLine } from "../src/app/sessions/service.js";
-import { withEffort } from "../src/core/routing.js";
-import { settingChangeWords } from "../src/ui/harness/lib/labels.js";
+import { withEffort, wireDiscoveredCaps } from "../src/core/routing.js";
+import { resolveSettings, validateLayer } from "../src/services/session-settings.js";
+import { settingChangeWords, factsLine } from "../src/ui/harness/lib/labels.js";
 import { fakeUpstream, anthropicReply, openaiReply, startApp } from "./helpers/app.js";
 
 const rules = () => mergeRules();
@@ -88,6 +89,49 @@ describe("the catalogue as families", () => {
     ],
   });
   const row = (/** @type {string} */ id, /** @type {string} */ upstream, extra = {}) => ({ id, upstream, source: "discovered", ...extra });
+
+  test("Codex speed defaults to its own tier and stays independent of every effort and provider flag", () => {
+    const global = { model: { fast: true, codexSpeed: "fast" } };
+    assert.equal(resolveSettings({ session: { model: { fast: true } } }).flat["model.codexSpeed"], "inherit");
+    assert.equal(resolveSettings({ global }).flat["model.codexSpeed"], "fast");
+    const project = { model: { codexSpeed: "standard" } };
+    assert.match(validateLayer(project, { at: "project" }).errors.join(" "), /mode setting/);
+    assert.equal(resolveSettings({ global, project }).flat["model.codexSpeed"], "fast");
+    assert.equal(resolveSettings({ project }).flat["model.codexSpeed"], "inherit");
+    for (const effort of [null, "low", "medium", "high", "xhigh", "max"]) {
+      for (const codexSpeed of ["inherit", "standard", "fast"]) {
+        const session = { model: { effort, codexSpeed } };
+        assert.deepEqual(validateLayer(session, { at: "session" }).errors, []);
+        const { flat } = resolveSettings({ global, session });
+        assert.deepEqual([flat["model.codexSpeed"], flat["model.effort"], flat["model.fast"]], [codexSpeed, effort, true]);
+      }
+    }
+    assert.ok(validateLayer({ model: { codexSpeed: "priority" } }).errors.length);
+  });
+
+  test("Codex speed belongs to an account and its model, including effort variants", () => {
+    const config = cfg();
+    const ids = ["cx", "other", "stale"];
+    for (const id of ids) {
+      config.upstreams.push({ id, type: "codex", enabled: true });
+      config.routes.push({ match: id + "/*", upstream: id, upstreamModel: "{1}" });
+    }
+    const offer = /** @type {const} */ ({ supported: true, fast: true, default: "fast" });
+    const models = ["gpt-6-astra", "gpt-6-astra-low", "gpt-6-astra-high"];
+    wireDiscoveredCaps((id) => id === "stale" ? null : Object.fromEntries(models.map((m) => [m, { codexSpeed: id === "other" ? { ...offer, fast: false, default: null } : offer }])));
+    try {
+      const rows = [...ids, "x"].flatMap((id) => models.map((m) => row(id + "/" + m, id)));
+      const families = buildFamilies(config, rows);
+      const of = (/** @type {string} */ id) => families.find((f) => f.upstream === id);
+      assert.deepEqual(of("cx")?.codexSpeed, offer);
+      assert.equal(of("cx")?.speed, null);
+      assert.equal(of("other")?.codexSpeed?.fast, false);
+      assert.equal(of("stale")?.codexSpeed?.supported, false);
+      assert.equal(of("x")?.codexSpeed, undefined);
+    } finally {
+      wireDiscoveredCaps(() => null);
+    }
+  });
 
   test("variant ids fold into one family; each axis needs two values to be one", () => {
     const rows = [
@@ -309,6 +353,69 @@ describe("the picker names a coding agent's models in its own words (HarnessV3-A
     search.value = "opus 5";
     search.oninput();
     assert.deepEqual(body.querySelectorAll(".mp-row-name").map((/** @type {any} */ r) => r.textContent), ["Opus"]);
+  });
+
+  // (fails before: yes — a model pick carried Fast onto a model without it)
+  test("a Codex model change fits Fast to Standard only with a verified alternative", () => {
+    const f = fam({ id: "cx/new", codexSpeed: { supported: true, fast: false, default: null } });
+    const t = { effort: null, speed: "standard", thinking: "off", window: 0 };
+    const eff = { name: "cx/old", codexSpeed: "fast" };
+    assert.deepEqual(planWrite(f, t, { eff }).patch, { model: { name: "cx/new", codexSpeed: "standard" } });
+    assert.equal(planWrite(f, t, { eff: { ...eff, name: f.id } }).patch, null);
+    const automatic = { ...eff, name: f.id, accountPriority: "codex" };
+    assert.deepEqual(planWrite(f, t, { eff: automatic }).patch, { model: { name: f.id } }, "explicitly picking even the same model ends automatic selection");
+    assert.equal(planWrite(f, t, { eff: automatic, changed: "effort" }).patch, null);
+    assert.deepEqual(planWrite({ ...f, codexSpeed: { ...f.codexSpeed, supported: false } }, t, { eff }).patch, { model: { name: "cx/new" } });
+  });
+
+  // (fails before: yes — the provider's Fast flag could light the bolt and a speed edit could unset effort)
+  test("Codex speed is a separate setting and a request never lights the Fast badge", () => {
+    const f = fam({ id: "cx/astra", codexSpeed: { supported: true, fast: true, default: null } });
+    const t = tuningOf({ family: f, member: f.members[0], fromName: {} }, { fast: true, codexSpeed: "fast" });
+    assert.equal(t.codexSpeed, "fast");
+    assert.equal(tuningFace(f, t).fast, false);
+    const eff = { name: f.id, effort: "high", fast: true, codexSpeed: "fast" };
+    for (const codexSpeed of ["inherit", "standard"]) {
+      assert.deepEqual(planWrite(f, { ...t, codexSpeed }, { eff, changed: "codexSpeed" }).patch, { model: { codexSpeed } });
+    }
+    assert.deepEqual(planReset(f, { eff, own: new Set(["model.codexSpeed"]) }).unset, ["model.codexSpeed"]);
+    const line = factsLine({ codexSpeed: { choice: "fast", thread: "standard", served: null } }).find((s) => s.id === "codexSpeed");
+    assert.match(line?.text || "", /Fast requested/);
+    assert.match(line?.title || "", /Standard.*unconfirmed/i);
+  });
+
+  // (fails before: yes — no keyboard path past an unavailable choice)
+  test("Codex speed skips unavailable Fast and offers a way back from a stale choice", () => {
+    const body = /** @type {any} */ (doc.document.body);
+    body.replaceChildren();
+    const picked = /** @type {string[]} */ ([]);
+    const c = createEffortControl({ onTune: (t) => picked.push(t.codexSpeed || "") });
+    c.setFamily(fam({ id: "cx/astra", codexSpeed: { supported: true, fast: false, default: "standard" } }),
+      { effort: null, speed: "standard", thinking: "off", window: 0, codexSpeed: "fast" });
+    c.open();
+    const group = body.querySelector(".tp-seg");
+    assert.ok(group);
+    const chip = /** @type {any} */ (c.el.querySelector(".tune-chip"));
+    assert.ok(chip.querySelector(".is-unavailable"));
+    assert.match(chip.getAttribute("aria-label"), /Fast.*unavailable/);
+    assert.match(body.querySelector(".tp-caption").textContent, /Choose Standard or Inherit/);
+    assert.equal(group.querySelectorAll(".inst-seg-btn")[2].getAttribute("aria-disabled"), "true");
+    group.dispatch("keydown", { key: "ArrowRight", preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(picked, ["inherit"]);
+    assert.equal(chip.querySelector(".is-unavailable"), null);
+    assert.doesNotMatch(chip.getAttribute("aria-label"), /unavailable/);
+    assert.match(body.querySelector(".tp-caption").textContent, /Standard/);
+  });
+
+  // (fails before: yes — no control for a Codex model offering Fast)
+  test("Codex speed offers inheritance and a distinct Standard override beside effort", () => {
+    const body = /** @type {any} */ (doc.document.body);
+    body.replaceChildren();
+    const c = createEffortControl();
+    c.setFamily(fam({ id: "cx/astra", upstream: "cx", effort: { via: "setting", levels: ["low", "high"] }, codexSpeed: { supported: true, fast: true, default: null } }), null);
+    c.open();
+    const options = body.querySelectorAll(".inst-seg-btn").map((/** @type {any} */ b) => b.textContent);
+    assert.deepEqual(options.slice(-3), ["Inherit", "Standard", "Fast"]);
   });
 
   test("the tuning popover's title is the agent's name for its model", () => {

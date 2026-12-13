@@ -306,6 +306,7 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
     }
     // Made from an account turned off (the Default set aside): the new one is on, with no mark of being turned off.
     delete copy.acp.accountOff;
+    delete copy.acp.shareWorkerHistory;
     delete copy.acp.turnedOff;
     if (home) copy.acp.home = home;
     next.upstreams.push(copy);
@@ -337,6 +338,19 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
     const taken = (config.get().upstreams || []).find((/** @type {any} */ x) => !(renames && x.id === u.id) && isAgentUpstream(x) && agentKey(x) === agentKey(u) && String(x.acp?.account || "").toLowerCase() === label.toLowerCase());
     if (taken) throw failure(409, `${agentName(u)} already has an account named ${taken.acp.account}`);
     return label;
+  }
+
+  /** @param {string} id @param {unknown} share */
+  function setWorkerHistory(id, share) {
+    const u = upstreamOf(id);
+    if (!u) throw failure(404, "no such coding agent");
+    if (!bridgeOf(u).workerHistory || typeof share !== "boolean") throw failure(400, "shareWorkerHistory must be true or false on an account that supports it");
+    const next = structuredClone(config.get());
+    const t = next.upstreams.find((/** @type {any} */ x) => x.id === id);
+    if (share) t.acp = { ...t.acp, shareWorkerHistory: true };
+    else if (t.acp) delete t.acp.shareWorkerHistory;
+    changeConfig(config, next);
+    publish(id);
   }
 
   /** An added account renamed: its name changes, its id and its route stay. @param {string} id @param {string} name */
@@ -945,6 +959,7 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
       label: u.acp?.account ? String(u.acp.account) : "Default",
       added: !!u.acp?.account,
       home: homeOf(u) || null,
+      workerHistory: await bridgeOf(u).workerHistory?.(u),
       style: accountStyle(u),
       oneAccount: oneAccount(u),
       ways: ways.map(offered),
@@ -964,5 +979,5 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
     }
   }
 
-  return { add, rename, remove, setOff, signIn, cancelSignIn, signOut, state, stopAll, refresh, check, turnSaid, endOf, keyWays };
+  return { add, rename, remove, setOff, setWorkerHistory, signIn, cancelSignIn, signOut, state, stopAll, refresh, check, turnSaid, endOf, keyWays };
 }

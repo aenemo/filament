@@ -21,7 +21,7 @@ export function rules() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf, isLeaf,
   } = /** @type {any} */ (ui);
 
@@ -70,7 +70,7 @@ export function templates() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf, openDrawer, diffView,
   } = /** @type {any} */ (ui);
 
@@ -111,7 +111,7 @@ export function settings() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf,
   } = /** @type {any} */ (ui);
 

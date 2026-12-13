@@ -215,6 +215,7 @@ test("the table alone: an operation not in it, a path, a name off the prototype,
     [{ op: "create", cwd: "/w/x", mode: "yolo" }, /mode is one of/],
     [{ op: "create", cwd: "/w/x", tune: [] }, /tune is the chat's effort and tuning/],
     [{ op: "create", cwd: "/w/x", tune: { effort: "High!" } }, /tune\.effort is an effort's name/],
+    [{ op: "create", cwd: "/w/x", tune: { codexSpeed: "priority" } }, /tune\.codexSpeed/],
     [{ op: "create", cwd: "/w/x", tune: { fast: "yes" } }, /tune\.fast and tune\.flex are true where on/],
     [{ op: "create", cwd: "/w/x", tune: { window: 1.5 } }, /whole numbers of tokens/],
   ];
@@ -286,6 +287,7 @@ test("a new chat there: its folder, its name or none, its model, its mode, its e
   await desk.call({ op: "create", machine: "m-mac", cwd: "/w/shop", tune: { effort: "high", fast: true, window: 1_000_000, thinking: 16000 } });
   // (fails before: yes — the second read of x84: Auto picked for the chat went as nothing, and that machine's defaults won)
   await desk.call({ op: "create", machine: "m-mac", cwd: "/w/shop", tune: { effort: null } });
+  await desk.call({ op: "create", machine: "m-mac", cwd: "/w/shop", tune: { codexSpeed: "standard" } });
   assert.deepEqual(
     there.sent().map((c) => c.body),
     [
@@ -293,6 +295,7 @@ test("a new chat there: its folder, its name or none, its model, its mode, its e
       { cwd: "/w/shop", title: "Fix it" },
       { cwd: "/w/shop", autoTitle: true, settings: { model: { effort: "high", fast: true, window: 1_000_000, thinking: { budget: 16000 } } } },
       { cwd: "/w/shop", autoTitle: true, settings: { model: { effort: null } } },
+      { cwd: "/w/shop", autoTitle: true, settings: { model: { codexSpeed: "standard" } } },
     ],
   );
 });

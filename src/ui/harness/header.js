@@ -58,7 +58,7 @@ export function createHeader(cb) {
   // --- the crumb: the project's folder chip and its hover card ---
   // Folder selection publishes to subscribers without making the breadcrumb a text field.
   const folderIn = Object.assign(new EventTarget(), { value: "" });
-  const folderLeaf = h("span", { id: "folder-leaf", class: "ws-leaf" }, "No folder");
+  const folderLeaf = h("span", { id: "folder-leaf", class: "ws-leaf" }, "No Project");
   const folderIc = h("span", { class: "ws-chip-ic", html: icon("folder") });
   const chip = h("span", { class: "ws-chip" }, folderIc, folderLeaf);
   /** @type {any} */

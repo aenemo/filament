@@ -125,12 +125,16 @@ function pathsIn(manifest, kind) {
 /** A map of strings. @param {unknown} m @returns {Record<string, string>} */
 const stringsOf = (m) => (isObject(m) ? Object.fromEntries(Object.entries(m).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)])) : {});
 
+/** Either spelling can opt out. Missing means on, conflicting or malformed declarations stay off.
+ * @param {Record<string, any>} s */
+export const connectorOff = (s) => ("enabled" in s && s.enabled !== true) || ("disabled" in s && s.disabled !== false);
+
 /**
  * A plugin's MCP servers as Filament keeps a server: `{ command, args?, env?, cwd? }` over stdio or `{ url, headers? }`
  * (an SSE one marked `type: "sse"`), from `.mcp.json` — `{ mcpServers: {…} }` or the servers alone — or the manifest's
  * own object. A server with neither a command nor an address is named in `skipped`.
  * @param {unknown} doc
- * @returns {{ servers: { name: string, spec: Record<string, any> }[], skipped: string[] }}
+ * @returns {{ servers: { name: string, spec: Record<string, any>, desktop?: boolean }[], skipped: string[] }}
  */
 export function mcpServersOf(doc) {
   const map = isObject(doc) && isObject(doc.mcpServers) ? doc.mcpServers : isObject(doc) ? doc : {};
@@ -140,13 +144,17 @@ export function mcpServersOf(doc) {
   const skipped = [];
   for (const [name, s] of Object.entries(map).slice(0, PART_LIMITS.servers)) {
     if (!isObject(s) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) continue;
+    const off = connectorOff(s) ? { enabled: false } : {};
     if (typeof s.url === "string" && s.url) {
       const headers = stringsOf(s.headers);
-      servers.push({ name, spec: { url: s.url, ...(Object.keys(headers).length ? { headers } : {}), ...(s.type === "sse" ? { type: "sse" } : {}) } });
+      servers.push({ name, spec: { ...off, url: s.url, ...(Object.keys(headers).length ? { headers } : {}), ...(s.type === "sse" ? { type: "sse" } : {}) } });
     } else if (typeof s.command === "string" && s.command.trim()) {
       const args = Array.isArray(s.args) ? s.args.map(String) : [];
       const env = stringsOf(s.env);
-      servers.push({ name, spec: { command: s.command, ...(args.length ? { args } : {}), ...(Object.keys(env).length ? { env } : {}), ...(typeof s.cwd === "string" && s.cwd ? { cwd: s.cwd } : {}) } });
+      const pipe = "CODEX_APP_TOOLS_PIPE_PATH";
+      const desktop = (Array.isArray(s.env_vars) && s.env_vars.some((v) => v === pipe || v?.name === pipe)) ||
+        Object.hasOwn(env, pipe) || [s.command, s.cwd, ...args, ...Object.values(env)].some((v) => String(v).includes("${" + pipe + "}"));
+      servers.push({ name, ...(desktop ? { desktop: true } : {}), spec: { ...off, command: s.command, ...(args.length ? { args } : {}), ...(Object.keys(env).length ? { env } : {}), ...(typeof s.cwd === "string" && s.cwd ? { cwd: s.cwd } : {}) } });
     } else skipped.push(name);
   }
   return { servers, skipped };
@@ -413,7 +421,7 @@ export function pluginEnv(v) {
  * What a plugin's folder holds, as app/plugins.js reads it: its MCP servers, its language servers, its hooks, its skills
  * (folders holding a SKILL.md), its commands and agents (Markdown files), and the parts Filament does not run, each in
  * words.
- * @typedef {{ servers: { name: string, spec: Record<string, any> }[], lsp: { name: string, spec: Record<string, any> }[], hooks: HookEntry[],
+ * @typedef {{ servers: { name: string, spec: Record<string, any>, desktop?: boolean }[], lsp: { name: string, spec: Record<string, any> }[], hooks: HookEntry[],
  *   skills: string[], commands: string[], agents: string[], asks: UserValue[], notHere: string[] }} PluginParts
  */
 
@@ -450,7 +458,7 @@ export function notHereWords(o) {
  */
 export function runKeyOf(parts) {
   return JSON.stringify({
-    s: parts.servers.map((x) => [x.name, x.spec.command || "", x.spec.args || [], x.spec.url || "", Object.keys(x.spec.env || {}).sort(), Object.keys(x.spec.headers || {}).sort()]).sort(),
+    s: parts.servers.map((x) => [x.name, x.spec.enabled !== false, !!x.desktop, x.spec.cwd || "", x.spec.command || "", x.spec.args || [], x.spec.url || "", Object.keys(x.spec.env || {}).sort(), Object.keys(x.spec.headers || {}).sort()]).sort(),
     l: (parts.lsp || []).map((x) => [x.name, x.spec.command || "", x.spec.args || [], Object.keys(x.spec.env || {}).sort()]).sort(),
     h: parts.hooks.map((x) => [x.event, x.matcher, x.type, x.command]).sort(),
   });
@@ -464,10 +472,17 @@ export function runKeyOf(parts) {
 export function runChangeWords(was, now) {
   const words = [];
   for (const [what, a, b] of /** @type {const} */ ([["MCP server", was.servers, now.servers], ["language server", was.lsp || [], now.lsp || []]])) {
-    const before = new Map(a.map((s) => [s.name, JSON.stringify(s.spec)]));
+    const before = new Map(a.map((s) => /** @type {const} */ ([s.name, s])));
     for (const s of b) {
-      if (!before.has(s.name)) words.push(`a new ${what}, ${s.name}`);
-      else if (before.get(s.name) !== JSON.stringify(s.spec)) words.push(`its ${what} ${s.name} runs another way`);
+      const old = before.get(s.name);
+      if (!old) words.push(`a new ${what}, ${s.name}`);
+      else {
+        const { enabled: wasOn = true, ...prev } = old.spec;
+        const { enabled: nowOn = true, ...next } = s.spec;
+        if (("desktop" in old && !!old.desktop) !== ("desktop" in s && !!s.desktop)) words.push(`its ${what} ${s.name} changed its host requirements`);
+        if (wasOn !== nowOn) words.push(`its ${what} ${s.name} is ${nowOn ? "on" : "off"} by default`);
+        if (JSON.stringify(prev) !== JSON.stringify(next)) words.push(`its ${what} ${s.name} runs another way`);
+      }
     }
     for (const name of before.keys()) if (!b.some((s) => s.name === name)) words.push(`its ${what} ${name} goes`);
   }

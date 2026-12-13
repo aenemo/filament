@@ -4,9 +4,10 @@
 // one standing block, told from the agent's own Skill tool. The skills are read at each call.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createSkillStore } from "../src/app/skill-store.js";
 import { createAgentTools } from "../src/app/agent-tools.js";
 import { createAgentTurns } from "../src/app/agent-inbox.js";
 import { agentContext, skillsBlock, SKILLS_BLOCK } from "../src/app/agent-context.js";
@@ -86,6 +87,32 @@ test("a coding agent loads a skill off in its chat on demand, turning nothing on
   assert.equal(got.isError, undefined);
   assert.match(got.text, /^Skill: pdf — Fill PDF forms\n.*\n\nOpen the form\.$/s, "its text, with no word of turning it on");
   assert.deepEqual(library, [off], "still off: the Library's list as it was");
+});
+
+test("coding agents can find and load the packaged Workflow skill by either name without a checkout", async () => {
+  const shippedDir = join(root, "shipped");
+  const current = "filament-workflows";
+  const former = "filament-flows";
+  mkdirSync(join(shippedDir, current), { recursive: true });
+  copyFileSync(new URL("../src/skills/filament-workflows/SKILL.md", import.meta.url), join(shippedDir, current, "SKILL.md"));
+  const store = createSkillStore({ dataDir: root, shippedDir, home: root, env: {} });
+  const skills = () => loadSkills(store.into({ skills: { on: [] } }));
+  const own = createAgentTools({ memory: null, memoryToolsOn: () => false, graphs: () => null, turns: createAgentTurns(), subagents: () => null, skills });
+  for (const upstream of ["codex", "claude-code", "acp"]) {
+    const chat = ctx({ upstream, skills: true });
+    for (const words of ["GitLab milestone", "independent review", "paused Goal"]) {
+      const found = await own.call("skill", { action: "find", words }, chat);
+      assert.equal(found.isError, undefined);
+      assert.match(found.text, /^- filament-workflows /m);
+    }
+    const loaded = await own.call("skill", { name: current }, chat);
+    assert.equal(loaded.isError, undefined);
+    assert.equal((await own.call("skill", { name: former }, chat)).text, loaded.text);
+    assert.match(loaded.text, /filament library workflows draft recipe:gitlab-milestone/);
+    assert.match(loaded.text, /Never use the CLI to bypass a disabled tool or start a workflow\.$/);
+  }
+  assert.deepEqual(skills().skills, []);
+  assert.deepEqual(skills().library.map((s) => s.name), [current]);
 });
 
 // (fails before: yes — a coding agent's context named no skill of Filament's)

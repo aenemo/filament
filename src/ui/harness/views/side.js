@@ -56,7 +56,7 @@ import { AGENTS_LABEL, AGENTS_PAGE } from "../../lib/agents-page.js";
 import { WORK_ITEM } from "../lib/agent-work.js";
 import { markFailureSeen } from "../lib/failures-seen.js";
 import {
-  BTW_START, DONE_SHOWN, NO_SESSION_YET, answerKey, cardGroups, chosen, draftOn, effortChoices, enhanceWords, exchangeKey, guestRow, isGuest, isTeamItem, launchBody, lineParts, lineStop, listSum, mayChoices,
+  ASK_START, DONE_SHOWN, NO_SESSION_YET, answerKey, cardGroups, chosen, draftOn, effortChoices, enhanceWords, exchangeKey, guestRow, isGuest, isTeamItem, launchBody, lineParts, lineStop, listSum, mayChoices,
   noPatchWhy, quickStarts, rowBadge, rowIcon, rowLook, seatsFoot, seatsFrom, seatsLine, seesChoices, shortcutsOf, sideBadge, sideGroups, sideRow, stateBadge, unopened, watchRows, whoTag, withTeams,
   dropOf,
 } from "../lib/side.js";
@@ -64,6 +64,8 @@ import { guestOn, makerMark, makerNamed, makerOf, onKey, subagentOn } from "../l
 
 /** @typedef {typeof h} Mk */
 /** @typedef {import("../lib/side.js").SideDraft} SideDraft */
+/** @typedef {{ text: string, model: string, effort?: string | null, upstream?: string, usage?: { input: number, output: number, cacheRead: number, cacheWrite: number } | null }} SideAnswer */
+/** @typedef {{ id: string, question: string, stop: AbortController | null, answer: SideAnswer | null, unread?: boolean }} SideQuestion */
 /**
  * The flows' part of the tab — the host's (U13-D5, HarnessV4_Flow_Plan F5): `el` the pane a flow's row shows, `items`
  * the flows beside the chat as rows, `paint` that pane for a row's id, `flows` whether the list's foot offers the Flows
@@ -98,6 +100,8 @@ import { guestOn, makerMark, makerNamed, makerOf, onKey, subagentOn } from "../l
  *   priceOf: (model: string) => string,
  *   fallsToMain: () => boolean,
  *   launch: (body: ReturnType<typeof launchBody> | { start: string, prompt: string, images?: any[] }) => Promise<import("../lib/subagents.js").SubagentRow>,
+ *   btw: (chain: string, body: { prompt: string, images?: any[] }, signal: AbortSignal) => Promise<SideAnswer>,
+ *   questionsChanged?: () => void,
  *   enhance: (prompt: string, o: { readOnly?: boolean, view?: string }) => Promise<import("../lib/subagents.js").Enhanced>,
  *   retry?: (id: string) => Promise<import("../lib/subagents.js").SubagentRow>,
  *   cache: () => import("../lib/subagents.js").CacheState,
@@ -203,7 +207,7 @@ const GEAR_TIP = "This chat's agent settings: whom your agent may use, and what 
  *   their row, and how a part drawn again at each pulse goes into its place — in place (dom.js `morphChildren`), the
  *   elements under a resting pointer the ones that stood (the owner's of 11-01: buttons blinking, clicks lost)
  * @returns {{ el: any, paint: (chat: any) => void, open: (id: string, o?: { followUp?: boolean }) => void,
- *   fresh: (tag?: string) => void, begin: (start: string) => void, ask: (chat: any, question: string, files?: any[]) => Promise<string | null>,
+ *   fresh: (tag?: string) => void, begin: (start: string) => void, ask: (chat: any, question: string, files?: any[], show?: () => void) => Promise<string | null>,
  *   openGear: () => void,
  *   badge: (chat: any) => import("./tabs.js").Badge | null, seen: (chat: any, id: string, exchange: number) => void,
  *   pane: (chat: any) => string, aim: (chat: any, id: string) => void, close: () => void }}
@@ -223,6 +227,8 @@ export function createSideView(io, o = {}) {
   let shown = null;
   /** The thread's part says Loading while the agents' list is not the chat's yet (`paintThread`). */
   let holding = false;
+  let questionNumber = 0;
+  let questionShown = "";
   /** The chat whose draft the new thread's box holds. @type {any} */
   let boxFor = null;
   let launching = false;
@@ -246,9 +252,9 @@ export function createSideView(io, o = {}) {
    * @param {any} c
    * @returns {{ open: string, draft: SideDraft | null, text: string, filled: string | null, begin: string | null,
    *   before: { text: string, how: string, read: number } | null, title: string | null, files: any[],
-   *   watch: { live: Set<string>, opened: Set<string> }, earlier: boolean, mode: "threads" | "watch" }}
+   *   questions?: SideQuestion[], watch: { live: Set<string>, opened: Set<string> }, earlier: boolean, mode: "threads" | "watch" }}
    */
-  const stateOf = (c) => (c.side ||= { open: NEW, draft: null, text: "", filled: null, begin: null, before: null, title: null, files: [], watch: { live: new Set(), opened: new Set() }, earlier: false, mode: "threads" });
+  const stateOf = (c) => (c.side ||= { open: NEW, draft: null, text: "", filled: null, begin: null, before: null, title: null, files: [], watch: { live: new Set(), opened: new Set() }, earlier: false, mode: "threads", ...c.sideQuestions });
 
   const shortcuts = () => shortcutsOf(io.starts(), io.cards());
   /** The chat's draft: on the first start that takes your words until the person chooses. @param {ReturnType<typeof stateOf>} st @returns {SideDraft} */
@@ -388,7 +394,7 @@ export function createSideView(io, o = {}) {
     const listFoot = mk("button", { class: "sd-list-foot hidden", type: "button", "aria-haspopup": "dialog", onclick: () => openGear() },
       footMarks, mk("span", { class: "sd-list-foot-words" }, "Run on ", footWhose), mk("span", { class: "sd-list-gap" }), footMeter, footCount);
     // A flow's row shows its pane here, moved in once (U13-D5).
-    const teamBox = mk("div", { class: "vw-team sd-team hidden", role: "region", "aria-label": "The flow" });
+    const teamBox = mk("div", { class: "vw-team sd-team hidden", role: "region", "aria-label": "The workflow" });
     // Narrow, the list is a menu in the thread's head (views.css folds the column away), and the side list's chip
     // stands beside it.
     const threadsWords = mk("span", { class: "sd-threads-words" }, TITLE);
@@ -594,6 +600,7 @@ export function createSideView(io, o = {}) {
     const started = chatThreadsLine();
     openMenu([
       { label: TITLE, icon: "plus", onClick: () => fresh() },
+      ...(st.questions || []).map((q) => ({ type: "radio", label: q.question, icon: "messagesSquare", desc: q.answer?.model || "Asking…", checked: st.open === q.id, onClick: () => open(q.id) })),
       ...groups().flatMap((g) => [{ type: "label", label: g.title },
         ...g.entries.map((e) => {
           if ("item" in e) {
@@ -604,7 +611,7 @@ export function createSideView(io, o = {}) {
           const w = wordsOf(r, t);
           return { type: "radio", label: `${w.name}: ${w.task}`, icon: rowIcon(r), desc: [whoTag(r), w.fact, w.where, w.right].filter(Boolean).join(" · "), checked: st.open === r.id, onClick: () => open(r.id) };
         })]),
-      ...(io.teams?.flows?.() ? [{ type: "separator" }, { type: "radio", label: "Flows", icon: "waypoints", desc: FLOWS_ROW, checked: st.open === FLOW_HOME, onClick: () => open(FLOW_HOME) }] : []),
+      ...(io.teams?.flows?.() ? [{ type: "separator" }, { type: "radio", label: "Workflows", icon: "waypoints", desc: FLOWS_ROW, checked: st.open === FLOW_HOME, onClick: () => open(FLOW_HOME) }] : []),
       ...(work ? [{ type: "radio", label: WORK_ROW, icon: "waypoints", desc: work.words, checked: st.open === WORK_ITEM, onClick: () => open(WORK_ITEM) }] : []),
       ...(started ? [{ type: "separator" }, { label: started.words, icon: "messagesSquare", desc: started.title, onClick: () => io.openChatThreads?.() }] : []),
     ], { anchor, width: 360 });
@@ -736,7 +743,7 @@ export function createSideView(io, o = {}) {
     const draft = draftOf(st);
     const f = io.facts();
     // The quick starts (U13 W3): a tile chosen again lets go, and Start… is back on asking.
-    const asking = shortcuts().find((s) => s.id === BTW_START) || null;
+    const asking = shortcuts().find((s) => s.id === ASK_START) || null;
     keepingFocus(ui.shorts, () => drawIn(ui.shorts,
       quickStarts(shortcuts()).map((s) => {
         const on = draft.start === s.id;
@@ -1006,7 +1013,7 @@ export function createSideView(io, o = {}) {
               barsEl(x.bars)),
           ],
           () => dropOf({ kind: "item", item: x })),
-        ...x.crew.map((c) => keepNode(`crew ${x.id} ${c.id}`, "button", { class: `sd-row sd-crew-row${st.open === c.id ? " is-on" : ""}`, type: "button", "data-id": c.id, title: c.thread ? `${c.name}: its thread` : `${c.name}: its flow` }, () => open(c.thread ? c.id : x.id),
+        ...x.crew.map((c) => keepNode(`crew ${x.id} ${c.id}`, "button", { class: `sd-row sd-crew-row${st.open === c.id ? " is-on" : ""}`, type: "button", "data-id": c.id, title: c.thread ? `${c.name}: its thread` : `${c.name}: its workflow` }, () => open(c.thread ? c.id : x.id),
           [look.tone, c.icon, c.name, c.tone, c.fact],
           () => [
             mk("span", { class: `sd-av is-crew t-${look.tone}`, html: /** @type {any} */ (ICONS)[c.icon] || ICONS.bot }),
@@ -1032,18 +1039,30 @@ export function createSideView(io, o = {}) {
             barsEl(f.bars)),
         ]);
     // The Flows row (HarnessV4_Flow_Plan F5, F6): a flow drawn by hand or from a saved one, and the saved flows.
-    const flowsEl = io.teams?.flows?.() ? footEl({ key: "flows", id: FLOW_HOME, cls: "sd-flows-row", icon: "waypoints", name: "Flows", words: FLOWS_ROW }) : null;
+    const flowsEl = io.teams?.flows?.() ? footEl({ key: "flows", id: FLOW_HOME, cls: "sd-flows-row", icon: "waypoints", name: "Workflows", words: FLOWS_ROW }) : null;
     // Your agent's own work, drawn as a flow (HarnessV4_OneAgent_Plan L47): first at the foot, while it sent any, its
     // state in its glyph's corner and its steps' bars under it.
     const work = io.teams?.work?.() || null;
     const workEl = work
       ? footEl({ key: "work", id: WORK_ITEM, cls: "sd-work-row", icon: "waypoints", name: WORK_ROW, words: work.words, tone: work.tone, title: `${WORK_ROW}: ${work.words}`, badge: rowBadge(work.tone), bars: work.bars })
       : null;
-    const feetTitle = workEl || flowsEl ? "Flows" : "";
+    const feetTitle = workEl || flowsEl ? "Workflows" : "";
     // Under a head of their own, as a part's (the owner's of 12-04): what your agent sent in steps, and the flows.
     const feetHead = feetTitle ? keepNode("head feet", "div", { class: "sd-group is-feet", role: "heading", "aria-level": "3" }, null, [feetTitle], () => [mk("span", { class: "sd-group-title" }, feetTitle)]) : null;
     const feet = [...(feetHead ? [feetHead] : []), ...(workEl ? [workEl] : []), ...(flowsEl ? [flowsEl] : [])];
-    const footWords = () => (st.open === FLOW_HOME ? "Flows" : st.open === WORK_ITEM ? WORK_ROW : "");
+    const questions = (st.questions || []).map((q) => {
+      const on = st.open === q.id;
+      const label = q.answer?.model || "Asking…";
+      return keepNode(q.id, "button", { class: `sd-row${on ? " is-on" : ""}${q.unread ? " is-unread" : ""}`, type: "button", "aria-current": on ? "true" : "false", title: q.question },
+        () => open(q.id), [q.question, label, q.unread], () => [
+          mk("span", { class: "sd-av", html: ICONS.messagesSquare }),
+          mk("span", { class: "sd-row-text" },
+            mk("span", { class: "sd-row-top" }, mk("span", { class: "sd-row-task" }, q.question),
+              q.unread ? mk("span", { class: "sd-unread", role: "img", "aria-label": "not opened yet" }) : null),
+            mk("span", { class: "sd-row-meta" }, mk("span", { class: "sd-row-fact" }, `Side question · ${label}`))),
+        ]);
+    });
+    const footWords = () => st.questions?.some((q) => q.id === st.open) ? "Side question" : (st.open === FLOW_HOME ? "Workflows" : st.open === WORK_ITEM ? WORK_ROW : "");
     // The threads this chat started, in a quiet line that opens their pane: no row, as each is a chat of its own.
     const started = chatThreadsLine();
     const startedEl = started
@@ -1054,12 +1073,12 @@ export function createSideView(io, o = {}) {
       : null;
     if (!all.some((g) => g.entries.length)) {
       // With nobody at work here, it stands under the list's words, before the rows at its foot.
-      place(ui.groups, [mk("p", { class: "sd-none" }, NO_THREADS), ...(startedEl ? [startedEl] : []), ...feet]);
+      place(ui.groups, [...(questions.length ? questions : [mk("p", { class: "sd-none" }, NO_THREADS)]), ...(startedEl ? [startedEl] : []), ...feet]);
       letGoUndrawn();
       ui.threadsWords.replaceChildren(footWords() || TITLE);
       return;
     }
-    keepingFocus(ui.groups, () => place(ui.groups, [...all.flatMap((g) => {
+    keepingFocus(ui.groups, () => place(ui.groups, [...questions, ...all.flatMap((g) => {
       // Past the newest done — agents and flows alike, by when each began — the rest fold under Earlier, unfolded while
       // the open thread, or a line of a flow's box among them, is there.
       const older = g.id === "done" ? g.entries.length - DONE_SHOWN : 0;
@@ -1162,6 +1181,7 @@ export function createSideView(io, o = {}) {
   };
 
   const letGo = () => {
+    questionShown = "";
     shown?.conv.close();
     shown = null;
   };
@@ -1212,6 +1232,35 @@ export function createSideView(io, o = {}) {
     if (isNew) {
       letGo();
       return paintFresh();
+    }
+    const q = st.questions?.find((item) => item.id === st.open);
+    if (q) {
+      if (q.unread) {
+        q.unread = false;
+        io.questionsChanged?.();
+      }
+      const key = q.id + (q.answer ? " done" : "");
+      if (questionShown === key) return;
+      letGo();
+      holding = false;
+      questionShown = key;
+      const a = q.answer;
+      const usage = a?.usage;
+      const facts = a ? [a.upstream, a.model, a.effort].filter(Boolean).join(" · ") : "Asking…";
+      ui.threadHead.replaceChildren(mk("div", { class: "sd-btw-head", role: "status" }, "Side question · " + facts),
+        ...(a ? [] : [mk("button", { class: "inst-btn", type: "button", onclick: () => q.stop?.abort() }, "Stop")]));
+      ui.scroll.replaceChildren(mk("div", { class: "sd-btw" },
+        mk("div", { class: "sd-btw-question" }, q.question),
+        a ? mk("div", { class: "sd-btw-answer" }, a.text) : null,
+        usage ? mk("div", { class: "sd-btw-usage" }, [
+          `${fmt.k(usage.input)} in`, `${fmt.k(usage.output)} out`, usage.cacheRead > 0 && `${fmt.k(usage.cacheRead)} read from cache`,
+          usage.cacheWrite > 0 && `${fmt.k(usage.cacheWrite)} written to cache`,
+        ].filter(Boolean).join(" · ")) : null));
+      ui.scroll.scrollTop = 0;
+      ui.footSlot.replaceChildren();
+      ui.asks.classList.add("hidden");
+      ui.asks.replaceChildren();
+      return;
     }
     // The agents' list not the chat's yet — the chat still opening, or the list still the chat left's (app.js
     // `selectChat` draws the views before `refreshStatus` gives the list the chat's chain) —: no thread of Filament's is
@@ -1283,7 +1332,7 @@ export function createSideView(io, o = {}) {
     ui.modes.paint();
     ui.barModes.paint();
     ui.watchLine.classList.toggle("hidden", !all);
-    ui.besideBtn.classList.toggle("hidden", all || st.open === NEW || isTeamItem(st.open) || !io.openBeside);
+    ui.besideBtn.classList.toggle("hidden", all || st.open === NEW || isTeamItem(st.open) || st.questions?.some((q) => q.id === st.open) || !io.openBeside);
     ui.watch.el.classList.toggle("hidden", !all);
     if (all) {
       ui.freshEl.classList.add("hidden");
@@ -1331,26 +1380,52 @@ export function createSideView(io, o = {}) {
   }
 
   /**
-   * `/btw <question>` from the chat's own box (HarnessV4_Tasks E15 step 5, BW-16): a launch that names the Ask start,
-   * whose fields the server fills from its own table — what `/subagent start=ask` is for any other client, so it needs
-   * nothing this tab reads when it first shows — and its thread is the one that shows. It throws where the launch is
-   * refused, in the server's words.
+   * /btw goes straight to the original chat. Keep answers here for this view's lifetime, outside its worker list.
    * @param {any} c  the chat the words were typed in
    * @param {string} question
    * @param {any[]} [files]  what was attached: pictures go as pictures, any other file as its text
-   * @returns {Promise<string | null>}  why it cannot start, or null once its thread is open
+   * @param {() => void} [show]  open the tab once, while the request is pending
+   * @returns {Promise<string | null>}  why it cannot start, or null on success
    */
-  async function ask(c, question, files = []) {
+  async function ask(c, question, files = [], show) {
     if (!c?.chainId) return NO_SESSION_YET;
     const pdf = files.find((/** @type {any} */ a) => a.kind === "pdf");
     if (pdf) return pdfRefused(pdf.name);
     const texts = files.filter((/** @type {any} */ a) => a.kind !== "image").map((/** @type {any} */ a) => `\n\nFile: ${a.name}\n\`\`\`\n${a.text}\n\`\`\``).join("");
     const images = files.filter((/** @type {any} */ a) => a.kind === "image").map((/** @type {any} */ a) => ({ name: String(a.name || "picture"), mediaType: String(a.type || "image/png"), data: a.data }));
-    const row = await io.launch({ start: BTW_START, prompt: `${question}${texts}`, ...(images.length ? { images } : {}) });
-    stateOf(c).open = row.id;
-    stateOf(c).mode = "threads";
+    const chain = c.chainId;
+    const st = stateOf(c);
+    const before = { open: st.open, mode: st.mode };
+    const stop = new AbortController();
+    /** @type {SideQuestion} */
+    const q = { id: `btw:${++questionNumber}`, question, stop, answer: null };
+    (st.questions ||= []).unshift(q);
+    st.open = q.id;
+    st.mode = "threads";
+    show?.();
     if (ui && chat === c) paint(c);
-    return null;
+    try {
+      const answer = await io.btw(chain, { prompt: `${question}${texts}`, ...(images.length ? { images } : {}) }, stop.signal);
+      if (stop.signal.aborted) return "Side question stopped.";
+      if (!answer?.text?.trim()) return "No answer arrived for the side question.";
+      q.answer = answer;
+      q.unread = true;
+      return null;
+    } catch (e) {
+      if (stop.signal.aborted) return "Side question stopped.";
+      throw e;
+    } finally {
+      q.stop = null;
+      if (!q.answer) {
+        st.questions = st.questions.filter((a) => a !== q);
+        if (st.open === q.id) {
+          st.open = before.open.startsWith("btw:") && !st.questions.some((a) => a.id === before.open) ? NEW : before.open;
+          st.mode = before.mode;
+        }
+      }
+      if (ui && chat === c && chain === c.chainId) paint(c);
+      if (q.unread) io.questionsChanged?.();
+    }
   }
 
   /** The new thread's box; with a `tag`, it begins on that card. @param {string} [tag] */
@@ -1405,7 +1480,7 @@ export function createSideView(io, o = {}) {
         const there = rows.find((r) => r.id === id);
         if (there && there.status !== "running") openedNow(st.watch, there);
       }
-      return sideBadge(rows, st.watch);
+      return sideBadge(rows, st.watch, st.questions?.filter((q) => q.unread).length);
     },
     /**
      * An answer seen in the chat, its thread never opened: its card there hidden (the owner's of 11-01). Opened, as its
@@ -1429,6 +1504,7 @@ export function createSideView(io, o = {}) {
       letGo();
       if (boxFor && ui) stateOf(boxFor).files = ui.atts.list();
       boxFor = null;
+      chat = null;
     },
   };
 }

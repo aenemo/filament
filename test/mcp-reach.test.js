@@ -5,9 +5,36 @@
 // record alone)
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { createMcpReach, unreachedNotice } from "../src/app/mcp-reach.js";
+import { createMcpReach, noteBlocked, unreachedNotice } from "../src/app/mcp-reach.js";
 
 describe("a chat's MCP reach", () => {
+  // (fails before: #31 — a Test left the warning owed and its private identity could not be checked)
+  test("startup warnings point to their owner and only a matching Test ends the outage", () => {
+    const reach = createMcpReach();
+    const down = { server: "a", problem: "Missing program", identity: "private-key" };
+    reach.note("chat", "Codex", down);
+    const notice = unreachedNotice(down, "Codex", { plugin: "a@market" });
+    assert.deepEqual(notice.connector, { server: "a", plugin: "a@market" });
+    assert.doesNotMatch(JSON.stringify(notice), /private-key/);
+    reach.tested("chat", "a", "other");
+    assert.ok(reach.owed("chat", "a", "Codex"));
+    reach.tested("chat", "a", "private-key");
+    assert.equal(reach.owed("chat", "a", "Codex"), null);
+    assert.equal(reach.of("chat").get("a")?.problem, null);
+    assert.equal(reach.note("chat", "Codex", down).down, true);
+  });
+
+  // (fails before: #31 — the repaired server's fingerprint differs from a preflight refusal)
+  test("only a Test of the same plugin clears an outstanding launcher warning", () => {
+    const reach = createMcpReach();
+    const report = (/** @type {any} */ r) => reach.note("chat", "Codex", r);
+    noteBlocked({ blocked: [{ server: "a", plugin: "work@m", problem: "Missing launcher" }] }, [], report);
+    reach.tested("chat", "a", "other", "different@m");
+    assert.ok(reach.owed("chat", "a", "Codex"));
+    reach.tested("chat", "a", "repaired", "work@m");
+    assert.equal(reach.owed("chat", "a", "Codex"), null);
+  });
+
   test("a sign-in request is new once per outage and account, with only the server name on the page", () => {
     const reach = createMcpReach();
     const down = { server: "tracker", identity: "work-spec", problem: "connection failed" };

@@ -81,6 +81,11 @@ description: Load it when the person asks what Filament remembers, why it did or
   header `x-filament-memory: off`.
 - **Its model**: Settings › Memory › **Model** (with its effort), or `filament memory model <name|auto|off>`
   (`memory.models.summarizer`). Unset, it uses each chat's compaction model, else the chat's own.
+  A one-shot learning or summary call on a coding agent needs a temporary session. Codex must confirm its
+  thread is temporary. For supported Claude Code adapters Filament requests `persistSession: false`.
+  If the adapter lacks temporary sessions, Filament withholds the prompt. Explain
+  the refusal and offer a provider model, Codex or Claude Code. The learned items stay in Filament. Worker
+  history sharing has no effect on these calls.
 - **Library › Memory**: **Memories** (Confirm, Correct, Retire, Restore, History), **Dossier** (Rewrite now),
   **Questions**, **Models**; **Add** (Rule, Preference, Decision, Fact, How to). A chat's memory widget opens it on the
   chat's folder. A memory's wand **Add to a skill…** puts its words into a skill made in Filament.

@@ -116,6 +116,24 @@ describe("which cut turns go on (resume-cut.js resumePlan)", () => {
     await runs.close();
   });
 
+  test("a restart holds both sides of an interrupted account change even after tools ran", async () => {
+    for (const by of ["person", "recovery"]) {
+      let turn = 0;
+      const { a, runs } = await crashed((arch, chain, log, bus) => {
+        turn = cutTurn(arch, chain, log, bus, "r-change", user("continue"), LOGGED, { by });
+        if (by === "person") arch.mergeTurnMeta(turn, { accountRecovery: { state: "paused", attempted: true } });
+      });
+      try {
+        const kept = await keptOf(runs, a);
+        assert.equal(kept[0].tools, 2);
+        assert.deepEqual(resumePlan({ archive: a, kept, on: true }), []);
+        assert.match(a.getTurn(turn).meta.cut.resume.held, /interrupted account change/);
+      } finally {
+        await runs.close();
+      }
+    }
+  });
+
   test("a resumed turn cut again before it ran a call stays cut, said; one cut after it ran calls goes on again", async () => {
     let idle = 0;
     const one = await crashed((arch, c, log, bus) => {

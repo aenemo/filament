@@ -808,5 +808,5 @@ test("a session opened by its address gets its own folder on the header once its
   assert.ok(at >= 0, "app.js has hydrate");
   const hydrate = app.slice(at, app.indexOf("\n}\n", at));
   // (A move another page asked for has the chat in the transcript's folder: live-topic-page.test.js drives it.)
-  assert.match(hydrate, /chat\.cwd = \(moved && tr\.cwd\) \|\| chat\.cwd \|\| tr\.cwd \|\| "";[\s\S]*\n  if \(chat\.id === state\.currentId\) headerModule\.setChat\(chat\);/, "a source contract: the page boots a DOM at import");
+  assert.match(hydrate, /chat\.cwd = \(\(moved \|\| filed\) && tr\.cwd\) \|\| chat\.cwd \|\| tr\.cwd \|\| "";[\s\S]*\n  if \(chat\.id === state\.currentId\) headerModule\.setChat\(chat\);/, "a source contract: the page boots a DOM at import");
 });

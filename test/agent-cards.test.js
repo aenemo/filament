@@ -674,6 +674,22 @@ describe("orchestrators (meta models)", () => {
     }
   });
 
+  // (fails before: yes — the card refused speed and omitted it from the row format)
+  test("Codex speed on an orchestrator's worker rows survives editing and reopening", () => {
+    const dir = folder();
+    try {
+      const store = createAgentCardStore({ dataDir: dir });
+      const byCard = { reviewer: [{ model: "cx/one", effort: "high", codexSpeed: "standard" }, { model: "cx/two", codexSpeed: "inherit" }] };
+      store.update("orchestrator", { workers: { byCard } });
+      store.update("orchestrator", { workers: { parallelize: false } });
+      refuses(() => store.update("orchestrator", { workers: { byCard: [] } }), 400, /codexSpeed/);
+      refuses(() => store.update("orchestrator", { workers: { byCard: { reviewer: [{ model: "cx/one", codexSpeed: "priority" }] } } }), 400, /codexSpeed/);
+      assert.deepEqual(createAgentCardStore({ dataDir: dir }).find("orchestrator")?.workers?.byCard, byCard);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("custom orchestrators persist, copy cleanly, block recursion and meta-prefix models, and prune deleted custom workers atomically", () => {
     const dir = folder();
     try {

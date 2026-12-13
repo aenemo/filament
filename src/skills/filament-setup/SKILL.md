@@ -8,6 +8,10 @@ description: Load it when the person asks how to connect a key, why no model ans
 Filament names its command line (`… --help`) in your Environment section, or for a coding agent in what Filament's
 server tells you as it connects; `filament` stands for that line here.
 
+The welcome tour shows **Coding agents** first. Signing in through a supported agent lets the person use an
+existing subscription without a provider API key. **BYOK (optional)** follows for a provider key or a compatible
+server. Either connection is enough. Choose **Next** on BYOK to reach **Default model**.
+
 ## In seven lines
 
 1. Look first: `filament status` says what runs, what answers, which keys and coding agents are set up, and memory.
@@ -58,16 +62,25 @@ server tells you as it connects; `filament` stands for that line here.
 | A setting changed | `filament settings set <path> <value>` | no |
 | The saved agents and orchestrators, one whole | `filament library agents`, `library agents show <tag>` | yes |
 | A saved agent or an orchestrator made, changed, removed, or used by your agent | `filament library agents add\|edit\|remove\|use <tag>`, `--orchestrator` for one (skills **filament-agents**, **filament-orchestrators**) | no |
-| The connectors, skills and plugins at a place, where one stands at every place, the saved flows | `filament library connectors`, `library skills`, `library plugins`, `library flows` (`--chat <id>`, `--project <folder>`); `library connectors\|skills\|plugins where <name>` | yes |
-| A connector added, changed, switched, tested, removed or its place's list tidied; a skill added, written, switched or removed; a plugin switched; a saved flow drafted into a chat | `filament library connectors add\|edit\|on\|off\|inherit\|test\|remove <name>`, `library connectors tidy`, `library skills add\|write\|on\|off\|inherit\|remove`, `library plugins on\|off\|inherit <id>`, `library flows draft <key> --chat <id> <goal>` (skills **filament-connectors**, **filament-tools**, **filament-flows**) | no |
+| The connectors, skills and plugins at a place, where one stands at every place, the saved workflows | `filament library connectors`, `library skills`, `library plugins`, `library workflows` (`--chat <id>`, `--project <folder>`); `library connectors\|skills\|plugins where <name>` | yes |
+| A connector added, changed, switched, tested, removed or its place's list tidied; a skill added, written, switched or removed; a plugin switched; a saved workflow drafted into a chat | `filament library connectors add\|edit\|on\|off\|inherit\|test\|remove <name>`, `library connectors tidy`, `library skills add\|write\|on\|off\|inherit\|remove`, `library plugins on\|off\|inherit <id>`, `library workflows draft <key> --chat <id> <goal>` (skills **filament-connectors**, **filament-tools**, **filament-workflows**) | no |
 | A chat's setting, a project's or every new chat's (effort, mode, the model new chats start on) | `filament set <setting> <value> --chat <id>`, `--project <folder>` or `--defaults`; `--unset` for the layers below | no |
 | Open the harness in a browser, paired | `filament open [console] [--no-open]` | no |
+| Preview a move or undo | `filament chats move <id>` with `--project <id, name or folder>`, `--outside` (No Project) or `--undo` | yes |
+| Apply the move or undo | Repeat with `--confirm <value>` from that preview | no |
 | Send a chat a message | `filament chat [--chat <id>] [--model <name>] [--folder <path>] <message>` | no |
 | Inspect and manage repository worktrees | `filament repositories --help` | no |
 | The whole walk-through | `filament setup` — the person runs it, at a terminal | no |
 | The inbound key other tools use | `filament print-key` (masked; whole only with `--reveal` at the person's terminal) | yes, once the data folder exists (see below) |
 
+A plain `filament chat` starts in **No Project** on the chosen machine. For local chats, `--folder .` uses your terminal folder.
+With `--machine`, give the full path there. The remote server resolves any relative path from its own working folder.
+While the desktop app runs locally, use the chat’s **Move to project…** or **Undo move…** menu there.
+Before moving a chat, show the person the destination, settings and memories and wait for approval. Files stay in
+place. Approvals never transfer. With `--json` use the preview's `version` for a move or `undo` for Undo.
+
 For a coordinated chat, keep the same `--folder <project>` and `--model <model>` throughout.
+Without `--folder`, the worktree source defaults to the terminal folder locally or the newest chat’s folder remotely.
 Use `filament repositories --json` to read suggestions and the revision. To replace the project list,
 use `filament repositories save --revision <revision> --folders <JSON-array-of-absolute-paths>`.
 Read the resulting member IDs and new revision. Removing a member leaves its files alone.

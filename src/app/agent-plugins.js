@@ -8,9 +8,28 @@
 // print (agent/prefix.js `agentPrint`) and its skill tool (sessions/service.js `skillsOf`). Filament's lsp tool asks
 // every language server still: the agent's own language tool is held back where Filament's hands are given. Claude
 // Code's are read (acp/toolset.js `claudePluginsOn`); no other agent's plugins are read yet.
-import { agentEnv } from "../adapters/agents/agent-process.js";
+import { agentEnv, serverEnvOf } from "../adapters/agents/agent-process.js";
 import { claudePluginsOn } from "../adapters/agents/acp/toolset.js";
 import { agentKey, agentLaunchEnv } from "../core/catalogues.js";
+import { safeEnv } from "../adapters/tools/hands.js";
+import { findUpstream } from "../core/routing.js";
+import { isAgentUpstream } from "../core/schema.js";
+import { upstreamOfModel } from "./engine.js";
+
+/** Discovery and Test use the chat's launcher search path. Keep the rest of the agent's environment private.
+ * @param {any} cfg @param {string} [model] @param {Record<string, string | undefined>} [env] @param {string} [upstream] */
+export function pluginSearchEnv(cfg, model = "", env = process.env, upstream = "") {
+  const base = safeEnv({ env });
+  const id = cfg && (upstream || (model && upstreamOfModel(cfg, model.replace(/^agent\//, ""))));
+  const up = id && findUpstream(cfg, id);
+  if (!isAgentUpstream(up)) return base;
+  const search = process.platform === "win32" ? /^path(ext)?$/i : /^PATH$/;
+  const launch = serverEnvOf(up, agentEnv(agentLaunchEnv(up), up.acp?.envRemove).env);
+  if (!launch) return base;
+  for (const k of Object.keys(base)) if (search.test(k)) delete base[k];
+  for (const [k, v] of Object.entries(launch)) if (search.test(k)) base[k] = v;
+  return base;
+}
 
 /** What of the chat's plugins an agent's own program runs itself (core/plugins.js). @typedef {import("../core/plugins.js").OwnPlugins} OwnPlugins */
 
@@ -70,7 +89,11 @@ export function withoutPlugins(doc, own) {
   return {
     doc: {
       ...doc,
-      plugins: { ...doc.plugins, ...(Array.isArray(doc.plugins.mcp) ? { mcp: kept(doc.plugins.mcp, (m) => !gone.has(m?.plugin)) } : {}) },
+      plugins: {
+        ...doc.plugins,
+        ...(Array.isArray(doc.plugins.mcp) ? { mcp: kept(doc.plugins.mcp, (m) => !gone.has(m?.plugin)) } : {}),
+        ...(Array.isArray(doc.plugins.blocked) ? { blocked: kept(doc.plugins.blocked, (m) => !gone.has(m?.plugin)) } : {}),
+      },
       ...(own.hooks && Array.isArray(doc.hooks) ? { hooks: kept(doc.hooks, (h) => !gone.has(h?.plugin)) } : {}),
       ...(doc.lsp && Array.isArray(doc.lsp.plugins) ? { lsp: { ...doc.lsp, plugins: kept(doc.lsp.plugins, (s) => !gone.has(s?.plugin)) } } : {}),
       ...(doc.skills && typeof doc.skills === "object"

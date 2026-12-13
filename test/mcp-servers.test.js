@@ -7,7 +7,7 @@ import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { SECRET_MARK, cryptLayer, isSwitch, maskAnswer, maskEntry, mergeServers, restoreList, serversOn } from "../src/services/mcp-servers.js";
@@ -301,27 +301,45 @@ describe("Test in words (HC-7 to HC-11)", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-mcps-test-"));
   after(() => rmSync(dir, { recursive: true, force: true }));
 
+  // (fails before: #31 — Test included the private folder, output or startup arguments)
+  test("a stdio failure names the program and cause without echoing the launch environment", () => {
+    const spec = { name: "local", command: "/private/bin/helper", args: ["sample-argument"] };
+    const output = "private-output";
+    for (const [detail, expected] of /** @type {const} */ ([
+      ["could not start (spawn /private/bin/helper EACCES)", /could not start/],
+      ["exited (code 3): private-output", /code 3/],
+      ["initialize did not answer within 15 s", /15 s/],
+      ["sample-argument", /start/],
+    ])) {
+      const result = testWords(new McpError("MCP server local " + detail, { data: { output } }), spec);
+      assert.match(result.words, /helper/);
+      assert.match(result.words, expected);
+      assert.doesNotMatch(JSON.stringify(result), /private|sample-argument/);
+    }
+  });
+
   test("each failure says what to do: not on PATH, no program at a path, a refusal, another status, no answer, no host", () => {
     const stdio = { name: "github", command: "npx" };
     const http = { name: "linear", url: "https://mcp.linear.app/mcp" };
     assert.deepEqual(testWords(new McpError("MCP server github could not start (spawn npx ENOENT)"), stdio), { words: "npx was not found on this computer's PATH" });
-    assert.deepEqual(testWords(new McpError("MCP server x could not start (spawn C:\\tools\\srv.exe ENOENT)"), { name: "x", command: "C:\\tools\\srv.exe" }), { words: "C:\\tools\\srv.exe was not found: no program is there" });
+    assert.deepEqual(testWords(new McpError("MCP server x could not start (spawn C:\\tools\\srv.exe ENOENT)"), { name: "x", command: "C:\\tools\\srv.exe" }), { words: "srv.exe was not found at the configured path" });
     assert.deepEqual(testWords(new McpError("linear: initialize: HTTP 401 — Unauthorized"), http), { words: "The server refused: 401. Check the Authorization header." });
     assert.deepEqual(testWords(new McpError("linear: initialize: HTTP 500 — boom"), http), { words: "The server answered HTTP 500: boom." });
-    assert.deepEqual(testWords(new McpError("github: initialize did not answer within 15 s"), stdio), { words: "No answer in 15 s; the program was stopped." });
+    assert.deepEqual(testWords(new McpError("github: initialize did not answer within 15 s"), stdio), { words: "npx did not answer within 15 s. The program was stopped." });
     assert.deepEqual(testWords(new McpError("linear: initialize did not answer within 15 s"), http), { words: "No answer in 15 s." });
     assert.deepEqual(testWords(new McpError("linear: initialize: mcp.linear.app could not be reached (ENOTFOUND)"), http), { words: "mcp.linear.app could not be reached (ENOTFOUND)." });
     // (fails before: yes — s6 g-client: an SSE server was said to be one Filament may not answer; it speaks SSE now)
     assert.deepEqual(testWords(new McpError("linear: initialize: HTTP 405 — no"), { ...http, type: "sse" }), { words: "The server answered HTTP 405: no." });
-    assert.deepEqual(testWords(new McpError("MCP server github: something else"), stdio), { words: "something else" });
+    assert.deepEqual(testWords(new McpError("MCP server github: something else"), stdio), { words: "npx failed during startup. Check the launcher and its settings." });
   });
 
-  // (fails before: yes — the client's error carried no output, so a server that ended said only its last line)
-  test("a real program: one that ends before it answers shows its exit and its output; a name on no PATH says so", async () => {
+  // (fails before: #31 — the page showed the program’s stderr, which may contain private values)
+  test("a real program: Test names the exit but keeps stderr in the client, and a missing program says where it looked", async () => {
     const ended = { name: "fx", command: process.execPath, args: [FIXTURE, "--stderr", "--crash"] };
     const e1 = await connectMcp(ended, { cwd: dir, timeoutMs: 10_000 }).then(() => null, (e) => e);
     assert.ok(e1, "the program ended");
-    assert.deepEqual(testWords(e1, ended), { words: "It started and ended (code 3) before it answered. Its last lines:", output: "fixture: hello from stderr" });
+    assert.equal(e1.data.output, "fixture: hello from stderr");
+    assert.deepEqual(testWords(e1, ended), { words: `${basename(process.execPath)} exited (code 3)` });
     const missing = { name: "fx", command: "filament-no-such-program-hs1" };
     const e2 = await connectMcp(missing, { cwd: dir, timeoutMs: 10_000 }).then(() => null, (e) => e);
     assert.deepEqual(testWords(e2, missing), { words: "filament-no-such-program-hs1 was not found on this computer's PATH" });

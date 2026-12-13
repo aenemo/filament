@@ -4,6 +4,7 @@
 // resolve the same three layers, so a command typed in any chat, the dashboard and the facade all change the same
 // knob. With no chain (memory off, or a global-only read) the document is the global layer alone, and the reads return
 // the global answers. The goal stays on the chain's meta: it is state about the session, not a setting.
+import { isDeepStrictEqual } from "node:util";
 import { applyPatch, chainBeneath, flatten, globalLayer, resolveChainSettings, resolveSettings } from "../session-settings.js";
 
 /**
@@ -67,10 +68,19 @@ export class SessionPolicies {
       return null;
     }
   }
-  /** @param {string} chainId @param {import("./goal.js").Goal | null} goal */
-  setGoal(chainId, goal) {
-    if (!this.archive()) throw new Error(`no archive: ${this.archiveWhy()}`);
-    if (!this.archive().mergeMeta(chainId, { goal: goal || undefined })) throw new Error("no such session");
-    return goal || null;
+  /** Pass the snapshot a command read to refuse a write if another turn changed the goal in the meantime.
+   * @param {string} chainId @param {import("./goal.js").Goal | null} goal @param {import("./goal.js").Goal | null} [expected] */
+  setGoal(chainId, goal, expected) {
+    const archive = this.archive();
+    if (!archive) throw new Error(`no archive: ${this.archiveWhy()}`);
+    let written = false;
+    const result = archive.updateMeta(chainId, (meta) => {
+      if (expected !== undefined && !isDeepStrictEqual(meta.goal ?? null, expected)) return;
+      if (goal) meta.goal = goal;
+      else delete meta.goal;
+      written = true;
+    }, ["goal"]);
+    if (!result) throw new Error("no such session");
+    return written ? goal : null;
   }
 }

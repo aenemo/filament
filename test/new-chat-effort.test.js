@@ -33,14 +33,14 @@ const FAMILIES = [{ id: "a/opus", upstream: "a", effort: { levels: ["low", "medi
 
 /**
  * The composer on the stub page with an unborn chat, its defaults' effort `defaults.effort`, on a model that takes one.
- * @param {{ effort: string | null }} defaults
+ * @param {{ effort: string | null, codexSpeed?: string }} defaults
  */
 const box = (defaults) => {
   const host = /** @type {any} */ (h("div"));
   doc.document.body.append(host);
   /** @type {any} */
   const chat = { id: "new-1", turns: [] };
-  const c = createComposer(host, { onSend: () => true, onStop: () => {}, getChat: () => chat, newChatEffort: () => defaults.effort });
+  const c = createComposer(host, { onSend: () => true, onStop: () => {}, getChat: () => chat, newChatEffort: () => defaults.effort, newChatCodexSpeed: () => defaults.codexSpeed });
   c.setFamilies(FAMILIES);
   c.setModel("a/opus");
   c.setSessionView(null, false);
@@ -50,7 +50,145 @@ const box = (defaults) => {
   return { c, chat, now };
 };
 
+test("a chat can use an account order on its first message, and picking the same model restores manual selection", (t) => {
+  const element = g.HTMLElement;
+  g.HTMLElement = doc.document.body.constructor;
+  t.after(() => { if (element === undefined) delete g.HTMLElement; else g.HTMLElement = element; });
+  const b = box({ effort: "high" });
+  const page = /** @type {any} */ (doc.document.body);
+  b.c.setFamilies([{ ...FAMILIES[0], codingAgent: true }]);
+  const row = { upstream: "a", agent: "claude-code", agentName: "Claude Code", label: "Home", account: null };
+  const priority = { policy: { order: ["a", "b"] }, failover: true, askHandoff: false };
+  b.c.setAccounts(/** @type {any} */ ([{ ...row, priority }, { ...row, upstream: "b", label: "Office", priority }]));
+  b.c.openModel();
+  const pick = page.querySelector(".mp-account");
+  assert.ok(pick);
+  assert.match(pick.textContent, /Manual.*Home/);
+  pick.dispatch("click");
+  const sheet = page.querySelector(".zc-dialog");
+  assert.match(sheet.textContent, /Home → Office/);
+  const recovery = sheet.querySelector(".mp-recovery");
+  assert.equal(recovery.checked, false);
+  recovery.checked = true;
+  sheet.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");
+  assert.deepEqual(b.now().body.settings?.model, { accountPriority: "claude-code", accountRecovery: true });
+  assert.match(page.querySelector(".model-name").textContent, /Automatic/);
+  b.chat.meta = "orchestrator";
+  b.chat.metaPinsModel = true;
+  assert.equal(b.now().body.model, "a/opus", "the order belongs to this model");
+  b.c.openModel();
+  page.querySelector(".mp-account").dispatch("click");
+  const buttons = page.querySelectorAll(".zc-dialog-foot button");
+  buttons.find((/** @type {any} */ button) => button.textContent === "Use manual").dispatch("click");
+  assert.equal(b.now().body.model, "", "removing the order restores the orchestrator's list");
+  delete b.chat.meta;
+  delete b.chat.metaPinsModel;
+  b.c.openModel();
+  page.querySelector(".mp-account").dispatch("click");
+  page.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");
+  b.c.openModel();
+  page.querySelector(".mp-row").dispatch("click");
+  assert.equal(b.now().body.settings, undefined);
+  assert.doesNotMatch(page.querySelector(".model-name").textContent, /Automatic/);
+  b.chat.runOn = "other";
+  b.c.openModel();
+  assert.equal(page.querySelector(".mp-account"), null);
+});
+
+test("restoring a draft keeps its account order until a manual account or backing model is chosen", () => {
+  const b = box({ effort: "high" });
+  for (const name of ["a/opus", "b/opus"]) {
+    b.chat.held = { "model.accountPriority": "claude-code", "model.accountRecovery": true, "loop.permissions": "ask" };
+    b.c.setModel("a/opus");
+    assert.equal(b.chat.held["model.accountRecovery"], true);
+    b.c.setModel(name, { pin: true });
+    assert.deepEqual(b.chat.held, { "loop.permissions": "ask" });
+  }
+});
+
+test("a saved chat can preview the order, end Automatic or reject an edit opened for a different chat", async (t) => {
+  const element = g.HTMLElement;
+  const fetch = g.fetch;
+  const page = /** @type {any} */ (doc.document.body);
+  g.HTMLElement = page.constructor;
+  t.after(() => { g.fetch = fetch; if (element === undefined) delete g.HTMLElement; else g.HTMLElement = element; });
+  /** @type {any[]} */
+  const writes = [], reads = [];
+  g.fetch = async (url, init) => {
+    reads.push([url, JSON.parse(init.body)]);
+    return { ok: true, status: 200, json: async () => ({ chosen: { upstream: "b" }, rows: [
+      { upstream: "a", reason: "Plan spent" }, { upstream: "b", billing: "plan" },
+    ] }) };
+  };
+  const chat = { chainId: "saved", turns: [] };
+  const c = createComposer(page, { getChat: () => chat, onStop() {}, onSend: () => true, onSettingsWrite: (change) => writes.push(change) });
+  c.setFamilies([{ ...FAMILIES[0], codingAgent: true }]);
+  const priority = { policy: { order: ["a", "b"] }, failover: true, askHandoff: false };
+  const accounts = ["a", "b"].map((upstream, i) => ({ upstream, label: i ? "Office" : "Home", agent: "claude-code", agentName: "Claude Code", priority }));
+  c.setAccounts(/** @type {any} */ (accounts));
+  const model = { name: "a/opus", accountPriority: "claude-code", accountRecovery: true };
+  c.setSessionView({ settings: { effective: { model } } }, true);
+  const open = () => {
+    c.openModel();
+    page.querySelector(".mp-account").dispatch("click");
+    return page.querySelector(".zc-dialog");
+  };
+  const sheet = open();
+  assert.ok(sheet.querySelector(".mp-recovery").checked);
+  sheet.querySelector(".mp-preview").dispatch("click");
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(reads, [["/api/account-priorities/claude-code/preview", { session: "saved", model: "a/opus" }]]);
+  assert.match(sheet.textContent, /First eligible now · Office/);
+  assert.match(sheet.textContent, /Plan spent/);
+  assert.equal(writes.length, 0);
+  sheet.querySelectorAll(".zc-dialog-foot button")[1].dispatch("click");
+  assert.deepEqual(writes, [{ unset: ["model.accountPriority", "model.accountRecovery"] }]);
+  const next = open();
+  chat.chainId = "another";
+  next.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");
+  assert.equal(writes.length, 1);
+  const stale = open();
+  c.setAccounts(/** @type {any} */ (accounts.map((a) => ({ ...a, priority: { ...priority, policy: { order: ["b"] } } }))));
+  stale.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");
+  assert.equal(writes.length, 1, "an order changed while the picker was open needs review");
+});
+
 describe("a new chat's effort (x84)", () => {
+  // (fails before: yes — Inherit was marked even when only the paired machine knew the default)
+  test("an untouched paired chat says the machine decides until an explicit Codex speed is picked", () => {
+    const b = box({ effort: "high", codexSpeed: "fast" });
+    b.chat.runOn = "box";
+    b.c.setFamilies([{ ...FAMILIES[0], codexSpeed: { supported: true, fast: true, default: null } }]);
+    assert.match(b.now().title, /machine.s default/i);
+    const page = /** @type {any} */ (doc.document.body);
+    page.querySelector(".tune-chip").onclick({ stopPropagation() {} });
+    const buttons = page.querySelector(".tp-seg").querySelectorAll(".inst-seg-btn");
+    assert.ok(buttons.every((/** @type {any} */ b) => b.getAttribute("aria-checked") === "false"));
+    buttons[0].dispatch("click");
+    assert.deepEqual(b.c.heldSettings(), { "model.codexSpeed": "inherit" });
+  });
+
+  // (fails before: yes — Codex speed could neither follow the defaults nor be held for just this chat)
+  test("Codex speed follows defaults until picked, even Inherit, without carrying to a new chat", () => {
+    const families = [{ ...FAMILIES[0], codexSpeed: { supported: true, fast: true, default: null } }];
+    const b = box({ effort: "high", codexSpeed: "fast" });
+    b.c.setFamilies(families);
+    assert.match(b.now().title, /Fast/);
+    assert.equal(b.now().body.settings, undefined);
+    const page = /** @type {any} */ (doc.document.body);
+    page.querySelector(".tune-chip").onclick( { stopPropagation() {} });
+    page.querySelectorAll(".tp-seg")[0].querySelectorAll(".inst-seg-btn")[0].dispatch("click");
+    assert.deepEqual(b.now().body.settings, { model: { codexSpeed: "inherit" } });
+    assert.equal(b.now().value, "high");
+    page.querySelector(".tp-reset").dispatch("click");
+    assert.equal(b.now().body.settings, undefined);
+    assert.match(b.now().title, /Fast/);
+    const next = box({ effort: "low" });
+    next.c.setFamilies(families);
+    assert.doesNotMatch(next.now().title, /Fast/);
+    assert.equal(next.now().body.settings, undefined);
+  });
+
   // (fails before: yes — the chip showed this browser's last pick, Low here, and every first send carried it)
   test("defaults' model.effort high: an untouched new chat's chip says High from your defaults, and its first send carries no model.effort", () => {
     kept.set("harness.lastEffort", "low");

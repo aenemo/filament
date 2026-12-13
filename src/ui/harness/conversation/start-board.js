@@ -52,7 +52,7 @@ export const TOOL_GROUPS = Object.freeze([
   // The project's board and logbook (proposal_ux §4.14): offered wherever the chat belongs to a project (TV2-D7).
   { label: "Space", names: ["space"] },
   // The main agent's tool that designs a flow beside the chat when you ask with /flow (HarnessV4_OneAgent_Plan OA3).
-  { label: "Flows", names: ["flow"] },
+  { label: "Workflows", names: ["flow"] },
   // The main agent's tool that starts a chat of its own linked to this one, briefed by it (app/threads.js).
   { label: "Threads", names: ["thread"] },
   // The chat's own agent comes back to it later by itself (agent/come-back.js), a coding agent too (x50): on unless
@@ -71,7 +71,7 @@ export const TOOL_WORDS = Object.freeze(/** @type {Record<string, string>} */ ({
   bash: "Commands", bash_background: "Background commands", bash_output: "Their output", bash_kill: "Stop them", powershell: "PowerShell",
   agent: "Agents", ask: "Ask you", plan: "Plan", delegate_read: "Reader",
   web_fetch: "Fetch a page", web_search: "Web search", browser: "Browser",
-  show_visual: "Pictures", artifact: "Artifacts", space: "Space", flow: "Flows", thread: "Threads",
+  show_visual: "Pictures", artifact: "Artifacts", space: "Space", flow: "Workflows", thread: "Threads",
   come_back: "Come back later", secret: "Ask for secrets",
 }));
 /** The loop's tools a coding agent never has of its own, so its Tools card lists none of them as its own: Filament's agent tool comes with every chat. */

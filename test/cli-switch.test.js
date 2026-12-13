@@ -12,10 +12,20 @@ import { PassThrough, Readable } from "node:stream";
 import { EXIT } from "../src/cli/client.js";
 import { runCli } from "../src/cli/main.js";
 import { runSet } from "../src/cli/set.js";
+import { codexSpeedWords } from "../src/app/sessions/switch-runs-on.js";
 import { sessionRoutes } from "../src/http/admin/sessions.js";
 import { createRouter } from "../src/http/router.js";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT, TEST_ENVIRONMENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+
+// (fails before: yes — the status line lost an inherited downgrade and promised a worker's next choice)
+test("a paired worker reports the inherited speed it could not use and its own default", () => {
+  const line = codexSpeedWords({ worker: true, choice: "inherit", offer: { supported: true, fast: false },
+    last: { choice: "standard", inherited: "fast", thread: null, served: null } });
+  assert.match(line, /worker.*default.*Inherit/i);
+  assert.match(line, /Inherited Fast unavailable.*Standard requested.*unconfirmed/);
+  assert.doesNotMatch(line, /from next turn/);
+});
 
 describe("filament set while a chat's turn runs", () => {
   /** @type {string} */
@@ -117,6 +127,8 @@ describe("filament set while a chat's turn runs", () => {
       // (fails before: yes — the line said nothing of the cache; brain-model takes no level inside the conversation)
       const plain = await run(["set", "model.effort", "high", "--chat", id, "--now"]);
       assert.equal(plain.code, EXIT.ok, plain.text);
+      assert.match(plain.out.join("\n"), /Pending messages follow the switch/);
+      assert.doesNotMatch(said.out.join("\n"), /Pending messages follow the switch/);
       assert.match(plain.out.join("\n"), /\nThe running turn goes on on \S+ from its next step, its cache written once more\.$/);
       const now = await run(["set", "model.effort", "high", "--chat", id, "--now", "--json"]);
       assert.equal(now.code, EXIT.ok, now.text);
@@ -176,6 +188,8 @@ describe("filament set while a chat's turn runs", () => {
   test("--now and --carry are refused where they cannot go, in the command line's words; a carry that side does not take, in the server's", async () => {
     const id = await chat();
     for (const [argv, words] of /** @type {[string[], RegExp][]} */ ([
+      // (fails before: yes — a speed change with --now could save a setting it could not apply mid-turn)
+      [["set", "model.codexSpeed", "fast", "--chat", id, "--now"], /^filament set: Codex speed takes effect on the next turn/],
       [["set", "model.effort", "high", "--chat", id, "--carry", "plain"], /^filament set: --carry goes with --now/],
       [["set", "model.effort", "high", "--defaults", "--now"], /^filament set: --now switches the turn running in one chat: with --chat <id>/],
       [["set", "loop.permissions", "ask", "--chat", id, "--now"], /^filament set: --now switches a running turn's model or effort: model\.name, model\.effort/],

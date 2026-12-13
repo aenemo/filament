@@ -22,7 +22,7 @@ export const FLOW_ACTIONS = Object.freeze(["read", "draft", "edit", "offer", "bo
 /** What `box` does to a box of a flow the agent drives (OA4): stop, skip or retry it; at a gate it waits at, go or back. */
 export const FLOW_BOX_DOES = Object.freeze(["stop", "skip", "retry", "go", "back"]);
 /** A call where the chat draws no flow: no harness chat, a team's own from an older Filament, or a sub-agent's. */
-export const FLOW_OFF = "Not run: a flow is drawn by a harness chat's own agent, and this is none.";
+export const FLOW_OFF = "Not run: a workflow is drawn by a harness chat's own agent, and this is none.";
 /** A call made after the person switched the tool off for the chat. */
 export const FLOW_SWITCHED_OFF = "Not run: the person switched the flow tool off for this chat. Say in your answer what you would draw, and that the chat's settings turn it on.";
 
@@ -122,10 +122,10 @@ export async function flowCall(input, at) {
   if (action === "read") return { ok: true, text: at.read() };
   // A flow it drives In place (OA4): what it did, and where the flow stands now; what comes of it is its next word.
   if (action === "box" || action === "stop") {
-    if (!at.act) return no("Not done: no flow of this chat is driven here.");
+    if (!at.act) return no("Not done: no workflow of this chat is driven here.");
     try {
       const r = at.act(input);
-      return { ok: true, text: `Done: you ${r.did}. ${nowOf(r.flow)}. The person reads it on the flow; what comes of it reaches you here as it lands.` };
+      return { ok: true, text: `Done: you ${r.did}. ${nowOf(r.flow)}. The person reads it on the workflow; what comes of it reaches you here as it lands.` };
     } catch (/** @type {any} */ e) {
       if (Number.isInteger(e?.status)) return no(`Not done: ${e.message}.`);
       throw e;
@@ -134,10 +134,10 @@ export async function flowCall(input, at) {
   // Run as a flow (OA6, OA-D14): a button under the reply; the person's press sends /flow with their words, and the
   // draft comes then — the offer draws nothing.
   if (action === "offer") {
-    if (!at.offer) return no("Not offered: this chat offers no flow here.");
+    if (!at.offer) return no("Not offered: this chat offers no workflow here.");
     try {
       at.offer();
-      return { ok: true, text: "Offered: a Run as a flow button stands under your reply; their press sends /flow with their words, and you draft it then. Nothing is drawn now: answer them as you would." };
+      return { ok: true, text: "Offered: a Run as a workflow button stands under your reply; their press sends /workflow with their words, and you draft it then. Nothing is drawn now: answer them as you would." };
     } catch (/** @type {any} */ e) {
       if (Number.isInteger(e?.status)) return no(`Not offered: ${e.message}.`);
       throw e;
@@ -150,7 +150,7 @@ export async function flowCall(input, at) {
       ok: true,
       text: [
         flow.state !== "draft"
-          ? "Changed: the steps to come of the flow you drive, as below — Filament runs them as their turn comes, and the person sees the change."
+          ? "Changed: the steps to come of the workflow you drive, as below — Filament runs them as their turn comes, and the person sees the change."
           : `${action === "draft" ? "Drawn" : "Changed"}: the draft stands over the person's message box, where they change it and press Start — nothing runs before. In your reply, say why each step is where it is; where they ask for a change, edit this draft.`,
         "",
         flowText(flow, at.roster?.() || null),

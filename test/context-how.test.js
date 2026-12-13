@@ -325,9 +325,7 @@ test("a coding agent (UX-9): your line with where it compacts by itself, then an
   // Filament's copy: its methods, said as what a fresh session starts from.
   const copy = find(w.s.el, "inst-how-advanced");
   for (const bit of ["Filament keeps its own copy of this chat. A fresh Claude Code session starts from it", "One summary", "Instant fold", "Instant fold up to", "Written by"]) assert.ok(textOf(copy).includes(bit), `${bit} in ${textOf(copy)}`);
-  // (fails before: yes — HarnessV4_Tasks C30 item 4: "These shape that copy", while keeping it in step always wrote one
-  // summary) When these apply, and what the background writes.
-  assert.ok(textOf(copy).includes("These are how the copy makes room when you compact on it; kept in step in the background, it gets one summary of all but its newest turn."), textOf(copy));
+  assert.ok(textOf(copy).includes("without a second model call"), textOf(copy));
   radio(copy, "Instant fold").dispatch("click");
   assert.equal(w.did.at(-1), 'write {"patch":{"context":{"compaction":{"method":"fold"}}}}');
   // Its own way chosen: with no line taken yet, it compacts at its own point.
@@ -373,35 +371,15 @@ test("a coding agent's fresh start (U3-7, UX-12): the row says what it carries o
   assert.equal(rowOf(loop.s.el, "carry"), null);
 });
 
-// (fails before: yes — HarnessV4_Tasks C29: nothing said what Filament does with its own copy as the agent compacts,
-// and nothing switched it)
-test("Filament's copy in a coding agent's chat (C29): the row says it is kept in step and who writes its summary; its switch writes context.compaction.follow; switched off, and with no model, it says what the copy does", async () => {
-  const cheap = { session: null, side: { model: "house-cheap", cost: 0.02 }, chosen: { model: "house-cheap", fork: false, why: "memory's model (the session's is a coding agent)", cost: 0.02 } };
-  const plan = (/** @type {any} */ writers) => ({ ...agentPlan(), compaction: { ...agentPlan().compaction, writers } });
-  const w = advanced(world({ agent: true, agentName: "Codex", facts: claudeFacts(null), preview: plan(cheap) }));
-  await settle();
-  const row = () => rowOf(w.s.el, "copy");
-  assert.ok(textOf(row()).startsWith("Filament's copy|Kept in step"), textOf(row()));
-  // (fails before: yes — V4-D217: the whole sentence stood under the row, three lines in a 540-pixel pane) One line under
-  // it, the whole sentence its title.
-  assert.ok(textOf(row()).includes("↳ house-cheap writes its summary in the background."), textOf(row()));
-  assert.equal(find(row(), "inst-how-why").attrs.title, "When Codex compacts and hands no summary over, or the copy passes the line, house-cheap writes the copy's summary in the background, once that makes the copy smaller. Its own session goes on as it is.");
-  pick(w.s.el, "copy").dispatch("click");
-  const sw = find(row(), "ios-switch");
-  assert.deepEqual([sw.attrs["aria-label"], sw.checked], ["Keep the copy in step", true]);
-  sw.dispatch("change", { target: { checked: true } });
-  assert.equal(w.did.length, 0, "the value it has: nothing written");
-  sw.dispatch("change", { target: { checked: false } });
-  assert.equal(w.did.at(-1), 'write {"patch":{"context":{"compaction":{"follow":false}}}}');
-  // Switched off: the copy keeps every turn, and a start that does not fit asks.
-  const off = advanced(world({ agent: true, agentName: "Codex", facts: claudeFacts(null), flat: { "context.compaction.follow": false }, preview: plan(cheap) }));
-  await settle();
-  assert.ok(textOf(rowOf(off.s.el, "copy")).startsWith("Filament's copy|Keeps every turn"), textOf(rowOf(off.s.el, "copy")));
-  assert.ok(textOf(rowOf(off.s.el, "copy")).includes("↳ The copy keeps every turn until you compact it; a start that does not fit asks first."));
-  // No model to write with: said, with what to do.
-  const none = advanced(world({ agent: true, agentName: "Codex", facts: claudeFacts(null), preview: plan({ session: null, side: null, chosen: null }) }));
-  await settle();
-  assert.ok(textOf(rowOf(none.s.el, "copy")).includes("↳ No model to write the copy's summary with: name a compaction model, or give memory one. Until then the copy keeps every turn."), textOf(rowOf(none.s.el, "copy")));
+test("a coding agent's archive needs no background writer, even with an old preference", async () => {
+  for (const follow of [true, false]) {
+    const w = advanced(world({ agent: true, agentName: "Codex", facts: claudeFacts(null), flat: { "context.compaction.follow": follow }, preview: agentPlan() }));
+    await settle();
+    assert.equal(rowOf(w.s.el, "copy"), null);
+    assert.ok(textOf(w.s.el).includes("without a second model call"));
+    assert.ok(!textOf(w.s.el).includes("Keep the copy in step"));
+    assert.equal(w.did.length, 0);
+  }
   // Filament's loop keeps no copy apart from what it sends: no such row.
   const loop = advanced(world());
   await settle();
@@ -449,13 +427,8 @@ test("Settings › How earlier turns are kept (U3-8): the same section over your
   pick(s.el, "way").dispatch("click");
   button(rowOf(s.el, "way"), "Filament's copy").dispatch("click");
   assert.equal(w.did.at(-1), 'write {"patch":{"context":{"compaction":{"agent":"ours"}}}}');
-  // Filament's copy of an agent's chat (HarnessV4_Tasks C29): among an agent's rows, its switch your default.
-  assert.ok(textOf(rowOf(s.el, "copy")).startsWith("Filament's copy|Kept in step"), textOf(rowOf(s.el, "copy")));
-  assert.ok(textOf(rowOf(s.el, "copy")).includes("↳ A model Filament calls writes its summary in the background."), textOf(rowOf(s.el, "copy")));
-  assert.equal(find(rowOf(s.el, "copy"), "inst-how-why").attrs.title, "When the agent compacts and hands no summary over, or the copy passes the line, a model Filament calls writes the copy's summary in the background, once that makes the copy smaller.");
-  pick(s.el, "copy").dispatch("click");
-  find(rowOf(s.el, "copy"), "ios-switch").dispatch("change", { target: { checked: false } });
-  assert.equal(w.did.at(-1), 'write {"patch":{"context":{"compaction":{"follow":false}}}}');
+  assert.equal(rowOf(s.el, "copy"), null);
+  assert.ok(textOf(s.el).includes("without a second model call"));
   pick(s.el, "carry").dispatch("click");
   assert.equal(find(rowOf(s.el, "carry"), "carry-seg-fig"), null, "no chat to weigh: the forms of a fresh start carry no figures here");
   buttonsOf(rowOf(s.el, "carry")).find((b) => b.attrs["data-carry"] === "fold").dispatch("click");

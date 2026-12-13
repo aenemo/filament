@@ -10,7 +10,7 @@ import { fmt } from "../../lib/format.js";
 import { api } from "./api.js";
 import { onBus } from "./bus.js";
 import { formatWorkedFor } from "./labels.js";
-import { LEVELS, prettyModel } from "./families.js";
+import { LEVELS, prettyModel, codexSpeedReport } from "./families.js";
 import { teamWords, timesWords } from "./agent-words.js";
 import { onceAFrame } from "./once-a-frame.js";
 import { oneBehind } from "./one-behind.js";
@@ -139,6 +139,12 @@ export function answeredOther(row, exchange) {
   const o = x?.otherModel;
   return o?.answered && o?.chosen ? `answered by ${prettyModel(o.answered)}, not ${prettyModel(o.chosen)}` : "";
 }
+/** A worker's speed belongs to one exchange. @param {SubagentRow | null} row @param {number} [exchange] */
+export function exchangeSpeed(row, exchange) {
+  const all = row?.exchanges || [];
+  const x = exchange == null ? [...all].reverse().find((e) => e.status !== "running") : all[exchange];
+  return codexSpeedReport(x?.codexSpeed);
+}
 /**
  * Where an answer stands with the main agent once it left your hands, or nothing while it is yours to send — and a
  * worker's report Filament sent back to it, its check having failed (HarnessV3-TaskGraph-v2 TG2-D45).
@@ -244,7 +250,7 @@ export function contextGauge(p) {
  *   pictures?: string[], files?: string[],
  *   fresh?: "restart" | "let-go", why?: string, drew?: Drew[],
  *   made?: Made[], sentIn?: { run: string, round: number | null }, fromLog?: boolean, mirror?: string,
- *   agentModel?: string, otherModel?: { chosen: string, answered: string }, promptHead?: boolean, reportHead?: boolean }} SubagentExchange
+ *   codexSpeed?: { choice: string, inherited?: string, thread: string | null, served: null }, agentModel?: string, otherModel?: { chosen: string, answered: string }, promptHead?: boolean, reportHead?: boolean }} SubagentExchange
  *   `promptHead`, `reportHead`: the list carries its asking, its answer, as a head (the list's `heads`), read whole where
  *   shown whole;
  *   `agentModel`: the model its coding agent says answered it; `otherModel`: both names where that is not the model

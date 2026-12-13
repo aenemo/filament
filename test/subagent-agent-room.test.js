@@ -58,14 +58,15 @@ before(async () => {
       cfg.upstreams = [
         // `fake-s`'s window is the price card's; every other model's is the one its agent names, or none.
         agent("ag", {}, { pricing: { "fake-s": { input: 1, output: 1, contextTokens: 200000 } } }),
-        agent("agf", { FAKE_ACP_SUMMARY_FAIL: "1" }),
-        agent("agx", { FAKE_ACP_SUMMARY_FAIL: "1", FAKE_ACP_TRANSCRIPT_FAIL: "1" }),
+        agent("agf", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SUMMARY_FAIL: "1" }),
+        agent("agx", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SUMMARY_FAIL: "1", FAKE_ACP_TRANSCRIPT_FAIL: "1" }),
+        agent("agu", { FAKE_ACP_SUMMARY_FAIL: "1" }),
         agent("ags", { FAKE_ACP_SUMMARY_GATE: join(root, "summary-gate") }),
         agent("cl", { FAKE_ACP_CLAUDE: "1" }),
         { id: "cs", name: "cs", type: "cursor-sdk", apiKey: "ck-test", enabled: true, acp: { cwdDefault: projDir, hints: false }, pricing: { "composer-2.5": { input: 1, output: 1, contextTokens: 200000 } } },
-        { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(root, "cx-calls.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+        { id: "cx", name: "cx", type: "codex", acp: { home: root, command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(root, "cx-calls.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
       ];
-      cfg.routes = ["ag", "agf", "agx", "ags", "cl", "cs", "cx"].map((who) => ({ match: `${who}/*`, upstream: who, upstreamModel: "{1}", enabled: true }));
+      cfg.routes = ["ag", "agf", "agx", "agu", "ags", "cl", "cs", "cx"].map((who) => ({ match: `${who}/*`, upstream: who, upstreamModel: "{1}", enabled: true }));
       cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
     },
     overrides: { cursorSdkLoader: () => import(pathToFileURL(join(FIXTURES, "fake-cursor-sdk.mjs")).href) },
@@ -177,11 +178,20 @@ test("its thread's words for it", () => {
   );
 });
 
+// Without a cached profile the worker cannot assume native compaction. The transcript
+// writer still has to declare temporary sessions in its own handshake.
+/** @param {string} who */
+function forgetProfile(who) {
+  const profiles = shim.app.acp.profiles;
+  profiles.retain(Object.keys(profiles.all()).filter((id) => id !== who).map((id) => ({ id, type: "acp" })));
+}
+
 // (fails before: yes — nothing was summarized, and the follow-up went on in the session past its line)
 test("where it writes no summary of its own, its own model summarizes its conversation in a session of its own, and a fresh session goes on from that", async () => {
   const id = await newSession("agf/fake-a");
   const sid = await launch(id, "survey the repo ~holds 180000");
   await ended(id, sid, 0);
+  forgetProfile("agf");
   const was = prompts("agf").length;
   await followUp(id, sid, "then the FOLLOW-UP");
   const two = await ended(id, sid, 1);
@@ -192,6 +202,7 @@ test("where it writes no summary of its own, its own model summarizes its conver
   assert.ok(sent[0]?.prompt.startsWith(SELF_ASK) && sent[0].sessionId === before.sessionId, JSON.stringify(sent[0]));
   const ours = sent.find((p) => /Summarize the conversation below so that work can continue from your summary alone/.test(p.prompt));
   assert.ok(ours, JSON.stringify(sent.map((p) => p.prompt.slice(0, 80))));
+  assert.equal(lines(join(root, "agf-calls.jsonl")).find((c) => c.method === "session/new" && c.sessionId === ours.sessionId)?.persist, false);
   assert.notEqual(ours.cwd, projDir, "Filament's own call, in a folder of Filament's");
   assert.match(ours.prompt, /survey the repo ~holds 180000/);
   const fresh = sent.at(-1);
@@ -348,16 +359,40 @@ test("the fresh session is told again the standing notes its first message carri
   assert.match(fresh.text, /now EDIT IT$/);
 });
 
+// (fails before: yes — a transcript went to a new session without temporary storage)
+test("where a temporary session is unavailable the follow-up stays in its session without sending the transcript", async () => {
+  const id = await newSession("agu/fake-a");
+  const sid = await launch(id, "survey ~holds 180000");
+  await ended(id, sid, 0);
+  const was = prompts("agu").length;
+  const opened = () => lines(join(root, "agu-calls.jsonl")).filter((c) => c.method === "session/new").length;
+  const count = opened();
+  await followUp(id, sid, "follow up here");
+  const two = await ended(id, sid, 1);
+  assert.equal(two.exchanges[1].status, "done", JSON.stringify(two.exchanges[1]));
+  const sent = prompts("agu").slice(was);
+  assert.equal(opened(), count, "refusal must not leave an empty saved session either");
+  assert.ok(sent[0]?.prompt.startsWith(SELF_ASK));
+  assert.equal(sent.length, 2);
+  assert.deepEqual([sent[1].sessionId, sent[1].text], [prompts("agu")[was - 1].sessionId, "follow up here"]);
+  const marks = await marksOf(String(two.exchanges[1].runId));
+  assert.equal(marks[1].result, "none");
+  assert.match(marks[1].error, /temporary session/i);
+});
+
 test("where neither summary is written, the follow-up goes on in its session as it stands, and its thread says so", async () => {
   const id = await newSession("agx/fake-a");
   const sid = await launch(id, "survey ~holds 180000");
   await ended(id, sid, 0);
+  forgetProfile("agx");
   const was = prompts("agx").length;
   const before = prompts("agx")[was - 1];
   await followUp(id, sid, "the FOLLOW-UP as it stands");
   const two = await ended(id, sid, 1);
   assert.equal(two.exchanges[1].status, "done", JSON.stringify(two.exchanges[1]));
   const sent = prompts("agx").slice(was);
+  assert.match(sent[1]?.prompt, /Summarize the conversation below/);
+  assert.equal(lines(join(root, "agx-calls.jsonl")).find((c) => c.method === "session/new" && c.sessionId === sent[1].sessionId)?.persist, false);
   assert.ok(sent[0]?.prompt.startsWith(SELF_ASK), JSON.stringify(sent.map((p) => p.prompt.slice(0, 60))));
   assert.deepEqual([sent.at(-1).sessionId, sent.at(-1).text], [before.sessionId, "the FOLLOW-UP as it stands"]);
   const marks = await marksOf(String(two.exchanges[1].runId));

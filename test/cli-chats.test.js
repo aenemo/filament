@@ -6,7 +6,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -38,10 +38,10 @@ describe("filament chats, against a running Filament", () => {
     git(repo, ["commit", "-q", "-m", "init"]);
     up = await fakeUpstream(() => undefined);
     shim = await startApp({
-      configure: (cfg) => {
+      configure: (cfg, { dataDir }) => {
         cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true }];
         cfg.routes = [{ match: "brain-model", upstream: "m", upstreamModel: "brain-model", enabled: true }];
-        cfg.agentLoop = { enabled: true, permissions: "edit", roots: [root], readerModel: "" };
+        cfg.agentLoop = { enabled: true, permissions: "edit", roots: [root, dataDir], readerModel: "" };
       },
     });
   });
@@ -102,6 +102,61 @@ describe("filament chats, against a running Filament", () => {
   });
   /** A chat's row of the list as --json gives it. @param {string[]} argv @param {string} id */
   const rowOf = async (argv, id) => JSON.parse((await run([...argv, "--json"])).out.join("\n")).find((/** @type {any} */ c) => c.id === id);
+
+  // (fails before: yes — an ordinary chat used the shell's folder, and the list called No Project Everything)
+  test("a plain chat starts in No Project even after a chat in a repository", async () => {
+    const previous = chat("In the repository");
+    const said = await run(["chat", "--model", "brain-model", "hello"]);
+    assert.equal(said.code, EXIT.ok, said.text);
+    const id = /\(chat (\S+) —/.exec(said.err.join("\n"))?.[1];
+    assert.ok(id, said.text);
+    const rows = (await read("/memory/sessions?client=harness")).sessions;
+    assert.equal(rows.find((/** @type {any} */ s) => s.id === id).cwd, join(realpathSync.native(shim.dataDir), "Everything"));
+    assert.equal((await rowOf(["chats"], id)).project, "No Project");
+    assert.match(lineOf((await run(["chats"])).text, id), /No Project/);
+    assert.equal((await rowOf(["chats"], previous.id)).project, "repo");
+    assert.equal((await run(["chat", "hello", "--folder"])).code, EXIT.usage);
+  });
+
+  // (fails before: yes — chats had no move, preview or undo)
+  test("chats move previews each direction, requires its confirmation and undoes only the move shown", async () => {
+    const { id } = chat("Move this chat");
+    const move = ["chats", "move", id];
+    const outside = [...move, "--outside"];
+    const preview = await run(outside);
+    assert.equal(preview.code, EXIT.ok, preview.text);
+    assert.match(preview.text, /repo → No Project/);
+    assert.ok(preview.text.includes("Everything"));
+    assert.match(preview.text, /Approvals/);
+    const version = /--confirm ([a-f0-9]+)/.exec(preview.text)?.[1];
+    assert.ok(version, preview.text);
+    assert.equal((await rowOf(["chats"], id)).project, "repo");
+    for (const args of [[], ["--project"], ["--outside", "--undo"], ["--project", repo, "--outside"], ["--undo=now"], ["--outside", "another"], ["--outside", "--confirm"]])
+      assert.equal((await run([...move, ...args])).code, EXIT.usage, args.join(" "));
+    assert.equal((await run([...outside, "--confirm", "stale"])).code, EXIT.busy);
+    assert.equal((await rowOf(["chats"], id)).project, "repo");
+    const moved = await run([...outside, "--confirm", version, "--json"]);
+    assert.equal(moved.code, EXIT.ok, moved.text);
+    const { undo, from } = JSON.parse(moved.out.join("\n"));
+    assert.ok(undo);
+    assert.equal((await rowOf(["chats"], id)).project, "No Project");
+    const back = await run([...move, "--undo"]);
+    assert.ok(back.text.includes("--confirm " + undo), back.text);
+    assert.equal((await rowOf(["chats"], id)).project, "No Project");
+    assert.equal((await run([...move, "--undo", "--confirm", undo])).code, EXIT.ok);
+    assert.equal((await rowOf(["chats"], id)).project, "repo");
+    const next = JSON.parse((await run([...outside, "--json"])).out.join("\n"));
+    assert.equal((await run([...outside, "--confirm", next.version])).code, EXIT.ok);
+    assert.equal((await run([...move, "--undo", "--confirm", undo])).code, EXIT.busy);
+    const plan = await run([...move, "--project", "repo", "--json"]);
+    assert.equal(plan.code, EXIT.ok, plan.text);
+    const named = JSON.parse(plan.out.join("\n"));
+    assert.equal(named.to, from);
+    assert.equal((await rowOf(["chats"], id)).project, "No Project");
+    const applied = await run([...move, "--project", repo, "--confirm", named.version]);
+    assert.equal(applied.code, EXIT.ok, applied.text);
+    assert.equal((await rowOf(["chats"], id)).project, "repo");
+  });
 
   // (fails before: yes — no command stopped, archived, pinned or renamed a chat: an agent asked to tidy the list could not)
   test("a chat renamed, pinned and let go, archived and back, and its turn stopped where one runs", async () => {

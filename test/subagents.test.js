@@ -90,8 +90,8 @@ function scripted(serve, context = {}, { now = Date.now, house = () => reply([{ 
       },
       ...context,
     },
-    call: async ({ body, headers = {}, onDelta = null, signal = null }) => {
-      posts.push({ body, headers, stream: !!onDelta });
+    call: async ({ body, headers = {}, onDelta = null, signal = null, reservedUpstream = null }) => {
+      posts.push({ body, headers, stream: !!onDelta, ...(reservedUpstream ? { reservedUpstream } : {}) });
       const id = headers["x-filament-subagent"];
       if (!id) return house(body);
       const runId = `run-${++n}`;
@@ -656,6 +656,84 @@ test("enhance forks the main agent's newest request while its cache is warm — 
   assert.equal(registry.cacheOf("c1").state, "uncached", "a reply that read and wrote nothing from the cache");
   assert.equal(/** @type {any} */ (await registry.enhance({ chainId: "c1", prompt: "x" })).how, "view");
   d2.close();
+});
+
+// (fails before: yes — /btw consulted the worker pool, with no way to ask on a retained request)
+test("/btw uses the same confirmed request twice, with no worker, warm-cache guess or changed parent", async () => {
+  let clock = 1000;
+  let current = true;
+  const cfg = { agentLoop: {}, upstreams: [
+    { id: "account-2", type: "anthropic", enabled: true },
+    { id: "box", type: "filament", machine: "other", enabled: true },
+    { id: "fallback", type: "acp", enabled: true },
+  ] };
+  const off = () => assert.fail("read the worker list");
+  const { registry, posts, marks, briefs } = scripted(off, {
+    settings: off, modelProblem: off, modelFacts: off,
+    sameConversation: (/** @type {string} */ c, /** @type {number} */ t, /** @type {number} */ cut) => current && c === "c1" && t === 41 && cut === 3,
+  }, { now: () => clock, config: () => cfg, house: () => ({ ...reply([{ type: "text", text: "Yes." }]), json: { content: [{ type: "text", text: "Yes." }], usage: { cache_read_input_tokens: 8123, output_tokens: 3 } } }) });
+  const body = {
+    model: "my-model-high", system: [{ type: "text", text: "System", cache_control: { type: "ephemeral" } }], thinking: { type: "enabled", budget_tokens: 2048 }, max_tokens: 5000,
+    tools: [{ name: "write", input_schema: { type: "object" } }],
+    messages: [{ role: "user", content: "long conversation ".repeat(5000) }, { role: "assistant", content: [{ type: "tool_use", id: "pending", name: "write", input: {} }] }],
+  };
+  const before = structuredClone(body);
+  const parent = { turn: 41, compaction: 3, upstream: "account-2", effort: "high", window: 40000, settings: new WeakRef(cfg) };
+  const cache = () => ({ body, parent, headers: { "x-filament-chain": "c1" }, sentAt: 950, ttlMs: 300000, cached: false, tokens: 22500 });
+  const turn = openDoor(registry, { cache, fork: () => assert.fail("used a pending profile") });
+  const pic = { name: "check.png", mediaType: "image/png", data: "QUJD" };
+  const answers = await Promise.all([registry.btw("c1", "one"), registry.btw("c1", "two", { images: [pic] })]);
+  for (const a of answers) {
+    assert.ok(a.ok);
+    assert.deepEqual([a.model, a.upstream, a.effort, a.usage?.cacheRead], ["my-model-high", "account-2", "high", 8123]);
+  }
+  assert.equal(posts.length, 2);
+  for (const [i, post] of posts.entries()) {
+    assert.equal(post.reservedUpstream, "account-2");
+    assert.equal(post.headers["x-filament-fork"], "btw");
+    assert.deepEqual({ ...post.body, messages: post.body.messages.slice(0, -1), max_tokens: body.max_tokens }, before);
+    const tail = post.body.messages.at(-1).content;
+    assert.equal(tail[0].tool_use_id, "pending");
+    assert.ok(tail[1].text.endsWith(i ? "two" : "one"));
+    assert.deepEqual(tail.slice(2), i ? [{ type: "image", source: { type: "base64", media_type: pic.mediaType, data: pic.data } }] : []);
+  }
+  assert.deepEqual(body, before);
+  assert.deepEqual([marks, briefs, registry.list("c1")], [[], [], []]);
+  turn.close();
+  assert.equal((await registry.btw("c1", "the pending tool's turn ended")).ok, false);
+  body.messages.splice(1);
+  openDoor(registry, { cache }).close({ stopped: true });
+  assert.equal((await registry.btw("c1", "after stop")).ok, false);
+  openDoor(registry, { cache }).close({ answered: false });
+  assert.equal((await registry.btw("c1", "after failure")).ok, false);
+  openDoor(registry, { cache }).close();
+  const connection = parent.settings;
+  parent.settings = new WeakRef({ ...cfg });
+  assert.equal((await registry.btw("c1", "connection changed")).ok, false);
+  parent.settings = connection;
+  parent.upstream = "gone";
+  assert.equal((await registry.btw("c1", "account removed")).ok, false);
+  parent.upstream = "fallback";
+  assert.equal((await registry.btw("c1", "an agent answered the native call")).ok, false);
+  parent.upstream = "box";
+  const remote = await registry.btw("c1", "which account on the paired machine?");
+  assert.equal(remote.ok, false, "the machine can route the same name to another account");
+  assert.match(remote.error, /paired machine/);
+  parent.upstream = "account-2";
+  assert.equal((await registry.btw("c1", "cancelled", { signal: AbortSignal.abort() })).ok, false);
+  current = false;
+  assert.equal((await registry.btw("c1", "after rewind")).ok, false);
+  current = true;
+  parent.window = 8000;
+  assert.equal((await registry.btw("c1", "too big")).ok, false);
+  parent.window = 40000;
+  const opening = openDoor(registry, { cache: () => null });
+  assert.equal((await registry.btw("c1", "first call still pending")).ok, false);
+  opening.close();
+  openDoor(registry, { cache }).close();
+  clock += 301000;
+  assert.equal((await registry.btw("c1", "too late")).ok, false);
+  assert.equal(posts.length, 2);
 });
 
 // (fails before: yes — a kept request carries the loop's whole max_tokens, and at the compaction line that pair is one
@@ -3036,6 +3114,28 @@ test("a session keeps each sub-agent's conversation as its exchange ends: after 
   assert.match(textOf(sent.at(-1)), /and the README\?$/);
   assert.doesNotMatch(JSON.stringify(sent), /<thread/, "no fresh agent's reading of the thread");
   assert.deepEqual(/** @type {any} */ (after.registry.get(id)).exchanges.map((/** @type {any} */ e) => [e.report, e.fresh]), [["FOUND THE LEAK", undefined], ["THE README IS FINE", undefined]]);
+});
+
+// (fails before: yes — saved workers lost the speed override of the row they started on)
+test("Codex speed is kept through a registry restart even after the row changes", async () => {
+  const store = threadStore();
+  let codexSpeed = "standard";
+  const context = { ...store, agentOf: () => "cx", settings: () => ({ subagents: { pool: [{ model: "cx/one", codexSpeed }] }, loop: { permissions: "edit" } }) };
+  const first = scripted(async () => ({ report: "FIRST" }), context);
+  const start = await first.registry.launch({ origin: "owner", chainId: "c1", prompt: "read it", description: "Read", deliver: false });
+  assert.ok(start.ok);
+  await start.done;
+  assert.equal(store.threads.get("c1")?.[0].codexSpeed, "standard");
+  codexSpeed = "fast";
+  let speed;
+  const after = scripted(async ({ id }) => {
+    speed = after.registry.hostOf(id)?.codexSpeed;
+    return { report: "AGAIN" };
+  }, context);
+  const next = after.registry.followUp(start.id, { prompt: "more?", chainId: "c1" });
+  assert.ok(next.ok);
+  await next.done;
+  assert.equal(speed, "standard");
 });
 
 // GitHub #7: the ceiling of its compaction line a sub-agent started under (`agentLoop.subagents.lineMost`) is kept with

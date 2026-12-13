@@ -25,7 +25,7 @@ import { h, morph, morphChildren, placeChildren, same, setHtml, standing } from 
 import { api } from "./lib/api.js";
 import { onBus } from "./lib/bus.js";
 import { pageShown, whenPageShown } from "./lib/page-shown.js";
-import { atWork, deskHidden, onConfigMoved, setDeskHidden, state } from "./state.js";
+import { atWork, deskHidden, listedProjectName, onConfigMoved, setDeskHidden, state } from "./state.js";
 import { thereLine, thereRowWords, thereState } from "./lib/threads-pane.js";
 import { sessionAge, rowMoment, timelineBucket, workingWords, fromAgentsWords, threadsNested, threadParent, threadOfWords, THREAD_STEPS, threadsBelow, threadPlaces, threadsFolded, threadsFinished, finishedWords, firstMessageName, whereLine, apartMark, placeSaid, localProject, chipProject, branchWords, placeName, sideChatsUnder, projectCountWords } from "./lib/labels.js";
 import { ICONS, glyphOf, icon } from "./lib/icons.js";
@@ -59,6 +59,7 @@ import { tourNotice } from "./lib/tour-notice.js";
 import { movedNotice } from "./lib/moved-notice.js";
 import { comboOf } from "./shortcuts.js";
 import { archiveChat } from "./archive-chat.js";
+import { createProjectMoves } from "./move-project.js";
 import { threadsBackWords } from "./lib/thread-archive.js";
 import { HOST, confirmHostProject } from "./lib/host-profile.js";
 
@@ -138,6 +139,7 @@ export const VIEW_ONLY_BAR_WORDS = "This device is view-only: it reads this Fila
  * @param {HTMLElement} host
  * @param {{ onNew: () => void, onOpen: (session: any) => void, onSelectChat: (id: string) => void,
  *   onChanged: () => void, onReveal?: () => void,
+ *   onProjectMove?: (r: any) => void, movePending?: (id: string) => boolean,
  *   onAddProject?: () => void, onRename?: (s: any, title: string) => void, onToast?: (msg: string, kind?: string) => void,
  *   onForkSession?: (s: any) => void, onLoadSession?: (s: any) => void, onSearch?: () => void, onSettings: () => void,
  *   onLibrary?: (page: "agents" | "skills" | "memory" | "artifacts" | "plugins" | "accounts") => void, onSpace?: (project: string, tab?: string) => void,
@@ -500,7 +502,36 @@ export function createSidebar(host, cb, rail = null) {
     : null;
   /** Another machine's chat shown in place beside the bar (lib/desk-guest.js): its row is the mark, no chat of this computer's. @type {{ machine: string, chain: string | null } | null} */
   let guestAt = null;
+  const moves = createProjectMoves({
+    allowed: () => !HOST.project && !cb.viewOnly?.() && !showArchived,
+    session: (id) => sessionOf(id) || listedWhole.get(id),
+    spaces: () => new Set(ownSpaces.map((s) => s.project)),
+    menu: chatMenu,
+    pending: (id) => !!(cb.movePending?.(id) || chatByChain(id)?.queue?.items?.length),
+    moved: (r, submitted) => {
+      const row = sessionOf(r.id) || listedWhole.get(r.id);
+      const apply = row && row === submitted && row.project === r.from;
+      if (apply) {
+        const filed = { ...row, project: r.to, projectName: r.name, cwd: r.cwd, projectMove: r.undo };
+        state.sessions = state.sessions.map((s) => s.id === r.id ? filed : s);
+        listedWhole.set(r.id, filed);
+        mergedAt.set(r.id, { ask: ++asks, row: filed, side: false });
+        askedAlone.delete(r.id);
+      }
+      // The change feed can have drawn the destination already while the dialog still held focus.
+      if (apply || row?.project === r.to) {
+        if (!row.pinned && !now.stands(r.id)) openState.set(r.to, true);
+        draw();
+        if (document.activeElement === document.body) refocus(`chat:${r.id}`);
+      }
+      cb.onProjectMove?.(r);
+      // A newly created destination needs its project row too. Supersede any list from before it existed.
+      if (!projectIds().has(r.to)) void load(query);
+      else chatsMoved([r.id]);
+    },
+  });
   const now = createNow({
+    moveRow: moves.row,
     chats: chatFacts,
     ...(scope === null ? {} : { shows: inScope }),
     unread: () => new Set([...state.unreadChains, ...(state.sessions || []).filter((s) => s.unread).map((s) => String(s.id))]),
@@ -781,7 +812,7 @@ export function createSidebar(host, cb, rail = null) {
     // server's until that turn ends (the owner's report of 11-07), as its row under Projects and the header read it.
     const title = s?.title || c?.title || (c && c.kind !== "open" ? typedTitle(c) : "") || s?.preview || (c ? typedTitle(c) : "") || "untitled";
     // Its project as the bar groups it, never its worktree's folder's name (`chipProject`).
-    const project = chipProject(s, c, state.sessions || [], state.projects || []);
+    const project = s?.project && s.project === state.outsideProject?.id ? "No Project" : chipProject(s, c, state.sessions || [], state.projects || []);
     // A thread on another machine's stand-in (`there`): where it runs and its state there, which Now's rows say (lib/now.js
     // `thereFact`), and none of the folder its lead works in, which its record keeps.
     const there = s?.there || null;
@@ -888,7 +919,8 @@ export function createSidebar(host, cb, rail = null) {
     ], { anchor, side: "bottom", align: "end", width: 220 });
   };
 
-  const scrollRegion = h("div", { class: "sess-scroll" }, nowTop, list, nowBottom);
+  const scrollRegion = h("div", { class: "sess-scroll", ondragover: moves.over, ondrop: moves.over, ondragleave: moves.leave },
+    moves.strip, nowTop, list, nowBottom);
   /** The layer the bar's moves fly on, over both lists (bar-flight.js). */
   const fly = h("div", { class: "lb-fly", "aria-hidden": "true" });
   // The top fade reads as a smudge when the list rests at its top — it switches on with the first scroll.
@@ -1248,6 +1280,7 @@ export function createSidebar(host, cb, rail = null) {
     const askedAt = Date.now();
     const ask = ++asks;
     wholeAsk = ask;
+    query = q;
     /** The chats read alone since this read was asked (`loadEnded`): their rows here may be older than the ones drawn. */
     let late = /** @type {[string, Merged][]} */ ([]);
     try {
@@ -1260,6 +1293,7 @@ export function createSidebar(host, cb, rail = null) {
         // A search or the Archived view lists the chats alone; a team's chats stand under theirs in the list of all.
         q || showArchived ? null : api(inScopeRead("/memory/sessions?limit=100&kind=team")).catch(() => null),
       ]);
+      if (ask !== wholeAsk) return;
       state.sessions = r.sessions || [];
       // A name the side model gave after this read was asked: the read may hold the name before it, which never stands.
       for (const s of state.sessions) {
@@ -1280,15 +1314,18 @@ export function createSidebar(host, cb, rail = null) {
       state.sessionsLoadedAt = Date.now();
       if (p) {
         const all = /** @type {any[]} */ (p.projects || []);
+        state.outsideProject = all.find((x) => x.outside) || null;
         state.projects = all.filter((x) => !x.archived);
         archivedProjects = new Set(all.filter((x) => x.archived).map((x) => String(x.id)));
       }
       if (showArchived && archivedProjects.size && !scope) {
         const seen = new Set(state.sessions.map((s) => s.id));
         const more = await Promise.all([...archivedProjects].map((id) => api(`${base}&archived=all&project=${encodeURIComponent(id)}`).catch(() => null)));
+        if (ask !== wholeAsk) return;
         for (const m of more) for (const s of m?.sessions || []) if (!seen.has(s.id)) { seen.add(s.id); state.sessions.push(s); }
       }
     } catch (e) {
+      if (ask !== wholeAsk) return;
       loadFailed = `the sessions list failed: ${String(/** @type {any} */ (e)?.message || e)}`;
       draw();
       return;
@@ -1932,10 +1969,10 @@ export function createSidebar(host, cb, rail = null) {
       for (const h of rows) {
         if (newer(h.chainId)) continue;
         const prev = state.holders.get(h.chainId) || null;
-        if (!prev || prev.window !== h.window) moved.add(h.chainId);
+        if (!prev || prev.window !== h.window || prev.projectMove !== h.projectMove) moved.add(h.chainId);
         // Its phase too (what the turn does before its request goes): the open chat's live turn is set right by it where
         // the feed dropped the word that ended one (app.js `resyncHolder`).
-        state.holders.set(h.chainId, { window: h.window, client: h.client, label: h.label, since: h.since, own: h.own || null, phase: h.phase || null });
+        state.holders.set(h.chainId, { window: h.window, ...(h.projectMove ? { projectMove: true } : {}), client: h.client, label: h.label, since: h.since, own: h.own || null, phase: h.phase || null });
       }
       if (moved.size) {
         patchChats(moved);
@@ -2161,7 +2198,7 @@ export function createSidebar(host, cb, rail = null) {
                 : null);
     const facts = chatCardFacts({
       name: `${s.fork || s.kind === "fork" ? "⑂ " : ""}${labelOf(s, chat)}`,
-      project: placeName(String(s.projectName || s.cwd || "")),
+      project: placeName(String(listedProjectName(s) || s.cwd || "")),
       at: Number(s.lastAt) || null,
       turns: Number(s.turns) || 0,
       on,
@@ -2248,6 +2285,7 @@ export function createSidebar(host, cb, rail = null) {
       pinned: !!s.pinned,
       // No Pin on a view-only device's page: it writes the chat's settings.
       pin: !cb.viewOnly?.(),
+      movable: moves.eligible(s),
       label,
       step,
       threadOf: step && !at?.deep ? "" : threadOfWords(s, sessionsIndex()),
@@ -2267,7 +2305,7 @@ export function createSidebar(host, cb, rail = null) {
       apart,
       two: twoLine(s, { busy, paused, failed: !!failed, unread: !!unread, again }, where),
       timeline: !!o.timeline,
-      proj: s.projectName || s.cwd || "",
+      proj: listedProjectName(s) || s.cwd || "",
       when: s.when ?? null,
     };
   }
@@ -2379,7 +2417,9 @@ export function createSidebar(host, cb, rail = null) {
       })
       : null;
 
+    const move = f.movable ? moves.row(f.id) : null;
     const row = h("div", {
+      ...move?.attrs,
       class: `sess-row ${f.pinned ? "pinned" : ""} ${f.current ? "current" : ""} ${f.timeline ? "tl" : ""} ${where ? "where" : ""} ${f.from || f.threadOf || f.there ? "from" : ""} ${twoText && !f.timeline ? "has-two" : ""}${f.step ? " is-thread" : ""}${fold ? " is-lead" : ""}${f.mark.badge === "unr" ? " unr" : ""}`,
       role: "button",
       tabindex: "0",
@@ -2396,6 +2436,11 @@ export function createSidebar(host, cb, rail = null) {
       },
       onkeydown: (/** @type {KeyboardEvent} */ e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); /** @type {HTMLElement} */ (e.currentTarget).click(); }
+        else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          e.preventDefault();
+          const s = sOf();
+          if (s) chatMenu(s, /** @type {HTMLElement} */ (e.currentTarget));
+        }
         // A lead's threads open on → and fold on ←, as a tree's branch does, beside its chevron (the owner's of 12-02).
         else if (fold && e.target === e.currentTarget && (e.key === "ArrowRight" || e.key === "ArrowLeft") && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
           if (fold.open === (e.key === "ArrowLeft")) {
@@ -2415,7 +2460,7 @@ export function createSidebar(host, cb, rail = null) {
         const s = sOf();
         if (s) chatMenu(s, /** @type {HTMLElement} */ (e.currentTarget));
       },
-    }, leadSlot, body, marks, age, f.pin ? pin : null, chevron);
+    }, leadSlot, body, marks, age, f.pin ? pin : null, chevron, move?.button);
     hoverCard(row, { build: () => cardOf(sOf()), beside: cardBeside });
     return row;
   }
@@ -2479,6 +2524,7 @@ export function createSidebar(host, cb, rail = null) {
     menu([
       { label: s.pinned ? "Unpin" : "Pin", icon: "pin", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: !s.pinned } } } }).then(() => load(query)).catch((e) => cb.onToast?.(errOf(e), "err")) },
       { label: "Rename…", icon: "pencil", onClick: () => renameChat(s) },
+      ...moves.items(s),
       // Archive asks first where the chat has threads, whether they go with it (archive-chat.js); Unarchive brings back
       // the threads its Archive all archived with it, and says so (`threadsBack`), and each folder git did not make again
       // (`foldersNotMade`).
@@ -2578,12 +2624,12 @@ export function createSidebar(host, cb, rail = null) {
     if (scope) byProject.set(scope.id, { id: scope.id, name: scope.name, cwd: scope.cwd, lastSeen: 0, rows: [] });
     for (const p of state.projects || []) {
       if (!p?.id || p.id === "none" || (scope && p.id !== scope.id)) continue;
-      byProject.set(p.id, { id: p.id, name: p.name || p.cwd || p.id, cwd: p.cwd || "", lastSeen: p.last_seen || 0, rows: [] });
+      byProject.set(p.id, { id: p.id, name: p.outside ? "No Project" : p.name || p.cwd || p.id, cwd: p.cwd || "", lastSeen: p.last_seen || 0, rows: [] });
     }
     for (const s of sessions) {
       // Kept to one project, every chat the list shows stands in its group (`rowInScope`).
       const key = scope ? scope.id : s.project || "none";
-      if (!byProject.has(key)) byProject.set(key, { id: key, name: s.projectName || s.cwd || "(no folder)", cwd: s.cwd || "", lastSeen: 0, rows: [] });
+      if (!byProject.has(key)) byProject.set(key, { id: key, name: listedProjectName(s) || s.cwd || "(no folder)", cwd: s.cwd || "", lastSeen: 0, rows: [] });
       byProject.get(key).rows.push(s);
     }
     const groups = [...byProject.values()];
@@ -2669,7 +2715,7 @@ export function createSidebar(host, cb, rail = null) {
     const body = h("div", { class: "sess-group-body" });
     const leaf = own ? own.name : (g.name || "").split(/[\\/]/).pop() || g.name;
     // Its folder in its chip's colour: the chip a row of it shows in Now, named as Now names it.
-    const named = placeName(String(g.rows[0]?.projectName || g.rows[0]?.cwd || g.name || ""));
+    const named = placeName(String((g.rows[0] && listedProjectName(g.rows[0])) || g.rows[0]?.cwd || g.name || ""));
     const remembered = openState.get(g.id);
     // Its chats at home: not one that stands in Now, nor a pinned one, which stands under Pinned. Its count is those, what
     // it opens to, and its tooltip says where the rest stand (the Designer's of 10-27, on the Hunter's find).
@@ -2685,6 +2731,7 @@ export function createSidebar(host, cb, rail = null) {
       const mark = foldedMark(home);
       return h("summary", {
         "data-flip": `project:${g.id}`,
+        "data-move-to": own ? null : g.id,
         "aria-label": [leaf, ...(own ? [] : counted.split(" · ")), ...(mark ? [String(mark.getAttribute("title"))] : [])].join(", "),
         // Right-click: its ⋯'s menu (10-29: Make a Space is there).
         oncontextmenu: (/** @type {MouseEvent} */ e) => {

@@ -240,9 +240,9 @@ export function observeRatio(upstreamId, model, estimate, actualTokens) {
   saveSoon();
 }
 
-/** Where a coding agent's starts are kept: its upstream and the folder its sessions open in, as one spelling. */
-const startsKey = (/** @type {string} */ upstreamId, /** @type {string} */ cwd) =>
-  `${String(upstreamId || "").toLowerCase()}::own::${String(cwd || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()}`;
+/** Where a coding agent's starts are kept: its upstream, model and the folder its sessions open in, as one spelling. */
+const startsKey = (/** @type {string} */ upstreamId, /** @type {string} */ cwd, model = "") =>
+  `${String(upstreamId || "").toLowerCase()}::own::${model ? JSON.stringify(model) + "::" : ""}${String(cwd || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()}`;
 
 /**
  * A coding agent's own share from its fresh sessions' starts: the line `first = own + scale × sent` through them,
@@ -272,13 +272,13 @@ export function ownFit(list) {
 
 /**
  * A coding agent's session new to it began: what its first request held, by its own count, and what Filament sent
- * in it, by Filament's estimate. Kept by agent and folder, the newest `STARTS_KEPT`.
+ * in it, by Filament's estimate. Kept by agent, model and folder, the newest `STARTS_KEPT`.
  * @param {string} upstreamId @param {string | null | undefined} cwd @param {number} first @param {number} sent
  */
-export function observeAgentStart(upstreamId, cwd, first, sent) {
+export function observeAgentStart(upstreamId, cwd, first, sent, model = "") {
   if (!file || !upstreamId || !(Number(first) > 0) || !(Number(sent) >= 0)) return;
   load();
-  const k = startsKey(upstreamId, String(cwd || ""));
+  const k = startsKey(upstreamId, String(cwd || ""), model);
   const at = Date.now();
   starts[k] = { starts: [...(starts[k]?.starts || []), { first: Math.round(Number(first)), sent: Math.round(Number(sent)), at }].slice(-STARTS_KEPT), at };
   const keys = Object.keys(starts);
@@ -293,10 +293,10 @@ export function observeAgentStart(upstreamId, cwd, first, sent) {
  * A coding agent's own share in a folder, as its starts there tell it (`ownFit`); null where none was kept.
  * @param {string} upstreamId @param {string | null | undefined} cwd
  */
-export function agentOwn(upstreamId, cwd) {
+export function agentOwn(upstreamId, cwd, model = "") {
   if (!file || !upstreamId) return null;
   load();
-  return ownFit(starts[startsKey(upstreamId, String(cwd || ""))]?.starts || []);
+  return ownFit(starts[startsKey(upstreamId, String(cwd || ""), model)]?.starts || []);
 }
 
 /**

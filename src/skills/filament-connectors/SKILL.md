@@ -30,6 +30,13 @@ skills: the skill **filament-tools**. A project's connectors in its Space: **fil
 
 ## Connectors
 
+- Import keeps connectors declared off switched off. A plugin can have several connectors with independent switches.
+  Use the connector's **Where** to change it. **Reset** keeps the account, note and loading choice. When two
+  declarations shared an ambiguous switch, each starts off until you choose it individually.
+- On a startup warning, **Open connector** opens that chat's connector. Look for a missing program, folder, required
+  file or connection provided by Codex Desktop. Correct the cause on the machine running the chat. **Test** or
+  **Test again** checks a runnable connector once. **Disable for** the named place switches off that connector.
+  An unconfirmed launcher may still work. Check the plugin's instructions before testing it.
 - **Import from other apps…** (Claude Desktop's, Cursor's and Codex's) and **Add connector** stand by the title.
 - **Add a connector** searches what the marketplaces on this computer list, those Claude Code installed first; with
   none, one press fetches Anthropic's. **Add** installs its plugin and turns it on for the place its head names
@@ -121,7 +128,8 @@ See `docs/mcp-events.md` for the client protocol and replay limits.
   off where it is off: its Where button turns it on or off, and ⋯ › **Remove…** uninstalls it. **On this
   computer** counts the plugins your other apps (Claude Code, Claude Desktop, Codex) have that you could add, **See
   them** leading there; **Get plugins** stands by the title. The two tabs keep up with each other: a plugin installed,
-  switched or given its values shows under Connectors at once, and a connector switched there shows under Plugins.
+  switched or given its values shows under Connectors at once. A connector with its own switch can stay off
+  while the rest of its plugin works.
 - **Get plugins**: where plugins come from in a column (**On this computer**, each marketplace Claude Code uses,
   Anthropic's directory, Codex's, yours), each with how many it lists or why it cannot be read. On the right, a card a
   plugin with what it brings: *Installed* and **Open** for one you have, else **Add…**, which opens the install sheet
@@ -145,7 +153,8 @@ See `docs/mcp-events.md` for the client protocol and replay limits.
 ## From a shell
 
 For the person: `filament library connectors` lists what reaches every chat (`--chat <id>` or `--project <folder>` for
-one place), `show <name>` one, its env's and headers' values never shown.
+one place). `filament library connectors show <name> --chat <id>` gives its startup status without printing
+environment or header values. Use `off <name> --chat <id>` to disable only that connector in one chat.
 
 - `add <name> --command <program> --args a,b` (the program alone, its arguments in `--args`; or `--url <address>`,
   `--type sse`; `--note <words>`; `--tools-off a,b`) adds one. Its env and headers, which may hold keys, go on stdin

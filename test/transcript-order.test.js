@@ -156,7 +156,7 @@ test("the timeline adds the summary only when the turn has settled, anchors read
   const src = readFileSync("src/ui/harness/conversation/timeline.js", "utf8");
   assert.match(src, /kind: "files"/, "the summary is its own segment kind");
   assert.match(src, /if \(!live && \(snaps\.length \|\| files\.length\)\)/, "no summary while the turn streams");
-  assert.match(src, /boxSteers\(\/\*\* @type \{any\[\]\} \*\/ \(turn\.steers\), live\)/, "the bottom box holds only what still waits while live");
+  assert.match(src, /boxSteers\(\/\*\* @type \{any\[\]\} \*\/ \(turn\.steers\), live, turn\.steerMove\)/, "the bottom box holds pending messages while live and shows the transfer receipt");
   const from = src.indexOf("async finish(live, status)");
   const fin = src.slice(from, src.indexOf("enrich(); // the reply's last fence", from));
   assert.match(fin, /api_\.placeCards\(turn\)/, "finish re-places the cards: the summary appears, inline steers move into the settled box");

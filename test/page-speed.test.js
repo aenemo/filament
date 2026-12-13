@@ -87,6 +87,13 @@ function painterOf({ cost = 1, theme = () => "github-dark" } = {}) {
   return { painter, w };
 }
 
+test("a draft on its own does not load the syntax highlighter", async () => {
+  let loads = 0;
+  const painter = createFencePainter({ load: async () => { loads++; return null; }, parse: () => null, theme: () => "github-dark" });
+  await painter.paint(rootOf([fence("Subject: Example", "draft", 1, [])]));
+  assert.equal(loads, 0);
+});
+
 // (fails before: yes — every switch coloured each fence of the chat again, in one task)
 test("a fence drawn again is coloured from what was kept: shiki colours each code once", async () => {
   const { painter, w } = painterOf();

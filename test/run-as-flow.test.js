@@ -5,7 +5,7 @@
 // tool's words are flow-tool.test.js's.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { flowOfferEl } from "../src/ui/harness/conversation/turn.js";
+import { flowEl, flowOfferEl } from "../src/ui/harness/conversation/turn.js";
 import { transcriptTurns } from "../src/ui/harness/conversation/history.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 
@@ -22,7 +22,7 @@ describe("Run as a flow on the page", () => {
     /** @type {string[]} */
     const pressed = [];
     const el = /** @type {any} */ (flowOfferEl({ flowOffer: true, status: "done", userText: "  plan it, then build it, then review it " }, (w) => pressed.push(w)));
-    assert.equal(el.textContent, "Run as a flowYour agent offers to draw your message as a flow");
+    assert.equal(el.textContent, "Run as a workflowYour agent offers to draw your message as a workflow");
     el.querySelector(".zc-btn").dispatch("click");
     assert.deepEqual(pressed, ["plan it, then build it, then review it"]);
     const none = (/** @type {any} */ turn) => flowOfferEl(turn, () => {});
@@ -30,6 +30,15 @@ describe("Run as a flow on the page", () => {
     assert.equal(none({ flowOffer: true, status: "error", userText: "plan it" }), null, "failed");
     assert.equal(none({ flowOffer: true, status: "done", stopped: { by: "you" }, userText: "plan it" }), null, "stopped");
     assert.equal(none({ flowOffer: true, status: "done", userText: "(attachments)" }), null, "no words of the person's");
+  });
+
+  test("older requests keep the original words and a neutral draft badge", () => {
+    const words = "Check the Flow page and keep /flow in the examples.";
+    const user = { role: "user", content: [{ type: "text", text: "[Filament: the developer typed /flow: …]" }, { type: "text", text: words }] };
+    const [turn] = transcriptTurns({ turns: [{ n: 1, turnId: 1, requestIds: [], user, work: [], deliveries: 1, flow: true }] });
+    assert.equal(turn.userText, words);
+    assert.equal(flowEl(turn)?.textContent, "Workflow draft requested");
+    assert.equal(flowEl({}), null);
   });
 
   test("a reload draws it from the transcript's row", () => {

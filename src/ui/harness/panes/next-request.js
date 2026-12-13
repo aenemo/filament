@@ -1,7 +1,7 @@
 // @ts-check
 // The Next request pane (proposal_ux §4.11, M5): what the next message sends, part by part and turn by turn — the
 // pre-send inspector the Session inspector's Context Map began (R1). Its parts bar is the compose answer's own figures
-// (`/compose?dry=1`, the page's cached preview): Filament's part (its prompt and tools), the conversation as it would be
+// (`/compose?dry=1`, the page's cached preview): Filament's part (its prompt, tools and any Goal instructions), the conversation as it would be
 // sent, and your draft as you type it, on the window's scale with the compaction line. Its turns are the map's stack —
 // each earlier turn with how it is sent and its snippet, a turn under a compaction's summary banded — with the
 // draft as a ghost at the top. Dry-run shows the request message by message, nothing sent.
@@ -26,7 +26,7 @@ import { releasesWithChat } from "../lib/release.js";
 
 /** The parts of the next request, each in the colour the Context widget gives its kind. */
 const PARTS = Object.freeze([
-  { key: "fixed", label: "Filament's part", title: "The loop's prompt and its tools", color: "var(--color-sys-gray)" },
+  { key: "fixed", label: "Filament's part", title: "The loop's prompt, tools and any Goal instructions", color: "var(--color-sys-gray)" },
   { key: "conversation", label: "The conversation", title: "The earlier turns, each in the form it is sent in", color: "var(--color-sys-blue)" },
   { key: "draft", label: "Your draft", title: "What you are typing, estimated as you type", color: "var(--color-sys-orange)" },
 ]);

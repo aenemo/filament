@@ -108,6 +108,50 @@ test("writeSummary forks the warm cache only when the summary stands for the who
   assert.equal(forks.length, 1);
 });
 
+test("one transfer pass can write multiple slices", async () => {
+  const turns = turnsOf(4, { finalBig: 3800 });
+  const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });
+  const order = [];
+  const r = rig({ turns, sliceConfig: { maxSliceTokens: 2000 }, sliceSummarize: async () => {
+    order.push("slices");
+    return { text: "SLICED SUMMARY", calls: 3 };
+  } });
+  const out = await r.compactor.run({
+    chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000), trigger: "line",
+    transfer: (model) => { order.push(model); return { message: "Making room" }; },
+  });
+  assert.equal(out.ok, true);
+  assert.deepEqual(order, ["m", "slices"]);
+  assert.match(out.note, /in 3 slices/);
+  assert.equal(r.calls.length, 0);
+});
+
+test("a spent transfer can still fold locally but cannot write after the destination changes", async () => {
+  const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });
+  const turns = turnsOf(4, { big: 12000 });
+  const r = rig();
+  const opts = { chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000),
+    trigger: /** @type {const} */ ("line"), transfer: () => "a writer already started", fallback: true };
+  const stale = await r.compactor.run({ ...opts, guard: () => "destination changed" });
+  assert.equal(stale.ok, false);
+  const local = await r.compactor.run(opts);
+  assert.equal(local.ok, true);
+  assert.equal(local.method, "fold");
+  assert.equal(r.calls.length, 0);
+});
+
+test("a transfer fork that really started cannot be retried or charged again over the transcript", async () => {
+  const writer = { model: "m", fork: true, why: "", cost: null };
+  let retry;
+  const r = rig({ subagents: { forkCall: async (/** @type {any[]} */ ...a) => {
+    retry = a[2].retry;
+    return { ok: false, error: "writer failed" };
+  } } });
+  await assert.rejects(r.compactor.writeSummary({ chain: CHAIN, list: turnsOf(2), lead: null, whole: true, writer, transfer: true }), /writer failed/);
+  assert.equal(retry, false);
+  assert.equal(r.calls.length, 0);
+});
+
 // (fails before: yes — a compaction said nothing of where it was, and its calls named no job, so its progress could not
 // be told from the session's other calls; HarnessV3-FailurePoints §5.1 item 3)
 test("each writer says its step, and its calls carry the compaction's job", async () => {
@@ -880,121 +924,11 @@ test("a coding agent's session too long for one call goes to the slice pass as i
   assert.match(ms[3].content[0].text, /⚙ read f2\.txt/);
 });
 
-/**
- * The copy's summary as the session service asks for it: weighed (`copyRead`), then written from what was weighed.
- * @param {ReturnType<typeof rig>} r @param {any} o
- */
-const copyBy = async (r, { turns, compactions, ...o }) =>
-  r.compactor.copy({ ...o, reads: await r.compactor.copyRead({ turns, compactions, measure: measureFor(o.doc, 200_000) }) });
-
-// (fails before: yes — where a coding agent handed no summary over, nothing wrote one for Filament's copy: it kept every turn)
-test("copy: a summary for Filament's copy alone — the summary before read whole, the turns since as their folds, all but the newest; no session moves, nothing is learned or brought back", async () => {
-  const doc = settingsFor({});
-  // Turns 4–7 outweigh the summary the copy stands on: a summary of them makes the copy smaller.
-  const turns = turnsOf(8, { big: 12000 });
-  /** @type {any[]} */
-  const learned = [];
-  const r = rig({ turns, agent: true, compacted: (/** @type {string} */ id) => (learned.push(id), { learning: false, why: "" }) });
-  const head = { id: 7, from_turn: 1, to_turn: 3, kind: "plain", method: "summary", text: `EARLIER ${"fact ".repeat(9000)}LAST-FACT`, detail: {} };
-  /** @type {any[]} */
-  const steps = [];
-  const on = { chain: CHAIN, doc, turns, compactions: [head], sessionModel: "claude/sonnet", why: /** @type {const} */ ("agent"), by: "Codex", fresh: () => [head], onStep: (/** @type {any} */ s) => steps.push(s.message) };
-  const out = await copyBy(r, on);
-  assert.equal(out.ok, true, out.error);
-  assert.deepEqual([out.fromTurn, out.toTurn, out.method, out.kind, out.model, out.how], [1, 7, "summary", "plain", "house-cheap", "call"]);
-  const read = String(r.calls[0].user);
-  assert.ok(read.includes("[The summary an earlier compaction wrote of turns 1–3]") && read.includes("LAST-FACT"), "the summary the copy stood on, to its end");
-  assert.ok(read.includes("## Turn 4") && read.includes("## Turn 7") && !read.includes("## Turn 8") && !read.includes("## Turn 3"), "turns 4–7: the newest stays as it was said");
-  assert.ok(read.includes("⚙ read f5.txt") && !read.includes("contents of file"), "as their folds: no tool output");
-  const row = r.rows[0];
-  assert.deepEqual([row.fromTurn, row.toTurn, row.kind, row.window, row.method, row.summaryText, row.attached], [1, 7, "plain", "harness", "summary", "THE SUMMARY", undefined]);
-  assert.deepEqual({ ...row.detail, before: 0, after: 0 }, { copy: "agent", by: "Codex", before: 0, after: 0, exact: false, model: "house-cheap", how: "call", ms: 0 });
-  assert.ok(row.detail.before > row.detail.after && row.detail.after > 0, "what it read and what it wrote");
-  assert.equal(learned.length, 0, "no learning run");
-  assert.match(out.note, /^compaction: turns 1–7 summarized for Filament's copy of the chat alone, by house-cheap — Codex compacted its own context and handed no summary over; the agent's own session goes on as it is, and a fresh one starts from this summary and the turns since$/);
-  assert.deepEqual(r.recorded.at(-1)[2].sub, "copy");
-  assert.deepEqual(steps, ["house-cheap writes the summary in one call"]);
-  // The line's: said so.
-  const line = rig({ turns, agent: true });
-  const lined = await copyBy(line, { ...on, compactions: [], fresh: () => [], why: "line", by: null });
-  assert.deepEqual([lined.ok && lined.fromTurn, lined.ok && lined.toTurn, line.rows[0].detail.copy, line.rows[0].detail.by], [1, 7, "line", undefined]);
-  assert.match(lined.ok ? lined.note : "", /by house-cheap — the copy passed the session's compaction line; /);
-});
-
-test("copy: nothing is written where the copy moved on meanwhile, where there is nothing but the newest turn, with no model, or once stopped", async () => {
-  const doc = settingsFor({});
-  const turns = turnsOf(5);
-  const on = (/** @type {any} */ o = {}) => ({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "claude/sonnet", why: /** @type {const} */ ("agent"), by: "Codex", fresh: () => [], ...o });
-  // The person compacted while it wrote: their summary reaches those turns.
-  const moved = rig({ turns, agent: true });
-  const late = await copyBy(moved, on({ fresh: () => [{ id: 9, from_turn: 1, to_turn: 5, text: "THEIRS", method: "summary", detail: {} }] }));
-  assert.deepEqual([late.ok, late.status, late.error, moved.rows.length, moved.calls.length], [false, 409, "Filament's copy starts after turn 5 by now: nothing was written", 0, 1]);
-  // A head behind these turns does not stand in the way.
-  const behind = rig({ turns, agent: true });
-  assert.equal((await copyBy(behind, on({ fresh: () => [{ id: 9, from_turn: 1, to_turn: 2, text: "OLDER", method: "summary", detail: {} }] }))).ok, true);
-  // One finished turn since the copy's start: it stays, and no model is asked.
-  const one = rig({ turns, agent: true });
-  const none = await copyBy(one, on({ compactions: [{ id: 1, from_turn: 1, to_turn: 4, text: "S", method: "summary", detail: {} }] }));
-  assert.deepEqual([none.ok, none.status, one.calls.length], [false, 409, 0]);
-  assert.match(none.error, /^nothing for the copy's summary to stand for: its newest finished turn stays as it was said/);
-  // No model named and none of memory's: the session's own agent stands in for none.
-  const mute = rig({ turns, agent: true, summarizer: "" });
-  const lacking = await copyBy(mute, on());
-  assert.deepEqual([lacking.ok, lacking.status, mute.rows.length], [false, 400, 0]);
-  assert.match(lacking.error, /^no model to summarize with: name one in context\.compaction\.model \(a coding agent's model writes it too/);
-  // Stopped while it wrote; a writer that fails; an empty summary.
-  const stop = new AbortController();
-  const stopped = rig({ turns, agent: true, answer: async () => (stop.abort(), "TOO LATE") });
-  assert.deepEqual(await copyBy(stopped, on({ signal: stop.signal })), { ok: false, status: 409, error: "stopped before anything was written" });
-  assert.equal(stopped.rows.length, 0);
-  const failing = rig({ turns, agent: true, answer: async () => { throw new Error("upstream 500"); } });
-  assert.deepEqual(await copyBy(failing, on()), { ok: false, status: 502, error: "the compaction model (house-cheap) failed: upstream 500" });
-  const empty = rig({ turns, agent: true, answer: async () => "" });
-  assert.deepEqual(await copyBy(empty, on()), { ok: false, status: 502, error: "the compaction model (house-cheap) returned an empty summary" });
-});
-
-// (fails before: yes — the review of own-span: a head the agent made after turn 4, keeping that turn's end, ends at turn
-// 4, so the copy was judged to start after it, and the summary written of what the copy keeps of turn 4 was thrown away)
-test("copy: a head that keeps a turn's end from a cut does not stand in the way of a summary of that turn's rest", async () => {
-  const doc = settingsFor({});
-  const head = { id: 9, from_turn: 1, to_turn: 4, text: "MINE", method: "own", kind: "manual", detail: { by: "Claude Code", kept: { turn: 4, cutAfter: "t4" } } };
-  // As the session service reads them (`adaptForCompose`): the copy's turns, turn 4 from its cut on.
-  const turns = copyTurns([...turnsOf(3), turn(4, { finalBig: 60_000 }), turn(5)], [head]);
-  const r = rig({ turns, agent: true });
-  const out = await copyBy(r, { chain: CHAIN, doc, turns, compactions: [head], sessionModel: "claude/sonnet", why: "line", fresh: () => [head] });
-  assert.deepEqual([out.ok, out.ok && out.fromTurn, out.ok && out.toTurn, r.rows.length], [true, 1, 4, 1], out.ok ? "" : out.error);
-  const read = String(r.calls[0].user);
-  assert.ok(read.includes("## Turn 4") && read.includes("Turn 4 done") && !read.includes("⚙ read f4.txt"), "what the copy keeps of turn 4: its answer, not the call the agent's summary stands for");
-});
-
-// (fails before: yes — the copy's summary was written whatever the turns weighed: on a live Codex session two turns
-// of ≈300 tokens became a summary of ≈900, at a model call)
-test("copy: written only where it makes the copy smaller — the turns it would stand for, as the copy holds them, weigh more than a summary would; under that the copy keeps them and no model is asked", async () => {
-  const doc = settingsFor({});
-  const weigh = (/** @type {any[]} */ turns, /** @type {any[]} */ compactions = [], d = doc) => rig({ turns, agent: true }).compactor.copyRead({ turns, compactions, measure: measureFor(d, 200_000) });
-  // Five turns of a few words: turns 1–4 weigh less than the 1,000 tokens a summary is guessed to run at the least.
-  const small = turnsOf(5, { big: 0 });
-  const light = await weigh(small);
-  assert.ok(light);
-  assert.deepEqual([light.list.map((/** @type {any} */ t) => t.n), light.out, light.worth, light.stands > 0 && light.stands < 1000], [[1, 2, 3, 4], 1000, false, true]);
-  const r = rig({ turns: small, agent: true });
-  const kept = await copyBy(r, { chain: CHAIN, doc, turns: small, compactions: [], sessionModel: "claude/sonnet", why: "agent", by: "Codex", fresh: () => [] });
-  assert.deepEqual([kept.ok, kept.status, r.calls.length, r.rows.length], [false, 409, 0, 0]);
-  assert.equal(kept.error, `Filament's copy keeps its turns: the turns it would stand for weigh ≈${light.stands.toLocaleString()} tokens there, no more than a summary would (≈1,000) — Filament writes the copy's summary once they weigh more`);
-  // The same turns holding their tool output (Whole): they outweigh a summary.
-  const heavy = await weigh(turnsOf(5));
-  assert.ok(heavy && heavy.worth && heavy.stands > 1000, JSON.stringify([heavy?.stands, heavy?.out]));
-  // Weighed as the copy holds them: the same turns a fold compaction folded weigh a few words each, and are kept.
-  const marks = turnsOf(5).map((t, i) => (i < 4 ? { ...t, meta: { ...t.meta, compacted: { shape: "fold", id: 2, at: 1 } } } : t));
-  const asFolds = await weigh(marks, [{ id: 2, from_turn: 1, to_turn: 4, kind: "manual", method: "fold", text: null, detail: {} }]);
-  assert.deepEqual([asFolds?.worth, (asFolds?.stands ?? 0) < heavy.stands], [false, true]);
-  // A summary is guessed to run as the session's earlier ones did: the turns since must outweigh that.
-  const head = { id: 1, from_turn: 1, to_turn: 1, kind: "plain", method: "summary", text: "fact ".repeat(9000), detail: {} };
-  const after = await weigh(turnsOf(5), [head]);
-  assert.deepEqual([after?.list.map((/** @type {any} */ t) => t.n), after?.out, after?.worth], [[2, 3, 4], 9000, false]);
-  assert.equal((await weigh(turnsOf(5, { big: 20000 }), [head]))?.worth, true);
-  // Nothing but the newest turn: nothing to weigh.
-  assert.equal(await weigh(turnsOf(1)), null);
+test("legacy follow settings never enable a second writer for agent history", () => {
+  for (const follow of [undefined, true, false]) {
+    const doc = { context: { compaction: { follow } } };
+    assert.deepEqual(compactionSettingsOf(doc), compactionSettingsOf(null));
+  }
 });
 
 // ---- refusals: nothing half-written -------------------------------------------------------------------------------
@@ -1112,9 +1046,9 @@ test("each compaction written starts its learning run through memory, named by i
 });
 
 test("the settings read with their defaults and bounds; a summary's size is guessed from the session's own past summaries", () => {
-  assert.deepEqual(compactionSettingsOf(null), { method: "summary", writer: null, instantTokens: 20000, agent: "suggested", resumeQuestion: true, changeQuestion: true, follow: true });
+  assert.deepEqual(compactionSettingsOf(null), { method: "summary", writer: null, instantTokens: 20000, agent: "suggested", resumeQuestion: true, changeQuestion: true });
   // A retired keepWhole an older layer keeps is read as nothing (core/retired-knobs.js).
-  assert.deepEqual(compactionSettingsOf({ context: { compaction: { method: "fold", keepWhole: 99, writer: "model", instantTokens: -5, agent: "own", resumeQuestion: false, changeQuestion: false, follow: false } } }), { method: "fold", writer: "model", instantTokens: 0, agent: "own", resumeQuestion: false, changeQuestion: false, follow: false });
+  assert.deepEqual(compactionSettingsOf({ context: { compaction: { method: "fold", keepWhole: 99, writer: "model", instantTokens: -5, agent: "own", resumeQuestion: false, changeQuestion: false, follow: false } } }), { method: "fold", writer: "model", instantTokens: 0, agent: "own", resumeQuestion: false, changeQuestion: false });
   // Values no layer holds any more read as their defaults, with no conversion (the owner's rules of 10-31).
   const gone = compactionSettingsOf({ context: { compaction: { method: "trim", writer: "auto", target: 30 } } });
   assert.deepEqual([gone.method, gone.writer, "target" in gone, "tailPercent" in gone], ["summary", null, false, false]);

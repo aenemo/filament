@@ -313,7 +313,7 @@ export const LISTED_KINDS = Object.freeze(["interactive", "fork"]);
 export const SEARCH_KINDS = Object.freeze(["interactive", "fork", "subagent"]);
 // The keys of a chat's meta its row in the session list reads (`sessions`), each taken out alone: a list reads fifty
 // chats, and each one's meta grows with it.
-const LISTED_META = Object.freeze(["lastLearn", "namedApart", "cwd", "places", "import", "pinned", "archived", "unread", "fork", "agentDevice", "agentFrom", "agentLead", "craft", "beside", "ranOn", "remoteThread"]);
+const LISTED_META = Object.freeze(["native", "projectChange", "lastLearn", "namedApart", "cwd", "places", "import", "pinned", "archived", "unread", "fork", "agentDevice", "agentFrom", "agentLead", "craft", "beside", "ranOn", "remoteThread"]);
 /**
  * What a row of the person's list shows of the chat on another machine whose agents started this one as its thread
  * (`agentLead`, http/admin/sessions.js): that chat's id there and its title (`lead`), and their Filament's id where they
@@ -1076,6 +1076,33 @@ export function reattachBlocks(format, body, blocksByHash, scan = null, kinds = 
     n += slotted(i, h, seen.get(h));
   }
   return n;
+}
+
+// A change rides the next message until a compaction moves the system pin. The same decision weighs and writes it.
+/** @param {any} goal @param {string} pin @param {{kind: string, text: string}[]} placed */
+function goalChange(goal, pin, placed) {
+  let told = pin;
+  for (const b of placed) if (b.kind === GOAL_BLOCK_KIND) told = goalOfNote(b.text);
+  return { told, text: goalNow(goal) === told ? "" : goalNoteText(goal, told) };
+}
+
+/** @param {string} text */
+const goalWeight = (text) => text ? est(memoryBlock(GOAL_BLOCK_KIND, text)) : 0;
+
+/** What prepare will add to this composition. A coding agent takes the current standing block alone.
+ * @param {any} goal @param {string | null} pin @param {any} blocks @param {any} body */
+export function goalTokens(goal, pin, blocks, body) {
+  const current = goalNow(goal);
+  if (!blocks) return goalWeight(current);
+  const pinned = pin ?? current;
+  /** @type {{kind: string, text: string}[]} */
+  const placed = [];
+  if (Object.values(blocks).some((b) => b.kind === GOAL_BLOCK_KIND)) {
+    const messages = body.messages.map((m) => m.role === "user" ? { ...m, content: Array.isArray(m.content) ? [...m.content] : m.content } : m);
+    reattachBlocks("anthropic", { messages }, blocks, null, new Set([GOAL_BLOCK_KIND]), placed);
+  }
+  const change = goalChange(goal, pinned, placed);
+  return goalWeight(pinned) + placed.reduce((sum, b) => sum + goalWeight(b.text), 0) + goalWeight(change.text);
 }
 
 /**
@@ -2401,7 +2428,7 @@ export class MemoryBrain {
     // stay out, and the exclusion lists. On a 3 MB body, ordering these first is the difference between touching the
     // conversation and not touching it at all.
     if (/^filament-/.test(String(headers["user-agent"] || ""))) return skip("Filament's own internal request");
-    // Purpose-tagged calls (engine consolidation, learning, trim slices, the assistant) are Filament's own traffic:
+    // Purpose-tagged calls (engine consolidation, learning, trim slices) are Filament's own traffic:
     // they never get situated, chained or captured. The accounting side (memoryFor) reads the same header.
     if (headers["x-filament-memory-purpose"]) return skip("Filament's own internal memory call");
     // A coding agent Filament launched (core/conversation.js `addsNothing`): its turn has memory's work already, so its model calls
@@ -2884,8 +2911,9 @@ export class MemoryBrain {
     /**
      * @type {{ chain: string, deferTo: string, chainKey: string, turn: number | null, turnN: number | null, newTurn: boolean, legWork?: any[],
      *   project: string, client: any, position: any, signals: Record<string, boolean>, briefing: number, injected: number, tokens: number,
-     *   ids: string[], tools: boolean, cue: string | null, notes: string[], muted: boolean, ms: number, composition: { briefing: number, goal: number },
-     *   goalInForce: string | null, briefingInForce: string | null, silent?: boolean, leftOut?: string, missed?: string, quiet?: boolean,
+     *   ids: string[], tools: boolean, cue: string | null, notes: string[], muted: boolean, ms: number, composition: { briefing: number, goal: number,
+     *   goalPin?: number, goalNoteChars?: number, goalHistoryChars?: number },
+     *   goalInForce: string | null, goalPlaced?: string, briefingInForce: string | null, silent?: boolean, leftOut?: string, missed?: string, quiet?: boolean,
      *   launchTurn?: number | null, conversation?: string, loopTurn?: number | null, finder?: Finder, goal?: boolean, rules?: number, loaded?: string }}
      */
     const out = {
@@ -3039,20 +3067,40 @@ export class MemoryBrain {
      * it sends carries (`goalOfNote`): accepted, its slice rewritten or closed since. Said once, on the person's newest
      * message — a client's own system message after it changes nothing — and kept beside its own block: every later request sends it again where it went out, and one
      * whose history lost that message (rewound, or sent again with other words) says it anew. A loop's tick, a quiet
-     * request and a tool leg say nothing — the person's next message says it. Answers what it weighs.
+     * request and a tool leg say nothing — the person's next message says it.
+     * @param {{ goal: string } | null} run
      */
-    const tellGoal = () => {
-      if (captureOnly || sit.quiet || !newestMsg || goesOn) return 0;
+    const tellGoal = (run) => {
+      const pin = this.applyGoal(sit, meta, chain.id, run);
       const now = goalNow(meta.goal);
-      let told = String(meta.goalPinned?.[windowOf(sit)]?.text || "");
-      for (const b of placedAgain) if (b.kind === GOAL_BLOCK_KIND) told = goalOfNote(b.text);
-      if (now === told) return 0;
-      const t = goalNoteText(meta.goal, told);
+      const { told, text: t } = goalChange(meta.goal, pin, placedAgain);
+      out.goalInForce = now;
+      out.goalPlaced = told;
+      // The loop measures the text of user messages. An outside client's history is measured as JSON
+      // and includes the system message too on the chat completions wire. Keep each overlap in its own units.
+      const count = (/** @type {string} */ text, system = false) => {
+        const block = memoryBlock(GOAL_BLOCK_KIND, text);
+        const weight = est(block);
+        const c = out.composition;
+        c.goal += weight;
+        if (system) c.goalPin = weight;
+        else {
+          c.goalPin ??= 0;
+          c.goalNoteChars = (c.goalNoteChars || 0) + block.length;
+        }
+        if (!system || sit.format !== "anthropic") c.goalHistoryChars = (c.goalHistoryChars || 0) + JSON.stringify(block).length - 2;
+        out.goal = true;
+      };
+      if (pin) count(pin, true);
+      for (const b of placedAgain) if (b.kind === GOAL_BLOCK_KIND) count(b.text);
+      if (!t || sit.quiet || !newestMsg || goesOn) return;
       const h = sit.scan ? sit.scan.hashAt(sit.newestIndex) : messageHash(newestMsg);
-      if (applyUserBlock(sit.body, newestNow(), t, GOAL_BLOCK_KIND, laterBlock(h, "standing"))) putBlock(h, t, GOAL_BLOCK_KIND);
+      if (!applyUserBlock(sit.body, newestNow(), t, GOAL_BLOCK_KIND, laterBlock(h, "standing"))) return;
+      putBlock(h, t, GOAL_BLOCK_KIND);
+      out.goalPlaced = now;
+      count(t);
       notes.push(`memory: the goal ${now ? (told ? "changed" : "is active") : "was closed"} — said on this message; the system prompt keeps the goal it went out with`);
       tr?.step("goal said on the message", { note: "changed since the system prompt went out; the system prompt takes it at the next compaction" });
-      return est(t);
     };
     // A chat Memory settings leave out has placed again what was placed in it while it was left out alone — the results of
     // its filament_recall calls (`recall`) — so its bytes stay what they went out as, and nothing memory placed before:
@@ -3197,9 +3245,7 @@ export class MemoryBrain {
         out.composition.briefing = est(briefingHere);
       } else if (chain.briefing && !captureOnly && !keepBriefing) notes.push(`memory: no briefing — the session turned it off (${carried ? "the one an earlier message carries stays there, as it went out" : "one built earlier is not placed"})`);
       if (!captureOnly) {
-        out.composition.goal = this.applyGoal(sit, meta, chain.id, runStood) + tellGoal();
-        if (out.composition.goal) out.goal = true;
-        out.goalInForce = goalNow(meta.goal);
+        tellGoal(runStood);
         out.briefingInForce = keepBriefing ? carried || (seated ? standing : "") : "";
       }
       out.tools = toolsOffered({ auto, meta, sit, chain, blocks, captureOnly });
@@ -3449,9 +3495,7 @@ export class MemoryBrain {
       if (!briefedNow) notes.push("memory: the briefing rides this message — the history no longer sends the one that carried it");
     }
     out.briefingInForce = briefingOff ? "" : carried || briefing;
-    out.composition.goal = this.applyGoal(sit, meta, chain.id, null) + tellGoal();
-    if (out.composition.goal) out.goal = true;
-    out.goalInForce = goalNow(meta.goal);
+    tellGoal(null);
 
     // 2. Per-turn block on the newest user message. With `memory.turnBlock: false` no new lookup runs, and the block
     // holds only what corrects what the session was shown; a block an earlier request stored for this same message
@@ -5522,7 +5566,7 @@ export class MemoryBrain {
    * the provider cached — the change is said on the person's next message (prepare's `tellGoal`), and the system prompt
    * takes it at the next compaction. A chain with no pin yet pins the goal as it stands, so the system prompt keeps the
    * bytes it went out with. Each window of the chain has a pin of its own, moved by its own compactions alone. A
-   * sub-agent's run places the goal it began with (`run`, `runStanding`). What it weighs, 0 where no goal is placed.
+   * sub-agent's run places the goal it began with (`run`, `runStanding`). Returns the pinned text, empty for none.
    * @param {any} sit @param {any} meta  the chain's meta, as this request read it: the pin is written into it too
    * @param {string} chainId @param {{ goal: string } | null} run
    */
@@ -5537,10 +5581,10 @@ export class MemoryBrain {
       if (!here(meta.goalPinned)) this.#changeMeta(chainId, meta, "goalPinned", (/** @type {any} */ now) => (here(now) ? now : { ...(now || {}), [w]: { head, text: goalNow(meta.goal) } }));
       text = String(meta.goalPinned[w].text || "");
     }
-    if (!text) return 0;
+    if (!text) return "";
     applySystemBlock(sit.format, sit.body, sit.responsesBody, text, GOAL_BLOCK_KIND);
     currentTrace()?.step("goal block placed", { note: "the goal as it stood at the chat's newest compaction, at the end of the system prompt" });
-    return est(text);
+    return text;
   }
 
   /**
@@ -5752,7 +5796,7 @@ export class MemoryBrain {
   // already. `ids`, with no query: those chats alone, of the kinds and the archived state asked — the rows a page
   // holds whose turns ended, read again without the rest. One statement for the rows (archive.listChains), one for the
   // item counts; the search path resolves hits to chain ids first and lists those. `others`: the list goes to another chat or call — a model, an agent, the person
-  // in another chat, the console's assistant — and names no chat Memory settings leave out (`keptToItself`), nor its
+  // in another chat — and names no chat Memory settings leave out (`keptToItself`), nor its
   // words, nor the words of a turn kept apart (archive `apartToo`, `titleFor`); the person's own lists (the sidebar)
   // name every chat. `agentsOf`: the person's list names whose agents started a chat another machine's agents' device
   // started (`meta.agentDevice`), by the name it gives the device — never the device itself.
@@ -5804,6 +5848,8 @@ export class MemoryBrain {
     };
     // …and how many threads each one's agent started, in one read too.
     const started = this.archive.threadCounts ? this.archive.threadCounts(rows.map((c) => c.id)) : new Map();
+    const moved = others ? [] : rows.filter((c) => c.meta?.projectChange).map((c) => c.id);
+    const moves = moved.length ? this.archive.projectMoves(moved) : null;
     return rows.map((ch) => {
       const st = ch.state || {};
       const last = ch.meta?.lastLearn || null;
@@ -5819,6 +5865,8 @@ export class MemoryBrain {
         preview: title || apartNamed ? null : ch.preview || null,
         project: ch.project_id,
         projectName: ch.projectName || null,
+        ...(!others && ch.meta?.native === true ? { native: true } : {}),
+        ...(moves?.has(ch.id) ? { projectMove: moves.get(ch.id) } : {}),
         // The chat's own folder, else its project's: a chat in a worktree stands in the main folder's project
         // (HarnessV4_Git_Plan GW-D46) and works in its worktree (GW-D47).
         cwd: (typeof ch.meta?.cwd === "string" && ch.meta.cwd) || ch.projectCwd || null,

@@ -43,7 +43,7 @@ export const OLD_TABS = Object.freeze({ map: "next-request", behavior: "may", me
  * Open a setup sheet over the chat.
  * @param {string} id  one of SETUP_SHEETS
  * @param {{ chainId: string, onToast: (msg: string, kind?: string) => void, draft?: () => string, onChanged?: () => void, onClose?: () => void,
- *   open?: (id: string) => void }} o  `onChanged`: a write landed — the page reads the session's view again; `open`:
+ *   connector?: {server: string, plugin?: string}, open?: (id: string) => void }} o  `onChanged`: a write landed — the page reads the session's view again; `open`:
  *   another sheet, where this one points to it
  * @returns {{ close: () => void } | null}  null for a sheet that does not exist
  */
@@ -82,7 +82,7 @@ export function openSetupSheet(id, o) {
   function draw() {
     if (!doc) return;
     // A plugin's sheet is a Library page: the sheet makes way for it.
-    mcp ||= spec.mcp ? createMcpList({ scope: `chat:${chainId}`, at: "session", onToast: o.onToast, title: "Connectors for this chat", openPlugin: (pid) => { s.close(); location.hash = routeFor("library", { page: "plugins", scope: pid }); } }) : null;
+    mcp ||= spec.mcp ? createMcpList({ scope: `chat:${chainId}`, at: "session", focus: o.connector, onToast: o.onToast, title: "Connectors for this chat", openPlugin: (pid) => { s.close(); location.hash = routeFor("library", { page: "plugins", scope: pid }); } }) : null;
     /** @type {Record<string, HTMLElement>} */
     const parts = id === "rules" ? { "plugins.mcp": mcpElsewhere() } : {};
     const cards = spec.sections

@@ -96,7 +96,7 @@ export function pluginRoutes(a) {
     // Finish setup… on a chat's own row sets the values where its plugin is on, which may be that chat.
     ["GET", "/plugins/connectors/setup", guard((r) => {
       const place = String(r.url.searchParams.get("place") || "all");
-      return sendJson(r.res, 200, cat().setup(String(r.url.searchParams.get("id") || ""), /^chat:[A-Za-z0-9_-]{1,120}$/.test(place) ? place : pickPlace(place)));
+      return sendJson(r.res, 200, cat().setup(String(r.url.searchParams.get("id") || ""), /^chat:[A-Za-z0-9_-]{1,120}$/.test(place) ? place : pickPlace(place), r.url.searchParams.get("server") || ""));
     })],
     ["POST", "/plugins/connectors/anthropic", guard(async (r) => sendJson(r.res, 200, { ok: true, marketplace: await cat().fetchAnthropic() }))],
 

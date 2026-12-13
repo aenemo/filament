@@ -99,11 +99,11 @@ test("filament pair here, connect there, then --machine: status, a chat with no 
   const laptop = mkdtempSync(join(tmpdir(), "filament-cli-laptop-"));
   const up = await fakeUpstream((/** @type {any} */ call) => (call.kind === "anthropic" ? anthropicReply("Hello from home.", { model: "m-1" }) : undefined));
   const home = await startApp({
-    configure: (cfg) => {
+    configure: (cfg, { dataDir }) => {
       cfg.server.requireAuth = true;
       cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true }];
       cfg.routes = [{ match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
-      cfg.agentLoop = { ...cfg.agentLoop, enabled: true, permissions: "auto", roots: [root], readerModel: "" };
+      cfg.agentLoop = { ...cfg.agentLoop, enabled: true, permissions: "auto", roots: [root, dataDir], readerModel: "" };
     },
   });
   const proxy = await proxyTo(home.port);
@@ -140,12 +140,13 @@ test("filament pair here, connect there, then --machine: status, a chat with no 
     const chat = await run(laptop, ["chat", "--machine", name.toLowerCase(), "--model", "m-1", "--folder", root, "say", "hello"]);
     assert.equal(chat.code, EXIT.ok, chat.all);
     assert.equal(chat.written, "Hello from home.\n");
-    // (fails before: yes — the hunt of p1-cli: with no --folder the chat was made in this computer's own folder, which
-    // the other machine refused or took as one of its own) Its newest chat's folder there.
+    const explicit = (await home.api("/api/memory/sessions?limit=1&client=harness").then((r) => r.json())).sessions[0];
+    assert.equal(String(explicit.cwd).toLowerCase(), realpathSync(root).toLowerCase());
+    // (fails before: yes — the next chat silently reused the last remote project's folder)
     const bare = await run(laptop, ["chat", "--machine", name, "--model", "m-1", "say", "again"]);
     assert.equal(bare.code, EXIT.ok, bare.all);
     const there = (await home.api("/api/memory/sessions?limit=1&client=harness").then((r) => r.json())).sessions[0];
-    assert.equal(String(there.cwd).toLowerCase(), String(realpathSync(root)).toLowerCase(), "made in its newest chat's folder there");
+    assert.equal(String(there.cwd).toLowerCase(), join(realpathSync.native(home.dataDir), "Everything").toLowerCase(), "No Project on the paired machine");
     // (fails before: yes — the hunt of p1-cli: open --machine opened a page this browser was not paired for, unsaid)
     const opened = await run(laptop, ["open", "--machine", name, "--no-open"]);
     assert.equal(opened.code, EXIT.ok, opened.all);

@@ -10,7 +10,7 @@ import { cacheSaid } from "../../lib/cache-facts.js";
 import { mdChat } from "../lib/md-stream.js";
 import { ICONS } from "../lib/icons.js";
 import { menu } from "../lib/ui.js";
-import { foldWords, messageTimeLabel, referenceChips, stopReasonText, factsLine, footerFacts, FACT_LABELS, turnPhaseWords, skipWaitWords, liveWords, placeName, RESUMED_WORDS, GONE_ON_WORDS, GONE_ON_TIP, UNANSWERED_WORDS, movedOnWords, goalRoundWords, wokeWords, IDLE_TOLD, SYNCED_WORDS, TEAM_RESULT_WORDS, WATCHED_WORDS, GUIDED_WORDS, GUIDE_SUB_WORDS, reviewedWords, steerFromWords, BRIEF_WORDS, BRIEF_TIP, FLOW_END_WORDS, FLOW_DRIVE_WORDS, FLOW_ON_WORDS, FLOW_BACK_WORDS, outsideGitWords } from "../lib/labels.js";
+import { sentOnce, foldWords, messageTimeLabel, referenceChips, stopReasonText, factsLine, footerFacts, FACT_LABELS, turnPhaseWords, skipWaitWords, liveWords, placeName, RESUMED_WORDS, GONE_ON_WORDS, GONE_ON_TIP, UNANSWERED_WORDS, movedOnWords, goalRoundWords, wokeWords, IDLE_TOLD, SYNCED_WORDS, TEAM_RESULT_WORDS, WATCHED_WORDS, GUIDED_WORDS, GUIDE_SUB_WORDS, reviewedWords, steerFromWords, BRIEF_WORDS, BRIEF_TIP, FLOW_END_WORDS, FLOW_DRIVE_WORDS, FLOW_ON_WORDS, FLOW_BACK_WORDS, outsideGitWords } from "../lib/labels.js";
 import { PLAN_DEPTH_CHOICES, planReadyWords } from "../lib/plan-ask.js";
 import { cardEl } from "./cards.js";
 import { engineTag } from "./past-teams.js";
@@ -139,8 +139,8 @@ export function deliveredWords(turn) {
   const said = [
     rewind ? "word of your rewind" : "",
     goal ? "word of why your goal halted" : "",
-    starts ? (starts === 1 ? "the flow you started" : `the ${starts} flows you started`) : "",
-    news ? "word of the flow it drives" : "",
+    starts ? (starts === 1 ? "the workflow you started" : `the ${starts} workflows you started`) : "",
+    news ? "word of the workflow it drives" : "",
     messages ? `${messages} message${messages === 1 ? "" : "s"} from agents` : "",
     ends ? `${ends} background shell exit${ends === 1 ? "" : "s"}` : "",
     watched ? (watched === 1 ? "the lines a watch caught" : `the lines ${watched} watches caught`) : "",
@@ -223,13 +223,12 @@ export function useEl(turn) {
 }
 
 /**
- * The user row's mark for a /flow message (HarnessV4_OneAgent_Plan OA3): "/flow · for your agent to design" — Filament
- * asked the main agent to design a flow from the words, and its draft stands over the box. Null for any other message.
+ * Workflow requests keep one flag in history, regardless of which spelling the person typed.
  * @param {{ flow?: boolean }} turn
  */
 export function flowEl(turn) {
   return turn.flow === true
-    ? h("span", { class: "u-from u-flow", title: "You typed /flow: Filament asked your agent to design a flow from these words. Its draft stands over the message box; nothing runs until you press Start" }, "/flow · for your agent to design")
+    ? h("span", { class: "u-from u-flow", title: "You asked your agent to design a workflow. You can edit the draft above the message box before you press Start." }, "Workflow draft requested")
     : null;
 }
 
@@ -351,9 +350,9 @@ export function flowOfferEl(turn, onPress) {
   const words = turn.userText && turn.userText !== "(attachments)" ? String(turn.userText).trim() : "";
   if (turn.flowOffer !== true || turn.status !== "done" || turn.stopped || !words) return null;
   return h("div", { class: "turn-offer" },
-    h("button", { class: "zc-btn zc-btn-v-outline zc-btn-s-sm", type: "button", "data-writes": "", title: `Sends /flow with your words: your agent drafts a flow of your agents over the message box, and nothing runs until you press Start`, onclick: () => onPress(words) },
-      h("span", { class: "zc-btn-ic", html: ICONS.waypoints }), "Run as a flow"),
-    h("span", { class: "turn-offer-why" }, "Your agent offers to draw your message as a flow"));
+    h("button", { class: "zc-btn zc-btn-v-outline zc-btn-s-sm", type: "button", "data-writes": "", title: `Sends /workflow with your words: your agent drafts a workflow of your agents over the message box, and nothing runs until you press Start`, onclick: () => onPress(words) },
+      h("span", { class: "zc-btn-ic", html: ICONS.waypoints }), "Run as a workflow"),
+    h("span", { class: "turn-offer-why" }, "Your agent offers to draw your message as a workflow"));
 }
 
 /**
@@ -443,7 +442,7 @@ export function userRow(turn, cb) {
     // A team beside's lead's first message: the main chat's record it read, folded (team_v2_plan §5.3).
     turn.recordText ? h("details", { class: "sync-read u-record" }, h("summary", {}, "What the lead read: the main chat's record"), h("div", { class: "sync-text" }, turn.recordText)) : null,
     // A flow's team box: what the flow handed its lead — the person's words and every result before it (HarnessV4_Flow_Plan F5).
-    turn.handoffText ? h("details", { class: "sync-read u-record" }, h("summary", {}, "What the flow handed it: your words and every result before it"), h("div", { class: "sync-text" }, turn.handoffText)) : null,
+    turn.handoffText ? h("details", { class: "sync-read u-record" }, h("summary", {}, "What the workflow handed it: your words and every result before it"), h("div", { class: "sync-text" }, turn.handoffText)) : null,
     // The actions come first so the window's name keeps the bubble's right edge while they are hidden.
     h("div", { class: "u-meta" },
       h("div", { class: "u-actions" },
@@ -495,10 +494,13 @@ export function unansweredRow(turn) {
  * What began the turn Filament started where the person moved the chat to another engine, provider or account while the
  * turn above ran (core/turn-by.js `switch`; the owner's of 12-05), in the message's place: where it went on and where it
  * came from, Filament's line on hover (labels.js `movedOnWords`) — no Copy, no Edit.
- * @param {{ userText?: string }} turn
+ * @param {{ userText?: string, receivedSteers?: string[] }} turn
  */
 export function movedOnRow(turn) {
-  const { words, title } = movedOnWords(String(turn?.userText || ""));
+  const count = turn?.receivedSteers?.length;
+  const { words, title } = count
+    ? { words: `Continued with ${count} held message${count === 1 ? "" : "s"}`, title: "The original messages are shown in the previous turn." }
+    : movedOnWords(String(turn?.userText || ""));
   return h("div", { class: "own-turn" },
     h("div", { class: "boundary-row is-own", title },
       h("span", { class: "boundary-label" }, h("span", { class: "boundary-ic", html: ICONS.arrowRightLeft }), words)));
@@ -618,9 +620,9 @@ export function teamResultRow(turn) {
   const drive = turn?.flowDrive === true;
   const flow = turn?.flowEnd === true || drive;
   const tip = drive
-    ? "You started a flow in place: Filament added this message to the chat, and the agent drives the flow in this turn — it hears each box's result as it lands"
+    ? "You started a workflow in place: Filament added this message to the chat, and the agent drives the workflow in this turn — it hears each box's result as it lands"
     : flow
-      ? "A flow you started beside this chat finished, and you had it tell the agent: Filament added this message to the chat, and the agent went on from it"
+      ? "A workflow you started beside this chat finished, and you had it tell the agent: Filament added this message to the chat, and the agent went on from it"
       : "A team that ran beside this chat finished, and its result was sent to the agent: Filament added this message to the chat, and the agent went on from it";
   return h("div", { class: "own-turn is-sync is-beside" },
     h("div", { class: "boundary-row is-own is-sync", title: tip },
@@ -798,7 +800,7 @@ export function flowSaidRow(turn) {
   const back = turn?.flowSaid === "back";
   const text = String(turn?.flowText || "");
   return h("div", { class: "own-turn is-sync is-beside" },
-    h("div", { class: "boundary-row is-own is-sync", title: back ? "The flow's gate did not let this box's step go on, and you sent its part back: Filament added this message, and the lead went on from it" : "You pressed Go on or Retry on this box's flow: Filament added this message, and the lead went on from where it stopped" },
+    h("div", { class: "boundary-row is-own is-sync", title: back ? "The workflow's gate did not let this box's step go on, and you sent its part back: Filament added this message, and the lead went on from it" : "You pressed Go on or Retry on this box's workflow: Filament added this message, and the lead went on from where it stopped" },
       h("span", { class: "boundary-label" }, h("span", { class: "boundary-ic", html: back ? ICONS.rotateCcw : ICONS.waypoints }), back ? FLOW_BACK_WORDS : FLOW_ON_WORDS)),
     ...(back && text ? [h("details", { class: "sync-read" }, h("summary", {}, "What the lead read: the gate's answer and your line"), h("div", { class: "sync-text" }, text))] : []));
 }
@@ -1188,7 +1190,7 @@ export function footerEl(turn, cb, asked = false) {
     // thread's brief, its starter's agent's words: one whose turn failed goes again from the failure's own Retry. Nor
     // has a watcher's wake, which goes again so too, nor the first message of a chat Filament made for it, which
     // never does (r-doors, 11-12: this Retry sent each as the person's message).
-    turn.watched || turn.opening || turn.own || turn.brief || waiting ? null : act("retry", "Retry — sends the same text as a new turn; the earlier reply stays", "rotateCcw", cb.onRetry, false, "a-retry", true),
+    turn.watched || sentOnce(turn) || turn.own || turn.brief || waiting ? null : act("retry", "Retry — sends the same text as a new turn; the earlier reply stays", "rotateCcw", cb.onRetry, false, "a-retry", true),
     details,
     fold,
     when || meta.length
@@ -1202,7 +1204,20 @@ export function footerEl(turn, cb, asked = false) {
   // the facts' "an error occurred" would say it again. A turn stopped to ask failed at nothing: its flag says, in the
   // card's teal, what the message waits for (HarnessV4_Tasks U11; a yellow "not sent" read as a failure).
   const failed = turn.status === "error";
+  const choice = turn.accountChoice;
+  const recovery = turn.accountRecovery;
+  const progress = recovery?.tools > 0
+    ? ` Filament confirmed ${recovery.tools} completed tool call${recovery.tools === 1 ? "" : "s"}.` : "";
+  const billing = choice?.billing === "metered" ? "metered" : choice?.billing === "extra" ? "extra usage" : "plan";
   const status = [
+    choice ? h("span", { class: "a-flag" }, [
+      turn.accountRecoveryOf ? "Continuation" : "Automatic",
+      choice.from ? `${choice.from} → ${choice.upstream}` : choice.upstream,
+      choice.billing ? billing : "", choice.reason,
+    ].filter(Boolean).join(" · ")) : null,
+    recovery ? h("span", { class: recovery.state === "continued" ? "a-flag" : "a-flag warn" },
+      recovery.state === "continued" ? `Continued on ${recovery.to} in turn ${recovery.turn}.` :
+        `Paused on ${recovery.from}.${progress} ${recovery.reason} Review the work, choose an account in the model picker and send a new message with what remains.`) : null,
     ...warn.filter((s) => !(failed && s.id === "errors")).map((s) => h("span", { class: `a-flag ${s.tone}`, title: s.title }, s.text)),
     // The cut words only while facts are absent — factsLine carries the cut as its own warning segment once the
     // facts exist (one warning, one place).

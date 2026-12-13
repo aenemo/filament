@@ -425,8 +425,6 @@ export function compactionParts(ctx, io = {}) {
   const isAgent = () => !isClient() && !!ctx.live()?.agent;
   /** The agent's name as its accounts give it ("Claude Code"), else "The agent". */
   const agentName = () => String(ctx.accounts?.session?.()?.agentName || "The agent");
-  /** Whether Filament keeps its copy of an agent's chat in step with the agent (`context.compaction.follow`). */
-  const follows = () => knob("follow", true) !== false;
   /** The session's way (`context.compaction.agent`). */
   const chosenWay = () => {
     const v = String(knob("agent", "suggested"));
@@ -697,7 +695,7 @@ export function compactionParts(ctx, io = {}) {
   };
 
   return {
-    knob, percent, mode, asksCold, asksChanged, isClient, isAgent, agentName, chosenWay, follows, wayName, wayWords, wayThumb, clientName,
+    knob, percent, mode, asksCold, asksChanged, isClient, isAgent, agentName, chosenWay, wayName, wayWords, wayThumb, clientName,
     method, writerChoice, instantTokens, plainOf, namedModel, kind, window, heldFig, held, planOf,
     methodList, instantRow, waysGroup, writerSection, historyRows, wayLine,
   };

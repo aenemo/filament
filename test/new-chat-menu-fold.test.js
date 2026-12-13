@@ -84,10 +84,7 @@ describe("the rows: one per project", () => {
   });
 });
 
-// A new chat with no folder named opens in its project's own folder (app.js `newChat`; the owner's of 11-08: "by default
-// when Works in This folder is selected it should just open the main project folder and whatever that project folder's
-// branch was set to and not some worktree branch").
-describe("the folder a new chat opens in: its project's own", () => {
+describe("how project and worktree folders appear in the menu", () => {
   // (fails before: yes — there was no such read: New task opened in the worktree the chat shown before worked in, the
   // chooser naming its project and the branch under the box the worktree's)
   test("a worktree's folder: its project's; the project's own folder, or one in none: none; one nobody has said: undefined until the server says", async () => {
@@ -114,12 +111,15 @@ describe("the folder a new chat opens in: its project's own", () => {
     assert.equal(projectFolderOf("H:\\nt\\loose"), null, "in no project: it stays");
   });
 
-  test("New task, its shortcut and the left bar's New take it where they name no folder; a folder named stays as named (source contract)", () => {
+  test("the shortcut, command palette and left bar all use the unscoped New chat", () => {
     const app = readFileSync("src/ui/harness/app.js", "utf8");
-    assert.match(app, /const carried = cwd == null \? folderIn\.value\.trim\(\) : "";\n  const placed = carried \? projectFolderOf\(carried\) : null;\n  if \(cwd == null\) cwd = placed \?\? null;/);
-    assert.match(app, /void readStanding\(\[carried\]\)\.then\(async \(\) => \{\n        const to = projectFolderOf\(carried\);\n        if \(to && \(await there\(to\)\) && stillIn\(carried\)\) setChooserFolder\(to\);/, "a folder nobody has said is asked, and the chat moved once the server says, to a folder on the disk");
-    assert.match(app, /if \(placed\) void there\(placed\)\.then\(\(ok\) => \{ if \(!ok && stillIn\(placed\)\) setChooserFolder\(carried\); \}\);/, "a project's folder on no disk: back where it was carried from");
-    assert.match(app, /const stillIn = [^\n]*\n      chooserSets === sets && chatOf\(state\.currentId\) === chat && !chat\.chainId/, "unless a folder was chosen meanwhile, the same one too");
+    const made = app.slice(app.indexOf("function newChat("), app.indexOf("function setChooserFolder("));
+    assert.match(made, /if \(cwd == null && hostFolder\(\)\) cwd = hostFolder\(\);\n  const into = startFolder\(String\(cwd \?\? ""\)\.trim\(\)\);/);
+    assert.doesNotMatch(made, /readStanding|projectFolderOf|recentFolders/);
+    assert.match(app, /shortcut: "new-task".*run: \(\) => newChatHere\(\)/);
+    assert.match(app, /"new-task": .*newChatHere\(\)/);
+    assert.match(app, /onNew: .*newChatHere\(\)/);
+    assert.match(app, /function newChatHere\(\) \{\s*void leaving\(\(\) => \{ pushNextAddress = true; newChat\(\);/);
     assert.equal(app.match(/if \(!chat\) chat = newChat\(\{ cwd: folderIn\.value\.trim\(\) \}\);/g)?.length, 2, "a send with no chat goes where its field says");
   });
 });
@@ -186,6 +186,51 @@ describe("the menu and the chip, in a stand-in page", () => {
   /** A row's label: beside its path where it has one. @param {any} row */
   const labelOf = (row) => (row.querySelector(".zc-menu-label-line") || row.querySelector(".zc-menu-text")).textContent;
 
+  // (fails before: yes — the managed folder appeared again as an ordinary project and No Project was last)
+  test("No Project stays first and checked across a late refresh, hiding only the managed folder", async () => {
+    const home = { id: "home", name: "Everything", cwd: "H:/managed/Everything", outside: true };
+    const named = { id: "named", name: "Everything", cwd: "H:/work/Everything" };
+    state.projects = [home, named];
+    state.sessions = [{ id: "c1", cwd: home.cwd, project: home.id }];
+    kept.set("filament.harness.folders", JSON.stringify(["h:/managed/Everything/"]));
+    let release = () => {};
+    held = new Promise((r) => { release = () => r(); });
+    const { chip, empty, label, o } = drawn("");
+    empty.paintChip();
+    assert.equal(label(), "No Project");
+    const pressed = chip.onclick({ stopPropagation() {} });
+    const rows = await menuRows();
+    const labels = (/** @type {any[]} */ list) => list.map((r) => [labelOf(r), r.getAttribute("aria-checked")]);
+    const expected = [["No Project", "true"], ["Everything", "false"], ["Open folder…", null]];
+    try {
+      assert.deepEqual(labels(rows), expected);
+    } finally {
+      release();
+      await pressed;
+    }
+    const after = await menuRows();
+    assert.deepEqual(labels(after), expected);
+    assert.equal(label(), "No Project");
+    after[1].dispatch("click");
+    assert.deepEqual(o.set, [named.cwd]);
+  });
+
+  // (fails before: yes — the old menu cleared the new draft's explicit folder when its check came back late)
+  test("a late disk check cannot redirect an explicit choice to No Project", async () => {
+    state.projects = [];
+    state.sessions = [];
+    kept.set("filament.harness.folders", JSON.stringify(["D:\\gone-wt"]));
+    const { chip, o } = drawn("");
+    let release = () => {};
+    held = new Promise((r) => { release = () => r(); });
+    const pressed = chip.onclick({ stopPropagation() {} });
+    o.folder = "D:\\gone-wt";
+    release();
+    await pressed;
+    assert.deepEqual(o.set, [], "the send can offer a folder if this one is still missing");
+    assert.equal(o.folder, "D:\\gone-wt");
+  });
+
   test("in a worktree: the chip names its project, the Start says the project's Space, and the menu's rows are the projects, its own ticked", async () => {
     const { o, empty, chip, label, space } = drawn("H:\\w\\app-space");
     empty.paintChip();
@@ -195,14 +240,14 @@ describe("the menu and the chip, in a stand-in page", () => {
     await chip.onclick({ stopPropagation() {} });
     const rows = await menuRows();
     const shown = rows.map((r) => [labelOf(r), r.getAttribute("aria-checked")]);
-    assert.deepEqual(shown.slice(0, 3), [["app", "true"], ["notes", "false"], ["C:", "false"]], "no row for app-space, app-hello or app-perf");
+    assert.deepEqual(shown.slice(0, 4), [["No Project", "false"], ["app", "true"], ["notes", "false"], ["C:", "false"]], "no row for app-space, app-hello or app-perf");
     assert.ok(!shown.some(([l]) => /^app-/.test(l)), JSON.stringify(shown));
     assert.ok(!shown.some(([l]) => l === "gone-wt"), "a folder gone from the disk is dropped, as before");
-    rows[0].dispatch("click");
-    assert.deepEqual(o.set, [], "its own project chosen: the chat stays in its worktree");
     rows[1].dispatch("click");
-    assert.deepEqual(o.set, ["H:\\w\\notes"], "another project: its folder");
+    assert.deepEqual(o.set, [], "its own project chosen: the chat stays in its worktree");
     rows[2].dispatch("click");
+    assert.deepEqual(o.set, ["H:\\w\\notes"], "another project: its folder");
+    rows[3].dispatch("click");
     assert.deepEqual(o.set, ["H:\\w\\notes", "C:\\"], "the drive's root: the root, never the server's \"C:\"");
   });
 
@@ -224,21 +269,21 @@ describe("the menu and the chip, in a stand-in page", () => {
     const rows = () => /** @type {any[]} */ (menu.querySelectorAll(".zc-menu-item"));
     const said = () => rows().map((r) => [labelOf(r), r.getAttribute("aria-checked")]);
     const before = rows();
-    assert.deepEqual(said(), [["app", "false"], ["app-x1", "true"], ["old", "false"], ["Open folder…", null], ["Work outside a project", "false"]], "each folder as the page knows it, the chooser's ticked");
+    assert.deepEqual(said(), [["No Project", "false"], ["app", "false"], ["app-x1", "true"], ["old", "false"], ["Open folder…", null]], "each folder as the page knows it, the chooser's ticked");
     const search = /** @type {any} */ (menu.querySelector(".chooser-search"));
     search.value = "o";
     search.oninput();
-    assert.deepEqual(rows().map((r) => r.classList.contains("hidden")), [true, true, false, false, false], "searched while the server is heard");
+    assert.deepEqual(rows().map((r) => r.classList.contains("hidden")), [false, true, true, false, false], "searched while the server is heard");
     answer();
     await pressed;
     assert.equal(doc.document.body.querySelector(".zc-menu"), menu, "the same menu");
-    assert.deepEqual(said(), [["app", "true"], ["Open folder…", null], ["Work outside a project", "false"]], "the worktree is its project's row, ticked; the gone folder left");
+    assert.deepEqual(said(), [["No Project", "false"], ["app", "true"], ["Open folder…", null]], "the worktree is its project's row, ticked; the gone folder left");
     const after = rows();
-    for (const [i, j] of [[0, 0], [1, 3], [2, 4]]) assert.equal(after[i], before[j], `${labelOf(after[i])}: the row that stood`);
+    for (const [i, j] of [[0, 0], [1, 1], [2, 4]]) assert.equal(after[i], before[j], `${labelOf(after[i])}: the row that stood`);
     assert.equal(menu.querySelector(".chooser-search"), search, "the search field too");
-    assert.deepEqual([search.value, after.map((r) => r.classList.contains("hidden"))], ["o", [true, false, false]], "what was typed still searches the rows");
+    assert.deepEqual([search.value, after.map((r) => r.classList.contains("hidden"))], ["o", [false, true, false]], "what was typed still searches the rows");
     assert.ok(!JSON.parse(String(kept.get("filament.harness.folders"))).includes("E:\\old"), "the gone folder is forgotten");
-    after[0].dispatch("click");
+    after[1].dispatch("click");
     assert.deepEqual(o.set, [], "its own project chosen: the chat stays in its worktree");
   });
 
@@ -272,7 +317,7 @@ describe("the menu and the chip, in a stand-in page", () => {
     const descOf = (/** @type {any} */ r) => r.querySelector(".zc-menu-desc")?.textContent ?? null;
     await until(() => heads().length === 1, "the machines named");
     assert.deepEqual(heads(), ["Your other machines"]);
-    assert.deepEqual(rows().map((r) => [labelOf(r), descOf(r)]).slice(1, 4), [["Kai’s MacBook Pro", "Reading its projects…"], ["Studio", "Reading its projects…"], ["Pi", "Reading its projects…"]]);
+    assert.deepEqual(rows().map((r) => [labelOf(r), descOf(r)]).slice(2, 5), [["Kai’s MacBook Pro", "Reading its projects…"], ["Studio", "Reading its projects…"], ["Pi", "Reading its projects…"]]);
     const before = rows();
     say({
       machines: [
@@ -281,19 +326,19 @@ describe("the menu and the chip, in a stand-in page", () => {
         { id: "box-3", name: "Pi", projects: [], words: null },
       ],
     });
-    await until(() => descOf(rows()[1]) === "2 projects", "the machines read");
+    await until(() => descOf(rows()[2]) === "2 projects", "the machines read");
     const after = rows();
     assert.deepEqual(after.map((r) => [labelOf(r), descOf(r), r.hasAttribute("disabled")]), [
-      ["app", descOf(after[0]), false],
+      ["No Project", "In Everything, a folder of Filament's own", false],
+      ["app", descOf(after[1]), false],
       ["Kai’s MacBook Pro", "2 projects", false],
       ["Studio", "Its projects can't be read", false],
       ["Pi", "No projects there yet", false],
       ["Open folder…", null, false],
-      ["Work outside a project", "In Everything, a folder of Filament's own", false],
     ]);
     after.forEach((r, i) => assert.equal(r, before[i], `${labelOf(r)}: the row that stood`));
     // Its projects beside it: one picked opens a new chat there.
-    after[1].dispatch("click");
+    after[2].dispatch("click");
     const beside = () => /** @type {any} */ ([...doc.document.body.querySelectorAll(".zc-menu")].at(-1));
     await until(() => beside() !== menu, "its projects beside it");
     assert.deepEqual([...beside().querySelectorAll(".zc-menu-item")].map((/** @type {any} */ r) => [labelOf(r), descOf(r)]), [["webshop", "/Users/kai/Filament/webshop"], ["notes", "/Users/kai/notes"]]);

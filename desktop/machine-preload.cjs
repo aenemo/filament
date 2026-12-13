@@ -13,6 +13,15 @@
 // showing's main frame (lib/rail.js `hearsPage`, `machinePane`). CommonJS: a sandboxed preload is no module.
 const { contextBridge, ipcRenderer } = require("electron");
 
+// A reload on another desktop can hear the window's state before the page starts.
+let otherDesktop = false;
+/** @type {((away: boolean) => void) | undefined} */
+let motion;
+ipcRenderer.on("filament:other-desktop", (_event, away) => {
+  otherDesktop = away === true;
+  motion?.(otherDesktop);
+});
+
 const rectOf = (r) => ({ x: Number(r?.x) || 0, y: Number(r?.y) || 0, width: Number(r?.width) || 0, height: Number(r?.height) || 0 });
 
 // Its page came to a new address of its machine's — opened, or moved to a better way (lib/rail.js `carryFor`): what it
@@ -28,6 +37,11 @@ try {
 } catch {}
 
 contextBridge.exposeInMainWorld("filamentMachines", {
+  /** @param {(away: boolean) => void} fn */
+  onOtherDesktop: (fn) => {
+    motion = fn;
+    fn(otherDesktop);
+  },
   /** The popover opened under the chip, at its rectangle in the page's pixels. @param {{ x: number, y: number, width: number, height: number }} rect */
   open: (rect) => ipcRenderer.send("filament:machines-open", rectOf(rect)),
   /**

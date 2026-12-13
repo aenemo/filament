@@ -105,7 +105,7 @@ import { steerGate, weighAside } from "./steer-fork.js";
 import { routineActs } from "../../core/routines.js";
 import { AGENTS_CHAT_HEADER, UNREAD_DEVICE, fullControl, heldGrant } from "../../services/devices.js";
 import { copiesRootOf } from "../../services/copies.js";
-import { unreachedNotice } from "../mcp-reach.js";
+import { noteBlocked, unreachedNotice } from "../mcp-reach.js";
 import { secretCall } from "../secret-asks.js";
 import { SECRET } from "./secret-tool.js";
 import { declinedOf, declinedSaid } from "../../core/failure.js";
@@ -1157,6 +1157,7 @@ export function createAgentLoopTurn(deps) {
     const storedEarly = () => (envChain && archiveOf?.metaOf && !environments?.holds(envAt) ? archiveOf.metaOf(envChain, ["environment"])?.environment : null);
     const environmentEarly = host?.fork || !environments || hooksFirst ? null : environmentFor(storedEarly()).catch(() => null);
     const here = checkouts ? checkouts.servers(mcpSpecs, mcpSaid) : ownMcp ? mcpSpecs.map(inWorktree) : mcpSpecs;
+    const blocked = reachNoted && !fenced && !wordsOnly ? noteBlocked(memState?.sit?.settings?.plugins, here, noteReach) : null;
     const mcpServers = here.length ? await mcpPool.servers(mcpKey, here, { cwd: mcpRoot, handlers: mcpHandlers }) : [];
     tellRoots(mcpRootsTold, mcpServers, roots);
     if (ownMcp) (rec.changes ||= []).push(`agent: the session's MCP servers run in this worker's own worktree (${root}), started for its run and closed with it`);
@@ -1319,7 +1320,7 @@ export function createAgentLoopTurn(deps) {
       noteReach({
         server: s.name, ...(s.conn ? { tools: all, direct, door: all - direct, left: 0 } : {}),
         problem: s.problem ? s.cause || s.problem : null, stale: !!s.conn && !!s.problem,
-        ...(spec?.url ? { identity: reachKey(spec, deps.mcpSignIns?.auth), signIn: s.signIn } : {}),
+        ...(spec ? { identity: reachKey(spec, deps.mcpSignIns?.auth), signIn: s.signIn } : {}),
       });
     }
     /** Tools by their own names, the first of them named and the rest counted: a server may list thousands. @param {readonly string[]} names */
@@ -1771,7 +1772,8 @@ export function createAgentLoopTurn(deps) {
         unreached.owed.delete(server);
         const r = reachNoted?.owed(String(sessionChain), server, OWN_AGENT);
         if (!r) continue;
-        onEvent({ round: 0, ...unreachedNotice(r, OWN_AGENT) });
+        const source = blocked?.get(server) || here.find((m) => m.name === server);
+        onEvent({ round: 0, ...unreachedNotice(r, OWN_AGENT, source || null) });
         reachNoted?.said(String(sessionChain), server, OWN_AGENT);
       }
     };
@@ -1849,7 +1851,7 @@ export function createAgentLoopTurn(deps) {
      * cache for this conversation, which Enhance forks. `prompt`: its own request's prompt as the provider counted it
      * (the reply's usage, its first round's: `heldOf`) — never its record's tokens, which add up every round of memory's
      * tools answered inside the call. `profile`: the one it was sent with (agent/profile.js), whose cache a fork reads.
-     * @type {{ messages: any[], reply: any[], sentAt: number, id: string | null, prompt: number | null, profile: import("./profile.js").TurnProfile } | null}
+     * @type {{ body: any, reply: any[], sentAt: number, id: string | null, prompt: number | null, profile: import("./profile.js").TurnProfile, parent?: import("./subagents.js").CacheSnapshot["parent"] } | null}
      */
     let lastCall = null;
     /**
@@ -1884,13 +1886,14 @@ export function createAgentLoopTurn(deps) {
      */
     const onAsked = host ? (/** @type {import("../../services/call-waits.js").AskedOf} */ of) => registry?.callsGo(host.id, of) : null;
     /** @type {import("./loop.js").LoopArgs["call"]} */
-    const call = async ({ body: b, weights: sending = null, onDelta = null, onCall = null, signal = null, onQueue = null, onMemory = null }) => {
+    const call = async ({ body: b, reservedUpstream, weights: sending = null, onDelta = null, onCall = null, signal = null, onQueue = null, onMemory = null }) => {
       const sentAt = Date.now();
       // The round's own: the turn's profile moves only at a round's start, before the loop reads it (`takeSwitch`), so
       // the one standing now is the one this body was built on.
       const sentOn = profile;
+      const connection = config();
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
-      const r = await internalCall({ body: b, weights: sending, headers: tickHeaders, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
+      const r = await internalCall({ body: b, reservedUpstream, weights: sending, headers: tickHeaders, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
       if (r.id) tickIds.push(r.id);
       // What of the conversation was left out to get the call through the front door, said once on the turn's record.
       for (const n of r.notes || []) if (!(rec.changes ||= []).includes(n)) rec.changes.push(n);
@@ -1900,7 +1903,12 @@ export function createAgentLoopTurn(deps) {
       ownSpend.costs.push(s.usd);
       // A sub-agent's run says what it has spent as it goes: the Team view's cards show it (HarnessV3-Views V3).
       if (host) registry?.spent(host.id, pricedSum(ownSpend.costs));
-      if (r.ok && Array.isArray(r.json?.content)) lastCall = { messages: b.messages.slice(), reply: r.json.content, sentAt, id: r.id, prompt: heldOf(r.json.usage), profile: sentOn };
+      if (r.ok && Array.isArray(r.json?.content)) {
+        const parent = !host && r.upstream && !r.notes?.length && memState?.prep?.turn && archiveOf?.newestCompactionId && connection === config()
+          ? { turn: Number(memState.prep.turn), compaction: archiveOf.newestCompactionId(memState.prep.chain), upstream: r.upstream, effort: sentOn.effort ?? null, window: sentOn.window, settings: new WeakRef(connection) }
+          : undefined;
+        lastCall = { body: { ...b, messages: b.messages.slice() }, reply: r.json.content, sentAt, id: r.id, prompt: heldOf(r.json.usage), profile: sentOn, parent };
+      }
       if (r.ok && !saidKept) keepSaid();
       // …and the agent has the changed files its first request named as they stand: their sightings move (`startTook`).
       if (r.ok && startTook.files) {
@@ -2393,7 +2401,7 @@ export function createAgentLoopTurn(deps) {
           // Taken once the server holds it as what the turn runs on: else it is handed again at the next step.
           if (!switching.switched(s.id)) return null;
           profile = next;
-          return { kind: s.kind, changed: s.changed, from: s.from, to: s.to, model: next.model };
+          return { id: s.id, kind: s.kind, changed: s.changed, from: s.from, to: s.to, model: next.model };
         }
       : null;
     // `window`, `source`, `fixed` (the system prompt and the tools' schemas), the learned estimate `factor`, which of the
@@ -2672,8 +2680,9 @@ export function createAgentLoopTurn(deps) {
       // tool calls need it beside them — a finished answer's thinking is what the provider ignores anyway.
       const reply = lastCall.reply.some((b) => b?.type === "tool_use") ? lastCall.reply : lastCall.reply.filter((b) => b?.type !== "thinking" && b?.type !== "redacted_thinking");
       return {
-        body: { ...forkBaseOf(lastCall.profile), messages: [...lastCall.messages, ...(reply.length ? [{ role: "assistant", content: reply }] : [])] },
+        body: { ...lastCall.body, messages: [...lastCall.body.messages, ...(reply.length ? [{ role: "assistant", content: reply }] : [])] },
         headers: forkHeaders,
+        parent: lastCall.parent,
         sentAt: lastCall.sentAt,
         ttlMs: lastCall.profile.cacheTtlMs,
         cached: t ? read + write > 0 : null,
@@ -2752,7 +2761,7 @@ export function createAgentLoopTurn(deps) {
             mailbox: runs.mailbox(rec.id),
             registry,
             graphs: graphs && graphChain ? { propose: (_chain, input) => graphs.propose(graphChain, input) } : null,
-            can: ({ asked }) => steerGate({ off: !asked && docNow()?.loop?.steerFork !== true, sent: lastCall?.messages || null, live: liveConvo, pays: forkable }),
+            can: ({ asked }) => steerGate({ off: !asked && docNow()?.loop?.steerFork !== true, sent: lastCall?.body.messages || null, live: liveConvo, pays: forkable }),
             log,
           })
         : null;
@@ -2786,11 +2795,14 @@ export function createAgentLoopTurn(deps) {
       // The PDFs the conversation carries, read before the loop weighs it: what each goes as, and its pages.
       if (compact.media) await readPdfs({ messages });
       if (worktreesListed) worktreeReads = await worktreesListed;
+      const mailbox = runs ? runs.mailbox(rec.id) : null;
+      if (mailbox) switching?.attach?.(mailbox);
       out = await runAgentTurn({
         // Its model, system prompt, tools, reply room and thinking, read at each round's start, after the switch the
         // person chose to take there.
         profile: () => profile,
         takeSwitch,
+        reserved: switching?.reserved,
         // Where the turn's first round asks another level than the conversation was last sent at, its message is marked
         // (core/effort-marks.js), and the mark kept with what its start said on it, where that is kept (`keepSaid`).
         levelBefore,
@@ -2984,7 +2996,7 @@ export function createAgentLoopTurn(deps) {
             ? { ...(!host && activeMeta?.toolsOff?.length ? cardRefusals(activeMeta, [...tools, ...(mcpIndex?.tools || [])]) : {}), ...(carriesReport ? { report: REPORT_NOT_YOURS.main } : {}) }
             : null,
         steerPictures: door ? (pictures) => void heardPictures.push(...pictures) : null,
-        mailbox: runs ? runs.mailbox(rec.id) : null,
+        mailbox,
         permissions,
         rules,
         // A team's worker in a worktree of its own runs what its brief grants without anyone's answer
@@ -3048,7 +3060,7 @@ export function createAgentLoopTurn(deps) {
       if (graphTurn && !host && out?.status === "done" && out.notice?.kind !== "moved") graphTurn.graphs.turnEnded(graphTurn.chainId, { commands: runningShellsOf(shellOwner.session).length > 0, comeBack: !!comeBackOf(graphTurn.chainId) });
       // A pause's resume reads what the turn's workers ask meanwhile (HarnessV3-TaskGraph-v2 TG2-D58).
       // A stop of the person's, or a hang-up, ends what its workers would start anew for it (`stopped`).
-      turnSoFar = door?.close({ paused: !!out?.pause && !host, stopped: !!(runs ? runs.mailbox(rec.id) : null)?.stopSignal?.aborted || !!clientAbort?.signal.aborted }) || null;
+      turnSoFar = door?.close({ answered: out?.status === "done" && out.notice?.kind !== "moved", paused: !!out?.pause && !host, stopped: !!(runs ? runs.mailbox(rec.id) : null)?.stopSignal?.aborted || !!clientAbort?.signal.aborted }) || null;
       // What the turn's first request took of the shells' ends, where no request of the turn came back whole
       // (`startTook`): it waits untold again. A sub-agent's goes on to the session's main agent as its run leaves, with
       // what came since. The main agent's own is handed back once it has left, so it waits for its next turn and wakes
@@ -3130,7 +3142,7 @@ export function createAgentLoopTurn(deps) {
     // inside it, and a turn that ended on a remember or a recall read two or three times its real size (the owner's GLM
     // chat of 11-26: 1,578,775 for a request of ≈338,000).
     // (Read through its declared type: the calls assign it inside a closure, which the flow analysis does not follow.)
-    const newest = /** @type {{ messages: any[], reply: any[], sentAt: number, id: string | null, prompt: number | null, profile: import("./profile.js").TurnProfile } | null} */ (lastCall);
+    const newest = /** @type {{ body: any, prompt: number | null, profile: import("./profile.js").TurnProfile } | null} */ (lastCall);
     if (newest) {
       try {
         rec.context = {
@@ -3138,7 +3150,7 @@ export function createAgentLoopTurn(deps) {
           last: {
             held: newest.prompt,
             rounds: t.rounds,
-            composition: composition(newest.messages, "anthropic", { system: newest.profile.system, tools: newest.profile.tools }),
+            composition: composition(newest.body.messages, "anthropic", { system: newest.profile.system, tools: newest.profile.tools }),
           },
         };
       } catch { /* a composition hiccup must never fail the turn */ }
@@ -3344,6 +3356,7 @@ export function createAgentLoopTurn(deps) {
       for (const t of cut) t.cut.abort(new StopCut());
       return Promise.all(cut.map((t) => t.ended)).then(() => {});
     },
+    connectorTested: mcpPool.tested,
     close: () => Promise.all([mcpPool.closeAll(), lspPool.closeAll()]).then(() => {}),
     /**
      * The project's names an `@#` in the message box asks for (`projectSymbols`), by the language servers of a chat

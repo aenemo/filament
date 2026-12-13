@@ -4,6 +4,7 @@
 // many no way. A coding agent's turns hear it at Filament's door (http/mcp-connector.js), the loop's as they offer the
 // servers' tools (app/agent/turn.js). Kept in memory until Filament stops, as a server's test is.
 import { randomUUID } from "node:crypto";
+import { launcherName } from "../adapters/tools/plugin-launch.js";
 import { redactSecrets } from "../core/redact.js";
 
 /** @typedef {import("../core/ports.js").McpReach} McpReach */
@@ -16,19 +17,36 @@ import { redactSecrets } from "../core/redact.js";
 /** The most chats kept, the one heard of longest ago let go first. */
 const CHATS_MOST = 500;
 
-/**
- * A server the chat's agent could not reach, on the chat's page (the run's `agent-notice`, a line of its own beside the
- * reply): what the agent was given of it, and why.
+/** A server the chat's agent could not reach. Keep the private identity and the expanded launch command off the page.
  * @param {McpReach} r @param {string} agent
- */
-export const unreachedNotice = (r, agent) => ({
-  type: "agent-notice",
-  severity: "warning",
-  title: r.signIn ? `${r.server} needs you to sign in` : r.stale
-    ? `MCP server ${r.server} did not answer: ${agent} was given the tools it last listed, and each call of them says it is down`
-    : `MCP server ${r.server} could not be reached: ${agent} has none of its tools`,
-  ...(!r.signIn && r.problem ? { description: redactSecrets(r.problem) } : {}),
-});
+ * @param {{ plugin?: string, launcher?: string, command?: string } | null} [source] null for the agent's own server */
+export function unreachedNotice(r, agent, source = {}) {
+  const program = source?.plugin ? launcherName(source.launcher) : launcherName(source?.command);
+  const reason = !r.signIn && r.problem ? redactSecrets(r.problem) : "";
+  return {
+    type: "agent-notice",
+    severity: "warning",
+    title: r.signIn ? `${r.server} needs you to sign in` : r.stale
+      ? `MCP server ${r.server} did not answer: ${agent} was given the tools it last listed, and each call of them says it is down`
+      : `MCP server ${r.server} could not be reached: ${agent} has none of its tools`,
+    ...(reason ? { description: program ? `${reason} · Launcher ${program}` : reason } : {}),
+    ...(source && !r.signIn ? { connector: { server: r.server, ...(source.plugin ? { plugin: source.plugin } : {}) } } : {}),
+  };
+}
+
+/** Connectors stopped before startup, excluding any whose name another server already took.
+ * @param {any} plugins @param {readonly {name: string}[]} servers @param {(r: McpReach) => void} note */
+export function noteBlocked(plugins, servers, note) {
+  const blocked = new Map();
+  if (!Array.isArray(plugins?.blocked)) return blocked;
+  for (const b of plugins.blocked) {
+    if (!b?.server || !b.plugin || !b.problem) continue;
+    if (blocked.has(b.server) || servers.some((s) => s.name === b.server)) continue;
+    blocked.set(b.server, b);
+    note({ server: b.server, identity: `blocked:${b.plugin}`, problem: b.problem });
+  }
+  return blocked;
+}
 
 /** @param {{ now?: () => number }} [o] */
 export function createMcpReach({ now = Date.now } = {}) {
@@ -92,6 +110,18 @@ export function createMcpReach({ now = Date.now } = {}) {
     said(chat, server, agent) {
       const c = chats.get(chat);
       if (c?.servers.get(server)?.problem) c.said.set(server, agent);
+    },
+    /** A successful Test ends this outage without claiming that the agent received a new tool list.
+     * @param {string} chat @param {string} name @param {string} key @param {string} [plugin] */
+    tested(chat, name, key, plugin) {
+      const c = chats.get(chat);
+      const prior = c?.identities.get(name);
+      if (!c || !prior) return;
+      if (prior.key !== key && prior.restored !== key && !(plugin && prior.key === `blocked:${plugin}`)) return;
+      const r = c.servers.get(name);
+      if (r?.problem) c.servers.set(name, { ...r, problem: null, stale: false, at: now() });
+      c.said.delete(name);
+      c.identities.set(name, { key });
     },
     /** Bind the chat's follow-up Test to the new grant. A later reach report supersedes it.
      * @param {string} chat @param {string} name @param {string} challenge @param {string} key */

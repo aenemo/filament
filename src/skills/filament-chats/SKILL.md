@@ -35,11 +35,9 @@ transcript and the chat's settings.
   model: the chat glyph; a maker with no mark: its first letter in a frame; a Claude model: Claude's spark), each in
   the row's tone. A ring turns round it while a turn runs;
   one dot in its corner: waits for you (orange), its last turn failed (red), finished since you looked (blue, its name
-  bold). **Pin** sits at the row's end under the pointer. A chat with threads is one row, its threads' marks and how
-  many; its chevron or → on its row opens them, ← folds them (kept across reloads), one step in, their threads a second step, never deeper.
-  Opened, those finished and seen (threads of threads too) fold into one line after the rest, *12 finished*: a press,
-  its chevron, → or ← opens and folds it, kept across reloads, as in Now. At work, waiting, failed or not yet seen: a
-  line of its own.
+  bold). Hover to **Pin**. A lead shows its thread count and marks. Use its chevron or → to open, ← to fold
+  (two levels, saved across reloads). Finished, seen threads fold into one row like *12 finished*. Press it or
+  use its chevron or arrow keys. Running, waiting, failed or unread threads each keep a row.
 - Hover half a second in Projects, Pinned or Now for the chat's model, runner, account and fullest window,
   folder, starter, activity and final memory summary. Folded projects show up to three marks (waiting chats
   first, then working), then "+N".
@@ -53,7 +51,8 @@ transcript and the chat's settings.
   **Ctrl+F** finds in chat, **Ctrl+O** opens a folder, **Ctrl+B** toggles the sidebar. Drag left to hide it.
 
 ## Starting a chat: the Start
-- **Work outside a project** uses **Everything**, Filament's folder. Projects must fit `agentLoop.roots`.
+- **No Project** comes first and is the default, including `filament chat`. Use `--folder <path>` to choose a folder.
+  Project starts and scoped IDEs keep their project. Filament's `Everything` folder must fit `agentLoop.roots` too.
 - Start holds changes for this chat (blue dot, **↺**) until Send.
   - **Works in** offers *This folder*, *Another worktree* or *A new worktree*. Send creates `filament-<name>`
     beside the folder from the last commit. Your edits stay put. `worktree.copy` can copy ignored files.
@@ -68,6 +67,8 @@ transcript and the chat's settings.
   context. The mode, memory, skills, MCP servers and Filament's tools reach both.
 - The model and effort chips sit in the composer (effort `low` … `max`, or the model's default; **Auto**). A new
   chat's effort follows your defaults' `model.effort` until one is picked.
+  On Codex, the tuning chip also offers **Speed**. The choice applies from the next turn until changed.
+  **Inherit** lets Codex choose. **Standard** overrides Fast. **Fast** requests priority and can use more credits.
 
 ## Permission modes and asks
 
@@ -102,37 +103,42 @@ transcript and the chat's settings.
 
 ## While a turn runs
 
-- **Enter** steers: a note the agent reads at its next step. **Ctrl+Enter** vetoes the current direction. The lit
-  **Stop** stops the turn; one that does not stop within seconds offers **Force stop**. Esc never stops anything.
-  Settings › General › **Send with** and **A message while the agent works** change both (with *Wait for the turn's
-  end* a message joins the queue).
-- The ⌄ beside Send: **Interrupt and send**, **Stop and compact** (Compact alone waits for the turn's end), **Weigh
-  aside first** (`/steer-fork`; `loop.steerFork` for every message): a fork of the turn sorts a correction, a question
-  or more work (more work becomes *proposed* tasks on the Plan). It works in Filament's loop, on Claude Code (a fork of
-  its session) and on Codex (a fork of its thread); it is refused on other coding agents and where Filament's hooks
-  cannot reach the agent.
-- A message the agent has not read yet keeps **Edit** and **Delete** on its bubble. Pictures go into a running turn;
-  other files, and a message no turn can take, wait in the **queue** over the box and go in order when the turn ends,
-  in another chat too. The queue pauses after a stop, a failure or a question, and says why: **Continue** sends the
-  next.
-- In a coding agent's chat, Enter's message goes as that agent takes one: Claude Code and Grok Build / Cursor at
-  their next step, Codex into the running turn, Antigravity taking the turn over with it. Qoder and other ACP agents
-  with no way into the turn take it at the end of Filament's next tool answer, read as the person's; where the turn
-  ends first it goes as the next message, and one with pictures waits for the turn's end. Filament holds it until the agent's next tool call (with **Edit** and **Delete** until then); its bubble says
-  how the agent has it.
+- **Enter** steers at the next step. **Ctrl+Enter** vetoes. **Stop** offers **Force stop** after a few seconds.
+  Esc never stops a turn. Settings › General › **Send with** and **A message while the agent works** change
+  these defaults. *Wait for the turn's end* queues messages.
+- Beside Send, ⌄ offers **Interrupt and send**, **Stop and compact** (Compact alone waits for the turn's end)
+  and **Weigh aside first** (`/steer-fork`, or `loop.steerFork` for every message). A fork sorts corrections,
+  questions and extra work. Extra work becomes proposed Plan tasks. This works in Filament's loop and with
+  Claude Code session forks and Codex thread forks where Filament's hooks can reach the agent.
+- Unread messages keep **Edit** and **Delete**. Pictures can join a running turn. Other files and messages
+  that must wait enter the **queue** above the box. Each chat sends in order even when you're elsewhere.
+  After a stop, failure or question, the queue explains the pause. **Continue** sends the next message.
+- Claude Code and Grok Build / Cursor take steering at the next step, Codex during the turn. Antigravity
+  takes over the turn. Qoder and other ACP agents without live steering get your words as yours after the
+  next Filament tool result. Until that call you can edit or delete them. If the turn ends first, they go
+  next. Pictures on that path wait for the turn's end. The bubble shows delivery.
 - A command card has **Run in background**; the capsule's **Commands** lists each with **Stop**.
-- **A model or effort picked while a turn runs** asks on a card over the box: **At its next step** (recommended) or
-  **From its next turn** (unanswered: the next turn). Filament's loop, Codex, Claude Code and Grok Build / Cursor go
-  on in the same turn on another of their models or levels; another engine or account ends the turn at its next step, and
-  Filament starts the next there with the form chosen (what is sent meanwhile waits). A line marks the switch. On the
-  loop, a level keeps the whole cache on Opus 5.5, Sonnet 5.5 and Fable 5.2 at Anthropic's API
-  (`rules.effort.inPlaceModels`), in a turn or between turns. Shell: `filament set model.name <model> --chat <id> --now`. Each agent: skill
-  **filament-coding-agents**.
+- **Automatic** follows a saved account order. Check the turn before retrying. See **filament-proxy**.
+- **Model or effort** changes default to **At its next step**. With **Ask before a handoff**, an unanswered
+  card means **From its next turn**. The loop, Codex, Claude Code and Grok Build / Cursor can continue in place.
+  Changing engine or account starts a new turn with the selected history. On Anthropic's API, loop effort
+  changes keep the cache on Opus 5.5, Sonnet 5.5 and Fable 5.2 (`rules.effort.inPlaceModels`).
+  Use `filament set model.name <model> --chat <id> --now`. See **filament-coding-agents**.
+- Pending messages and pictures follow the approved switch in order. The bubble names the model. **Edit** or
+  **Delete** until handoff. Weighing stops. If the turn ends first, held messages start the next turn there.
+  Stop cancels. Use **Copy to draft** for unsent messages. Check the reply before retrying an unconfirmed send.
 - A turn runs until the model ends it, the person stops it, or a call fails: no round cap, no clock. **Retry** under a
   failed turn of Filament's own loop goes on from its last finished round, nothing sent or run twice; a coding agent's,
   or one the model declined (a refusal, failed with its reason), is sent again as its message.
 - The rail at the frame's left edge (a chat of two turns or more): one dot per message of the person's, a preview on
   hover, a press scrolls there; twenty dots show at most, then it scrolls.
+
+## Copyable drafts
+
+For a paste-ready email, ticket reply or prompt, use a `draft` fence. Put only the text to copy inside,
+including any subject and blank lines. Keep explanations outside. **Copy draft** copies one block.
+**Wrap lines** starts on and changes only the display. Use more backticks on both outer fences than any
+run inside the draft.
 
 ## Archiving
 
@@ -154,16 +160,18 @@ transcript and the chat's settings.
 
 - Tags in the box: `@file` (fuzzy), `@file#L10-40`, `@#symbol` (through a language server), a past chat by `@`/`#`
   (`[title](chat:<id>)`), `$skill`.
-- `/status` (where the model goes, spend, health; in an agent chat its agent, model, mode, effort and context),
+- `/status` (where the model goes, spend, health, agent, mode, effort, context and Codex speed requests where known),
   `/cost`, `/help`.
-- `/goal <text>` sizes a goal and proposes a slice; `/goal accept`, `go`, `hold`, `slice <text>`, `status`, `done`.
-  It drives round by round until the agent ends `[goal: done]` or `[goal: blocked: …]`, or Stop, hold, the person's
-  message, 20 rounds or 2 hours.
+- `/goal <text>` proposes a slice. Check **Full goal instructions** (`/goal status`). `/goal accept` authorizes
+  only that slice under the original restrictions. `/goal slice <text>` drops the old first step.
+  Rounds pause on `[goal: done]`, `[goal: blocked: …]`, Stop, your message, `/goal hold`, 20 rounds or 2 hours.
+  `/goal go` resumes. `/goal done` or `/goal abandon` closes.
 - `/subagent <task>` (`model=`, `may=`, `start=ask|job|review|catchup`, `as=<tag>`…), `/subagent list|stop|apply <id>`;
-  `/btw <question>` asks a reviewer aside (the main agent never sees it).
+  `/btw <question>` asks a read-only fork of this chat on the same model and effort. Its answer stays in Agents.
+  If the fork is unavailable the draft comes back. The CLI uses `filament chat --chat <id> "/btw <question>"`.
 - `/set <path> <value>`, `/unset <path>`, `/settings [all|prefix]`: this chat's own layer.
 - `/set model.meta <tag>`, `/unset model.meta` (skills **filament-orchestrators**, **filament-agents**); `/graph`,
-  `/plan [words]`, `/flow <words>`.
+  `/plan [words]`, `/workflow <words>`.
 - `/steer-fork <message>`: **Weigh aside first**, above.
 - `/craft <words>` opens the skill crafter; `/rewind`; `/welcome` (the tour).
 - Room: `/compact [what to keep]` (and `/clear` in a coding agent's chat), `/autofit [30-95|status]`, `/compaction`.
@@ -174,6 +182,9 @@ transcript and the chat's settings.
 
 ## Where a chat works
 
+- Use **Move to project…** or drag onto a project. Check the folder, settings and memories. Files stay put.
+  Approvals never transfer. **Undo move…** before more work. A warm cache or bound agent can block a move.
+  See `filament chats move` in filament-setup.
 - Hover *folder* for its path. **Open in** lists editors, the file manager and Copy path.
 - The branch chip opens **Changes**. Its card offers **Open Changes** and **Move to a worktree…**.
 - **Changes** groups uncommitted files by repository and writer, then lists other edits. It includes other chats'
@@ -199,30 +210,23 @@ transcript and the chat's settings.
 ## Context and compaction
 
 - **Cache** shows the session's cached share of reported prompt tokens to one decimal. Open it for the latest request.
-- The context ring shows the window by part. **Your line** (`context.compaction.thresholdPercent`, 85 by default);
-  **Then**: ask or just do it (`context.compaction.mode`); **The way**: a summary or a fold
-  (`context.compaction.method`); **Summaries written by** (`context.compaction.writer`, `context.compaction.model`);
-  tool results kept or a line (`context.results`). Settings › Context for every new chat; the ring's **How earlier
-  turns are kept** for this chat. **Change…** sets a model's window for every chat on it.
-- Settings › Experimental **Ask before compacting**/**a handoff**, off by default: Filament takes each card's
-  Recommended.
-- Past the line, the message waits: *Make room before this message?*, with same model, side model, instant fold, or
-  the agent's own way; **Compact and send** or **Not now**.
-- **Back after a break** (`context.compaction.resumeQuestion`): a message once the cache went cold (five minutes or an
-  hour, by its route) reads the whole chat again at full price, so the card asks first; *Send as it is* stops it.
-- **After an update** (`context.compaction.changeQuestion`): once what the chat sends ahead of its history changed
-  (Filament updated, a connector, a tool, a skill, the web or the browser switched), the card asks *Update the session
-  before this message?*; **Just send from now on** stops it. In a coding agent's chat a switch that opens its session
-  again (a tool, the browser, memory's tools, the skill tool) asks too. After a restart, the turn that goes on with
-  the cut one answers it itself: an Instant fold and a fresh agent session, else Send as it is; the next asks nothing.
-- **Compact now…** on the ring, or `/compaction`, brings the card up by hand.
-- After a compaction: a row "turns 1–4 compacted · 380k → 41k" with **Show summary** and **Undo** until the next send.
-- Sub-agents compact on their own at 85% of their window. Switching a coding agent's account or model asks first:
-  the card lists the forms the new session can carry the turns in and, where a summary leaves the chat smaller,
-  **Summary by** the model that answered last or the side model (`context.compaction.model`, else memory's), from
-  Filament's copy, even when the account left behind has reached its limit.
-- Two windows on one chat: the first writes, the other follows until you type, send or press anything there — every
-  press stays offered in it and takes the chat over. A view-only device's page offers none that acts on the chat.
+- Open the ring for this chat or Settings › Context for defaults. **Change…** sets a model's window globally.
+  Under **How earlier turns are kept**, `context.compaction` sets **Your line** (`thresholdPercent`, 85%),
+  **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).
+  `context.results` controls tool outputs.
+- Settings › Experimental defaults to Recommended. Enable **Ask before compacting** for the choice of same
+  model, side model, instant fold or agent compaction, then **Compact and send** or **Not now**.
+- **Back after a break** (`context.compaction.resumeQuestion`) asks before a cold cache reads the chat again at
+  full price. *Send as it is* skips compaction.
+- **After an update** (`context.compaction.changeQuestion`) asks *Update the session before this message?*
+  when instructions or tools change or a switch reopens a coding agent. **Just send from now on** stops it.
+  An interrupted turn resuming after restart uses Instant fold if possible, otherwise Send as it is.
+- Filament reuses agent summaries and never commissions background copies. Handoffs and recovery try a
+  fitting local fold when allowed, then at most one automatic summary pass, possibly in slices.
+- **Compact now…** or `/compaction` opens the card. **Show summary** opens the result. **Undo** until next send.
+- Sub-agents compact at 85%. A handoff card lists what fits. **Summary by** can use the last model or a
+  side model (`context.compaction.model`, else memory's) on Filament's copy even after an account limit.
+- In two windows the first writes. Type, send or press a control to take over. View-only devices can't act.
 
 ## Common questions
 

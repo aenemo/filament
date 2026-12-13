@@ -69,6 +69,17 @@ describe("the starts, kept by agent and folder", () => {
     assert.equal(agentOwn("claude", "H:\\proj"), null);
   });
 
+  test("a model's prompt and tool estimate cannot consume another model's window", () => {
+    initTokenCalib({ file });
+    observeAgentStart("ag", "project", 20000, 30, "large");
+    observeAgentStart("ag", "project", 1200, 200, "small");
+    disposeTokenCalib(file);
+    initTokenCalib({ file });
+    assert.equal(agentOwn("ag", "project", "small")?.own, 1000);
+    assert.equal(agentOwn("ag", "project", "large")?.own, 19970);
+    assert.equal(agentOwn("ag", "project", "other"), null);
+  });
+
   test("nothing is kept or read before the store has a file", () => {
     disposeTokenCalib(file);
     observeAgentStart("claude", "H:\\proj", 44_500, 3_000);

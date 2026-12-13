@@ -20,6 +20,7 @@ import {
 import { credentialsAsText, flagOf, holdsCredential, keepUnreadable, keptAt, keptSlots, loadKey, oddCredentials, sealConfig, openConfig, secretSlots, shownCredential, stillUnreadable } from "./secrets.js";
 import { BILLINGS } from "../../core/pricing.js";
 import { KNOWN_AGENTS, RETIRED_SEEDS, agentHomeVar, agentKey, agentRoute, agentTitle, agentUpstream } from "../../core/catalogues.js";
+import { accountPriorityErrors } from "../../core/account-priority.js";
 import { withoutUpstreams } from "../../core/routing.js";
 import { dataFileRefusal } from "../../core/data-file.js";
 import { LAN_PORT_MAX, lanPortOf } from "../lan-tls.js";
@@ -47,7 +48,7 @@ export function defaultConfig({ agents = [] } = {}) {
   return normalizeConfig(cfg);
 }
 
-// Values typed into a text box or given by the assistant as strings take the type the schema says ("false" -> false,
+// Values given as strings take the type the schema says ("false" -> false,
 // "4000" -> 4000, "a, b" -> ["a","b"]); a `=== false` check downstream must not be defeated by a string.
 export function coerceLeaf(node, v) {
   if (node.type === "map" && node.itemShape && v && typeof v === "object" && !Array.isArray(v))
@@ -354,6 +355,7 @@ export function validateConfig(cfg) {
       }
     }
   }
+  errors.push(...accountPriorityErrors(cfg));
   for (const [i, r] of (cfg.routes || []).entries()) {
     const at = `routes[${i}]`;
     if (!r.match) errors.push(`${at}.match is required`);
@@ -576,8 +578,7 @@ export function saveConfig(dataDir, cfg, { forget = [] } = {}) {
 const maskOf = (s) => (typeof s === "string" && s.length > 8 ? s.slice(0, 4) + "…" + s.slice(-4) : s ? "••••" : "");
 
 // Redact secrets for API responses / UI. `masked`: each key's first and last four characters beside it, for a page to
-// tell keys apart; the assistant's view takes none, so no part of a key goes into a model's prompt (the bug hunt of
-// 10-30, SEC-4). `unreadable`: the places whose stored value this secret.key cannot open (the store's `unreadable()`),
+// tell keys apart. With masking off, only placeholders remain. `unreadable`: the places whose stored value this secret.key cannot open (the store's `unreadable()`),
 // each shown as a value kept, with no mask: a page keeps it under its own name, and the file keeps it until a value
 // is typed in its place.
 /** @param {any} cfg @param {{ masked?: boolean, unreadable?: string[] }} [o] */
@@ -762,8 +763,7 @@ function inboundNow(mine, was, now) {
 }
 
 /**
- * A draft written whole over the configuration as it stands (the console's assistant's Apply, a console Save after
- * Keep mine): each secret the draft never changed since it was read is the configuration's now, so a key rotated, a
+ * A draft written whole over the configuration as it stands (a console Save after Keep mine): each secret the draft never changed since it was read is the configuration's now, so a key rotated, a
  * sign-in's tokens refreshed or a key pasted meanwhile stay, never put back as they were when the draft was read (the
  * bug hunt of 10-30, SEC-5, SEC-8).
  * @param {any} draft  the draft as it stands @param {any} base  the configuration it was read from

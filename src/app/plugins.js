@@ -17,6 +17,8 @@ import { SKILL_BODY_CAP, parseSkillFile, pluginLine } from "./agent/skills.js";
 import { manifestOf, pluginName, sourceWords } from "../core/plugins.js";
 import { estimateTokens } from "../core/tokens.js";
 import { HOOK_MOMENTS, checkValues, envAsksOf, fillPaths, fillSpec, hookRuns, hooksOf, inlineConflict, lspServersOf, mcpServersOf, notHereWords, partPaths, pluginEnv, runChangeWords, runKeyOf, userConfigOf } from "../core/plugin-parts.js";
+import { pluginSearchEnv } from "./agent-plugins.js";
+import { launcherFiles, launcherName, pluginLaunch } from "../adapters/tools/plugin-launch.js";
 import { git as runGit } from "../adapters/git/snapshot.js";
 import { loadKey, open, seal } from "../services/config/secrets.js";
 import { keptReads } from "../services/kept-reads.js";
@@ -93,10 +95,10 @@ const WEIGHT_PER_SERVER = 10;
  * What a plugin weighs in every request where it is on, in tokens: its line among the prompt's plugins, where it brings
  * skills or commands — what they hold loads on demand —, and each server's line among the MCP servers. One count for a
  * plugin looked at before it is installed and one installed (the bug hunt of 12-10: the installed sheet said 0).
- * @param {string} name @param {string} description @param {{ skills: readonly string[], commands: readonly string[], servers: readonly { name: string }[] }} parts
+ * @param {string} name @param {string} description @param {{ skills: readonly string[], commands: readonly string[], servers: readonly { name: string, as?: string }[] }} parts
  */
 export function weightOf(name, description, parts) {
-  const line = parts.skills.length || parts.commands.length ? pluginLine(name, description, { skills: parts.skills.length, commands: parts.commands.length, servers: parts.servers.map((s) => serverName(name, s.name)) }) : "";
+  const line = parts.skills.length || parts.commands.length ? pluginLine(name, description, { skills: parts.skills.length, commands: parts.commands.length, servers: parts.servers.map((s) => s.as || serverName(name, s.name)) }) : "";
   return (line ? estimateTokens(line) : 0) + parts.servers.length * WEIGHT_PER_SERVER;
 }
 /** The files a tree's key reads whole: those under this many bytes; bigger ones by their size alone. */
@@ -161,12 +163,67 @@ export function serverName(plugin, server) {
   return cut === "filament" ? "filament-plugin" : cut;
 }
 
+/** The switch, account and loading choices are keyed by the short name. Keep its
+ * owner even when a declaration goes away, so a new one cannot take those choices.
+ * @typedef {{ as: string, base: string, off?: boolean }} ConnectorName
+ * @typedef {Map<string, ConnectorName>} ConnectorNames
+ * @typedef {ReturnType<typeof readPlugin>} PluginRead
+ */
+
+/** @param {string} id @param {string} name */
+const connectorKey = (id, name) => createHash("sha256").update(JSON.stringify([id, name])).digest("hex");
+
+/** Allocate a set together. If an existing switch has several possible owners,
+ * leave it with none of them and require a fresh choice for each.
+ * @param {ConnectorNames} names
+ * @param {{id: string, name: string, servers: readonly {name: string}[]}[]} plugins
+ * @param {boolean} [existing] */
+function reserveNames(names, plugins, existing = false) {
+  const used = new Set([...names.values()].flatMap((v) => [v.as, v.base]));
+  const added = new Map();
+  const clashes = new Set();
+  for (const p of plugins) for (const s of p.servers) {
+    const key = connectorKey(p.id, s.name);
+    if (names.has(key)) continue;
+    const base = serverName(p.name, s.name);
+    if (used.has(base)) clashes.add(base);
+    used.add(base);
+    added.set(key, base);
+  }
+  for (const key of [...added.keys()].sort()) {
+    const base = /** @type {string} */ (added.get(key));
+    let as = base;
+    if (clashes.has(base)) {
+      let salt = 0;
+      do {
+        const suffix = createHash("sha256").update(key + ":" + salt++).digest("hex").slice(0, 8);
+        as = base.slice(0, 23).replace(/-+$/, "") + "-" + suffix;
+      } while (used.has(as));
+      used.add(as);
+    }
+    names.set(key, { as, base, ...(existing && as !== base ? { off: true } : {}) });
+  }
+}
+
+/** @param {PluginRead} got @param {string} id @param {ConnectorNames} names */
+function namedParts(got, id, names) {
+  const servers = got.parts.servers.map((s) => {
+    const name = names.get(connectorKey(id, s.name));
+    if (!name) throw refused(409, "The plugin’s connector names changed. Check for updates in Library.");
+    const spec = name.off ? { ...s.spec, enabled: false } : s.spec;
+    return { ...s, as: name.as, spec, ambiguous: !!name.off && s.spec.enabled !== false };
+  });
+  return { ...got, parts: { ...got.parts, servers } };
+}
 /**
  * A plugin's language server as its page shows it: its name in Filament (`serverName`), what it starts, and the files
  * it serves.
  * @param {string} plugin @param {{ name: string, spec: Record<string, any> }} s
  */
 const lspRow = (plugin, s) => ({ name: s.name, as: serverName(plugin, s.name), runs: [s.spec.command, ...(s.spec.args || [])].join(" "), files: Object.keys(s.spec.languages || {}) });
+
+/** @param {{ spec: Record<string, any> }} s */
+const languageStart = ({ spec: { command, args, env } }) => ({ spec: { command, args, env } });
 
 /**
  * What a server reaches, as one key: its address with its headers, or its program with its arguments and environment —
@@ -187,7 +244,7 @@ export function reachOf(m) {
     } catch {}
     return `url ${at} ${sorted(m.headers)} ${account}`;
   }
-  if (typeof m.command === "string" && m.command.trim()) return `run ${m.command.trim().replace(/\.(cmd|exe|bat)$/i, "").toLowerCase()} ${JSON.stringify(Array.isArray(m.args) ? m.args : [])} ${sorted(m.env)}`;
+  if (typeof m.command === "string" && m.command.trim()) return `run ${m.command.trim().replace(/\.(cmd|exe|bat)$/i, "").toLowerCase()} ${JSON.stringify(Array.isArray(m.args) ? m.args : [])} ${sorted(m.env)} ${JSON.stringify(m.cwd || "")}`;
   return null;
 }
 
@@ -441,8 +498,8 @@ export function readPlugin(root, guess, fallback) {
   // read that nothing of Filament's fills (a token in a header). A language server's are read from what it starts: its
   // settings are the server's own words (`${workspaceFolder}`).
   const asked = written.flatMap((x) => userConfigOf(x)).filter((a, i, all) => all.findIndex((b) => b.key === a.key) === i);
-  const starts = lsp.map((s) => ({ spec: { command: s.spec.command, args: s.spec.args, env: s.spec.env } }));
-  return { kind, manifest, parts: { servers, lsp, hooks, skills, commands, agents, asks: [...asked, ...envAsksOf([...servers, ...starts], manifest.name, asked)], notHere } };
+  const starts = lsp.map(languageStart);
+  return { kind, manifest, parts: { servers, lsp, hooks, skills, commands, agents, asks: [...asked, ...envAsksOf([...servers.filter((s) => !s.desktop), ...starts], manifest.name, asked)], notHere } };
 }
 
 /**
@@ -452,21 +509,21 @@ export function readPlugin(root, guess, fallback) {
  * spec and `waits`, the values' titles. `only`: its plugin brings connectors and nothing else; `onPlace`: the place
  * whose own list turns it on, where its values are set (added where the Connectors list reads it).
  * @typedef {{ name: string, server: string, plugin: string, title: string, spec: Record<string, any> | null, shown: Record<string, any>,
- *   waits: string[], only: boolean, onPlace?: string | null }} PluginServer
+ *   waits: string[], only: boolean, readiness?: import("../adapters/tools/plugin-launch.js").Readiness, individual?: boolean, onPlace?: string | null }} PluginServer
  */
 
 /**
  * What a marketplace's plugin brings, looked at before it is installed (the connectors' picker, Get plugins' cards): its
  * words, its MCP servers as written, the values they need, and how many language servers, skills, hooks Filament runs
  * (`hookRuns`), commands and agents come with them.
- * @typedef {{ title: string, description: string, servers: { name: string, spec: Record<string, any> }[], asks: import("../core/plugin-parts.js").UserValue[],
+ * @typedef {{ title: string, description: string, servers: { name: string, spec: Record<string, any>, desktop?: boolean }[], asks: import("../core/plugin-parts.js").UserValue[],
  *   lsp: number, skills: number, hooks: number, commands: number, agents: number }} PluginLook
  */
 
 /**
  * The plugins installed, and the values they ask for per place.
  * @param {{ dataDir: string, sources: { entry: (id: string, name: string) => { market: { id: string, name: string, title: string }, entry: import("../core/plugins.js").MarketEntry } },
- *   git?: typeof runGit, now?: () => number, log?: (level: string, msg: string) => void, key?: () => Buffer | null,
+ *   config?: { get: () => any }, git?: typeof runGit, now?: () => number, log?: (level: string, msg: string) => void, key?: () => Buffer | null,
  *   mcpLayers?: (where: { project: string | null, chat: string | null }) => { at: string, list: unknown }[], env?: Record<string, string | undefined>,
  *   spaceOf?: (projectId: string) => string | null }} o
  *   `mcpLayers`: your connectors' stored lists at a chat's place, broadest first — a switch, an account or a load
@@ -474,7 +531,7 @@ export function readPlugin(root, guess, fallback) {
  *   server reads (`envAsksOf`) is found when no value is set; `spaceOf`: the Space of your own that shows a project,
  *   whose values its chats read beneath the project's
  */
-export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, log = () => {}, key = () => loadKey(dataDir), mcpLayers = () => [], env = process.env, spaceOf = () => null }) {
+export function createPlugins({ dataDir, config, sources, git = runGit, now = Date.now, log = () => {}, key = () => loadKey(dataDir), mcpLayers = () => [], env = process.env, spaceOf = () => null }) {
   const ownDir = join(dataDir, "plugins");
   const installedDir = join(ownDir, "installed");
   const dataRoot = join(ownDir, "data");
@@ -495,11 +552,18 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
    * (`asInstalled`), so no code past this read holds one that is a path. One left out is said once in the log.
    * @returns {InstalledPlugin[]}
    */
-  const all = () => {
-    const doc = keptJson(listFile);
+  const all = () => installedIn(keptJson(listFile));
+  /** The same snapshot supplies both the active version and its connector names.
+   * @type {WeakMap<InstalledPlugin, object>} */
+  const indexOf = new WeakMap();
+  /** @param {any} doc @returns {InstalledPlugin[]} */
+  function installedIn(doc) {
     const listed = isObject(doc) && Array.isArray(doc.plugins) ? doc.plugins.filter((p) => isObject(p) && typeof p.id === "string" && typeof p.folder === "string") : [];
     return listed.filter((p) => {
-      if (asInstalled(p)) return true;
+      if (asInstalled(p)) {
+        indexOf.set(p, doc);
+        return true;
+      }
       const shown = JSON.stringify(p.id.slice(0, 64));
       if (!leftOut.has(shown) && leftOut.size < 1000) {
         leftOut.add(shown);
@@ -507,9 +571,63 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
       }
       return false;
     });
-  };
-  /** @param {InstalledPlugin[]} list */
-  const writeAll = (list) => writeJson(listFile, { version: 1, plugins: list });
+  }
+  // Read the old and new versions before changing installed.json. The names and
+  // the active version move together, including when an update waits for approval.
+  /** @type {WeakMap<object, ConnectorNames>} */
+  const namesKept = new WeakMap();
+  /** @type {WeakMap<InstalledPlugin, ReturnType<typeof namedParts>>} */
+  const resolved = new WeakMap();
+  /** @param {object} [doc] @returns {ConnectorNames} */
+  function namesInUse(doc = keptJson(listFile)) {
+    if (!isObject(doc)) return new Map();
+    const kept = namesKept.get(doc);
+    if (kept) return kept;
+    /** @type {ConnectorNames} */
+    const names = new Map();
+    const valid = (/** @type {unknown} */ s) => typeof s === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(s) && s !== "filament";
+    if (isObject(doc.connectors)) {
+      for (const [key, v] of Object.entries(doc.connectors)) {
+        if (/^[a-f0-9]{64}$/.test(key) && valid(v?.as) && valid(v?.base)) names.set(key, { as: v.as, base: v.base, ...(v.off === true ? { off: true } : {}) });
+      }
+    } else recoverNames(doc, names);
+    namesKept.set(doc, names);
+    return names;
+  }
+
+  /** A folder unreadable at the last write can have declarations again.
+   * @param {object} doc @param {ConnectorNames} names */
+  function recoverNames(doc, names) {
+    const sources = [];
+    for (const p of installedIn(doc)) {
+      try {
+        sources.push({ id: p.id, name: p.name, servers: readAt(p).parts.servers });
+      } catch (e) {
+        log("warn", `plugins: left out ${p.id}'s connector names: ${said(e).slice(0, 160)}`);
+      }
+    }
+    reserveNames(names, sources, true);
+  }
+
+  /** @param {InstalledPlugin[]} list @param {InstalledPlugin} [changed] */
+  function writeAll(list, changed) {
+    const names = new Map(namesInUse());
+    if (changed) reserveNames(names, [{ id: changed.id, name: changed.name, servers: readAt(changed).parts.servers }]);
+    writeJson(listFile, { version: 1, plugins: list, connectors: Object.fromEntries(names) });
+  }
+
+  /** @param {InstalledPlugin} p */
+  function partsAt(p) {
+    const had = resolved.get(p);
+    if (had) return had;
+    const got = readAt(p);
+    const doc = indexOf.get(p) || keptJson(listFile);
+    const names = namesInUse(doc);
+    if (doc && got.parts.servers.some((s) => !names.has(connectorKey(p.id, s.name)))) recoverNames(doc, names);
+    const parts = namedParts(got, p.id, names);
+    resolved.set(p, parts);
+    return parts;
+  }
   /** @param {string} id */
   const one = (id) => {
     const p = all().find((x) => x.id === id);
@@ -520,7 +638,7 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
   const rootOf = (p, folder = p.folder) => join(installedDir, p.id, folder);
   const dataOf = (/** @type {string} */ id) => join(dataRoot, id);
   /** What a version folder holds, with the parts its entry wrote as it was installed. @param {InstalledPlugin} p @param {string} [folder] */
-  function partsAt(p, folder = p.folder) {
+  function readAt(p, folder = p.folder) {
     const root = rootOf(p, folder);
     const had = read.get(root);
     if (had) return had;
@@ -622,7 +740,7 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
       root: rootOf(p),
       data: dataOf(p.id),
       parts: {
-        servers: parts.servers.map((s) => ({ name: s.name, as: serverName(p.name, s.name), runs: s.spec.url ? String(s.spec.url) : [s.spec.command, ...(s.spec.args || [])].join(" "), remote: !!s.spec.url })),
+        servers: parts.servers.map((s) => ({ name: s.name, as: s.as, runs: s.spec.url ? String(s.spec.url) : [s.spec.command, ...(s.spec.args || [])].join(" "), remote: !!s.spec.url, ...(s.spec.enabled === false ? { enabled: false } : {}) })),
         lsp: parts.lsp.map((s) => lspRow(p.name, s)),
         hooks: parts.hooks.map((x) => ({ event: x.event, matcher: x.matcher, type: x.type, command: x.command })),
         skills: parts.skills,
@@ -677,21 +795,55 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
   function varsOf(p, parts, places, cwd) {
     const values = api.valuesFor(p.id, places);
     // A name its servers read is there where Filament's own environment holds it, as Claude Code's does.
-    const missing = parts.asks.filter((a) => a.required && values[a.key] == null && a.default == null && !(a.env && env[a.key])).map((a) => a.title);
-    return { vars: { root: rootOf(p), data: dataOf(p.id), project: cwd, values, asks: parts.asks, env }, missing };
+    const absent = parts.asks.filter((a) => values[a.key] == null && a.default == null && !(a.env && env[a.key]));
+    const unset = absent.filter((a) => a.required);
+    // userConfig is required by the plugin. An inferred variable belongs to the servers that read it.
+    const missing = unset.filter((a) => !a.env).map((a) => a.title);
+    return { vars: { root: rootOf(p), data: dataOf(p.id), project: cwd, values, asks: parts.asks, env }, missing, unset, absent };
+  }
+
+  /** @param {import("../core/plugin-parts.js").UserValue[]} asks @param {{ spec: Record<string, any> }[]} servers */
+  function asksFor(asks, servers) {
+    if (!asks.some((a) => a.env)) return asks;
+    const keys = new Set(envAsksOf(servers, "").map((a) => a.key));
+    return asks.filter((a) => !a.env || keys.has(a.key));
+  }
+
+  /** Even an optional value must be supplied when it names a launcher or its working folder.
+   * @param {ReturnType<typeof varsOf>} setup @param {{ spec: Record<string, any> }[]} servers */
+  function launcherNeeds(setup, servers) {
+    return asksFor(setup.absent, servers).filter((a) => {
+      if (a.required) return true;
+      const marker = "${user_config." + a.key + "}";
+      return servers.some(({ spec }) => !spec.url && [spec.command, spec.cwd].some((v) => String(v).includes(marker)));
+    });
   }
 
   /**
    * A plugin's MCP servers as Filament runs them: named `<plugin>` or `<plugin>-<server>`, each spec filled — its paths,
    * its environment, the values — and on demand (PL-D4).
-   * @param {InstalledPlugin} p @param {import("../core/plugin-parts.js").PluginParts} parts @param {import("../core/plugin-parts.js").FillVars} vars
+   * @param {ReturnType<typeof namedParts>["parts"]} parts @param {ReturnType<typeof varsOf>} setup
    */
-  const specsOf = (p, parts, vars) =>
+  const specsOf = (parts, setup) =>
     parts.servers.map((s) => {
-      const name = serverName(p.name, s.name);
-      const spec = fillSpec(s.spec, vars);
-      return { name, server: s.name, spec: { ...spec, name, ...(spec.url ? {} : { env: { ...pluginEnv(vars), ...(spec.env || {}) } }), load: "on-demand" } };
+      const { vars } = setup;
+      const name = s.as;
+      const spec = fillSpec(s.spec, { ...vars, project: vars.project || undefined });
+      const waits = launcherNeeds(setup, [s]).map((a) => a.title);
+      const individual = parts.servers.length > 1 || s.spec.enabled === false;
+      return { name, server: s.name, waits, individual, ambiguous: s.ambiguous, desktop: s.desktop, shown: /** @type {Record<string, any>} */ ({ ...s.spec, name }), spec: { ...spec, name, ...(spec.url ? {} : { env: { ...pluginEnv(vars), ...(spec.env || {}) } }), load: "on-demand" } };
     });
+
+  /** A single read of the environment and each file per request, only for local servers.
+   * @param {string} [model] @param {string} [upstream] */
+  function launchChecks(model, upstream) {
+    const isFile = launcherFiles();
+    /** @type {Record<string, string | undefined> | undefined} */
+    let base;
+    /** @param {ReturnType<typeof specsOf>[number]} s @param {import("../core/plugin-parts.js").FillVars} vars @param {Record<string, any>} [spec] */
+    return (s, vars, spec = s.spec) => pluginLaunch(spec, { root: vars.root, vars, shown: s.shown, desktop: s.desktop, isFile,
+      env: spec.url ? {} : (base ??= pluginSearchEnv(config?.get(), model, env, upstream)) });
+  }
 
   const api = {
     /** Every plugin installed, as the page shows it. */
@@ -756,7 +908,9 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
       try {
         const sha = await fetchInto(entry.source, tmp);
         const got = readPlugin(tmp, market.id.startsWith("codex/") ? "codex" : "claude", entry);
-        const p = got.parts;
+        const names = new Map(namesInUse());
+        reserveNames(names, [{ id, name: entry.name, servers: got.parts.servers }]);
+        const p = namedParts(got, id, names).parts;
         const description = got.manifest.description || entry.description;
         return {
           id,
@@ -771,7 +925,7 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
           origin: `${market.title} · ${sourceWords(entry.source)}`,
           installed: all().some((x) => x.id === id),
           parts: {
-            servers: p.servers.map((s) => ({ name: s.name, as: serverName(entry.name, s.name), runs: s.spec.url ? String(s.spec.url) : [s.spec.command, ...(s.spec.args || [])].join(" "), remote: !!s.spec.url })),
+            servers: p.servers.map((s) => ({ name: s.name, as: s.as, runs: s.spec.url ? String(s.spec.url) : [s.spec.command, ...(s.spec.args || [])].join(" "), remote: !!s.spec.url, ...(s.spec.enabled === false ? { enabled: false } : {}) })),
             lsp: p.lsp.map((s) => lspRow(entry.name, s)),
             hooks: p.hooks.map((x) => ({ event: x.event, matcher: x.matcher, type: x.type, command: x.command })),
             skills: p.skills,
@@ -803,8 +957,8 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
         return {
           title: got.manifest.title !== got.manifest.name ? got.manifest.title : entry.title || got.manifest.title,
           description: entry.description || got.manifest.description,
-          servers: p.servers.map((x) => ({ name: x.name, spec: x.spec })),
-          asks: p.asks,
+          servers: p.servers,
+          asks: asksFor(p.asks, p.servers.filter((s) => s.spec.enabled !== false)),
           lsp: p.lsp.length,
           skills: p.skills.length,
           hooks: p.hooks.filter(hookRuns).length,
@@ -884,18 +1038,31 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
     },
 
     /**
-     * The values a plugin still needs at a place before its servers start there, for the connectors' setup step: each
-     * required one that neither the place nor a broader one sets, nor Filament's environment holds.
+     * The connector setup sheet only asks about and tests servers selected here, including those waiting for values.
      * @param {string} id @param {unknown} place @param {string | null} [project]  a chat's project, read beneath it
-     * @returns {import("../core/plugin-parts.js").UserValue[]}
+     * @param {string} [server]  Finish setup on one connector
+     * @param {{ cwd?: string, model?: string }} [context]  the chat’s or project’s launch context
      */
-    needsAt(id, place, project = null) {
+    setupAt(id, place, project = null, server = "", { cwd = "", model = "" } = {}) {
       const p = one(id);
       const at = placeOf(place);
       const m = /^project:(.+)$/.exec(at);
-      const places = at === "all" ? ["all"] : m ? placesOf(m[1], null) : placesOf(project, at.slice("chat:".length));
-      const values = api.valuesFor(p.id, places);
-      return partsAt(p).parts.asks.filter((a) => a.required && values[a.key] == null && a.default == null && !(a.env && env[a.key]));
+      const chat = at.startsWith("chat:") ? at.slice(5) : null;
+      const here = m ? m[1] : chat ? project : null;
+      const { parts } = partsAt(p);
+      const list = parts.servers.map((s) => ({ ...s.spec, name: s.as }));
+      const layers = mcpLayers({ project: here, chat });
+      const merged = mergeServers([{ at: "plugin", list }, .../** @type {any[]} */ (layers)]);
+      const on = new Set(merged.filter((s) => s.from === "plugin" && s.on && (!server || s.name === server)).map((s) => s.name));
+      const setup = varsOf(p, parts, placesOf(here, chat), cwd);
+      const check = launchChecks(model);
+      /** @type {Map<string, import("../adapters/tools/plugin-launch.js").Readiness | null>} */
+      const readiness = new Map();
+      for (const s of specsOf(parts, setup)) {
+        if (!on.has(s.name) || (s.waits.length && !s.desktop)) continue;
+        readiness.set(s.server, check(s, setup.vars).readiness ?? null);
+      }
+      return { on, readiness, needs: on.size ? launcherNeeds(setup, parts.servers.filter((s) => on.has(s.as))) : [] };
     },
 
     /**
@@ -944,7 +1111,8 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
           checked: at,
           pending: null,
         };
-        writeAll([...all().filter((p) => p.id !== id), rec]);
+        read.delete(rootOf(rec));
+        writeAll([...all().filter((p) => p.id !== id), rec], rec);
         log("info", `plugins: installed ${id}${version ? ` ${version}` : ""}${sha ? ` at ${sha.slice(0, 7)}` : ""}`);
         return view(rec);
       } finally {
@@ -977,7 +1145,7 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
           writeAll(all().map((x) => (x.id === id ? { ...x, checked: at } : x)));
           return { newer: false, applied: false, words: "", plugin: view({ ...p, checked: at }) };
         }
-        const was = partsAt(p).parts;
+        const was = readAt(p).parts;
         const got = readPlugin(tmp, p.kind, entry);
         const version = got.manifest.version || entry.version;
         const folder = versionFolder(sha ? `${version || "v"}-${sha.slice(0, 12)}` : `${version || "local"}-${treeKey(tmp).slice(0, 12)}`, entry.inline);
@@ -996,7 +1164,7 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
           return { newer: true, applied: false, words, plugin: view(rec) };
         }
         const rec = { ...p, folder, version, sha, source: sha ? /** @type {any} */ ({ ...p.source, sha }) : p.source, inline: entry.inline || null, description: got.manifest.description || p.description, updated: at, checked: at, pending: null };
-        writeAll(all().map((x) => (x.id === id ? rec : x)));
+        writeAll(all().map((x) => (x.id === id ? rec : x)), rec);
         retire(p, p.folder);
         log("info", `plugins: ${id} updated to ${version || sha.slice(0, 7) || "its newest"}: only its words changed`);
         return { newer: true, applied: true, words: "", plugin: view(rec) };
@@ -1012,8 +1180,8 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
       if (!p.pending) throw refused(409, "No update waits: Check for updates looks for one.");
       const at = now();
       const rec = { ...p, folder: p.pending.folder, version: p.pending.version, sha: p.pending.sha, source: p.pending.sha ? /** @type {any} */ ({ ...p.source, sha: p.pending.sha }) : p.source, inline: p.pending.inline || null, updated: at, pending: null };
-      rec.description = partsAt(rec).manifest.description || p.description;
-      writeAll(all().map((x) => (x.id === id ? rec : x)));
+      rec.description = readAt(rec).manifest.description || p.description;
+      writeAll(all().map((x) => (x.id === id ? rec : x)), rec);
       retire(p, p.folder);
       log("info", `plugins: ${id} updated to ${rec.version || rec.sha.slice(0, 7)}, as you pressed`);
       return view(rec);
@@ -1093,16 +1261,30 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
       return out;
     },
 
+    /** Where needs the declared defaults once across all places, without reading anyone's setup values. */
+    serverDefaults() {
+      const byId = new Map();
+      for (const p of all()) {
+        try {
+          byId.set(p.id, partsAt(p).parts.servers.map((s) => ({ ...s.spec, name: s.as, plugin: p.id })));
+        } catch (e) {
+          log("warn", `plugins: ${p.id}'s connectors could not be read: ${said(e).slice(0, 160)}`);
+        }
+      }
+      return byId;
+    },
+
     /**
      * The MCP servers the plugins on at a place bring, as the Connectors list shows them (the Designer's of 10-26): each
      * one's, filled for the place, or waiting for the values it needs there. A plugin on there that is not installed,
      * or cannot be read, brings none. Nothing starts here.
      * @param {readonly { id: string }[]} on  the plugins on at the place
-     * @param {{ project?: string | null, chat?: string | null, cwd?: string }} [where]
+     * @param {{ project?: string | null, chat?: string | null, cwd?: string, model?: string }} [where]
      * @returns {PluginServer[]}
      */
-    serversAt(on, { project = null, chat = null, cwd = "" } = {}) {
+    serversAt(on, { project = null, chat = null, cwd = "", model = "" } = {}) {
       const installed = all();
+      const check = launchChecks(model);
       const places = placesOf(project, chat);
       /** @type {PluginServer[]} */
       const out = [];
@@ -1112,13 +1294,14 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
         try {
           const { parts } = partsAt(p);
           if (!parts.servers.length) continue;
-          const { vars, missing } = varsOf(p, parts, places, cwd);
-          const specs = missing.length ? [] : specsOf(p, parts, vars);
+          const setup = varsOf(p, parts, places, project || chat ? cwd : "");
+          const specs = specsOf(parts, setup);
           // A plugin that brings connectors and nothing else is a connector's: its row may Remove it from the place.
           const only = !parts.lsp.length && !parts.hooks.length && !parts.skills.length && !parts.commands.length && !parts.agents.length;
-          for (const s of parts.servers) {
-            const name = serverName(p.name, s.name);
-            out.push({ name, server: s.name, plugin: id, title: p.title, spec: specs.find((x) => x.name === name)?.spec || null, shown: { ...s.spec, name }, waits: missing, only });
+          for (const s of specs) {
+            const { spec, readiness } = s.waits.length && !s.desktop ? { spec: null } : check(s, setup.vars);
+            out.push({ ...s, plugin: id, title: p.title, spec: readiness?.blocked ? null : spec, only,
+              ...(readiness ? { readiness } : {}) });
           }
         } catch (e) {
           log("warn", `plugins: ${id}'s connectors could not be read: ${said(e).slice(0, 160)}`);
@@ -1132,7 +1315,7 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
      * plugin stands under Connectors as the connector it brings, listed at every place as any installed plugin is under
      * Plugins — here, off. Nothing starts here.
      * @param {readonly { id: string }[]} on  the plugins on at the place
-     * @param {{ project?: string | null, chat?: string | null, cwd?: string }} [where]
+     * @param {{ project?: string | null, chat?: string | null, cwd?: string, model?: string }} [where]
      * @returns {PluginServer[]}
      */
     serversOff(on, where) {
@@ -1153,19 +1336,22 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
      * `plugins.notes`, for the turn's record. A switch, an account or a load the place picked for a plugin's server in
      * your Connectors is its own (`mcpLayers`): one switched off there is left out. Nothing starts here.
      * @param {any} doc  the effective settings document
-     * @param {{ project?: string | null, chat?: string | null, cwd?: string }} [where]  the chat's project and folder
+     * @param {{ project?: string | null, chat?: string | null, cwd?: string, upstream?: string }} [where]  the chat’s project, folder and selected route
      */
-    into(doc, { project = null, chat = null, cwd = "" } = {}) {
+    into(doc, { project = null, chat = null, cwd = "", upstream } = {}) {
       const on = Array.isArray(doc?.plugins?.on) ? doc.plugins.on : [];
       if (!on.length) return doc;
+      const check = launchChecks(doc?.model?.name, upstream);
       const installed = all();
       const own = Array.isArray(doc.plugins.mcp) ? doc.plugins.mcp : [];
       const names = new Set(own.map((/** @type {any} */ m) => m?.name));
       const places = placesOf(project, chat);
-      /** The place's picks, read once a plugin brings a server. @type {{ at: string, list: unknown }[] | null} */
+      /** The place's picks, read once a plugin brings a server. @type {{ at: string, list: unknown }[] | null | false} */
       let picks = null;
       /** @type {Record<string, any>[]} */
       const servers = [];
+      /** @type {{ server: string, plugin: string, problem: string }[]} */
+      const blocked = [];
       /** @type {Record<string, any>[]} */
       const hooks = [];
       /** @type {Record<string, any>[]} */
@@ -1199,25 +1385,29 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
           if (parts.skills.length || parts.commands.length) pluginsOn.push(about);
           const runs = hooksOn === true ? parts.hooks.filter(hookRuns) : [];
           if (!parts.servers.length && !parts.lsp.length && !runs.length) continue;
-          const { vars, missing } = varsOf(p, parts, places, cwd);
+          const setup = varsOf(p, parts, places, cwd);
+          const { vars, missing } = setup;
+          /** Its servers' names here → Claude's, `plugin_<plugin>_<server>`, which its hooks' matchers may name. @type {Record<string, string>} */
+          const aliases = {};
+          if (parts.servers.length && picks === null)
+            try {
+              picks = mcpLayers({ project: project && project !== "none" ? project : null, chat: chat || null });
+            } catch {
+              picks = false;
+              notes.push("The connector switches for this place could not be read. Plugin connectors were left out.");
+            }
+          const specs = picks === false ? [] : specsOf(parts, setup);
+          // The place's picks over its servers, as your own servers take them: a plugin's is the broadest layer.
+          const merged = new Map(mergeServers([{ at: /** @type {any} */ ("plugin"), list: specs.map((s) => s.spec) }, ...(/** @type {any[]} */ (picks || []))]).map((m) => [m.name, m]));
           if (missing.length) {
-            const kinds = [parts.servers.length ? "connectors" : "", parts.lsp.length ? "language servers" : "", runs.length ? "hooks" : ""].filter(Boolean);
+            const selected = specs.filter(({ name }) => !names.has(name) && merged.get(name)?.from === "plugin" && merged.get(name)?.on);
+            for (const s of selected) blocked.push({ server: s.name, plugin: id, problem: `Finish setup for ${s.waits.join(", ")}.` });
+            const kinds = [selected.length ? "connectors" : "", parts.lsp.length ? "language servers" : "", runs.length ? "hooks" : ""].filter(Boolean);
+            if (!kinds.length) continue;
             const what = kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}` : kinds[0];
             notes.push(`${p.title}'s ${what} wait for ${missing.join(", ")}: set ${missing.length === 1 ? "it" : "them"} on its sheet in Library › Plugins & Connectors`);
             continue;
           }
-          /** Its servers' names here → Claude's, `plugin_<plugin>_<server>`, which its hooks' matchers may name. @type {Record<string, string>} */
-          const aliases = {};
-          const specs = specsOf(p, parts, vars);
-          if (specs.length && !picks)
-            try {
-              picks = mcpLayers({ project: project && project !== "none" ? project : null, chat: chat || null });
-            } catch (e) {
-              picks = [];
-              notes.push(`the connectors' picks for this place could not be read: ${said(e).slice(0, 120)}`);
-            }
-          // The place's picks over its servers, as your own servers take them: a plugin's is the broadest layer.
-          const merged = new Map(mergeServers([{ at: /** @type {any} */ ("plugin"), list: specs.map((s) => s.spec) }, ...(/** @type {any[]} */ (picks || []))]).map((m) => [m.name, m]));
           for (const s of specs) {
             const m = merged.get(s.name);
             if (names.has(s.name) || !m || /** @type {string} */ (m.from) !== "plugin") {
@@ -1225,12 +1415,24 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
               continue;
             }
             if (!m.on) {
-              notes.push(`${p.title}'s connector ${s.server} is switched off here (Library › Plugins & Connectors)`);
+              if (s.ambiguous && m.switchedAt === "plugin") notes.push(`${s.name} shared a switch with another connector. Choose it separately in Library › Plugins & Connectors.`);
+              if (m.switchedAt !== "plugin") notes.push(`${p.title}'s connector ${s.server} is switched off here (Library › Plugins & Connectors)`);
+              continue;
+            }
+            if (s.waits.length && !s.desktop) {
+              blocked.push({ server: s.name, plugin: id, problem: `Finish setup for ${s.waits.join(", ")}.` });
+              notes.push(`${p.title}'s connector ${s.server} waits for ${s.waits.join(", ")} (Library › Plugins & Connectors)`);
+              continue;
+            }
+            const { spec, readiness } = check(s, vars, /** @type {Record<string, any>} */ (m.spec));
+            if (readiness?.blocked) {
+              blocked.push({ server: s.name, plugin: id, problem: readiness.words });
+              notes.push(`${s.name} · ${readiness.words} See Library › Plugins & Connectors.`);
               continue;
             }
             // One that reaches what another here reaches already — the address and headers, or the program and its
             // arguments and environment, and the account — would give the agent every tool twice: the first keeps it.
-            const key = reachOf(m.spec);
+            const key = reachOf(spec);
             const same = key ? reached.get(key) : undefined;
             if (same) {
               notes.push(`${p.title}'s connector ${s.server} is left out: ${same} here reaches the same`);
@@ -1241,11 +1443,16 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
             }
             if (key) reached.set(key, s.name);
             names.add(s.name);
-            servers.push({ ...m.spec, plugin: id });
+            servers.push({ ...spec, plugin: id, ...(!spec.url ? { launcher: launcherName(s.shown.command) } : {}) });
             aliases[s.name] = `plugin_${p.name}_${s.server}`;
             about.servers.push(s.name);
           }
           for (const s of parts.lsp) {
+            const waits = asksFor(setup.unset, [languageStart(s)]);
+            if (waits.length) {
+              notes.push(`${p.title}'s language server ${s.name} waits for ${waits.map((a) => a.title).join(", ")} (Library › Plugins & Connectors)`);
+              continue;
+            }
             const name = serverName(p.name, s.name);
             const same = lsp.find((x) => x.name === name);
             if (same) {
@@ -1274,7 +1481,7 @@ export function createPlugins({ dataDir, sources, git = runGit, now = Date.now, 
       }
       return {
         ...doc,
-        plugins: { ...doc.plugins, mcp: [...own, ...servers], notes },
+        plugins: { ...doc.plugins, mcp: [...own, ...servers], notes, ...(blocked.length ? { blocked } : {}) },
         skills: { ...(doc.skills || {}), plugins: skills, pluginsOn },
         ...(hooks.length ? { hooks: [...(Array.isArray(doc.hooks) ? doc.hooks : []), ...hooks] } : {}),
         ...(lsp.length ? { lsp: { ...(doc.lsp || {}), plugins: lsp } } : {}),

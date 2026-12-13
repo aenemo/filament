@@ -60,6 +60,13 @@
  *   at: number }} SignInEnd
  */
 /**
+ * @typedef {{ order: string[], returnToPrimary?: boolean, onPaymentDenied?: "stop" | "skip", monthlyLimitCents?: number }} AccountOrder
+ * @typedef {{ billing: "plan" | "extra" | "metered" | null, until: number | null, busy: boolean,
+ *   reason: string | null, review: string | null,
+ *   credits: { source: string, at: number, has: boolean, unlimited: boolean, balance: string | null } | null,
+ *   extra: (ExtraView & { source: string, at: number }) | null }} PaymentView
+ */
+/**
  * An enabled agent upstream — one of its agent's accounts: the agent it runs (two upstreams of one agent are two of its
  * accounts) and its name, whether its program is on this computer, whether that agent says who it runs as (null: not
  * known until it first starts), the command that signs it in, and its account, or null before it said anything. Then
@@ -71,9 +78,11 @@
  * kept; nothing runs on it, and no other place offers it. `keyModels`: on an account that runs on an Anthropic API key,
  * the models the key offers beyond its agent's own list, and why they could not be asked for.
  * @typedef {{ upstream: string, name: string, type: string, agent: string, agentName: string, here: boolean, off?: boolean,
+ *   priority?: { policy: AccountOrder | null, failover: boolean, askHandoff: boolean, payment: PaymentView },
  *   keyModels?: { names: string[], note: string | null },
  *   says: boolean | null, login: string | null, account: AccountView | null, label: string, added: boolean,
  *   home: string | null, style: "folder" | "key" | null, oneAccount: string | null, ways: Way[], signsOut: boolean,
+ *   workerHistory?: "blocked" | "shared" | "separate",
  *   keyKept?: boolean, signingIn: SignIn | null, lastSignIn: SignInEnd | null }} AgentRow
  */
 /**
@@ -107,11 +116,13 @@ export function followAccounts(subscribe, { read, onSaid }) {
   let again = false;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
-  /** The next read, a second after the soonest reset ahead among every agent's windows. @param {AgentRow[]} rows */
+  /** Read again a second after the next plan reset or payment approval expiry. @param {AgentRow[]} rows */
   const wake = (rows) => {
     clearTimeout(timer);
     const now = Date.now();
-    const next = Math.min(...rows.flatMap((r) => (r.account?.windows || []).map((w) => (w.resetsAt != null && w.resetsAt > now ? w.resetsAt : Infinity))));
+    const next = Math.min(...rows.flatMap((r) => [
+      r.priority?.payment.until, ...(r.account?.windows || []).map((w) => w.resetsAt),
+    ].map((at) => at != null && at > now ? at : Infinity)));
     timer = Number.isFinite(next) ? setTimeout(pull, Math.min(LONGEST_WAIT, next - now + 1000)) : undefined;
   };
   const pull = () => {
@@ -591,7 +602,7 @@ export function limitWords(limit, now = Date.now()) {
  * monthly limit where it has one: "$222.48 spent this month", "€12.50 of €500.00 spent this month"; "" where unsaid.
  * @param {ExtraView} x
  */
-function spentWords(x) {
+export function spentWords(x) {
   if (x.spent == null) return "";
   /** @type {Intl.NumberFormat} */
   let money;

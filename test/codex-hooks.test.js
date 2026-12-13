@@ -870,7 +870,7 @@ describe("a Codex turn whose chat launches Filament's sub-agents, with Filament'
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: {}, cwdDefault: folder, permissions: "allow-all" } }];
+        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], home: root, env: {}, cwdDefault: folder, permissions: "allow-all" } }];
         cfg.routes = [{ match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
         cfg.memory.autopilot = { enabled: false };

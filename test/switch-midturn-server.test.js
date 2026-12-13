@@ -580,7 +580,11 @@ describe("the switch on the server", () => {
     try {
       const t = await held("opus");
       try {
+        /** @type {string[]} */
+        const bound = [];
+        t.hook.attach({ follow: (/** @type {{name:string} | null} */ p) => { if (p) bound.push(p.name); } });
         t.s.patchSettings(t.id, { patch: { model: { effort: "high" } } });
+        assert.equal(bound.at(-1), "opus-high", "bind before the next read");
         assert.deepEqual([t.s.switchOf(t.id)?.pending?.follows, t.s.switchOf(t.id)?.pending?.asks], [true, false], "taken, nobody asked");
         assert.equal(t.hook.now()?.name, "opus-high", "handed at its next step");
         assert.equal(t.s.answerSwitch(t.id, { when: "next" }).pending?.follows, false, "an answer from a shell stands");
@@ -594,6 +598,7 @@ describe("the switch on the server", () => {
         // `filament set` without --now: its change waits for the next turn, said in the write itself.
         t.s.patchSettings(t.id, { patch: { model: { name: "sonnet" } }, runningTurn: "next" });
         assert.deepEqual([t.s.switchOf(t.id)?.pending?.name, t.s.switchOf(t.id)?.pending?.follows], ["sonnet", false], "the command's next turn");
+        assert.ok(!bound.includes("sonnet"), "no transient reservation during a next-turn write");
         assert.equal(t.hook.now(), null);
       } finally {
         await t.end();
@@ -678,6 +683,21 @@ describe("the switch on the server", () => {
       route.upstream = "anth";
       await t.end();
     }
+  });
+
+  // (fails before: yes — the reservation picked the stripped name's route even for a listed model id)
+  test("a switch reserves the primary for the model as the pipeline reads it", () => {
+    const listed = {
+      ...cfg,
+      routes: [...cfg.routes, { match: "opus-high", upstream: "anth2", upstreamModel: "{model}" }],
+      upstreams: cfg.upstreams.map((u) => u.id === "anth2" ? { ...u, models: ["opus-high"] } : u),
+    };
+    const picked = runsOnOf(listed, { model: { name: "opus-high", effort: "low" } });
+    assert.deepEqual([picked?.runsOn.upstream, picked?.runsOn.base, picked?.runsOn.effort, picked?.problem], ["anth2", "opus-high", "low", null]);
+    const plain = runsOnOf(cfg, { model: { name: "opus-high" } });
+    assert.deepEqual([plain?.runsOn.upstream, plain?.runsOn.base, plain?.runsOn.effort], ["anth", "opus", "high"]);
+    const exact = { ...listed, rules: { effort: { ...cfg.rules.effort, stripSuffix: false } } };
+    assert.equal(runsOnOf(exact, { model: { name: "opus", effort: "high" } })?.runsOn.upstream, "anth2");
   });
 
   // (fails before: yes — read off the name the turn sends, a level kept on the routed name read as another model)

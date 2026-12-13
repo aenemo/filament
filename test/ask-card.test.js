@@ -691,6 +691,26 @@ describe("the card a switch asks with", () => {
     assert.equal(switchChoices(SWEEP, { ...SWITCH, sameModel: false, suggested: "words" }).ways.find((w) => w.recommended)?.id, "plain", "an account switch onto another model: Whole where it fits too");
   });
 
+  test("switch and lost cards use the pending request, exclude the line and reserve room for a reply", () => {
+    const forms = {
+      plain: { tokens: 9000, fixed: 1000, whole: 10000 },
+      "fold+2": { tokens: 6977, fixed: 2000, whole: 8977 },
+      fold: { tokens: 7976, fixed: 1000, whole: 8976 },
+      words: { tokens: 3000, fixed: 1000, whole: 4000 },
+    };
+    const bounds = { window: 10000, usable: 10000, maxInput: 8976 };
+    const q = { ...SWITCH, ...bounds, own: 1000 };
+    const ask = askOf({ switchQuestion: q, forms }, null);
+    const options = switchChoices(ask, q);
+    assert.equal(options.ways.find((w) => w.recommended)?.id, "fold");
+    assert.match(options.ways[0].sub, /^≈10,000 tokens, past the line/);
+    assert.match(options.ways[1].sub, /reply/);
+    const lost = askOf({ resumeQuestion: { why: "lost", ...bounds, carry: "plain", held: 10000 }, forms }, null);
+    assert.ok(lost);
+    const choices = carryChoices(SWEEP, lost);
+    assert.deepEqual(choices.ways.map((w) => [w.tokens, w.fits, w.recommended]), [[10000, false, false], [8977, false, false], [8976, true, true], [4000, true, false]]);
+  });
+
   test("a model switch alone marks the session's own form; a session that goes on, or a sweep that did not come, lists the forms without figures", () => {
     const model = switchChoices(SWEEP, { ...SWITCH, account: false, sameModel: false, suggested: "fold" });
     assert.equal(model.ways.find((w) => w.recommended)?.id, "fold");
@@ -1114,14 +1134,14 @@ describe("the card a switch asks with", () => {
     assert.equal(!!retryOf(b2).disabled, false, "given back: it stands again");
   });
 
-  test("the page draws it on a switch's stopped turn, weighs its forms by the session's one preview, and sends the words again with the form chosen", () => {
+  test("the page draws it on a switch's stopped turn, uses the pending weights before an older server's preview, and sends the words again with the form chosen", () => {
     const timeline = readFileSync("src/ui/harness/conversation/timeline.js", "utf8");
     assert.match(timeline, /const askShim = \(c, turn, ask, failed, dismiss\) => \{\s+const notNow = [^\n]+\n\s+const kept = keptOf\(turn\);\n\s+return ask\.kind === "switched" \? switchCard\(turn\.error, ask, \{\s+options: cb\.switchOptions \? \(\) => cb\.switchOptions\?\.\(c, ask\) \?\? Promise\.resolve\(null\) : undefined,\s+onSwitch: cb\.onSwitch \? \(form, o\) => cb\.onSwitch\?\.\(c, turn, form, ask, o\) : undefined,\s+writerPicker: cb\.writerPicker,/);
     assert.match(timeline, /onCompact: cb\.onCompact \? \(choice, once, carry\) => cb\.onCompact\?\.\(c, turn, choice, once, ask\.kind === "lost" \? carry \?\? null : ask\.carry \?\? null\) : undefined,/);
     const app = readFileSync("src/ui/harness/app.js", "utf8");
     // What each answer does is lib/card-picks.js `switchWay`'s, as the server answers where no card asks.
     assert.match(app, /onSwitch: \(chat, turn, form, ask, o\) => \{\s+if \(turnRunsIn\(chat\)\) return false;\s+const s = ask\?\.switch;\s+const way = switchWay\(form, s\);\s+if \("room" in way\) return roomAndSend\(chat, turn, way\.room === "handoff" && s\?\.handoff \? switchRoom\(s\.handoff\) : way\.room === "side" && s\?\.side \? switchRoom\(s\.side, o\?\.sideModel \?\? null\) : switchRoom\(\{ way: "fold" \}\)\);\s+if \("send" in way\) return sendAsked\(chat, turn, \{ sendAsIs: true \}\);\s+return sendAsked\(chat, turn, \{ carry: way\.carry \}\);/);
-    assert.match(app, /switchOptions: async \(chat, ask\) => \{\s+const s = ask\.switch;\s+if \(sessionChat\(\) !== chat \|\| !chat\.chainId \|\| ask\.kind !== "switched" \|\| !s\) return null;\s+if \(s\.loop\) return switchChoices\(null, s\);\s+return composePreview\(\)\.then\(\(pv\) => switchChoices\(pv, s\)/, "its forms, apart from the card's ways");
+    assert.match(app, /switchOptions: async \(chat, ask\) => \{\s+const s = ask\.switch;\s+if \(sessionChat\(\) !== chat \|\| !chat\.chainId \|\| ask\.kind !== "switched" \|\| !s\) return null;\s+if \(s\.loop \|\| s\.resumes \|\| ask\.forms\) return switchChoices\(ask, s\);\s+return composePreview\(\)\.then\(\(pv\) => switchChoices\(pv, s\)/, "its forms, apart from the card's ways");
     // The handoff: the compaction as the model that answered last — or by the side model, on Filament's copy (the owner's
     // of 11-27) —, then the message past the card.
     assert.match(app, /async function roomAndSend\(chat, turn, room\) \{[^]*?made = await compactNow\(chat, \{ \.\.\.room, sending: true \}\);[^]*?return await sendAsked\(chat, turn, \{ sendAsIs: true \}\);/);
@@ -1348,12 +1368,12 @@ describe("the card a lost session asks with", () => {
     assert.equal(none.querySelector(".ix-ask-carry").classList.contains("hidden"), true);
   });
 
-  test("the page weighs the forms by the session's one preview, and sends the pick with Send as it is and Compact and send", () => {
+  test("the page uses the lost session's pending weights before falling back to a preview, and sends the pick with Send as it is and Compact and send", () => {
     const timeline = readFileSync("src/ui/harness/conversation/timeline.js", "utf8");
     assert.match(timeline, /carryOptions: cb\.carryOptions && ask\.kind === "lost" \? \(\) => cb\.carryOptions\?\.\(c, ask\) \?\? Promise\.resolve\(null\) : undefined,/);
     assert.match(timeline, /onSendAsIs: cb\.onSendAsIs \? \(carry\) => cb\.onSendAsIs\?\.\(c, turn, carry\) : undefined,/);
     const app = readFileSync("src/ui/harness/app.js", "utf8");
-    assert.match(app, /carryOptions: async \(chat, ask\) => \{\s+if \(sessionChat\(\) !== chat \|\| !chat\.chainId \|\| ask\.kind !== "lost"\) return null;\s+return composePreview\(\)\.then\(\(pv\) => carryChoices\(pv, ask\)/);
+    assert.match(app, /carryOptions: async \(chat, ask\) => \{\s+if \(sessionChat\(\) !== chat \|\| !chat\.chainId \|\| ask\.kind !== "lost"\) return null;\s+if \(ask\.forms\) return carryChoices\(null, ask\);\s+return composePreview\(\)\.then\(\(pv\) => carryChoices\(pv, ask\)/);
     assert.match(app, /onSendAsIs: \(chat, turn, carry\) => \{\s+if \(turnRunsIn\(chat\)\) return false;\s+return sendAsked\(chat, turn, \{ sendAsIs: true, carry \}\);/);
     assert.match(readFileSync("src/ui/harness.css", "utf8"), /\.ix-ask\.is-running \.ix-ask-carry \{ display: none; \}/);
   });

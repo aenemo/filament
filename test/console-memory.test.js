@@ -13,7 +13,7 @@ import { memoryModelsPanel } from "../src/ui/pages/memory-models.js";
 import { learnsWith } from "../src/ui/lib/claims.js";
 import { stallWords } from "../src/ui/lib/engine.js";
 import { outcomesPanel } from "../src/ui/pages/memory-outcomes.js";
-import { memory, memories, projects, memGate } from "../src/ui/pages/memory.js";
+import { memory, memories, projects, sessions, memGate } from "../src/ui/pages/memory.js";
 import { fmt } from "../src/ui/lib/format.js";
 import { fakeH, textOf, buttonsOf } from "./helpers/fake-dom.js";
 import { mockTimers } from "./helpers/clock.js";
@@ -504,6 +504,79 @@ test("a memory tab whose archive did not open says why, in the archive's own wor
   assert.equal(textOf(tab), `The archive could not be opened|${refusal}`);
 });
 
+// (fails before: yes — the console posted a move immediately, before the person could inspect its effect)
+test("the console previews a project move, honours cancel and reloads the detail with the same chat selected", async (t) => {
+  const prop = Object.getOwnPropertyDescriptor(globalThis, "confirm");
+  let words = "", accept = false;
+  Object.defineProperty(globalThis, "confirm", { configurable: true, value: (/** @type {string} */ message) => { words = message; return accept; } });
+  t.after(() => {
+    if (prop) Object.defineProperty(globalThis, "confirm", prop);
+    else Reflect.deleteProperty(globalThis, "confirm");
+    state.memSel = state.memSess = null;
+  });
+  bindUi({ copyline: (/** @type {string} */ v) => v, memWhen: () => "today" });
+  const list = "/memory/sessions?q=&limit=40&kind=interactive,fork,subagent";
+  const detail = "/memory/sessions/chat?view=chat&budget=8000";
+  const path = "/memory/sessions/chat/move";
+  /** @param {string} project */
+  const fixture = (project) => {
+    const chain = { id: "chat", title: "Keep this", turns: 0, project_id: project };
+    holds.set(list, async () => ({ sessions: [chain] }));
+    holds.set(detail, async () => ({ chain, project: { id: project, name: project }, rendered: {}, projectMove: project === "p2" ? "m1" : null }));
+    holds.set("/memory/projects", async () => ({ projects: [
+      { id: "p1", name: "Studio", cwd: "/studio" },
+      { id: "p2", name: "Everything", outside: true, cwd: "/outside" },
+      { id: "p3", name: "Old", archived: true, cwd: "/old" },
+    ] }));
+  };
+  fixture("p1");
+  posts = (_path, body) => body.preview
+    ? { name: "No Project", cwd: "/outside", resolvedCwd: "/outside", items: 1, reset: ["loop.rules", "Always run"], memories: [{ text: "Use swatches." }], version: "v1" }
+    : { name: "No Project" };
+  const page = sessions();
+  await settle();
+  const menu = () => tagged(page, "select")[0];
+  assert.deepEqual(tagged(menu(), "option").map(textOf), ["Move to project…", "No Project"]);
+  const move = named(page, "Move");
+  move.isConnected = true;
+  menu().value = "outside";
+  move.dispatch("click");
+  await settle();
+  assert.match(words, /No Project[\s\S]*\/outside[\s\S]*Use swatches/);
+  assert.match(words, /loop\.rules, Always run/);
+  assert.deepEqual(postsMade(), [[path, { outside: true, preview: true }]]);
+  accept = true;
+  fixture("p2");
+  move.dispatch("click");
+  await settle();
+  assert.deepEqual(postsMade().slice(1), [[path, { outside: true, preview: true }], [path, { outside: true, version: "v1" }]]);
+  assert.equal(state.memSel, "chat");
+  assert.deepEqual(tagged(menu(), "option").map(textOf), ["Move to project…", "Studio"]);
+  assert.equal(gets().filter((p) => p === detail).length, 2);
+  assert.equal(toasts.at(-1)?.msg, "Moved to No Project");
+  accept = false;
+  const namedMove = named(page, "Move");
+  namedMove.isConnected = true;
+  menu().value = "p1";
+  namedMove.dispatch("click");
+  await settle();
+  assert.deepEqual(postsMade().at(-1), [path, { to: "p1", preview: true }]);
+  accept = true;
+  const undo = named(page, "Undo move");
+  assert.ok(undo);
+  undo.isConnected = true;
+  posts = (_path, body) => body.preview
+    ? { name: "Studio", cwd: "/studio", resolvedCwd: "/studio", items: 0, memories: [], undo: "m1" }
+    : { name: "Studio" };
+  fixture("p1");
+  undo.dispatch("click");
+  await settle();
+  assert.match(words, /Undo[\s\S]*Studio[\s\S]*\/studio/);
+  assert.deepEqual(postsMade().slice(-2), [[path, { undo: "m1", preview: true }], [path, { undo: "m1" }]]);
+  assert.equal(named(page, "Undo move"), undefined);
+  assert.equal(toasts.at(-1)?.msg, "Moved back to Studio");
+});
+
 test("the Memories page: the claims and memory's questions first, no word from before claims, and Remember says where", async () => {
   const page = memories();
   await settle();
@@ -815,7 +888,7 @@ test("Memory → Overview's How models did (M7-D53): a row per model and kind wi
   outcomesFor = () => ({ ...OUTCOMES, runs: 0, groups: [] });
   await choose("Workspace", "");
   assert.equal(S.project, null);
-  assert.equal(textOf(el).split("|").at(-1), "No finished agent runs anywhere in the last 90 days. A turn's outcome is kept when it ends, an agent's or a team worker's when its run does.");
+  assert.equal(textOf(el).split("|").at(-1), "No finished agent runs anywhere in the last 90 days. A turn's outcome is kept when it ends, an agent's when its run does.");
   outcomesFor = () => { throw Object.assign(new Error("HTTP 503"), { body: { error: "Memory has not started." } }); };
   await choose("Over the last", "7");
   assert.equal(all(el, cls("err"))[0] && textOf(all(el, cls("err"))[0]), "Memory has not started.");

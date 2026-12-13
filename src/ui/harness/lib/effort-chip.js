@@ -8,8 +8,34 @@
 import { h } from "../../lib/dom.js";
 import { ICONS } from "./icons.js";
 import { menu as openMenu } from "./ui.js";
-import { AGENT_LEVELS, LEVEL_ORDER, levelsIn } from "./families.js";
+import { AGENT_LEVELS, LEVEL_ORDER, levelsIn, locate, codexSpeedName } from "./families.js";
 import { effortName } from "./side.js";
+
+/**
+ * A worker follows the chat unless its row chooses a speed, including Codex's own default.
+ * @param {{ model: string, families: any[], value?: string, label: string, onChange: (speed: string) => void, mk?: typeof h, menu?: typeof openMenu }} o
+ */
+export function workerSpeedChip({ model, families, value = "", label, onChange, mk = h, menu = openMenu }) {
+  const offer = locate(families, model)?.family.codexSpeed;
+  if (!offer && !value) return null;
+  const words = value ? codexSpeedName(value) : "Follow chat";
+  const button = mk("button", { type: "button", class: "ec worker-speed", "aria-haspopup": "menu",
+    "aria-label": `${label} · ${words}`, title: label, onclick: () => {
+      const fast = offer?.fast && offer.supported;
+      menu([
+        { type: "label", label },
+        ...[
+          { id: "", desc: "Use the chat’s Codex preference when available. Otherwise use the worker’s default." },
+          { id: "inherit", desc: "Let Codex choose, independent of this chat." },
+          { id: "standard", disabled: !offer?.supported, desc: offer?.supported ? "Override even a Fast default." : "Refresh models or update Codex to check support." },
+          { id: "fast", disabled: !fast, desc: fast ? "May use more plan allowance or credits." : "Fast hasn’t been offered for this model on this account." },
+        ].map((c) => ({ type: "radio", label: c.id ? codexSpeedName(c.id) : "Follow chat", checked: c.id === value, desc: c.desc,
+          disabled: c.disabled, onClick: () => { if (!c.disabled && c.id !== value) onChange(c.id); } })),
+      ], { anchor: button, width: 320 });
+    } },
+    mk("span", { class: "ec-words" }, `Speed · ${words}`), mk("span", { class: "ec-caret", html: ICONS.chevronDown }));
+  return button;
+}
 
 /** What a level the model beside it does not take comes to, as the server fits it. */
 export const FITS_BELOW = "A model that takes fewer levels thinks at its highest below this one";

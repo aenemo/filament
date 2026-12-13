@@ -38,7 +38,7 @@ const AUTH = Object.freeze([["auto", "Usual for its kind"], ["bearer", "Authoriz
 const WIRE = Object.freeze([["auto", "Find out"], ["chat-completions", "/chat/completions"], ["responses", "/responses only"]]);
 const TYPES = Object.freeze([["openai-compatible", "OpenAI-compatible"], ["anthropic-compatible", "Anthropic-compatible"], ["openai", "OpenAI"], ["anthropic", "Anthropic"]]);
 /**
- * A provider's tile in Add a provider's grid, wherever it is drawn (this sheet, the welcome tour's Connect a model): its
+ * A provider's tile in Add a provider's grid, wherever it is drawn (this sheet, the welcome tour's BYOK step): its
  * mark (a compatible address's a server, its tile wide) and its name, pressed while it is the one picked.
  * @param {any} m  the page's `h` @param {any} p  its catalogue entry @param {boolean} on @param {() => void} onPick
  */

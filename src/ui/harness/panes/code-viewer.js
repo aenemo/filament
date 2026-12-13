@@ -14,6 +14,7 @@ import { copyText } from "../lib/clipboard.js";
 import { fileTag } from "../lib/labels.js";
 import { chosenEditor, openInEditor } from "../lib/editors.js";
 import { mdChat } from "../lib/md-stream.js";
+import { onCodeClick } from "../lib/markdown-actions.js";
 import { paintFences, highlightCode, langOf } from "../lib/highlighter.js";
 import { renderDiagrams } from "../lib/diagrams.js";
 import { crumbsOf } from "./pane-data.js";
@@ -76,6 +77,7 @@ export function renderCodeViewer(body, ctx) {
   const crumbs = h("div", { class: "code-crumbs" });
   const tool = h("div", { class: "code-crumb" });
   const main = h("div", { class: "code-viewer" });
+  main.addEventListener("click", onCodeClick);
   const root = h("div", { class: "code-file-tab" }, h("div", { class: "code-bar" }, crumbs, tool), main);
   body.append(root);
 

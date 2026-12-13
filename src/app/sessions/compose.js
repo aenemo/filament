@@ -20,7 +20,7 @@ export const DEFAULT_WINDOW = 200000;
 /**
  * @typedef {{ n: number, turnId: number, shape: string, compacted: boolean, tokens: number, stubs: number, fallback?: string, adapted?: "translated" | "folded" }} TurnReport
  * @typedef {{ form: string, results: string, version: number, turns: TurnReport[], historyTokens: number,
- *   sentTokens: number, fixedTokens: number, earlierTokens: number, totalTurns: number, underSummary: number, foldedTurns: number, rawTurns: number,
+ *   sentTokens: number, fixedTokens: number, goalTokens?: number, earlierTokens: number, totalTurns: number, underSummary: number, foldedTurns: number, rawTurns: number,
  *   stubs: number, deduped: number, pointers: number, thinkingStripped: number, adapterVersion: number,
  *   factor: number | null,
  *   head: { fromTurn: number, toTurn: number, kind: string } | null,
@@ -87,7 +87,7 @@ const lettersSaid = (msgs, recall) =>
  *   window?: number | null,
  *   factor?: number | null,
  *   media?: ((messages: any[]) => (block: any) => string | null) | null,
- *   fixed?: number,
+ *   fixed?: number, goalTokens?: (body: any, compactions: any[]) => number,
  *   agentHolds?: boolean,
  *   asks?: boolean,
  *   weights?: import("../../core/tokens.js").BlockWeights | null,
@@ -105,7 +105,6 @@ export async function compose(args) {
   // so the determinism contract (same inputs → identical bytes) holds — a drifting factor can reshape old turns and
   // break the provider's cached prefix, which is exactly why it arrives from outside instead of being read here.
   const factor = Number(args.factor) > 0 ? Number(args.factor) : null;
-  const fixed = Number(args.fixed) > 0 ? Math.round(Number(args.fixed)) : 0;
   // What each block weighs (`createBlockWeights`), the caller's keeper or this composition's own: a block weighed once
   // is not stringified and hashed again. No block changes in place here — a result rewritten is a new block, weighed
   // anew.
@@ -239,6 +238,8 @@ export async function compose(args) {
   };
   const history = assemble();
   const body = bodyOf(history);
+  const goalTokens = args.goalTokens?.(body, args.compactions || []) || 0;
+  const fixed = (Number(args.fixed) > 0 ? Math.round(Number(args.fixed)) : 0) + goalTokens;
   const sent = estBody(body);
 
   /** @type {TurnReport[]} */
@@ -274,7 +275,7 @@ export async function compose(args) {
   // caller composes again; a turn that asks first (`asks`) stops here instead, and its caller asks the person.
   // The request is the body and what rides beside it (`fixed`, LD-D6): the line guards what the provider receives.
   const whole = sent + fixed;
-  const weighs = fixed ? `the request weighs ${whole.toLocaleString()} (its prompt and tools ≈${fixed.toLocaleString()})` : `the history weighs ${sent.toLocaleString()}`;
+  const weighs = fixed ? `the request weighs ${whole.toLocaleString()} (its prompt and tools${goalTokens ? " including the goal" : ""} ≈${fixed.toLocaleString()})` : `the history weighs ${sent.toLocaleString()}`;
   const overLine = whole >= usable && inWindow.length > 0;
   const agentHolds = args.agentHolds === true;
   /** A note of the window stage about the request as it goes out: none for a copy that is not sent. @param {string} n */
@@ -319,6 +320,7 @@ export async function compose(args) {
   const count = (k) => perTurn.filter((p) => p.shape === k).length;
   const report = {
     form, results, version: VIEW_VERSION, adapterVersion: ADAPTER_VERSION, turns: perTurn, historyTokens, sentTokens: sent, fixedTokens: fixed,
+    ...(goalTokens ? { goalTokens } : {}),
     // History-scoped and history-comparable: sentTokens measures the whole outgoing body (summary head, the new
     // user message, system, tools), so diffing it against historyTokens understates the fold by the draft and
     // clamps to zero whenever the fold saved less than the draft weighed. This one is the shaped history alone.

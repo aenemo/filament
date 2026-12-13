@@ -52,7 +52,7 @@ const READ_FILE_BYTES = 20_000_000;
 /**
  * `plugin`: the plugin it came with, by name ("" for your own); `kind`: a command is a plugin's procedure you may also
  * type as `/<plugin>:<name>`.
- * @typedef {{ name: string, description: string, triggers: string[], path: string, folder: string, body: string, chars: number, plugin: string, kind: "skill" | "command" }} Skill
+ * @typedef {{ name: string, description: string, alias?: string, catalogue?: { name: string, description: string }, triggers: string[], path: string, folder: string, body: string, chars: number, plugin: string, kind: "skill" | "command" }} Skill
  */
 
 /**
@@ -78,13 +78,13 @@ const READ_FILE_BYTES = 20_000_000;
 /**
  * One of your skills on at a chat's place, as app/skill-store.js puts it on the document (`skills.yours`): its name in
  * Library › Skills and its SKILL.md.
- * @typedef {{ name: string, path: string }} YourSkill
+ * @typedef {{ name: string, path: string, alias?: string }} YourSkill
  */
 
 /**
  * One of your skills in Library › Skills that is off here, as app/skill-store.js puts it on the document
  * (`skills.library`): its name, SKILL.md and description. The skill tool's find names it, marked off; it is not loaded.
- * @typedef {{ name: string, path: string, description: string }} LibrarySkill
+ * @typedef {{ name: string, path: string, description: string, alias?: string }} LibrarySkill
  */
 
 /** A file's first `n` bytes as text, and whether that was all of it. @param {string} path @param {number} n */
@@ -113,11 +113,11 @@ const READ_KEPT = 2 * SKILLS_MAX;
  * A skill's file read for its line — its front matter, from the file's first bytes; its text is read the first time
  * it is asked for, when the skill is loaded. "missing" where there is no file, "unreadable" where it can't be read. A
  * file as it was when last read gives that reading (`readKept`).
- * @param {string} path @param {string} folder @param {string} [plugin] @param {"skill" | "command"} [kind] @param {string} [given]
+ * @param {string} path @param {string} folder @param {string} [plugin] @param {"skill" | "command"} [kind] @param {string} [given] @param {string} [alias]
  * @returns {Skill | "missing" | "unreadable"}
  */
-export function readSkill(path, folder, plugin = "", kind = "skill", given = "") {
-  const key = [path, folder, plugin, kind, given].join("\0");
+export function readSkill(path, folder, plugin = "", kind = "skill", given = "", alias = "") {
+  const key = [path, folder, plugin, kind, given, alias].join("\0");
   /** @type {{ text: string, whole: boolean }} */
   let head;
   /** @type {import("node:fs").Stats} */
@@ -152,10 +152,14 @@ export function readSkill(path, folder, plugin = "", kind = "skill", given = "")
   const name = (plugin ? `${plugin}:${own.replace(/^.*:/, "")}` : own).slice(0, 64);
   const description = String(Array.isArray(meta.description) ? meta.description.join(" ") : meta.description || "").trim().slice(0, 300);
   const triggers = plugin ? [] : (Array.isArray(meta.triggers) ? meta.triggers : typeof meta.triggers === "string" ? meta.triggers.split(",") : []).map((t) => String(t).trim().toLowerCase()).filter((t) => t.length >= 3).slice(0, 32);
+  // Keep the enabled chat's original skill line and fingerprint. Lookup uses the current description.
+  const previous = alias && !plugin && given === meta.previous && typeof meta["previous-description"] === "string" ? meta["previous-description"] : "";
   /** @type {Skill} */
   const skill = {
     name,
-    description,
+    description: previous ? previous.trim().slice(0, 300) : description,
+    ...(alias && alias !== name ? { alias } : {}),
+    ...(previous ? { catalogue: { name: alias || name, description } } : {}),
     triggers,
     path,
     folder,
@@ -192,14 +196,14 @@ export function loadSkills(doc) {
   const seen = new Set();
   /**
    * One skill's file read and kept, or a problem said.
-   * @param {string} path @param {string} folder @param {string} [plugin] @param {"skill" | "command"} [kind] @param {string} [given]
+   * @param {string} path @param {string} folder @param {string} [plugin] @param {"skill" | "command"} [kind] @param {string} [given] @param {string} [alias]
    */
-  const take = (path, folder, plugin = "", kind = "skill", given = "") => {
+  const take = (path, folder, plugin = "", kind = "skill", given = "", alias = "") => {
     if (skills.length >= SKILLS_MAX) {
       problems.push(`more than ${SKILLS_MAX} skills; the rest are not offered`);
       return false;
     }
-    const s = readSkill(path, folder, plugin, kind, given);
+    const s = readSkill(path, folder, plugin, kind, given, alias);
     if (s === "missing") return true;
     if (s === "unreadable") {
       problems.push(`skill not readable: ${path}`);
@@ -217,7 +221,7 @@ export function loadSkills(doc) {
   const yours = Array.isArray(doc?.skills?.yours) ? doc.skills.yours : [];
   for (const y of yours) {
     if (!y || typeof y.path !== "string" || typeof y.name !== "string") continue;
-    if (!take(y.path, resolve(y.path, ".."), "", "skill", y.name)) break;
+    if (!take(y.path, resolve(y.path, ".."), "", "skill", y.name, y.alias)) break;
   }
   for (const name of Array.isArray(doc?.skills?.gone) ? doc.skills.gone : []) problems.push(`the skill ${name} is on here but is not in Library › Skills, or its folder is gone`);
   /** @type {PluginSkill[]} */
@@ -237,7 +241,7 @@ export function loadSkills(doc) {
   /** @type {LibrarySkill[]} */
   const library = (Array.isArray(doc?.skills?.library) ? doc.skills.library : [])
     .filter((/** @type {any} */ l) => l && typeof l.name === "string" && typeof l.path === "string" && !seen.has(l.name.toLowerCase()))
-    .map((/** @type {any} */ l) => ({ name: l.name, path: l.path, description: String(l.description || "").trim().slice(0, 300) }));
+    .map((/** @type {any} */ l) => ({ name: l.name, path: l.path, ...(l.alias ? { alias: l.alias } : {}), description: String(l.description || "").trim().slice(0, 300) }));
   return { skills, problems, plugins, library };
 }
 
@@ -252,10 +256,10 @@ export function withCalled(set, message) {
   const text = String(message || "");
   const library = set.library || [];
   if (!library.length || !/[/$]/.test(text)) return set;
-  const called = library.filter((l) => calledIn(text, l.name));
+  const called = library.filter((l) => calls(text, l));
   if (!called.length) return set;
   const read = called.flatMap((l) => {
-    const s = readSkill(l.path, resolve(l.path, ".."), "", "skill", l.name);
+    const s = readSkill(l.path, resolve(l.path, ".."), "", "skill", l.name, l.alias);
     return typeof s === "string" ? [] : [s];
   });
   return { ...set, skills: [...set.skills, ...read], library: library.filter((l) => !called.includes(l)) };
@@ -291,6 +295,9 @@ const calledIn = (text, name) => {
   const at = `${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|\\s|[,;!?)]|[.:](?:\\s|$))`;
   return new RegExp(`(?:^|\\s)\\$${at}`).test(text) || new RegExp(`(?:^|\\s)/${at}`, "i").test(text);
 };
+
+/** @param {string} text @param {Skill | LibrarySkill} s */
+const calls = (text, s) => calledIn(text, s.name) || (!!s.alias && calledIn(text, s.alias));
 
 /**
  * A plugin's skill by the name it is called by (the Hunter's of 10-28: the `$` list named it by its folder): its front
@@ -371,7 +378,7 @@ export function skillsForAgent(set, folders) {
 export function triggeredSkills(skills, message) {
   const raw = String(message || "");
   if (!raw.trim()) return [];
-  return skills.filter((s) => calledIn(raw, s.name));
+  return skills.filter((s) => calls(raw, s));
 }
 
 /**
@@ -382,7 +389,7 @@ export function triggeredSkills(skills, message) {
 export function taggedSkills(set, message) {
   const raw = String(message || "");
   if (!/[/$]/.test(raw)) return [];
-  return [...set.skills, ...(set.library || [])].filter((s) => calledIn(raw, s.name)).map((s) => s.name);
+  return [...set.skills, ...(set.library || [])].filter((s) => calls(raw, s)).map((s) => s.name);
 }
 
 /**
@@ -403,7 +410,7 @@ const firstSentence = (d) => {
 /**
  * A skill's line in a list: its name, the first sentence of what it is for, and its triggers — what the model reads to
  * choose it, since none of them loads it (`triggeredSkills`) —, those cut short so one skill's many keep the budget
- * for the rest. @param {Skill} s
+ * for the rest. @param {Pick<Skill, "name" | "description" | "triggers">} s
  */
 const skillLine = (s) => {
   const words = firstSentence(s.description);
@@ -555,12 +562,13 @@ export const SKILL_TOOL = Object.freeze({
 function findSkills(skills, library, given) {
   const words = String(given ?? "").toLowerCase().split(/[\s,]+/).filter((w) => w.length >= 2).slice(0, 12);
   if (!words.length) return { ok: false, text: "find needs words: what the skill is for." };
-  /** @param {{ name: string, description: string, triggers?: string[] }} s */
+  /** @param {{ name: string, description: string, triggers?: string[], alias?: string }} s */
   const score = (s) => {
     const name = s.name.toLowerCase();
+    const alias = s.alias?.toLowerCase();
     const desc = s.description.toLowerCase();
     const trig = (s.triggers || []).join(" ");
-    return words.reduce((n, w) => n + (name.includes(w) ? 3 : 0) + (trig.includes(w) ? 2 : 0) + (desc.includes(w) ? 1 : 0), 0);
+    return words.reduce((n, w) => n + (name.includes(w) || alias?.includes(w) ? 3 : 0) + (trig.includes(w) ? 2 : 0) + (desc.includes(w) ? 1 : 0), 0);
   };
   /** @template {{ name: string }} T @param {T[]} list @param {number} most */
   const best = (list, most) =>
@@ -570,7 +578,7 @@ function findSkills(skills, library, given) {
       .sort((a, b) => b.n - a.n || a.s.name.localeCompare(b.s.name))
       .slice(0, most)
       .map((x) => x.s);
-  const on = best(skills, SKILL_FIND_ON);
+  const on = best(skills.map((s) => s.catalogue ? { ...s.catalogue, alias: s.name } : s), SKILL_FIND_ON);
   const off = best(library, SKILL_FIND_OFF);
   const quoted = words.map((w) => `"${w}"`).join(" or ");
   if (!on.length && !off.length) return { ok: true, found: { words: words.join(" "), on: 0, off: 0 }, text: `No skill's name or description holds ${quoted}.` };
@@ -588,7 +596,7 @@ function findSkills(skills, library, given) {
  * @returns {{ ok: true, text: string, found: { words: string, on: number, off: number } }}
  */
 function listSkills(skills, library, plugins) {
-  const own = [...skills.filter((s) => !s.plugin)].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+  const own = skills.filter((s) => !s.plugin).map((s) => s.catalogue ? { ...s.catalogue, triggers: s.triggers } : s).sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
   const shown = own.slice(0, SKILL_LIST_MAX);
   const sets = pluginSetsOf(skills, plugins);
   const text = [
@@ -620,22 +628,25 @@ export function skillAnswer(skills, input, plugins = null, library = []) {
     if (action === "list") return listSkills(skills, library, plugins);
     return { ok: false, text: action === "read" ? "read needs the skill's name, and the file as its list names it." : "Name the skill to load, or find one by your words: action find, words, and no name." };
   }
-  const s = skills.find((x) => x.name.toLowerCase() === want);
+  /** @param {Skill | LibrarySkill} x */
+  const matches = (x) => x.name.toLowerCase() === want || x.alias?.toLowerCase() === want;
+  const s = skills.find(matches);
   if (s && action !== "load") return lookIn(s, action, input);
   if (s) {
     const dir = resolve(s.path, "..");
     const books = booksIn(dir);
     const parts = books.reduce((n, b) => n + b.parts.length, 0);
     const library = books.length ? `\nIts library: ${books.length} book${books.length === 1 ? "" : "s"} in ${parts} part${parts === 1 ? "" : "s"} — references/INDEX.md lists them; find ranks them by your words, read gives a part.` : "";
-    return { ok: true, skill: s, text: `Skill: ${s.name}${s.description ? ` — ${s.description}` : ""}\nIts folder: ${dir} — the files it names are there: read them with your own tools, or list, read and find in them with this tool.${library}\n\n${capped(s)}` };
+    const entry = s.catalogue || s;
+    return { ok: true, skill: s, text: `Skill: ${entry.name}${entry.description ? ` — ${entry.description}` : ""}\nIts folder: ${dir} — the files it names are there: read them with your own tools, or list, read and find in them with this tool.${library}\n\n${capped(s)}` };
   }
   const sets = pluginSetsOf(skills, plugins);
   const p = sets.find((x) => x.name.toLowerCase() === want);
   if (p && action !== "load") return { ok: false, text: `${p.name} is a plugin: ${action} in the folder of one of its skills, by its full name (${p.skills[0]?.name || `${p.name}:<skill>`}).` };
   if (p) return { ok: true, plugin: p, text: pluginIndex(p) };
-  const off = library.find((x) => x.name.toLowerCase() === want);
+  const off = library.find(matches);
   if (off) {
-    const read = readSkill(off.path, resolve(off.path, ".."), "", "skill", off.name);
+    const read = readSkill(off.path, resolve(off.path, ".."), "", "skill", off.name, off.alias);
     return typeof read === "string" ? { ok: false, text: `${off.name} could not be read: ${read}` } : skillAnswer([read], input);
   }
   const own = skills.filter((x) => !x.plugin);

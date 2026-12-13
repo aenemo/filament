@@ -34,6 +34,8 @@ export const compactionStamp = (c) => ({ id: c.id ?? null, fromTurn: c.fromTurn,
  * @param {string} format
  */
 export function stampComposed(rec, c, body, format) {
+  // The composer reserves the Goal too. Memory reports its actual placements in a separate row.
+  const fixed = Number(c.fixedTokens) - (c.goalTokens || 0);
   rec.view = {
     form: c.form || "plain",
     version: c.version ?? 1,
@@ -42,7 +44,7 @@ export function stampComposed(rec, c, body, format) {
     // What rides beside the history, the loop's prompt and tools, as the composer weighed it: the Context popover's
     // System & tools, the figure the Map and /autofit say (HarnessV3-Launch LD-D17). 0 is a session whose part Filament
     // does not weigh (a client's sends its own), left out so the popover keeps its own rule there.
-    ...(Number(c.fixedTokens) > 0 ? { fixedTokens: Number(c.fixedTokens) } : {}),
+    ...(fixed > 0 ? { fixedTokens: fixed } : {}),
     // History-scoped twin of sentTokens (the body figure counts the summary head and the new message too) — the
     // honest "what the shapes saved" is historyTokens − shapedTokens.
     shapedTokens: c.shapedTokens ?? 0,

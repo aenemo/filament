@@ -69,6 +69,25 @@ describe("a plugin's parts (core)", () => {
     assert.deepEqual([x.skills, x.mcp, x.hooks, x.apps, x.commands], [["skills"], [".mcp.json"], ["hooks/codex-hooks.json"], [".app.json"], []]);
   });
 
+  // (fails before: yes — #31, plugin imports lost both switches, even when they disagreed)
+  test("connector defaults require an unambiguous on, and a change to what starts waits for review", () => {
+    const parts = (/** @type {Record<string, unknown>} */ switches) => ({ hooks: [], servers: mcpServersOf({ d: { command: "node", ...switches } }).servers });
+    const on = parts({});
+    const desktop = parts({ env_vars: ["CODEX_APP_TOOLS_PIPE_PATH"] });
+    assert.notEqual(runKeyOf(on), runKeyOf(desktop));
+    assert.match(runChangeWords(on, desktop), /host requirements/);
+    assert.notEqual(runKeyOf(on), runKeyOf(parts({ cwd: "bin" })));
+    assert.match(runChangeWords(on, parts({ cwd: "bin" })), /runs another way/);
+    for (const flags of [{ enabled: true }, { disabled: false }, { enabled: true, disabled: false }])
+      assert.deepEqual(parts(flags), on);
+    for (const flags of [{ enabled: false }, { disabled: true }, { disabled: true, enabled: true }, { disabled: false, enabled: false }, { enabled: "true" }, { disabled: null }]) {
+      const off = parts(flags);
+      assert.equal(off.servers[0].spec.enabled, false);
+      assert.notEqual(runKeyOf(off), runKeyOf(on));
+      assert.match(runChangeWords(off, on), /d .*on by default/);
+    }
+  });
+
   test("MCP servers, wrapped or not, stdio and HTTP; hooks by event; the values asked, checked; paths and values filled; what runs as a key", () => {
     assert.deepEqual(mcpServersOf({ linear: { type: "http", url: "https://mcp.linear.app/mcp" }, old: { type: "sse", url: "https://x/sse", headers: { A: 1 } }, bare: {} }), {
       servers: [{ name: "linear", spec: { url: "https://mcp.linear.app/mcp" } }, { name: "old", spec: { url: "https://x/sse", headers: { A: "1" }, type: "sse" } }],

@@ -30,7 +30,7 @@ test("cross-origin mutating admin requests are refused; same-origin and origin-l
   assert.equal(evil.status, 403);
   const evil2 = await fetch(`http://127.0.0.1:${port}/api/keys/rotate`, { method: "POST", headers: { Origin: "http://evil.example", "content-type": "text/plain" }, body: "{}" });
   assert.equal(evil2.status, 403);
-  const evil3 = await fetch(`http://127.0.0.1:${port}/api/assistant/apply`, { method: "POST", headers: { Origin: "http://evil.example", "content-type": "text/plain" }, body: JSON.stringify({ sessionId: "attacker" }) });
+  const evil3 = await fetch(`http://127.0.0.1:${port}/api/templates/direct-anthropic/apply`, { method: "POST", headers: { Origin: "http://evil.example", "content-type": "text/plain" }, body: "{}" });
   assert.equal(evil3.status, 403);
   assert.equal(loadConfig(dataDir).config.server.requireAuth, true, "nothing persisted");
   const same = await fetch(`http://127.0.0.1:${port}/api/dry-run`, { method: "POST", headers: { Origin: `http://127.0.0.1:${port}`, "content-type": "application/json" }, body: JSON.stringify({ format: "anthropic", body: { model: "x", max_tokens: 5, messages: [{ role: "user", content: "hi" }] } }) });

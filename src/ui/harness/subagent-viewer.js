@@ -24,11 +24,12 @@ import { oneBehind } from "./lib/one-behind.js";
 import { pageShown, whenPageShown } from "./lib/page-shown.js";
 import { alignOnto, letGoOfLog, formatWorkedFor, outputCutWords, subagentViewFact, turnStateWords, noteLine, STEER_FROM_WORDS, STEER_RECEIPT_WORDS } from "./lib/labels.js";
 import { mdChat, inline } from "./lib/md-stream.js";
+import { onCodeClick } from "./lib/markdown-actions.js";
 import { ICONS } from "./lib/icons.js";
 import { button, menu } from "./lib/ui.js";
 import { copyText } from "./lib/clipboard.js";
 import { ringSvg } from "./widgets/kit.js";
-import { ACT_ON_REPORT, answeredOther, applyFailure, contextGauge, deliveryFact, effortAt, freshWords, machineWords, noBoxWhy, sendChoices, sentWords, startedWords, subagentRoutes, statusWord, statusTone, tookOf, roundWords, openingWords } from "./lib/subagents.js";
+import { ACT_ON_REPORT, answeredOther, exchangeSpeed, applyFailure, contextGauge, deliveryFact, effortAt, freshWords, machineWords, noBoxWhy, sendChoices, sentWords, startedWords, subagentRoutes, statusWord, statusTone, tookOf, roundWords, openingWords } from "./lib/subagents.js";
 import { seesFact, answerFact, askedWords, mayFact, copyFact, modelFact, handedWords, attachedNames, attachedWords } from "./lib/agent-cards.js";
 import { prettyModel } from "./lib/families.js";
 import { seatWords } from "./lib/pool.js";
@@ -1053,6 +1054,7 @@ export function subagentConversation({ chainId, id, toast, main, held = null, on
     h("div", { class: "sav-head-line" }, pill, ctx, figs));
   foldHead(head, `${chainId}\u0000${id}`);
   const body = h("div", { class: "sav-body" }, h("div", { class: "sav-loading gradient" }, "Loading"));
+  body.addEventListener("click", onCodeClick);
   /** Its worktree's changes, its newest exchange's to show (`holdWork`): the files, the diff on demand, Apply. */
   const workBox = h("section", { class: "sav-work hidden" });
   /** @type {HTMLElement | null} the diff, once asked for (dropped when the work moves) */
@@ -1361,6 +1363,7 @@ export function subagentConversation({ chainId, id, toast, main, held = null, on
       ]
         .filter(Boolean)
         .map((t) => factEl(t)),
+      ...[exchangeSpeed(sa)?.title || ""].filter(Boolean).map((t) => factEl(t)),
       // The rows of the pool its launch passed, each with why (AG-236).
       ...(seat?.skipped || []).map((t) => factEl(t, " is-warn")),
       // Another model than the one it was launched on answered its newest exchange that ended: said as a warning.
@@ -1847,6 +1850,7 @@ export function guestConversation({ id, toast, follow = followRun }) {
     h("div", { class: "sav-head-line" }, pill));
   foldHead(head, `guest\u0000${id}`);
   const body = h("div", { class: "sav-body" }, h("div", { class: "sav-loading gradient" }, "Loading"));
+  body.addEventListener("click", onCodeClick);
   const whyEl = h("div", { class: "sav-why" });
   const foot = h("div", { class: "sav-foot-box hidden" }, whyEl);
   /** Its one exchange, drawn once its run says it began. @type {ReturnType<typeof exchangeView> | null} */

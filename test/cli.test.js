@@ -278,6 +278,21 @@ describe("a command line, a stream, a refusal", () => {
     assert.match(out.join("\n"), /^Usage: filament status/);
   });
 
+  test("chat help explains how to check the Goal before accepting and how to request a copyable draft", async () => {
+    /** @type {string[]} */
+    const out = [];
+    assert.equal(await runCli(["chat", "--help"], { dataDir: tmpdir(), out: (s) => out.push(s), err: () => {} }), EXIT.ok);
+    assert.match(out.join("\n"), /filament chat --chat <id> "\/goal status"[\s\S]*\/goal accept/);
+    assert.match(out.join("\n"), /draft fence.*terminal prints Markdown.*Copy draft and Wrap lines/);
+  });
+
+  test("settings help points to the local animation preference and explains off-screen motion", async () => {
+    /** @type {string[]} */
+    const out = [];
+    assert.equal(await runCli(["settings", "--help"], { dataDir: tmpdir(), out: (s) => out.push(s), err: () => {} }), EXIT.ok);
+    assert.match(out.join("\n"), /Appearance › Animations[\s\S]*offscreen[\s\S]*work continues/i);
+  });
+
   test("the exit codes, as --help says them", () => {
     assert.deepEqual(EXIT, { ok: 0, failed: 1, usage: 2, noFilament: 3, needsPerson: 4, busy: 5, startedAlready: 6, interrupted: 130 });
     const bin = readFileSync("bin/filament.js", "utf8");
@@ -367,6 +382,11 @@ describe("the commands, against a running Filament", () => {
     const piped = await run(["chat", "--chat", String(id)], "and again");
     assert.equal(piped.code, EXIT.ok, piped.err.join("\n"));
     assert.equal(piped.written, "MODEL ANSWER\n");
+    // (fails before: yes — the CLI posted /btw to the main turns route and recorded the question there.)
+    const side = await run(["chat", "--chat", String(id), "/btw model=other what changed?"]);
+    assert.equal(side.code, EXIT.ok, side.err.join("\n"));
+    assert.equal(side.written, "MODEL ANSWER\n");
+    assert.match(side.err.join("\n"), /Side question.*brain-model/);
     /** @type {any} */
     const t = await (await shim.api(`/api/sessions/${encodeURIComponent(String(id))}/transcript`)).json();
     assert.equal((t.turns || []).length, 2);
@@ -538,6 +558,57 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     const code = await runCli(argv, { dataDir: dir, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: (s) => (said.written += s) });
     return { code, ...said };
   };
+
+  test("chats move never gives an older server a request it would apply immediately", async () => {
+    let moved = false;
+    const f = await fakeFilament({
+      "GET /memory/projects": () => ({ projects: [{ id: "p2", name: "Studio" }] }),
+      "POST /memory/sessions/c1/move": (body, res) => {
+        if (body.project) {
+          moved = true;
+          return { id: "c1", to: body.project };
+        }
+        res.statusCode = 400;
+        return { error: "project is required" };
+      },
+    });
+    try {
+      for (const args of [[], ["--confirm", "stale"]]) {
+        const result = await run(f.dir, ["chats", "move", "c1", "--project", "Studio", ...args]);
+        assert.equal(result.code, EXIT.failed);
+        assert.match(result.err.join("\n"), /project is required/);
+        assert.equal(moved, false);
+      }
+      assert.deepEqual(f.came.filter((c) => c.method === "POST").map((c) => c.body), [
+        { to: "p2", preview: true }, { to: "p2", version: "stale" },
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  // (fails before: yes — /btw could create a new chat or send a main turn.)
+  test("chat: a side question needs a chat and a refused fork sends no other request", async () => {
+    const f = await fakeFilament({
+      "POST /sessions/c1/btw": (_b, res) => {
+        res.statusCode = 409;
+        return { ok: false, error: "No current request to fork." };
+      },
+    });
+    try {
+      for (const args of [["/btw why?"], ["--chat", "c1", "/btw"]]) {
+        assert.equal((await run(f.dir, ["chat", ...args])).code, EXIT.usage);
+      }
+      const reply = await run(f.dir, ["chat", "--chat", "c1", "/btw", "model=other", "why?"]);
+      assert.notEqual(reply.code, EXIT.ok);
+      assert.match(reply.err.join("\n"), /No current request to fork/);
+      assert.deepEqual(f.came.filter((c) => c.method === "POST"), [
+        { method: "POST", path: "/sessions/c1/btw", body: { prompt: "model=other why?" } },
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
 
   // (fails before: yes — the sv-live hunt's: a stream that dropped mid-reply ended the command in the network's bare words,
   // "terminated", and never said the turn goes on there)
@@ -784,6 +855,41 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
 
   // (fails before: yes — the command line said nothing of a plan's windows: `agents limits` was no command, and the
   // Library's Accounts & limits row was the one place that said how many accounts can run; the owner's rule of 12-02)
+  test("agents limits and preview show the route, including payment status, without exposing the approval handle", async () => {
+    const policy = { order: ["home", "office"], returnToPrimary: true, onPaymentDenied: "stop" };
+    const priority = { policy, failover: true, askHandoff: true };
+    const calls = /** @type {any[]} */ ([]);
+    const until = Date.now() + 120000;
+    const f = await fakeFilament({
+      "GET /agent-accounts": () => ({ agents: [
+        { agent: "codex", upstream: "home", priority: { ...priority, payment: { billing: "plan" } } },
+        { agent: "codex", upstream: "office", priority: { ...priority, payment: { billing: "metered", until, review: "private-handle" } } },
+      ] }),
+      "POST /account-priorities/codex/preview": (body) => {
+        calls.push(body);
+        const chosen = { upstream: "office", billing: "metered" };
+        return { model: "codex/test", active: false, rows: [{ upstream: "home", reason: "Plan spent" }, chosen], chosen };
+      },
+    });
+    try {
+      const limits = await run(f.dir, ["agents", "limits", "--json"]);
+      assert.doesNotMatch(limits.out.join(""), /private-handle/);
+      const order = JSON.parse(limits.out.join("")).priorities[0];
+      assert.deepEqual(order.order, policy.order);
+      assert.equal(order.accounts[1].until, until);
+      assert.match((await run(f.dir, ["agents", "limits"])).out.join("\n"), /home → office[\s\S]*metered.*approved/i);
+      const preview = await run(f.dir, ["agents", "preview", "codex", "chat", "session-1"]);
+      assert.equal(preview.code, EXIT.ok, preview.err.join("\n"));
+      assert.match(preview.out.join("\n"), /manual[\s\S]*would use office[\s\S]*Plan spent/i);
+      const json = await run(f.dir, ["agents", "preview", "codex", "model", "codex/test", "--json"]);
+      assert.equal(JSON.parse(json.out.join("")).chosen.upstream, "office");
+      assert.equal((await run(f.dir, ["agents", "preview", "codex", "chat"])).code, EXIT.usage);
+      assert.deepEqual(calls, [{ session: "session-1" }, { model: "codex/test" }]);
+    } finally {
+      await f.close();
+    }
+  });
+
   test("agents limits: every account on, where its plan stands and what moves it on, and how many can run a turn now", async () => {
     const now = Date.now();
     const win = (/** @type {any} */ o) => ({ id: "five", kind: "session", label: "5-hour", usedPercent: 40, resetsAt: now + 2 * 3_600_000 + 60_000, state: "ok", ...o });

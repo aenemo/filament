@@ -226,7 +226,7 @@ test("every engine has every card (D8): what it does not read is greyed under th
   // (fails before: yes — the owner's look of 10-24: every one of the loop's switches was greyed, the browser,
   // pictures, artifacts and flows among them, though each reaches Claude Code over Filament's MCP server)
   assert.equal(allWith(tools, "nt-card-tag")[0].classList.contains("is-dim"), false, "what Filament adds works: the head is not greyed");
-  assert.match(textOf(tools), /From Filament\|Browser\|Pictures\|Artifacts\|Flows\|Filament's agent tool comes with every chat\.\|Plus memory's 6 tools\.\|Connectors\|github/);
+  assert.match(textOf(tools), /From Filament\|Browser\|Pictures\|Artifacts\|Workflows\|Filament's agent tool comes with every chat\.\|Plus memory's 6 tools\.\|Connectors\|github/);
   const live = allWith(tools, "nt-chip").filter((/** @type {any} */ c) => c.attrs.role === "switch");
   assert.deepEqual(live.map((/** @type {any} */ c) => [c.attrs["data-tool"], c.attrs["aria-checked"]]), [["browser", "true"], ["show_visual", "true"], ["artifact", "false"], ["flow", "true"]], "no Space chip: the chat has no project's");
   live[1].dispatch("click");
@@ -682,17 +682,18 @@ test("the empty state mounts no settings editor and asks for no draft settings (
 test("the host asks with the first send's own body (NT-D6) plus the draft, keeps only the newest answer, and the page tells it what moved", () => {
   const empty = read("src/ui/harness/conversation/empty.js");
   assert.match(empty, /api\("\/sessions\/draft-start", \{ method: "POST", body: \{ \.\.\.body, text: cb\.start\.text\(\) \} \}\)/);
-  assert.match(empty, /if \(mine !== asked \|\| chat\(\) !== c \|\| cb\.getFolder\(\) !== folder \|\| c\.chainId \|\| viewOnly\(\)\) return;/, "an answer for a chat or folder the page left is dropped, and one a view-only page would show");
+  assert.match(empty, /if \(mine !== asked \|\| chat\(\) !== c \|\| startFolder\(cb\.getFolder\(\)\) !== folder \|\| c\.chainId \|\| viewOnly\(\)\) return;/, "an answer for a chat or folder the page left is dropped, and one a view-only page would show");
+  assert.match(empty, /if \(mine === asked && chat\(\) === c && startFolder\(cb\.getFolder\(\)\) === folder && !c\.chainId && !viewOnly\(\)\)/, "a late failure needs the same folder and chat too");
   assert.doesNotMatch(empty, /preset-card|paintPresets/, "the preset cards are gone (NT-D3), and the presets with them (the owner's of 11-07)");
   const app = read("src/ui/harness/app.js");
+  assert.match(app, /if \(before !== chat\.held\["model\.accountPriority"\]\) composer\.setAccounts\(state\.accounts\);/, "Undo all repaints the account choice");
   const sends = [...app.matchAll(/sessionStartBody\(startChoiceOf\(chat\), ([^,]+), [^;]*composer\.heldSettings\(\)\)/g)].map((m) => m[1]);
   assert.deepEqual(sends, ["folder", "chat.cwd"], "the board's body and the create call's are the one builder over the same held choices");
   // (fails before: yes — the design pass of 10-24: a chat started in a folder left the chooser where it was, so the
   // board weighed the chooser's folder while the send used the chat's)
-  // A chat with no folder named takes its project's own first (the owner's of 11-08; new-chat-menu-fold.test.js).
-  assert.match(app, /function newChat\(\{ cwd = null, model = null, worksIn = null, held = null, fresh = false \} = \{\}\) \{\n(?:  \/\/[^\n]*\n)+  if \(cwd == null && hostFolder\(\)\) cwd = hostFolder\(\);\n  const carried = [^\n]*\n  const placed = [^\n]*\n  if \(cwd == null\) cwd = placed \?\? null;\n(?:  \/\/[^\n]*\n)+  const into = String\(cwd \?\? ""\)\.trim\(\);\n  if \(into && into !== folderIn\.value\.trim\(\)\) \{\n    folderIn\.value = into;\n    folderIn\.dispatchEvent\(new Event\("input"\)\);/, "a chat started in a folder moves the chooser there");
+  assert.match(app, /function newChat\(\{ cwd = null, model = null, worksIn = null, held = null, fresh = false \} = \{\}\) \{\n(?:  \/\/[^\n]*\n)+  if \(cwd == null && hostFolder\(\)\) cwd = hostFolder\(\);\n  const into = startFolder\(String\(cwd \?\? ""\)\.trim\(\)\);\n  if \(into !== folderIn\.value\.trim\(\)\) \{\n    folderIn\.value = into;\n    folderIn\.dispatchEvent\(new Event\("input"\)\);/, "a chat started in a folder moves the chooser there");
   assert.match(app, /onHeldChange: \(\) => transcript\.startChanged\(\)/);
   assert.match(app, /if \(!chatOf\(state\.currentId\)\?\.chainId\) transcript\.startChanged\(\);/, "the draft's estimate moves the board of an unborn chat only");
   const composer = read("src/ui/harness/composer/composer.js");
-  assert.equal(composer.match(/cb\.onHeldChange\?\.\(\);/g)?.length, 2, "a held tuning change (pick, reset) tells the page");
+  assert.equal(composer.match(/cb\.onHeldChange\?\.\(\);/g)?.length, 3, "account choice, tuning pick and reset each tell the page");
 });

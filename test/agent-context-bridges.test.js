@@ -27,6 +27,7 @@ import { applyTasks } from "../src/core/task-graph.js";
 import { McpToolServer } from "../src/http/mcp.js";
 import { ADDED_GONE, ADDED_WORDS } from "../src/core/added-folders.js";
 import { READ_ONLY_TEXT } from "../src/core/mode-words.js";
+import { goalBlockText, newGoal, rewriteGoal } from "../src/services/memory/goal.js";
 
 const quiet = () => {};
 const MCP_BASE = "http://127.0.0.1:9";
@@ -35,6 +36,28 @@ const DOOR = 1;
 /** A block as memory places it. @param {string} kind @param {string} text */
 const block = (kind, text) => `<filament-memory kind="${kind}">\n${text}\n</filament-memory>`;
 const RECALL = block("recall", "R");
+/** @param {(text: string, opts: {goal: string | null}) => Promise<any>} turn @param {() => string} latest */
+async function editedGoal(turn, latest) {
+  const original = newGoal("Check these fixtures. ".repeat(140) + "\nNever publish. 測試", { now: 1 });
+  const first = goalBlockText(rewriteGoal(original, "Check the parser"));
+  const goal = goalBlockText(rewriteGoal(original, "Check the lexer. ".repeat(41) + "\nKeep all files."));
+  const once = () => {
+    const prompt = latest();
+    assert.equal(prompt.split(block("goal", goal)).length, 2);
+    assert.ok(!prompt.includes("Check the parser"));
+  };
+  await turn("begin", { goal: null });
+  await turn("accepted", { goal: first });
+  assert.ok(latest().includes(block("goal", first)));
+  await turn("changed", { goal });
+  once();
+  await turn("~compact", { goal });
+  assert.ok(!latest().includes(goal));
+  await turn("continue", { goal });
+  once();
+  await turn("next", { goal });
+  assert.ok(!latest().includes(goal));
+}
 /** JSON lines of a file, oldest first. @param {string} file */
 const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 /** The fake in `root` beside a program named `name`, as the catalogue knows the agent by it (an npm shim on Windows). @param {string} root @param {string} name */
@@ -513,6 +536,11 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
     }
   });
 
+  test("ACP carries the edited Goal intact across compaction", async () => {
+    const up = upstream("goal-acp", { FAKE_ACP_CLAUDE: "1" });
+    await editedGoal((text, opts) => turn(up, text, opts), () => lines(join(dir, "goal-acp-prompts.jsonl")).at(-1).prompt);
+  });
+
   test("an agent with no system channel hears it whole ahead of its first prompt, once", async () => {
     const up = upstream("plain");
     const sent = () => lines(join(dir, "plain-prompts.jsonl")).map((p) => p.prompt);
@@ -611,6 +639,11 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
   }
   /** The text of the newest turn/start. @param {string} id */
   const said = (id) => heard(id, "turn/start").at(-1)?.params.input[0].text;
+
+  test("Codex carries the edited Goal intact across compaction", async () => {
+    const up = upstream("goal-cx");
+    await editedGoal((text, opts) => turn(up, text, opts), () => said("goal-cx"));
+  });
 
   test("the developer instructions carry it as the thread opens, Filament's MCP server rides its config; a change goes ahead; the switch opens it again", async () => {
     const up = upstream("cx");
@@ -908,6 +941,10 @@ describe("Cursor's SDK (AC4-1, AC4-5)", () => {
     const sent = log().filter((e) => e.event === "send").at(-1);
     assert.ok(sent.prompt.startsWith(`${CONTEXT_HEAD}\n\n${block("briefing", "B1")}`), sent.prompt.slice(0, 300));
   });
+
+  test("Cursor SDK carries the edited Goal intact across compaction", async () => {
+    await editedGoal(turn, () => log().filter((e) => e.event === "send").at(-1).prompt);
+  });
 });
 
 // (fails before: no — a guard the mutation pass asked for: an overflow of a turn that carried nothing, or a seeded
@@ -974,6 +1011,9 @@ test("a refused seed with a way to fit it: compacted and sent again; no room mad
     said: [first, "the compaction made no room (nothing can make room: no finished turn to fold, digest or summarize), so it goes on without the earlier conversation, in a new thread"],
   });
   assert.deepEqual((await tried(async () => { throw new Error("the writer broke"); }, ok)).said[1], "the compaction made no room (the writer broke), so it goes on without the earlier conversation, in a new thread");
+  assert.deepEqual(await tried(async () => ({ error: "the transfer changed", stop: true }), ok), {
+    r: "thrown", dropped: 1, runs: [], said: [first, "the transfer changed"],
+  });
   const refusedAgain = async (/** @type {any} */ o) => { if (o.bare) return "bare"; throw refusal(); };
   assert.deepEqual(await tried(async () => MADE, refusedAgain), {
     r: "bare", dropped: 2, runs: [MADE, { bare: true }],

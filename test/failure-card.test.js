@@ -46,15 +46,17 @@ describe("the server says a failure's words in two parts", () => {
   // (fails before: yes — a failed turn's reply said its message alone, in a stream's error event and in a 502's body)
   test("a failed turn's reply carries the two parts beside its message, and a sub-agent's end event its failure's", () => {
     /** @param {"anthropic" | "openai"} format */
-    const ended = (format) => {
+    const ended = (format, invalid = false) => {
       /** @type {(() => void)[]} the writer's own clean-up (its heartbeat), run at the end as a response's close does */
       const closers = [];
       const res = { body: "", writableEnded: false, headersSent: false, setHeader() {}, writeHead() {}, flushHeaders() {}, write(/** @type {string} */ s) { res.body += s; return true; }, end(/** @type {string} */ s) { if (s) res.body += s; res.writableEnded = true; for (const f of closers) f(); }, on(/** @type {string} */ ev, /** @type {() => void} */ f) { if (ev === "close") closers.push(f); } };
       const wire = createAgentReply({ res: /** @type {any} */ (res), format, model: "m", requestId: "r1", upstreamId: "u", stream: true, heartbeatMs: 60_000, pacingMs: 0, onFirstByte: () => {}, idPrefix: "agent" });
-      wire.endWithError(`${HEAD} ${MORE}`, null, { head: HEAD, more: MORE });
+      wire.endWithError(`${HEAD} ${MORE}`, null, { head: HEAD, more: MORE }, invalid);
       const data = res.body.split("\n").filter((l) => l.startsWith("data: ") && l !== "data: [DONE]").map((l) => JSON.parse(l.slice(6)));
       return data.find((j) => j.error)?.error;
     };
+    for (const format of /** @type {const} */ (["anthropic", "openai"]))
+      assert.equal(ended(format, true).type, "invalid_request_error");
     assert.deepEqual(ended("anthropic"), { type: "api_error", message: `${HEAD} ${MORE}`, failure: { head: HEAD, more: MORE } });
     assert.deepEqual(ended("openai"), { message: `${HEAD} ${MORE}`, type: "server_error", failure: { head: HEAD, more: MORE } });
     const turn = readFileSync("src/app/agent/turn.js", "utf8");

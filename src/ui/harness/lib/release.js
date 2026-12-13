@@ -25,6 +25,7 @@ const asRead = (chat) => (Number(chat.readDrawn) || 0) > 0 && (chat.turns || [])
 export function letGoable(chat, known) {
   if (!chat?.chainId || !(known.has(String(chat.chainId)) || asRead(chat))) return false;
   if (chat.live || chat.waiting || chat.paused || chat.summoned || chat.resume) return false;
+  if (chat.side?.questions?.some((/** @type {any} */ q) => q.stop)) return false;
   if (chat.compactAfter || chat.catchingUp || chat.hydrateAfterSend || Number(chat.compactAsked) > 0) return false;
   return !(chat.queue?.items?.length);
 }
@@ -61,7 +62,15 @@ export function chatReleased(chain) {
  * opened on it — the page's own, never read from the session.
  * @param {any} chat
  */
-export const keptOf = (chat) => ({ viewTab: chat.viewTab || "chat", cardsOpen: chat.cardsOpen ? [...chat.cardsOpen] : [] });
+export const keptOf = (chat) => {
+  const { questions, open } = chat.side || chat.sideQuestions || {};
+  return {
+    viewTab: chat.viewTab || "chat",
+    cardsOpen: chat.cardsOpen ? [...chat.cardsOpen] : [],
+    ...(chat.workflowChoice ? { workflowChoice: chat.workflowChoice } : {}),
+    ...(questions?.length ? { sideQuestions: { questions, open: questions.some((/** @type {any} */ q) => q.id === open) ? open : "" } } : {}),
+  };
+};
 
 /**
  * A turn heard on the feed for a chat the page keeps but does not show — a background command's end woke it, a resume,

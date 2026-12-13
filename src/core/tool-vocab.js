@@ -973,16 +973,16 @@ export function cardOf(name, input) {
     // and what it did to it; the offer of Run as a flow (OA6); or how the chat's flows stand.
     case "flow": {
       const action = String(input?.action ?? "");
-      if (action === "draft" || action === "edit") return { kind: "flow", title: action === "draft" ? "Draw a flow" : "Change the flow", subject: one(input?.title ?? (Array.isArray(input?.steps) ? `${input.steps.length} steps` : "")) };
-      if (action === "stop") return { kind: "flow", title: "Stop the flow", subject: one(input?.why ?? "") };
-      if (action === "offer") return { kind: "flow", title: "Offer Run as a flow", subject: "" };
+      if (action === "draft" || action === "edit") return { kind: "flow", title: action === "draft" ? "Draw a workflow" : "Change the workflow", subject: one(input?.title ?? (Array.isArray(input?.steps) ? `${input.steps.length} steps` : "")) };
+      if (action === "stop") return { kind: "flow", title: "Stop the workflow", subject: one(input?.why ?? "") };
+      if (action === "offer") return { kind: "flow", title: "Offer Run as a workflow", subject: "" };
       if (action === "box") {
         const what = String(input?.do ?? "").toLowerCase();
         const box = String(input?.box ?? "");
         const verb = /** @type {Record<string, string>} */ ({ stop: "Stop", skip: "Skip", retry: "Retry", go: "Go on past" })[what];
-        return { kind: "flow", title: "Act on the flow", subject: one(what === "back" ? `Send ${input?.to ?? "a box"} back from ${box}` : verb ? `${verb} ${box}` : box) };
+        return { kind: "flow", title: "Act on the workflow", subject: one(what === "back" ? `Send ${input?.to ?? "a box"} back from ${box}` : verb ? `${verb} ${box}` : box) };
       }
-      return { kind: "flow", title: "Flows beside this chat", subject: "" };
+      return { kind: "flow", title: "Workflows beside this chat", subject: "" };
     }
     // A thread the main agent starts (app/threads.js): by its title, or its brief's first line.
     case "thread":

@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS worktree_reservations (resource TEXT PRIMARY KEY, set
 CREATE TABLE IF NOT EXISTS worktree_retirements (set_id TEXT PRIMARY KEY REFERENCES worktree_sets(id) ON DELETE CASCADE) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS local_texts (chain_id TEXT, hash TEXT, kind TEXT, created_at INT, PRIMARY KEY (chain_id, hash)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS chains (id TEXT PRIMARY KEY, key TEXT UNIQUE, project_id TEXT, client TEXT, model TEXT, title TEXT, started_at INT, last_at INT, turns INT DEFAULT 0, parent_id TEXT, state_json TEXT, briefing TEXT, meta_json TEXT, kind TEXT DEFAULT 'interactive', preview TEXT, settings_json TEXT);
+CREATE TABLE IF NOT EXISTS project_moves (chain_id TEXT PRIMARY KEY REFERENCES chains(id) ON DELETE CASCADE, previous TEXT REFERENCES projects(id) ON DELETE CASCADE, cwd TEXT NOT NULL, receipt TEXT, stamp TEXT, items_json TEXT, own_json TEXT, turns INTEGER) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, chain_id TEXT, n INT, started_at INT, ended_at INT, request_ids_json TEXT, model TEXT, upstream TEXT, user_hash TEXT, final_hash TEXT, work_json TEXT, input_chars INT, output_chars INT, summary TEXT, meta_json TEXT);
 CREATE TABLE IF NOT EXISTS messages (hash TEXT PRIMARY KEY, role TEXT, kind TEXT, bytes INT, truncated INT, body BLOB, created_at INT);
 CREATE TABLE IF NOT EXISTS compactions (id INTEGER PRIMARY KEY, chain_id TEXT, from_turn INT, to_turn INT, summary_hash TEXT, kind TEXT, window TEXT, created_at INT, method TEXT, detail_json TEXT);
@@ -542,6 +543,8 @@ export class Archive {
    * @type {(projectId: string) => string | null}
    */
   spaceOf = () => null;
+  /** @type {() => ReadonlyMap<string, string> | undefined} */
+  skillAliases = () => undefined;
   /**
    * Whether another machine's agents' device holds Full control here (services/devices.js `fullControl`), read as it
    * stands: the devices are not the archive's, and the service relays the server's answer. None: no device does.
@@ -1770,25 +1773,60 @@ export class Archive {
       return out;
     });
   }
-  moveChain(chainId, projectId) {
+  /** Project claims this chat can carry. Global memories, grants and claims already filed elsewhere stay put.
+   * @param {string} chainId @param {string} projectId */
+  moveItems(chainId, projectId) {
+    return this.#q("SELECT id, kind, text, status, updated_at FROM items WHERE chain_id = ? AND project_id = ? AND kind <> 'permission' ORDER BY id")
+      .all(chainId, projectId);
+  }
+  /** Undo receipts for the listed chats that have moved, until their next turn. @param {string[]} ids */
+  projectMoves(ids) {
+    if (!ids.length) return new Map();
+    const rows = this.#q(`SELECT m.chain_id, m.receipt FROM project_moves m JOIN chains c ON c.id = m.chain_id
+      WHERE m.chain_id ${IN_LIST} AND m.turns = c.turns`).all(listParam(ids));
+    return new Map(rows.map((r) => [String(r.chain_id), String(r.receipt)]));
+  }
+  /** The last reversible project move. Only the ids of the memories that actually crossed over, never their text.
+   * @param {string} chainId */
+  projectMove(chainId) {
+    const row = this.#q("SELECT previous, cwd, receipt, stamp, items_json, own_json FROM project_moves WHERE chain_id = ? AND turns = (SELECT turns FROM chains WHERE id = chain_id)").get(chainId);
+    return row && { previous: String(row.previous), cwd: String(row.cwd), receipt: String(row.receipt), stamp: String(row.stamp), own: JSON.parse(String(row.own_json)), items: /** @type {number[]} */ (JSON.parse(String(row.items_json))) };
+  }
+  /** @param {string} chainId @param {{ previous: string, cwd: string, receipt: string, stamp: string, own: Record<string, number[]>, items: number[] }} move */
+  keepProjectMove(chainId, move) {
+    this.#q("INSERT INTO project_moves (chain_id, previous, cwd, receipt, stamp, items_json, own_json, turns) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT turns FROM chains WHERE id = ?))")
+      .run(chainId, move.previous, move.cwd, move.receipt, move.stamp, JSON.stringify(move.items), JSON.stringify(move.own), chainId);
+  }
+  /** @param {string} chainId @param {string} projectId @param {{ settings?: Record<string, unknown>, only?: Set<number>, cwd?: string }} [opts] */
+  moveChain(chainId, projectId, { settings, only, cwd } = {}) {
     return this.#tx(() => {
-      const p = this.#q("SELECT * FROM projects WHERE id = ?").get(String(projectId));
+      const p = this.#q("SELECT id, cwd FROM projects WHERE id = ?").get(String(projectId));
       if (!p) return { error: "no such project" };
-      const ch = this.#q("SELECT * FROM chains WHERE id = ?").get(String(chainId));
+      const ch = this.#q("SELECT id, project_id FROM chains WHERE id = ?").get(String(chainId));
       if (!ch) return { error: "no such session" };
-      const was = this.#q("SELECT id, project_id FROM items WHERE chain_id = ? ORDER BY id").all(ch.id);
-      const items = this.#q("UPDATE items SET project_id = ?, updated_at = ? WHERE chain_id = ?").run(
-        p.id,
-        this.now(),
-        ch.id,
-      ).changes;
-      this.#q("UPDATE chains SET project_id = ? WHERE id = ?").run(p.id, ch.id);
+      if (ch.project_id === p.id) return { error: "this chat is already in that project" };
+      const was = this.moveItems(String(ch.id), String(ch.project_id)).filter((r) => !only || only.has(Number(r.id)));
+      if (only && was.length !== only.size) throw new Error("A memory changed before the move.");
+      this.#q("DELETE FROM project_moves WHERE chain_id = ?").run(ch.id);
+      const stamp = this.now();
+      this.#q("UPDATE chains SET project_id = ?, briefing = NULL WHERE id = ?").run(p.id, ch.id);
       this.#chainFacts.delete(String(ch.id));
-      // Each claim it carries to another project says so in its history (HarnessV3-Memory M7-D33).
-      for (const r of was)
-        if ((r.project_id ?? null) !== p.id)
-          this.#itemEvent(Number(r.id), "moved", { by: "owner", reason: "its session was moved to another project", detail: { from: r.project_id ?? null, to: p.id, session: ch.id } });
-      return { id: ch.id, from: ch.project_id ?? null, to: p.id, items };
+      if (settings !== undefined) this.setChainSettings(chainId, settings);
+      this.mergeMeta(String(ch.id), {
+        // Even a move followed by Undo must expire any other preview of the original chat.
+        projectChange: randomBytes(16).toString("hex"),
+        cwd: cwd || p.cwd || undefined, from: undefined, alwaysRun: undefined, environment: undefined,
+        instructionsRead: undefined, instructionsTold: undefined, hooksStarted: undefined, hooksSaid: undefined,
+        mcpSeen: undefined, mcpWeight: undefined, agentPlugins: undefined,
+        briefingHead: undefined, briefingSeat: undefined, briefingTries: undefined, briefingIds: undefined, briefingListed: undefined,
+      });
+      // The new project's briefing and suggestions replace the old ones. Keep explicit loads, tool results and the goal.
+      this.#q("DELETE FROM blocks WHERE chain_id = ? AND kind IN ('briefing', 'turn', 'rule')").run(ch.id);
+      for (const r of was) {
+        this.#q("UPDATE items SET project_id = ?, updated_at = ? WHERE id = ?").run(p.id, stamp, r.id);
+        this.#itemEvent(Number(r.id), "moved", { by: "owner", reason: "its session was moved to another project", detail: { from: ch.project_id, to: p.id, session: ch.id } });
+      }
+      return { id: ch.id, from: ch.project_id ?? null, to: p.id, items: was.length };
     });
   }
   // ---- fork: a new chain that is this one through turn `atTurn` ------------------------------------------------------
@@ -4352,6 +4390,23 @@ export class Archive {
   }
   getTurn(turnId) {
     return this.#turnRow(plain(this.#q("SELECT * FROM turns WHERE id = ?").get(turnId)));
+  }
+  /** The last completed exchange visible in the chat. Leave messages and tool results on disk.
+   * @param {string} chainId */
+  lastReplyReceipts(chainId) {
+    const q = this.#q(`SELECT CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.facts') END AS facts,
+        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.accountChoice') END AS accountChoice,
+        CASE WHEN json_valid(meta_json) THEN meta_json -> '$.command' END AS command,
+        CASE WHEN json_valid(meta_json) THEN meta_json -> '$.rewound' END AS rewound
+      FROM turns WHERE chain_id = ? AND ended_at IS NOT NULL ORDER BY n DESC`);
+    for (const row of q.iterate(chainId)) {
+      const meta = { command: parseJson(String(row.command), null), rewound: parseJson(String(row.rewound), null) };
+      if (viewed({ meta })) return {
+        facts: parseJson(String(row.facts), null),
+        accountChoice: parseJson(String(row.accountChoice), null),
+      };
+    }
+    return null;
   }
   /**
    * The marks of Claude's own messages a chain's turn recorded as it ended (`meta.keptMarks`, core/kept-marks.js), by

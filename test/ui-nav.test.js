@@ -80,6 +80,13 @@ describe("ui/nav hash", () => {
     assert.equal(p?.reqFilter?.tab, "requests");
   });
 
+  // (fails before: yes — the console offered a dedicated configuration chat)
+  test("Assistant bookmarks go Home and the console offers no Assistant page", () => {
+    assert.deepEqual(parseHash("assistant"), { tab: "overview", section: null });
+    assert.equal("assistant" in PAGES, false);
+    assert.doesNotMatch(JSON.stringify(palettePages()), /assistant/i);
+  });
+
   test("the palette names every hub tab and every Traffic view", () => {
     const ids = new Set(palettePages().map((c) => c.id));
     for (const id of TRAFFIC_TABS) assert.ok(ids.has(`requests:${id}`), `palette missing Traffic → ${id}`);

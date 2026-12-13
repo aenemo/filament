@@ -200,11 +200,13 @@ describe("a chat's waiting messages across a reload of the page", () => {
     const msg = { text: "look at this", files: [shot] };
     assert.equal(q.keep("c1", ["then run the tests", msg]), true);
     q.keep("c2", ["another chat's"]);
+    assert.equal(q.has("c1"), true, "checking for a pending move leaves the queue in place");
     assert.deepEqual(q.take("c1"), { items: ["then run the tests", msg], lost: [] });
     assert.deepEqual(q.take("c1"), { items: [], lost: [] }, "taken once: a later reload does not bring it back again");
     assert.deepEqual(q.take("c2").items, ["another chat's"], "each session's own");
     q.keep("c3", ["x"]);
     q.keep("c3", []);
+    assert.equal(q.has("c3"), false);
     assert.equal(store.kept.size, 0, "a queue that emptied leaves no copy behind");
     assert.deepEqual(q.take("never"), { items: [], lost: [] });
   });
@@ -483,7 +485,8 @@ describe("the page's wiring", () => {
     assert.match(send, /const images = attachments\.map\(\(a\) => \(\{ name: String\(a\.name \|\| "picture"\), mediaType: String\(a\.type \|\| "image\/png"\), data: a\.data \}\)\);/);
     assert.match(send, /await steerPost\(chat\.live\.runId, \{ kind, text, \.\.\.\(interrupt \? \{ interrupt: true \} : \{\}\), \.\.\.\(images\.length \? \{ images \} : \{\}\), \.\.\.\(overrules\.length \? \{ overrules \} : \{\}\), \.\.\.\(kind === "note" && useTags\.length \? \{ use: useTags \} : \{\}\), \.\.\.\(weigh \? \{ weigh: true \} : \{\}\), \.\.\.\(via \? \{ via \} : \{\}\) \}\);/);
     assert.match(app, /const steerPost = \(runId, m\) =>\s+api\([^\n]*\.\.\.\(m\.images\?\.length \? \{ images: m\.images \} : \{\}\), \.\.\.\(m\.overrules\?\.length \? \{ overrules: overrulesSent\(m\.overrules\) \} : \{\}\), \.\.\.\(m\.use\?\.length \? \{ use: m\.use \} : \{\}\), \.\.\.\(m\.weigh \? \{ weigh: true \} : \{\}\), \.\.\.\(m\.via \? \{ via: m\.via \} : \{\}\) \} \}\);/, "the pictures ride the same POST as the words");
-    assert.equal((send.match(/transcript\.addSteer\(chat\.live\.turn, \{[^\n]*\.\.\.files(, \.\.\.over)? \}\);/g) || []).length, 2, "the bubble names them, delivered or not");
+    assert.match(send, /const source = chat\.live\.turn;\s+try \{\s+const out = await steerPost/, "the turn that sent it, even when the reply comes late");
+    assert.equal((send.match(/transcript\.addSteer\(source, \{[^\n]*\.\.\.files(, \.\.\.over)? \}\);/g) || []).length, 2, "the bubble names them, delivered or not");
     const timeline = readFileSync("src/ui/harness/conversation/timeline.js", "utf8");
     // Since V4-D303 a picture the page can draw shows above the words (transcript-pictures.test.js); one it cannot is
     // named on a chip, as a message's own files are.
@@ -565,14 +568,19 @@ describe("the page's wiring", () => {
     // a thread's brief sent again, which is no note into a turn and waits in no queue: while a turn runs, a message
     // waits or room is made, and where a turn began as the chat was made ready; one is Run on's, the remote desk's s2c: a
     // first message on another machine goes as plain words; one is the chat's own turn, found running, which the
-    // transcript's words say)
-    assert.deepEqual([(send.match(/return refuse\(/g) || []).length, (ready.match(/return no\(/g) || []).length], [14, 5]);
+    // transcript's words say. A rejected Goal edit goes back to its draft or waits in the queue until edited.
+    assert.deepEqual([(send.match(/return refuse\(/g) || []).length, (ready.match(/return no\(/g) || []).length], [15, 5]);
+    assert.match(send, /if \(goalAsk && marks\.goalRefused\) goalRefused = true;/);
+    assert.match(send, /if \(goalRefused\) return refuse\("[^"]+", false, false\);/);
     assert.match(send, /followElsewhere\(chat\);\s+return refuse\("A turn was already running in this chat", false\);/, "the chat's own turn, found running");
     assert.match(ready, /if \(!picked\) return no\("No project folder was chosen", false\);/, "the person closed the folder's modal: no toast, the queue still says why");
     // (fails before: yes — the owner's of 10-30: "Work outside a project", then a send, opened the folder's modal) A chat
     // with no folder works in Everything, the folder of Filament's own, made the first time; the modal is a typed
     // folder's that is not on this machine.
-    assert.match(ready, /if \(!chat\.cwd\) \{\s+(?:\/\/[^\n]*\n\s+)*let home;\s+try \{\s+home = await api\("\/memory\/projects\/everything", \{ method: "POST", body: \{\} \}\);\s+\} catch \(e\) \{\s+return no\(`this chat has no folder, and Everything's could not be made: \$\{errText\(e\)\}`\);\s+\}\s+(?:\/\/[^\n]*\n\s+)*if \(chatOf\(state\.currentId\) === chat\) \{\s+folderIn\.value = home\.cwd;\s+folderIn\.dispatchEvent\(new Event\("input"\)\);\s+\}\s+chat\.cwd = home\.cwd;\s+sidebar\.load\(\);\s+\}/);
+    const making = app.slice(app.indexOf("async function makeSession("), app.indexOf("function newChat("));
+    assert.match(making, /if \(!chat\.cwd\) \{\s+const home = await api\("\/memory\/projects\/everything", \{ method: "POST", body: \{\} \}\);[\s\S]*?body\.cwd = home\.cwd;[\s\S]*?sidebar\.load\(\);\s+\}\s+const request = api\("\/sessions"/);
+    assert.match(making, /chat\.cwd = row\.cwd \|\| body\.cwd;\s+if \(chat\.id === state\.currentId\) headerModule\.setChat\(chat\);/);
+    assert.match(ready, /if \(!chat\.cwd\) \{[^}]*return no\(.Could not start a chat in No Project/);
     assert.equal(ready.split("pickProjectFolder()").length, 2, "the modal once: for a folder that is not on this machine");
     assert.match(app, /onSend: \(text, attachments, modifier, o\) => sendMessage\([^\n]*, why: o\?\.why \}\),/);
     assert.ok(!/whyRefused/.test(app + composer), "the composer reads its own send's, never the page's last");
@@ -703,7 +711,7 @@ describe("the page's wiring", () => {
   test("a chat not shown sends as itself: refusals said in its queue alone, the title and the toasts the chat shown's", () => {
     const send = app.slice(app.indexOf("async function sendMessage("), app.indexOf("async function stopCurrent("));
     assert.match(send, /if \(!flowAsk\) return refuse\(FLOW_USAGE, !away, false\);\s+const at = away \|\| chatOf\(state\.currentId\);/);
-    assert.match(send, /if \(at\?\.live\?\.turn\?\.paused\) return refuse\("Your agent's turn waits for your answer: answer it first, then type \/flow", !away\);/);
+    assert.match(send, /if \(at\?\.live\?\.turn\?\.paused\) return refuse\("Your agent's turn waits for your answer: answer it first, then type \/workflow", !away\);/);
     const own = send.slice(send.indexOf("if (ownTurn) {"), send.indexOf("followElsewhere(chat);", send.indexOf("if (ownTurn) {")));
     assert.match(own, /if \(chatOf\(state\.currentId\) === chat\) setTitle\(chat\);/);
     assert.match(own, /if \(!away\)\s+toast\(/);

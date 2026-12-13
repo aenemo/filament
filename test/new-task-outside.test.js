@@ -46,6 +46,8 @@ const answerFor = (body) => {
 };
 const json = (/** @type {any} */ v) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
 const realFetch = g.fetch;
+/** @type {Promise<any> | null} */
+let pendingProject = null;
 g.fetch = async (/** @type {string} */ url, /** @type {any} */ init) => {
   const u = String(url);
   const body = init?.body ? JSON.parse(String(init.body)) : {};
@@ -54,7 +56,7 @@ g.fetch = async (/** @type {string} */ url, /** @type {any} */ init) => {
     return json(answerFor(body));
   }
   if (u === "/api/files/exists") return json({ ok: (body.paths || []).map(() => true) });
-  if (u === "/api/memory/projects/of") return json({ projects: (body.paths || []).map(() => null) });
+  if (u === "/api/memory/projects/of") return json({ projects: pendingProject ? [await pendingProject] : (body.paths || []).map(() => null) });
   if (u.startsWith("/api/git/places")) return json({ ok: false });
   return new Response(JSON.stringify({ error: "not found" }), { status: 404, headers: { "content-type": "application/json" } });
 };
@@ -68,7 +70,7 @@ const doc = stubDocument();
 if (typeof g.window.setTimeout !== "function") g.window.setTimeout = () => 0;
 const { createEmptyState } = await import("../src/ui/harness/conversation/empty.js");
 const { sessionStartBody } = await import("../src/ui/harness/session-start.js");
-const { state } = await import("../src/ui/harness/state.js");
+const { state, startFolder } = await import("../src/ui/harness/state.js");
 
 after(() => {
   doc.restore();
@@ -77,6 +79,8 @@ after(() => {
   else g.localStorage = hadStorage;
 });
 beforeEach(() => {
+  state.outsideProject = null;
+  pendingProject = null;
   doc.document.body.replaceChildren();
   drafts.length = 0;
   kept.clear();
@@ -98,7 +102,7 @@ const page = () => {
     onHeld: ({ patch }) => { chat.held = patch || {}; },
     start: {
       body: () => {
-        const folder = o.folder || chat.cwd || "";
+        const folder = startFolder(o.folder || chat.cwd || "");
         const body = sessionStartBody(chat, folder, "m-1");
         return folder ? body : { ...body, outside: true };
       },
@@ -127,7 +131,7 @@ describe("a new chat with no project chosen", () => {
     for (const id of ["tools", "memory", "skills", "compaction", "subagents", "instructions"]) assert.ok(p.card(id)?.children.length, `the ${id} card is drawn`);
     assert.ok(p.el.querySelector(".nt-first"), "the first request");
     assert.equal(p.el.querySelector(".nt-from-note").textContent, "Your defaults, outside any project.");
-    assert.equal(p.el.querySelector(".works-in-note").textContent, "Everything, a folder of Filament's own. Pick a project to work in its repository or a new worktree.");
+    assert.equal(p.el.querySelector(".works-in-note").textContent, "No Project uses Everything, a folder of Filament's own. Pick a project to work in its repository or a new worktree.");
     assert.match(p.card("instructions").textContent, /Pick a project to see its instruction files\./);
     assert.ok(p.card("tools").querySelector("[aria-label='Permission mode']"), "the permission mode, on the Tools card");
     // What memory knows that the chat draws on there: what holds everywhere, not "this project"'s none.
@@ -135,7 +139,39 @@ describe("a new chat with no project chosen", () => {
     assert.doesNotMatch(p.card("memory").textContent, /about this project/);
   });
 
-  test("a project known, Work outside a project ticked (the owner's \"Everywhere\"): the Start stands the same", async () => {
+  // (fails before: yes — Everything's own folder showed No Project on the chip and a project on Works in)
+  test("the managed folder has the same preview and Works in as an empty choice", async () => {
+    state.projects = [{ cwd: EVERYTHING, id: "home", name: "Everything", outside: true }, PROJECT];
+    state.sessions = [];
+    const p = page();
+    p.chat.cwd = p.o.folder = EVERYTHING;
+    p.empty.refresh();
+    await until(() => !p.host.classList.contains("hidden"), "the Start");
+    assert.equal(p.el.querySelector(".chooser-label").textContent, "No Project");
+    assert.match(p.el.querySelector(".works-in-note").textContent, /^No Project uses Everything/);
+    assert.deepEqual([drafts[0]?.cwd, drafts[0]?.outside], ["", true]);
+  });
+
+  // (fails before: yes — a late project lookup changed only the chip, leaving the Start in project mode)
+  test("a late folder identity updates both Works in and the memory preview", async () => {
+    state.projects = [];
+    state.sessions = [];
+    const identity = Promise.withResolvers();
+    pendingProject = identity.promise;
+    const p = page();
+    const path = "D:/second/Everything";
+    p.chat.cwd = p.o.folder = path;
+    p.empty.refresh();
+    await until(() => !p.host.classList.contains("hidden"), "the first preview");
+    assert.equal(drafts[0]?.cwd, path);
+    identity.resolve({ id: "home", name: "Everything", outside: true, cwd: path });
+    await until(() => p.el.querySelector(".chooser-label").textContent === "No Project", "the folder identity");
+    assert.match(p.el.querySelector(".works-in-note").textContent, /^No Project uses Everything/);
+    await until(() => drafts.at(-1)?.outside, "the outside preview");
+    assert.equal(drafts.at(-1).cwd, "");
+  });
+
+  test("a project known, No Project ticked: the Start stands the same", async () => {
     state.projects = [PROJECT];
     state.sessions = [];
     const p = page();
@@ -145,8 +181,8 @@ describe("a new chat with no project chosen", () => {
     await p.el.querySelector(".chooser-chip").onclick({ stopPropagation() {} });
     await until(() => doc.document.body.querySelector(".zc-menu"), "the menu open");
     const rows = /** @type {any[]} */ (doc.document.body.querySelector(".zc-menu").querySelectorAll(".zc-menu-item"));
-    const outside = rows.find((r) => /Work outside a project/.test(r.textContent));
-    assert.equal(outside?.getAttribute("aria-checked"), "true", "the menu ticks Work outside a project");
+    const outside = rows.find((r) => /No Project/.test(r.textContent));
+    assert.equal(outside?.getAttribute("aria-checked"), "true", "the menu ticks No Project");
     assert.ok(p.card("compaction")?.children.length && p.card("tools")?.children.length);
   });
 
@@ -184,5 +220,6 @@ test("the page's Start body: no folder is a chat outside a project, never no Sta
   const body = /body: \(\) => \{\n([\s\S]*?)\n    \},/.exec(app)?.[1] || "";
   assert.match(body, /if \(!chat \|\| chat\.chainId\) return null;/);
   assert.doesNotMatch(body, /!folder\) return null/);
+  assert.ok(body.includes('const folder = startFolder(folderIn.value.trim() || chat?.cwd || "");'));
   assert.match(body, /return folder \? body : \{ \.\.\.body, outside: true \};/);
 });

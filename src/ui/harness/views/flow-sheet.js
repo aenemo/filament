@@ -14,7 +14,7 @@ import { toggle } from "../lib/fields.js";
 import { cardIcon, cardTone } from "../lib/agent-cards.js";
 import { createModelSelect } from "../composer/model.js";
 import { effortChip } from "../lib/effort-chip.js";
-import { KIND_TIPS, stepsBody } from "../lib/flow.js";
+import { KIND_TIPS, stepsBody, writeTip } from "../lib/flow.js";
 
 /** @typedef {typeof h} Mk */
 /** @typedef {import("../lib/flow.js").Flow} Flow */
@@ -28,13 +28,13 @@ import { KIND_TIPS, stepsBody } from "../lib/flow.js";
 /** What a worker agent box may see of the chat, as its sheet offers it; null is its card's choice. */
 export const CARD_SEES = Object.freeze([
   { id: "", label: "Its card's choice", title: "What its card says it sees, as when you ask it yourself" },
-  { id: "none", label: "Nothing of this chat", title: "Only the flow's words and the results it needs" },
+  { id: "none", label: "Nothing of this chat", title: "Only the workflow's words and the results it needs" },
   { id: "folded", label: "This chat folded", title: "Each turn's words, one line per tool call, and its reply" },
 ]);
 /** What an orchestrator box reads of the chat; null is the main chat's record. */
 export const ORCH_SEES = Object.freeze([
-  { id: "", label: "The chat's record", title: "It reads the main chat's record first, alongside the flow's hand-off" },
-  { id: "words", label: "Only the flow's words", title: "None of the chat: it reads the flow's words and the results it needs alone" },
+  { id: "", label: "The chat's record", title: "It reads the main chat's record first, alongside the workflow's hand-off" },
+  { id: "words", label: "Only the workflow's words", title: "None of the chat: it reads the workflow's words and the results it needs alone" },
 ]);
 
 /**
@@ -103,7 +103,7 @@ export function openBoxSheet(io, o = {}) {
   const box = fresh
     ? newBox(io.cards(), io.step > 0 ? (steps[Math.min(io.step, steps.length) - 1]?.boxes || []).map((b) => b.id) : [])
     : { ...steps[io.step].boxes[/** @type {number} */ (io.index)] };
-  const words = mk("textarea", { class: "fl-input fl-sheet-words", rows: "4", maxlength: "2000", placeholder: "What this box is asked: its part of the flow", "aria-label": "What it is asked", oninput: () => { box.words = String(/** @type {any} */ (words).value || ""); } });
+  const words = mk("textarea", { class: "fl-input fl-sheet-words", rows: "4", maxlength: "2000", placeholder: "What this box is asked: its part of the workflow", "aria-label": "What it is asked", oninput: () => { box.words = String(/** @type {any} */ (words).value || ""); } });
   /** @type {any} */ (words).value = box.words;
   const body = mk("div", { class: "fl-sheet" });
   const note = mk("p", { class: "fl-note is-warn hidden" });
@@ -242,7 +242,7 @@ export function openBoxSheet(io, o = {}) {
       review ? null : row("It sees", popup(sees?.label || (meta ? "The chat's record" : "Its card's choice"), sees?.title || "", pickSees)),
       review ? null : row("Runs on", runsOn(), (effort.set(box.effort || ""), effort.el)),
       meta
-        ? row("Reads only", toggle(mk, roMeta || box.readOnly, "Reads only", () => { if (!roMeta) { box.readOnly = !box.readOnly; paint(); } }), mk("span", { class: "fl-shint is-inline" }, roMeta ? "this orchestrator reads only as it is" : box.readOnly ? "it changes no file of your project" : "it writes: in a git project, in the flow's own worktree"))
+        ? row("Reads only", toggle(mk, roMeta || box.readOnly, "Reads only", () => { if (!roMeta) { box.readOnly = !box.readOnly; paint(); } }), mk("span", { class: "fl-shint is-inline" }, roMeta ? "this orchestrator reads only as it is" : box.readOnly ? "it changes no file of your project" : writeTip({})))
         : null,
       box.kind === "agent" && !meta
         ? row("Reads only", toggle(mk, box.readOnly, "Reads only", () => { box.readOnly = !box.readOnly; paint(); }), mk("span", { class: "fl-shint is-inline" }, box.readOnly ? "it reads, and changes nothing" : "at its card's own level"))
@@ -270,7 +270,7 @@ export function openBoxSheet(io, o = {}) {
   const done = async () => {
     box.words = String(/** @type {any} */ (words).value || "").trim();
     if (box.kind !== "review" && !box.agent) return say("Pick who this box is: one of your orchestrators or worker agents, or your review");
-    if (box.kind !== "review" && !box.words) return say("Say what this box is asked: its part of the flow");
+    if (box.kind !== "review" && !box.words) return say("Say what this box is asked: its part of the workflow");
     if (box.kind === "review" && !box.needs.length) return say("Tick what you review: the boxes whose results you look at");
     await write(withBox(steps, io.step, fresh ? null : io.index, box));
   };
@@ -291,28 +291,30 @@ export function openBoxSheet(io, o = {}) {
 
 /**
  * Save as a flow… (F6): its steps under a name, to start again from Agents › Flows on other words. Its words stay its own.
- * @param {{ name: string, save: (name: string) => Promise<boolean> }} io @param {{ h?: Mk, dialog?: typeof dialog }} [o]
+ * @param {{ name: string, copy?: boolean, save: (name: string, copy: boolean) => Promise<boolean> }} io @param {{ h?: Mk, dialog?: typeof dialog }} [o]
  */
 export function openSaveSheet(io, o = {}) {
   const mk = o.h || h;
   const open = o.dialog || dialog;
   const name = mk("input", { class: "fl-input", type: "text", maxlength: "80", "aria-label": "Its name" });
-  /** @type {any} */ (name).value = io.name;
+  /** @type {any} */ (name).value = io.copy ? "" : io.name;
+  const replace = io.copy ? mk("input", { type: "checkbox" }) : null;
   let saving = false;
   const go = async () => {
     const n = String(/** @type {any} */ (name).value || "").trim();
     if (!n || saving) return;
     saving = true;
-    const ok = await io.save(n);
+    const ok = await io.save(n, !!replace && !/** @type {HTMLInputElement} */ (replace).checked);
     saving = false;
     if (ok) d.close(true);
   };
   const body = mk("div", { class: "fl-sheet" },
-    mk("p", { class: "fl-shint is-wide" }, "Its steps and boxes are kept — who each is, what it is asked, what it needs, why each step is where it is — without the words it was drawn from. Agents › Flows starts it again on new words."),
+    mk("p", { class: "fl-shint is-wide" }, "Save the steps, agents, instructions and dependencies for reuse in Agents › Workflows. The objective and results stay in this chat. Remove any issue details you added to the steps first."),
     mk("label", { class: "fl-field" }, mk("span", { class: "fl-field-l" }, "Its name"), name),
+    ...(replace ? [mk("label", { class: "fl-note" }, replace, "Allow replacing my saved workflow if the name matches")] : []),
     mk("div", { class: "fl-sheet-foot" }, mk("span", { class: "th-sp" }),
       mk("button", { class: "inst-btn", type: "button", onclick: () => d.close(true) }, "Cancel"),
       mk("button", { class: "inst-btn is-primary", type: "button", onclick: () => void go() }, "Save")));
-  const d = open({ title: "Save as a flow", body });
+  const d = open({ title: io.copy ? "Save a copy" : "Save as a workflow", body });
   return { body, go };
 }

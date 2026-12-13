@@ -1030,7 +1030,7 @@ const FIND_VALUE = set("-name", "-iname", "-path", "-ipath", "-wholename", "-iwh
  * one word of any text (a provider's id, a model's name), never a flag.
  * @type {Record<string, readonly (readonly string[])[]>}
  */
-const FILAMENT_READS = Object.freeze({ status: [[]], models: [[]], chats: [[], ["archived"]], threads: [["*"], ["list", "*"]], desk: [[], ["list"], ["map"]], agents: [[], ["list"], ["limits"]], keys: [[], ["list"], ["show", "*"]], routes: [[], ["list"], ["show", "*"]], memory: [[], ["show"]] });
+const FILAMENT_READS = Object.freeze({ status: [[]], models: [[]], chats: [[], ["archived"]], threads: [["*"], ["list", "*"]], desk: [[], ["list"], ["map"]], agents: [[], ["list"], ["limits"], ["preview", "*", "chat", "*"], ["preview", "*", "model", "*"]], keys: [[], ["list"], ["show", "*"]], routes: [[], ["list"], ["show", "*"]], memory: [[], ["show"]] });
 const FILAMENT_FLAGS = set("--json", "--help", "-h");
 
 /**
@@ -1088,7 +1088,7 @@ function filamentCli(args) {
   if (bad) return no(`filament ${bad}: of its flags, only --json and --help are read here`);
   const reads =
     form === "help" ? rest.length <= 1 : form === "settings" ? rest.length === 2 && rest[0] === "get" : Object.hasOwn(FILAMENT_READS, form) && FILAMENT_READS[/** @type {keyof typeof FILAMENT_READS} */ (form)].some((c) => c.length === rest.length && c.every((x, i) => x === "*" || x === rest[i]));
-  return reads ? YES : no(`filament ${[form, ...rest].join(" ")} is not one of its forms that only read: status, models, chats, chats archived, threads <chat>, desk, agents, agents limits, keys, keys show <id>, routes, routes show <model>, memory, settings get <path>, help`);
+  return reads ? YES : no(`filament ${[form, ...rest].join(" ")} is not one of its forms that only read: status, models, chats, chats archived, threads <chat>, desk, agents, agents limits, agents preview, keys, keys show <id>, routes, routes show <model>, memory, settings get <path>, help`);
 }
 
 /** @type {Record<string, (args: Word[], at: Place) => Verdict>} */

@@ -14,7 +14,11 @@ const g = /** @type {any} */ (globalThis);
 const realFetch = g.fetch;
 g.fetch = async (/** @type {string} */ url) => ({
   ok: true, status: 200,
-  json: async () => (String(url).startsWith("/api/commands") ? { groups: [{ title: "In any chat", commands: [{ command: "/status", summary: "The chat's state" }] }] } : {}),
+  json: async () => {
+    if (String(url).startsWith("/api/commands")) return { groups: [{ title: "In any chat", commands: [{ command: "/status", summary: "The chat's state" }, { command: "/flow <words>" }] }] };
+    if (String(url).endsWith("/agent-commands")) return { agent: "Example", commands: [{ name: "workflow" }, { name: "FLOW" }, { name: "workflow-status" }] };
+    return {};
+  },
 });
 const { createSlashPanel, modelRow } = await import("../src/ui/harness/composer/slash.js");
 const { createModelSelect } = await import("../src/ui/harness/composer/model.js");
@@ -57,8 +61,19 @@ describe("the / panel and the box's picker", () => {
     await panel.open("/", "");
     await settle();
     const all = /** @type {any[]} */ (panel.el.querySelectorAll(".slash-row")).map((r) => r.querySelector(".slash-label")?.textContent);
-    assert.deepEqual(all, ["/status", "Change the model…"], "nothing typed: the commands, then the row, last");
+    assert.deepEqual(all, ["/status", "/workflow <words>", "Change the model…"], "nothing typed: the commands, then the row, last");
     assert.equal(panel.el.querySelector(".slash-head-title")?.textContent, "Commands");
+  });
+
+  test("the two Workflow spellings share a single action even if the coding agent advertises both", async () => {
+    /** @type {string[]} */
+    const inserted = [];
+    const panel = createSlashPanel({ onInsert: (text) => inserted.push(text), getAgentRun: () => "r1" });
+    await panel.open("/", "flow");
+    const rows = /** @type {any[]} */ (panel.el.querySelectorAll(".slash-row"));
+    assert.deepEqual(rows.map((r) => r.querySelector(".slash-label")?.textContent), ["/workflow-status", "/workflow <words>"]);
+    rows[1].dispatch("click");
+    assert.deepEqual(inserted, ["/workflow "]);
   });
 
   // (fails before: yes — the picker opened only on the model in force, and had no word for what its search finds)

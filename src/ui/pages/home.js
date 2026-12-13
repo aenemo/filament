@@ -41,7 +41,7 @@ export function overview() {
     memSessionLink, memOffPanel, memGate, memJobPanel, memBackupsPanel, memImportPanel,
     memBackfillControl, memResultsTable, memSummary,
     commandsDoc, memKnewCard, memTimelineCard, memBenchmarkPanels, fmt, h,
-    $, store, md, mdDoc, mdBlock, esc,
+    $, store, md, mdDoc, esc,
     setHtml, statusPill, phaseOf, liveRow, liveTree, getStarted, startFacts, openRawMessages,
   } = /** @type {any} */ (ui);
 

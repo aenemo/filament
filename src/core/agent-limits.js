@@ -32,14 +32,16 @@
  */
 
 /**
- * Whether a window bounds a model: every window of the account does where it names no models, and where the model is
+ * Whether a plan window bounds a model. Extra usage is separate. Every included window does where it names no models, and where the model is
  * not known; else one whose models name it, by its id or the start of it. The model as a route names it may carry its
  * agent's prefix (`antigravity/claude-sonnet-4-6`): its id is what follows the last `/`.
- * @param {{ models?: string[] }} w @param {string | null | undefined} model
+ * @param {{ id?: string, models?: string[] }} w @param {string | null | undefined} model
  */
 export function bounds(w, model) {
+  if (w?.id === "overage") return false;
   if (!Array.isArray(w?.models) || !w.models.length || !model) return true;
   const id = String(model).split("/").pop()?.toLowerCase() || "";
+  if (!id || id === "default" || id === "auto" || id.startsWith("auto-")) return true;
   return w.models.some((p) => {
     const m = String(p).toLowerCase();
     return m.endsWith("*") ? id.startsWith(m.slice(0, -1)) : id === m;
@@ -93,13 +95,13 @@ export function modelGroups(windows) {
  * `spent`: a window of the whole account, or each of its groups), the agent free again at the store's `freeAt`, as its
  * first group is. `freeAt`: when the model itself is — as the last of its own group's spent windows resets, and the
  * account is free too —, null where one of them names no reset. `models`: those its own spent group stops with it.
- * @param {{ spent?: boolean, freeAt?: number | null, windows?: { models?: string[], state?: string, resetsAt?: number | null }[] } | null | undefined} account
+ * @param {{ spent?: boolean, extraCovers?: boolean, freeAt?: number | null, windows?: { models?: string[], state?: string, resetsAt?: number | null }[] } | null | undefined} account
  * @param {string | null | undefined} model
  * @returns {{ whole: boolean, freeAt: number | null, models: string[] } | null}
  */
 export function planStop(account, model) {
   const whole = !!account?.spent;
-  const own = model ? modelGroups(account?.windows || []).filter((g) => g.spent && bounds(g, model)) : [];
+  const own = model && !account?.extraCovers ? modelGroups(account?.windows || []).filter((g) => g.spent && bounds(g, model)) : [];
   if (!whole && !own.length) return null;
   const ends = [...own.map((g) => g.freeAt), ...(whole ? [account?.freeAt ?? null] : [])];
   return { whole, freeAt: ends.every((t) => t != null) ? Math.max(...ends.map(Number)) : null, models: [...new Set(own.flatMap((g) => g.models))] };
@@ -178,6 +180,15 @@ function byLength(mins) {
   return { kind: "session", label: `${Math.max(1, Math.round(mins / HOUR))}-hour` };
 }
 
+/** Claude reports the same weekly limit by event id and by model on /usage.
+ * @param {string} id @param {string} label */
+export function claudeScope(id, label) {
+  if (id === "seven_day_opus") return { models: ["opus*", "claude-opus*"] };
+  if (id === "seven_day_sonnet") return { models: ["sonnet*", "claude-sonnet*"] };
+  if (id === "seven_day_overage_included" && /^Weekly · Fable$/i.test(label)) return { models: ["fable*", "claude-fable*"] };
+  return {};
+}
+
 /** Claude's windows by the SDK's `rateLimitType`: the account's own, and its per-model weeklies. */
 const CLAUDE_WINDOWS = /** @type {Record<string, { kind: PlanWindow["kind"], label: string, windowMins: number | null }>} */ ({
   five_hour: { kind: "session", label: "5-hour", windowMins: 5 * HOUR },
@@ -250,7 +261,7 @@ export function claudeWindow(info) {
   const shape = Object.hasOwn(CLAUDE_WINDOWS, id) ? CLAUDE_WINDOWS[id] : null;
   if (!shape) return null;
   const share = typeof info.utilization === "number" && Number.isFinite(info.utilization) ? percent(info.utilization * 100) : null;
-  return { id, ...shape, usedPercent: share, resetsAt: fromSeconds(info.resetsAt), status: statusOf(info.status) };
+  return { id, ...shape, ...claudeScope(id, shape.label), usedPercent: share, resetsAt: fromSeconds(info.resetsAt), status: statusOf(info.status) };
 }
 
 /**
@@ -306,10 +317,12 @@ export function claudeUsageWindows(report) {
     if (!id || by.has(id) || !Number.isFinite(r.percent)) continue;
     const at = Date.parse(String(r.resets_at ?? ""));
     const severity = String(r.severity);
+    const label = id === "seven_day_overage_included" ? `Weekly · ${r.scope.model.display_name.trim()}` : CLAUDE_WINDOWS[id].label;
     by.set(id, {
       id,
       ...CLAUDE_WINDOWS[id],
-      ...(id === "seven_day_overage_included" ? { label: `Weekly · ${r.scope.model.display_name.trim()}` } : {}),
+      label,
+      ...claudeScope(id, label),
       usedPercent: percent(r.percent),
       resetsAt: Number.isFinite(at) ? Math.round(at / 1000) * 1000 : null,
       status: Object.hasOwn(USAGE_SEVERITY, severity) ? USAGE_SEVERITY[severity] : null,
@@ -387,7 +400,7 @@ export function codexMain(read) {
  */
 export function codexCredits(rl) {
   const c = rl?.credits;
-  if (!c || typeof c !== "object") return null;
+  if (typeof c?.hasCredits !== "boolean" || (c.unlimited !== undefined && typeof c.unlimited !== "boolean")) return null;
   return { has: c.hasCredits === true, unlimited: c.unlimited === true, balance: c.balance != null && String(c.balance) !== "" ? String(c.balance) : null };
 }
 
@@ -662,11 +675,17 @@ export function sameIdentity(a, b) {
  * sparse), and so does a length it doesn't name, with its name. A new share without a word of the agent's drops the
  * old word: it was said of the old share. A report of another period keeps neither the old share nor the old word:
  * both were said of a period that has ended (Claude's first word of a new period names its reset, seldom its share).
- * @param {PlanWindow[]} known @param {PlanWindow[]} heard
+ * @param {PlanWindow[]} known @param {PlanWindow[]} heard @param {boolean} [whole] A complete reading retires windows it no longer names.
  * @returns {PlanWindow[]}
  */
-export function mergeWindows(known, heard) {
+export function mergeWindows(known, heard, whole = false) {
   const by = new Map(known.map((w) => [w.id, w]));
+  if (whole) {
+    const ids = new Set(heard.map((w) => w.id));
+    // Claude reports a refusal of extra usage only by event. Its list of plan
+    // windows cannot lift that refusal.
+    for (const id of by.keys()) if (!ids.has(id) && id !== "overage") by.delete(id);
+  }
   for (const w of heard) {
     const was = by.get(w.id);
     if (!was) {
@@ -676,9 +695,13 @@ export function mergeWindows(known, heard) {
     const named = w.windowMins == null && was.windowMins != null ? { kind: was.kind, label: was.label, windowMins: was.windowMins } : {};
     const newPeriod = w.resetsAt != null && was.resetsAt != null && Math.abs(w.resetsAt - was.resetsAt) > SAME_PERIOD_MS;
     const kept = newPeriod ? { usedPercent: null, status: null } : was;
+    // The SDK names this bucket without its model. Only /usage knows the name.
+    const scoped = !newPeriod && w.id === "seven_day_overage_included" && w.label === CLAUDE_WINDOWS[w.id].label
+      ? { label: was.label, ...claudeScope(w.id, was.label) } : {};
     by.set(w.id, {
       ...w,
       ...named,
+      ...scoped,
       usedPercent: w.usedPercent ?? kept.usedPercent,
       resetsAt: w.resetsAt ?? was.resetsAt,
       status: w.status ?? (w.usedPercent != null ? null : kept.status),

@@ -281,6 +281,8 @@ describe("Antigravity at Filament's door, end to end: its door calls, and its ow
     const notices = first.events.filter((e) => e.type === "agent-notice");
     assert.deepEqual(notices.map((e) => [e.severity, e.title]), [["warning", "MCP server broken could not be reached: Antigravity has none of its tools"]], JSON.stringify(notices));
     assert.match(String(notices[0].description), /exited \(code 3\)/);
+    assert.deepEqual(notices[0].connector, { server: "broken" });
+    assert.doesNotMatch(JSON.stringify(notices), /mcp-server\.mjs|--crash/);
     const panel = await (await shim.api(`/api/mcp-servers?scope=${encodeURIComponent(`chat:${id}`)}`)).json();
     const reachOf = (/** @type {string} */ name) => panel.servers.find((/** @type {any} */ s) => s.name === name)?.reach;
     const files = reachOf("files");

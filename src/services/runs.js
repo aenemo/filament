@@ -55,6 +55,7 @@ import { join } from "node:path";
  */
 
 /**
+ * @typedef {{ id: number, name: string, blocked?: boolean }} SteerTarget
  * @typedef {object} SteerMessage  one steering message from the developer to a running loop (§4.6 of the plan)
  * @property {string} id
  * @property {"note" | "veto" | "stop" | "compact"} kind  advisory text · refuse the round's proposed actions · end the
@@ -72,6 +73,7 @@ import { join } from "node:path";
  *   (`steerImages`): the loop hands them to the model with the words. The run's events name them without their bytes
  * @property {{ agentId: string, exchange: number, name: string }[]} [overrules]  the saved agents' answers a note's
  *   words overrule (HarnessV4_Tasks E15 step 3), by agent and name: the note's bubble says whose, live and after a reload
+ * @property {SteerTarget} [destination]  only this switch can take the note
  * @property {true} [aside]  a note the person typed into the agent loop's turn that a fork weighs first (the owner's
  *   forked steer of 11-04): queued, and no read of the loop's takes it, until the fork passes it on (`pass`) — or the
  *   fork answers it or plans it, and it leaves the queue (`settle`)
@@ -124,6 +126,10 @@ import { join } from "node:path";
  *   left queued: a coding agent's turn hands it to the agent, and reads it only once the agent took it (`took`)
  * @property {(pick: (m: SteerMessage) => boolean) => SteerMessage[]} list  every queued message `pick` takes, left
  *   queued
+ * @property {(target: SteerTarget | null, applied?: number, receive?: (notes: SteerMessage[]) => void) => void} follow  reserve typed notes for this step, or hand them off on a normal end before it
+ * @property {(id: number, pick?: (m: SteerMessage) => boolean) => SteerMessage[]} claim  hand the reserved notes to that step once, pending acknowledgement
+ * @property {(id: number) => string[]} release  the wire already uses the chosen model, resume ordinary delivery
+ * @property {() => boolean} sending  a person's message has gone out and the recipient has yet to answer
  * @property {(m: SteerMessage) => boolean} handing  a peeked message a coding agent's turn hands to its agent now
  *   (HarnessV4_Tasks C34): said on the run (`steer-sent`) the first time, and from here the developer can no longer
  *   change it or take it back; false when it is no longer queued
@@ -306,6 +312,8 @@ export const RUN_EVENT_FIELDS = Object.freeze({
   place: "round, id?, place, home — agent: where a chat's own agent works now moved (HarnessV4_Git_Plan §11): the place (a repository's or a worktree's top folder, as git names it) of the folder its call `id` works in — the file or folder it names, or where its command runs (app/now-in.js) — said once per move; home: it is the chat's folder, said only after the agent worked elsewhere. A helper's calls say none",
   hook: "round, on (pre-tool|post-tool|turn-end|pre-compact|subagent-end), tool?, command, ms, exit, verdict (allow|block), note?, rewrote?, timedOut? — agent: a session hook ran (HarnessV2 §5.6); a turn-end block sends the turn back for one more round",
   steer: "id, kind (note|veto|stop|compact), text, from, at, state (queued), images? ([{ name, mediaType, bytes, ref? }]: the pictures it carries, named, never their bytes; `ref` names one kept beside the run log, GET /api/runs/images/:ref), overrules? ([{ agentId, exchange, name }]: the saved agents' answers a note's words overrule), aside? (true: a fork weighs the note first, and the loop reads it only once its steer-aside passes it), via? ({ row, by }: the row of the page's ⌄ menu it went by — next-step, interrupt, veto, aside — and whether by a key or a click, the owner's of 11-09) — the mailbox, on POST /runs/:id/steer; from lead: a team's lead's message or stop to its worker's run (HarnessV3-AtHome P2). A coding agent's run takes a stop, which cancels the agent's turn, and a note where its run's meta says `steer: live` (HarnessV3-ACP AC3-1: the agent takes words into its running turn)",
+  "steer-target": "ids, destination { id, name } or null, blocked? — queued messages waiting for a switch or released to the same model",
+  "steer-return": "ids, uncertain? — held for the person to recover, never automatically resent. With uncertain the handoff was not acknowledged",
   "steer-read": "ids, kinds — the loop read the mailbox at a decision point (with a stop queued, only the stop is taken); a coding agent's run: the agent took the note into its running turn, or — after: true — ran it as its next prompt, its turn having ended first",
   "steer-pictures": "round, ids, refused (the provider's words) — agent: the pictures these steering messages carried did not reach the model: its provider refused a request with images, so the round went again without them (HarnessV3-Tools TL-D17), or — the refusal already known this turn — they were not sent",
   "steer-unread": "ids, kinds — never acted on: the run ended with these still queued, or the loop took them and a stop ended the turn before they reached the model (a note) or ran (a compact); a coding agent's notes its turn ended before taking, which the harness sends as the next message",
@@ -316,7 +324,7 @@ export const RUN_EVENT_FIELDS = Object.freeze({
   "steer-drop": "ids — the developer took back messages that still waited (HarnessV4_Tasks C34, DELETE /runs/:id/steer/:sid): nothing reads them",
   vetoed: "round, tasks, text — agent: the round's tool calls (tasks = their count) were refused on the developer's veto before any ran",
   stopped: "round, text, finished — agent: the developer stopped the turn (finished = tool calls completed)",
-  "agent-notice": "round, severity (info|warning|error, or the agent's own), title, description?, subagent? — agent: a coding agent told the person something beside its answer (HarnessV4_Tasks C21; ACP's session notices, which Filament declares): Claude's adapter says a model fallback, a hook that blocked its turn, Fast mode turned off. Plain text; the page draws it on a line of its own and it is none of the reply's words — a client that draws no card gets it as a line of the reply. round: the round it came in, 0 before the agent's first model call; subagent: one of its sub-agents said it",
+  "agent-notice": "round, severity (info|warning|error, or the agent's own), title, description?, connector? { server, plugin? }, subagent? — agent: a coding agent told the person something beside its answer (HarnessV4_Tasks C21; ACP's session notices, which Filament declares): Claude's adapter says a model fallback, a hook that blocked its turn, Fast mode turned off. Plain text; the page draws it on a line of its own and it is none of the reply's words — a client that draws no card gets it as a line of the reply. round: the round it came in, 0 before the agent's first model call; subagent: one of its sub-agents said it",
   notice: "kind (ask|permission|stop|output|compaction|window), text, quoted? — agent: Filament's note the reply is about to end on, for clients that draw no card — text is the note's words exactly, which the reply's last text ends with; quoted: a stop that came with the developer's words, which the note quotes (HarnessV3-Launch LD-D7: the harness leaves the copy out where its card says it)",
   "force-stop": "from — published by the run log: the developer's Force stop; an agent turn ends at once, whatever its loop was waiting on (the stop it had not read)",
   "replay-turn":
@@ -328,7 +336,7 @@ export const RUN_EVENT_TYPES = Object.freeze({
   rounds: Object.freeze(["round-start", "round-text", "round-thinking", "round-writing", "round-written", "agent-notice", "ask", "ask-handed", "ask-end"]),
   hands: Object.freeze(["tool-start", "tool-output", "tool-end", "tool-errors", "shell-exit", "instructions-told", "plan", "graph", "visual", "visual-writing", "artifact", "routine", "permission-offer", "snapshot", "place", "hook"]),
   subagent: Object.freeze(["subagent-start", "subagent-run", "subagent-tool-start", "subagent-tool-end", "subagent-tool-errors", "subagent-held", "subagent-plan", "subagent-words", "subagent-end", "subagent-report", "subagent-dispatch", "subagent-arrival", "subagent-detached", "subagent-ask", "subagent-ask-end", "waiting", "look", "envelope-sealed", "envelope-opened", "envelope-reminder", "envelope-list"]),
-  steering: Object.freeze(["steer", "steer-read", "steer-pictures", "steer-unread", "steer-weighed", "steer-aside", "steer-sent", "steer-edit", "steer-drop", "vetoed", "stopped", "force-stop"]),
+  steering: Object.freeze(["steer", "steer-target", "steer-return", "steer-read", "steer-pictures", "steer-unread", "steer-weighed", "steer-aside", "steer-sent", "steer-edit", "steer-drop", "vetoed", "stopped", "force-stop"]),
   replay: Object.freeze(["replay-turn"]),
 });
 export const RUN_EVENT_TYPE_LIST = Object.freeze(Object.values(RUN_EVENT_TYPES).flat());
@@ -692,7 +700,7 @@ export function createRunLog({ events, dataDir, config, log = () => {}, ops = nu
       return /** @type {any} */ ({ unkept: true });
     }
   };
-  /** @type {Map<string, { meta: RunMeta, announced: boolean, ring: RunEvent[], sizes: number[], ringChars: number, ringGone: boolean, fileGap: boolean, subscribers: Set<(evt: RunEvent) => void>, fileBroken: number, unkeptSaid: boolean, written: number, ended: boolean, queue: SteerMessage[], waiters: Set<() => void>, stopper: AbortController, forcer: AbortController, asks: Map<string, OpenAsk>, waitingAsks: Map<string, RunEvent>, movers: Map<string, () => { id: string } | null>, handed: Set<string>, asides: SteerAsides | null }>} */
+  /** @type {Map<string, { meta: RunMeta, announced: boolean, ring: RunEvent[], sizes: number[], ringChars: number, ringGone: boolean, fileGap: boolean, subscribers: Set<(evt: RunEvent) => void>, fileBroken: number, unkeptSaid: boolean, written: number, ended: boolean, queue: SteerMessage[], waiters: Set<() => void>, stopper: AbortController, forcer: AbortController, asks: Map<string, OpenAsk>, waitingAsks: Map<string, RunEvent>, movers: Map<string, () => { id: string } | null>, handed: Set<string>, destination: SteerTarget | null, applied?: number, move: { id: number, receive: (notes: SteerMessage[]) => void } | null, asides: SteerAsides | null }>} */
   const runs = new Map();
   /** @param {string} id */
   const fileOf = (id) => join(dir, `${id}.jsonl`);
@@ -861,6 +869,9 @@ export function createRunLog({ events, dataDir, config, log = () => {}, ops = nu
        * takes them, and no longer the developer's to change or take back. @type {Set<string>}
        */
       handed: new Set(),
+      destination: null,
+      applied: /** @type {number | undefined} */ (undefined),
+      move: null,
       /** What weighs the person's notes aside, while the run's turn sets it (the owner's forked steer of 11-04). @type {SteerAsides | null} */
       asides: null,
     };
@@ -1884,11 +1895,27 @@ export function createRunLog({ events, dataDir, config, log = () => {}, ops = nu
       const entry = runs.get(runId);
       if (!entry) return null;
       if (entry.meta.endedAt != null) return entry.meta; // idempotent: the first end is the end
+      // A move goes on in another run. Take the final edited notes here, including arrivals during shutdown.
+      const move = entry.move;
+      entry.move = null;
+      if (move && entry.destination?.id === move.id && status === "done" && !entry.stopper.signal.aborted && !entry.forcer.signal.aborted) {
+        const going = entry.queue.filter((m) => m.destination?.id === move.id);
+        if (going.length && !going.some((m) => entry.handed.has(m.id) || m.aside)) {
+          entry.queue = entry.queue.filter((m) => !going.includes(m));
+          move.receive(going);
+          events.publish(`run:${runId}`, { type: "steer-sent", ids: going.map((m) => m.id), move: move.id });
+        }
+      }
       // A message queued after the loop's last decision point was accepted and never read: the timeline says so, and
       // the summary counts it, so the sender is never left wondering whether it was heard (§4.6).
       if (entry.queue.length) {
         const unread = entry.queue.splice(0, entry.queue.length);
-        events.publish(`run:${runId}`, { type: "steer-unread", ids: unread.map((m) => m.id), kinds: unread.map((m) => m.kind) });
+        const ordinary = unread.filter((m) => !m.destination);
+        if (ordinary.length) events.publish(`run:${runId}`, { type: "steer-unread", ids: ordinary.map((m) => m.id), kinds: ordinary.map((m) => m.kind) });
+        for (const uncertain of [false, true]) {
+          const ids = unread.filter((m) => m.destination && entry.handed.has(m.id) === uncertain).map((m) => m.id);
+          if (ids.length) events.publish(`run:${runId}`, { type: "steer-return", ids, uncertain });
+        }
         summary = { ...(summary && typeof summary === "object" ? summary : {}), unreadSteer: unread.length };
       }
       // So are the cards nobody answered in their wait: the person reads that the turn went on without their yes (Now).
@@ -2214,8 +2241,14 @@ export function createRunLog({ events, dataDir, config, log = () => {}, ops = nu
       // The agent loop's turn weighs a note aside, and a chat's coding agent's whose session a fork weighs it in (k16); a
       // turn that weighs none says why for one the person asked a fork for.
       const asked = k === "note" && weigh === true && (entry.meta.kind === "agent-turn" || entry.meta.kind === "coding-agent");
+      if (k === "note" && typedByDeveloper(message)) {
+        // Even when a switch is withdrawn, do not let a later note pass one waiting for another model.
+        const hold = entry.destination || entry.queue.find((m) => m.destination && !entry.handed.has(m.id))?.destination;
+        if (hold) message.destination = entry.destination || { ...hold, blocked: true };
+      }
       const unweighed =
-        straight ? String(straight)
+        message.destination ? "the note is held for a model switch"
+        : straight ? String(straight)
         : pics.images.length ? "a message with pictures goes straight in"
         : interrupt === true || !typedByDeveloper(message) ? "only a message you type is weighed aside"
         : !entry.asides ? "this turn weighs no message aside"
@@ -2422,7 +2455,7 @@ export function createRunLog({ events, dataDir, config, log = () => {}, ops = nu
       // A note held aside is no message of the loop's yet (the owner's forked steer of 11-04): no read takes it, and
       // nothing waiting wakes on it.
       /** @param {SteerMessage} m */
-      const readable = (m) => !m.aside;
+      const readable = (m) => !m.aside && !m.destination;
       const queued = () => entry.queue.filter(readable);
       /** The run ended, or a Force stop ends it: whatever waits for a message stops waiting. */
       const ending = () => entry.meta.endedAt != null || entry.forcer.signal.aborted;
@@ -2445,6 +2478,16 @@ export function createRunLog({ events, dataDir, config, log = () => {}, ops = nu
         events.publish(`run:${runId}`, { type: "steer-aside", id: m.id, ...said });
         if (then !== "hold") for (const wake of [...entry.waiters]) wake();
         return true;
+      };
+      /** @param {string} why */
+      const unweigh = (why) => {
+        const held = entry.queue.filter((m) => m.aside);
+        for (const m of held) {
+          // Its fork stops first, so what it would have made of the note is nobody's.
+          entry.asides?.changed(m, "drop");
+          aside(m, { as: "straight", why }, "pass");
+        }
+        return held.length;
       };
       return {
         read,
@@ -2485,8 +2528,52 @@ export function createRunLog({ events, dataDir, config, log = () => {}, ops = nu
         },
         peek: (pick) => queued().find(pick) || null,
         list: (pick) => queued().filter(pick),
+        follow: (target, applied, receive) => {
+          if (ending()) return;
+          entry.move = target && receive ? { id: target.id, receive } : null;
+          if (entry.destination?.id === target?.id) return;
+          entry.applied = !target && applied === entry.destination?.id ? applied : undefined;
+          entry.destination = target && { id: target.id, name: target.name };
+          const notes = entry.queue.filter((m) => m.kind === "note" && typedByDeveloper(m) && !entry.handed.has(m.id));
+          if (!entry.destination) {
+            if (!entry.applied && notes.length) events.publish(`run:${runId}`, { type: "steer-target", ids: notes.map((m) => m.id), blocked: true });
+            return;
+          }
+          for (const m of notes) m.destination = entry.destination;
+          if (notes.some((m) => m.aside)) unweigh("the note is held for a model switch");
+          if (notes.length) events.publish(`run:${runId}`, { type: "steer-target", ids: notes.map((m) => m.id), destination: entry.destination });
+        },
+        release: (id) => {
+          if (entry.applied !== id || ending() || entry.stopper.signal.aborted) return [];
+          entry.applied = undefined;
+          const notes = entry.queue.filter((m) => m.destination?.id === id && !entry.handed.has(m.id));
+          for (const m of notes) delete m.destination;
+          const ids = notes.map((m) => m.id);
+          if (ids.length) {
+            events.publish(`run:${runId}`, { type: "steer-target", ids, destination: null });
+            for (const wake of [...entry.waiters]) wake();
+          }
+          return ids;
+        },
+        sending: () => entry.queue.some((m) => m.kind === "note" && typedByDeveloper(m) && entry.handed.has(m.id)),
+        claim: (id, pick) => {
+          if (ending() || entry.stopper.signal.aborted || (entry.destination?.id !== id && entry.applied !== id)) return [];
+          entry.applied = undefined;
+          const notes = [];
+          for (const m of entry.queue) {
+            if (m.destination?.id !== id) continue;
+            if (m.aside || entry.handed.has(m.id) || (pick && !pick(m))) break;
+            notes.push(m);
+          }
+          for (const m of notes) entry.handed.add(m.id);
+          if (notes.length) events.publish(`run:${runId}`, { type: "steer-sent", ids: notes.map((m) => m.id) });
+          // A picture or command the new prompt cannot carry also holds everything behind it.
+          const blocked = entry.queue.filter((m) => m.destination?.id === id && !entry.handed.has(m.id));
+          if (blocked.length) events.publish(`run:${runId}`, { type: "steer-target", ids: blocked.map((m) => m.id), blocked: true });
+          return notes;
+        },
         handing: (m) => {
-          if (!entry.queue.includes(m)) return false;
+          if (!readable(m) || !entry.queue.includes(m)) return false;
           if (entry.handed.has(m.id)) return true;
           entry.handed.add(m.id);
           events.publish(`run:${runId}`, { type: "steer-sent", ids: [m.id] });
@@ -2519,15 +2606,7 @@ export function createRunLog({ events, dataDir, config, log = () => {}, ops = nu
         weighs: (m, said) => aside(m, said, "hold"),
         pass: (m, said) => aside(m, said, "pass"),
         settle: (m, said) => aside(m, said, "settle"),
-        unweigh: (why) => {
-          const held = entry.queue.filter((m) => m.aside);
-          for (const m of held) {
-            // Its fork stops first, so what it would have made of the note is nobody's.
-            entry.asides?.changed(m, "drop");
-            aside(m, { as: "straight", why }, "pass");
-          }
-          return held.length;
-        },
+        unweigh,
         weighed: () => {
           const over = () => entry.meta.endedAt != null || !entry.queue.some((m) => m.aside);
           if (over()) return null;

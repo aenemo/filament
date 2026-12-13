@@ -35,11 +35,13 @@ const isDir = (p) => {
  * The main folder of the linked worktree whose top folder is `top`, or null: `top` holds no `.git` file, the file
  * names no record, the record has no `commondir` (a submodule), or the repository is bare.
  * @param {string} top @param {string} dotGit  `top`'s `.git` file
+ * @param {(path: string) => boolean} [canRead]  false stops before the read and returns undefined
  */
-function mainOf(top, dotGit) {
+function mainOf(top, dotGit, canRead) {
   const said = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, "utf8"));
   if (!said) return null;
   const record = resolve(top, said[1]);
+  if (canRead && !canRead(record)) return undefined;
   let common;
   try {
     common = resolve(record, readFileSync(join(record, "commondir"), "utf8").trim());
@@ -48,6 +50,7 @@ function mainOf(top, dotGit) {
   }
   if (basename(common).toLowerCase() !== ".git") return null;
   const main = dirname(common);
+  if (canRead && !canRead(main)) return undefined;
   return isDir(main) && normalizeCwd(main) !== normalizeCwd(top) ? main : null;
 }
 
@@ -55,17 +58,18 @@ function mainOf(top, dotGit) {
  * The folder whose project `folder` stands in: the same place in its repository's main folder when it is inside a
  * linked worktree, else `folder` itself, spelled as given (trimmed, no trailing slash). Never throws.
  * @param {string} folder
- * @param {{ asks?: boolean }} [o]  `asks` false: the disk is not asked of the folder — a network share the folder rules
- *   keep out — and it stands in its own project, as written
+ * @param {{ asks?: boolean, canRead?: (path: string) => boolean }} [o]  `asks` false: the disk is not asked of the folder.
+ *   With `canRead`, check each folder named by Git before reading it, even for a cached folder. A caller waiting
+ *   on a drive can return false and ask again once it answers. An incomplete lookup never replaces a cached answer.
  * @returns {string}
  */
-export function projectFolderOf(folder, { asks = true } = {}) {
+export function projectFolderOf(folder, { asks = true, canRead } = {}) {
   const given = String(folder ?? "").trim().replace(/[\\/]+$/, "");
   const key = normalizeCwd(given);
   if (!key || !asks) return given;
   const now = Date.now();
   const had = kept.get(key);
-  if (had && now - had.at < KEEP_MS) return had.folder ?? given;
+  if (!canRead && had && now - had.at < KEEP_MS) return had.folder ?? given;
   /** @type {string | null} */
   let found = null;
   try {
@@ -76,7 +80,8 @@ export function projectFolderOf(folder, { asks = true } = {}) {
       const dotGit = join(dir, ".git");
       const st = lstatSync(dotGit, { throwIfNoEntry: false });
       if (st) {
-        const main = st.isFile() ? mainOf(dir, dotGit) : null;
+        const main = st.isFile() ? mainOf(dir, dotGit, canRead) : null;
+        if (main === undefined) return given;
         if (main) found = join(main, ...below);
         break;
       }

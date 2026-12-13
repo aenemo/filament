@@ -250,7 +250,7 @@ const ASK_IDS = new WeakMap();
  * agent's refusal said of its context in numbers (`overflowSaid`), which the compaction aims under (HarnessV4_Tasks
  * B5). A turn whose message asks before room is made names `"ask"` in its place (HarnessV4_Tasks C26): nothing is
  * compacted, and the refusal is the turn's failure, which the page answers with the ways to make room.
- * @typedef {(said: ReturnType<typeof overflowSaid>) => Promise<{ body: any, headers: Record<string, string>, composition?: any } | { error: string }>} Reseed
+ * @typedef {(said: ReturnType<typeof overflowSaid>) => Promise<{ body: any, headers: Record<string, string>, composition?: any } | { error: string, stop?: boolean }>} Reseed
  */
 /**
  * The agent's own commands among the person's words sent while it works (`/compact`), by its session's word (the
@@ -315,7 +315,11 @@ const ASK_IDS = new WeakMap();
  * open behind it (Antigravity's: a later prompt takes such a one over, and a cancel would end the command; acp/bridge.js
  * `#letGoOf`); `why` goes on the record, false where none was out.
  * @typedef {import("../../core/media.js").SteerImage} SteerImage
- * @typedef {{ at: "live" | "next" | "queued" | "none", send: (text: string, words?: string, images?: SteerImage[], by?: "person" | "filament") => Promise<boolean | "after">, interrupt?: (text: string, words?: string, images?: SteerImage[], by?: "person" | "filament") => Promise<boolean>, images?: boolean, vetoes?: true, hooks?: true, hookMost?: HookMost, atStop?: true, beforeModel?: true, endsUnhooked?: true, hookAfterEnd?: true, shellPatches?: true, rewrites?: true, prompts?: true, fork?: SteerFork, heard?: (text: string) => void, again?: () => { text: string, mark: () => void } | null, follows?: "prompt" | "step", release?: (why: string) => boolean }} Steer
+ * @typedef {{ at: "live" | "next" | "queued" | "none", send: (text: string, words?: string, images?: SteerImage[], by?: "person" | "filament") => Promise<boolean | "after">, interrupt?: (text: string, words?: string, images?: SteerImage[], by?: "person" | "filament") => Promise<boolean>, images?: boolean, vetoes?: true, hooks?: true, hookMost?: HookMost, atStop?: true, beforeModel?: true, endsUnhooked?: true, hookAfterEnd?: true, shellPatches?: true, rewrites?: true, prompts?: true, fork?: SteerFork, heard?: (text: string) => void, again?: () => { text: string, mark: () => void } | null, follows?: "prompt" | "step", accepts?: (modelId: string, effort: string | null) => boolean | string, release?: (why: string) => boolean }} Steer
+ */
+/**
+ * A request on a temporary fork, valid only while the same conversation is current. Kept between turns without the turn or its mailbox.
+ * @typedef {(text: string, images: SteerImage[], signal: AbortSignal, current: () => boolean) => Promise<{ model: string, effort: string | null, text: string, usage: { input: number, cacheRead: number, cacheWrite: number, output: number } | null }>} SideFork
  */
 /**
  * A change of the chat's model or effort that a bridge follows at its agent's next step, inside the running turn (the
@@ -327,7 +331,8 @@ const ASK_IDS = new WeakMap();
  * false where `asked` would hand none, so a step reads nothing of the turn for a switch where none waits (the review of
  * 12-06). A hook without it is asked at every step.
  * @typedef {{ id: number, modelId: string, effort: string | null }} FollowAsk
- * @typedef {{ asked: () => FollowAsk | null, took: (id: number) => string | null, cannot: (id: number, why: string) => void, waits?: () => boolean }} FollowHook
+ * @typedef {{ sent: { text: string, by: "person" | "filament" }[], images: import("../../core/media.js").SteerImage[], heard: () => void }} FollowNotes
+ * @typedef {{ asked: () => FollowAsk | null, took: (id: number) => string | null, notes?: (id: number, pictures: boolean) => FollowNotes | null, cannot: (id: number, why: string) => void, waits?: () => boolean }} FollowHook
  */
 /**
  * The most bytes of Filament's words (UTF-8) one answer of the agent's hook after a call, and of the one as its turn
@@ -401,7 +406,7 @@ export class LiveTurn {
   /**
    * @param {{ convKey?: string, upstreamId?: string, clientTools?: ClientToolset | null, bridge?: string,
    *   onEvent?: ((ev: any) => Promise<void> | void) | null, log?: Log, clientWaitMs?: number, asker?: Asker | null,
-   *   permits?: Permits | null, toolsAt?: ToolsAt | null, asks?: { n: number } | null, carriesOn?: boolean }} [o]
+   *   permits?: Permits | null, toolsAt?: ToolsAt | null, asks?: { n: number } | null, carriesOn?: boolean, sessionPurpose?: "chat" | "worker" | "job" }} [o]
    */
   constructor({
     convKey,
@@ -416,6 +421,7 @@ export class LiveTurn {
     toolsAt = null,
     asks = null,
     carriesOn = true,
+    sessionPurpose = "chat",
   } = {}) {
     this.id = randomBytes(4).toString("hex");
     this.convKey = convKey;
@@ -449,6 +455,7 @@ export class LiveTurn {
      * task to go on with past a call it was kept from.
      */
     this.carriesOn = carriesOn;
+    this.sessionPurpose = sessionPurpose;
     /** The mode the agent goes back to when a yes to its plan moves it on to another: the turn's asking mode. @type {string | null} */
     this.planMode = null;
     /**
@@ -526,6 +533,23 @@ export class LiveTurn {
     /** What the turn actually got, once the bridge knows (see describe()). @type {string | undefined} */
     this.bridgeEffective = undefined;
     this.emit = this.emit.bind(this);
+  }
+  /**
+   * Check the mapping when this turn reaches the front of the queue. A worker can only reopen its own session.
+   * @param {{conversationId?: string | null, resumeSessionId?: string | null}} opts
+   * @param {{sessionPurpose?: string, upstreamId?: string} | null | undefined} kept
+   */
+  checkSession(opts, kept) {
+    if (this.sessionPurpose !== "chat" && (!opts.conversationId || opts.resumeSessionId))
+      throw new Error("Only a chat can select an agent session by id or start without a conversation id");
+    if (kept?.upstreamId && kept.upstreamId !== this.upstreamId) throw new Error("This session belongs to a different account");
+    if (kept && (this.sessionPurpose === "job" || (kept.sessionPurpose && kept.sessionPurpose !== this.sessionPurpose)))
+      throw new Error("This session was opened for a different purpose");
+  }
+  /** @param {any} upstream @param {boolean} supported */
+  requireTemporary(upstream, supported) {
+    if (this.sessionPurpose === "job" && !supported)
+      throw Object.assign(new Error(`Filament cannot confirm a temporary session on ${agentTitle(upstream)}. Choose a provider model, Codex or Claude Code for this call. No prompt was sent.`), { code: "TEMPORARY_SESSION_UNAVAILABLE" });
   }
   /**
    * One event to the request reading the turn, or into the buffer while none does. A reader that answers with a promise
@@ -1226,6 +1250,10 @@ export class TurnBridge {
     const made = await reseed(told).catch((/** @type {any} */ x) => ({ error: String(x?.message || x) }));
     if (opts.signal?.aborted) throw e;
     if ("error" in made) {
+      if ("stop" in made && made.stop) {
+        say(made.error);
+        throw e;
+      }
       say(`the compaction made no room (${made.error}), so it goes on without the earlier conversation, in a new ${session}`);
       return again({ bare: true });
     }

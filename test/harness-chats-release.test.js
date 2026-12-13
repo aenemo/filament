@@ -35,6 +35,7 @@ test("a chat with anything of the page's own stays, however old", () => {
   assert.equal(letGoable(chat("x", 1), known1), true);
   for (const [why, more] of /** @type {[string, Record<string, any>][]} */ ([
     ["a turn of its own running", { live: {} }],
+    ["a side question waiting for its answer", { side: { questions: [{ stop: new AbortController() }] } }],
     ["a message waiting for another window's turn", { waiting: {} }],
     ["messages queued", { queue: { items: [{ text: "next" }] } }],
     ["an ask paused on it", { paused: {} }],
@@ -125,6 +126,10 @@ test("a turn keeps its request's record without the inspector's parts, which the
 test("what a chat let go of takes back: the view it showed and the cards opened on it", () => {
   assert.deepEqual(keptOf(chat("x", 1, { viewTab: "plan", cardsOpen: new Set(["sa_1:0", "sa_2:1"]) })), { viewTab: "plan", cardsOpen: ["sa_1:0", "sa_2:1"] });
   assert.deepEqual(keptOf(chat("x", 1)), { viewTab: "chat", cardsOpen: [] });
+  const questions = [{ id: "btw:1", question: "Which test?", answer: { text: "The release test." }, stop: null }];
+  const done = chat("x", 1, { side: { questions, open: "btw:1", files: ["large"], draft: "different" } });
+  assert.equal(letGoable(done, new Set(["s-x"])), true);
+  assert.deepEqual(keptOf(done), { viewTab: "chat", cardsOpen: [], sideQuestions: { questions, open: "btw:1" } });
 });
 
 // (fails before: yes — the page never let a chat go)

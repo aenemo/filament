@@ -843,6 +843,25 @@ describe("Library › Agents", () => {
   });
 
   // (fails before: yes — the same: an orchestrator carries skills too, and a skill the Library let go of was nowhere said)
+  test("a saved card with a renamed skill still has that skill exactly once", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "filament-card-workflow-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const library = [{ name: "filament-workflows", previous: "filament-flows", description: "Workflows" }];
+    const skills = [{ name: "filament-flows", load: "demand" }];
+    writeFileSync(join(dir, AGENT_CARDS_FILE), JSON.stringify({ version: 1, agents: { lead: { name: "Lead", goodFor: "Leads the work", thinks: "You plan.", may: "edit", meta: true, skills } } }));
+    const p = await open({ dataDir: dir, library });
+    assert.doesNotMatch(factsOf(p.body, "lead").join("\n"), /not in your Library/i);
+    /** @type {any} */ (btn(cardOf(p.body, "lead"), "Edit")).dispatch("click");
+    const ed = p.editor();
+    assert.equal(loadOf(ed, "filament-workflows"), "On demand");
+    assert.ok("hidden" in field(ed, "Add a skill").attrs);
+    type(field(ed, "Name"), "Lead two");
+    /** @type {any} */ (btn(ed, "Save")).dispatch("click");
+    await settle();
+    assert.deepEqual(p.writes()[0], ["PUT", "/agents/lead", { name: "Lead two" }]);
+    assert.deepEqual(p.store.find("lead")?.skills, skills);
+  });
+
   test("Skills on an orchestrator, and one the Library no longer holds: kept and said so on its card and in its editor until taken out; a shipped agent's skills are marked and put back", async () => {
     const dir = mkdtempSync(join(tmpdir(), "filament-agents-skills-"));
     try {
@@ -1247,6 +1266,22 @@ describe("Library › Agents: Orchestrators", () => {
     assert.equal(tagsIn(p.part("Worker agents")).includes("architect"), false, "orchestrators stay out of worker Agents section");
   });
 
+  // (fails before: yes — the editor checked only chat availability for every row)
+  test("worker-only refusals stay on worker rows when the orchestrator uses the same model", async () => {
+    const p = await open({ workerProblems: { "m-1": "Share worker history" } });
+    /** @type {any} */ (btn(cardOf(p.part("Orchestrators"), "orchestrator"), "Edit")).dispatch("click");
+    const ed = p.editor();
+    const workers = all(ed, (x) => x.tag === "section" && x.attrs?.["aria-label"] === "Workers")[0];
+    const lead = p.pickers.made.find((c) => all(ed, (x) => x === c.el).length && !all(workers, (x) => x === c.el).length);
+    lead.o.onChange("m-1");
+    await settle();
+    assert.equal(one(ed, "aset-problem"), undefined);
+    p.pickers.made.find((c) => all(workers, (x) => x === c.el).length).o.onChange("m-1");
+    await settle();
+    assert.match(textOf(one(workers, "aset-problem")), /Share worker history/);
+    assert.equal(every(ed, "aset-problem").length, 1);
+  });
+
   test("shipped Orchestrator: editing workers marks changed, Put back Workers sends workers: null, and worker model problems/fallbacks show on card", async () => {
     const WHY = 'no route matches model "nowhere-9"';
     const p = await open({ problems: { "nowhere-9": WHY } });
@@ -1350,6 +1385,29 @@ describe("Library › Agents: Orchestrators", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // (fails before: yes — saving a worker override dropped all Codex speeds on the orchestrator)
+  test("Codex speed on a saved worker can change alone and leaves the other overrides intact", async () => {
+    const p = await open({
+      families: [{ id: "cx/m", kind: "model", members: [{ id: "cx/m" }], codexSpeed: { supported: true, fast: true } }],
+      saved: [{
+        tag: "lead", name: "Lead", goodFor: "Test speed", thinks: "Delegate.", may: "edit", meta: true, models: ["cx/m"],
+        workers: { models: [], efforts: {}, byCard: { builder: [{ model: "cx/m", effort: "high", codexSpeed: "standard" }], reviewer: [{ model: "", codexSpeed: "inherit" }] }, ask: null, parallelize: false },
+      }],
+    });
+    /** @type {any} */ (btn(cardOf(p.part("Orchestrators"), "lead"), "Edit")).dispatch("click");
+    const ed = p.editor();
+    const card = all(ed, (x) => x.attrs?.["data-worker"] === "builder")[0];
+    one(card, "worker-speed").dispatch("click");
+    const items = p.menus.at(-1);
+    assert.equal(items?.find((/** @type {any} */ it) => it.checked)?.label, "Standard");
+    items?.find((/** @type {any} */ it) => it.label === "Fast")?.onClick();
+    /** @type {any} */ (btn(ed, "Save")).dispatch("click");
+    await settle();
+    assert.deepEqual(p.writes().at(-1)?.[2].workers.byCard, {
+      builder: [{ model: "cx/m", effort: "high", codexSpeed: "fast" }], reviewer: [{ model: "", codexSpeed: "inherit" }],
+    });
   });
 
   test("override effort clears on model change and Use backing, Take out removes a fallback row, custom ask with none ticked sends [], and worker fallback notes render", async () => {

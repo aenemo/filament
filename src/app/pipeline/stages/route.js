@@ -19,7 +19,10 @@ import { ADDS_NOTHING_LINE, addsNothing } from "../../../core/conversation.js";
 export async function route(ctx, { config, usage, health, liveAborts, agentAccount }) {
   const cfg = config();
   const { req, res, format, body, raw, pre, headers, requested, route } = ctx;
-  const failover = cfg.rules.resilience?.failover === true;
+  // A held message belongs to the account chosen on the switch card. The loop carries that
+  // choice on its first model call. Its outer session request only routes to the loop itself.
+  const reserved = pre?.api === "session" && !ctx.agent ? pre.switching?.reserved?.upstream : ctx.reservedUpstream;
+  const failover = !reserved && cfg.rules.resilience?.failover === true;
   // A turn of a coding agent's own goes to the agent whose cycle it shows and to no other (dispatch's `ownCycle`): its
   // one candidate is that agent's place on the route, first or a backup, failover on or off — none where the route
   // names it no longer. It fails over to nothing, so nothing orders it.
@@ -37,10 +40,19 @@ export async function route(ctx, { config, usage, health, liveAborts, agentAccou
   const marked = addsNothing(headers);
   const providers = marked ? named.filter((c) => !namesAgentUpstream(cfg, c.upstream)) : named;
   const onRoute = providers.length ? providers : named;
-  const rawCandidates = ownCycle ? onRoute.filter((c) => c.upstream === ownCycle.upstream).slice(0, 1) : failover ? onRoute : onRoute.slice(0, 1);
+  // A question follows the provider that actually answered, even when it was a backup.
+  // Two entries for the same account may name different models. Never guess between them.
+  const parent = ctx.forkSettings ? onRoute.filter((c) => c.upstream === reserved) : null;
+  const eligible = parent ? (parent.length === 1 ? parent : []) : reserved ? onRoute.slice(0, 1).filter((c) => c.upstream === reserved && c.upstream === route.upstream) : onRoute;
+  const automatic = pre?.api === "session" ? pre.accountRoute : null;
+  // A selected account is already ordered and checked. A health fallback
+  // outside the approved set would bypass both the chat and its payment choice.
+  const rawCandidates = automatic
+    ? (reserved || ownCycle || lent || theirs || marked || ctx.agent ? [] : [{ upstream: automatic.upstream, upstreamModel: route.upstreamModel }])
+    : ownCycle ? eligible.filter((c) => c.upstream === ownCycle.upstream).slice(0, 1) : failover ? eligible : eligible.slice(0, 1);
   const modelFor = (/** @type {{ upstreamModel?: string }} */ c) =>
     renderUpstreamModel(c.upstreamModel ?? route.upstreamModel, requested.base, route.captures || []);
-  const { ordered, parked: cooled } = failover && !ownCycle
+  const { ordered, parked: cooled } = failover && !ownCycle && !automatic
     ? health.order(rawCandidates, {
         strategy: route.strategy || "in_order",
         routeKey: route.match,
@@ -64,6 +76,7 @@ export async function route(ctx, { config, usage, health, liveAborts, agentAccou
   const candidates = late.length ? [...ordered.filter((c) => !late.includes(c)), ...late] : ordered;
   const parked = late.length ? [...new Set([...cooled, ...late.map((c) => c.upstream)])] : cooled;
   const routingNotes = [...(pre?.notes || []), ...(ctx.notes || [])];
+  if (automatic) routingNotes.push(`routing: automatic account choice for this chat is ${automatic.upstream}`);
   const { dropped, agent, unread } = ctx.setAside;
   if (dropped.length || agent)
     routingNotes.push(
@@ -81,7 +94,9 @@ export async function route(ctx, { config, usage, health, liveAborts, agentAccou
   if (unread.length)
     routingNotes.push(`memory: ${unread.join(", ")} set aside — a session is loaded by its id only for a caller that could read every session anyway: one on this machine that names it as its own, or one with the admin token`);
   if (!failover && !ownCycle && (route.fallbacks || []).length)
-    routingNotes.push(`routing: failover is off; ${route.fallbacks.length} backup(s) ignored`);
+    routingNotes.push(parent ? `routing: side question reserved for ${reserved} only` : reserved
+      ? `routing: held messages are reserved for ${reserved} only, so backups are skipped`
+      : `routing: failover is off; ${route.fallbacks.length} backup(s) ignored`);
   // A client's own tools to a model that takes none (HarnessV4_Tasks E4) go as the client sent them — nothing rewrites
   // a client's request — and the record says the model is marked, so a refusal that follows is explained.
   const first = candidates[0];
@@ -148,8 +163,8 @@ export async function route(ctx, { config, usage, health, liveAborts, agentAccou
     ...(lent ? { device: { id: lent.id, name: lent.name } } : {}),
     ...lineage,
   });
-  // Filament's own calls (memory learning, recall rewriting, compaction summaries and their slices, the engine, the
-  // dashboard assistant, health pings) carry PROMPTS that are your conversation text. Now that Traffic lists them
+  // Filament's own calls (memory learning, recall rewriting, compaction summaries and their slices, the engine,
+  // health pings) carry PROMPTS that are your conversation text. Now that Traffic lists them
   // beside your clients' requests they stay metadata-only unless you ask for their bodies — which is what the
   // memory guide's "Filament's own traffic is never captured" promise already claimed. The record says why a body
   // is absent rather than leaving the drawer silently empty.

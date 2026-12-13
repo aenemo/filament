@@ -4,11 +4,11 @@ import { h } from "../../lib/dom.js";
 import { api } from "../lib/api.js";
 import { createMcpBrowser } from "../lib/mcp-list.js";
 
-/** @typedef {{ name: string, host: string, account: string, id: string, state: string }} Notice */
+/** @typedef {{ name: string, host: string, account: string, id: string, state: string, plugin?: string }} Notice */
 /** @typedef {{ id: string, url: string, host?: string }} Wait */
 
 /**
- * @param {{ allowed: () => boolean, onManage: () => void, onToast: (message: string, kind?: string) => void }} o
+ * @param {{ allowed: () => boolean, onManage: (target: {server: string, plugin?: string}) => void, onToast: (message: string, kind?: string) => void }} o
  * @param {NonNullable<Parameters<typeof createMcpBrowser>[1]> & { later?: (fn: () => void, ms: number) => any }} [io]
  */
 export function createMcpRecovery(o, io = {}) {
@@ -117,7 +117,7 @@ export function createMcpRecovery(o, io = {}) {
         browser.pasteNeeded(st.url) ? button("Paste the address…", () => browser.pasteSheet(connector, st)) : null,
         button("Cancel", () => void cancel(row, st)),
       ] : waiting || busy ? null : button("Sign in", () => void start()),
-      button("Connectors", o.onManage),
+      button("Connectors", () => o.onManage({ server: row.name, ...(row.plugin ? { plugin: row.plugin } : {}) })),
       button("Dismiss", () => {
         dismissed.add(row.id);
         if (dismissed.size > 500) dismissed.delete(dismissed.values().next().value);

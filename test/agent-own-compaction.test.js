@@ -848,9 +848,7 @@ describe("through the app", () => {
   // (fails before: yes — the review of the first round: the copy a fresh session started from was never weighed, so one
   // that kept every turn, the agent having handed no summary over, went out past the line)
   test("at the line, an own compaction that leaves the session past it and hands no summary over: Filament makes room on its copy, and the fresh session starts from that", async () => {
-    // Filament's copy kept in step after each turn (`follow`) would summarize it in the background meanwhile: off, the
-    // turn's own weighing of it is all that makes room.
-    const id = await open("ownbare/fake-a", { agent: "own", thresholdPercent: 20, follow: false });
+    const id = await open("ownbare/fake-a", { agent: "own", thresholdPercent: 20 });
     const known = new Set(calls("ownbare").map((c) => c.sessionId));
     const long = Array.from({ length: 30_000 }, (_, i) => `word${i}`).join(" ");
     await say(id, `one ~holds 1000 ${long}`);
@@ -1028,75 +1026,26 @@ describe("through the app", () => {
   /** A first message long enough that a summary of its turn makes the copy smaller (a summary is guessed at 1,000 tokens or more). */
   const LONG_ONE = `one ${"word ".repeat(1500)}`.trim();
 
-  // (fails before: yes — HarnessV4_Tasks C29: after Codex's own compaction Filament's copy kept every turn, whatever
-  // it grew to)
-  test("Codex compacts on Compact now and hands no summary over: Filament's model writes the copy's in the background, and the answer says so; Codex's row keeps its Undo, the copy's has none", async () => {
-    const id = await open("cx/gpt-6-astra");
-    await say(id, LONG_ONE);
-    await say(id, "two");
-    const res = await compact(id, { way: "own" });
-    const done = await res.json();
-    assert.equal(res.status, 200, JSON.stringify(done));
-    assert.match(done.note, /^compaction: turns 1–2 compacted on request by the agent itself .*; m-1 now writes one for the copy, in the background$/);
-    const [own, copy, ...more] = await until(async () => (rows(id).length > 1 ? rows(id) : null), "the copy's row");
-    assert.deepEqual(more, []);
-    assert.deepEqual([own.method, copy.method, copy.kind, copy.from_turn, copy.to_turn, copy.detail.copy, copy.detail.by, copy.detail.model], ["own", "summary", "plain", 1, 1, "agent", "Codex", "m-1"]);
-    await until(async () => !(await json("/api/sessions/holders")).compacting.length, "the copy's summary over");
-    const marks = (await json(`${at(id)}/transcript`)).boundaries.filter((/** @type {any} */ b) => b.type === "compaction").map((/** @type {any} */ b) => [b.method, b.afterTurn, b.undoable]);
-    assert.deepEqual(marks.sort(), [["own", 2, true], ["summary", 1, false]]);
-    // Codex's compaction taken back: its row goes, the copy's summary of turn 1 stays what the copy starts from.
-    const undo = await shim.api(`${at(id)}/compactions/${own.id}/undo`, { method: "POST" });
-    assert.equal(undo.status, 200, await undo.clone().text());
-    assert.deepEqual(rows(id).map((/** @type {any} */ r) => [r.method, r.detail.copy]), [["summary", "agent"]]);
-  });
-
-  // (fails before: yes — the copy's summary was written whatever the turns weighed: on a live Codex session two
-  // turns of ≈300 tokens became a summary of ≈900, at a model call)
-  test("Codex compacts on Compact now over a copy of a few words: no summary is written for the copy, and the answer says why", async () => {
-    const id = await open("cx/gpt-6-astra");
-    await say(id, "one");
-    await say(id, "two");
-    const res = await compact(id, { way: "own" });
-    const done = await res.json();
-    assert.equal(res.status, 200, JSON.stringify(done));
-    assert.match(done.note, /^compaction: turns 1–2 compacted on request by the agent itself .*so Filament's copy keeps the turns as they were.*; no summary is written for the copy yet: the turns it would stand for weigh ≈\d+ tokens there, no more than a summary would \(≈1,000\) — Filament writes the copy's summary once they weigh more$/);
-    assert.deepEqual((await json("/api/sessions/holders")).compacting, []);
-    assert.deepEqual(rows(id).map((/** @type {any} */ r) => r.method), ["own"]);
-  });
-
-  // (fails before: yes — the stop of Compact now, let go of as it ended, took the copy's with it: its row's Stop was
-  // refused as if nothing were being written)
-  test("the copy's summary after Compact now: it stops from its row, and an undo of Codex's compaction ends it — nothing is written either way", async () => {
-    /** @type {(() => void)[]} */
-    const letGo = [];
-    loopScript = () => new Promise((done) => letGo.push(() => done(anthropicReply(SUMMARY, { model: "m-1", usage: { input_tokens: 10, output_tokens: 5 } }))));
-    try {
-      const writing = async (/** @type {string} */ id) => (await json("/api/sessions/holders")).compacting.filter((/** @type {any} */ c) => c.chainId === id).map((/** @type {any} */ c) => [c.progress.door, c.progress.stoppable]);
-      // Stopped from its row.
-      const a = await open("cx/gpt-6-astra");
-      await say(a, LONG_ONE);
-      await say(a, "two");
-      assert.equal((await compact(a, { way: "own" })).status, 200);
-      await until(() => letGo.length === 1, "the copy's summary asked for");
-      assert.deepEqual(await writing(a), [["copy", true]]);
-      const stopped = await shim.api(`${at(a)}/compact/stop`, { method: "POST" });
-      assert.deepEqual([stopped.status, await stopped.json()], [200, { ok: true, copy: true }]);
-      await until(async () => !(await writing(a)).length, "its end");
-      assert.deepEqual(rows(a).map((/** @type {any} */ r) => r.method), ["own"]);
-      // Codex's compaction undone while it writes.
-      const b = await open("cx/gpt-6-astra");
-      await say(b, LONG_ONE);
-      await say(b, "two");
-      assert.equal((await compact(b, { way: "own" })).status, 200);
-      await until(() => letGo.length === 2, "the copy's summary asked for");
-      const [own] = rows(b);
-      const undo = await shim.api(`${at(b)}/compactions/${own.id}/undo`, { method: "POST" });
+  test("Compact now on Codex asks only Codex, keeps the turns and supports Undo without a background job", async () => {
+    for (const first of ["one", LONG_ONE]) {
+      const id = await open("cx/gpt-6-astra");
+      await say(id, first);
+      await say(id, "two");
+      const asked = up.received.length;
+      const res = await compact(id, { way: "own" });
+      const done = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(done));
+      assert.match(done.note, /^compaction: turns 1–2 compacted on request by the agent itself .*so Filament's copy keeps the turns as they were/);
+      assert.doesNotMatch(done.note, /in the background|no summary is written for the copy yet/);
+      assert.deepEqual((await json("/api/sessions/holders")).compacting, []);
+      const marks = (await json(`${at(id)}/transcript`)).boundaries.filter((b) => b.type === "compaction").map((b) => [b.method, b.afterTurn, b.undoable]);
+      assert.deepEqual(marks, [["own", 2, true]]);
+      const stopped = await shim.api(`${at(id)}/compact/stop`, { method: "POST" });
+      assert.equal(stopped.status, 409, "no copy summary to stop");
+      const undo = await shim.api(`${at(id)}/compactions/${rows(id)[0].id}/undo`, { method: "POST" });
       assert.equal(undo.status, 200, await undo.clone().text());
-      await until(async () => !(await writing(b)).length, "its end");
-      assert.deepEqual(rows(b), []);
-    } finally {
-      for (const go of letGo) go();
-      loopScript = null;
+      assert.deepEqual(rows(id), []);
+      assert.equal(up.received.length, asked);
     }
   });
 

@@ -20,7 +20,7 @@ export function describeDiff(a, b) {
     out.push({ path, from: x, to: y });
   };
   // Every section but the two lists below, whatever its name: a section left off a hand-kept list was a change the
-  // audit trail and the assistant's pending changes never showed.
+  // audit trail never showed.
   const sections = (c) => Object.fromEntries(Object.entries(c || {}).filter(([k]) => k !== "upstreams" && k !== "routes"));
   walk(sections(a), sections(b), "");
   // Upstreams by id, routes by match+upstream: added, removed, and every field that changed inside an existing one.

@@ -47,7 +47,7 @@ export function createWorkPane(io, o = {}) {
   const mk = o.h || h;
   const place = o.place || morphChildren;
   const now = io.now || Date.now;
-  const el = mk("section", { class: "tv-section fl-pane", "aria-label": "Your agent's work, as a flow" });
+  const el = mk("section", { class: "tv-section fl-pane", "aria-label": "Your agent's work, as a workflow" });
   /** @param {string} name @param {string} [cls] */
   const glyph = (name, cls = "inst-ic") => mk("span", { class: cls, "aria-hidden": "true", html: ICONS[/** @type {keyof typeof ICONS} */ (name)] || "" });
   /** The box picked, and whether the earlier steps show; kept per chat. @type {WeakMap<object, { sel: string | null, earlier: boolean }>} */
@@ -187,7 +187,7 @@ export function createWorkPane(io, o = {}) {
     const shown = w.steps.map((st, i) => ({ st, i })).slice(folded);
     if (s.sel && !sel) s.sel = null;
     const working = w.working > 0;
-    place(el, [mk("section", { class: `fl-card is-work ${working ? "is-running" : "is-done"}`, "aria-label": "Your agent's work, as a flow" },
+    place(el, [mk("section", { class: `fl-card is-work ${working ? "is-running" : "is-done"}`, "aria-label": "Your agent's work, as a workflow" },
       mk("div", { class: "fl-head", "data-key": "head" },
         mk("span", { class: "fl-tile" }, glyph("waypoints")),
         mk("div", { class: "fl-ht" },

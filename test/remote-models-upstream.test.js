@@ -802,9 +802,9 @@ test("a machine's models lent here go to no other machine's agents: their device
 /**
  * The route stage's plan for a call on `route`, health's own cooldown past (it parks nothing): its upstreams in the order
  * they are tried, and the notes its record keeps.
- * @param {any} cfg @param {any} route @param {Record<string, string>} [headers] @param {any} [accounts]
+ * @param {any} cfg @param {any} route @param {Record<string, string>} [headers] @param {any} [accounts] @param {string | null} [reservedUpstream] @param {boolean} [fork]
  */
-const planned = async (cfg, route, headers = {}, accounts = {}) => {
+const planned = async (cfg, route, headers = {}, accounts = {}, reservedUpstream = null, fork = false) => {
   /** @type {any} */
   const rec = { id: "r-1" };
   const ctx = /** @type {any} */ ({
@@ -816,6 +816,8 @@ const planned = async (cfg, route, headers = {}, accounts = {}) => {
     pre: null,
     headers,
     requested: { base: route.match },
+    reservedUpstream,
+    forkSettings: fork ? new WeakRef(cfg) : undefined,
     route,
     notes: [],
     setAside: { dropped: [], agent: null, unread: [] },
@@ -826,6 +828,25 @@ const planned = async (cfg, route, headers = {}, accounts = {}) => {
   await routeStage(ctx, deps);
   return { order: ctx.candidates.map((/** @type {any} */ c) => c.upstream), notes: /** @type {string[]} */ (rec.priorChanges || []) };
 };
+
+// (fails before: yes — the record said failover was off when it was on)
+test("a reserved first step explains why the backups were skipped", async () => {
+  const cfg = {
+    rules: { resilience: { failover: true } }, observability: {},
+    upstreams: ["work", "home"].map((id) => ({ id, type: "anthropic" })),
+  };
+  const route = { match: "chat", upstream: "work", fallbacks: [{ upstream: "home" }] };
+  const held = await planned(cfg, route, {}, {}, "work");
+  assert.deepEqual(held.order, ["work"]);
+  assert.match(held.notes.join(" "), /held messages.*work/);
+  assert.doesNotMatch(held.notes.join(" "), /failover is off/);
+  assert.deepEqual((await planned(cfg, route, {}, {}, "home")).order, [], "a changed primary cannot take the message");
+  const side = await planned(cfg, route, {}, {}, "home", true);
+  assert.deepEqual(side.order, ["home"], "a side question stays on the account that answered the parent, including a backup");
+  assert.match(side.notes.join(" "), /side question.*home/);
+  assert.deepEqual((await planned(cfg, { ...route, fallbacks: [...route.fallbacks, { upstream: "home", upstreamModel: "another" }] }, {}, {}, "home", true)).order, [], "no guessing between two models on the same account");
+  assert.deepEqual((await planned(cfg, route)).order, ["work", "home"]);
+});
 
 test("a sub-agent's first attempt uses the configured backup if its primary account cannot run this model", async () => {
   const cfg = {

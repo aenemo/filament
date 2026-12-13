@@ -10,12 +10,16 @@
 // (fails before: yes — the page had no flows)
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import { keptOf } from "../src/ui/harness/lib/release.js";
+import { SHIPPED_FLOWS } from "../src/services/saved-flows.js";
+import { commandCatalog } from "../src/app/commands/registry.js";
+import { commandRows } from "../src/ui/harness/composer/slash.js";
 import {
   BOX_BADGE, DRAWN_WORDS, FLOW_HOME, FLOW_USAGE, MOMENT_MS, backOffers, boxBadge, boxLine, changesOf, createFlowList, endWords, flowFig, flowItem, flowOfItem, flowRow, flowRoutes,
   flowWordsOf, moveBox, needsWords, needsYou, placeNote, statusOf, stepBar, stepsBody, sumLine, worksWords, writeTip,
 } from "../src/ui/harness/lib/flow.js";
 import * as flowViews from "../src/ui/harness/views/flow.js";
-import { newBox, openBoxSheet, withBox, withoutBox } from "../src/ui/harness/views/flow-sheet.js";
+import { newBox, openBoxSheet, openSaveSheet, withBox, withoutBox } from "../src/ui/harness/views/flow-sheet.js";
 import { agentsBadge, mineAtWork, withTeams } from "../src/ui/harness/lib/side.js";
 import { FLOW_GO_ON as PAGE_GO_ON, transcriptTurns } from "../src/ui/harness/conversation/history.js";
 import { deliveredWords } from "../src/ui/harness/conversation/turn.js";
@@ -146,7 +150,7 @@ describe("the words a flow's card, its row and its line say", () => {
   test("where a flow stands, a draft in a line, and what a gate's or your review's Send back offers: the boxes it needs", () => {
     assert.deepEqual(flowFig(flow()), { words: "drawn by your agent", tone: "", at: 0, n: 3 });
     assert.deepEqual(flowFig(flow({ drawn: "hand" })), { words: DRAWN_WORDS.hand, tone: "", at: 0, n: 3 });
-    assert.deepEqual(flowFig(flow({ drawn: "saved" })), { words: "from a saved flow", tone: "", at: 0, n: 3 });
+    assert.deepEqual(flowFig(flow({ drawn: "saved" })), { words: "from a saved workflow", tone: "", at: 0, n: 3 });
     assert.deepEqual(flowFig(flow({ state: "running", at: 1, usd: 0.65 })), { words: "step 2 of 3 · $0.65", tone: "", at: 2, n: 3 }, "the step it is at, the digit the head rolls");
     assert.deepEqual(flowFig(flow({ state: "holds", at: 1, hold: { kind: "gate", box: "b2" } })), { words: "step 2 of 3 · asks you", tone: "warn", at: 2, n: 3 });
     assert.deepEqual(flowFig(flow({ state: "cut", at: 2 })), { words: "step 3 of 3 · stopped by a restart", tone: "gray", at: 3, n: 3 });
@@ -158,6 +162,9 @@ describe("the words a flow's card, its row and its line say", () => {
     assert.match(backOffers(writes, "b2")[1].title, /the gate's answer and your line: 10x Engineer's changes stay, and it goes on from them; then the gate reads again/);
     assert.deepEqual(backOffers(writes, "b6").map((x) => [x.label, x.title]), [["Send back to 10x Engineer", "A new turn in its chat with your line: 10x Engineer's changes stay, and it goes on from them; then you review again"]]);
     assert.deepEqual(backOffers(writes, "b1"), [], "a box that needs nothing has nothing to send back to");
+    writes.steps[1].boxes[0].backTo = [{ id: "b4", checks: ["Reviewer"] }];
+    assert.match(backOffers(writes, "b2")[0].title, /checks by Reviewer run again/);
+    assert.deepEqual(backOffers(writes, "b2").map((x) => x.id), ["b4"], "only the choices the runner can safely repeat");
   });
 
   test("what needs you, where its end went, and the header's line: the one that waits for you first, a writing team named", () => {
@@ -175,7 +182,7 @@ describe("the words a flow's card, its row and its line say", () => {
     const s = statusOf([runs, holds]);
     assert.deepEqual([s?.id, s?.words, s?.tone], ["fl-3", "Flow · step 2 of 3 · Skeptic asks you · +1", "warn"]);
     assert.match(String(statusOf([runs])?.title), /10x Engineer is writing in this folder/);
-    // (OA5) In the flow's own worktree it is not writing here: the tip says where.
+    // (OA5) In the workflow's own worktree it is not writing here: the tip says where.
     const tree = { kind: "worktree", name: "flow-x", branch: "flow-x", folder: "H:/repo-flow-x", cwd: "H:/repo-flow-x" };
     const inTree = flow({ id: "fl-4", state: "running", line: "Flow · step 1 of 3", place: tree, steps: [{ boxes: [box({ kind: "team", name: "10x Engineer", writes: true, state: "working", place: tree })] }] });
     assert.match(String(statusOf([inTree])?.title), /10x Engineer is writing on branch flow-x, not in this folder/);
@@ -185,13 +192,16 @@ describe("the words a flow's card, its row and its line say", () => {
     const tree = { kind: "worktree", name: "flow-x", branch: "flow-x", folder: "H:/repo-flow-x", cwd: "H:/repo-flow-x" };
     const outside = { kind: "folder", folder: "H:/plain", why: "it is not in a git repository" };
     assert.equal(worksWords(flow()), null, "nothing before a team that writes started");
-    assert.deepEqual(worksWords(flow({ place: tree })), { words: "Works in its own worktree · branch flow-x", title: "H:/repo-flow-x\nMade from your folder's last commit when its first writing box started; every box after it works there, never in your folder. Nothing is merged: the branch is yours to merge, or to let go", worktree: true });
+    assert.deepEqual(worksWords(flow({ place: tree })), { words: "Works in its own worktree · branch flow-x", title: "H:/repo-flow-x\nMade from your folder's last commit when its first writing box started. Every later box works there. Nothing is merged. Check git status --short in each repository. Merging a branch omits uncommitted edits.", worktree: true });
     assert.deepEqual(worksWords(flow({ place: outside })), { words: "Works in your folder", title: "It is not in a git repository: its boxes that write change your folder's files", worktree: false });
-    assert.equal(writeTip(box({})), "Writes: in a git project, in a worktree of the flow's own, never in your folder; else in your folder");
-    assert.equal(writeTip(box({ place: tree })), "Writes on branch flow-x, in the flow's own worktree: never in your folder");
-    assert.equal(writeTip(box({ place: outside })), "Writes in your folder: it is not a git repository");
+    assert.equal(writeTip(box({})), "Writes in its own worktree in a Git project with a commit. Otherwise it writes in your folder.");
+    assert.equal(writeTip(box({ place: tree })), "Writes on branch flow-x, in the workflow's own worktree: never in your folder");
+    assert.equal(writeTip(box({ place: outside })), "Writes in your folder because it is not in a git repository.");
+    const unborn = { ...outside, why: "it has no commits yet" };
+    assert.equal(writeTip(box({ place: unborn })), "Writes in your folder because it has no commits yet.");
+    assert.equal(placeNote(box({ writes: true, place: unborn })), "Its edits are in your folder because it has no commits yet.");
     assert.equal(placeNote(box({ writes: true })), null);
-    assert.equal(placeNote(box({ writes: true, place: tree })), "Its changes are on branch flow-x, in the worktree H:/repo-flow-x. Nothing is merged into your folder.");
+    assert.equal(placeNote(box({ writes: true, place: tree })), "Its edits are in the worktree H:/repo-flow-x (branch flow-x). Nothing is merged into your folder. Check git status --short in each repository. Merging a branch omits uncommitted edits.");
     assert.equal(placeNote(box({ writes: false, place: tree })), null, "a box that reads only changed nothing");
     // On its card: the line under its head, the writing box's tip, its sheet's line.
     const builder = box({ id: "b3", kind: "team", agent: "tenx", name: "10x Engineer", words: "build it", writes: true, state: "done", place: tree, result: { text: "BUILT", at: NOW }, endedAt: NOW, startedAt: NOW - 60_000 });
@@ -202,9 +212,9 @@ describe("the words a flow's card, its row and its line say", () => {
     assert.equal(textOf(works), "Works in its own worktree · branch flow-x");
     assert.match(String(works.attrs.title), /^H:\/repo-flow-x\nMade from your folder's last commit/);
     const tag = all(boxAt(el, "b3"), (x) => String(x.attrs?.class || "").includes("is-write"))[0];
-    assert.equal(tag.attrs.title, "Writes on branch flow-x, in the flow's own worktree: never in your folder");
+    assert.equal(tag.attrs.title, "Writes on branch flow-x, in the workflow's own worktree: never in your folder");
     boxAt(el, "b3").attrs.onclick();
-    assert.match(textOf(w.cards.card(f, "pane")), /Its changes are on branch flow-x, in the worktree H:\/repo-flow-x\. Nothing is merged into your folder\./);
+    assert.match(textOf(w.cards.card(f, "pane")), /Its edits are in the worktree H:\/repo-flow-x \(branch flow-x\)\. Nothing is merged into your folder\. Check git status --short in each repository\. Merging a branch omits uncommitted edits\./);
     const outsideEl = w.cards.card(flow({ state: "running", place: outside }), "pane");
     assert.equal(one(outsideEl, "fl-works").attrs.class, "fl-works is-folder");
   });
@@ -212,7 +222,7 @@ describe("the words a flow's card, its row and its line say", () => {
   test("a flow as a row of the Agents tab: by what it needs of you, its boxes at work under it, its sub-agents leaving the list", () => {
     const f = flow({ state: "running", steps: [{ boxes: [box({ state: "working", run: { sub: "s1" } }), box({ id: "b9", kind: "team", name: "Bug Hunter", state: "working", run: { team: "t1" } })] }, { boxes: [box({ id: "b2", run: { sub: "s0" }, state: "waits" })] }] });
     const r = flowRow(f, NOW);
-    assert.deepEqual([r.id, r.way, r.group, r.name, r.task, r.look?.icon, r.look?.tone], ["team:flow:fl-1", "flow", "works", "Flow", "Plan, check, hunt", "waypoints", "cyan"]);
+    assert.deepEqual([r.id, r.way, r.group, r.name, r.task, r.look?.icon, r.look?.tone], ["team:flow:fl-1", "flow", "works", "Workflow", "Plan, check, hunt", "waypoints", "cyan"]);
     assert.deepEqual(r.crew.map((c) => [c.id, c.name, c.thread]), [["s1", "PM", true], ["team:flow:fl-1", "Bug Hunter", false]]);
     assert.deepEqual(r.crewIds, ["s1", "s0"]);
     // A gate asked again: its first sub-agent's thread stays under the flow too.
@@ -253,12 +263,15 @@ describe("the words a flow's card, its row and its line say", () => {
 
   test("the Agents tab's badge counts a flow that runs, and one that waits for you wears the orange dot", () => {
     assert.equal(agentsBadge(null, { works: 0, asks: 0 }), null);
-    assert.deepEqual(agentsBadge(null, { works: 0, asks: 0 }, { works: 1, asks: 0 }), { text: "1", dot: "works", words: "a flow runs" });
-    assert.deepEqual(agentsBadge(null, { works: 0, asks: 0 }, { works: 0, asks: 2 }), { text: "2", dot: "asks", words: "2 flows wait for you" });
+    assert.deepEqual(agentsBadge(null, { works: 0, asks: 0 }, { works: 1, asks: 0 }), { text: "1", dot: "works", words: "a workflow runs" });
+    assert.deepEqual(agentsBadge(null, { works: 0, asks: 0 }, { works: 0, asks: 2 }), { text: "2", dot: "asks", words: "2 workflows wait for you" });
   });
 
   // (OA3, OA-D6: the chip above Send is gone; /flow is how a message asks for a flow)
   test("/flow read off a message: its words, the word alone, or no /flow at all", () => {
+    assert.equal(flowWordsOf("/workflow plan it\nthen build it"), "plan it\nthen build it");
+    assert.equal(flowWordsOf(" /WORKFLOW "), "");
+    assert.equal(flowWordsOf("/workflows run"), null);
     assert.equal(flowWordsOf("/flow plan the game engine"), "plan the game engine");
     assert.equal(flowWordsOf("  /FLOW   plan it\nthen build it  "), "plan it\nthen build it");
     assert.equal(flowWordsOf("/flow"), "");
@@ -266,7 +279,19 @@ describe("the words a flow's card, its row and its line say", () => {
     assert.equal(flowWordsOf("/flowchart it"), null);
     assert.equal(flowWordsOf("plan it with /flow"), null);
     assert.equal(flowWordsOf(""), null);
-    assert.match(FLOW_USAGE, /^\/flow needs your words after it/);
+    assert.match(FLOW_USAGE, /^\/workflow needs your words after it/);
+  });
+
+  test("one Workflow command in Everyday for either spelling, including a paired machine's old catalogue", () => {
+    const catalog = commandCatalog();
+    const group = catalog.groups.find((g) => g.id === "flow");
+    assert.deepEqual(group?.commands.map((c) => c.forms), [["/workflow <words>", "/flow <words>"]]);
+    for (const source of [catalog, { commands: [{ command: "/flow <words>" }] }]) {
+      for (const q of ["", "/flow", "/workf"]) {
+        const rows = commandRows(source, q).filter((r) => r.label.endsWith("flow <words>"));
+        assert.deepEqual(rows.map((r) => [r.section, r.label, r.insert]), [["Everyday", "/workflow <words>", "/workflow "]]);
+      }
+    }
     assert.equal("createFlowChip" in flowViews, false, "the chip is gone");
   });
 
@@ -371,10 +396,10 @@ describe("a flow's card", () => {
     const w = world([f]);
     const el = w.cards.card(f, "dock");
     const t = textOf(el);
-    assert.match(t, /Flow\|drawn by your agent/);
+    assert.match(t, /Workflow\|drawn by your agent/);
     assert.match(t, /“Plan, check, hunt”/);
     assert.match(t, /3 steps · 3 boxes · 1 gate · at most 1 of your 4 seats/);
-    assert.match(t, /Nothing runs until you press Start: beside your chat, your agent is told the flow as it stands; In place \(Start ▾\), your agent drives it in a turn of its own/);
+    assert.match(t, /Nothing runs until you press Start: beside your chat, your agent is told the workflow as it stands; In place \(Start ▾\), your agent drives it in a turn of its own/);
     assert.match(t, /Nothing is hunted before the plan holds\./, "a step's why");
     assert.equal(all(el, (x) => String(x.attrs?.class || "") === "fl-why").length, 2, "a step with no why says none");
     assert.equal(all(el, (x) => x.attrs?.["data-box"]).length, 3);
@@ -391,13 +416,20 @@ describe("a flow's card", () => {
     await settle();
     assert.deepEqual(w.calls.at(-1), ["remove", "fl-1"]);
     assert.deepEqual(w.putBack, [f.goal]);
-    // A box of a draft opens its sheet; Save as a flow… its own.
+    // A box of a draft opens its sheet; Save as a workflow… its own.
     one(boxAt(el, "b2"), "fl-box-open").dispatch("click");
-    btn(el, "Save as a flow…").dispatch("click");
+    btn(el, "Save as a workflow…").dispatch("click");
     assert.deepEqual(w.opened, [["edit", "fl-1", 1, 0], ["save", "fl-1"]]);
   });
 
   // (OA3 case 5, L38: "move down" — and a box moved below one it needs says so)
+  test("an issue recipe explains rechecks before Start", () => {
+    const f = flow({ drawn: "saved", recheck: true });
+    const w = world([f]);
+    assert.match(textOf(w.cards.card(f, "dock")), /read-only gates.*skipped.*separate step/i);
+    assert.equal(w.calls.length, 0);
+  });
+
   test("a draft's box: Move up, Move down and Remove, each an edit of the steps; none where it cannot go", async () => {
     const f = flow();
     const w = world([f]);
@@ -449,7 +481,7 @@ describe("a flow's card", () => {
     assert.ok(btn(el, "Done"), "Edit… turns to Done");
   });
 
-  test("a gate that did not say go: its verdict and why, a line of yours, Send back to each box it needs, Go on anyway, Stop the flow", async () => {
+  test("a gate that did not say go: its verdict and why, a line of yours, Send back to each box it needs, Go on anyway, Stop the workflow", async () => {
     const f = flow({
       state: "holds", at: 1, hold: { kind: "gate", box: "b2" },
       steps: [
@@ -461,9 +493,9 @@ describe("a flow's card", () => {
     const el = w.cards.card(f, "dock");
     const gate = one(el, "fl-gate");
     assert.match(textOf(gate), /Skeptic — not yet/);
-    assert.match(textOf(gate), /the flow's gate, step 2 · the steps after it wait · sent back once/);
+    assert.match(textOf(gate), /the workflow's gate, step 2 · the steps after it wait · sent back once/);
     assert.match(textOf(gate), /two files it names do not exist/);
-    assert.deepEqual(buttonsOf(gate).map(textOf), ["Send back to PM", "Send back to Helper", "Go on anyway", "Stop the flow"]);
+    assert.deepEqual(buttonsOf(gate).map(textOf), ["Send back to PM", "Send back to Helper", "Go on anyway", "Stop the workflow"]);
     const input = all(gate, (x) => x.tag === "input")[0];
     input.value = "name only files that exist";
     btn(gate, "Send back to Helper").dispatch("click");
@@ -471,7 +503,7 @@ describe("a flow's card", () => {
     assert.deepEqual(w.calls.at(-1), ["decide", "fl-1", { action: "back", to: "b5", line: "name only files that exist" }]);
     assert.equal(input.value, "", "the line goes with the send-back");
     btn(gate, "Go on anyway").dispatch("click");
-    btn(gate, "Stop the flow").dispatch("click");
+    btn(gate, "Stop the workflow").dispatch("click");
     await settle();
     assert.deepEqual(w.calls.slice(-2), [["decide", "fl-1", { action: "on" }], ["decide", "fl-1", { action: "stop" }]]);
     assert.ok(btn(el, "Open its steps"), "over the box, its steps are on the Agents tab");
@@ -479,7 +511,7 @@ describe("a flow's card", () => {
   });
 
   // (OA-D10: the person's own review holds the flow until they go on)
-  test("your review: what you look at, each result it needs to read, a line of yours, Go on, Send back to a box it needs, Stop the flow", async () => {
+  test("your review: what you look at, each result it needs to read, a line of yours, Go on, Send back to a box it needs, Stop the workflow", async () => {
     const f = flow({
       state: "running", at: 1,
       steps: [
@@ -496,7 +528,7 @@ describe("a flow's card", () => {
     assert.match(textOf(r), /Your review\|step 2 · the steps after it wait for you · you sent back 2 times\|Waits for you/);
     assert.match(textOf(r), /Is the plan right\?/);
     assert.match(textOf(r), /Read PM's answer\|THE PLAN/);
-    assert.deepEqual(buttonsOf(r).map(textOf), ["Go on", "Send back to PM", "Stop the flow"]);
+    assert.deepEqual(buttonsOf(r).map(textOf), ["Go on", "Send back to PM", "Stop the workflow"]);
     const input = all(r, (x) => x.tag === "input")[0];
     input.value = "keep it small";
     btn(r, "Go on").dispatch("click");
@@ -504,7 +536,7 @@ describe("a flow's card", () => {
     assert.deepEqual(w.calls.at(-1), ["decide", "fl-1", { action: "on", box: "b2", line: "keep it small" }]);
     assert.equal(input.value, "");
     btn(r, "Send back to PM").dispatch("click");
-    btn(r, "Stop the flow").dispatch("click");
+    btn(r, "Stop the workflow").dispatch("click");
     await settle();
     assert.deepEqual(w.calls.slice(-2), [["decide", "fl-1", { action: "back", box: "b2", to: "b1", line: "" }], ["decide", "fl-1", { action: "stop", box: "b2" }]]);
     const dock = createFlowDock(w.io, w.cards, { h: fakeH, place });
@@ -545,7 +577,7 @@ describe("a flow's card", () => {
     assert.deepEqual(w.calls.at(-1), ["goOn", "fl-1"]);
   });
 
-  test("a box that failed holds the flow: Retry, Skip, Stop the flow", async () => {
+  test("a box that failed holds the flow: Retry, Skip, Stop the workflow", async () => {
     const f = flow({ state: "holds", at: 0, hold: { kind: "box", box: "b1" }, steps: [{ boxes: [box({ state: "failed", error: "its key is out" })] }, { boxes: [box({ id: "b2" })] }] });
     const w = world([f]);
     const el = w.cards.card(f, "dock");
@@ -621,7 +653,7 @@ describe("a flow's card", () => {
   test("a running flow on the Agents tab says the agent was told at its start", () => {
     const f = flow({ state: "running", at: 0 });
     const w = world([f]);
-    assert.match(textOf(w.cards.card(f, "pane")), /your agent was told the flow at its start, and hears its end/);
+    assert.match(textOf(w.cards.card(f, "pane")), /your agent was told the workflow at its start, and hears its end/);
   });
 
   test("built again only when what it shows changes", () => {
@@ -684,23 +716,204 @@ describe("where a flow shows", () => {
     assert.deepEqual(opened, ["fl-1"]);
   });
 
-  test("the Flows row's pane: What is it for, Start from Nothing or a saved flow, New flow — a draft, nothing runs; /flow named", async () => {
+  test("the Flows row's pane: What is it for, Start from Nothing or a saved flow, New workflow — a draft, nothing runs; /flow named", async () => {
     const w = world([], {}, flow({ steps: [] }));
     const pane = createFlowPane(w.io, w.cards, { h: fakeH, place, drawIn: fakeDrawIn });
     pane.paint({ chainId: "c1" }, FLOW_HOME);
-    assert.match(textOf(pane.el), /Flows/);
-    assert.match(textOf(pane.el), /type \/flow and your words in the message box: your agent designs it for you/);
+    assert.match(textOf(pane.el), /Workflows/);
+    assert.match(textOf(pane.el), /To have your agent design a workflow, type \/workflow and your request in the message box/);
     assert.match(textOf(pane.el), /Plan, check, build, hunt\|PM → Skeptic ⛉ → Your review\|Filament's/);
-    const make = btn(pane.el, "New flow");
+    assert.match(textOf(pane.el), /New workflow opens an editable draft\. Nothing runs until you press Start\./);
+    const make = btn(pane.el, "New workflow");
     assert.ok("disabled" in make.attrs, "it says what the flow is for first");
     const goal = all(pane.el, (x) => x.tag === "textarea")[0];
     goal.value = "plan the desktop app";
     goal.dispatch("input");
     all(pane.el, (x) => x.attrs?.role === "radio")[1].dispatch("click");
-    btn(pane.el, "New flow").dispatch("click");
+    btn(pane.el, "New workflow").dispatch("click");
     await settle();
     assert.deepEqual(w.calls.at(-1), ["create", { saved: "plan-check-build-hunt", goal: "plan the desktop app" }]);
     assert.deepEqual(w.opened.at(-1), ["created", "fl-1"]);
+  });
+
+  test("a recipe shows its inputs and missing agents before creating an editable draft", async () => {
+    const recipe = { key: "recipe:gitlab-milestone", name: "GitLab milestone", shipped: true,
+      requirements: "Paste the GitLab issues or allow a read-only connector.",
+      steps: [{ boxes: [{ kind: "agent", agent: "pm", words: "Pick an issue." }, { kind: "agent", agent: "absent", words: "Verify." }] }] };
+    const w = world([], { saved: () => [recipe] }, flow({ drawn: "saved", canCopy: true, problem: "Missing absent" }));
+    const pane = createFlowPane(w.io, w.cards, { h: fakeH, place, drawIn: fakeDrawIn });
+    pane.paint({ chainId: "c1" }, FLOW_HOME);
+    all(pane.el, (x) => x.attrs?.role === "radio")[1].dispatch("click");
+    assert.match(textOf(pane.el), /Paste the GitLab issues/);
+    assert.match(textOf(pane.el), /Missing.*@absent/);
+    assert.doesNotMatch(textOf(pane.el), /@pm/);
+    assert.deepEqual(w.calls, []);
+    const goal = all(pane.el, (x) => x.tag === "textarea")[0];
+    goal.value = "M8";
+    goal.dispatch("input");
+    btn(pane.el, "New workflow").dispatch("click");
+    await settle();
+    assert.deepEqual(w.calls, [["create", { saved: recipe.key, goal: "M8" }]]);
+    const draft = flow({ drawn: "saved", canCopy: true, problem: "Missing absent" });
+    const card = w.cards.card(draft, "pane");
+    assert.ok("disabled" in btn(card, "Start").attrs);
+    assert.ok(btn(card, "Edit…"));
+    btn(card, "Save a copy…").dispatch("click");
+    assert.deepEqual(w.opened.at(-1), ["save", draft.id]);
+  });
+
+  test("keyboard and command choices preview the actual recipe, its inputs and recovery without creating anything", () => {
+    const saved = Object.entries(SHIPPED_FLOWS).map(([key, f]) => ({ key, ...f, shipped: true }));
+    const w = world([], { saved: () => saved });
+    const pane = createFlowPane(w.io, w.cards, { h: fakeH, place, drawIn: fakeDrawIn });
+    const chat = { chainId: "c1" };
+    pane.paint(chat, FLOW_HOME);
+    const rows = () => all(pane.el, (x) => x.attrs?.role === "radio");
+    const current = () => rows().filter((x) => x.attrs.tabindex === "0");
+    assert.deepEqual(current(), [rows()[0]]);
+    rows()[0].dispatch("keydown", { key: "ArrowUp" });
+    assert.equal(current()[0], rows().at(-1));
+    assert.equal(current()[0].attrs["aria-checked"], "true");
+    assert.equal(current()[0].focused, true);
+    assert.match(textOf(pane.el), /GitLab milestone snapshot/);
+    assert.match(textOf(pane.el), /Needs step 1/);
+    current()[0].dispatch("keydown", { key: "Home" });
+    assert.equal(one(pane.el, "fl-preview"), undefined);
+    for (const recipe of saved) {
+      pane.choose(recipe.key);
+      const preview = textOf(one(pane.el, "fl-preview"));
+      for (const step of recipe.steps) {
+        assert.ok(preview.includes(step.why));
+        for (const box of step.boxes) assert.ok(preview.includes(box.words));
+      }
+      assert.match(preview, /gate/i);
+      assert.match(preview, /Go on/);
+      assert.match(preview, /Retry/);
+      assert.equal(preview.includes("Skipped checks stay skipped"), "recheck" in recipe && !!recipe.recheck);
+      assert.match(preview, /git status --short/);
+      assert.match(preview, /uncommitted/);
+      assert.equal(current()[0].attrs["aria-checked"], "true");
+    }
+    assert.deepEqual(w.calls, []);
+    assert.deepEqual(w.opened, []);
+  });
+
+  test("a pending recipe belongs to its chat and a late draft never replaces another choice", async () => {
+    const w = world([], {}, flow({ steps: [] }));
+    const pane = createFlowPane(w.io, w.cards, { h: fakeH, place, drawIn: fakeDrawIn });
+    const a = { chainId: "a" }, b = { chainId: "b" };
+    pane.paint(a, FLOW_HOME);
+    const goal = all(pane.el, (x) => x.tag === "textarea")[0];
+    const type = (/** @type {string} */ words) => { goal.value = words; goal.dispatch("input"); };
+    const rows = () => all(pane.el, (x) => x.attrs?.role === "radio");
+    rows()[1].dispatch("click");
+    type("first objective");
+    pane.paint(a, flowItem("another"));
+    pane.paint(a, FLOW_HOME);
+    assert.equal(goal.value, "first objective");
+    btn(pane.el, "New workflow").dispatch("click");
+    type("follow-up");
+    pane.paint(b, FLOW_HOME);
+    assert.equal(goal.value, "");
+    assert.equal(rows()[0].attrs["aria-checked"], "true");
+    type("second chat");
+    await settle();
+    assert.equal(goal.value, "second chat");
+    assert.deepEqual(w.opened, []);
+    pane.paint(a, FLOW_HOME);
+    assert.equal(goal.value, "follow-up");
+    assert.equal(rows()[1].attrs["aria-checked"], "true");
+    btn(pane.el, "New workflow").dispatch("click");
+    rows()[0].dispatch("click");
+    await settle();
+    assert.equal(goal.value, "follow-up");
+    assert.deepEqual(w.opened, []);
+    assert.deepEqual(w.calls, ["first objective", "follow-up"].map((words) => ["create", { saved: "plan-check-build-hunt", goal: words }]));
+    pane.paint(b, FLOW_HOME);
+    assert.equal(goal.value, "second chat");
+  });
+
+  test("the objective clears after a successful create even if a different draft is open", async () => {
+    const w = world([], {}, flow({ steps: [] }));
+    const pane = createFlowPane(w.io, w.cards, { h: fakeH, place, drawIn: fakeDrawIn });
+    const chat = { chainId: "c1" };
+    pane.paint(chat, FLOW_HOME);
+    const goal = all(pane.el, (x) => x.tag === "textarea")[0];
+    goal.value = "only once";
+    goal.dispatch("input");
+    btn(pane.el, "New workflow").dispatch("click");
+    pane.paint(chat, flowItem("another"));
+    await settle();
+    assert.deepEqual(w.opened, []);
+    pane.paint(chat, FLOW_HOME);
+    assert.equal(goal.value, "");
+    assert.ok("disabled" in btn(pane.el, "New workflow").attrs);
+  });
+
+  test("a released chat keeps its unfinished objective and recipe with its view", () => {
+    const w = world([]);
+    const pane = createFlowPane(w.io, w.cards, { h: fakeH, place, drawIn: fakeDrawIn });
+    const chat = { chainId: "c1" };
+    pane.paint(chat, FLOW_HOME);
+    pane.choose("plan-check-build-hunt");
+    const goal = all(pane.el, (x) => x.tag === "textarea")[0];
+    goal.value = "unfinished";
+    goal.dispatch("input");
+    const kept = keptOf(chat);
+    pane.paint({ chainId: "c2" }, FLOW_HOME);
+    assert.equal(goal.value, "");
+    pane.paint({ chainId: "c1", ...kept }, FLOW_HOME);
+    assert.equal(goal.value, "unfinished");
+    assert.ok(one(pane.el, "fl-preview"));
+  });
+
+  test("a fresh read after Save or Forget wins over a delayed list and a failed read can retry", async () => {
+    const { createSavedFlows } = await import("../src/ui/harness/lib/flow.js");
+    const delayed = Promise.withResolvers();
+    const rows = world([]).io.saved();
+    const replies = [() => delayed.promise, () => Promise.resolve({ flows: rows }), () => Promise.reject(Error("offline")), () => Promise.resolve({ flows: [] })];
+    let paints = 0;
+    const saved = createSavedFlows(() => {
+      const reply = replies.shift();
+      assert.ok(reply, "unexpected extra read");
+      return reply();
+    }, () => { paints++; });
+    const stale = saved.load();
+    await saved.load();
+    assert.equal(replies.length, 3, "parallel readers share the request");
+    await saved.load(true);
+    assert.equal(saved.rows(), rows);
+    delayed.resolve({ flows: [] });
+    await stale;
+    assert.equal(saved.rows(), rows);
+    assert.equal(paints, 1);
+    const refresh = saved.load(true);
+    assert.equal(saved.rows(), rows, "a repaint during the refresh must keep the rows under the pointer");
+    await refresh;
+    assert.equal(saved.failed(), true);
+    await saved.load();
+    assert.equal(saved.failed(), false);
+    assert.deepEqual(saved.rows(), []);
+  });
+
+  test("a missing saved workflow needs an explicit new selection and preserves the objective", () => {
+    const w = world([]);
+    const pane = createFlowPane(w.io, w.cards, { h: fakeH, place, drawIn: fakeDrawIn });
+    const chat = { chainId: "c1" };
+    pane.paint(chat, FLOW_HOME);
+    all(pane.el, (x) => x.attrs?.role === "radio")[1].dispatch("click");
+    const goal = all(pane.el, (x) => x.tag === "textarea")[0];
+    goal.value = "keep these words";
+    goal.dispatch("input");
+    w.io.saved = () => [];
+    pane.paint(chat, FLOW_HOME);
+    assert.match(textOf(pane.el), /no longer available/);
+    assert.ok("disabled" in btn(pane.el, "New workflow").attrs);
+    btn(pane.el, "New workflow").dispatch("click");
+    assert.deepEqual(w.calls, []);
+    all(pane.el, (x) => x.attrs?.role === "radio")[0].dispatch("click");
+    assert.equal(goal.value, "keep these words");
+    assert.ok(!("disabled" in btn(pane.el, "New workflow").attrs));
   });
 
   test("a flow's row's pane: that flow whole; one no longer listed says so", () => {
@@ -742,6 +955,20 @@ describe("a box's sheet", () => {
     const out = withoutBox(three, 1, 0);
     assert.deepEqual(out.map((s) => [s.why, s.boxes.map((x) => [x.id, x.needs])]), [["", [["a", []]]], ["", [["c", ["a"]]]]]);
     assert.deepEqual(three[2].boxes[0].needs, ["b"], "the steps it was given stay as they were");
+  });
+
+  test("Save a copy never replaces a personal workflow unless the person chooses that", async () => {
+    /** @type {any[]} */
+    const calls = [];
+    const sheet = openSaveSheet({ name: "Single issue", copy: true, save: async (name, copy) => { calls.push([name, copy]); return false; } }, { h: fakeH, dialog: fakeDialog });
+    const name = all(sheet.body, (x) => x.attrs?.["aria-label"] === "Its name")[0];
+    name.value = "My issue";
+    await sheet.go();
+    assert.deepEqual(calls, [["My issue", true]]);
+    const replace = all(sheet.body, (x) => x.attrs?.type === "checkbox")[0];
+    replace.checked = true;
+    await sheet.go();
+    assert.deepEqual(calls.at(-1), ["My issue", false]);
   });
 
   test("Done says what is missing, else writes the steps with the box, needing what came before; Remove writes them without it", async () => {
@@ -955,7 +1182,7 @@ describe("the host: a flow on the Agents tab", () => {
     assert.deepEqual(painted.at(-1), "team:flow:fl-1", "its pane is the flow pane's");
     assert.ok(all(frame, (x) => x === pane.el).length === 1, "the flow pane stands in the Agents tab's pane");
     const tab = all(slot, (x) => x.attrs?.["data-view"] === "side")[0];
-    assert.match(String(tab.attrs["aria-label"]), /a flow runs/);
+    assert.match(String(tab.attrs["aria-label"]), /a workflow runs/);
     views.side.open(FLOW_HOME);
     views.draw();
     assert.equal(painted.at(-1), FLOW_HOME, "the Flows row: the flow pane's home");

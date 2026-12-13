@@ -331,11 +331,12 @@ export function createAgentReply({
      * @param {string} message @param {string | null} [detail]  what is said under the message, not in it
      * @param {{ head: string, more: string } | null} [failure]  the message in its two parts, where a failure in the
      *   one shape made it (core/failure.js): the page's card draws them
+     * @param {boolean} [invalid]  the same refusal as an HTTP 400 before the stream began
      */
-    endWithError(message, detail = null, failure = null) {
+    endWithError(message, detail = null, failure = null, invalid = false) {
       const more = { ...(detail ? { detail } : {}), ...(failure ? { failure } : {}) };
-      if (format === "anthropic") aev("error", { error: { type: "api_error", message, ...more } });
-      else write(`data: ${JSON.stringify({ error: { message, type: "server_error", ...more } })}\n\ndata: [DONE]\n\n`);
+      if (format === "anthropic") aev("error", { error: { type: invalid ? "invalid_request_error" : "api_error", message, ...more } });
+      else write(`data: ${JSON.stringify({ error: { message, type: invalid ? "invalid_request_error" : "server_error", ...more } })}\n\ndata: [DONE]\n\n`);
       res.end();
     },
     /**

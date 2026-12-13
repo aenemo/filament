@@ -261,6 +261,69 @@ describe("a Filament chat's goal, driven", () => {
     assert.equal((await turns(id)).length, n, "no turn of Filament's after it");
   };
 
+  test("a failed memory read cannot start a round with no goal", async () => {
+    const id = await chatWithGoal("No work without this scope", () => "[goal: done]");
+    const memory = /** @type {any} */ (shim.app).memory;
+    const calls = () => up.received.filter((c) => c.body?.tools?.length).length;
+    const before = calls();
+    const original = memory.prepare;
+    try {
+      memory.prepare = (sit, opts) => sit.by === "goal" ? null : original.call(memory, sit, opts);
+      await send(id, "/goal accept");
+      await until(() => calls() > before || goal(id).drive?.halted, "the attempted round");
+      assert.equal(calls(), before, "nothing sent without instructions");
+      assert.equal(goal(id).drive.halted.kind, "instructions");
+      assert.equal(goal(id).drive.round, 0);
+    } finally {
+      memory.prepare = original;
+    }
+    await send(id, "/goal go");
+    assert.equal((await halted(id, "the next attempt delivered the goal")).kind, "done");
+    assert.equal(goal(id).drive.round, 1);
+  });
+
+  test("closing a goal during memory preparation wins over a round ready to leave", async () => {
+    const id = await chatWithGoal("Check only the agreed fixtures", () => "[goal: done]");
+    const memory = /** @type {any} */ (shim.app).memory;
+    const original = memory.prepare;
+    const calls = () => up.received.filter((c) => c.body?.tools?.length).length;
+    const before = calls();
+    try {
+      memory.prepare = async (sit, opts) => {
+        const prepared = await original.call(memory, sit, opts);
+        if (sit.by === "goal")
+          memory.setGoal(id, { ...goal(id), status: "abandoned", closedAt: Date.now() });
+        return prepared;
+      };
+      await send(id, "/goal accept");
+      await until(() => goal(id)?.status === "abandoned", "closed during preparation");
+      await rests(id);
+      assert.equal(calls(), before);
+      assert.equal(goal(id).status, "abandoned");
+    } finally {
+      memory.prepare = original;
+    }
+  });
+
+  test("a held goal cannot resume without its scope or room for the original requirements", async () => {
+    const id = await chatWithGoal("Keep the exact scope", () => "[goal: done]");
+    const memory = /** @type {any} */ (shim.app).memory;
+    const held = { ...goal(id), status: "active", drive: { on: true, round: 2, cap: 20, halted: { kind: "held", at: 7 } } };
+    memory.setGoal(id, { ...held, text: "Every requirement. ".repeat(900) });
+    const original = memory.windowFor;
+    try {
+      memory.windowFor = () => 1024;
+      assert.match(await send(id, "/goal go"), /1024 token window.*larger model/);
+      assert.deepEqual(goal(id).drive, held.drive);
+    } finally {
+      memory.windowFor = original;
+    }
+    memory.setGoal(id, { ...held, slice: null });
+    assert.match(await send(id, "/goal go"), /\/goal slice/);
+    assert.deepEqual(goal(id).drive, held.drive);
+    assert.deepEqual(await rounds(id), []);
+  });
+
   // (fails before: yes — an accepted goal rode the system prompt and nothing else: the chat waited for the person's
   // every next message, and a goal halted only for money spent)
   test("/goal accept starts round 1; each reply starts the next; [goal: done] halts it, and nothing goes on", async () => {
@@ -277,6 +340,44 @@ describe("a Filament chat's goal, driven", () => {
     assert.deepEqual([goal(id).status, goal(id).drive.round], ["active", 3], "the person closes it: the agent only says it is done");
     await settled(id);
     assert.match(await send(id, "/goal done"), /^Goal done: “the lexer ships” — 3 rounds driven, sized days\./);
+  });
+
+  test("a refused objective or scope edit returns to the draft, an applied command does not", async () => {
+    const id = await chatWithGoal("inventory", () => "[goal: waiting]");
+    const header = "x-filament-goal-refused";
+    const answer = async (text) => {
+      const r = await post(id, text);
+      assert.equal(r.status, 200);
+      await r.text();
+      return r.headers.get(header);
+    };
+    assert.equal(await answer("/goal different objective"), "1");
+    assert.equal(await answer("/goal slice List names"), null);
+    assert.equal(await answer("/goal abandon"), null);
+    assert.equal(await answer("/goal slice Keep originals"), "1");
+    assert.equal(goal(id).slice, "List names");
+  });
+
+  // A rewrite once retained the first step of the original estimate.
+  test("rewriting a held goal keeps it held and retires the obsolete first step", async () => {
+    const id = await chatWithGoal("the held inventory", () => "[goal: waiting]");
+    await send(id, "/goal accept");
+    await until(async () => ((await rounds(id)).length && (await turns(id)).at(-1).final ? true : null), "first round ended", { timeoutMs: 20_000 });
+    await send(id, "/goal hold");
+    const revised = "Only report names. Do not read contents.";
+    await send(id, "/goal slice " + revised);
+    assert.equal(goal(id).drive.halted.kind, "held");
+    assert.equal(goal(id).slice, revised);
+    assert.doesNotMatch(await send(id, "/goal status"), /read it/);
+    await send(id, "/goal go");
+    await until(async () => ((await rounds(id)).length === 2 && (await turns(id)).at(-1).final ? true : null), "revised round ended", { timeoutMs: 20_000 });
+    const latestCall = up.received.findLast((c) => c.body?.tools?.length);
+    assert.ok(latestCall, "the revised round reached the model");
+    const body = latestCall.body;
+    const latest = JSON.stringify(body.messages.at(-1));
+    assert.ok(latest.includes(revised));
+    assert.doesNotMatch(latest, /read it/);
+    await send(id, "/goal done");
   });
 
   // (fails before: yes — no goal was driven, so none halted for the person or went on at their word)
@@ -415,7 +516,14 @@ describe("a Filament chat's goal, driven", () => {
     const id = await chatWithGoal(slice, () => "worked on it");
     await send(id, "/goal accept");
     await until(() => (gates.get(slice)?.reached ? true : null), "round 1 at the model", { timeoutMs: 20_000 });
-    const hold = await shim.api(`/api/sessions/${encodeURIComponent(id)}/goal/hold`, { method: "POST", body: {} });
+    const path = `/api/sessions/${encodeURIComponent(id)}/goal`;
+    const { goal: shown } = await (await shim.api(path)).json();
+    const stale = await shim.api(path + "/hold", { method: "POST", body: { revision: "old" } });
+    assert.equal(stale.status, 409);
+    assert.equal(goal(id).drive.halted, null);
+    assert.match(shown.revision, /^[a-f0-9]{24}$/);
+    assert.ok(shown.instructions.includes(slice));
+    const hold = await shim.api(path + "/hold", { method: "POST", body: { revision: shown.revision } });
     assert.equal(hold.status, 200, await hold.clone().text());
     assert.deepEqual([(await hold.json()).drive.halted.kind, goal(id).drive.round], ["held", 1]);
     go();

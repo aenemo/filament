@@ -14,7 +14,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { writeHeld } from "./events.js";
 import { sendJson } from "../app/pipeline/respond.js";
-import { createMcpPool, MCP_FAILED_WAIT_MS, MCP_PROTOCOL_VERSION, reachKey } from "../adapters/tools/mcp-client.js";
+import { createMcpPool, MCP_FAILED_WAIT_MS, MCP_PROTOCOL_VERSION, reachKey, specKey } from "../adapters/tools/mcp-client.js";
 import { CONNECTOR_PATH } from "../adapters/agents/turn-bridge.js";
 import { callServes, rootsOf, tellRoots } from "../app/agent/mcp-asks.js";
 import { same, shortHash } from "../core/hash.js";
@@ -235,7 +235,7 @@ const sse = (res, msg) => {
   return true;
 };
 /** The spec the door connects by: the chat's entry less what is Filament's own of it. @param {any} s @returns {McpSpec} */
-const specOf = ({ load: _loop, note: _said, ...spec }) => spec;
+const specOf = ({ load: _loop, note: _said, launcher: _label, ...spec }) => spec;
 /**
  * What the agent is told the server offers: what the server said, and that its tools may change, which the door says
  * where an edit of the person's or the server's own changed them. @param {any} caps
@@ -364,7 +364,7 @@ export function createConnectorDoor({ key = randomBytes(32), auth = null, pool =
    */
   const tellReach = (h, r) => {
     try {
-      chats.get(h.chat)?.reach?.(h.spec.url ? { ...r, identity: reachKey(h.spec, auth) } : r);
+      chats.get(h.chat)?.reach?.({ ...r, identity: reachKey(h.spec, auth) });
     } catch (/** @type {any} */ e) {
       log("warn", `[mcp door] how ${h.name} was given could not be told to its chat's turn: ${e?.message || e}`);
     }
@@ -690,6 +690,12 @@ export function createConnectorDoor({ key = randomBytes(32), auth = null, pool =
   };
 
   return {
+    /** @param {string | null} chat @param {McpSpec} spec */
+    tested(chat, spec) {
+      conns.tested(spec);
+      const h = chat && chats.get(chat)?.servers.get(spec.name);
+      if (h && specKey(h.spec) === specKey(spec)) h.down = undefined;
+    },
     /**
      * A chat's servers as its turn lists them (`list`, the chat's `plugins.mcp` entries), each as its agent is given it:
      * at the door's address, by its own name, with no secret. The door holds each one's spec, and the turn's folder,

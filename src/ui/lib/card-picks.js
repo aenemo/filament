@@ -6,19 +6,29 @@
 /** The forms a coding agent's fresh session carries the chat in, fullest first (session-settings.js `CARRY_FORMS`). */
 export const FORMS_FULLEST = Object.freeze(["plain", "fold+2", "fold", "words"]);
 
+/** @param {number | null} tokens @param {{ usable?: number | null, maxInput?: number | null }} limits */
+export function transferFits(tokens, { usable, maxInput }) {
+  return !tokens || ((!usable || tokens < usable) && (maxInput == null || tokens <= maxInput));
+}
+
+/** @typedef {{ tokens?: number, whole?: number, fixed?: number }} TransferWeight */
+/** @param {TransferWeight | undefined} form @param {number | null} [own] */
+export function transferTokens(form, own = null) {
+  if (!form) return null;
+  if (Number(form.whole) > 0) return Number(form.whole) + Math.max(0, (own ?? 0) - (Number(form.fixed) || 0));
+  return Number(form.tokens) > 0 ? Number(form.tokens) + (own ?? (Number(form.fixed) || 0)) : null;
+}
+
 /**
  * The form a fresh session carries the chat in: from `start` down, the fullest that fits under the line once its own
  * prompt and tools (`own`) are counted; null where none does. A form nobody weighed fits: nothing says it does not.
- * @param {Record<string, { tokens?: number } | undefined> | null} forms  what each form's history weighs
- * @param {{ start: string, usable: number | null, own?: number }} o
+ * @param {Record<string, TransferWeight | undefined> | null} forms  what each form's history weighs
+ * @param {{ start: string, usable: number | null, maxInput?: number | null, own?: number | null }} o
  * @returns {string | null}
  */
-export function fullestFitting(forms, { start, usable, own = 0 }) {
+export function fullestFitting(forms, { start, usable, maxInput, own = null }) {
   const from = Math.max(0, FORMS_FULLEST.indexOf(start));
-  return FORMS_FULLEST.slice(from).find((id) => {
-    const t = Number(forms?.[id]?.tokens) || 0;
-    return !t || !usable || t + own <= usable;
-  }) ?? null;
+  return FORMS_FULLEST.slice(from).find((id) => transferFits(transferTokens(forms?.[id], own), { usable, maxInput })) ?? null;
 }
 
 /**
@@ -26,12 +36,11 @@ export function fullestFitting(forms, { start, usable, own = 0 }) {
  * Where it fits under that side's line it goes as it is: into Filament's loop the copy as composed (`send`); into a
  * coding agent's fresh session whole on another login of the same agent (`account`), else the chat's own form
  * (`suggested`), each stepping down to the fullest form that fits; back in an agent's session that is still up, the
- * turns it missed in that form. Where it does not fit, room first: the side that answered last writes a summary from its
- * warm cache (`handoff`, which the question lists only where that side can write one now); into the loop, the instant
- * fold where what it leaves stays within the instant line and fits; the side model's summary; else it goes as it is,
- * and the side switched to makes room at its own line.
+ * turns it missed in that form. Where it does not fit, prefer a fitting instant fold into the loop before
+ * asking a warm session to write a handoff or calling the side model. If none is available the destination
+ * makes room at its own line.
  * @param {any} q  the switch's question
- * @param {{ forms?: Record<string, { tokens?: number } | undefined> | null }} [o]  `forms`: what each form's history
+ * @param {{ forms?: Record<string, TransferWeight | undefined> | null }} [o]  `forms`: what each form's history
  *   weighs in the fresh session, its own prompt and tools aside (`q.own`)
  * @returns {string}  into the loop one of switch-question.js `LOOP_CARRIES`, into a coding agent one of `AGENT_CARRIES`
  */
@@ -40,14 +49,14 @@ export function switchPick(q, { forms = null } = {}) {
   const warm = !!q?.handoff && q.handoff.cache?.state === "warm";
   if (q?.loop) {
     const held = Number(q.held) || 0;
-    if (!held || !usable || held < usable) return "send";
+    if (transferFits(held, q)) return "send";
+    if (q.fold?.instant === true && transferFits(Number(q.fold.after), q)) return "fold";
     if (warm) return "handoff";
-    if (q.fold?.instant === true && Number(q.fold.after) < usable) return "fold";
     if (q.side) return "side";
     return "send";
   }
   const start = q?.account ? "plain" : FORMS_FULLEST.includes(q?.suggested) ? String(q.suggested) : "words";
-  const fitting = fullestFitting(q?.resumes ? null : forms, { start, usable, own: Number(q?.own) || 0 });
+  const fitting = fullestFitting(q?.resumes ? null : forms, { start, usable, maxInput: q?.maxInput, own: Number(q?.own) || null });
   if (fitting) return fitting;
   if (warm) return "handoff";
   if (q?.side) return "side";
@@ -76,18 +85,17 @@ export function switchWay(pick, q) {
  * (`whole`, else its history and what rides beside it), shifted by what the question weighed beyond the server's own
  * form (`tokens`): the preview weighs the copy with no message, the question with the one sent.
  * @param {Record<string, { tokens?: number, fixed?: number, whole?: number } | undefined> | null} sweep
- * @param {{ carry?: string | null, tokens?: number | null, usable?: number | null }} ask
+ * @param {{ carry?: string | null, tokens?: number | null, usable?: number | null, maxInput?: number | null }} ask
  * @returns {string}
  */
-export function carryPick(sweep, { carry = null, tokens = null, usable = null }) {
-  const whole = (/** @type {{ tokens?: number, fixed?: number, whole?: number } | undefined} */ f) => (Number(f?.whole) > 0 ? Number(f?.whole) : Number(f?.tokens) > 0 ? Number(f?.tokens) + (Number(f?.fixed) || 0) : null);
-  const base = carry ? whole(sweep?.[carry]) : null;
+export function carryPick(sweep, { carry = null, tokens = null, usable = null, maxInput = null }) {
+  const base = carry ? transferTokens(sweep?.[carry]) : null;
   const shift = base && Number(tokens) > base ? Number(tokens) - base : 0;
   const weighed = Object.fromEntries(FORMS_FULLEST.map((id) => {
-    const w = whole(sweep?.[id]);
+    const w = transferTokens(sweep?.[id]);
     return [id, { tokens: w == null ? 0 : w + shift }];
   }));
-  return fullestFitting(weighed, { start: "plain", usable: Number(usable) > 0 ? Number(usable) : null }) || (carry && FORMS_FULLEST.includes(carry) ? carry : "plain");
+  return fullestFitting(weighed, { start: "plain", maxInput, usable: Number(usable) > 0 ? Number(usable) : null }) || (carry && FORMS_FULLEST.includes(carry) ? carry : "plain");
 }
 
 /**

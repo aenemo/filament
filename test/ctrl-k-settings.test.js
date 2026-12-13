@@ -252,7 +252,7 @@ describe("the / list in groups", () => {
     const sections = [...new Set(rows.map((r) => r.section))];
     assert.deepEqual(sections.slice(0, 2), ["Everyday", "Make room"]);
     assert.deepEqual(sections.slice(2), [...new Set(cat.groups.map((g) => g.title))].filter((t) => rows.some((r) => r.section === t)), "the rest under their own groups' names, in order");
-    assert.deepEqual(rows.filter((r) => r.section === "Everyday").map((r) => r.label), ["/btw <question>", "/steer-fork <message>", "/subagent <task>", "/status", "/cost", "/help", "/flow <words>", "/plan <words>", "/craft <words>", "/settings"]);
+    assert.deepEqual(rows.filter((r) => r.section === "Everyday").map((r) => r.label), ["/btw <question>", "/steer-fork <message>", "/subagent <task>", "/status", "/cost", "/help", "/workflow <words>", "/plan <words>", "/craft <words>", "/settings"]);
     assert.deepEqual(rows.filter((r) => r.section === "Make room").map((r) => r.label), ["/compaction", "/compact", "/autofit", "/autocompact"], "(fails before: yes — the owner's rules of 10-31: /trim now and /compact were two, /compact a coding agent's alone; /compact is Compact now in any chat Filament runs)");
     for (const r of rows) assert.equal(r.insert, typedOf(r.label), `${r.label} typed as before`);
   });

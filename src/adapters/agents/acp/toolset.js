@@ -1067,7 +1067,7 @@ export function planToolset({
   const quietOff = profile.ownQuiet && profile.sessionEnv;
   // And the cuts of its servers' tools its variables lift (`lifting`), as the session's limits say for the shapes.
   const env = { ...offs, ...(quietOff ? { [CLAUDE_OFF.quiet[0]]: CLAUDE_OFF.quiet[1] } : {}), ...lifting };
-  const options = { ...thinking, ...ownAgents, ...kept, ...theirs, ...(Object.keys(env).length ? { env } : {}), ...(settings ? { settings } : {}) };
+  const options = { ...(turn.sessionPurpose === "job" ? { persistSession: false } : {}), ...thinking, ...ownAgents, ...kept, ...theirs, ...(Object.keys(env).length ? { env } : {}), ...(settings ? { settings } : {}) };
   const meta = {
     ...(native ? { disableBuiltInTools: true } : {}),
     ...(profile.rawMessages ? { claudeCode: { emitRawSDKMessages: RAW_SDK_MESSAGES, ...(Object.keys(options).length ? { options } : {}) } } : {}),

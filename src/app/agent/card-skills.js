@@ -26,15 +26,21 @@ import { capped, readSkill } from "./skills.js";
  * The Library's skill of a name, without case, as app/skill-store.js lists one — its name as listed and its folder —
  * or null. The list is read once, at the first name asked: one finder serves one read of a card's skills, so a card of
  * many costs one walk of the Library, not one a skill.
- * @param {{ list: () => readonly { name: string, path: string }[] } | null | undefined} store
- * @returns {(name: string) => { name: string, path: string } | null}
+ * @param {{ list: () => readonly { name: string, path: string, previous?: string }[] } | null | undefined} store
+ * @returns {(name: string) => { name: string, path: string, alias?: string } | null}
  */
 export const libraryFinder = (store) => {
-  /** @type {Map<string, { name: string, path: string }> | null} */
+  /** @type {Map<string, { name: string, path: string, alias?: string }> | null} */
   let byName = null;
   return (name) => {
     if (!store) return null;
-    byName ??= new Map(store.list().map((s) => [s.name.toLowerCase(), s]));
+    if (!byName) {
+      byName = new Map();
+      for (const s of store.list()) {
+        byName.set(s.name.toLowerCase(), s);
+        if (s.previous) byName.set(s.previous.toLowerCase(), { name: s.previous, path: s.path, alias: s.name });
+      }
+    }
     return byName.get(String(name).toLowerCase()) ?? null;
   };
 };
@@ -42,7 +48,7 @@ export const libraryFinder = (store) => {
 /**
  * A card's skills read from the Library (`find`), or null where it carries none.
  * @param {readonly { name: string, load: string }[] | null | undefined} entries  the card's `skills`
- * @param {(name: string) => { name: string, path: string } | null} find
+ * @param {(name: string) => { name: string, path: string, alias?: string } | null} find
  * @returns {CardSkills | null}
  */
 export function readCardSkills(entries, find) {
@@ -51,7 +57,7 @@ export function readCardSkills(entries, find) {
   const out = { full: [], demand: [], missing: [] };
   for (const e of entries) {
     const at = find(e.name);
-    const s = at ? readSkill(join(at.path, "SKILL.md"), resolve(at.path), "", "skill", at.name) : "missing";
+    const s = at ? readSkill(join(at.path, "SKILL.md"), resolve(at.path), "", "skill", at.name, at.alias) : "missing";
     if (typeof s === "string") {
       out.missing.push(e.name);
       continue;

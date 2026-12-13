@@ -602,13 +602,13 @@ export function withRecall(text, turns) {
  * it (`recall`; the owner's of 11-09, D6).
  * @param {{ doc: any, turns: readonly { n: number, work?: any[] }[], head?: { to_turn?: any, attached?: string | null } | null,
  *   root: string | null | undefined, window: number, graph?: import("../../core/task-graph.js").Graph | null,
- *   kept?: import("../../core/task-graph.js").Kept | null, where?: (() => string | null) | null, open?: readonly string[] | null, from: string,
+ *   kept?: import("../../core/task-graph.js").Kept | null, where?: (() => string | null) | null, open?: readonly string[] | null, read?: BroughtBack | null, from: string,
  *   whole?: number, owed?: readonly string[], after?: number, recall?: boolean }} o
  */
-export const handoverFor = ({ doc, turns, head = null, root, window, graph = null, kept = null, where = null, open = null, from, whole = 0, owed = [], after = 0, recall = true }) => {
+export const handoverFor = ({ doc, turns, head = null, root, window, graph = null, kept = null, where = null, open = null, read = null, from, whole = 0, owed = [], after = 0, recall = true }) => {
   const since = Math.max(head ? Number(head.to_turn) || 0 : 0, Number(after) || 0);
   const ns = turns.map((t) => Number(t.n) || 0).filter((n) => n > since).sort((a, b) => a - b);
   const toTurn = whole >= ns.length ? since : ns[ns.length - 1 - whole];
   const { files, plan, skills, letters } = afterSummaryCandidates(turns, toTurn, since ? { to_turn: since } : null, { owed });
-  return { ...reattachBlock({ files, plan, skills, letters, graph: openGraphText(graph, kept, where ? where() : null, { done: true }), root: String(root || ""), rules: rulesFrom(doc), redact: redactorOf(doc?.privacy?.redact), window, open, handover: { from }, recall }), skills: skills.length, letters: letters.length };
+  return { ...reattachBlock({ files, plan, skills, letters, graph: openGraphText(graph, kept, where ? where() : null, { done: true }), root: String(root || ""), rules: rulesFrom(doc), redact: redactorOf(doc?.privacy?.redact), window, open, read, handover: { from }, recall }), skills: skills.length, letters: letters.length };
 };

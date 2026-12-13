@@ -9,6 +9,8 @@
 // A housekeeping request from the client (title, summary, probe) gets nothing. A request memory could not read — its
 // situate or prepare failed — carries memory's tools all the same where its chat's requests carry them (t420), and a call
 // of theirs is answered that memory is unavailable.
+import { errorBody } from "../../../core/wire/errors.js";
+import { sendFailure } from "../respond.js";
 import { findUpstream } from "../../../core/routing.js";
 import { capsAt } from "../../../core/model-caps.js";
 import { attachMemoryTools, attachRecallTool, carriesOwnTools, toolsAsSent, toolsRefusalKey } from "../../memory-tools.js";
@@ -34,7 +36,7 @@ function bookedProject(prep, rec, usage) {
 }
 
 /** @type {import("../context.js").Stage} */
-export async function memoryPrepare(ctx, { config, memory, destination, usage, toolsRefused }) {
+export async function memoryPrepare(ctx, { config, memory, destination, usage, toolsRefused, finish }) {
   const { format, body, pre, rec, candidates, route, requested } = ctx;
   const { sit, kept, trace } = ctx.memory;
   // Who answers: the route's first, or the coding agent a turn of its own goes to (dispatch's `ownCycle`), whatever
@@ -204,5 +206,13 @@ export async function memoryPrepare(ctx, { config, memory, destination, usage, t
     if (recall && !memAgent && ctx.memory.session?.chain && !refusedHere() && !detectHousekeeping(format, body)) recallStandIn(ctx.memory.session.chain);
   }
   ctx.memory.prep = prep;
+  // An ordinary message can proceed when memory misses a request. A goal round is only a prompt to continue.
+  // Coding agents use the standing instructions directly. The native loop reads the blocks on this request.
+  const error = pre?.checkGoal?.((memAgent ? prep?.goalInForce : prep?.goalPlaced) ?? null);
+  if (error) {
+    const httpStatus = sendFailure(ctx.res, format, 409, errorBody(format, 409, error), error, { "x-filament-request-id": rec.id });
+    finish(rec, { status: "error", httpStatus, error });
+    return "replied";
+  }
   return "continue";
 }

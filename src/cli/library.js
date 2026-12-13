@@ -193,7 +193,7 @@ function orchestratorLines(c, all) {
   const problem = all.problems?.[c.tag];
   const workersProblem = all.workerProblems?.[c.tag]?.default;
   const byCardProblems = all.workerProblems?.[c.tag]?.byCard || {};
-  const byCard = Object.entries(w.byCard || {}).map(([tag, rows]) => `@${tag} on ${/** @type {any[]} */ (rows).map((x) => (x.model || "its backing model") + (x.effort ? ` (${x.effort})` : "")).join(", ")}${byCardProblems[tag] ? ` (cannot run now: ${byCardProblems[tag]})` : ""}`);
+  const byCard = Object.entries(w.byCard || {}).map(([tag, rows]) => `@${tag} on ${/** @type {any[]} */ (rows).map((x) => (x.model || "its backing model") + (x.effort ? ` (${x.effort})` : "") + (x.codexSpeed ? ` · Codex speed ${x.codexSpeed}` : "")).join(", ")}${byCardProblems[tag] ? ` (cannot run now: ${byCardProblems[tag]})` : ""}`);
   const ask = w.ask == null ? "the chat's list" : w.ask.length ? w.ask.map((/** @type {string} */ t) => `@${t}`).join(", ") : "none";
   return [
     `@${c.tag} — ${c.name} (${c.shipped ? "ships with Filament" : c.plugin ? `from the plugin ${c.plugin}` : "yours"}), an orchestrator`,

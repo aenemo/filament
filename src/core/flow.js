@@ -140,7 +140,7 @@ export function ownName(flow) {
 }
 
 /** Where an orchestrator box's changes are, as its flow's end and its news say it (OA5); "" for none. @param {BoxPlace | null | undefined} p */
-export const placeLine = (p) => (p?.kind === "worktree" ? `its changes are on branch ${p.branch}, in the worktree ${p.folder}` : p?.kind === "folder" ? "its changes are in the folder" : "");
+export const placeLine = (p) => (p?.kind === "worktree" ? `its edits are in the worktree ${p.folder} (branch ${p.branch}). Check git status --short in each repository. Merging a branch omits uncommitted edits` : p?.kind === "folder" ? "its changes are in the folder" : "");
 /**
  * What a flow's worktree was given of the folder's uncommitted files as it was made, in a clause — "the folder's 3
  * uncommitted files copied in, uncommitted"; "" where the flow did not ask. @param {Brought | null | undefined} b
@@ -174,6 +174,8 @@ export const worksIn = (p) =>
  * @property {{ kind: "gate" | "box" | "driver", box: string } | null} hold  what it holds for: a gate, a box that failed or
  *   stopped, or — In place — the turn that drove it ended before it did (`driver`, its box "")
  * @property {{ text: string, sent: { at: number, how: string } | null, missed: string | null } | null} end  its message to the main agent, kept until it went
+ * @property {string} [requirements]  setup guidance from a saved workflow, separate from this run's goal
+ * @property {boolean} [recheck]  repeat the intervening read-only gates on a send-back
  * @property {"agent" | "hand" | "saved"} drawn  how it was drawn: by the main agent's flow tool, by hand, from a saved flow
  * @property {number} at
  * @property {number | null} startedAt
@@ -283,7 +285,7 @@ export function flowOf(input, roster, { id, chainId, at, taken = new Set(), draw
   return {
     id,
     chainId,
-    title: lineOf(input?.title || goal.split("\n")[0] || "A flow", FLOW_LIMITS.title),
+    title: lineOf(input?.title || goal.split("\n")[0] || "A workflow", FLOW_LIMITS.title),
     goal,
     state: "draft",
     steps,
@@ -389,14 +391,14 @@ export function brokenNeeds(flow) {
  * @returns {string | null}
  */
 export function checkFlow(flow, roster, { teamChat = false, from = 0 } = {}) {
-  if (teamChat) return "a team's own chat draws no flow: draw it in its main chat";
-  if (!clean(flow.goal)) return "say what the flow is for: its words head every box's ask";
-  if (clean(flow.goal).length > FLOW_LIMITS.goal) return `what the flow is for is ${FLOW_LIMITS.goal} characters at most; this is ${clean(flow.goal).length}`;
+  if (teamChat) return "a team's own chat draws no workflow: draw it in its main chat";
+  if (!clean(flow.goal)) return "say what the workflow is for: its words head every box's ask";
+  if (clean(flow.goal).length > FLOW_LIMITS.goal) return `what the workflow is for is ${FLOW_LIMITS.goal} characters at most; this is ${clean(flow.goal).length}`;
   const steps = flow.steps || [];
-  if (!steps.length) return "a flow needs steps: add a step with a box";
-  if (steps.length > FLOW_LIMITS.steps) return `a flow has ${FLOW_LIMITS.steps} steps at most; this has ${steps.length}`;
+  if (!steps.length) return "a workflow needs steps: add a step with a box";
+  if (steps.length > FLOW_LIMITS.steps) return `a workflow has ${FLOW_LIMITS.steps} steps at most; this has ${steps.length}`;
   const all = boxesOf(flow);
-  if (all.length > FLOW_LIMITS.total) return `a flow has ${FLOW_LIMITS.total} boxes at most; this has ${all.length}`;
+  if (all.length > FLOW_LIMITS.total) return `a workflow has ${FLOW_LIMITS.total} boxes at most; this has ${all.length}`;
   for (const [i, s] of steps.entries()) {
     if (!s.boxes.length) return `step ${i + 1} has no box: add one, or take the step out`;
     if (s.boxes.length > FLOW_LIMITS.boxes) return `a step holds ${FLOW_LIMITS.boxes} boxes at most; step ${i + 1} holds ${s.boxes.length}`;
@@ -404,10 +406,10 @@ export function checkFlow(flow, roster, { teamChat = false, from = 0 } = {}) {
   if (all.length < 2) {
     const b = all[0].box;
     return isMetaBox(b, roster)
-      ? `a flow of one box is a thread: start a thread as ${b.name} instead`
+      ? `a workflow of one box is a thread: start a thread as ${b.name} instead`
       : b.kind === "review"
-        ? "a flow of your review alone has nothing to review: add the boxes it reads"
-        : `a flow of one box is an ask: ask ${b.name} instead`;
+        ? "a workflow of your review alone has nothing to review: add the boxes it reads"
+        : `a workflow of one box is an ask: ask ${b.name} instead`;
   }
   const stepOf = new Map(all.map((x) => [x.box.id, x]));
   const ids = new Set();
@@ -423,14 +425,14 @@ export function checkFlow(flow, roster, { teamChat = false, from = 0 } = {}) {
       if (typeof box.team === "string" && !card?.meta)
         return `${where}: the team ${box.team} has no orchestrator yet: Filament moves your teams onto orchestrators as it starts, and this one has not moved (its log says why)`;
       if (!card) return strangerWords("agent", box.agent, roster);
-      if (box.meta === true && !card.meta) return `${where}: "${card.name}" (${card.tag}) is now a worker agent, not an orchestrator: update or redraw the flow`;
+      if (box.meta === true && !card.meta) return `${where}: "${card.name}" (${card.tag}) is now a worker agent, not an orchestrator: update or redraw the workflow`;
     }
     if (box.kind !== "review" && !clean(box.words)) return `${where}: say what it is asked`;
     if (clean(box.words).length > FLOW_LIMITS.words) return `${where}: what a box is asked is ${FLOW_LIMITS.words} characters at most; this is ${clean(box.words).length}`;
     if (box.needs.length > FLOW_LIMITS.needs) return `${where}: a box needs ${FLOW_LIMITS.needs} boxes at most; this one needs ${box.needs.length}`;
     for (const n of box.needs) {
       const x = stepOf.get(n);
-      if (!x) return `${where} needs "${n}", which is no box of this flow: name a box by its id`;
+      if (!x) return `${where} needs "${n}", which is no box of this workflow: name a box by its id`;
       if (x.box.id === box.id) return `${where} needs itself: a box needs only boxes before it`;
       if (x.step >= step) return `${where} needs ${x.box.name} (step ${x.step + 1}): a box reads only the results of the steps before its own — move ${x.box.name} up, or ${box.name} down`;
     }
@@ -451,6 +453,32 @@ export function checkFlow(flow, roster, { teamChat = false, from = 0 } = {}) {
       return `step ${i + 1} has ${writers.length} boxes that write (${writers.map((b) => b.name).join(", ")}): two writers side by side change the same files — put them in steps of their own, or draw one Reads only`;
   }
   return null;
+}
+
+/**
+ * A recipe can ask to repeat intervening checks after a revision. Only replay completed, read-only gates.
+ * Never go back across another person's decision or writer, or leave parallel results at the decision stale.
+ * Older workflows keep their original send-back behavior.
+ * @param {Flow} flow @param {FlowBox} from @param {string} to @returns {FlowBox[] | null}
+ */
+export function backChecks(flow, from, to) {
+  if (!flow.recheck) return [];
+  const target = boxOf(flow, to);
+  const at = boxOf(flow, from.id);
+  if (!target || !at || target.step >= at.step || target.box.kind === "review" || target.box.state !== "done") return null;
+  const checks = flow.steps.slice(target.step + 1, at.step + 1).flatMap((s) => s.boxes).filter((b) => b.id !== from.id);
+  if (checks.some((b) => !b.gate || !b.readOnly || (b.state !== "done" && b.state !== "skipped"))) return null;
+  return checks.filter((b) => b.state === "done");
+}
+
+/** The same choices and repeat costs for the person and the agent driving a workflow. @param {Flow} flow @param {FlowBox} from */
+export function backChoices(flow, from) {
+  return from.needs.flatMap((id) => {
+    const target = boxOf(flow, id)?.box;
+    if (!target || target.kind === "review") return [];
+    const checks = backChecks(flow, from, id);
+    return checks ? [{ id, name: target.name, checks: checks.map((b) => b.name) }] : [];
+  });
 }
 
 /** Whether a box lets its flow go past it: done (a gate's verdict go, or gone on past; a review the person went on from), or skipped. @param {FlowBox} box */
@@ -614,13 +642,13 @@ export function flowLine(flow) {
   const i = stepAt(flow);
   const at = i < 0 ? n : i + 1;
   // Driven In place (OA4), it says so while it runs.
-  const name = flow.drives ? "Flow in place" : "Flow";
-  if (flow.state === "draft") return "Flow · drawn, not started";
-  if (flow.state === "done") return `Flow · done, ${n} step${n === 1 ? "" : "s"}`;
-  if (flow.state === "stopped") return `Flow · stopped at step ${at} of ${n}`;
-  if (flow.state === "cut") return `Flow · step ${at} of ${n} · stopped by a restart`;
+  const name = flow.drives ? "Workflow in place" : "Workflow";
+  if (flow.state === "draft") return "Workflow · drawn, not started";
+  if (flow.state === "done") return `Workflow · done, ${n} step${n === 1 ? "" : "s"}`;
+  if (flow.state === "stopped") return `Workflow · stopped at step ${at} of ${n}`;
+  if (flow.state === "cut") return `Workflow · step ${at} of ${n} · stopped by a restart`;
   const asking = boxesOf(flow).find((x) => x.box.state === "asking")?.box;
-  if (flow.state === "holds" && flow.hold?.kind === "driver") return `Flow · step ${at} of ${n} · your agent's turn ended`;
+  if (flow.state === "holds" && flow.hold?.kind === "driver") return `Workflow · step ${at} of ${n} · your agent's turn ended`;
   if (flow.state === "holds" && flow.hold) {
     const b = boxOf(flow, flow.hold.box)?.box;
     return `${name} · step ${at} of ${n} · ${b?.name || "a box"} ${flow.hold.kind === "gate" ? (flow.drives ? "asks your agent or you" : "asks you") : `${b?.state === "failed" ? "failed" : "stopped"}`}`;
@@ -639,7 +667,7 @@ function kindWords(b, roster = null, box) {
     return b.readOnly || (roster && box && !writes(box, roster))
       ? "orchestrator, reads only"
       : b.place?.kind === "worktree"
-        ? `orchestrator, writes in the flow's worktree on branch ${b.place.branch}`
+        ? `orchestrator, writes in the workflow's worktree on branch ${b.place.branch}`
         : b.place
           ? "orchestrator, writes in the folder"
           : roster
@@ -726,7 +754,7 @@ export function endEnvelope(flow) {
   const steps = flow.steps.length;
   const ended = [`${of("done")} of ${boxes.length} box${boxes.length === 1 ? "" : "es"} done`, ...(of("failed") ? [`${of("failed")} failed`] : []), ...(of("skipped") ? [`${of("skipped")} skipped`] : []), ...(of("stopped") ? [`${of("stopped")} stopped`] : [])];
   const title = lineOf(flow.title, 80);
-  return { description: `the flow "${title}"`, sender: `the developer's flow "${title}"`, subject: `it is done, ${steps} step${steps === 1 ? "" : "s"}: ${ended.join(", ")}`, via: "flow" };
+  return { description: `the workflow "${title}"`, sender: `the developer's workflow "${title}"`, subject: `it is done, ${steps} step${steps === 1 ? "" : "s"}: ${ended.join(", ")}`, via: "flow" };
 }
 
 /** Whether a delivery's text is a flow's start's notice (`startNotice`): the person's row says it rode with them. @param {unknown} text */
@@ -871,7 +899,7 @@ export function newsOf(mark, flow) {
   if (flow.state === "holds" && flow.hold && (hold !== mark.hold || mark.state !== "holds")) {
     const b = boxOf(flow, flow.hold.box)?.box;
     if (flow.hold.kind === "gate" && b) {
-      const needs = b.needs.map((n) => boxOf(flow, n)?.box).filter((x) => !!x && x.kind !== "review").map((x) => `${/** @type {FlowBox} */ (x).id} (${/** @type {FlowBox} */ (x).name})`);
+      const needs = backChoices(flow, b).map((x) => `${x.id} (${x.name})${x.checks.length ? `, also repeating ${listed(x.checks)}` : ""}`);
       lines.push(`The flow waits at ${b.name} (${b.id}): decide — "do": "go" goes on past it; "do": "back" with "to" sends a box it needs back with your why (${listed(needs) || "none"}), and the gate reads again — or leave it to the person, and say so in your reply.`);
       short.push(`waits at ${b.name}`);
     } else if (b) {
@@ -896,7 +924,7 @@ export function newsOf(mark, flow) {
   const at = flow.state === "done" ? `all ${n} steps` : `step ${i < 0 ? n : i + 1} of ${n}`;
   return {
     text: [`${FLOW_NEWS_HEAD}, "${lineOf(flow.title, 200)}" (${at}):`, ...lines.map((l) => `- ${l}`), "]", ...(blocks.length ? ["", blocks.join("\n\n")] : [])].join("\n"),
-    short: lineOf(`the flow "${lineOf(flow.title, 60)}": ${short.join(" · ") || "it moved"}`, 200),
+    short: lineOf(`the workflow "${lineOf(flow.title, 60)}": ${short.join(" · ") || "it moved"}`, 200),
   };
 }
 
@@ -919,8 +947,8 @@ export function nowOf(flow) {
   return `${flowLine(flow)}${working.length ? ` — ${working.join(", ")}` : ""}`;
 }
 
-/** How the line ahead of a `/flow` message begins (OA-D6): the page marks the message by it. */
-export const FLOW_ASK_HEAD = "[Filament: the developer typed /flow";
+/** Both composer spellings carry the same flag. The flow tool still calls this request /flow. */
+export const FLOW_ASK_HEAD = "[Filament: the developer requested a workflow with /workflow or its alias /flow";
 
 /**
  * The person's worker agents and orchestrators as the main agent reads them for a draft: each by its tag, its name,
@@ -954,16 +982,16 @@ export function flowAskLine(roster, { off = false } = {}) {
   if (off) {
     /** @type {Record<string, string>} */
     const words = {
-      agent: "this chat's coding agent takes no MCP server over HTTP, and Filament's tools reach a coding agent that way alone, so you cannot draw it. Say so: the person draws it by hand in the Agents tab, under Flows",
-      plain: "this chat is a plain chat, whose model runs no tools, so you cannot draw it. Say so: the person draws it by hand in the Agents tab, under Flows, or runs this chat on Filament's agent loop",
-      words: "this chat's model takes no tools, so you cannot draw it. Say so: the person draws it by hand in the Agents tab, under Flows, or runs this chat on a model that takes tools",
-      none: "Filament keeps no flows here, so you cannot draw it. Say so",
+      agent: "this chat's coding agent takes no MCP server over HTTP, and Filament's tools reach a coding agent that way alone, so you cannot draw it. Say so: the person draws it by hand in the Agents tab, under Workflows",
+      plain: "this chat is a plain chat, whose model runs no tools, so you cannot draw it. Say so: the person draws it by hand in the Agents tab, under Workflows, or runs this chat on Filament's agent loop",
+      words: "this chat's model takes no tools, so you cannot draw it. Say so: the person draws it by hand in the Agents tab, under Workflows, or runs this chat on a model that takes tools",
+      none: "Filament keeps no workflows here, so you cannot draw it. Say so",
     };
-    const why = words[String(off)] || "Filament's flow tool is off in this chat, so you cannot draw it. Say so, and that the chat's settings turn it on (its Tools, Flows)";
-    return `${FLOW_ASK_HEAD}: they ask you to design a flow from their message below (${who} in steps beside this chat), but ${why}; you may describe the steps you would draw.]`;
+    const why = words[String(off)] || "Filament's flow tool is off in this chat, so you cannot draw it. Say so, and that the chat's settings turn it on (its Tools, Workflows)";
+    return `${FLOW_ASK_HEAD}: they ask you to design a workflow from their message below (${who} in steps beside this chat), but ${why}; you may describe the steps you would draw.]`;
   }
   return [
-    `${FLOW_ASK_HEAD}: they ask you to design a flow from their message below (${who} in steps beside this chat) with Filament's flow tool, action "draft". A step's boxes run side by side; a step starts once the step before it is done. Each box has an id and names the boxes it needs ("needs": their ids, only boxes of earlier steps): it is handed their results and the person's words, nothing else. A box is one of their agents or orchestrators ("agent": its tag), or the person's own review ("review": true), which holds the flow until they go on. A gate is a worker agent box with "gate": true: its answer begins with its verdict, and "not yet" holds the flow for the person. Two boxes that write never share a step. In a git project the flow works in a worktree of its own from its first writing orchestrator box on, never in this chat's folder, and nothing of it is merged. Give each step one line on why it is where it is ("why"). Use only the worker agents and orchestrators below; where the message names someone who is not there, pick the nearest or ask the person. Nothing runs from your draft: it stands over their message box for them to change and Start. In your reply, say why each step is where it is.`,
+    `${FLOW_ASK_HEAD}: they ask you to design a workflow from their message below (${who} in steps beside this chat) with Filament's flow tool, action "draft". A step's boxes run side by side; a step starts once the step before it is done. Each box has an id and names the boxes it needs ("needs": their ids, only boxes of earlier steps): it is handed their results and the person's words, nothing else. A box is one of their agents or orchestrators ("agent": its tag), or the person's own review ("review": true), which holds the workflow until they go on. A gate is a worker agent box with "gate": true: its answer begins with its verdict, and "not yet" holds the workflow for the person. Two boxes that write never share a step. In a git project the workflow works in a worktree of its own from its first writing orchestrator box on, never in this chat's folder, and nothing of it is merged. Give each step one line on why it is where it is ("why"). Use only the worker agents and orchestrators below; where the message names someone who is not there, pick the nearest or ask the person. Nothing runs from your draft: it stands over their message box for them to change and Start. In your reply, say why each step is where it is.`,
     rosterWords(roster),
     "]",
   ].join("\n");

@@ -68,14 +68,15 @@ export function cardEl(card, cb = {}, io = {}) {
       ...(card.lines || []).map((/** @type {string} */ l) => mk("div", { class: "card-row" }, mk("span", { class: "card-value" }, String(l)))),
       card.note ? mk("div", { class: "card-row card-note" }, mk("span", { class: "card-value muted" }, String(card.note))) : null);
   }
-  // goal
+  // Historical cards have no revision. Show today's instructions before offering any action on them.
+  const old = card.actions?.some((a) => !/ @[a-f0-9]{24}$/.test(a.command));
   const e = card.estimate || null;
   const rows = [
     mk("div", { class: "card-row" }, mk("span", { class: "card-path" }, "goal"), mk("span", { class: "card-value" }, String(card.text || ""))),
     card.slice ? mk("div", { class: "card-row" }, mk("span", { class: "card-path" }, "slice"), mk("span", { class: "card-value" }, String(card.slice))) : null,
-    e ? mk("div", { class: "card-row" }, mk("span", { class: "card-path" }, "estimate"), mk("span", { class: "card-value" }, `${e.sizeClass || "?"} — ${e.achievableSlice || "no slice proposed"}`)) : null,
+    e ? mk("div", { class: "card-row" }, mk("span", { class: "card-path" }, "estimate"), mk("span", { class: "card-value" }, String(e.sizeClass || "?"))) : null,
     e && Array.isArray(e.assumptions) && e.assumptions.length ? mk("div", { class: "card-row" }, mk("span", { class: "card-path" }, "assumes"), mk("span", { class: "card-value" }, e.assumptions.join("; "))) : null,
-    e && e.firstStep ? mk("div", { class: "card-row" }, mk("span", { class: "card-path" }, "first step"), mk("span", { class: "card-value" }, String(e.firstStep))) : null,
+    e && e.firstStep ? mk("div", { class: "card-row" }, mk("span", { class: "card-path" }, "suggestion"), mk("span", { class: "card-value" }, String(e.firstStep))) : null,
     // Its drive (core/goal-drive.js): its round, or why it halted and what goes on.
     card.drive ? mk("div", { class: "card-row" }, mk("span", { class: "card-path" }, "drive"), mk("span", { class: "card-value" }, String(card.drive))) : null,
     // What the answer said beyond the goal (an estimate not made): the card never hides it.
@@ -85,7 +86,8 @@ export function cardEl(card, cb = {}, io = {}) {
     lead,
     mk("div", { class: "card-title" }, String(card.title || "Goal")),
     ...rows,
-    actions(card.actions));
+    card.instructions ? goalPreviewEl(mk, card.instructions) : null,
+    actions(old ? [{ label: "Review goal", command: "/goal status" }] : card.actions));
 }
 
 /** A value as the card row shows it: null reads "unset", strings and numbers as they are. @param {any} v */
@@ -162,4 +164,11 @@ export function memoryNoteEl(related, cb = {}, io = {}) {
     mk("summary", { class: "card-title" }, line), ...rows, words);
   if (words) toldWords.set(note, words);
   return note;
+}
+
+/** @param {any} mk @param {string} instructions */
+export function goalPreviewEl(mk, instructions) {
+  return mk("details", { class: "goal-preview", "data-key": "instructions" },
+    mk("summary", {}, "Full goal instructions"),
+    mk("div", { class: "goal-instructions" }, instructions));
 }

@@ -314,3 +314,50 @@ test("out of sight, the page starts no animation, and a new block comes without 
   assert.match(timeline, /function arriveOnce\(el\) \{\s+if \(!pageShown\(\)\) return;\s+el\.classList\.add\("arrive"\);/, "a block drawn out of sight: no fade held for the page's return");
   assert.match(timeline, /el\.addEventListener\("animationcancel", done\);/, "a fade the page's hiding stopped leaves its class");
 });
+
+test("a window on another desktop stops only motion, until both the window and its page are back", async () => {
+  const { stillWhileHidden } = await import("../src/ui/harness/lib/page-shown.js");
+  const page = fakeDoc();
+  const reads = pageShownGate(() => page.doc);
+  const marks = new Set();
+  const documentElement = { toggleAttribute: (/** @type {string} */ key, /** @type {boolean} */ on) => void (on ? marks.add(key) : marks.delete(key)) };
+  /** @type {(away: boolean) => void} */
+  let move = () => {};
+  stillWhileHidden({ ...page.doc, documentElement, get visibilityState() { return page.doc.visibilityState; } }, (fn) => {
+    move = fn;
+    move(true);
+  });
+  assert.deepEqual([...marks], ["data-out-of-sight"], "opened on another desktop with a visible document");
+  let delivered = 0;
+  reads.whenShown("live", () => delivered++);
+  assert.equal(delivered, 1, "the page's data gate still follows the document");
+  page.fire();
+  assert.equal(marks.size, 1);
+  page.hide();
+  page.fire();
+  move(false);
+  assert.equal(marks.size, 1, "still minimized");
+  page.show();
+  assert.equal(marks.size, 0);
+  page.hide();
+  page.fire();
+  move(true);
+  page.show();
+  assert.equal(marks.size, 1, "restored on a different desktop");
+  move(false);
+  assert.equal(marks.size, 0);
+});
+
+test("a reply finishing out of sight cannot start a sidebar fade through Element.animate", async () => {
+  const { motion } = await import("../src/ui/harness/bar-flight.js");
+  const root = document.documentElement;
+  const before = motion();
+  assert.notEqual(before, "off");
+  root.setAttribute("data-out-of-sight", "");
+  try {
+    assert.equal(motion(), "off");
+  } finally {
+    root.removeAttribute("data-out-of-sight");
+  }
+  assert.equal(motion(), before);
+});

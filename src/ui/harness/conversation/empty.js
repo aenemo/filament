@@ -1,7 +1,7 @@
 // @ts-check
 // The empty / draft state: the greeting,
 // the time-of-day greeting fitted between 20 and 30px and re-evaluated at the next hour boundary, the project
-// chooser row ("Start a new chat in" + the workspace menu: recent folders, Open folder…, Work outside a project; then
+// chooser row ("Start a new chat in" + the workspace menu: No Project, recent folders, Open folder…; then
 // the folder's path and branch, quiet), and the Start (start-board.js; proposal_ux §4.13), a folder chosen or none:
 // its three questions, where the chat works among them (works-in.js, HarnessV4_Git_Plan step 5), its tiles and the
 // first request, asked of the server (`POST /sessions/draft-start`) whenever the held choice, the model or the draft
@@ -13,7 +13,7 @@ import { menu, dialog } from "../lib/ui.js";
 import { api } from "../lib/api.js";
 import { browseFolder, pathExample } from "../lib/folder-browse.js";
 import { greetingAt, msUntilNextGreetingBoundary, workedToday } from "../lib/labels.js";
-import { state, recentFolders, rememberFolder, forgetFolder } from "../state.js";
+import { state, recentFolders, rememberFolder, forgetFolder, startFolder } from "../state.js";
 import { createStartBoard } from "./start-board.js";
 import { createWorksIn } from "./works-in.js";
 import { whose } from "../lib/words.js";
@@ -27,17 +27,22 @@ const keyOf = (p) => String(p ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, 
  * The project each folder stands in, as the server last said it (`POST /memory/projects/of`): a worktree's folder stands
  * in its main folder's project (HarnessV4_Git_Plan GW-D46), as the left bar groups its chats; null where it could not
  * say. Folder key → answer.
- * @type {Map<string, { id: string, cwd: string, name: string } | null>}
+ * @type {Map<string, { id: string, cwd: string, name: string, outside?: boolean } | null>}
  */
 const standing = new Map();
 /** The folders one ask names at most: the server reads 64. */
 const OF_PER_ASK = 64;
 
+/** @param {string} folder */
+const outside = (folder) => {
+  if (!folder) return true;
+  return !startFolder(folder) || !!standing.get(keyOf(folder))?.outside;
+};
+
 /**
  * The folder of the project a folder stands in, where that is another folder — a worktree's main folder, as the left
  * bar groups its chats (GW-D46) —, as the page knows it: the list's project for a chat in that folder, else the
- * server's last word (`standing`). Null where it is the folder itself or none; undefined where neither has said. A new
- * chat with no folder named opens there (app.js `newChat`).
+ * server's last word (`standing`). Null where it is the folder itself or none; undefined where neither has said.
  * @param {string} folder
  * @returns {string | null | undefined}
  */
@@ -70,7 +75,11 @@ export async function readStanding(paths) {
     } catch {}
     if (!Array.isArray(said)) continue;
     const answers = said;
-    part.forEach((p, j) => standing.set(keyOf(p), answers[j] || null));
+    part.forEach((p, j) => {
+      const row = answers[j] || null;
+      if (row?.outside) state.outsideProject = row;
+      standing.set(keyOf(p), row);
+    });
   }
 }
 
@@ -79,8 +88,8 @@ export async function readStanding(paths) {
  * (GW-D46) — is that project's row, named as the bar names it; one it could not say stays as it is. In the folders'
  * order, each project once.
  * @param {{ cwd: string, name: string }[]} folders  `knownFolders`
- * @param {(cwd: string) => { id: string, cwd: string } | null | undefined} standsIn
- * @param {readonly { id?: string, name?: string }[]} projects  the archive's projects the bar lists
+ * @param {(cwd: string) => { id: string, cwd: string, outside?: boolean } | null | undefined} standsIn
+ * @param {readonly { id?: string, name?: string, outside?: boolean }[]} projects  the archive's projects the bar lists
  * @returns {{ cwd: string, name: string }[]}
  */
 export function projectRows(folders, standsIn, projects) {
@@ -96,6 +105,7 @@ export function projectRows(folders, standsIn, projects) {
     if (seen.has(k)) continue;
     seen.add(k);
     const listed = p ? projects.find((x) => x?.id === p.id) : null;
+    if (p?.outside || listed?.outside) continue;
     out.push({ cwd, name: listed?.name || (keyOf(f.cwd) === k ? f.name : "") });
   }
   return out;
@@ -113,7 +123,7 @@ export function knownFolders() {
   const seen = new Set();
   const push = (cwd, name = "") => {
     const f = String(cwd || "").trim();
-    const key = f.toLowerCase();
+    const key = keyOf(f);
     if (!f || seen.has(key)) return;
     seen.add(key);
     out.push({ cwd: f, name: String(name || "").trim() });
@@ -121,7 +131,7 @@ export function knownFolders() {
   for (const p of state.projects || []) push(p.cwd, p.name);
   for (const f of recentFolders()) push(f);
   for (const s of state.sessions || []) push(s.cwd);
-  return out;
+  return out.filter((f) => !outside(f.cwd));
 }
 
 /**
@@ -196,8 +206,8 @@ export function createEmptyState(cb) {
   };
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(fit).observe(greet);
 
-  const chipLabel = h("span", { class: "chooser-label" }, "Choose a project");
-  const chipIcon = h("span", { class: "chooser-ic", html: ICONS.folder });
+  const chipLabel = h("span", { class: "chooser-label" }, "No Project");
+  const chipIcon = h("span", { class: "chooser-ic", html: ICONS.messageCircle });
   const chip = h("button", { class: "chooser-chip", type: "button" },
     chipIcon, chipLabel, h("span", { class: "chooser-chev", html: ICONS.chevronDown }));
 
@@ -228,7 +238,9 @@ export function createEmptyState(cb) {
         asking.add(k);
         void readStanding([folder]).then(() => {
           asking.delete(k);
-          if (standing.has(k) && keyOf(cb.getFolder()) === k) paintChip();
+          if (!standing.has(k) || keyOf(cb.getFolder()) !== k) return;
+          if (outside(folder)) paint();
+          else paintChip();
         });
       }
       return null;
@@ -238,7 +250,7 @@ export function createEmptyState(cb) {
   };
   const paintChip = () => {
     const c = cb.chatOf?.();
-    chip.disabled = !!(c?.making && c.worksIn?.repositories);
+    chip.disabled = !!(c?.making && (!c.cwd || c.worksIn?.repositories));
     // A view-only device's page starts no chat: the chooser goes, and the words say why.
     const ro = viewOnly();
     chooser.classList.toggle("hidden", ro);
@@ -248,12 +260,13 @@ export function createEmptyState(cb) {
       paintKept();
       return;
     }
-    const folder = cb.getFolder();
+    const current = cb.getFolder();
+    const folder = outside(current) ? "" : current;
     // A worktree's folder is named by its project, as the bar groups its chats; the sentence beside says the folder.
     const above = folder ? projectAbove(folder) : null;
-    chipLabel.textContent = !folder ? "Choose a project" : above ? (state.projects || []).find((x) => x?.id === above.id)?.name || above.name || leafOf(above.cwd) : leafOf(folder);
+    chipLabel.textContent = !folder ? "No Project" : above ? (state.projects || []).find((x) => x?.id === above.id)?.name || above.name || leafOf(above.cwd) : leafOf(folder);
     setHtml(chipIcon, folder ? ICONS.folder : ICONS.messageCircle);
-    chip.title = folder || "No project: the chat works in Everything, a folder of Filament's own";
+    chip.title = folder || "No Project uses Everything, a folder of Filament's own";
     const sp = folder ? cb.spaceOf?.(above?.cwd || folder) || null : null;
     spaceLine.hidden = !sp;
     paintKept();
@@ -315,33 +328,34 @@ export function createEmptyState(cb) {
       const standsIn = (/** @type {string} */ cwd) => standing.get(keyOf(cwd));
       const projects = projectRows(folders, standsIn, state.projects || []);
       // The project the chooser's folder stands in is the one ticked, a worktree's too; choosing it keeps the folder.
-      const here = current ? keyOf(standsIn(current)?.cwd || current) : "";
+      const unscoped = outside(current);
+      const here = keyOf(standsIn(current)?.cwd || projectFolderOf(current) || current);
       return [
         { type: "node", node: searchRow },
+        {
+          type: "check",
+          key: "outside",
+          label: "No Project",
+          desc: "In Everything, a folder of Filament's own",
+          icon: "messageCircle",
+          checked: unscoped,
+          onClick: () => cb.setFolder(""),
+        },
         ...projects.map((f) => ({
           type: "check",
           key: keyOf(f.cwd),
           label: f.name || leafOf(f.cwd),
           desc: [f.name ? f.cwd : "", alsoOnWords(f.cwd)].filter(Boolean).join(" · ") || undefined,
           icon: "folder",
-          checked: keyOf(f.cwd) === here,
+          checked: !unscoped && keyOf(f.cwd) === here,
           onClick: () => {
-            if (keyOf(f.cwd) !== here) cb.setFolder(f.cwd);
+            if (unscoped || keyOf(f.cwd) !== here) cb.setFolder(f.cwd);
           },
         })),
         projects.length ? null : { type: "node", node: h("div", { class: "chooser-empty" }, "No projects yet. Open a folder below to make one.") },
         ...machineItems(),
         { type: "separator" },
         { key: "open", label: "Open folder…", icon: "folderPlus", onClick: () => openFolderDialog() },
-        {
-          type: "check",
-          key: "outside",
-          label: "Work outside a project",
-          desc: "In Everything, a folder of Filament's own",
-          icon: "messageCircle",
-          checked: !current,
-          onClick: () => cb.setFolder(""),
-        },
       ].filter((x) => x !== null);
     };
     const m = menu(items(), { anchor: chip, side: "top", align: "start", width: 288 });
@@ -390,7 +404,7 @@ export function createEmptyState(cb) {
         .catch(() => {});
     if (!folders.length) return;
     // Ghosts out: a folder that left the disk (a project deleted under it, the folder itself deleted) is dropped
-    // and forgotten, not offered — and a chip pointing at one is cleared. Beside it, where each folder stands: a
+    // and forgotten. Leave the draft's choice alone. The send offers a picker if its folder is still missing. A
     // worktree's folder is its repository's project, one row (GW-D46), as the bar shows its chats.
     const paths = folders.map((f) => f.cwd);
     const currentBefore = cb.getFolder();
@@ -402,9 +416,6 @@ export function createEmptyState(cb) {
       const gone = folders.filter((_, i) => r.ok[i] === false);
       for (const g of gone) forgetFolder(g.cwd);
       if (gone.length) folders = folders.filter((f) => !gone.includes(f));
-      // The folder chosen now, which may be another than at the press: one chosen meanwhile is left alone.
-      const current = cb.getFolder();
-      if (current && gone.some((g) => g.cwd === current)) cb.setFolder("");
     }
     if (!m.el.isConnected) return;
     m.set(items());
@@ -529,7 +540,7 @@ export function createEmptyState(cb) {
   // Where in the folder's repository the chat works (HarnessV4_Git_Plan step 5): the Start's second question, and the
   // folder's path and branch in the sentence. A choice moves what the Start board weighs (GWC-118).
   // Run on sends the folder Works in names: its chip reads that folder's machines.
-  const worksIn = createWorksIn({ chat: () => cb.chatOf?.() || null, folder: () => cb.getFolder(), text: () => cb.start?.text() || "", model: () => cb.start?.mainModel() || "", ready: () => cb.start?.ready?.(), changed: () => (ask(0), paintRunOn()) });
+  const worksIn = createWorksIn({ chat: () => cb.chatOf?.() || null, folder: () => startFolder(cb.getFolder()), text: () => cb.start?.text() || "", model: () => cb.start?.mainModel() || "", ready: () => cb.start?.ready?.(), changed: () => (ask(0), paintRunOn()) });
   const chooser = h("div", { class: "chooser" }, h("span", { class: "chooser-lead" }, "Start a new chat in"), chip, runOnLead, runOnChip, worksIn.where);
   const el = h("div", { class: "empty-chat" },
     greet,
@@ -590,7 +601,7 @@ export function createEmptyState(cb) {
   };
   const load = async () => {
     const c = chat();
-    const folder = cb.getFolder();
+    const folder = startFolder(cb.getFolder());
     // A view-only device's page starts nothing: no Start, and nothing asked that the server would refuse it. With no
     // folder chosen the Start stands too (the owner's of 11-09: it showed nothing): the body says the chat works outside
     // a project, and the server weighs Everything's start.
@@ -606,13 +617,13 @@ export function createEmptyState(cb) {
     } catch (/** @type {any} */ e) {
       // Said on the board, shown even before its first answer: its questions stand, the tiles wait. A page that
       // turned view-only meanwhile shows no Start at all.
-      if (mine === asked && chat() === c && !viewOnly()) {
+      if (mine === asked && chat() === c && startFolder(cb.getFolder()) === folder && !c.chainId && !viewOnly()) {
         board.failed(String(e?.message || e));
         showBoard();
       }
       return;
     }
-    if (mine !== asked || chat() !== c || cb.getFolder() !== folder || c.chainId || viewOnly()) return; // moved on while this loaded
+    if (mine !== asked || chat() !== c || startFolder(cb.getFolder()) !== folder || c.chainId || viewOnly()) return; // moved on while this loaded
     board.paint(d);
     showBoard();
   };

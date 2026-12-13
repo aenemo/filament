@@ -163,7 +163,7 @@ test("a lane is split only from a name no family holds whole", () => {
 });
 
 test("Use the defaults unsets only what the session's own layer holds, and puts a family of ids back on its plain member", () => {
-  assert.deepEqual(TUNING_PATHS, ["model.effort", "model.fast", "model.flex", "model.window", "model.thinking.budget"]);
+  assert.deepEqual(TUNING_PATHS, ["model.effort", "model.fast", "model.flex", "model.codexSpeed", "model.window", "model.thinking.budget"]);
   const r = planReset(opus(), { eff: { name: "claude-opus-5-5" }, own: new Set(["model.effort", "model.fast", "loop.permissions"]) });
   assert.deepEqual(r, { name: "claude-opus-5-5", patch: null, unset: ["model.effort", "model.fast"] });
   const g = planReset(gpt(), { eff: { name: "gpt-9-high-fast" }, own: new Set() });

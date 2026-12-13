@@ -18,6 +18,9 @@ test("commands catalog: every group, the configured words, and the markdown", ()
   assert.match(md, /^# Commands you can type into a chat/);
   assert.doesNotMatch(md, /\| `\/(turns|view|trim)\b/); assert.match(md, /\| `\/compact` \|/);
   assert.ok(md.split("\n").length > 40);
+  assert.match(md, /\/goal accept.*original (?:requirements|restrictions)/);
+  assert.match(md, /\/goal slice <text>.*first step/);
+  assert.match(md, /\/goal status.*full instructions/);
 });
 
 // (fails before: yes — the owner's rule of 10-31: the catalogue offered `@mem attach`, which filed a client's chat under

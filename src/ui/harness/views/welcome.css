@@ -1,4 +1,4 @@
-/* The welcome tour (views/welcome.js): a sheet in the window's middle — its ten steps on a rail at the left, each
+/* The welcome tour (views/welcome.js): a sheet in the window's middle — its steps on a rail at the left, each
    with what it set under its name, the step's page beside it, scrolling on its own; a narrow window puts the rail on
    top as a row of numbers. */
 .zc-sheet-overlay:has(> .wel-sheet) { align-items: center; justify-content: center; }
@@ -54,7 +54,6 @@
 /* A row's longer words on a line of their own, under its switch. */
 .wel-row-state > .wel-hint-line { flex-basis: 100%; }
 .wel-signed-in .wel-row-state { color: var(--color-sys-green, #30d158); }
-.wel-warn .wel-row-state { color: var(--color-sys-orange, #ff9f0a); }
 .wel-hint { font-size: 12.5px; color: var(--aq-label-2); }
 .wel-tick { margin: 0; flex: none; }
 .wel-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--aq-tint) 9%, transparent); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; color: var(--aq-label-2); white-space: nowrap; }
@@ -71,7 +70,7 @@
 .wel-said { margin: 0; min-height: 18px; font-size: 13px; color: var(--aq-label-2); }
 .wel-said.ok { color: var(--color-sys-green, #30d158); }
 .wel-said.bad { color: var(--color-sys-red, #ff453a); }
-/* What can answer, on Connect a model: green once something does. */
+/* What can answer, on both connection pages. */
 .wel-status { padding: 10px 14px; border-radius: 12px; border: 1px solid var(--aq-hairline); font-size: 13px; line-height: 1.45; color: var(--aq-label-2); }
 .wel-status.ok { border-color: color-mix(in srgb, var(--color-sys-green, #30d158) 45%, transparent); background: color-mix(in srgb, var(--color-sys-green, #30d158) 8%, transparent); color: var(--aq-label); }
 .wel-status.warn { border-color: color-mix(in srgb, var(--color-sys-orange, #ff9f0a) 45%, transparent); background: color-mix(in srgb, var(--color-sys-orange, #ff9f0a) 8%, transparent); color: var(--aq-label); }
@@ -186,4 +185,13 @@ label.wel-pick-agent { cursor: pointer; }
   .wel-main { padding: 16px 16px 20px; }
   .wel-pillars, .wel-modes { grid-template-columns: minmax(0, 1fr); }
   .wel-row-name { flex-basis: 120px; }
+}
+@media (max-width: 500px) {
+  :is(.wel-agents, .wel-keys, .wel-summary) .wel-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; overflow-wrap: anywhere; }
+  :is(.wel-agents, .wel-keys, .wel-summary) .wel-row > :is(.wel-row-name, .wel-row-state) { grid-column: 1; }
+  :is(.wel-agents, .wel-summary) .wel-row > .zc-btn { grid-column: 2; grid-row: 1 / 3; }
+  .wel-keys .prov-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
+  .wel-keys .prov-tiles > .prov-ptile { grid-column: auto; }
+  .wel-keys .prov-tiles > .prov-ptile.is-wide { grid-column: 1 / -1; }
+  .wel-keys .prov-ptile-name { white-space: normal; overflow-wrap: anywhere; }
 }

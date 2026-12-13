@@ -68,6 +68,8 @@
  *   begins or goes on in keeps (the archive's `sends`) — how a page whose reply's head never came knows its turn
  * @property {boolean} [brief]  a session turn's: its message is a thread's brief (core/threads.js), Filament's own —
  *   the turn it begins is marked so (the archive's `brief`), none of the person's to quote
+ * @property {(goal: import("../../services/memory/goal.js").Goal, drive: import("../../core/goal-drive.js").Drive) => string} [goalRoundProblem]  can the command start a round?
+ * @property {(instructions: string | null) => string} [checkGoal]  an automatic round checks its instructions before dispatch
  * @property {import("../../core/turn-by.js").TurnBy | null} [by]  a session turn's: who began it where it is not the
  *   person (core/turn-by.js) — the turn it begins is marked so (the archive's `by`), none of the person's to quote
  * @property {{ upstream: string, sessionId: string, agent: string, tasks: any[], place?: number | null } | null} [ownCycle]  a session turn of
@@ -77,6 +79,8 @@
  * @property {(() => number | null) | null} [lineNow]  a session turn on a coding agent: the session's compaction line as
  *   its settings say it now, in tokens of the window its agent's line is drawn from, read at each of the agent's steps
  *   (adapters/agents/acp/room-step.js); null where no window is known
+ * @property {import("../sessions/account-route.js").AccountRoute} [accountRoute]  the chat's automatic choice, local to this send
+ * @property {import("../../core/routing.js").WorkerSpeed} [workerSpeed]  for this worker message alone, outside the chat’s settings and prompt
  * @property {SwitchHook | null} [switching]  a session turn's: the change of its chat's model or effort made while it
  *   runs (sessions/service.js `switchHook`, the owner's of 12-05)
  * @property {string | null} [lastEndedOn]  a session turn of Filament's own loop: the name the newest turn its history holds
@@ -108,6 +112,7 @@
  * `soFar(read)`: the turn hands over, once, how to read what it holds so far (`SwitchSoFar`), for what a change weighs it
  * at while it runs (service.js `switchWeights`); `read` answers null while it holds nothing yet.
  * @typedef {{ now: () => TurnSwitchTo | null, asked: () => boolean, switched: (id: number) => boolean, cannot: (id: number, why: string) => boolean,
+ *   reserved?: { upstream: string | null, pictures: boolean }, attach?: (mailbox: import("../../services/runs.js").Mailbox) => void,
  *   moving?: (id: number) => string | null, soFar?: (read: () => SwitchSoFar | null) => void }} SwitchHook
  */
 
@@ -185,6 +190,8 @@
  * @property {import("../../core/tokens.js").BlockWeights | null} [weights]  a call of Filament's own that sent its body as
  *   it is (internal-call.js `sentThrough`): the keeper that weighs the body's blocks by what the blocks they copy
  *   weighed (tokens.js `namedCopies`); null for any other request
+ * @property {string | null} [reservedUpstream]  only this upstream may take a round carrying a held message
+ * @property {WeakRef<object>} [forkSettings]  connection and routing settings of a side question's parent
  * @property {import("../../services/house.js").SetAside} setAside  what a client's request sent that only a house call
  *   may carry: the headers dropped, and the Filament user agent kept only as unverified
  * @property {boolean} [reads]  whether the caller reaches every session's memory (`readsEverySession`; a house call, as

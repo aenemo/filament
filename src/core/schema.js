@@ -18,6 +18,7 @@ const group = (doc, fields) => ({ _doc: doc, ...fields });
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 /** The efforts a sub-agent may be asked to run at (HarnessV4_Tasks E23-D5): a level, or `model` — none set, its model's own. */
 export const SUBAGENT_EFFORTS = Object.freeze(["model", ...EFFORT_LEVELS]);
+export const CODEX_SPEEDS = Object.freeze(["inherit", "standard", "fast"]);
 /**
  * The most a sub-agent's compaction line reaches by default, in tokens (`agentLoop.subagents.lineMost`): where its work
  * stays sharp and a round's cost stays reasonable (the owner's word of 11-02: "the sweet spot i have found ... is 400K").
@@ -697,6 +698,12 @@ export const ACP = group(
       "Turned off in the harness's Settings → Coding agents.",
       "Set with `enabled` off on every account of the agent by *Turn off* there, and cleared by *Turn on*: its models leave the picker, its accounts and their logins are kept, and the console's *Detect installed agents* never turns it back on. An upstream turned off by hand (its `enabled` alone) is one detection turns on again when its program is found.",
     ),
+    shareWorkerHistory: p(
+      "boolean",
+      false,
+      "Allow Codex workers to appear in this account's personal history.",
+      "Workers need saved threads for follow-ups. Filament blocks shared history by default. For separate history, add an account in Settings → Coding agents and sign in. Pick its model in the chat's Agents tab under Agents run on. Launch and per-card choices take priority. Plain chat plan tasks use the chat model. Turning this on allows workers in your personal Codex Recents. Changing it leaves existing history alone.",
+    ),
     accountOff: p(
       "boolean",
       false,
@@ -1055,7 +1062,7 @@ export const UPSTREAM = group("An upstream is a place requests are forwarded to.
     "map",
     {},
     "This upstream's model cards: each model's prices (USD per million tokens), what it can do here — reasoning levels, fast mode, extended thinking, context windows, output ceiling, tools. How many agents run on a model at once is `agentLoop.subagents.slots`.",
-    "Set them on the Upstreams page: each model's **tune** sheet sets what it can do and, under Pricing, its list price (the same model often costs and behaves differently at different providers). A model whose variants are ids of their own is tuned on its family's base row, which covers every id it starts. Keys are model names or prefixes as this upstream spells them. Every field is optional, and every one you leave out comes from the next source that knows: the provider's own model listing (captured by Refresh — Anthropic's states each model's reasoning levels, thinking, window and output ceiling; OpenRouter-style listings state windows), then the Rules page, then Filament's built-in knowledge. The harness's model picker offers exactly what this resolves to, and requests are shaped by the same answer. When the provider itself states what it charged (xAI does), that figure is used instead of any price here. `contextTokens` is the model's standard context window at THIS provider: every request record judges its fit by it (nothing is ever reshaped to fit), /autofit fits a session to it, and a summary's slices are sized with it. `windows` lists the other windows a session may choose (the harness's Context window control; `[]` = the standard one only) — windows the same name takes; a provider that sells each window as a name of its own (Kimi's `k3` at 1M beside `k3-256k`) needs none, since the picker folds those names into one model with a Context window choice, and `windowMultipliers` on the family's row says what each of those windows costs against the cheapest, window tokens → multiplier (`{\"1000000\": 2}`: the 1M window at twice; on a plan, twice the quota), shown beside the window in the picker. `maxOutputTokens` is the model's maximum output: sessions and agent turns without their own max_tokens use it; left out, what the provider's listing states or a refusal of a larger request named (Filament remembers that one for the model here, and its own call goes again within it), else 128,000. `efforts` lists the reasoning levels the model takes (`low`, `medium`, `high`, `xhigh`, `max`; `[]` = it takes no effort field, which is then removed) and `effortDefault` the level the provider uses when none is sent. `fast` says whether the model has a fast mode here, `fastMultiplier` what it costs against the standard price (or how much faster it spends a subscription's quota; Anthropic's is 2), and `fastParams` the request fields that ask for it on an OpenAI-format provider — xAI and OpenAI take `{\"service_tier\": \"priority\"}`, and the reply's own tier decides whether the request is billed fast. On the Anthropic wire fast mode is `speed: \"fast\"` with its beta and needs no fields. `flex` says whether the model has a flex tier here (a provider's cheaper, slower processing; OpenAI-format wires only), `flexMultiplier` what it costs against the standard price (above 0, at most 1: 0.5 = half), and `flexParams` the request fields that ask for it — OpenAI takes `{\"service_tier\": \"flex\"}`. A flex request bills at the multiplier only when the reply says it was served on that tier. `longPrompt` is a second price card for a model priced by the length of its prompt: `{\"over\": 100000, \"input\": 0.5, \"output\": 2.5, \"cacheRead\": 0.05, \"cacheWrite\": 0.625}` bills a request whose prompt (new input, cache reads and cache writes) is longer than `over` tokens at those prices; a coding agent's turn, which is one record for many requests, is billed at the row's own. `thinking` says whether the model takes extended thinking (Anthropic wire; off removes the field). `tools` says whether the model takes tools (left out: what the provider's listing states — OpenRouter's and Mistral's do — else yes; a coding agent brings its own and ignores it): off, Filament's own agent runs it in words only, with no tools offered and its prompt saying why, memory offers it none of its tools, and the Assistant refuses it; a client's own tools are always sent as the client sent them. `maxConcurrency`, where an older configuration has one, is kept as written and caps nothing: how many agents a model runs at once at a source is its limit on its row under Settings › Providers (`agentLoop.subagents.slots`), lowered for a while by a provider's 429; its calls hold to what the provider showed, a 429's and its rate-limit headers'.",
+    "Set them on the Upstreams page: each model's **tune** sheet sets what it can do and, under Pricing, its list price (the same model often costs and behaves differently at different providers). A model whose variants are ids of their own is tuned on its family's base row, which covers every id it starts. Keys are model names or prefixes as this upstream spells them. Every field is optional, and every one you leave out comes from the next source that knows: the provider's own model listing (captured by Refresh — Anthropic's states each model's reasoning levels, thinking, window and output ceiling; OpenRouter-style listings state windows), then the Rules page, then Filament's built-in knowledge. The harness's model picker offers exactly what this resolves to, and requests are shaped by the same answer. When the provider itself states what it charged (xAI does), that figure is used instead of any price here. `contextTokens` is the model's standard context window at THIS provider: every request record judges its fit by it (nothing is ever reshaped to fit), /autofit fits a session to it, and a summary's slices are sized with it. `windows` lists the other windows a session may choose (the harness's Context window control; `[]` = the standard one only) — windows the same name takes; a provider that sells each window as a name of its own (Kimi's `k3` at 1M beside `k3-256k`) needs none, since the picker folds those names into one model with a Context window choice, and `windowMultipliers` on the family's row says what each of those windows costs against the cheapest, window tokens → multiplier (`{\"1000000\": 2}`: the 1M window at twice; on a plan, twice the quota), shown beside the window in the picker. `maxOutputTokens` is the model's maximum output: sessions and agent turns without their own max_tokens use it; left out, what the provider's listing states or a refusal of a larger request named (Filament remembers that one for the model here, and its own call goes again within it), else 128,000. `efforts` lists the reasoning levels the model takes (`low`, `medium`, `high`, `xhigh`, `max`; `[]` = it takes no effort field, which is then removed) and `effortDefault` the level the provider uses when none is sent. `fast` says whether the model has a fast mode here, `fastMultiplier` what it costs against the standard price (or how much faster it spends a subscription's quota; Anthropic's is 2), and `fastParams` the request fields that ask for it on an OpenAI-format provider — xAI and OpenAI take `{\"service_tier\": \"priority\"}`, and the reply's own tier decides whether the request is billed fast. On the Anthropic wire fast mode is `speed: \"fast\"` with its beta and needs no fields. `flex` says whether the model has a flex tier here (a provider's cheaper, slower processing; OpenAI-format wires only), `flexMultiplier` what it costs against the standard price (above 0, at most 1: 0.5 = half), and `flexParams` the request fields that ask for it — OpenAI takes `{\"service_tier\": \"flex\"}`. A flex request bills at the multiplier only when the reply says it was served on that tier. `longPrompt` is a second price card for a model priced by the length of its prompt: `{\"over\": 100000, \"input\": 0.5, \"output\": 2.5, \"cacheRead\": 0.05, \"cacheWrite\": 0.625}` bills a request whose prompt (new input, cache reads and cache writes) is longer than `over` tokens at those prices; a coding agent's turn, which is one record for many requests, is billed at the row's own. `thinking` says whether the model takes extended thinking (Anthropic wire; off removes the field). `tools` says whether the model takes tools (left out: what the provider's listing states — OpenRouter's and Mistral's do — else yes; a coding agent brings its own and ignores it): off, Filament's own agent runs it in words only, and its prompt says why. Memory offers it no tools. A client's own tools are always sent as the client sent them. `maxConcurrency`, where an older configuration has one, is kept as written and caps nothing: how many agents a model runs at once at a source is its limit on its row under Settings › Providers (`agentLoop.subagents.slots`), lowered for a while by a provider's 429; its calls hold to what the provider showed, a 429's and its rate-limit headers'.",
     {
       itemShape: {
         input: "number",
@@ -1087,7 +1094,7 @@ export const UPSTREAM = group("An upstream is a place requests are forwarded to.
     "array",
     [],
     "Model names (as the upstream spells them) to keep out of the advertised list.",
-    "Toggle them on the Upstreams page. Hidden names still work when an agent asks for them by name; they are just not offered in pickers (/v1/models, Playground, Assistant).",
+    "Toggle them on the Upstreams page. Hidden names still work when an agent asks for them by name; they stay out of /v1/models and the Playground picker.",
     { itemType: "string" },
   ),
   rules: p(
@@ -1294,7 +1301,7 @@ export const TRAFFIC_SOURCES = {
   assistant: {
     label: "Console assistant",
     short: "assistant",
-    hint: "Filament's own assistant answering a question you asked in the console.",
+    hint: "An earlier version of the console answered a configuration question.",
   },
   housekeeping: {
     label: "Housekeeping",
@@ -1376,7 +1383,7 @@ export const OBSERVABILITY = group("What is recorded per request.", {
   storeInternalBodies: p(
     "boolean",
     false,
-    "Also keep the bodies of Filament's OWN model calls: memory learning, recall rewriting, summary slices, compaction summaries, the memory engine, the console's assistant and health pings.",
+    "Also keep the bodies of Filament's OWN model calls: memory learning, recall rewriting, summary slices, compaction summaries, the memory engine and health pings.",
     "Off by default. Those calls carry learning and summary **prompts**, which contain your conversation text, and Traffic lists them beside your clients' requests, so they would be one click away. With this off they stay metadata-only — model, tokens, timings, cost, the purpose and every change applied — and the drawer says why a body is absent. Turn it on only while debugging one of Filament's own calls.",
   ),
   tokenCalibration: p(
@@ -1795,6 +1802,12 @@ export const CONFIG_SCHEMA = group("Filament configuration.", {
         "Your defaults for sessions.",
         "What a session takes where it has not chosen its own, in the session settings' own words (`{ context: { compaction: { thresholdPercent: 70 } } }`): the harness's Settings › Context writes it. It lies over the dashboard's rules where both name a setting, and under a session's own choice. It never carries one session's own state (its model). Outside clients' requests keep following the rules.",
       ),
+      accountPriorities: p(
+        "map",
+        {},
+        "Approved account order for each coding agent on this machine.",
+        "List connection IDs in order of preference, for example `{\"codex\":{\"order\":[\"codex\",\"codex-work\"]}}`. Renaming an account keeps its place. Adding a connection leaves it out until you include it. A saved order alone never changes a chat's selection or routes. Set `returnToPrimary` to true to return at a turn boundary after a fresh plan reading confirms room. Otherwise the chat stays on its current eligible account. Automatic API billing and plans with extra spending require separate time-limited approval on this host. Restarting clears approval. Only one automatic paid turn can use a connection at a time. Set `onPaymentDenied` to `skip` (default) or `stop`. An optional `monthlyLimitCents` sets a ceiling in whole US cents per UTC calendar month across this order. Current agents cannot bound a turn's cost, so any ceiling blocks all automatic paid use.",
+      ),
       resumeAfterRestart: p(
         "boolean",
         true,
@@ -1883,7 +1896,7 @@ export const CONFIG_SCHEMA = group("Filament configuration.", {
           "list",
           [],
           "How many agents run on each model at once, across every chat.",
-          "Each entry is `{upstream, model, n}`: a source's id (a provider's upstream, or a coding agent's account), the model's name as that source receives it, and how many agents run on it at once, 1 to 64; each model once at each source. A model with no entry has no limit. Every chat's sub-agents share these: a launch takes a free slot, the next row of its list takes it where one is full, a flow's box waits for one where every slot is busy (its card says for what), and others are refused in words. A number counts agents only: Filament's gate on requests holds to what the provider showed, never to this (a price card's `maxConcurrency` caps nothing either). A provider's 429 lowers a model's number for a while; its rate-limit headers count requests a minute, and lower none. Each model's row on Settings › Providers, or on its coding agent's page, writes it.",
+          "Each entry is `{upstream, model, n}`: a source's id (a provider's upstream, or a coding agent's account), the model's name as that source receives it, and how many agents run on it at once, 1 to 64; each model once at each source. A model with no entry has no limit. Every chat's sub-agents share these: a launch takes a free slot, the next row of its list takes it where one is full, a workflow's box waits for one where every slot is busy (its card says for what), and others are refused in words. A number counts agents only: Filament's gate on requests holds to what the provider showed, never to this (a price card's `maxConcurrency` caps nothing either). A provider's 429 lowers a model's number for a while; its rate-limit headers count requests a minute, and lower none. Each model's row on Settings › Providers, or on its coding agent's page, writes it.",
         ),
         lineMost: p(
           "number",
@@ -1952,12 +1965,12 @@ export const CONFIG_SCHEMA = group("Filament configuration.", {
       "The model new chats start on (Settings › General › New chats start on).",
       "Empty: each browser's message box starts on the model it used last. A model named: every new chat starts on it while the picker offers it, on every device and from `filament chat` alike; a chat's own picker still changes it for that chat.",
     ),
-    welcome: group("The welcome tour: ten steps that set Filament up and show what it does.", {
+    welcome: group("The welcome tour has eleven steps. The Coding agents page comes before the optional Bring your own key (BYOK) page.", {
       seen: p(
         "boolean",
         false,
         "The welcome tour was seen.",
-        "Off: the harness opens the welcome tour once, on a data folder whose harness has no chat yet — connecting a coding agent or a key, the model new chats start on and its effort, how the agent asks, memory and its side model, the chats you had in other coding agents, a project folder, the agents, the rest of Filament, and what you set. Finished, skipped or closed, it is on, and the tour opens by itself again only while nothing can answer — no coding agent connected, no model that answers —; else when asked: the command center's Welcome tour, the help menu's, or `/welcome`.",
+        "Off: the harness opens the welcome tour once, on a data folder whose harness has no chat yet — coding agent sign-in, optional provider setup, the model new chats start on and its effort, how the agent asks, memory and its side model, the chats you had in other coding agents, a project folder, the agents, the rest of Filament, and what you set. Finished, skipped or closed, it is on, and the tour opens by itself again only while nothing can answer — no coding agent connected, no model that answers —; else when asked: the command center's Welcome tour, the help menu's, or `/welcome`.",
       ),
       card: p(
         "boolean",

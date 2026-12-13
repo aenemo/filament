@@ -4,7 +4,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keywordsOf, queryOf, signalsOf, projectOf, clientOf, newestUserIndex, messageHash, stripMemoryBlocks, applySystemBlock, applyUserBlock, reattachBlocks, usedInReply, MEMORY_TAG, MemoryBrain, LISTED_KINDS } from "../src/memory-brain.js";
-import { RELATED_HEAD } from "../src/services/memory/brain.js";
+import { goalBlockText } from "../src/services/memory/goal.js";
+import { estimateTokens } from "../src/core/tokens.js";
+import { RELATED_HEAD, goalTokens } from "../src/services/memory/brain.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { world, lineWith } from "./fixtures/memory-world.mjs";
 import { projectIdOf } from "../src/core/project-id.js";
@@ -431,7 +433,7 @@ test("goal: accepting, rewriting and closing one leave every byte sent before â€
     const newest = (x) => String(x.body.messages.at(-1).content);
     const block = (/** @type {string} */ t) => `<${MEMORY_TAG} kind="goal">\n${t}\n</${MEMORY_TAG}>`;
     const goal = { text: "Ship the parser", createdAt: 1, status: "active", estimate: { sizeClass: "days", achievableSlice: "the lexer and the parser, wired", assumptions: [], firstStep: "write the lexer", at: 1, model: "m", requestId: null }, slice: "the lexer and the parser, wired", acceptedAt: 2, closedAt: null };
-    const said = "Goal for this session (set by the developer through Filament; work against this slice, not the wider wish):\nthe lexer and the parser, wired\nSized days. First step: write the lexer";
+    const said = goalBlockText(goal);
 
     const t1 = await send("set up the parser module please");
     const chainId = t1.prep.chain;
@@ -447,13 +449,28 @@ test("goal: accepting, rewriting and closing one leave every byte sent before â€
     svc.setGoal(chainId, { ...goal, slice: "the lexer alone" });
     const tick = await send("", { tick: [{ role: "assistant", content: [{ type: "tool_use", id: "u1", name: "Bash", input: { command: "ls" } }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "u1", content: "src" }] }] });
     keeps(t2, tick, "a tick, the goal changed while its loop ran");
+    assert.equal(tick.prep.goalPlaced, said, "the request still carries the previous goal");
+    assert.notEqual(tick.prep.goalPlaced, tick.prep.goalInForce, "the newly active goal waits for the next message");
     assert.doesNotMatch(JSON.stringify(tick.body.messages.at(-1)), /kind=\\"goal\\"/);
+    const body = { messages: [...history, { role: "user", content: "carry on with the lexer" }] };
+    const unchanged = structuredClone(body);
+    const edited = { ...goal, slice: "the lexer alone" };
+    const measured = goalTokens(edited, "", svc.archive.blocksFor(chainId), body);
+    assert.deepEqual(body, unchanged, "weighing a goal never attaches it to the request");
     const t3 = await send("carry on with the lexer");
     keeps(t2, t3, "the slice rewritten");
-    const now = said.replace("the lexer and the parser, wired", "the lexer alone");
+    const now = goalBlockText({ ...goal, slice: "the lexer alone" });
+    assert.equal(t3.prep.goalPlaced, now);
+    assert.ok(now.includes(goal.text));
+    assert.doesNotMatch(now, /write the lexer/);
     assert.ok(newest(t3).endsWith(block(`The session's goal changed: the one below stands in place of the goal given earlier.\n${now}`)), newest(t3));
+    const note = block(`The session's goal changed: the one below stands in place of the goal given earlier.\n${now}`);
+    assert.equal(measured, estimateTokens(block(said)) + estimateTokens(note), "count the old placement and the change");
+    assert.equal(goalTokens(edited, "", svc.archive.blocksFor(chainId), { messages: history }), measured, "once the change is attached do not count it twice");
+    assert.equal(goalTokens(edited, null, svc.archive.blocksFor(chainId), { messages: [] }), estimateTokens(block(now)), "a fresh window needs only the new pin");
     const t4 = await send("and its tests");
     keeps(t3, t4, "nothing changed");
+    assert.equal(t4.prep.composition.goal, measured, "reattached goal notes still occupy the window");
     assert.doesNotMatch(newest(t4), /kind="goal"/, "said once");
     // A compaction: the system prompt takes the goal in force, and no message says it again.
     const { id: compaction } = svc.archive.addCompaction(chainId, { fromTurn: 1, toTurn: 4, summaryText: "the work so far", kind: "client", method: "summary" });
@@ -517,7 +534,7 @@ test("goal: a sub-agent's run stands on the goal in force as it began; a note th
     const a = { role: "assistant", content: "Done." };
     const block = (/** @type {string} */ t) => `<${MEMORY_TAG} kind="goal">\n${t}\n</${MEMORY_TAG}>`;
     const goal = { text: "Ship the parser", createdAt: 1, status: "active", estimate: { sizeClass: "days", achievableSlice: "the lexer and the parser, wired", assumptions: [], firstStep: "write the lexer", at: 1, model: "m", requestId: null }, slice: "the lexer and the parser, wired", acceptedAt: 2, closedAt: null };
-    const said = "Goal for this session (set by the developer through Filament; work against this slice, not the wider wish):\nthe lexer and the parser, wired\nSized days. First step: write the lexer";
+    const said = goalBlockText(goal);
     const closed = "The session's goal is done (closed by the developer through Filament): the goal given earlier, in the system prompt or on an earlier message, no longer stands.";
     /** @param {any} x */
     const newest = (x) => String(x.body.messages.at(-1).content);
@@ -668,10 +685,11 @@ test("briefing: one built after the system prompt went out rides the message it 
     assert.ok(!o2.body.messages.some((/** @type {any} */ m) => m.role === "system"), "no system message added for it");
     assert.ok(newest(o2).includes(block), newest(o2));
     // A client's own system message after the person's: the goal accepted is said on the person's message all the same.
-    svc.setGoal(o1.prep.chain, { text: "Ship the printer", createdAt: 1, status: "active", estimate: null, slice: "the tree printer", acceptedAt: 2, closedAt: null });
+    const printer = { text: "Ship the printer", createdAt: 1, status: "active", estimate: null, slice: "the tree printer", acceptedAt: 2, closedAt: null };
+    svc.setGoal(o1.prep.chain, printer);
     const o3 = await ask([u("set up the printer module please"), a, u("print the tree"), a, u("and the tests"), { role: "developer", content: "Keep answers short." }], { id: "brief-oai", format: "openai" });
     assert.deepEqual(o3.body.messages.slice(0, 3), o2.body.messages, "every message as it went out");
-    assert.ok(String(o3.body.messages.at(-2).content).endsWith(`<${MEMORY_TAG} kind="goal">\nGoal for this session (set by the developer through Filament; work against this slice, not the wider wish):\nthe tree printer\n</${MEMORY_TAG}>`), String(o3.body.messages.at(-2).content));
+    assert.ok(String(o3.body.messages.at(-2).content).endsWith(`<${MEMORY_TAG} kind="goal">\n${goalBlockText(printer)}\n</${MEMORY_TAG}>`), String(o3.body.messages.at(-2).content));
     assert.equal(o3.body.messages.at(-1).content, "Keep answers short.");
   });
 });

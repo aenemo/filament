@@ -13,8 +13,10 @@ export function conversationKey(upstreamId, cwd, flat, clientId = null) {
   if (clientId)
     return createHash("sha1").update(`${upstreamId}\n${cwd}\nid:${clientId}`).digest("hex").slice(0, 16);
   const firstUser = flat.find((m) => m.role === "user")?.text || "";
+  // A first message that reads like an id must not select a named conversation. Keep all other keys stable.
+  const key = firstUser.startsWith("id:") ? JSON.stringify([upstreamId, cwd, firstUser.slice(0, 2000)]) : `${upstreamId}\n${cwd}\n${firstUser.slice(0, 2000)}`;
   return createHash("sha1")
-    .update(`${upstreamId}\n${cwd}\n${firstUser.slice(0, 2000)}`)
+    .update(key)
     .digest("hex")
     .slice(0, 16);
 }

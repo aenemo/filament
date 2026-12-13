@@ -38,21 +38,22 @@ import { mediaWithin, sizeWords } from "./pipeline/dispatch/pdfs.js";
  *   ran inside the call, as it ran: the reply never carries them
  * @property {((of: import("../services/call-waits.js").AskedOf) => void) | null} [onAsked]  each candidate of the call's
  *   route as the call is sent there, with the model it is sent: where the call goes now
+ * @property {string | null} [reservedUpstream]  a held message or side question may go only to this account
+ * @property {WeakRef<object>} [forkSettings]  the configuration that produced the parent request
  * @property {import("../core/tokens.js").BlockWeights | null} [weights]  a keeper with a name for each of the body's
  *   blocks (tokens.js `everyNamed`): the front door reads the body back as a copy, and weighs each block of it by what
  *   its block weighed (`sentThrough`)
  */
 
 /**
- * The bodies on their way through the front door, by the call's id (`x-filament-call`), with the keeper that names
- * their blocks: a body sent as it is — none of it left out to get it through — whose caller gave one.
- * @type {Map<string, { messages: any[], weights: import("../core/tokens.js").BlockWeights }>}
+ * The destination and block weights of an internal call on its way through the front door.
+ * Only a body sent unchanged can share weights. The destination holds even if the body shrank.
+ * @type {Map<string, { reservedUpstream?: string | null, forkSettings?: WeakRef<object>, messages: any[], weights: import("../core/tokens.js").BlockWeights | null }>}
  */
 const sending = new Map();
 
 /**
- * What a call of Filament's own sent, while it is on its way: its messages and the keeper that names their blocks
- * (`InternalCallArgs.weights`) — the front door's body is their copy, block for block. Null for any other call.
+ * What a call of Filament's own sent, kept only until the call ends.
  * @param {string | null | undefined} callId
  */
 export const sentThrough = (callId) => (callId ? sending.get(String(callId)) || null : null);
@@ -97,7 +98,7 @@ export async function withinFrontDoor(body, most) {
  * @returns {(args: InternalCallArgs) => Promise<InternalCallResult>}
  */
 export function createInternalCall({ config, log, selfBase = () => selfAddress(config().server) }) {
-  return async ({ body, headers = {}, signal = null, onDelta = null, onCall = null, onQueue = null, onMemory = null, onAsked = null, weights = null }) => {
+  return async ({ body, headers = {}, signal = null, onDelta = null, onCall = null, onQueue = null, onMemory = null, onAsked = null, weights = null, reservedUpstream = null, forkSettings }) => {
     const callId = randomUUID();
     /** @type {import("../core/failure.js").FailedOn[]} */
     const failedBefore = [];
@@ -116,7 +117,9 @@ export function createInternalCall({ config, log, selfBase = () => selfAddress(c
     try {
       const within = await withinFrontDoor(onDelta ? { ...body, stream: true } : body, Number(config().server?.maxBodyBytes) || 0);
       // The messages as they were when the text was made: the caller's array may move on while the call is on its way.
-      if (weights && !within.notes.length && Array.isArray(body?.messages)) sending.set(callId, { messages: body.messages.slice(), weights });
+      const shared = !within.notes.length && Array.isArray(body?.messages) ? weights : null;
+      if (forkSettings && within.notes.length) throw new Error("The fork exceeds the request size limit. Shorten the question or attachments.");
+      if (reservedUpstream || shared || forkSettings) sending.set(callId, { reservedUpstream, forkSettings, messages: shared ? body.messages.slice() : [], weights: shared });
       const r = await loopbackPost(`${selfBase()}/v1/messages`, {
         headers: {
           "content-type": "application/json",

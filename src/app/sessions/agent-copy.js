@@ -6,8 +6,7 @@
 // summary over as it compacts, the copy starts from that summary too — a compaction of the chat's, written with no
 // model call: the summary as the copy's head, and the turn it fell in from the compaction on (`copyTurns`,
 // compaction.js). The archive keeps every turn whole, for the page, the search and memory.
-// Where the agent hands no summary over (Codex, Cursor; a session that held less than the chat), Filament writes the
-// copy's summary itself, in the background (HarnessV4_Tasks C29: compactor.js `copy`); `copyBehind` says when.
+// Without a usable summary the archive remains the source for any later recovery.
 import { placeKeptIn } from "../../core/kept-marks.js";
 import { compactionHead } from "./compaction.js";
 
@@ -86,24 +85,4 @@ export function ownCompactionRow({ archive, chainId, during, by, model = null, c
     attached: back?.text ? back : null,
     ...(kept ? { kept: kept.turn } : {}),
   };
-}
-
-/**
- * Whether Filament's copy is behind the agent (HarnessV4_Tasks C29): the agent compacted its own context at a point the
- * copy's head has not reached, and handed no summary the copy could start from — in the middle of a turn (the turn's
- * `meta.ownCompaction`, which its run left: app/acp-turn.js), or on request, at the line (a row of the method own with
- * no text). The copy's own summary never takes the newest finished turn, so the copy has followed a compaction that
- * fell in or after turn N once its head reaches turn N − 1. `held`: the last turn of a summary the person stopped
- * (`chain.meta.copyHeld`) — nothing up to it asks again. The agent's name where the copy is behind, else null.
- * @param {{ turns: readonly { n: number, meta?: any }[], compactions: readonly any[], held?: number }} o
- * @returns {{ by: string | null } | null}
- */
-export function copyBehind({ turns, compactions, held = 0 }) {
-  const head = compactionHead(compactions);
-  const from = Math.max(head ? Number(head.to_turn) || 0 : 0, Number(held) || 0);
-  const turn = turns.findLast((t) => t.meta?.ownCompaction && t.n - 1 > from);
-  // Asked of the rows past the copy's start alone: an earlier one's summary is never opened to know it had one.
-  const row = compactions.findLast((c) => c.method === "own" && Number(c.to_turn) - 1 > from && c.text == null);
-  if (!turn && !row) return null;
-  return { by: String((turn ? turn.meta.ownCompaction.by : row.detail?.by) || "") || null };
 }

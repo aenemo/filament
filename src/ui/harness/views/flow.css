@@ -224,7 +224,15 @@ textarea.fl-input { resize: vertical; line-height: 1.45; }
 /* ---- the Agents tab's Flows row and pane ----------------------------------------------------------------------- */
 .fl-pane { display: flex; flex-direction: column; gap: 12px; }
 .fl-froms { display: flex; flex-direction: column; gap: 6px; }
-.fl-from { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--aq-hairline); border-radius: 11px; background: var(--aq-card); cursor: pointer; }
+.fl-option { display: flex; align-items: center; gap: 8px; }
+.fl-from { flex: 1; min-width: 0; color: inherit; font: inherit; text-align: left; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--aq-hairline); border-radius: 11px; background: var(--aq-card); cursor: pointer; }
+.fl-from:focus-visible { outline: 2px solid var(--aq-accent); outline-offset: 3px; }
+.fl-preview { display: grid; gap: 10px; padding: 12px; background: var(--aq-card); border: 1px solid var(--aq-hairline); border-radius: 12px; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.fl-preview h4, .fl-preview p { margin: 0; }
+.fl-preview p { color: var(--inst-label-2); }
+.fl-preview-step { display: grid; gap: 4px; border-top: 1px solid var(--aq-hairline); padding-top: 9px; }
+.fl-preview summary { cursor: pointer; color: var(--aq-accent); }
+.fl-preview-ask { white-space: pre-wrap; padding: 6px 0 4px 12px; }
 .fl-from:hover { border-color: var(--aq-hairline-strong); }
 .fl-from.is-on { border-color: transparent; box-shadow: 0 0 0 2px var(--color-sys-blue); }
 .fl-from-dot { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--aq-hairline-strong); }

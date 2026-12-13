@@ -227,6 +227,28 @@ test("an upstream is 'unasked' while nothing has asked it: an agent CLI until a 
   }
 });
 
+// (fails before: yes — adoption copied a model's offer from another account)
+test("Codex speed offers survive restart but stay with the account that reported them", async () => {
+  const { discoveredCapsFor } = await import("../src/core/routing.js");
+  const dir = mkdtempSync(join(tmpdir(), "filament-codex-offers-"));
+  const cfg = { upstreams: [{ id: "cx", type: "codex", enabled: true }], routes: [], rules: {} };
+  const offer = { supported: true, fast: true, default: null };
+  const caps = { astra: { codexSpeed: offer } };
+  const make = () => createModelCache({ dataDir: dir, config: { get: () => cfg }, log: () => {}, destinationFor: () => ({ listModels: async () => ({ names: ["astra"], caps }) }) });
+  let cache = make();
+  try {
+    await cache.askAgent("cx");
+    cache.adopt("cx", "other");
+    cache.close();
+    cache = make();
+    assert.deepEqual(discoveredCapsFor("cx", "astra")?.codexSpeed, offer);
+    assert.equal(discoveredCapsFor("other", "astra")?.codexSpeed, undefined);
+  } finally {
+    cache.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // HarnessV3-ACP AF2.
 test("an agent's own words for its models are kept with its list, go with it to an account added, survive a restart, and go when its list names none", async () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-agent-words-"));
