@@ -756,6 +756,8 @@ test("a single blocked worker model refuses at launch without changing the chat 
 });
 
 test("a mixed worker list keeps routing, privacy and Fast refusals distinct", async () => {
+  const opened = () => lines(join(logs, "cxw.jsonl")).filter((c) => c.method === "thread/start").length;
+  const before = opened();
   const rows = [{ model: "unrouted-1" }, { model: "personal-1" }, { model: "terraw-1", codexSpeed: "fast" }];
   const id = await newSession({ subagents: { byCard: { reviewer: rows } } });
   const at = `/api/sessions/${encodeURIComponent(id)}/subagents`;
@@ -772,6 +774,8 @@ test("a mixed worker list keeps routing, privacy and Fast refusals distinct", as
   assert.match(sa.models.passed[0].why, /route/i);
   assert.match(sa.models.passed[1].why, /Share worker history/);
   assert.match(sa.exchanges[0].error, /did not offer Fast/);
+  assert.equal(opened(), before);
+  assert.deepEqual(sa.models.failed, []);
   for (const name of ["personal", "cxw"]) {
     assert.equal(lines(join(logs, name + ".jsonl")).some((c) => JSON.stringify(c).includes(prompt)), false);
   }
@@ -798,11 +802,17 @@ test("a worker preview does not reserve permission to share the profile", async 
   const pinned = registry.launch({ ...spec, model: "personal-1" });
   if (pinned.ok) assert.fail("The pinned worker must not start on either profile");
   assert.match(pinned.error, /Share worker history/);
-  assert.deepEqual(await subagentsOf(id), []);
-  const next = registry.launch({ ...spec, dry: true });
-  if (!next.ok) assert.fail(next.error);
-  assert.equal(next.dry?.model, "coder-1");
+  const preview = registry.launch({ ...spec, dry: true });
+  if (!preview.ok) assert.fail(preview.error);
+  assert.equal(preview.dry?.model, "coder-1");
   assert.equal(promptsWith(spec.prompt).length, 0);
+  assert.deepEqual(await subagentsOf(id), []);
+  const next = registry.launch(spec);
+  if (!next.ok) assert.fail(next.error);
+  await next.done;
+  const rows = await subagentsOf(id);
+  assert.deepEqual(rows.map((s) => [s.id, s.model, s.status]), [[next.id, "coder-1", "done"]]);
+  assert.equal(promptsWith(spec.prompt).length, 1);
   assert.equal(lines(join(logs, "personal.jsonl")).some((c) => JSON.stringify(c).includes(spec.prompt)), false);
 });
 

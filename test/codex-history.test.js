@@ -398,6 +398,85 @@ test("Codex workers require a separate profile or explicit consent to use person
   }
 });
 
+for (const change of ["sharing revoked", "profile replaced", "account removed", "folder aliased", "identity changed", "revoked before send"]) {
+  test(`Codex refuses a worker when its account changes during startup: ${change}`, async () => {
+    const separate = change === "folder aliased" || change === "identity changed";
+    const { root, upstream, other, sent, records } = profile(separate);
+    if (change === "identity changed") Object.assign(upstream.acp.env, { FAKE_CODEX_TIERS: "change-on-open" });
+    const selected = { ...upstream, acp: { ...upstream.acp, shareWorkerHistory: !separate } };
+    /** @type {any[]} */
+    let configured = [selected];
+    const b = new CodexBridge({ upstreams: () => configured });
+    try {
+      await assert.rejects(b.run({
+        upstream: selected, sessionPurpose: "worker", conversationId: "subagent:sa_00000001",
+        modelId: "gpt-6-astra", format: "anthropic", cwdHint: root,
+        onEvent(/** @type {any} */ event) {
+          if (event.type === "session" && change === "revoked before send") configured = [upstream];
+          if (event.type !== "step" || event.step !== "opening") return;
+          if (change === "sharing revoked") configured = [upstream];
+          if (change === "profile replaced") configured = [{ ...selected, acp: { ...selected.acp, home: root } }];
+          if (change === "account removed") configured = [];
+          if (change === "folder aliased") {
+            const alias = join(root, "alias");
+            symlinkSync(other, alias, process.platform === "win32" ? "junction" : "dir");
+            configured = [selected, { type: "codex", id: "personal", acp: { home: alias } }];
+          }
+        },
+        body: { max_tokens: 100, model: "cx/gpt-6-astra", messages: [
+          ...(change === "identity changed" ? [{ role: "user", content: "previous task" }, { role: "assistant", content: "previous result" }] : []),
+          { role: "user", content: "private task" },
+        ] },
+      }), { code: change === "identity changed" ? "ACCOUNT_CHANGED" : "WORKER_HISTORY_BLOCKED" });
+      const opened = change === "identity changed" || change === "revoked before send";
+      assert.equal(sent("thread/start").length, opened ? 1 : 0);
+      if (opened) await until(() => sent("thread/unsubscribe").length === 1, "the unused thread to unload");
+      assert.equal(b.convs.size, 0);
+      assert.deepEqual(sent("thread/inject_items"), []);
+      assert.deepEqual(sent("turn/start"), []);
+      assert.deepEqual(records(), []);
+      if (separate) assert.deepEqual(readdirSync(other), []);
+    } finally {
+      await b.shutdown();
+      await b.finishSaves();
+      await removeDirs(root);
+    }
+  });
+}
+
+test("revoking sharing at resume leaves the existing worker intact and sends nothing", async () => {
+  const { root, upstream, sent } = profile();
+  const shared = { ...upstream, acp: { ...upstream.acp, shareWorkerHistory: true } };
+  let current = upstream;
+  const b = new CodexBridge({ upstreams: () => [current] });
+  const at = {
+    upstream: shared, sessionPurpose: "worker", conversationId: "subagent:sa_00000001",
+    modelId: "gpt-6-astra", format: "anthropic", cwdHint: root,
+    body: { model: "cx/gpt-6-astra", messages: [{ role: "user", content: "first" }] },
+  };
+  try {
+    current = shared;
+    const first = await b.run(at);
+    await b.restByRequest(at);
+    const more = { ...at, body: { ...at.body, messages: [{ role: "user", content: "second" }] } };
+    await assert.rejects(b.run({ ...more, onEvent(/** @type {any} */ event) {
+      if (event.type === "step" && event.step === "resuming") current = upstream;
+    } }), { code: "WORKER_HISTORY_BLOCKED" });
+    assert.equal(sent("thread/resume").length, 0);
+    assert.equal(sent("turn/start").length, 1);
+    assert.equal(b.peekByRequest(at)?.sessionId, first.sessionId);
+    current = shared;
+    assert.equal((await b.run(more)).sessionId, first.sessionId);
+    assert.equal(sent("thread/start").length, 1);
+    assert.equal(sent("thread/resume").length, 1);
+    assert.equal(sent("turn/start").length, 2);
+  } finally {
+    await b.shutdown();
+    await b.finishSaves();
+    await removeDirs(root);
+  }
+});
+
 // (fails before: yes — the worker was offered as a chat after stopping)
 test("a stopped worker and a failed worker stay in their account and out of the personal picker", async () => {
   const { root, upstream, stateFile, sent, records, other } = profile(true);

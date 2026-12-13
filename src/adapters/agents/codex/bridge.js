@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { pushNote, appendNotes } from "../../../core/notes.js";
 import { limitsKey, withLifts } from "../../../core/tool-limits.js";
 import { readToml } from "../../../core/toml.js";
@@ -171,6 +172,17 @@ const workerProfile = (upstream, upstreams) => {
   for (const dir of others) if (!relative(home, dir)) return null;
   return { home, others: [...others] };
 };
+/** @param {ReturnType<typeof workerProfile>} candidate */
+async function separateFolder(candidate) {
+  if (!candidate) return null;
+  const [profile, ...ordinary] = await Promise.all([
+    realpath(candidate.home).catch(() => null),
+    ...candidate.others.map((dir) => realpath(dir).catch((e) => e.code === "ENOENT" ? dir : null)),
+  ]);
+  return profile && ordinary.every((dir) => dir && relative(profile, dir)) ? profile : null;
+}
+
+const profileChanged = () => Object.assign(new Error("The Codex profile changed. Reconnect this account before running a worker."), { code: "WORKER_HISTORY_BLOCKED" });
 /** The person's own Codex config: its `config.toml`, in the CODEX_HOME the upstream's process reads. @param {any} upstream */
 const codexConfigFile = (upstream) => join(String(agentLaunchEnv(upstream).CODEX_HOME || process.env.CODEX_HOME || "").trim() || join(homedir(), ".codex"), "config.toml");
 /**
@@ -512,7 +524,7 @@ const historyItem = (m) =>
 
 export class CodexBridge extends TurnBridge {
   /** @param {{ log?: (level: string, msg: string) => void, stateFile?: string | null, profiles?: { put: (id: string, p: any) => void } | null, upstreams?: () => readonly any[] }} [o] */
-  constructor({ log = () => {}, stateFile = null, profiles = null, upstreams = () => [] } = {}) {
+  constructor({ log = () => {}, stateFile = null, profiles = null, upstreams } = {}) {
     super({ log });
     this.upstreams = upstreams;
     this.stateFile = stateFile;
@@ -1257,7 +1269,7 @@ export class CodexBridge extends TurnBridge {
 
   /** A known refusal before a worker takes a seat. @param {any} upstream */
   workerProblem(upstream) {
-    return upstream.acp?.shareWorkerHistory === true || workerProfile(upstream, this.upstreams()) ? null : workerHistoryProblem;
+    return upstream.acp?.shareWorkerHistory === true || workerProfile(upstream, this.upstreams?.() ?? []) ? null : workerHistoryProblem;
   }
 
   /**
@@ -1267,16 +1279,32 @@ export class CodexBridge extends TurnBridge {
    * @returns {Promise<"separate" | "shared" | "blocked">}
    */
   async workerHistory(upstream) {
-    const candidate = workerProfile(upstream, this.upstreams());
-    if (candidate) {
-      const { home, others } = candidate;
-      const [profile, ...ordinary] = await Promise.all([
-        realpath(home).catch(() => null),
-        ...others.map((dir) => realpath(dir).catch((e) => e.code === "ENOENT" ? dir : null)),
-      ]);
-      if (profile && ordinary.every((dir) => dir && relative(profile, dir))) return "separate";
-    }
+    if (await separateFolder(workerProfile(upstream, this.upstreams?.() ?? []))) return "separate";
     return upstream.acp?.shareWorkerHistory === true ? "shared" : "blocked";
+  }
+
+  /** @param {any} upstream @param {CodexProcess} proc */
+  #workerGuard(upstream, proc) {
+    const home = codexHome(proc.env);
+    const share = upstream.acp?.shareWorkerHistory === true;
+    if (home !== codexHome(agentLaunchEnv(upstream))) throw profileChanged();
+    const current = () => {
+      const all = this.upstreams?.() ?? [upstream];
+      const now = all.find((u) => u.id === upstream.id);
+      if (!now || now.type !== "codex" || now.enabled === false || home !== codexHome(agentLaunchEnv(now))) throw profileChanged();
+      return { candidate: workerProfile(now, all), shared: share && now.acp?.shareWorkerHistory === true };
+    };
+    /** @type {string | null | undefined} */
+    let folder;
+    return async () => {
+      const { candidate, shared } = current();
+      const path = await separateFolder(candidate);
+      const latest = current();
+      if (!path && !(shared && latest.shared)) throw Object.assign(new Error(workerHistoryProblem), { code: "WORKER_HISTORY_BLOCKED" });
+      if (folder !== undefined && folder !== path) throw profileChanged();
+      if (path && !isDeepStrictEqual(candidate, latest.candidate)) throw profileChanged();
+      folder = path;
+    };
   }
 
   /** The threads Codex knows, newest first, its sub-agents' left out. @param {any} upstream */
@@ -2392,15 +2420,9 @@ export class CodexBridge extends TurnBridge {
     const reminders = flat.reduce((n, m) => n + (m.reminders || 0), 0);
     if (reminders) notes.push(`codex: ${reminders} <system-reminder> block(s) from the client removed (they address the client's own model, not the agent)`);
     const proc = await this.getProcess(upstream, { turn, signal });
-    if (turn.sessionPurpose === "worker") {
-      if (codexHome(proc.env) !== codexHome(agentLaunchEnv(upstream))) {
-        throw Object.assign(new Error("The Codex profile changed. Reconnect this account before running a worker."), { code: "WORKER_HISTORY_BLOCKED" });
-      }
-      if (await this.workerHistory(upstream) === "blocked") {
-        throw Object.assign(new Error(workerHistoryProblem), { code: "WORKER_HISTORY_BLOCKED" });
-      }
-    }
     const revision = proc.accountRevision;
+    const worker = turn.sessionPurpose === "worker" ? this.#workerGuard(upstream, proc) : null;
+    if (worker) await worker();
     // A previous account notification may still have its account/read in flight.
     if (opts.beforePrompt && revision) await this.#readAccount(upstream, proc);
     await this.#signedIn(upstream, proc);
@@ -2431,6 +2453,7 @@ export class CodexBridge extends TurnBridge {
     const speed = speedForTurn(choice, offer);
     const checkAccount = (sending = false) => {
       const changed = revision !== proc.accountRevision || proc !== this.procs.get(upstream.id);
+      if (worker && changed) throw Object.assign(new Error("The Codex account changed while preparing the worker."), { code: "ACCOUNT_CHANGED" });
       if (requested !== "inherit" && changed)
         throw speedUnavailable("The Codex account changed while preparing the turn. Check the account and speed before trying again.");
       if (!opts.beforePrompt) return;
@@ -2564,6 +2587,16 @@ export class CodexBridge extends TurnBridge {
     let resumed = false;
     let reused = false;
     let started = false;
+    const verifyWorker = async (sending = false) => {
+      try {
+        await worker?.();
+        signal?.throwIfAborted();
+        checkAccount(sending);
+      } catch (e) {
+        if (started && this.convs.get(convKey) === conv) this.forgetConversation(convKey);
+        throw e;
+      }
+    };
     /** What `thread/start` or `thread/resume` answered, when this turn opened the thread. @type {any} */
     let opened = null;
     if (resumeSessionId && !(conv && conv.sessionId.startsWith(resumeSessionId))) {
@@ -2641,10 +2674,11 @@ export class CodexBridge extends TurnBridge {
       reused = true;
       if (!resumed) notes.push(`codex: thread ${short(conv.sessionId)} reused (turn ${conv.turns + 1})`);
     } else if (conv) {
-      if (opts.beforePrompt) checkAccount();
+      const openSettings = openWith();
+      onEvent({ type: "step", step: "resuming" });
+      if (worker) await verifyWorker();
+      else if (opts.beforePrompt) checkAccount();
       try {
-        const openSettings = openWith();
-        onEvent({ type: "step", step: "resuming" });
         opened = await proc.request("thread/resume", { threadId: conv.sessionId, cwd: conv.cwd || cwd, excludeTurns: true, ...openSettings }, 0, signal);
         proc.loaded.add(conv.sessionId);
         proc.opened.set(conv.sessionId, openSettings);
@@ -2676,7 +2710,8 @@ export class CodexBridge extends TurnBridge {
         const id = reply?.thread?.id;
         if (id) void proc.request("thread/unsubscribe", { threadId: id }, 15000).catch((e) => this.log("debug", `[codex] thread/unsubscribe ${short(id)}: ${e.message}`));
       };
-      if (opts.beforePrompt) checkAccount();
+      if (worker) await verifyWorker();
+      else if (opts.beforePrompt) checkAccount();
       opened = await proc.request("thread/start", { cwd, ...openSettings, ephemeral: temporary }, 0, signal, temporary ? release : null);
       const threadId = String(opened?.thread?.id || "");
       if (!threadId) throw new Error("Codex started no thread (thread/start answered without one)");
@@ -2841,7 +2876,8 @@ export class CodexBridge extends TurnBridge {
     // goes in the prompt, and with it.
     let inPrompt = false;
     if (opts.refreshAccount) await opts.refreshAccount(carry.length > 0);
-    checkAccount();
+    if (!worker) checkAccount();
+    else if (carry.length) await verifyWorker();
     if (carry.length)
       try {
         await proc.request("thread/inject_items", { threadId, items: carry }, 0, signal);
@@ -3014,7 +3050,8 @@ export class CodexBridge extends TurnBridge {
         out.stopReason = "cancelled";
         return out;
       }
-      checkAccount(true);
+      if (worker) await verifyWorker(true);
+      else checkAccount(true);
       // The thread has the message once it goes out (the bug report's L21).
       told(conv, { userTurns, command: false });
       if (mcpNote) {
