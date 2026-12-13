@@ -755,17 +755,63 @@ test("a single blocked worker model refuses at launch without changing the chat 
   assert.match(JSON.stringify(calls()[0].params.input), /Ordinary chat control/);
 });
 
+test("a mixed worker list keeps routing, privacy and Fast refusals distinct", async () => {
+  const rows = [{ model: "unrouted-1" }, { model: "personal-1" }, { model: "terraw-1", codexSpeed: "fast" }];
+  const id = await newSession({ subagents: { byCard: { reviewer: rows } } });
+  const at = `/api/sessions/${encodeURIComponent(id)}/subagents`;
+  const prompt = "Check only the listed rows";
+  const launched = await shim.api(at, { method: "POST", body: { worker: "reviewer", prompt, deliver: false } });
+  assert.equal(launched.status, 200, await launched.clone().text());
+  const sid = (await launched.json()).subagent.id;
+  const sa = await until(async () => {
+    const x = (await subagentsOf(id)).find((s) => s.id === sid);
+    return x && x.status !== "running" ? x : null;
+  }, "the worker to check Fast");
+  assert.deepEqual([sa.model, sa.status, sa.exchanges.length], ["terraw-1", "failed", 1]);
+  assert.deepEqual(sa.models.passed.map((/** @type {any} */ p) => p.model), ["unrouted-1", "personal-1"]);
+  assert.match(sa.models.passed[0].why, /route/i);
+  assert.match(sa.models.passed[1].why, /Share worker history/);
+  assert.match(sa.exchanges[0].error, /did not offer Fast/);
+  for (const name of ["personal", "cxw"]) {
+    assert.equal(lines(join(logs, name + ".jsonl")).some((c) => JSON.stringify(c).includes(prompt)), false);
+  }
+});
+
+/** @param {string} account @param {boolean} shareWorkerHistory */
+async function shareHistory(account, shareWorkerHistory) {
+  const r = await shim.api(`/api/agent-accounts/${account}`, { method: "PATCH", body: { shareWorkerHistory } });
+  assert.equal(r.status, 200, await r.clone().text());
+}
+
+test("a worker preview does not reserve permission to share the profile", async () => {
+  const id = await newSession({ subagents: { pool: [{ model: "personal-1" }, { model: "coder-1" }] } });
+  const registry = shim.app.subagents;
+  const spec = { origin: /** @type {const} */ ("agent"), chainId: id, worker: "reviewer", prompt: "Check after the profile change", deliver: false };
+  await shareHistory("personal", true);
+  try {
+    const preview = registry.launch({ ...spec, dry: true });
+    if (!preview.ok) assert.fail(preview.error);
+    assert.equal(preview.dry?.model, "personal-1");
+  } finally {
+    await shareHistory("personal", false);
+  }
+  const pinned = registry.launch({ ...spec, model: "personal-1" });
+  if (pinned.ok) assert.fail("The pinned worker must not start on either profile");
+  assert.match(pinned.error, /Share worker history/);
+  assert.deepEqual(await subagentsOf(id), []);
+  const next = registry.launch({ ...spec, dry: true });
+  if (!next.ok) assert.fail(next.error);
+  assert.equal(next.dry?.model, "coder-1");
+  assert.equal(promptsWith(spec.prompt).length, 0);
+  assert.equal(lines(join(logs, "personal.jsonl")).some((c) => JSON.stringify(c).includes(spec.prompt)), false);
+});
+
 // (fails before: yes — a blocked follow-up was accepted and failed inside the bridge)
 for (const account of ["personal", "alias"]) {
   test(`blocking ${account} history after a worker runs refuses its follow-up without handing it to the next model`, async () => {
     const id = await newSession({ subagents: { pool: [{ model: `${account}-1`, seats: 1 }, { model: "coder-1", seats: 1 }] } });
     const at = `/api/sessions/${encodeURIComponent(id)}/subagents`;
-    /** @param {boolean} shareWorkerHistory */
-    const share = async (shareWorkerHistory) => {
-      const r = await shim.api(`/api/agent-accounts/${account}`, { method: "PATCH", body: { shareWorkerHistory } });
-      assert.equal(r.status, 200, await r.clone().text());
-    };
-    await share(true);
+    await shareHistory(account, true);
     try {
       const launched = await shim.api(at, { method: "POST", body: { prompt: "Read the folder", worker: "reviewer", deliver: false } });
       assert.equal(launched.status, 200, await launched.clone().text());
@@ -775,7 +821,7 @@ for (const account of ["personal", "alias"]) {
         return x && x.status !== "running" ? x : null;
       }, "the first model to finish");
       assert.deepEqual([sa.model, sa.status], [`${account}-1`, "done"]);
-      await share(false);
+      await shareHistory(account, false);
       const prompt = "Read the private follow-up";
       const r = await shim.api(`${at}/${sid}/follow-up`, { method: "POST", body: { prompt } });
       if (account === "personal") {
@@ -795,7 +841,7 @@ for (const account of ["personal", "alias"]) {
       assert.equal(promptsWith(prompt).length, 0);
       assert.equal(lines(join(logs, `${account}.jsonl`)).some((c) => JSON.stringify(c).includes(prompt)), false);
     } finally {
-      await share(false);
+      await shareHistory(account, false);
     }
   });
 }
