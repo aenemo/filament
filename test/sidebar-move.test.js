@@ -23,7 +23,7 @@ async function bar(t, now = false) {
   const firstPreview = new Promise((resolve) => { release = () => resolve(null); });
   let reply = () => {};
   const pendingReply = new Promise((resolve) => { reply = () => resolve(null); });
-  const holds = { draws: 0, first: false, pending: false, fail: false, list: false, reread: false, reply: false, release, answer: reply };
+  const holds = { draws: 0, first: false, pending: false, fail: false, list: false, reread: false, reply: false, review: false, reset: /** @type {string[]} */ ([]), release, answer: reply };
   const requests = /** @type {string[]} */ ([]);
   const mocks = {
     EventSource: class { addEventListener() {} close() {} },
@@ -43,7 +43,9 @@ async function bar(t, now = false) {
         const target = b.undo ? home : b.outside ? { id: "noneHere", name: "No Project", cwd: "/app/Everything" } : dest;
         out = { id: row.id, from: row.project, fromName: row.projectName || "Home", fromCwd: row.cwd, to: target.id,
           name: target.name, cwd: target.cwd, resolvedCwd: target.cwd, make: !!b.outside, items: 1,
-          memories: [{ id: 5, kind: "fact", text: "Uses parcels." }], reset: ["loop.rules"],
+          memories: [{ id: 5, kind: "fact", text: "Uses parcels." }], reset: b.undo ? (holds.review ? ["loop.rules"] : []) : holds.reset,
+          fromResolvedCwd: row.cwd, fromPermissions: "edit", permissions: holds.review ? "auto" : "edit",
+          originalReset: b.undo ? holds.reset : undefined,
           version: "checked", undo: b.preview ? b.undo : b.undo ? null : "receipt" };
         if (!b.preview) Object.assign(row, { project: target.id, projectName: target.name, cwd: target.cwd, projectMove: b.undo ? null : "receipt" });
         if (b.outside && !b.preview && !projects.some((p) => p.outside)) projects.push({ ...target, name: "Everything", outside: true });
@@ -99,8 +101,13 @@ async function bar(t, now = false) {
   return { sb, host, body, chat, sessions, row, item, calls, moved, projects, drag, holds, requests };
 }
 
-// (fails before: yes — a keyboard press on a chat offered no way to file it in another project)
-test("Move to project opens from the keyboard with No Project first, and Cancel leaves the chat alone", async (t) => {
+function choose(value = "") {
+  const select = /** @type {any} */ (document.querySelector(".move-project select"));
+  select.value = value;
+  select.dispatch("change");
+}
+
+test("the keyboard opens a neutral project chooser with No Project last, and Cancel leaves the chat alone", async (t) => {
   const { row, body, calls, item } = await bar(t);
   const chat = row();
   assert.ok(chat);
@@ -110,7 +117,11 @@ test("Move to project opens from the keyboard with No Project first, and Cancel 
   assert.ok(move, body.textContent);
   move.click();
   const chooser = body.querySelector(".move-project select");
-  assert.deepEqual([...chooser.children].map((p) => p.textContent), ["No Project", "Next"]);
+  assert.equal(document.activeElement, chooser);
+  assert.deepEqual([...chooser.children].map((p) => p.textContent), ["Choose a project", "Next", "No Project"]);
+  assert.equal(item("Move chat").disabled, true);
+  assert.equal(calls.length, 0);
+  choose();
   await until(() => calls.length === 1, "No Project preview");
   assert.deepEqual(calls, [{ outside: true, preview: true }]);
   item("Cancel").click();
@@ -120,7 +131,8 @@ test("Move to project opens from the keyboard with No Project first, and Cancel 
 
 // (fails before: yes — a project had no drop target or shared confirmation)
 test("dropping a pinned chat on a folded project shows its folder, settings and memories, then offers Undo", async (t) => {
-  const { body, host, calls, moved, row, drag, item } = await bar(t);
+  const { body, host, calls, moved, row, drag, item, holds } = await bar(t);
+  holds.reset = ["loop.rules"];
   const group = host.querySelector('[data-project="p2"]');
   group.open = false;
   group.dispatch("toggle");
@@ -130,11 +142,13 @@ test("dropping a pinned chat on a folded project shows its folder, settings and 
   await until(() => item("Move chat")?.disabled === false, "ready");
   assert.deepEqual(calls, [{ to: "p2", preview: true }]);
   const text = body.querySelector(".move-details").textContent;
-  for (const term of ["/next", "loop.rules", "Uses parcels.", "Files and changes stay"]) assert.ok(text.includes(term), text);
+  for (const term of ["/next", "loop.rules", "Uses parcels.", "Files and changes stay", "/home", "1 memory", "Edit"]) assert.ok(text.includes(term), text);
   item("Move chat").click();
   await until(() => moved.length && row("c2")?.classList.contains("pinned") && item("Undo"), "moved");
   assert.deepEqual(calls[1], { to: "p2", version: "checked" });
   assert.equal(moved[0].id, "c2");
+  assert.ok(row("c2").hasAttribute("data-just-moved"));
+  assert.match(body.textContent, /Moved to Next\. 1 memory went with it\. Files stayed in \/home/);
   assert.equal(scroller.scrollTop, 41);
   assert.equal(host.querySelector('[data-project="p2"]').open, false);
   await until(() => row("c2").querySelector(".chat-more"), "pinned menu");
@@ -145,6 +159,7 @@ test("dropping a pinned chat on a folded project shows its folder, settings and 
   await until(() => item("Undo move")?.disabled === false, "return preview");
   assert.deepEqual(calls[2], { undo: "receipt", preview: true });
   assert.match(body.querySelector(".move-details").textContent, /\/home/);
+  assert.match(body.querySelector(".move-details").textContent, /original move.*loop.rules/);
   item("Undo move").click();
   await until(() => moved.length === 2, "returned");
   assert.deepEqual(calls[3], { undo: "receipt" });
@@ -164,7 +179,7 @@ test("only a chat drag can choose a different project, including No Project befo
   }
   assert.equal(drag()(host.querySelector('[data-project="p1"]').querySelector("summary")), false);
   assert.equal(calls.length, 0);
-  assert.ok(drag()(host.querySelector(".project-drops").firstElementChild));
+  assert.ok(drag()(host.querySelector(".project-drops").lastElementChild));
   await until(() => calls.length, "preview");
   assert.deepEqual(calls, [{ outside: true, preview: true }]);
   item("Cancel").click();
@@ -182,6 +197,7 @@ test("changing the selection ignores a late preview, and a send queued meanwhile
   holds.first = true;
   row().dispatch("contextmenu");
   item("Move to project…").click();
+  choose();
   const chooser = body.querySelector(".move-project select");
   chooser.value = "p2";
   chooser.dispatch("change");
@@ -202,6 +218,7 @@ test("a failed move offers a fresh preview without resubmitting, and Cancel igno
   holds.fail = true;
   row().querySelector(".chat-more").click();
   item("Move to project…").click();
+  choose();
   await until(() => item("Move chat")?.disabled === false, "ready");
   item("Move chat").click();
   await until(() => body.querySelector(".move-details").textContent.includes("Open a fresh preview."), "refused");
@@ -217,6 +234,7 @@ test("a failed move offers a fresh preview without resubmitting, and Cancel igno
   calls.length = 0;
   row().dispatch("keydown", { key: "ContextMenu" });
   item("Move to project…").click();
+  choose();
   item("Cancel").click();
   holds.release();
   await new Promise((resolve) => setImmediate(resolve));
@@ -231,7 +249,9 @@ test("restarting a lost drag clears the old targets and Choose project opens a p
   drag();
   const drop = drag();
   assert.equal(strip.children.length, 2);
-  assert.ok(drop(strip.lastElementChild));
+  assert.ok(drop(strip.firstElementChild));
+  assert.equal(calls.length, 0);
+  choose("p2");
   await until(() => calls.length, "project preview");
   assert.deepEqual(calls[0], { to: "p2", preview: true });
   item("Cancel").click();
@@ -258,6 +278,7 @@ test("an old list cannot undo the visible move and a filtered list keeps its que
   await sb.load("First chat");
   row().dispatch("contextmenu");
   item("Move to project…").click();
+  choose();
   await until(() => item("Move chat")?.disabled === false, "can move");
   item("Move chat").click();
   await until(() => moved.length && requests.length > before + 3, "filtered read after move");
@@ -266,7 +287,7 @@ test("an old list cannot undo the visible move and a filtered list keeps its que
 
 // (fails before: the chat in Now had no keyboard move and its project chip would stay behind)
 test("a chat in Now can move and undo without losing its place or appearing twice", async (t) => {
-  const { host, row, sb, sessions, item, moved } = await bar(t, true);
+  const { host, row, sb, sessions, item, moved, calls } = await bar(t, true);
   sessions[0].unread = true;
   sessions[0].projectName = "Home";
   await sb.load();
@@ -282,11 +303,63 @@ test("a chat in Now can move and undo without losing its place or appearing twic
   item("Move chat").click();
   await until(() => moved.length && current()?.querySelector(".now-proj")?.textContent === "Next", "moved chip");
   assert.ok(!row());
-  item("Undo").click();
-  await until(() => item("Undo move")?.disabled === false, "undo");
-  item("Undo move").click();
+  const undo = item("Undo");
+  undo.click();
+  undo.click();
   await until(() => moved.length === 2 && current()?.querySelector(".now-proj")?.textContent === "Home", "returned chip");
+  assert.deepEqual(calls.slice(2), [{ undo: "receipt", preview: true }, { undo: "receipt" }]);
   assert.ok(!row());
+});
+
+test("Undo asks for review before changing settings and a message waiting still blocks it", async (t) => {
+  const { row, item, calls, moved, holds, body } = await bar(t);
+  row().dispatch("contextmenu");
+  item("Move to project…").click();
+  choose("p2");
+  await until(() => item("Move chat")?.disabled === false, "ready");
+  item("Move chat").click();
+  await until(() => moved.length === 1, "moved");
+  holds.review = true;
+  item("Undo").click();
+  await until(() => item("Undo move")?.disabled === false, "needs review");
+  assert.match(body.querySelector(".move-details").textContent, /changes from Edit automatically to Full access.*loop.rules/);
+  assert.equal(body.querySelector(".move-warn").textContent, "Full access");
+  assert.ok(calls.slice(2).every((b) => b.preview && b.undo === "receipt"));
+  holds.pending = true;
+  item("Undo move").click();
+  assert.match(body.querySelector(".move-details").textContent, /message is waiting/);
+  assert.equal(moved.length, 1);
+  item("Cancel").click();
+});
+
+test("Undo reviews settings lost on the way out even when the way back resets nothing", async (t) => {
+  const { row, item, calls, moved, holds, body } = await bar(t);
+  holds.reset = ["Always run", "loop.addedFolders"];
+  row().dispatch("contextmenu");
+  item("Move to project…").click();
+  choose("p2");
+  await until(() => item("Move chat")?.disabled === false, "ready");
+  item("Move chat").click();
+  await until(() => moved.length === 1, "moved");
+  item("Undo").click();
+  await until(() => moved.length > 1 || item("Undo move")?.disabled === false, "review return");
+  assert.equal(moved.length, 1);
+  assert.match(body.querySelector(".move-details").textContent, /restore.*Always run.*loop.addedFolders/);
+  assert.deepEqual(calls.slice(2), [{ undo: "receipt", preview: true }]);
+  item("Cancel").click();
+});
+
+test("after a new turn the menu explains Undo and offers a fresh move back", async (t) => {
+  const { sessions, sb, row, item, calls, body } = await bar(t);
+  sessions[0].previousProject = "p2";
+  await sb.load();
+  row().dispatch("contextmenu");
+  assert.match(body.textContent, /This chat has a new turn/);
+  assert.equal(item("Undo move…"), undefined);
+  item("Move back to Next…").click();
+  await until(() => item("Move chat")?.disabled === false, "ready");
+  assert.deepEqual(calls, [{ to: "p2", preview: true }]);
+  item("Cancel").click();
 });
 
 // (fails before: a late move reply could repaint the destination after another window had undone it)
@@ -354,7 +427,7 @@ test("No Project is named consistently after first use without hiding a real pro
   current.dispatch("contextmenu");
   item("Move to project…").click();
   const select = body.querySelector(".move-project select");
-  assert.deepEqual([...select.children].map((p) => p.textContent), ["Everything", "Home", "Next"]);
+  assert.deepEqual([...select.children].map((p) => p.textContent), ["Choose a project", "Everything", "Home", "Next"]);
   item("Cancel").click();
 });
 
@@ -364,6 +437,7 @@ test("first use of No Project reveals the moved chat even if the list arrives be
   holds.reply = true;
   row().dispatch("contextmenu");
   item("Move to project…").click();
+  choose();
   await until(() => item("Move chat")?.disabled === false, "ready");
   item("Move chat").click();
   await until(() => sessions[0].project === "noneHere", "move committed");
@@ -392,6 +466,7 @@ test("a list from before the first move cannot hide No Project while the new rea
   holds.reread = true;
   row().dispatch("contextmenu");
   item("Move to project…").click();
+  choose();
   await until(() => item("Move chat")?.disabled === false, "ready");
   item("Move chat").click();
   await until(() => moved.length && requests.length > before + 1, "read requested after move");

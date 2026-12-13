@@ -566,12 +566,13 @@ test("the console previews a project move, honours cancel and reloads the detail
   assert.ok(undo);
   undo.isConnected = true;
   posts = (_path, body) => body.preview
-    ? { name: "Studio", cwd: "/studio", resolvedCwd: "/studio", items: 0, memories: [], undo: "m1" }
+    ? { name: "Studio", cwd: "/studio", resolvedCwd: "/studio", items: 0, memories: [], undo: "m1", originalReset: ["loop.rules", "Always run"] }
     : { name: "Studio" };
   fixture("p1");
   undo.dispatch("click");
   await settle();
   assert.match(words, /Undo[\s\S]*Studio[\s\S]*\/studio/);
+  assert.match(words, /original move[\s\S]*loop.rules, Always run/);
   assert.deepEqual(postsMade().slice(-2), [[path, { undo: "m1", preview: true }], [path, { undo: "m1" }]]);
   assert.equal(named(page, "Undo move"), undefined);
   assert.equal(toasts.at(-1)?.msg, "Moved back to Studio");

@@ -79,6 +79,9 @@ CREATE TABLE IF NOT EXISTS worktree_retirements (set_id TEXT PRIMARY KEY REFEREN
 CREATE TABLE IF NOT EXISTS local_texts (chain_id TEXT, hash TEXT, kind TEXT, created_at INT, PRIMARY KEY (chain_id, hash)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS chains (id TEXT PRIMARY KEY, key TEXT UNIQUE, project_id TEXT, client TEXT, model TEXT, title TEXT, started_at INT, last_at INT, turns INT DEFAULT 0, parent_id TEXT, state_json TEXT, briefing TEXT, meta_json TEXT, kind TEXT DEFAULT 'interactive', preview TEXT, settings_json TEXT);
 CREATE TABLE IF NOT EXISTS project_moves (chain_id TEXT PRIMARY KEY REFERENCES chains(id) ON DELETE CASCADE, previous TEXT REFERENCES projects(id) ON DELETE CASCADE, cwd TEXT NOT NULL, receipt TEXT, stamp TEXT, items_json TEXT, own_json TEXT, turns INTEGER) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS project_move_settings (chain_id TEXT REFERENCES project_moves(chain_id) ON DELETE CASCADE, n INTEGER, path TEXT NOT NULL, PRIMARY KEY(chain_id, n)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS learning_spans (chain_id TEXT REFERENCES chains(id) ON DELETE CASCADE, through_n INTEGER, learned_n INTEGER DEFAULT 0, project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, cwd TEXT, model TEXT, PRIMARY KEY(chain_id, through_n)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS learning_queue (chain_id TEXT PRIMARY KEY REFERENCES chains(id) ON DELETE CASCADE) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, chain_id TEXT, n INT, started_at INT, ended_at INT, request_ids_json TEXT, model TEXT, upstream TEXT, user_hash TEXT, final_hash TEXT, work_json TEXT, input_chars INT, output_chars INT, summary TEXT, meta_json TEXT);
 CREATE TABLE IF NOT EXISTS messages (hash TEXT PRIMARY KEY, role TEXT, kind TEXT, bytes INT, truncated INT, body BLOB, created_at INT);
 CREATE TABLE IF NOT EXISTS compactions (id INTEGER PRIMARY KEY, chain_id TEXT, from_turn INT, to_turn INT, summary_hash TEXT, kind TEXT, window TEXT, created_at INT, method TEXT, detail_json TEXT);
@@ -624,6 +627,20 @@ export class Archive {
     if (!this.schemaMetaGet("feed")) this.schemaMetaSet("feed", randomBytes(6).toString("hex"));
     /** @type {string} */
     this.feedEpoch = String(this.schemaMetaGet("feed"));
+    // A move receipt only describes the last move. Never guess the owners of earlier turns.
+    if (!this.schemaMetaGet("learningSpans")) this.#tx(() => {
+      this.#q(`WITH RECURSIVE forks(id, parent, n) AS (
+          SELECT id, json_extract(meta_json, '$.fork.from'), json_extract(meta_json, '$.fork.atTurn')
+          FROM chains WHERE json_valid(meta_json) AND json_extract(meta_json, '$.fork.atTurn') > 0
+        ), unknown(id, n) AS (
+          SELECT id, COALESCE((SELECT MAX(n) FROM turns WHERE chain_id = c.id), 0)
+          FROM chains c WHERE json_valid(meta_json) AND json_extract(meta_json, '$.projectChange') IS NOT NULL
+          UNION SELECT id, n FROM forks f WHERE NOT EXISTS (SELECT 1 FROM chains WHERE id = f.parent)
+          UNION SELECT f.id, MIN(f.n, u.n) FROM forks f JOIN unknown u ON f.parent = u.id
+        ) INSERT OR IGNORE INTO learning_spans(chain_id, through_n)
+        SELECT id, MAX(n) FROM unknown WHERE n > 0 GROUP BY id`).run();
+      this.schemaMetaSet("learningSpans", 1);
+    });
     // When this file began keeping the chats it deletes (`gone_chains`, the footprint plan): from then on every chat it
     // had is either here or there. A file with no stamp is stamped as it opens.
     if (!Number.isFinite(this.schemaMetaGet("goneSince"))) this.schemaMetaSet("goneSince", this.now());
@@ -1472,10 +1489,14 @@ export class Archive {
        * The ids a session was shown since `since` (HarnessV3-Memory M7-1: what its sub-agent hears was corrected since),
        * each once, the most recently shown first; with `through`, only what it was shown up to that turn (its id), a
        * request on no turn included (the memory plan's d4). @param {string} chainId @param {number} since
-       * @param {number | null} [through] @returns {string[]}
+       * @param {number | null} [through] @param {number | null} [afterN] @returns {string[]}
        */
-      shownIn: (chainId, since, through = null) =>
-        (through == null
+      shownIn: (chainId, since, through = null, afterN = null) =>
+        (afterN != null
+          ? this.#q(`SELECT j.memory_id AS ref, MAX(i.id) AS last FROM injection_ids j JOIN injections i ON i.id = j.injection_id
+            JOIN turns t ON t.id = i.turn_id AND t.chain_id = i.chain_id
+            WHERE i.chain_id = ? AND i.created_at >= ? AND t.n > ? AND t.id <= ? GROUP BY j.memory_id ORDER BY last DESC`).all(String(chainId), since, afterN, through)
+          : through == null
           ? this.#q("SELECT j.memory_id AS ref, MAX(i.id) AS last FROM injection_ids j JOIN injections i ON i.id = j.injection_id WHERE i.chain_id = ? AND i.created_at >= ? GROUP BY j.memory_id ORDER BY last DESC").all(String(chainId), since)
           : this.#q("SELECT j.memory_id AS ref, MAX(i.id) AS last FROM injection_ids j JOIN injections i ON i.id = j.injection_id WHERE i.chain_id = ? AND i.created_at >= ? AND (i.turn_id IS NULL OR i.turn_id <= ?) GROUP BY j.memory_id ORDER BY last DESC").all(String(chainId), since, through)
         ).map((r) => String(r.ref)),
@@ -1779,12 +1800,24 @@ export class Archive {
     return this.#q("SELECT id, kind, text, status, updated_at FROM items WHERE chain_id = ? AND project_id = ? AND kind <> 'permission' ORDER BY id")
       .all(chainId, projectId);
   }
-  /** Undo receipts for the listed chats that have moved, until their next turn. @param {string[]} ids */
+  /** @param {string} chainId @param {string} projectId @param {boolean} original */
+  undoItems(chainId, projectId, original) {
+    return this.#q(`SELECT id, turn_id, kind, text, status, importance, origin, superseded_by, invalid_reason, slot, slot_value, slot_multi
+      FROM items i WHERE chain_id = ? AND project_id = ? AND kind <> 'permission'
+      AND NOT (? AND COALESCE(origin, '') IN ('learner', 'subagent') AND EXISTS (
+        SELECT 1 FROM turns t WHERE t.id = i.turn_id AND t.chain_id = i.chain_id AND i.project_id = (
+          SELECT s.project_id FROM learning_spans s WHERE s.chain_id = t.chain_id AND s.through_n >= t.n ORDER BY s.through_n LIMIT 1
+        )
+      )) ORDER BY id`).all(chainId, projectId, Number(original));
+  }
+  /** @param {string[]} ids */
   projectMoves(ids) {
     if (!ids.length) return new Map();
-    const rows = this.#q(`SELECT m.chain_id, m.receipt FROM project_moves m JOIN chains c ON c.id = m.chain_id
-      WHERE m.chain_id ${IN_LIST} AND m.turns = c.turns`).all(listParam(ids));
-    return new Map(rows.map((r) => [String(r.chain_id), String(r.receipt)]));
+    const rows = this.#q(`SELECT m.chain_id, m.previous, CASE WHEN m.turns = c.turns THEN m.receipt END AS receipt
+      FROM project_moves m JOIN chains c ON c.id = m.chain_id WHERE m.chain_id ${IN_LIST}`).all(listParam(ids));
+    return new Map(rows.map((r) => [String(r.chain_id), {
+      previousProject: String(r.previous), ...(r.receipt ? { projectMove: String(r.receipt) } : {}),
+    }]));
   }
   /** The last reversible project move. Only the ids of the memories that actually crossed over, never their text.
    * @param {string} chainId */
@@ -1792,13 +1825,42 @@ export class Archive {
     const row = this.#q("SELECT previous, cwd, receipt, stamp, items_json, own_json FROM project_moves WHERE chain_id = ? AND turns = (SELECT turns FROM chains WHERE id = chain_id)").get(chainId);
     return row && { previous: String(row.previous), cwd: String(row.cwd), receipt: String(row.receipt), stamp: String(row.stamp), own: JSON.parse(String(row.own_json)), items: /** @type {number[]} */ (JSON.parse(String(row.items_json))) };
   }
-  /** @param {string} chainId @param {{ previous: string, cwd: string, receipt: string, stamp: string, own: Record<string, number[]>, items: number[] }} move */
+  /** @param {string} chainId */
+  projectMoveSettings(chainId) {
+    return this.#q("SELECT path FROM project_move_settings WHERE chain_id = ? ORDER BY n").all(chainId).map((r) => String(r.path));
+  }
+  /** @param {string} chainId @param {{ previous: string, cwd: string, receipt: string, stamp: string, own: Record<string, number[]>, items: number[], reset: string[] }} move */
   keepProjectMove(chainId, move) {
     this.#q("INSERT INTO project_moves (chain_id, previous, cwd, receipt, stamp, items_json, own_json, turns) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT turns FROM chains WHERE id = ?))")
       .run(chainId, move.previous, move.cwd, move.receipt, move.stamp, JSON.stringify(move.items), JSON.stringify(move.own), chainId);
+    for (const [n, path] of move.reset.entries())
+      this.#q("INSERT INTO project_move_settings (chain_id, n, path) VALUES (?, ?, ?)").run(chainId, n, path);
   }
-  /** @param {string} chainId @param {string} projectId @param {{ settings?: Record<string, unknown>, only?: Set<number>, cwd?: string }} [opts] */
-  moveChain(chainId, projectId, { settings, only, cwd } = {}) {
+  /** @param {string} chainId @param {boolean} pending */
+  queueLearning(chainId, pending) {
+    if (pending) this.#q("INSERT OR IGNORE INTO learning_queue SELECT id FROM chains WHERE id = ?").run(chainId);
+    else this.#q("DELETE FROM learning_queue WHERE chain_id = ?").run(chainId);
+  }
+  pendingLearning() {
+    return this.#q("SELECT chain_id FROM learning_queue").all().map((r) => String(r.chain_id));
+  }
+  /** The closed portions of a chat. Turn numbers survive rewind and can have gaps. A null project keeps
+   * a portion private, including after the project was deleted and re-created. @param {string} chainId */
+  learningSpans(chainId) {
+    return this.#q("SELECT through_n, learned_n, project_id, cwd, model FROM learning_spans WHERE chain_id = ? ORDER BY through_n")
+      .all(chainId).map((r) => ({
+        through: Number(r.through_n), learned: Number(r.learned_n), project: r.project_id == null ? null : String(r.project_id),
+        cwd: String(r.cwd || ""), model: String(r.model || ""),
+      }));
+  }
+  /** @param {string} chainId @param {number} n */
+  advanceLearningSpan(chainId, n) {
+    this.#q(`UPDATE learning_spans SET learned_n = ? WHERE chain_id = ? AND learned_n < ?
+      AND through_n = (SELECT MIN(through_n) FROM learning_spans WHERE chain_id = ? AND through_n >= ?)`)
+      .run(n, chainId, n, chainId, n);
+  }
+  /** @param {string} chainId @param {string} projectId @param {{ settings?: Record<string, unknown>, only?: Set<number>, cwd?: string, learningModel?: string, privateTurns?: boolean }} [opts] */
+  moveChain(chainId, projectId, { settings, only, cwd, learningModel, privateTurns } = {}) {
     return this.#tx(() => {
       const p = this.#q("SELECT id, cwd FROM projects WHERE id = ?").get(String(projectId));
       if (!p) return { error: "no such project" };
@@ -1807,6 +1869,14 @@ export class Archive {
       if (ch.project_id === p.id) return { error: "this chat is already in that project" };
       const was = this.moveItems(String(ch.id), String(ch.project_id)).filter((r) => !only || only.has(Number(r.id)));
       if (only && was.length !== only.size) throw new Error("A memory changed before the move.");
+      const through = this.newestTurnN(chainId);
+      if (through) {
+        const meta = this.metaOf(chainId, ["cwd", "muted", "noLearn", "learnedThrough"]);
+        const owner = privateTurns || meta?.noLearn || meta?.muted ? null : ch.project_id;
+        // A second move (including Undo) without a turn cannot take ownership of the same turns.
+        this.#q("INSERT OR IGNORE INTO learning_spans(chain_id, through_n, learned_n, project_id, cwd, model) VALUES (?, ?, ?, ?, ?, ?)")
+          .run(chainId, through, Number(meta?.learnedThrough) || 0, owner, meta?.cwd || this.getProject(ch.project_id)?.cwd || "", learningModel || "");
+      }
       this.#q("DELETE FROM project_moves WHERE chain_id = ?").run(ch.id);
       const stamp = this.now();
       this.#q("UPDATE chains SET project_id = ?, briefing = NULL WHERE id = ?").run(p.id, ch.id);
@@ -1923,6 +1993,10 @@ export class Archive {
         // The fork works under the settings its source had (HarnessV2 §5.7 `fork.settings: inherit` is the default).
         settingsJson,
       );
+      this.#q(`INSERT INTO learning_spans(chain_id, through_n, learned_n, project_id, cwd, model)
+        SELECT ?, MIN(through_n, ?), learned_n, project_id, cwd, model FROM learning_spans WHERE chain_id = ?
+        AND through_n <= COALESCE((SELECT MIN(through_n) FROM learning_spans WHERE chain_id = ? AND through_n >= ?), ?)`)
+        .run(id, at, src.id, src.id, at, at);
       const ins = this.#q(
         "INSERT INTO turns (chain_id, n, started_at, ended_at, request_ids_json, model, upstream, user_hash, final_hash, work_json, input_chars, output_chars, summary, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       );
@@ -5373,17 +5447,17 @@ export class Archive {
    * Another machine's agents' chat (`agentsChat`) has no "User:" line: what opens its turns is their agents' words, said
    * as theirs (the remote-agents plan's fc-word).
    * @param {string} chainId
-   * @param {{ fromTurn?: number, calls?: number, words?: ((message: any) => { said: string, rode: string }) | null }} [o]
+   * @param {{ fromTurn?: number, calls?: number, words?: ((message: any) => { said: string, rode: string }) | null, include?: (n: number) => boolean }} [o]
    * @returns {{ turns: { n: number, id: number, startedAt: number | null, text: string }[], through: number } | null}
    */
-  turnsToRead(chainId, { fromTurn = 1, calls = 0, words = null } = {}) {
+  turnsToRead(chainId, { fromTurn = 1, calls = 0, words = null, include } = {}) {
     if (!this.hasChain(chainId)) return null;
     const all = this.getTurns(chainId, { from: fromTurn });
     const through = all.reduce((n, t) => (t.final_hash ? Math.max(n, t.n) : n), fromTurn - 1);
     const agents = this.agentsChat(chainId);
     return {
       turns: all
-        .filter((t) => t.n <= through && viewed(t) && !apartTurn(t))
+        .filter((t) => t.n <= through && viewed(t) && !apartTurn(t) && (!include || include(t.n)))
         .map((t) => ({ n: t.n, id: t.id, startedAt: t.started_at ?? null, text: this.#turnText(t, false, calls, words && !t.meta?.own ? words(this.getMessage(t.user_hash)?.message) : null, agents) })),
       through,
     };

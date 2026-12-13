@@ -5077,13 +5077,16 @@ If `agentLoop.roots` excludes the folder, choose a project or add that folder to
 
 **Moving a chat between projects.** While the desktop app runs locally, preview and confirm in the app.
 Open the chat's **⋯** menu and choose **Move to project…**, or drag the chat
-onto a project heading. You can also choose **No Project**. Check the next working folder, settings and memories
+onto a project heading. Choose a destination or **No Project** at the end of the list. Check the next working folder, settings and memories
 in the preview before you press **Move chat**. The conversation keeps its history and ID. Files and uncommitted
 changes stay in their original folders. Only the listed memories move. Global memory stays as it was.
 The next message uses the destination's instructions and permissions. Earlier approvals stay behind.
+If Memory learns from an earlier turn after the move, it files what it learns in that turn's original project.
 
-Use **Undo move…** before doing more work. Filament checks the chat, its memories and both projects again.
-If they changed, preview a new move. Finish pending work first and let a warm prompt cache expire. Linked threads,
+Press **Undo** on the confirmation to reverse the move. Filament checks the chat, its memories and both projects again.
+If either direction changes chat settings, review the return first. Undo can't restore cleared settings or approvals.
+You can also open **Undo move…** in the chat menu. After a new turn, **Move back to…** starts a fresh preview.
+Finish pending work first and let a warm prompt cache expire. Linked threads,
 managed worktrees and coding agent sessions tied to a folder can prevent a move. In that case, start a new
 chat in the destination.
 

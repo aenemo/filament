@@ -51,13 +51,213 @@ function rig(answer, { model, dailyCap = 200 } = {}) {
     }),
   );
   learner.onOp = (/** @type {string} */ title, /** @type {any} */ opts) => ops.push({ title, ...(opts || {}) });
-  const close = () => {
+  let active = { archive: a, brain, learner };
+  const reopen = () => {
+    learner.stop();
     brain.stop();
     a.close();
+    const archive = new Archive({ file: join(dir, "a.db") });
+    const next = new MemoryBrain(/** @type {any} */ ({ archive, store: fakeStore() }));
+    const calls = /** @type {string[]} */ ([]);
+    const resumed = new MemoryLearner({ archive, brain: next, now: learner.now, callModel: async ({ user }) => {
+      calls.push(user);
+      return JSON.stringify({ items: [] });
+    } });
+    active = { archive, brain: next, learner: resumed };
+    resumed.start();
+    return { archive, resumed, calls };
+  };
+  const close = () => {
+    active.learner.stop();
+    active.brain.stop();
+    active.archive.close();
     rmSync(dir, { recursive: true, force: true });
   };
-  return { a, brain, learner, prompts, asks, ops, close };
+  return { a, brain, learner, prompts, asks, ops, close, reopen };
 }
+
+/** @param {any} a @param {string} id @param {string} text */
+function addReply(a, id, text) {
+  const { turnId } = a.beginTurn(id, { userMessage: { role: "user", content: text } });
+  a.finishTurn(turnId, { finalMessage: { role: "assistant", content: "Reply to " + text } });
+  return turnId;
+}
+
+test("learning splits at each move, including No Project, even if an intermediate project has no turns", async (t) => {
+  const colors = ["amber", "indigo", "violet"];
+  const r = rig((_, n) => ({
+    state: { summary: colors[n - 1] + " state" }, corrected: [2, 3],
+    items: [{ kind: "fact", turn: 1, text: "The preferred accent is " + colors[n - 1] + "." }],
+    turns: [{ n: 3, summary: "Summary " + n }],
+  }));
+  t.after(r.close);
+  const { a, learner, prompts } = r;
+  const { ch, ids } = session(a, 1, { say: () => "amber", reply: () => "amber reply" });
+  const projects = [ch.project_id, a.ensureProject("C:/data/Everything").id, a.ensureProject("C:/violet").id];
+  const claim = a.items.add({ projectId: null, kind: "fact", text: "The original amber note." }).id;
+  a.injections.add({ chainId: ch.id, turnId: ids.get(1), requestId: "k1-r1", kind: "turn", ids: ["i" + claim] });
+  a.moveChain(ch.id, a.ensureProject("C:/empty").id);
+  a.moveChain(ch.id, projects[1]);
+  const second = addReply(a, ch.id, "indigo");
+  a.moveChain(ch.id, projects[2]);
+  const third = addReply(a, ch.id, "violet");
+  const learned = /** @type {string[]} */ ([]);
+  learner.onLearned = (/** @type {string} */ project) => learned.push(project);
+  const out = await learner.learnChain(ch.id, { reason: "compaction" });
+  assert.equal(out.error, undefined);
+  assert.deepEqual(prompts.map(spanOf), [[1, 1], [2, 2], [3, 3]]);
+  assert.deepEqual(learned, projects);
+  assert.match(prompts[0], /original amber note/);
+  for (const [n, prompt] of prompts.entries()) {
+    for (const color of colors) assert.equal(prompt.includes(color), colors[n] === color, prompt);
+    const facts = a.items.list({ projectId: projects[n] }).filter((/** @type {any} */ i) => i.chain_id === ch.id);
+    assert.equal(facts.length, 1);
+    assert.equal(facts[0].turn_id, [ids.get(1), second, third][n]);
+  }
+  assert.equal(a.getTurn(third).summary, "Summary 3");
+  assert.equal(a.getChain(ch.id).state.summary, "violet state");
+  assert.equal((await learner.learnChain(ch.id)).skipped, "nothing new");
+});
+
+test("a fork keeps only its copied turn boundaries and a rewind leaves the next turn in the new project", async (t) => {
+  const r = rig(() => ({ items: [] }));
+  t.after(r.close);
+  const { a, learner } = r;
+  const { ch, ids } = session(a, 3);
+  a.mergeTurnMeta(ids.get(2), { rewound: { at: 100, line: "one" } });
+  const b = a.ensureProject("C:/next").id;
+  a.moveChain(ch.id, b);
+  addReply(a, ch.id, "fresh");
+  const fork = a.forkChain(ch.id, { atTurn: 1, key: "fork" });
+  assert.deepEqual(a.learningSpans(fork.id).map((/** @type {any} */ s) => s.through), [1]);
+  addReply(a, fork.id, "forked");
+  await learner.learnChain(fork.id);
+  await learner.learnChain(ch.id);
+  assert.deepEqual(r.prompts.map(spanOf), [[1, 1], [2, 2], [1, 3], [4, 4]]);
+  assert.doesNotMatch(r.prompts.join(" "), /step 2/);
+  assert.match(r.prompts[1], /^Project: next\./);
+  assert.match(r.prompts[3], /^Project: next\./);
+});
+
+test("a move while the model answers and a delayed worker report both use the originating turn", async (t) => {
+  const r = rig((_, n) => {
+    if (n === 1) r.a.moveChain(ch.id, dest);
+    return { state: { summary: "From the original project." }, items: [{ kind: "fact", text: n === 1 ? "The menu uses amber text." : "The editor stores a single file." }] };
+  });
+  t.after(r.close);
+  const { ch, ids } = session(r.a, 1);
+  const dest = r.a.ensureProject("C:/destination").id;
+  assert.equal((await r.learner.learnChain(ch.id)).items, 1);
+  assert.equal(r.a.getChain(ch.id).state, null);
+  const report = { chain: ch.id, turn: ids.get(1), id: "sa_first", task: "Review", calls: [], report: "A finding" };
+  assert.equal((await r.learner.findings(report)).items, 1);
+  assert.ok((await r.learner.findings({ ...report, turn: null })).skipped);
+  assert.equal(r.prompts.length, 2);
+  assert.ok(r.prompts.every((p) => !p.includes("destination")));
+  assert.equal(r.a.items.list({ projectId: dest }).length, 0);
+  assert.equal(r.a.items.list({ projectId: ch.project_id }).length, 2);
+});
+
+test("learning rechecks privacy before a retry and after a model answers", async (t) => {
+  const r = rig((_, n) => {
+    r.a.mergeMeta(ch.id, { noLearn: true });
+    return n === 1 ? "bad JSON" : { items: [{ kind: "fact", text: "These buttons are round." }] };
+  });
+  t.after(r.close);
+  const { ch } = session(r.a, 1);
+  r.a.moveChain(ch.id, r.a.ensureProject("C:/next").id);
+  for (const pass of [1, 2]) {
+    r.a.mergeMeta(ch.id, { noLearn: undefined });
+    assert.match((await r.learner.learnChain(ch.id)).skipped, /opted out/);
+    assert.equal(r.prompts.length, pass);
+  }
+  assert.equal(r.a.items.list({}).length, 0);
+  assert.equal(r.a.getChain(ch.id).meta.learnedThrough, undefined);
+});
+
+test("a restart resumes pending learning after the last completed project", async (t) => {
+  const r = rig((_, n) => {
+    if (n === 2) r.learner.stop();
+    return { items: [{ kind: "fact", text: "The editor uses an amber menu." }] };
+  });
+  t.after(r.close);
+  const { ch } = session(r.a, 1);
+  r.a.moveChain(ch.id, r.a.ensureProject("C:/indigo").id);
+  addReply(r.a, ch.id, "indigo");
+  r.learner.note(ch.id);
+  r.learner.now = () => Date.now() + 3_600_000;
+  await r.learner.tick();
+  assert.equal(r.a.getChain(ch.id).meta.learnedThrough, 1);
+  const { archive, resumed, calls } = r.reopen();
+  await resumed.tick();
+  assert.deepEqual(calls.map(spanOf), [[2, 2]]);
+  assert.equal(archive.getChain(ch.id).meta.learnedThrough, 2);
+  assert.deepEqual(archive.pendingLearning(), []);
+  assert.equal(archive.items.list({ projectId: ch.project_id }).length, 1);
+});
+
+test("a missing source model leaves its turns pending without blocking other projects", async (t) => {
+  const r = rig(() => ({ items: [] }));
+  t.after(r.close);
+  const { a, learner } = r;
+  const { ch } = session(a, 2);
+  a.moveChain(ch.id, a.ensureProject("C:/next").id);
+  addReply(a, ch.id, "next project");
+  learner.model = (/** @type {string} */ id, /** @type {any} */ span) => span ? "" : "current";
+  await learner.learnChain(ch.id);
+  assert.deepEqual(r.prompts.map(spanOf), [[3, 3]]);
+  assert.doesNotMatch(r.prompts[0], /step 2/);
+  addReply(a, ch.id, "more work");
+  await learner.learnChain(ch.id);
+  assert.deepEqual(r.prompts.map(spanOf), [[3, 3], [4, 4]]);
+  const { resumed, calls } = r.reopen();
+  await resumed.learnChain(ch.id);
+  assert.deepEqual(calls.map(spanOf), [[1, 2]]);
+  assert.doesNotMatch(calls[0], /next project/);
+  assert.equal((await resumed.learnChain(ch.id)).skipped, "nothing new");
+});
+
+test("idle learning resumes a deferred project once its model returns without another turn", async (t) => {
+  const r = rig(() => ({ items: [] }));
+  t.after(r.close);
+  const { a, learner } = r;
+  const { ch } = session(a, 1);
+  a.moveChain(ch.id, a.ensureProject("C:/next").id);
+  addReply(a, ch.id, "new work");
+  learner.now = () => Date.now() + 3_600_000;
+  let model = "";
+  learner.model = (/** @type {string} */ id, /** @type {any} */ span) => span ? model : "current";
+  learner.note(ch.id);
+  await learner.tick();
+  assert.deepEqual(a.pendingLearning(), [ch.id]);
+  await learner.tick();
+  assert.equal(learner.recent.length, 1);
+  model = "original";
+  await learner.tick();
+  assert.deepEqual(r.prompts.map(spanOf), [[2, 2], [1, 1]]);
+  assert.deepEqual(a.pendingLearning(), []);
+});
+
+test("a move without a recorded boundary leaves unowned history private and new turns eligible", async (t) => {
+  const r = rig(() => ({}));
+  t.after(r.close);
+  const { ch } = session(r.a, 1);
+  r.a.mergeMeta(ch.id, { projectChange: "previous" });
+  const fork = r.a.forkChain(ch.id, { atTurn: 1, key: "old-fork" });
+  addReply(r.a, fork.id, "Fork reply");
+  const child = r.a.forkChain(fork.id, { atTurn: 2, key: "old-child" });
+  r.a.db.exec("DROP TABLE learning_spans; DROP TABLE learning_queue; DELETE FROM schema_meta WHERE key = 'learningSpans'");
+  const { archive, resumed, calls } = r.reopen();
+  addReply(archive, ch.id, "New turn");
+  await resumed.learnChain(ch.id, { force: true });
+  assert.deepEqual(calls.map(spanOf), [[2, 2]]);
+  assert.doesNotMatch(calls[0], /step 1/);
+  assert.equal(archive.getTurns(ch.id).length, 2);
+  await resumed.learnChain(child.id);
+  assert.deepEqual(calls.map(spanOf), [[2, 2], [2, 2]]);
+  assert.doesNotMatch(calls[1], /step 1/);
+  assert.match(calls[1], /Fork reply/);
+});
 /**
  * A session of `count` turns: turn n's person says `say(n)`, its answer is `reply(n)`; each finished unless `open`
  * names it. Returns the chain and its turns' row ids by number.

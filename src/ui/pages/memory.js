@@ -341,10 +341,10 @@ export function sessions() {
               (() => {
                 const projSel = h("select", { class: "sm", title: "Choose where this chat works next" }, h("option", { value: "" }, "Move to project…"));
                 api("/memory/projects").then(({ projects }) => {
-                  if (!projects.some((p) => p.outside && p.id === ch.project_id))
-                    projSel.append(h("option", { value: "outside" }, "No Project"));
                   for (const p of projects) if (!p.outside && !p.archived && p.cwd && p.id !== ch.project_id)
                     projSel.append(h("option", { value: p.id }, p.name || p.cwd));
+                  if (!projects.some((p) => p.outside && (p.archived || p.id === ch.project_id)))
+                    projSel.append(h("option", { value: "outside" }, "No Project"));
                 }).catch((e) => toast(e.message, "err"));
                 const run = async (/** @type {boolean} */ back) => {
                   if (!back && !projSel.value) return toast("Pick a project first", "err");
@@ -358,8 +358,10 @@ export function sessions() {
                     const memories = plan.memories.map((m) => `• ${m.text}`).join("\n");
                     const folder = plan.cwd === plan.resolvedCwd ? plan.cwd : `${plan.resolvedCwd}\nvia ${plan.cwd}`;
                     const reset = plan.reset?.length ? `\nChat settings that change\n${plan.reset.join(", ")}` : "";
+                    const original = plan.originalReset?.length ? `\nSettings affected by the original move\n${plan.originalReset.join(", ")}` : "";
+                    const mode = plan.permissions ? `\nPermission mode  ${plan.fromPermissions} → ${plan.permissions}` : "";
                     const title = back ? `Undo the move and return to ${plan.name}?` : `Move this chat to ${plan.name}?`;
-                    if (!confirm(`${title}\n\nNext working folder\n${folder}${plan.make ? "\nFilament will create the No Project folder and register it." : ""}\n\nFiles and changes stay where they are. The destination’s instructions and permissions apply. Undo does not restore approvals or commands.${reset}\n\nMemories that move (${plan.items})\n${memories}`)) return;
+                    if (!confirm(`${title}\n\nNext working folder\n${folder}${plan.make ? "\nFilament will create the No Project folder and register it." : ""}\n\nFiles and changes stay where they are. The destination’s instructions and permissions apply. Undo does not restore approvals, commands or cleared settings.${mode}${reset}${original}\n\nMemories that move (${plan.items})\n${memories}`)) return;
                     const result = await api(path, { method: "POST", body: back ? target : { ...target, version: plan.version } });
                     toast(`Moved ${back ? "back " : ""}to ${result.name}`);
                     state.memProjects = null;

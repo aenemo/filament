@@ -3,6 +3,7 @@
 import { h } from "../lib/dom.js";
 import { api } from "./lib/api.js";
 import { ICONS } from "./lib/icons.js";
+import { MODES } from "./composer/mode.js";
 import { dialog, toast } from "./lib/ui.js";
 import { state } from "./state.js";
 
@@ -14,8 +15,48 @@ export function moveChoices(s, spaces) {
   const choices = projects.map((p) => ({ id: String(p.id), name: String(p.name || p.cwd), cwd: String(p.cwd), outside: false }));
   choices.sort((a, b) => a.name.localeCompare(b.name) || a.cwd.localeCompare(b.cwd));
   if (!outside?.archived && s.project !== outside?.id)
-    choices.unshift({ id: outside?.id || "", name: "No Project", cwd: outside?.cwd || "", outside: true });
+    choices.push({ id: outside?.id || "", name: "No Project", cwd: outside?.cwd || "", outside: true });
   return choices;
+}
+
+const changed = "This chat or project changed. Open the move again.";
+const pending = "A message is waiting in this chat. Send or remove it before moving the chat.";
+const post = (/** @type {string} */ id, /** @type {any} */ body) => api(`/memory/sessions/${encodeURIComponent(id)}/move`, { method: "POST", body });
+const count = (/** @type {number} */ n) => n === 1 ? "1 memory" : n + " memories";
+
+/** @param {any} plan */
+function effects(plan) {
+  const from = MODES.find((m) => m.id === plan.fromPermissions);
+  const mode = MODES.find((m) => m.id === plan.permissions);
+  const changes = from && mode && from !== mode;
+  return h("dl", {},
+    h("dt", {}, "Moves"), h("dd", {}, plan.items ? h("details", {},
+      h("summary", {}, "This chat and " + count(plan.items)),
+      ...plan.memories.map((/** @type {any} */ m) => h("p", {}, h("strong", {}, m.kind + " "), m.text))) : "Just this chat. No memories move."),
+    h("dt", {}, "Stays"), h("dd", {}, "Files and changes stay in ", h("code", {}, plan.fromCwd),
+      plan.undo ? ". Undo doesn’t restore approvals or cleared settings." : ". Approvals don’t transfer.",
+      plan.originalReset?.length ? h("p", {}, "Settings affected by the original move", h("br"), h("code", {}, plan.originalReset.join(", "))) : null),
+    h("dt", {}, "Works in"), h("dd", {}, h("code", {}, plan.cwd),
+      plan.resolvedCwd !== plan.cwd ? h("p", {}, "Resolves to ", h("code", {}, plan.resolvedCwd)) : null,
+      plan.make ? h("p", {}, "Filament will set up the No Project folder.") : null),
+    h("dt", {}, "Changes"), h("dd", {}, "The instructions and permissions for ", h("strong", {}, plan.name), " apply.",
+      mode ? h("p", {}, changes ? "Permission mode changes from " + from.label + " to " : "Permission mode stays ",
+        h("strong", { class: changes && mode.warn ? "move-warn" : "" }, mode.label), ".") : null,
+      plan.reset.length ? h("details", {}, h("summary", {}, "Settings that change"), h("code", {}, plan.reset.join(", ")),
+        plan.undo ? null : h("p", {}, "Undo won’t restore cleared settings.")) : null));
+}
+
+/** @param {any} plan @param {any} back */
+function exactReturn(plan, back) {
+  return back.id === plan.id && back.to === plan.from && back.from === plan.to &&
+    back.cwd === plan.fromCwd && back.resolvedCwd === plan.fromResolvedCwd && back.fromCwd === plan.cwd &&
+    back.fromResolvedCwd === plan.resolvedCwd && back.permissions === plan.fromPermissions &&
+    !back.make && !plan.reset.length && !back.originalReset?.length && !back.reset.length &&
+    back.items === plan.items && back.memories.length === plan.items &&
+    back.memories.every((/** @type {any} */ m, /** @type {number} */ i) => {
+      const prev = plan.memories[i];
+      return prev?.id === m.id && prev.kind === m.kind && prev.text === m.text;
+    });
 }
 
 /**
@@ -24,36 +65,73 @@ export function moveChoices(s, spaces) {
  *   moved: (r: any, submitted: any) => void }} o
  */
 export function createProjectMoves(o) {
+  let arrival = { id: "", project: "", until: 0 };
+  const returning = new Set();
   /** @param {any} s */
   const eligible = (s) => !!(o.allowed() && s?.native && s.project && s.project !== "none" && s.cwd &&
     !s.archived && !s.threadOf && !s.threads && !s.continues && !s.fromAgents && !s.remoteThread &&
     !s.there && !s.beside && (!s.kind || s.kind === "interactive" || s.kind === "fork"));
 
-  /** @param {any} s @param {string | undefined} [target] @param {string} [undo] */
-  function open(s, target, undo) {
+  /** @param {any} result @param {any} submitted @param {any} plan */
+  function finish(result, submitted, plan) {
+    arrival = { id: result.id, project: result.to, until: Date.now() + 2000 };
+    o.moved(result, submitted);
+    const live = o.session(result.id);
+    if (live && live.project !== result.to) return toast(changed, "err");
+    const what = result.items ? count(result.items) + " went with it." : "No memories moved.";
+    toast(`${result.undo ? "Moved" : "Moved back"} to ${result.name}. ${what} Files stayed in ${plan.fromCwd}.`, "", result.undo ? {
+      action: { label: "Undo", onClick: () => void undoNow(plan, result.undo) },
+    } : {});
+  }
+
+  /** @param {any} plan @param {string} undo */
+  async function undoNow(plan, undo) {
+    const id = plan.id;
+    if (returning.has(id)) return;
+    const current = () => {
+      const s = o.session(id);
+      if (!eligible(s) || s.project !== plan.to || s.cwd !== plan.cwd || s.projectMove !== undo) throw new Error(changed);
+      if (o.pending(id)) throw new Error(pending);
+      return s;
+    };
+    returning.add(id);
+    try {
+      current();
+      const back = await post(id, { undo, preview: true });
+      const submitted = current();
+      if (back.undo !== undo) throw new Error(changed);
+      if (!exactReturn(plan, back)) return open(submitted, undefined, undo, back);
+      const result = await post(id, { undo });
+      finish(result, submitted, back);
+    } catch (/** @type {any} */ e) {
+      toast(String(e?.message || e), "err");
+    } finally {
+      returning.delete(id);
+    }
+  }
+
+  /** @param {any} s @param {string | undefined} [target] @param {string} [undo] @param {any} [review] */
+  function open(s, target, undo, review) {
     const id = String(s.id);
     const here = () => {
       const live = o.session(id);
       return eligible(live) && live.project === s.project && live.cwd === s.cwd && (!undo || live.projectMove === undo);
     };
-    const changed = "This chat or project changed. Open the move again.";
     if (!here()) return toast(changed, "err");
     const choices = moveChoices(s, o.spaces());
     if (!undo && target !== undefined && !choices.some((p) => p.id === target)) return toast(changed, "err");
-    const selected = target ?? choices[0]?.id;
-    const names = new Set(choices.map((p) => p.name));
-    const select = h("select", { "aria-label": "Destination project", onchange: () => void preview() },
-      ...choices.map((p) => h("option", { value: p.id }, names.size < choices.length && p.cwd ? p.name + " · " + p.cwd : p.name)));
-    select.value = selected ?? "";
+    const select = h("select", { class: "set-select", "aria-label": "Destination project", onchange: () => void preview() },
+      h("option", { value: "*", disabled: "" }, "Choose a project"),
+      ...choices.map((p) => h("option", { value: p.id, label: p.cwd ? p.name + " · " + p.cwd : p.name }, p.name)));
+    select.value = target ?? "*";
     const details = h("div", { class: "move-details", "aria-live": "polite" });
-    const body = h("div", { class: "move-body" },
-      h("strong", {}, s.title || s.preview || "Untitled chat"),
-      undo ? null : h("label", {}, "Move to", select), details);
+    const body = h("div", { class: "move-body" }, undo ? null : select, details);
     let saving = false, request = 0;
     /** @type {any} */
     let ready = null;
     const sheet = dialog({
       title: undo ? "Undo move" : "Move to project", body, cls: "move-project",
+      description: s.title || s.preview || "Untitled chat", glyph: h("span", { class: "move-glyph", html: ICONS.folder }),
       guard: () => !saving, onClose: () => { request++; },
       actions: [
         { label: "Cancel", variant: "outline", onClick: () => sheet.close() },
@@ -62,7 +140,6 @@ export function createProjectMoves(o) {
     });
     const confirm = /** @type {HTMLButtonElement} */ (sheet.el.querySelector(".zc-dialog-foot")?.lastElementChild);
     if (!undo) select.focus();
-    const post = (/** @type {any} */ body) => api(`/memory/sessions/${encodeURIComponent(id)}/move`, { method: "POST", body });
     const problem = (/** @type {any} */ e) => {
       ready = null;
       confirm.disabled = true;
@@ -71,34 +148,25 @@ export function createProjectMoves(o) {
         type: "button", class: "outline", onclick: () => void preview(),
       }, "Refresh preview"));
     };
-    const pending = "A message is waiting in this chat. Send or remove it before moving the chat.";
-    async function preview() {
+    async function preview(initial = null) {
+      if (saving) return;
       const asked = ++request;
       ready = null;
       confirm.disabled = true;
       if (!here()) return problem(changed);
+      if (!undo && select.value === "*" && choices.length) return details.replaceChildren();
       const choice = choices.find((p) => p.id === select.value);
       if (!undo && !choice) return problem("Add another project first.");
       if (o.pending(id)) return problem(pending);
       const input = undo ? { undo } : choice?.outside ? { outside: true } : { to: choice?.id };
       details.replaceChildren(h("p", {}, "Checking the working folder…"));
       try {
-        const plan = await post({ ...input, preview: true });
+        const plan = initial ?? await post(id, { ...input, preview: true });
         if (asked !== request) return;
         if (!here() || plan.id !== id || plan.from !== s.project || (undo ? plan.undo !== undo : choice?.id && plan.to !== choice.id))
           return problem(changed);
-        const memories = plan.memories || [];
-        details.replaceChildren(
-          h("p", {}, plan.fromName, " → ", h("strong", {}, plan.name)),
-          h("div", {}, "Next working folder", h("code", {}, plan.cwd),
-            plan.resolvedCwd !== plan.cwd ? h("code", {}, "Resolves to " + plan.resolvedCwd) : null),
-          ...(plan.make ? [h("p", {}, "Filament will set up the No Project folder.")] : []),
-          h("p", {}, "Files and changes stay where they are. The destination’s instructions and permissions apply. Approvals do not move or return with Undo."),
-          ...(plan.reset.length ? [h("p", {}, "Settings that change", h("code", {}, plan.reset.join(", ")))] : []),
-          memories.length ? h("details", {}, h("summary", {}, `Memories that move (${memories.length})`),
-            ...memories.map((/** @type {any} */ m) => h("p", {}, h("strong", {}, m.kind + " "), m.text)))
-            : h("p", {}, "No memories move."));
-        ready = undo ? input : { ...input, version: plan.version };
+        details.replaceChildren(effects(plan));
+        ready = { plan, body: undo ? input : { ...input, version: plan.version } };
         confirm.disabled = false;
       } catch (e) {
         if (asked === request) problem(e);
@@ -113,26 +181,28 @@ export function createProjectMoves(o) {
       const submitted = o.session(id);
       let result;
       try {
-        result = await post(ready);
+        result = await post(id, ready.body);
       } catch (e) {
         saving = select.disabled = false;
         return problem(e);
       }
-      if (ready.outside && !state.outsideProject) state.outsideProject = { id: result.to, cwd: result.cwd };
+      if (ready.body.outside && !state.outsideProject) state.outsideProject = { id: result.to, cwd: result.cwd };
       sheet.close(true);
-      o.moved(result, submitted);
-      toast(`Chat moved to ${result.name}.`, "", result.undo ? {
-        action: { label: "Undo", onClick: () => open(o.session(id) || s, undefined, result.undo) },
-      } : {});
+      finish(result, submitted, ready.plan);
     }
-    void preview();
+    void preview(review);
   }
 
   /** @param {any} s */
   function items(s) {
     if (!eligible(s)) return [];
-    const list = [{ label: "Move to project…", icon: "folder", onClick: () => open(s) }];
+    const list = /** @type {any[]} */ ([{ label: "Move to project…", icon: "folder", onClick: () => open(s) }]);
     if (s.projectMove) list.push({ label: "Undo move…", icon: "undo", onClick: () => open(s, undefined, s.projectMove) });
+    else if (s.previousProject) {
+      list.push({ label: "Undo move", icon: "undo", disabled: true, desc: "This chat has a new turn." });
+      const back = moveChoices(s, o.spaces()).find((p) => p.id === s.previousProject);
+      if (back) list.push({ label: "Move back to " + back.name + "…", icon: "folder", onClick: () => open(s, back.id) });
+    }
     return list;
   }
 
@@ -170,17 +240,17 @@ export function createProjectMoves(o) {
     if (e.type === "drop") {
       const source = drag.source;
       end();
-      const choice = to === "*" ? moveChoices(source, o.spaces()).find((p) => !p.outside)?.id : to;
-      if (choice === undefined) return toast("The project list changed. Choose a project again.", "err");
-      open(source, choice);
+      open(source, to === "*" ? undefined : to);
     }
   }
   /** @param {string} id */
   function row(id) {
-    if (!eligible(o.session(id))) return null;
+    const session = o.session(id);
+    if (!eligible(session)) return null;
     return {
       attrs: {
         draggable: "true",
+        "data-just-moved": arrival.id === id && session.project === arrival.project && Date.now() < arrival.until ? "" : null,
         ondragstart: (/** @type {DragEvent} */ e) => {
           end();
           const s = o.session(id);
@@ -192,8 +262,8 @@ export function createProjectMoves(o) {
           drag = { source: s, ids: new Set(choices.map((p) => p.id)) };
           for (const event of ["dragend", "drop", "pointerdown", "blur"]) addEventListener(event, end);
           const outside = choices.find((p) => p.outside);
-          if (outside) strip.append(h("div", { "data-move-to": outside.id }, "No Project"));
           if (choices.some((p) => !p.outside)) strip.append(h("div", { "data-move-to": "*" }, "Choose project…"));
+          if (outside) strip.append(h("div", { "data-move-to": outside.id }, "No Project"));
           strip.classList.remove("hidden");
         },
         ondragend: end,

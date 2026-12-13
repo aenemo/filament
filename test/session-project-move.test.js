@@ -224,6 +224,7 @@ test("an imported chat moves through No Project, survives restart and still sync
   /** @param {string} project */
   const search = async (project) => (await (await shim.api(`/api/memory/sessions?q=chartreuse&project=${project}`)).json()).sessions.map((/** @type {any} */ row) => row.id);
   assert.deepEqual(await search(chat.project_id), [chat.id]);
+  a.mergeMeta(chat.id, { alwaysRun: [{ folder: old }] });
   const preview = await post({ outside: true, preview: true });
   assert.equal(preview.cwd, join(dataDir, "Everything"));
   assert.ok(!existsSync(preview.cwd));
@@ -240,14 +241,17 @@ test("an imported chat moves through No Project, survives restart and still sync
     assert.equal(listed.id, chat.id);
     assert.equal(listed.native, true);
     assert.equal(listed.projectMove, moved.undo);
+    assert.equal(listed.previousProject, chat.project_id);
   }
   const ready = await post({ undo: true, preview: true });
   assert.ok(moved.undo && ready.undo === moved.undo);
+  assert.deepEqual(ready.originalReset, ["Always run"]);
   const returned = await post({ undo: moved.undo });
   assert.equal(returned.cwd, old);
   assert.ok(!shim.app.memory.session(chat.id)?.projectMove);
   assert.equal((await (await shim.api("/api/memory/sessions?ids=" + chat.id)).json()).sessions[0].projectMove, undefined);
   const next = await post({ outside: true, preview: true });
+  assert.ok(!next.reset.includes("Always run"));
   await post({ outside: true, version: next.version });
   const again = sync(2);
   assert.equal(again.id, chat.id);
@@ -278,12 +282,19 @@ test("an imported chat moves through No Project, survives restart and still sync
 });
 
 /** @param {import("node:test").TestContext} t */
-async function moveRoom(t) {
+async function moveRoom(t, learn = false) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "filament-move-safety-")));
   const old = join(root, "start"), dest = join(root, "finish");
   mkdirSync(old);
   mkdirSync(dest);
-  const shim = await startApp({ memory: true, configure: (cfg) => { cfg.agentLoop = { enabled: true, roots: [root] }; } });
+  const shim = await startApp({ memory: true, configure: (cfg) => {
+    cfg.agentLoop = { enabled: true, roots: [root] };
+    cfg.memory.capture.learn = learn;
+    if (learn) {
+      cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: "http://127.0.0.1:1", enabled: true }];
+      cfg.routes = [{ match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
+    }
+  } });
   t.after(async () => { await shim.stop(); await removeDirs(root); });
   const app = /** @type {any} */ (shim.app);
   const a = app.memory.archive;
@@ -298,6 +309,37 @@ async function moveRoom(t) {
     return json;
   };
   return { shim, app, a, chat, project, old, dest, create, move };
+}
+
+for (const withItem of [true, false]) {
+  test(withItem ? "idle learning after a move files the fact in its source project" : "idle learning with no new facts leaves Undo available", async (t) => {
+    const { app, a, chat, project, move } = await moveRoom(t, true);
+    const { id } = chat;
+    const { learner } = app.memory;
+    const at = Date.now() - 10 * 60_000;
+    const text = "The source project draws the menus in amber.";
+    a.now = () => at;
+    learner.now = () => at + 35 * 60_000;
+    learner.model = () => "m-1";
+    learner.callModel = async () => JSON.stringify({ items: withItem ? [{ kind: "fact", importance: 0.85, turn: 1, text }] : [] });
+    const requestId = "before-move";
+    const { turnId } = a.beginTurn(id, { requestId, userMessage: { role: "user", content: text } });
+    app.memory.afterReply({ chainId: id, turnId, requestId, finalMessage: { role: "assistant", content: "Understood." },
+      replyText: "Understood.", injectedIds: [], outputChars: 11 });
+    a.mergeTurnMeta(turnId, { facts: { model: "m-1", upstream: "agent-loop", tokens: { cacheWrite: 128 } } });
+    assert.ok(learner.pending.has(id));
+    const preview = await move({ project, preview: true });
+    assert.deepEqual(preview.memories, []);
+    const { undo } = await move({ project, version: preview.version });
+    assert.equal((await move({ undo: true, preview: true })).undo, undo);
+    await learner.tick();
+    assert.equal(a.getChain(id).meta.learnedThrough, 1);
+    assert.deepEqual(a.items.list({ projectId: project }).map((i) => i.text), []);
+    assert.deepEqual(a.items.list({ projectId: chat.project_id }).map((i) => i.text), withItem ? [text] : []);
+    assert.equal((await move({ undo: true, preview: true })).undo, undo);
+    assert.equal((await move({ undo })).items, 0);
+    assert.equal(a.getChain(id).project_id, chat.project_id);
+  });
 }
 
 // (fails before: yes — a send or a new link could change the chat after the last check)
@@ -442,6 +484,7 @@ test("the new project supplies its permissions, tools, hook and instruction file
   assert.doesNotMatch(JSON.stringify(preview), /old-tool|old-hook|old-check|personal briefing/);
   assert.equal(a.getChain(id).meta.hooksStarted, true);
   assert.equal(app.memory.docFor(id).effective.loop.permissions, "auto");
+  assert.equal(preview.fromPermissions, "auto");
   await move({ project, version: preview.version });
   const ch = a.getChain(id);
   assert.equal(ch.meta.cwd, dest);
@@ -453,6 +496,7 @@ test("the new project supplies its permissions, tools, hook and instruction file
   assert.equal(ch.meta.noIndex, true);
   const eff = app.memory.docFor(id).effective;
   assert.notEqual(eff.loop.permissions, "auto");
+  assert.equal(preview.permissions, eff.loop.permissions);
   assert.deepEqual(eff.loop.rules, [rule]);
   assert.equal(eff.loop.verify.afterEdits, "destination-check");
   assert.deepEqual(eff.loop.addedFolders, []);
@@ -488,6 +532,8 @@ test("undo returns this move's memories once and leaves approvals behind", async
   await move({ undo, project: chat.project_id }, 400);
   const check = await move({ undo: true, preview: true });
   assert.equal(check.undo, undo);
+  assert.deepEqual(check.originalReset, preview.reset);
+  assert.ok(check.originalReset.includes("Always run"));
   assert.deepEqual(check.memories.map((m) => m.id), [carried]);
   assert.equal(check.cwd, old);
   const lock = app.sessionTurns.acquire(chat.key, { window: "harness" });
@@ -508,8 +554,35 @@ test("undo returns this move's memories once and leaves approvals behind", async
   const next = await move({ project, preview: true });
   const again = await move({ project, version: next.version });
   assert.notEqual(again.undo, undo);
+  assert.deepEqual((await move({ undo: again.undo, preview: true })).originalReset, next.reset);
   await move({ undo }, 409);
   assert.equal(a.items.get(carried).project_id, project);
+});
+
+test("Undo survives a memory mirror write but refuses a change to the carried memory", async (t) => {
+  const { a, chat, project, move } = await moveRoom(t);
+  const claim = a.items.add({ projectId: chat.project_id, chainId: chat.id, kind: "fact", text: "Use amber menus." }).id;
+  const { version } = await move({ project, preview: true });
+  const { undo } = await move({ project, version });
+  a.now = () => Date.now() + 1000;
+  a.items.setMemoryId(claim, "engine-1");
+  assert.equal((await move({ preview: true, undo })).undo, undo);
+  a.items.setStatus(claim, "confirmed", { by: "owner" });
+  assert.match((await move({ undo }, 409)).error, /memor/i);
+  assert.equal(a.items.get(claim).project_id, project);
+});
+
+test("learning cannot hide a chat edit or confirm an outdated move preview", async (t) => {
+  const { a, chat, project, move } = await moveRoom(t);
+  const preview = await move({ project, preview: true });
+  a.mergeMeta(chat.id, { lastLearn: { items: 0 } });
+  await move({ project, version: preview.version }, 409);
+  const { version } = await move({ project, preview: true });
+  const { undo } = await move({ project, version });
+  a.setTitle(chat.id, "A new title");
+  a.mergeMeta(chat.id, { lastLearn: { items: 1 }, learnedAt: Date.now() });
+  assert.match((await move({ undo }, 409)).error, /chat/i);
+  assert.equal(a.getChain(chat.id).title, "A new title");
 });
 
 // (fails before: yes — a move had no record to check what changed after it)
@@ -523,6 +596,7 @@ test("undo refuses a changed chat, memory scope, source or destination folder", 
     if (change === "turn") {
       const turn = a.beginTurn(id, { userMessage: { role: "user", content: "A question" } });
       a.finishTurn(turn.turnId, { finalMessage: { role: "assistant", content: "An answer" } });
+      assert.deepEqual(a.projectMoves([id]).get(id), { previousProject: chat.project_id });
     } else if (change === "memory") {
       a.items.add({ projectId: project, chainId: id, kind: "fact", text: "The label is red." });
     } else if (change === "settings") {

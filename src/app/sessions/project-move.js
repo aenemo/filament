@@ -124,7 +124,7 @@ function settingsForMove(a, cfg, chain, project, previous) {
     throw refusal(409, `Cannot keep this chat's restrictions in ${path} together with the project's. Review those settings before moving.`);
   const settings = reset.length ? unflatten(flat) : undefined;
   if (chain.meta.alwaysRun?.length) reset.push("Always run");
-  return { reset, settings, own };
+  return { reset, settings, own, fromPermissions: current["loop.permissions"], permissions: flat["loop.permissions"] ?? next["loop.permissions"] };
 }
 
 /** @param {any} a @param {string} project */
@@ -139,11 +139,23 @@ const stamp = (value) => createHash("sha256").update(JSON.stringify(value)).dige
 
 /** Order the pair from where the chat is now to where it would go. After moving this is the reverse pair.
  * @param {any} a @param {any} cfg @param {any} chain @param {any} here @param {any} there */
-function moveStamp(a, cfg, chain, here, there) {
+function moveStamp(a, cfg, chain, here, there, undo = false) {
   // Opening the chat marks it read. The page logs the move's own toast. Both survive without expiring Undo.
   const { pageSaid, unread, ...meta } = chain.meta;
   const settings = flatten(chain.settings);
   delete settings["display.unread"];
+  if (undo) {
+    delete meta.learnedThrough;
+    delete meta.learnedAt;
+    delete meta.lastLearn;
+    return [
+      stamp([chain.id, chain.key, chain.project_id, chain.model, chain.turns, chain.last_at, chain.state_json, meta,
+        chain.title, chain.briefing, a.rewoundOf(chain.id), a.blocksFor(chain.id)]),
+      stamp([settings, harnessGlobalLayer(cfg), scopeStamp(a, here.id), scopeStamp(a, there.id)]),
+      stamp([here, there].map((p) => [p.cwd, p.resolvedCwd, p.identity])),
+      stamp([a.undoItems(chain.id, here.id, false), a.undoItems(chain.id, there.id, true)]),
+    ].join(".");
+  }
   return stamp([
     chain.id, chain.key, chain.project_id, chain.model, chain.turns, chain.last_at, chain.state_json, meta, settings,
     chain.title, chain.briefing, a.rewoundOf(chain.id), a.blocksFor(chain.id), harnessGlobalLayer(cfg),
@@ -177,7 +189,18 @@ function sourceAt(a, project, cwd, everything) {
   return { ...source, cwd };
 }
 
-const undoExpired = () => refusal(409, "This move can no longer be undone. The chat, its memories or a project changed. Preview a new move instead.");
+const undoExpired = (why = "The chat has a new turn or the move is no longer current.") =>
+  refusal(409, `This move can no longer be undone. ${why} Preview a new move instead.`);
+
+/** @param {string} before @param {string} now */
+function checkUndo(before, now) {
+  if (before === now) return;
+  const parts = before.split(".");
+  const changed = now.split(".").findIndex((value, i) => value !== parts[i]);
+  throw undoExpired([
+    "The chat changed.", "Chat or project settings changed.", "A project folder changed.", "The chat’s memories changed.",
+  ][changed]);
+}
 
 /** @param {{ memory: any, config: { get: () => any }, cwdOf: (chain: any) => string,
  *   ownChat: (id: string, why: string) => any, busyOf: (chain: any, lock: string | null) => string | null,
@@ -204,7 +227,7 @@ export function createProjectMove({ memory, config, cwdOf, ownChat, busyOf, sess
     const got = input.preview !== true && sessionTurns
       ? sessionTurns.acquire(first.key, { window: MOVE_WINDOW, projectMove: true, client: "the move to another project" })
       : { ok: true, token: null };
-    if (!got.ok) throw refusal(409, "Cannot move this chat while another turn or move is in progress.");
+    if (!got.ok) throw refusal(409, "Cannot move this chat while another turn or move is in progress. Try again when it finishes.");
     try {
       const chain = ownChat(id, "move a fork of it instead");
       if (chain.key !== first.key) throw refusal(409, "This chat changed. Preview the move again.");
@@ -231,24 +254,27 @@ export function createProjectMove({ memory, config, cwdOf, ownChat, busyOf, sess
       if (here.need || target.need) throw refusal(409, "The repository changed. Preview the move again.");
       if (target.id === from) throw refusal(409, "This chat is already in that project.");
       const latest = a.projectMove(id);
-      const state = moveStamp(a, config.get(), chain, here, target);
-      if (previous && (previous.receipt !== latest?.receipt || previous.stamp !== state || target.make)) throw undoExpired();
+      const inverse = !!previous?.stamp.includes(".");
+      const state = moveStamp(a, config.get(), chain, here, target, inverse);
+      if (previous && (previous.receipt !== latest?.receipt || target.make)) throw undoExpired();
+      if (previous) checkUndo(previous.stamp, state);
       const only = previous ? new Set(previous.items) : undefined;
       const items = a.moveItems(id, from).filter((/** @type {any} */ m) => !only || only.has(m.id));
-      const { reset, settings, own } = settingsForMove(a, config.get(), chain, at.id, previous);
+      const { reset, settings, own, fromPermissions, permissions } = settingsForMove(a, config.get(), chain, at.id, previous);
       const plan = {
         id, reset, from, fromName: source.name, fromCwd: source.cwd,
+        fromResolvedCwd: here.resolvedCwd, fromPermissions, permissions,
         to: target.id, name: target.name, cwd: target.cwd, resolvedCwd: target.resolvedCwd, make: target.make, items: items.length,
         memories: items.map((/** @type {any} */ m) => ({ id: m.id, kind: m.kind, text: m.text })),
       };
       const version = stamp([plan, state, latest?.receipt]);
-      if (input.preview === true) return { ...plan, version, ...(previous ? { undo: previous.receipt } : {}) };
+      if (input.preview === true) return { ...plan, version, ...(previous ? { undo: previous.receipt, originalReset: a.projectMoveSettings(id) } : {}) };
       if (!previous && input.version !== version) throw refusal(409, "Open a fresh preview before moving the chat. The chat, memories or destination may have changed.");
       const undo = previous ? null : randomUUID();
       const moved = memory.moveSession(id, target.id, {
         settings, only, cwd: target.cwd,
         ensure() {
-          if (moveStamp(a, config.get(), a.getChain(id), here, target) !== state || a.projectMove(id)?.receipt !== latest?.receipt)
+          if (moveStamp(a, config.get(), a.getChain(id), here, target, inverse) !== state || a.projectMove(id)?.receipt !== latest?.receipt)
             throw refusal(409, "The chat changed. Preview the move again.");
           if (!target.make) return;
           const made = everything.ensure();
@@ -263,8 +289,8 @@ export function createProjectMove({ memory, config, cwdOf, ownChat, busyOf, sess
             throw refusal(409, "A project folder changed. Preview the move again.");
           if (!undo) return;
           a.keepProjectMove(id, {
-            previous: from, cwd: source.cwd, receipt: undo, own, items: items.map((/** @type {any} */ m) => m.id),
-            stamp: moveStamp(a, config.get(), a.getChain(id), current, here),
+            previous: from, cwd: source.cwd, receipt: undo, own, reset, items: items.map((/** @type {any} */ m) => m.id),
+            stamp: moveStamp(a, config.get(), a.getChain(id), current, here, true),
           });
         },
       });

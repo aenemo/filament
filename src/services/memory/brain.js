@@ -2332,9 +2332,13 @@ export class MemoryBrain {
    * @param {string} chainId
    * @returns {string | null}
    */
-  turnsAsideWhy(chainId) {
+  turnsAsideWhy(chainId, sourceCwd = "") {
     const out = this.chatLeftOut(chainId);
     if (out) return out;
+    if (sourceCwd) {
+      const excluded = capturedFolder(this.cfg().capture || {}, () => projectOf({ cwdHint: sourceCwd, mayAsk: this.mayAsk }));
+      if (excluded) return excluded;
+    }
     if (this.cfg().capture?.turns !== false) return null;
     return this.archive.chainHead(String(chainId))?.native ? "turn capture is off in Memory settings" : null;
   }
@@ -5866,7 +5870,7 @@ export class MemoryBrain {
         project: ch.project_id,
         projectName: ch.projectName || null,
         ...(!others && ch.meta?.native === true ? { native: true } : {}),
-        ...(moves?.has(ch.id) ? { projectMove: moves.get(ch.id) } : {}),
+        ...moves?.get(ch.id),
         // The chat's own folder, else its project's: a chat in a worktree stands in the main folder's project
         // (HarnessV4_Git_Plan GW-D46) and works in its worktree (GW-D47).
         cwd: (typeof ch.meta?.cwd === "string" && ch.meta.cwd) || ch.projectCwd || null,
@@ -6110,10 +6114,11 @@ export class MemoryBrain {
    * M7-D19). Its words are a model's, read from other agents' and given back to agents: they open no notice of
    * Filament's (core/notices.js `unnoticed`).
    * @param {{ projectId: string | null, chainId: string, turnId?: number | null, saidAt?: number | null, kind: string, text: string, importance: number, slot?: { slot: string, value: string, multi: boolean } | null }} c
-   * @param {{ via?: string, alike?: (claim: any) => boolean, origin?: "learner" | "subagent", finder?: Finder | null }} [o]
+   * @param {{ via?: string, alike?: (claim: any) => boolean, origin?: "learner" | "subagent", finder?: Finder | null, check?: () => void }} [o]
    * @returns {Promise<{ id: number, filed: "added" | "evidence" | "known" | "dismissed" | "superseded" }>}
    */
-  async fileLearned({ projectId, chainId, turnId = null, saidAt = null, kind: asLearned, text: given, importance, slot = null }, { via = "filament-learn", alike = () => true, origin = "learner", finder = null } = {}) {
+  async fileLearned({ projectId, chainId, turnId = null, saidAt = null, kind: asLearned, text: given, importance, slot = null }, { via = "filament-learn", alike = () => true, origin = "learner", finder = null, check } = {}) {
+    check?.();
     const text = unnoticed(given);
     const kind = AUTHORITY_KINDS.has(asLearned) && !this.#saidByPerson(turnId, text) ? "fact" : asLearned;
     const said = { chainId, turnId, text };
@@ -6130,6 +6135,7 @@ export class MemoryBrain {
           await this.setItemStatus(old.id, "superseded", { by: "learner", replacement: held.id, chainId, reason: `the user's value in every project, said again (${slot.slot}): ${clip(slot.value, 80)}` });
     if (held) return this.#evidence(held, said);
     const close = await this.nearClaim(text, projectId, slot, kind);
+    check?.();
     const near = close && alike(close) ? close : null;
     if (near && !isRetired(near.status)) return this.#evidence(near, said);
     const at = saidAt ?? this.now();
@@ -6181,14 +6187,14 @@ export class MemoryBrain {
    * open threads' (`openThreads`), and an always-allow offer is no claim. Only the session's project's and those that
    * hold in every project: one of another project's, shown by a search that asked for every project's, says what that
    * project is like, and nothing this session did bears it out or shows it wrong (M3-D26).
-   * @param {string} chainId @param {{ through?: number | null, limit?: number }} [o]
+   * @param {string} chainId @param {{ through?: number | null, limit?: number, projectId?: string | null, afterN?: number | null }} [o]
    * @returns {{ id: number, kind: string, text: string }[]}
    */
-  shownClaims(chainId, { through = null, limit = SHOWN_CLAIMS } = {}) {
+  shownClaims(chainId, { through = null, limit = SHOWN_CLAIMS, projectId, afterN = null } = {}) {
     /** @type {{ id: number, kind: string, text: string }[]} */
     const out = [];
-    const own = this.archive.getChain(String(chainId))?.project_id ?? null;
-    for (const ref of this.archive.injections.shownIn(String(chainId), 0, through)) {
+    const own = projectId ?? this.archive.getChain(String(chainId))?.project_id ?? null;
+    for (const ref of this.archive.injections.shownIn(String(chainId), 0, through, afterN)) {
       const m = /^i(\d+)$/.exec(ref);
       const it = m ? this.archive.items.get(Number(m[1])) : null;
       if (!it || isRetired(it.status) || it.kind === "thread" || it.kind === "permission") continue;

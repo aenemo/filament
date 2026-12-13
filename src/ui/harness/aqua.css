@@ -1426,15 +1426,40 @@ html.app-frame-left .collapsed-rail::after { background: var(--aq-hairline); }
 .sess-scroll [data-move-to].move-over {
   color: var(--aq-accent); background: var(--aq-control-press); outline: 2px solid var(--aq-accent); outline-offset: -2px;
 }
-.move-project .move-body { display: grid; gap: 12px; overflow-y: auto; overflow-wrap: anywhere; min-height: 0; }
-.move-project label, .move-project .move-details { display: grid; gap: 8px; }
-.move-project select { min-width: 0; width: 100%; }
-.move-project .move-details { color: var(--aq-label-2); line-height: 1.5; }
+.zc-dialog.move-project { max-width: min(calc(100% - 2rem), 540px); }
+.move-project .zc-dialog-head { position: relative; padding-left: 48px; }
+.move-project .move-glyph {
+  position: absolute; top: 0; left: 0; display: grid; place-items: center; width: 36px; height: 36px;
+  border-radius: 10px; background: linear-gradient(#727278, #4d4d52); color: white;
+}
+.move-project .move-glyph svg { width: 20px; height: 20px; }
+.move-project .zc-dialog-desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: -14px 0 0 48px; }
+.move-project .move-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; overflow-wrap: anywhere; font-size: var(--text-ui-caption); }
+.move-project select.set-select { min-width: 0; width: 100%; max-width: none; height: 34px; font-size: inherit; }
+.move-project :is(select.set-select, summary):focus-visible { outline: 2px solid var(--aq-accent); outline-offset: 2px; box-shadow: none; }
+.move-project .move-details { display: grid; gap: 8px; color: var(--aq-label); line-height: 1.5; }
+.move-project .move-details:empty { display: none; }
+.move-project dl { display: grid; grid-template-columns: 6.75em minmax(0, 1fr); gap: 8px 16px; margin: 0; }
+.move-project dt { color: var(--aq-label-2); font-weight: 550; }
+.move-project dd { margin: 0; }
+.move-project .move-warn { color: var(--color-sys-red-text); }
 .move-project p { margin: 0; white-space: pre-wrap; }
-.move-project code { display: block; padding: 6px 8px; background: var(--aq-control); color: var(--aq-label); border-radius: 6px; white-space: pre-wrap; }
-.move-project summary { cursor: pointer; color: var(--aq-accent); }
+.move-project code { font-size: 0.95em; color: var(--aq-label); white-space: pre-wrap; }
+.move-project summary { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.move-project summary:hover { color: var(--aq-accent); }
 .move-project details p { margin-top: 6px; }
-.move-project [role="alert"] { color: var(--aq-label); }
+.move-project .zc-dialog-foot { border-top: 1px solid var(--aq-hairline); padding-top: 12px; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+.zc-toast { overflow-wrap: anywhere; }
+@media (max-width: 440px) {
+  .move-project dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .move-project dd + dt { margin-top: 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-just-moved] { animation: moved-row 2s ease-out; }
+  @keyframes moved-row {
+    0%, 55% { box-shadow: inset 0 0 0 2px var(--aq-accent); }
+  }
+}
 .sess-row { min-height: 30px; padding: 3px 4px 3px 10px; border-radius: 7px; }
 .sess-row:hover { background: var(--aq-control); }
 .sess-row.current { background: var(--aq-control-press); }

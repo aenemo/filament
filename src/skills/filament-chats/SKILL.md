@@ -182,13 +182,13 @@ run inside the draft.
 
 ## Where a chat works
 
-- Use **Move to project…** or drag onto a project. Check the folder, settings and memories. Files stay put.
-  Approvals never transfer. **Undo move…** before more work. A warm cache or bound agent can block a move.
-  See `filament chats move` in filament-setup.
-- Hover *folder* for its path. **Open in** lists editors, the file manager and Copy path.
-- The branch chip opens **Changes**. Its card offers **Open Changes** and **Move to a worktree…**.
-- **Changes** groups uncommitted files by repository and writer, then lists other edits. It includes other chats'
-  worktrees and builders' copies. **Outputs** lists files agents wrote outside Git.
+- **Move to project…** or drag. Preview folder, settings and memories. Files and approvals stay.
+  Earlier turns teach Memory in their original project. **Undo move…** before a new turn, then preview
+  **Move back to…**. A warm cache or bound agent can block moves. See `filament chats move` in filament-setup.
+- Hover *folder* for its path. **Open in** offers editors, file manager and Copy path.
+- The branch chip offers **Open Changes** and **Move to a worktree…**.
+- **Changes** groups edits by repo and writer, including other chats' worktrees and builders' copies.
+  **Outputs** lists files agents wrote outside Git.
 - With coordinated repositories, **Apply** covers the builder's changes across them. **Files** › **Show changed
   files only** lists relative paths and missing checkouts. File rewind needs complete snapshots. For inherited
   turns or missing snapshots, rewind the conversation alone. **Undo** checks for later edits.

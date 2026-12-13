@@ -77,7 +77,8 @@ A plain `filament chat` starts in **No Project** on the chosen machine. For loca
 With `--machine`, give the full path there. The remote server resolves any relative path from its own working folder.
 While the desktop app runs locally, use the chat’s **Move to project…** or **Undo move…** menu there.
 Before moving a chat, show the person the destination, settings and memories and wait for approval. Files stay in
-place. Approvals never transfer. With `--json` use the preview's `version` for a move or `undo` for Undo.
+place. Approvals never transfer. Memory learns from earlier turns in their original project.
+With `--json` use the preview's `version` for a move or `undo` for Undo. After a new turn preview a new move back.
 
 For a coordinated chat, keep the same `--folder <project>` and `--model <model>` throughout.
 Without `--folder`, the worktree source defaults to the terminal folder locally or the newest chat’s folder remotely.

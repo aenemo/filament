@@ -67,6 +67,7 @@ import { SessionPolicies } from "./policy.js";
 import {
   KNOBS,
   applyPatch,
+  chainBeneath,
   flatten,
   harnessGlobalLayer,
   settingsChangeCard,
@@ -888,7 +889,15 @@ export class MemoryService {
         archive,
         brain: this.brain,
         callModel: (a) => this.callModel(a),
-        model: (/** @type {string | null | undefined} */ chainId) => this.modelFor({ chainId }).model,
+        model: (chainId, source) => {
+          if (!source) return this.modelFor({ chainId }).model;
+          const set = String(this.cfg().models?.summarizer ?? "").trim();
+          return chooseMemoryModel({ set, chat: source.model, plain: (name) => plainModelOf(this.getConfig(), name) }).model;
+        },
+        allowSource: (project_id) => {
+          const { effective } = resolveSettings(chainBeneath(archive, this.getConfig(), { native: true, project_id }));
+          return effective.memory?.learn !== false && effective.privacy?.learn !== false;
+        },
         whyNoModel: (/** @type {string | null | undefined} */ chainId) => this.#whyNoModel(chainId),
         getConfig: () => this.cfg(),
         log: this.log,
@@ -2577,7 +2586,9 @@ export class MemoryService {
     const a = /** @type {Archive} */ (this.archive);
     const r = a.transaction(() => {
       opts.ensure?.();
-      const moved = a.moveChain(chainId, String(projectId), opts);
+      const moved = a.moveChain(chainId, String(projectId), {
+        ...opts, privateTurns: !!this.#optedOut(chainId), learningModel: this.learner?.model?.(chainId),
+      });
       if (moved.error) throw new Error(moved.error);
       this.#applyPrivacy(chainId, true, true);
       opts.record?.();

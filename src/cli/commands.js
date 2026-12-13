@@ -80,6 +80,7 @@ async function moveChat(r, client, id) {
   if (json(r, plan)) return;
   if (confirm) {
     r.out(`Chat ${id} moved to ${plan.name} (${plan.cwd}).`);
+    r.out(`${plan.items === 1 ? "1 memory moved" : plan.items + " memories moved"}. Files stayed in their original folder.`);
     if (plan.undo) r.out(`Preview Undo with filament chats move ${id} --undo`);
     return;
   }
@@ -87,6 +88,9 @@ async function moveChat(r, client, id) {
   if (plan.resolvedCwd !== plan.cwd) r.out(`Resolves to     ${plan.resolvedCwd}`);
   if (plan.make) r.out("Filament will set up the No Project folder.");
   r.out("Files stay where they are. The destination’s instructions and permissions apply. Approvals do not move or return with Undo.");
+  r.out("Memory learns from earlier turns in their original project.");
+  if (plan.permissions) r.out(`Permission mode  ${plan.fromPermissions} → ${plan.permissions}`);
+  if (plan.originalReset?.length) r.out(`Settings affected by the original move  ${plan.originalReset.join(", ")}. Undo cannot restore cleared settings.`);
   if (plan.reset.length) r.out(`Settings that change  ${plan.reset.join(", ")}`);
   r.out(plan.memories.length ? `Memories that move (${plan.memories.length})` : "No memories move.");
   for (const m of plan.memories) r.out(`  ${m.id} · ${m.kind} · ${m.text}`);

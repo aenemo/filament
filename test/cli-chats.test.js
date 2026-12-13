@@ -128,6 +128,8 @@ describe("filament chats, against a running Filament", () => {
     assert.match(preview.text, /repo → No Project/);
     assert.ok(preview.text.includes("Everything"));
     assert.match(preview.text, /Approvals/);
+    assert.match(preview.text, /Permission mode/);
+    assert.match(preview.text, /earlier turns in their original project/);
     const version = /--confirm ([a-f0-9]+)/.exec(preview.text)?.[1];
     assert.ok(version, preview.text);
     assert.equal((await rowOf(["chats"], id)).project, "repo");
@@ -155,6 +157,7 @@ describe("filament chats, against a running Filament", () => {
     assert.equal((await rowOf(["chats"], id)).project, "No Project");
     const applied = await run([...move, "--project", repo, "--confirm", named.version]);
     assert.equal(applied.code, EXIT.ok, applied.text);
+    assert.match(applied.text, /0 memories moved/);
     assert.equal((await rowOf(["chats"], id)).project, "repo");
   });
 

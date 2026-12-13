@@ -20,7 +20,7 @@ import { redactSecrets } from "../../core/redact.js";
 import { unnoticed } from "../../core/notices.js";
 import { callsRead, textOfMessage } from "../../core/messages.js";
 import { MEMORY_CHARS, wordsOfMessage } from "./brain.js";
-import { apartTurn } from "./archive.js";
+import { apartTurn, viewed } from "./archive.js";
 const KINDS = new Set(["decision", "rule", "convention", "preference", "fact", "procedure", "thread"]);
 // What a sub-agent's report may file (HarnessV3-Memory M7-D18): what it found by reading or running. Never a rule, a
 // preference or a decision (the user's word, M2-6), never a thread (its session keeps its own open work).
@@ -86,9 +86,9 @@ const bothEnds = (s, cap) => {
 /**
  * A learning run's reading in passes (HarnessV3-Memory M7-D28): the turns in order, each kept to TURN_CHARS (both ends),
  * grouped while a pass holds at most PASS_TOKENS and PASS_TURNS. A turn is never split, so a pass holds one at least.
- * @template {{ text: string }} T @param {T[]} turns @returns {T[][]}
+ * @template {{ text: string }} T @param {T[]} turns @param {(turn: T) => unknown} [group] @returns {T[][]}
  */
-export function passesOf(turns) {
+export function passesOf(turns, group) {
   /** @type {T[][]} */
   const passes = [];
   /** @type {T[]} */
@@ -97,7 +97,7 @@ export function passesOf(turns) {
   for (const turn of turns) {
     const t = { ...turn, text: bothEnds(turn.text, TURN_CHARS) };
     const cost = estTokens(t.text.length);
-    if (pass.length && (tokens + cost > PASS_TOKENS || pass.length >= PASS_TURNS)) {
+    if (pass.length && (tokens + cost > PASS_TOKENS || pass.length >= PASS_TURNS || (group && group(pass[0]) !== group(t)))) {
       passes.push(pass);
       pass = [];
       tokens = 0;
@@ -199,6 +199,9 @@ export function unreadWhy(r) {
   return UNREAD_WORDS[/** @type {keyof typeof UNREAD_WORDS} */ (r.skipped)] || String(r.skipped);
 }
 
+/** @typedef {ReturnType<import("./archive.js").Archive["learningSpans"]>[number]} LearningSpan */
+class LearningPaused extends Error {}
+
 export class MemoryLearner {
   /** The findings line (M7-D17): each sub-agent's report is read after the one before it. @type {Promise<any>} */
   #findingsLine = Promise.resolve();
@@ -210,6 +213,8 @@ export class MemoryLearner {
   #answered = false;
   /** Whether memory closed this learner (M7-D70), and the stop its model calls hear. */
   #closed = false;
+  /** @type {Map<string, LearningSpan[]>} */
+  #waitingForModel = new Map();
   #life = new AbortController();
   // callModel: async ({ system, user }) => text. brain: files each learned item against the record and
   // queues its engine copy (HarnessV3-Memory M2-5). model: (chainId) => the model memory learns that chat with ("" for
@@ -217,7 +222,8 @@ export class MemoryLearner {
   // (chainId) => why `model` names none, in words.
   /**
    * @param {{ archive: import("./archive.js").Archive, brain: import("./brain.js").MemoryBrain, callModel: (a: any) => Promise<any>,
-   *   model?: ((chainId: string | null | undefined) => string) | null, whyNoModel?: (chainId: string | null | undefined) => string,
+   *   model?: ((chainId: string | null | undefined, source?: LearningSpan) => string) | null, whyNoModel?: (chainId: string | null | undefined) => string,
+   *   allowSource?: (project: string) => boolean,
    *   getConfig?: () => any, log?: (level: string, msg: string) => void, now?: () => number }} o
    */
   constructor({
@@ -225,6 +231,7 @@ export class MemoryLearner {
     brain,
     callModel,
     model = null,
+    allowSource = () => true,
     whyNoModel = () => "no learning model",
     getConfig = () => ({}),
     log = () => {},
@@ -234,6 +241,7 @@ export class MemoryLearner {
     this.brain = brain;
     this.callModel = callModel;
     this.model = model;
+    this.allowSource = allowSource;
     this.whyNoModel = whyNoModel;
     this.getConfig = getConfig;
     this.log = log;
@@ -332,6 +340,7 @@ export class MemoryLearner {
   // ---- scheduling ----
   start(intervalMs = 60_000) {
     if (this.timer) clearInterval(this.timer);
+    for (const id of this.archive.pendingLearning()) this.pending.add(id);
     this.timer = setInterval(
       () => this.tick().catch((e) => this.log("warn", `memory learning tick failed: ${e.message}`)),
       intervalMs,
@@ -349,7 +358,10 @@ export class MemoryLearner {
     this.#life.abort();
   }
   note(chainId) {
-    if (chainId) this.pending.add(chainId);
+    this.#waitingForModel.delete(chainId);
+    if (!chainId || this.pending.has(chainId)) return;
+    if (this.cfg().learn) this.archive.queueLearning(chainId, true);
+    this.pending.add(chainId);
   } // a turn finished on this chain
   async tick() {
     const { learn, idleMinutes } = this.cfg();
@@ -361,13 +373,59 @@ export class MemoryLearner {
       const lastAt = this.archive.lastAt(id);
       if (lastAt == null) {
         this.pending.delete(id);
+        this.#waitingForModel.delete(id);
         continue;
       }
-      if (lastAt <= cutoff) {
+      if (lastAt <= cutoff && !this.running.has(id)) {
+        const waiting = this.#waitingForModel.get(id);
+        if (waiting && !waiting.some((span) => this.model?.(id, span))) continue;
+        this.#waitingForModel.delete(id);
         this.pending.delete(id);
         await this.learnChain(id, { reason: "idle" });
+        if (!this.#closed && !this.pending.has(id)) this.archive.queueLearning(id, false);
       }
     }
+  }
+
+  /** @param {string} chainId @param {LearningSpan} source */
+  #canRead(chainId, source) {
+    return !!source.project && !this.brain.turnsAsideWhy(chainId, source.cwd) && this.allowSource(source.project);
+  }
+
+  /** @param {any} ch @param {{ n: number, id: number }[]} turns @param {string} reason */
+  #scope(ch, turns, reason) {
+    const n = turns[0]?.n;
+    const spans = this.archive.learningSpans(ch.id);
+    const source = n == null ? undefined : spans.find((s) => n <= s.through);
+    const project = source ? source.project : ch.project_id;
+    const after = n == null ? 0 : spans.findLast((s) => s.through < n)?.through || 0;
+    const model = this.model?.(ch.id, source);
+    let version = "";
+    const check = () => {
+      if (this.#closed) throw new LearningPaused("memory closed");
+      const meta = this.archive.metaOf(ch.id, ["noLearn", "muted", "projectChange"]);
+      if (!meta) throw new LearningPaused("no chain");
+      if (reason !== "manual" && !this.cfg().learn) throw new LearningPaused("learning is off (memory.capture.learn)");
+      const why = learningOptOut(meta, this.brain.turnsAsideWhy(ch.id));
+      if (why) throw new LearningPaused(why);
+      const ranges = !source && meta.projectChange === ch.meta?.projectChange ? spans : this.archive.learningSpans(ch.id);
+      const past = n == null ? undefined : ranges.find((s) => n <= s.through);
+      if ((n == null && ranges.length) || (past && (!this.#canRead(ch.id, past) || past.project !== project)))
+        throw new LearningPaused("cannot confirm the turn's project or its learning settings");
+      const latest = this.archive.turnsVersion();
+      if (turns.length && version !== latest) {
+        const rows = this.archive.getTurns(ch.id, { from: n, to: turns[turns.length - 1].n });
+        const live = new Set(rows.filter((t) => viewed(t) && !apartTurn(t)).map((t) => t.id));
+        if (!turns.every((t) => live.has(t.id))) throw new LearningPaused("the turns changed during learning");
+        version = latest;
+      }
+      return past;
+    };
+    const beforeCall = () => {
+      const past = check();
+      if (this.model && (!model || this.model(ch.id, past) !== model)) throw new LearningPaused("no model");
+    };
+    return { project, model, after, check, beforeCall, moved: !!spans.length };
   }
 
   // ---- learning one chain ----
@@ -423,6 +481,7 @@ export class MemoryLearner {
       capped: false,
       noJson: false,
       passedOver: /** @type {number[]} */ ([]),
+      projects: new Set(),
       // The cursor when the run started, and where it stands now.
       cursor: 0,
       through: 0,
@@ -441,6 +500,7 @@ export class MemoryLearner {
     };
     /** The run's Activity row, its end operation and the session's `lastLearn`, from what it did (`r`). @param {any} r */
     const done = (r) => {
+      for (const project of run.projects) this.#learned(project);
       const advanced = run.through > run.cursor;
       const row = {
         at: new Date(this.now()).toISOString(),
@@ -506,15 +566,42 @@ export class MemoryLearner {
       const optedOut = learningOptOut(ch.meta || {}, this.brain.turnsAsideWhy(chainId));
       if (optedOut) return done({ skipped: optedOut });
       run.cursor = run.through = Number(ch.meta?.learnedThrough) || 0;
-      const reading = this.archive.turnsToRead(chainId, { fromTurn: force ? 1 : run.cursor + 1, calls: TURN_CALLS, words: wordsOfMessage });
+      const spans = this.archive.learningSpans(chainId);
+      const available = new Set();
+      const waiting = [];
+      let fromTurn = force ? 1 : run.cursor + 1, previous = 0;
+      for (const span of spans) {
+        const start = force ? previous + 1 : Math.max(previous, span.learned) + 1;
+        previous = span.through;
+        if (start > span.through || !this.#canRead(chainId, span)) continue;
+        if (this.model && !this.model(chainId, span)) {
+          waiting.push(span);
+          continue;
+        }
+        fromTurn = Math.min(fromTurn, start);
+        available.add(span);
+      }
+      if (waiting.length && reason === "idle") {
+        this.note(chainId);
+        this.#waitingForModel.set(chainId, waiting);
+      }
+      const group = (/** @type {number} */ n) => spans.find((s) => n <= s.through);
+      const reading = this.archive.turnsToRead(chainId, {
+        fromTurn, calls: TURN_CALLS, words: wordsOfMessage,
+        include: (n) => {
+          const s = group(n);
+          return s ? available.has(s) && (force || n > s.learned) : force || n > run.cursor;
+        },
+      });
       const turns = reading?.turns ?? [];
       if (!reading || !turns.length) {
         // Past the cursor, only turns no view carries (Filament's own answers, rewound ones): nothing to read in them.
-        if (reading && reading.through > run.cursor) run.through = this.#advance(chainId, reading.through);
+        if (waiting.length) return done({ skipped: "no model" });
+        if (reading && reading.through > run.cursor) run.through = this.#advance(chainId, reading.through, false);
         return done({ skipped: "nothing new" });
       }
-      if (!this.callModel || (this.model && !this.model(chainId))) return done({ skipped: "no model" });
-      const passes = passesOf(turns);
+      if (!this.callModel || (this.model && !this.model(chainId, group(turns[0].n)))) return done({ skipped: "no model" });
+      const passes = passesOf(turns, (t) => group(t.n));
       const now = passes.slice(0, MAX_PASSES);
       const left = passes.slice(MAX_PASSES).flat().length;
       const day = dayKey(this.now());
@@ -550,10 +637,9 @@ export class MemoryLearner {
         }
       // A model that has never answered JSON may be at fault rather than these turns: they are read again next time.
       if (run.noJson) return done({ skipped: "bad json" });
-      if (whole && !left) run.through = this.#advance(chainId, reading.through);
+      if (whole && !left) run.through = this.#advance(chainId, reading.through, false);
       // The passes past this run's: the session's next boundary reads them.
       if (whole && left) this.note(chainId);
-      this.#learned(ch.project_id);
       this.stats.runs++;
       this.stats.lastRun = new Date(this.now()).toISOString();
       this.log(
@@ -567,9 +653,10 @@ export class MemoryLearner {
       const out = totals();
       const said = { ...out, title: out.title ? true : undefined, state: out.state ? true : undefined };
       // Memory closed under the run, its call stopped (M7-D70): nothing went wrong.
-      if (this.#closed) {
-        done({ ...said, skipped: "memory closed" });
-        return { ...out, skipped: "memory closed" };
+      if (this.#closed || e instanceof LearningPaused) {
+        const skipped = this.#closed ? "memory closed" : e.message;
+        done({ ...said, skipped });
+        return { ...out, skipped };
       }
       this.stats.errors++;
       this.stats.lastError = e.message.slice(0, 200);
@@ -594,18 +681,26 @@ export class MemoryLearner {
     const ch = this.archive.getChain(chainId);
     const first = span[0].n;
     const last = span[span.length - 1].n;
-    const shown = this.brain.openThreads(ch.project_id);
-    const goals = this.brain.procedureGoals(ch.project_id);
-    const notes = this.brain.shownClaims(chainId, { through: span[span.length - 1].id });
-    const sofar = first > 1 && ch.state?.summary ? ` The session so far, as learned from its earlier turns: ${clip(ch.state.summary, 400)}` : "";
-    const user = `Project: ${this.archive.getProject(ch.project_id)?.name || "unknown"}.${sofar} Session turns ${first} to ${last}:\n\n${redactSecrets(this.#replyBefore(chainId, span[0]) + span.map((t) => t.text).join("\n\n"))}${threadList(shown)}${goalList(goals)}${noteList(notes)}`;
-    let parsed = parseJson(await model({ system: LEARN_PROMPT, user }));
+    if (!ch) throw new LearningPaused("no chain");
+    const scope = this.#scope(ch, span, run.reason);
+    const { project, after, check, beforeCall, moved } = scope;
+    const past = check();
+    const shown = this.brain.openThreads(project);
+    const goals = this.brain.procedureGoals(project);
+    const notes = this.brain.shownClaims(chainId, { through: span[span.length - 1].id, projectId: project, afterN: moved ? after : null });
+    const same = !past && (!moved || ch.state?.through > after);
+    const sofar = same && first > 1 && ch.state?.summary ? ` The session so far, as learned from its earlier turns: ${clip(ch.state.summary, 400)}` : "";
+    const user = `Project: ${this.archive.getProject(project)?.name || "unknown"}.${sofar} Session turns ${first} to ${last}:\n\n${redactSecrets(this.#replyBefore(chainId, span[0], after) + span.map((t) => t.text).join("\n\n"))}${threadList(shown)}${goalList(goals)}${noteList(notes)}`;
+    beforeCall();
+    let parsed = parseJson(await model({ system: LEARN_PROMPT, user, model: scope.model }));
     let retried = false;
     if (!parsed) {
       // one retry with a firmer instruction; small models sometimes answer in prose first
       retried = true;
-      parsed = parseJson(await model({ system: LEARN_PROMPT, user: `Return ONLY the JSON object described, nothing else.\n\n${user}` }));
+      beforeCall();
+      parsed = parseJson(await model({ system: LEARN_PROMPT, user: `Return ONLY the JSON object described, nothing else.\n\n${user}`, model: scope.model }));
     }
+    const closed = check();
     if (!parsed) {
       this.stats.errors++;
       this.stats.lastError = "model returned no JSON";
@@ -647,7 +742,11 @@ export class MemoryLearner {
       },
       ref: { chainId },
     });
-    const out = await this.ingest(parsed, ch, chainId, { reason: run.reason, uncapped: run.uncapped, through: last, shown: shown.map((t) => t.id), notes: notes.map((c) => c.id), span });
+    const out = await this.ingest(parsed, { ...this.archive.getChain(chainId), project_id: project }, chainId, {
+      reason: run.reason, uncapped: run.uncapped, through: last, shown: shown.map((t) => t.id),
+      notes: notes.map((c) => c.id), span, check, after, historical: !!closed,
+    });
+    run.projects.add(project);
     run.passes++;
     run.items += out.items;
     run.dedupedItems += out.dedupedItems;
@@ -670,18 +769,20 @@ export class MemoryLearner {
    * turn, a reply with no words, or one kept apart (`apartTurn`: no summarizer is sent it).
    * @param {string} chainId @param {{ n: number, id: number }} turn
    */
-  #replyBefore(chainId, turn) {
+  #replyBefore(chainId, turn, after = 0) {
     const before = turn.n > 1 ? this.archive.turnBefore(chainId, turn.id) : null;
-    if (!before || apartTurn(before)) return "";
+    if (!before || before.n <= after || apartTurn(before)) return "";
     const said = before?.final_hash ? textOfMessage(this.archive.getMessage(before.final_hash)?.message).replace(/\s+/g, " ").trim() : "";
     return said ? `(How the assistant's reply before turn ${turn.n} ended: "${said.length > REPLY_BEFORE_CHARS ? "…" : ""}${said.slice(-REPLY_BEFORE_CHARS)}")\n\n` : "";
   }
   /** Move the session's cursor to turn `n`, never back (M7-D28); where it stands after. @param {string} chainId @param {number} n */
-  #advance(chainId, n) {
-    // Merged onto the meta as it is now: a goal that landed while the model read must not be written away.
-    const at = Math.max(Number(this.archive.getChain(chainId)?.meta?.learnedThrough) || 0, n);
-    this.archive.mergeMeta(chainId, { learnedThrough: at, learnedAt: this.now() });
-    return at;
+  #advance(chainId, n, pass = true) {
+    return this.archive.transaction(() => {
+      const at = Math.max(Number(this.archive.getChain(chainId)?.meta?.learnedThrough) || 0, n);
+      if (pass) this.archive.advanceLearningSpan(chainId, n);
+      this.archive.mergeMeta(chainId, { learnedThrough: at, learnedAt: this.now() });
+      return at;
+    });
   }
 
   /**
@@ -736,10 +837,14 @@ export class MemoryLearner {
       if (!this.cfg().learn) return end({ skipped: "learning is off (memory.capture.learn)" });
       const optedOut = learningOptOut(ch.meta, this.brain.turnsAsideWhy(chainId));
       if (optedOut) return end({ skipped: optedOut });
-      if (!this.callModel || (this.model && !this.model(chainId))) return end({ skipped: this.whyNoModel(chainId) });
+      const turn = e.turn == null ? null : this.archive.getTurn(e.turn);
+      if (e.turn != null && (!turn || turn.chain_id !== chainId || apartTurn(turn) || turn.meta?.rewound)) return end({ skipped: "no source turn" });
+      const { project, model, check, beforeCall } = this.#scope(ch, turn ? [turn] : [], reason);
+      check();
+      if (!this.callModel || (this.model && !model)) return end({ skipped: this.whyNoModel(chainId) });
       if (!String(e.report ?? "").trim()) return end({ skipped: "the report is empty" });
-      const goals = this.brain.procedureGoals(ch.project_id);
-      const user = findingsText(e, this.archive.getProject(ch.project_id)?.name || "unknown", goals);
+      const goals = this.brain.procedureGoals(project);
+      const user = findingsText(e, this.archive.getProject(project)?.name || "unknown", goals);
       this.#op(`learning from ${from}`, {
         sub: "start",
         detail: { reason, chain: chainId, agent, calls: Array.isArray(e.calls) ? e.calls.length : 0, chars: user.length, estTokens: estTokens(user.length) },
@@ -747,8 +852,10 @@ export class MemoryLearner {
       });
       /** @param {string} text */
       const ask = async (text) => {
+        beforeCall();
         modelCalls++;
-        const r = await this.callModel({ system: FINDINGS_PROMPT, user: text, purpose: "learn", chainId, includeUsage: true, signal: this.#life.signal });
+        const r = await this.callModel({ system: FINDINGS_PROMPT, user: text, model, purpose: "learn", chainId, includeUsage: true, signal: this.#life.signal });
+        check();
         if (typeof r === "string") return r; // a callModel that answers with the text alone: no usage to add
         if (r?.usage && (r.usage.input != null || r.usage.output != null)) billed = { in: (billed?.in || 0) + (r.usage.input || 0), out: (billed?.out || 0) + (r.usage.output || 0) };
         return r?.text ?? "";
@@ -808,7 +915,7 @@ export class MemoryLearner {
         }
         const filed = await this.brain.fileLearned(
           {
-            projectId: ch.project_id,
+            projectId: project,
             chainId,
             turnId: e.turn ?? null,
             kind: it.kind,
@@ -816,7 +923,7 @@ export class MemoryLearner {
             importance: Math.max(0.3, Math.min(1, Number(it.importance) || 0.6)),
             slot: p ? procedureSlot(p) : slotOf(it.slot),
           },
-          { via: `filament-${reason}`, origin: reason, finder },
+          { via: `filament-${reason}`, origin: reason, finder, check },
         );
         if (filed.filed !== "added") {
           counts.dedupedItems++;
@@ -826,13 +933,14 @@ export class MemoryLearner {
         this.daily.count++;
         this.stats.items++;
       }
-      if (counts.items) this.#learned(ch.project_id);
+      if (counts.items) this.#learned(project);
       this.stats.runs++;
       this.stats.lastRun = new Date(this.now()).toISOString();
       this.log("info", `memory: learned from ${from}: ${counts.items} item${counts.items === 1 ? "" : "s"}`);
       return end({ ...counts, ...(capped ? { capped: true } : {}) });
     } catch (/** @type {any} */ err) {
       if (this.#closed) return end({ ...counts, skipped: "memory closed" }); // its call stopped (M7-D70): no fault
+      if (err instanceof LearningPaused) return end({ ...counts, skipped: err.message });
       const why = String(err?.message || err);
       this.stats.errors++;
       this.stats.lastError = why.slice(0, 200);
@@ -850,9 +958,10 @@ export class MemoryLearner {
   /**
    * @param {any} parsed @param {any} ch @param {string} chainId
    * @param {{ reason?: string, uncapped?: boolean, through?: number | null, shown?: string[], notes?: number[],
+   *   check?: () => void, after?: number, historical?: boolean,
    *   span?: readonly { n: number, id: number, startedAt: number | null, text: string }[] | null }} [o]
    */
-  async ingest(parsed, ch, chainId, { reason = "manual", uncapped = false, through = null, shown = [], notes = [], span = null } = {}) {
+  async ingest(parsed, ch, chainId, { reason = "manual", uncapped = false, through = null, shown = [], notes = [], span = null, check, after = 0, historical = false } = {}) {
     /**
      * @type {{ title: string | null, state: Record<string, any> | null, turns: number, items: number, dedupedItems: number, junk: number, long: number, reason: string,
      *   threads: { closed: number, asked: number, still: number } | null, corrected: number, contradicted: number, held: number, capped?: boolean, through?: any }}
@@ -860,7 +969,7 @@ export class MemoryLearner {
     const out = { title: null, state: null, turns: 0, items: 0, dedupedItems: 0, junk: 0, long: 0, reason, threads: null, corrected: 0, contradicted: 0, held: 0 };
     const turns = this.archive.getTurns(chainId);
     const tail = (span?.length && turns.find((t) => t.n === span[span.length - 1].n)) || turns.at(-1);
-    if (parsed.title && !ch.title) {
+    if (!historical && parsed.title && !ch.title) {
       this.archive.setTitle(chainId, clip(parsed.title, 80));
       out.title = clip(parsed.title, 80);
     }
@@ -872,17 +981,22 @@ export class MemoryLearner {
         open: arr(parsed.state.open, 60, 8),
         next: arr(parsed.state.next, 60, 8),
         learnedAt: this.now(),
+        ...(after && through ? { through } : {}),
         reason,
       };
-      this.archive.setState(chainId, st);
-      out.state = st;
+      if (!historical) {
+        this.archive.setState(chainId, st);
+        out.state = st;
+      }
       // The open threads the session finished close, and the ones it worked on are said again (M5-5).
       out.threads = await this.brain.settleThreads({ projectId: ch.project_id, chainId, turnId: tail?.id ?? null, shown, closed: parsed.state.closed, still: parsed.state.still });
+      check?.();
     }
     const byN = new Map(turns.map((t) => [t.n, t]));
+    const read = new Set((span ?? turns).map((t) => t.n));
     for (const t of Array.isArray(parsed.turns) ? parsed.turns : []) {
       const row = byN.get(Number(t?.n));
-      if (row && t.summary && !row.summary) {
+      if (row && read.has(row.n) && t.summary && !row.summary) {
         this.archive.setTurnSummary(row.id, clip(t.summary, 300));
         out.turns++;
       }
@@ -892,7 +1006,6 @@ export class MemoryLearner {
     // never read, nor any of another machine's agents' chat, whose pushing back is theirs (archive `agentsChat`, the
     // remote-agents plan's fc-word; one whose chat cannot be read is taken as theirs); the archive marks the reply the
     // turn answers, once.
-    const read = new Set((span ?? turns).map((t) => t.n));
     let theirs = true;
     try {
       theirs = this.archive.agentsChat?.(chainId) === true;
@@ -900,7 +1013,7 @@ export class MemoryLearner {
     for (const n of theirs ? [] : new Set(Array.isArray(parsed.corrected) ? parsed.corrected.map(Number) : [])) {
       const row = read.has(n) ? byN.get(n) : null;
       const before = row && !row.meta?.own ? this.archive.turnBefore(chainId, row.id) : null;
-      if (before && !apartTurn(before)) out.corrected += this.archive.outcomes.correctTurn(chainId, row.id);
+      if (before && before.n > after && !apartTurn(before)) out.corrected += this.archive.outcomes.correctTurn(chainId, row.id);
     }
     // What the session showed of the claims it was shown (d4): a suspicion for the curator to judge, or said again.
     const judged = this.brain.judgeShown({ chainId, projectId: ch.project_id, notes, contradicted: parsed.contradicted, held: parsed.held, turnOf: (/** @type {number} */ n) => (read.has(n) ? byN.get(n) : null) ?? tail ?? null });
@@ -933,7 +1046,7 @@ export class MemoryLearner {
         out.capped = true;
         break;
       }
-      const turn = byN.get(Number(it.turn)) || null;
+      const turn = read.has(Number(it.turn)) ? byN.get(Number(it.turn)) : tail;
       const importance = Math.max(
         0.3,
         Math.min(
@@ -953,7 +1066,7 @@ export class MemoryLearner {
           importance,
           slot: p ? procedureSlot(p) : slotOf(it.slot),
         },
-        { via: `filament-${reason}` },
+        { via: `filament-${reason}`, check },
       );
       if (filed.filed !== "added") {
         out.dedupedItems++;
