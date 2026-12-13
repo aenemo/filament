@@ -47,6 +47,7 @@ export const agent =
       memState: turnMemState(ctx.memory),
       // Only a harness session's own turn, asked for by its page (R3): a front-door reply stays byte for byte.
       runEvents: ctx.pre?.api === "session" && ctx.pre?.runEvents === true,
+      workerChoices: ctx.pre?.api === "session" && ctx.pre.workerChoices === true,
       // A session's own turn can make room in the whole chat while it runs (HarnessV4_Tasks C33).
       earlier: ctx.pre?.api === "session" && ctx.pre.earlier ? earlierOn(ctx.pre.earlier, rec) : null,
       // …and weighs its conversation by what the composition weighed of it.

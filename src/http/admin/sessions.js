@@ -965,8 +965,8 @@ export function sessionRoutes(a) {
         const prompt = rangeText ? `${rangeText}\n\n${asked}` : asked;
         const reg = subagentsOn();
         /** One launch — asked where a tag is named, else the worker the body or its start names (HarnessV4_Tasks E15): the registry reads the card. @param {string} tag @param {string} [model]  the model it runs on, where the launch names one */
-        const launchAs = (tag, model = typeof b.model === "string" ? b.model.trim() : "") => reg.launch({
-          origin: "owner",
+        const launchSpec = (tag, model = typeof b.model === "string" ? b.model.trim() : "") => ({
+          origin: /** @type {const} */ ("owner"),
           chainId: r.params.id,
           prompt,
           ...(typeof b.description === "string" ? { description: b.description } : row?.task && asked === row.task ? { description: row.name } : {}),
@@ -1031,7 +1031,7 @@ export function sessionRoutes(a) {
           /** @type {{ tag: string, model: string, error: string }[]} */
           const refused = [];
           for (const model of models) {
-            const one = launchAs(tag, model);
+            const one = reg.launch(launchSpec(tag, model));
             if (one.ok) begun.push(reg.get(one.id));
             else refused.push({ tag, model, error: one.error });
           }
@@ -1055,16 +1055,36 @@ export function sessionRoutes(a) {
           // The count above and these launches are one step: nothing else of the server runs between them, so no
           // other launch takes a seat the count gave away.
           for (const tag of tags) {
-            const one = launchAs(tag);
+            const one = reg.launch(launchSpec(tag));
             if (one.ok) begun.push(reg.get(one.id));
             else refused.push({ tag, error: one.error });
           }
           if (!begun.length) return sendJson(r.res, 400, { error: refused[0].error, refused });
           return sendJson(r.res, 200, { subagents: begun, refused });
         }
-        const out = await launchAs(typeof b.as === "string" ? b.as.trim() : "");
+        const spec = launchSpec(typeof b.as === "string" ? b.as.trim() : "");
+        const out = b.workerChoices === true ? await reg.requestWorker(spec) : reg.launch(spec);
+        if ("choice" in out) return sendJson(r.res, 202, { choice: out.choice });
         if (!out.ok) return sendJson(r.res, 400, { error: out.error });
         return sendJson(r.res, 200, { subagent: reg.get(out.id) });
+      })),
+    ],
+    [
+      "GET",
+      "/sessions/:id/worker-choices",
+      guard(async (r) => sendJson(r.res, 200, { choices: subagentsOn().workerChoices(r.params.id) })),
+    ],
+    [
+      "POST",
+      "/sessions/:id/worker-choices/:choice",
+      guard(writes(async (r) => {
+        if (memory.archive && !memory.archive.hasChain(r.params.id)) return sendJson(r.res, 404, { error: "no such session" });
+        const b = await r.json();
+        const model = typeof b?.model === "string" ? b.model.trim() : "";
+        if (b?.answer !== "cancel" && !(b?.answer === "start" && model))
+          return sendJson(r.res, 400, { error: "Cancel the worker or choose a model to start it." });
+        const out = await subagentsOn().answerWorker(r.params.id, r.params.choice, b.answer === "cancel" ? null : model);
+        return sendJson(r.res, out.ok ? 200 : 409, out);
       })),
     ],
     [

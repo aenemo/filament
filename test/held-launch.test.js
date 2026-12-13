@@ -18,6 +18,7 @@ import { createLaunchTurn } from "../src/app/agent-launch.js";
 import { createGraphRunner } from "../src/app/agent/graph-runner.js";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { createAgentCardStore } from "../src/services/agent-cards.js";
+import { createWorkerChoices } from "../src/app/agent/worker-choice.js";
 
 /** A clock and timers in the test's hands. */
 function fakeTime() {
@@ -44,6 +45,94 @@ function fakeTime() {
     },
   };
 }
+
+describe("Codex worker history choices", () => {
+  function setup() {
+    const time = fakeTime();
+    const events = /** @type {any[]} */ ([]);
+    const choices = createWorkerChoices({ ...time, publish: (v) => events.push(v) });
+    const jobs = /** @type {string[]} */ ([]);
+    let proceed = () => {};
+    const checked = new Promise((resolve) => { proceed = () => resolve(null); });
+    const hold = (runId = "run", ms = /** @type {number | null} */ (1000)) => choices.offer({
+      chainId: "chat", runId, ms,
+      view: { description: "Read this", kind: "reviewer", model: "personal-1", upstream: "personal", account: "Personal" },
+      prepare: async (model) => {
+        await checked;
+        return () => {
+          jobs.push(model);
+          return { ok: true, id: "sa_1" };
+        };
+      },
+    });
+    return { choices, hold, jobs, proceed, time, events };
+  }
+
+  test("only one answer starts a worker and another chat cannot answer it", async () => {
+    const { choices, hold, jobs, proceed, events } = setup();
+    const card = hold();
+    const owed = choices.owed("chat", "run");
+    assert.ok(owed);
+    assert.equal(choices.owed("chat", "another"), null);
+    assert.equal((await choices.answer("other", card.id, "work-1")).ok, false);
+    const first = choices.answer("chat", card.id, "work-1");
+    assert.equal((await choices.answer("chat", card.id, "personal-1")).ok, false);
+    assert.deepEqual(jobs, []);
+    proceed();
+    assert.equal((await first).ok, true);
+    await owed;
+    assert.equal(choices.owed("chat", "run"), null);
+    assert.equal((await choices.answer("chat", card.id, "work-1")).ok, false);
+    assert.deepEqual(jobs, ["work-1"]);
+    assert.deepEqual(events.map((e) => e.state), ["waiting", "checking", "started"]);
+    assert.equal(choices.list("chat")[0].agent, "sa_1");
+  });
+
+  for (const reason of ["cancel", "timeout", "stop", "drop", "shutdown"]) {
+    test(`${reason} during a profile check prevents the launch`, async () => {
+      const { choices, hold, proceed, jobs, time } = setup();
+      const card = hold();
+      const answer = choices.answer("chat", card.id, "work-1");
+      if (reason === "cancel") assert.equal((await choices.answer("chat", card.id, null)).ok, true);
+      if (reason === "timeout") await time.pass(1000);
+      if (reason === "stop") choices.stop("chat", "run");
+      if (reason === "drop") choices.drop("chat");
+      if (reason === "shutdown") choices.close();
+      assert.equal(choices.owed("chat", "run"), null);
+      proceed();
+      assert.equal((await answer).ok, false);
+      assert.deepEqual(jobs, []);
+      assert.equal(choices.list("chat")[0]?.state, reason === "timeout" ? "expired" : reason === "drop" || reason === "shutdown" ? undefined : "cancelled");
+    });
+  }
+
+  test("a pause invalidates a pending check even if the same turn resumes before it returns", async () => {
+    const { choices, hold, jobs, proceed, time } = setup();
+    const card = hold();
+    const pending = choices.answer("chat", card.id, "work-1");
+    await time.pass(350);
+    choices.pause("chat", "run", true);
+    await time.pass(2000);
+    assert.equal(choices.list("chat")[0].state, "paused");
+    choices.pause("chat", "run", false);
+    assert.equal(choices.list("chat")[0].until, time.now() + 650);
+    proceed();
+    assert.equal((await pending).ok, false);
+    assert.deepEqual(jobs, []);
+    assert.equal((await choices.answer("chat", card.id, "work-1")).ok, true);
+    assert.deepEqual(jobs, ["work-1"]);
+  });
+
+  test("a zero timeout waits for a decision and stopping a different turn leaves it alone", async () => {
+    const { choices, hold, jobs, time } = setup();
+    const card = hold("original", null);
+    choices.stop("chat", "later");
+    await time.pass(86400000);
+    assert.deepEqual(choices.list("chat"), [card]);
+    assert.equal((await choices.answer("chat", card.id, null)).ok, true);
+    assert.deepEqual(jobs, []);
+  });
+});
 
 /** A card store over a fake clock, what it published and what it told. */
 function cards() {
@@ -291,9 +380,9 @@ describe("the card", () => {
  * A registry over the real card store, its writers held where `holds` says, and a coding agent's turn on it; with
  * `taskHelper`, a graph whose every task may take a helper; `ask`, the saved agents the chat's agent may use on its
  * own; `made`, cards of the person's in the store; `kept`, why the chat takes no work (a team's own, kept to read).
- * @param {{ holds?: boolean, taskHelper?: boolean, ask?: string[], made?: any[], kept?: () => string | null }} [o]
+ * @param {{ holds?: boolean, taskHelper?: boolean, ask?: string[], made?: any[], kept?: () => string | null, workerChoices?: boolean, threads?: Map<string, import("../src/app/agent/subagents.js").SavedThread>, history?: { share: boolean, id: string, remote?: boolean, beforeSend?: () => void, check?: () => void, pool?: string[] } }} [o]
  */
-function scripted({ holds = true, taskHelper = false, ask = [], made = [], kept = () => null } = {}) {
+function scripted({ holds = true, taskHelper = false, ask = [], made = [], kept = () => null, workerChoices = false, history, threads } = {}) {
   const store = createAgentCardStore({ dataDir: null });
   for (const c of made) store.create(c);
   const time = fakeTime();
@@ -310,13 +399,22 @@ function scripted({ holds = true, taskHelper = false, ask = [], made = [], kept 
     context: {
       card: (tag) => store.find(tag),
       cards: () => store.list(),
-      settings: () => ({ subagents: { pool: [{ model: "m-sub" }], ask }, loop: { permissions: "edit" } }),
+      settings: () => ({ subagents: { pool: (history?.pool ?? ["m-sub"]).map((model) => ({ model })), ask }, loop: { permissions: "edit" } }),
       modelFacts: (name) => ({ problem: null, limit: null, at: { upstream: "u", model: name } }),
       session: () => ({ cwd: tmpdir(), model: "coder-1", projectId: "p1" }),
       view: async () => ({ text: "User: fix the parser", turns: 1 }),
-      brief: async () => null,
+      brief: async () => { history?.beforeSend?.(); return null; },
       modelProblem: () => null,
       agentOf: () => null,
+      agentsChat: () => history?.remote === true,
+      workerProblem: (model) => history && (model === "second" || (!history.share && model === "m-sub")) ? "Blocked Codex history" : null,
+      saveThread: (_chain, thread) => threads?.set(thread.id, structuredClone(thread)),
+      loadThreads: () => structuredClone([...(threads?.values() ?? [])]),
+      workerProfile(model) {
+        if (!history || model !== "m-sub") return null;
+        const id = history.id;
+        return { upstream: "u", account: "Personal", key: () => id, current: () => history.id === id, history: async () => history.share ? "shared" : "blocked", check: async () => history.check?.() };
+      },
       mark: (_chain, m) => ({ ...m, afterTurn: 1 }),
       holdsWriters: () => holds,
       newestTurn: () => 4,
@@ -331,11 +429,172 @@ function scripted({ holds = true, taskHelper = false, ask = [], made = [], kept 
       return { ok: true, status: 200, json: { content: [{ type: "text", text: "Done." }], usage: { input_tokens: 10, output_tokens: 5 } }, id: runId, upstream: "m", retryAfter: null, shouldRetry: null };
     },
   });
-  const door = registry.openTurn({ chainId: "c1", runId: "turn-1", cwd: tmpdir(), mode: null, model: "coder-1", thinking: null, fork: null, emit: () => {}, round: () => 1 });
+  const door = registry.openTurn({ workerChoices, chainId: "c1", runId: "turn-1", cwd: tmpdir(), mode: null, model: "coder-1", thinking: null, fork: null, emit: () => {}, round: () => 1 });
   const turn = createLaunchTurn({ registry, door, chainId: "c1", emit: () => {}, note: () => {}, mailbox: () => null, signal: new AbortController().signal, stopSignal: new AbortController().signal, callOf: async () => null });
   const running = () => registry.list("c1").filter((/** @type {any} */ s) => s.status === "running" || s.status === "done").length;
-  return { registry, turn, door, time, published, running };
+  return { registry, turn, door, time, published, running, sends: () => n };
 }
+
+describe("worker history decisions in a live turn", () => {
+  const ask = { description: "Inspect parser", prompt: "Check it", subagent_type: "reviewer" };
+
+  test("the turn waits for history and receives the worker once after confirmation", async () => {
+    const history = { share: false, id: "u" };
+    const s = scripted({ workerChoices: true, history });
+    const r = await s.turn.call("agent", ask);
+    assert.match(r.text, /history choice/);
+    const [card] = s.registry.workerChoices("c1");
+    assert.deepEqual([card.upstream, card.writes, s.running()], ["u", false, 0]);
+    assert.match(s.door.inbox.owedWhy?.() || "", /worker history/);
+    const waited = s.door.inbox.owed();
+    assert.ok(waited);
+    history.share = true;
+    const answer = await s.registry.answerWorker("c1", card.id, "m-sub");
+    if (!answer.ok) assert.fail(answer.error);
+    await waited;
+    assert.equal(answer.choice.state, "started");
+    assert.equal(s.running(), 1);
+    assert.equal((await s.registry.answerWorker("c1", card.id, "m-sub")).ok, false);
+    assert.equal(s.running(), 1);
+  });
+
+  test("a login change while composing the worker brief stops the first send", async () => {
+    const history = { share: false, id: "u", beforeSend() { this.id = "other"; } };
+    const s = scripted({ workerChoices: true, history });
+    await s.turn.call("agent", ask);
+    const [card] = s.registry.workerChoices("c1");
+    history.share = true;
+    const out = await s.registry.answerWorker("c1", card.id, "m-sub");
+    if (!out.ok) assert.fail(out.error);
+    const worker = await until(() => {
+      const sa = s.registry.get(String(out.choice.agent));
+      return sa && sa.status !== "running" ? sa : null;
+    }, "the check before the first send");
+    assert.equal(history.id, "other");
+    assert.equal(s.sends(), 0);
+    assert.equal(worker?.status, "failed");
+  });
+
+  test("choosing the original account binds the worker to that row", async () => {
+    const history = { share: false, id: "u", pool: ["m-sub", "second"] };
+    const s = scripted({ workerChoices: true, history });
+    await s.turn.call("agent", ask);
+    const [card] = s.registry.workerChoices("c1");
+    history.share = true;
+    const out = await s.registry.answerWorker("c1", card.id, "m-sub");
+    if (!out.ok) assert.fail(out.error);
+    assert.equal(s.registry.get(String(out.choice.agent))?.models, null);
+  });
+
+  for (const change of ["identity", "sharing"]) {
+    test(`changing ${change} while checking the chosen account prevents launch`, async () => {
+      const history = { share: false, id: "u", check() {
+        if (change === "identity") this.id = "other";
+        else this.share = false;
+      } };
+      const s = scripted({ workerChoices: true, history });
+      await s.turn.call("agent", ask);
+      const [card] = s.registry.workerChoices("c1");
+      history.share = true;
+      assert.equal((await s.registry.answerWorker("c1", card.id, "m-sub")).ok, false);
+      assert.equal(s.running(), 0);
+    });
+  }
+
+  for (const restart of [false, true]) test("a worker keeps its chosen account " + (restart ? "after a restart" : "on a follow-up"), async () => {
+    const history = { share: false, id: "u" };
+    const options = { workerChoices: true, history, threads: new Map() };
+    const s = scripted(options);
+    await s.turn.call("agent", ask);
+    const [card] = s.registry.workerChoices("c1");
+    history.share = true;
+    const out = await s.registry.answerWorker("c1", card.id, "m-sub");
+    if (!out.ok) assert.fail(out.error);
+    const id = String(out.choice.agent);
+    await until(() => s.registry.get(id)?.status === "done", "the chosen worker");
+    assert.ok(options.threads.has(id));
+    const next = restart ? scripted(options) : s;
+    const more = next.registry.followUp(id, { chainId: "c1", prompt: "One more" });
+    if (!more.ok) assert.fail(more.error);
+    assert.equal((await more.done).status, "done");
+    const sent = next.sends();
+    history.id = "changed";
+    const wrong = next.registry.followUp(id, { chainId: "c1", prompt: "Private follow-up" });
+    if (wrong.ok) assert.equal((await wrong.done).status, "failed");
+    assert.equal(next.sends(), sent);
+  });
+
+  for (const paused of [false, true]) test((paused ? "letting go of a paused turn" : "stopping the turn") + " leaves a separate manual launch waiting", async () => {
+    const s = scripted({ workerChoices: true, history: { share: false, id: "u" } });
+    await s.turn.call("agent", ask);
+    const manual = await s.registry.requestWorker({ origin: "owner", chainId: "c1", prompt: "Another\nExtra context", worker: "reviewer" });
+    assert.ok("choice" in manual);
+    assert.equal(manual.choice.description, "Another");
+    s.door.close(paused ? { paused: true } : { stopped: true });
+    if (paused) s.registry.pauseLetGo("c1");
+    assert.deepEqual(s.registry.workerChoices("c1").map((c) => c.state), ["cancelled", "waiting"]);
+    assert.ok((await s.registry.answerWorker("c1", manual.choice.id, null)).ok);
+  });
+
+  test("a paused worker waits for the resumed turn before accepting a choice", async () => {
+    const history = { share: false, id: "u" };
+    const s = scripted({ workerChoices: true, history });
+    await s.turn.call("agent", ask);
+    const before = s.door.close({ paused: true });
+    const [card] = s.registry.workerChoices("c1");
+    assert.equal(card.state, "paused");
+    history.share = true;
+    assert.equal((await s.registry.answerWorker("c1", card.id, "m-sub")).ok, false);
+    await s.time.pass(610000);
+    const again = s.registry.openTurn({ chainId: "c1", runId: "turn-2", cwd: tmpdir(), mode: null, model: "coder-1", thinking: null, fork: null, before });
+    assert.equal(s.registry.workerChoices("c1")[0].state, "waiting");
+    assert.ok(again.inbox.owed());
+    assert.ok((await s.registry.answerWorker("c1", card.id, "m-sub")).ok);
+    assert.equal(s.running(), 1);
+    again.close();
+  });
+
+  test("the normal writer countdown does not accept a history choice", async () => {
+    const s = scripted({ workerChoices: true, history: { share: false, id: "u" } });
+    const r = await s.turn.call("agent", { ...ask, subagent_type: "builder" });
+    assert.match(r.text, /history choice/);
+    assert.deepEqual(s.registry.held("c1"), []);
+    const [card] = s.registry.workerChoices("c1");
+    assert.equal(card.writes, true);
+    await s.time.pass(61000);
+    assert.equal(s.registry.workerChoices("c1")[0].state, "waiting");
+    await s.time.pass(600000);
+    assert.equal(s.registry.workerChoices("c1")[0].state, "expired");
+    assert.equal(s.door.inbox.owed(), null);
+    assert.equal(s.running(), 0);
+  });
+
+  for (const why of ["account", "stop", "cancel"]) {
+    test(`a pending worker stays stopped after ${why}`, async () => {
+      const history = { share: false, id: "u" };
+      const s = scripted({ workerChoices: true, history });
+      await s.turn.call("agent", ask);
+      const [card] = s.registry.workerChoices("c1");
+      if (why === "account") history.id = "other";
+      if (why === "stop") s.door.close({ stopped: true });
+      if (why === "cancel") assert.ok((await s.registry.answerWorker("c1", card.id, null)).ok);
+      history.share = true;
+      assert.equal((await s.registry.answerWorker("c1", card.id, "m-sub")).ok, false);
+      assert.equal(s.door.inbox.owed(), null);
+      assert.equal(s.running(), 0);
+    });
+  }
+
+  for (const remote of [true, false]) {
+    test(`${remote ? "a remote agent" : "a caller without a card"} gets an immediate refusal`, async () => {
+      const s = scripted({ workerChoices: remote, history: { share: false, id: "u", remote } });
+      const r = await s.turn.call("agent", ask);
+      assert.match(r.text, /Blocked Codex history/);
+      assert.deepEqual(s.registry.workerChoices("c1"), []);
+      assert.equal(s.door.inbox.owed(), null);
+    });
+  }
+});
 
 describe("the agent tool while Parallelize tasks is off", () => {
   test("a builder is held, its call answered at once, its card on the feed and in the chat's list; a reviewer starts", async () => {

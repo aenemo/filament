@@ -401,12 +401,15 @@ function configure(cfg, { dataDir }) {
   // Workers on Codex and on Cursor's SDK. The Codex is one that lists no hooks: a task's report is asked of it by a prompt
   // of its own, as its turn ended without one — with Filament's hooks, its Stop hook asks it, as Claude's does.
   cfg.upstreams.push(
+    { id: "leader", name: "Leader", type: "acp", enabled: true,
+      acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } },
     { id: "personal", name: "Personal", type: "codex", enabled: true, acp: { command: process.execPath, args: [FAKE_CODEX], env: { CODEX_HOME: join(logs, "personal"), FAKE_CODEX_CALLS: join(logs, "personal.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
     { id: "alias", name: "Alias", type: "codex", enabled: true, acp: { command: process.execPath, args: [FAKE_CODEX], home: join(logs, "alias"), env: { FAKE_CODEX_CALLS: join(logs, "alias.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
     { id: "cxw", name: "cxw", type: "codex", enabled: true, acp: { command: process.execPath, args: [FAKE_CODEX], home: dataDir, env: { FAKE_CODEX_HOOKS: "0", FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1", FAKE_CODEX_CALLS: join(logs, "cxw.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
     { id: "curw", name: "curw", type: "cursor-sdk", enabled: true, apiKey: "ck-test", acp: { cwdDefault: dataDir, permissions: "allow-all" } },
   );
   cfg.routes = [
+    { match: "leader-*", upstream: "leader", upstreamModel: "{model}", enabled: true },
     { match: "personal-*", upstream: "personal", upstreamModel: "gpt-6-astra", enabled: true },
     { match: "alias-*", upstream: "alias", upstreamModel: "gpt-6-astra", enabled: true },
     { match: "terraw-*", upstream: "cxw", upstreamModel: "gpt-5.6-terra", enabled: true },
@@ -786,6 +789,134 @@ async function shareHistory(account, shareWorkerHistory) {
   const r = await shim.api(`/api/agent-accounts/${account}`, { method: "PATCH", body: { shareWorkerHistory } });
   assert.equal(r.status, 200, await r.clone().text());
 }
+
+for (const account of ["personal", "alias"]) {
+  test(`a worker on ${account} waits without a seat, then starts once on a separate profile`, async () => {
+    const model = account + "-1";
+    const id = await newSession({ subagents: { pool: [{ model, seats: 1 }] } });
+    const base = "/api/sessions/" + id;
+    const prompt = "Wait for profile " + account;
+    const launched = await shim.api(base + "/subagents", { method: "POST", body: { workerChoices: true, prompt, worker: "reviewer", deliver: false } });
+    assert.equal(launched.status, 202, await launched.clone().text());
+    const { choice } = await launched.json();
+    assert.deepEqual([choice.model, choice.upstream, choice.state], [model, account, "waiting"]);
+    assert.deepEqual((await (await shim.api(base + "/worker-choices")).json()).choices, [choice]);
+    assert.equal(JSON.stringify(choice).includes(logs), false);
+    assert.deepEqual(await subagentsOf(id), []);
+    const at = base + "/worker-choices/" + choice.id;
+    assert.equal((await shim.api(at, { method: "POST", body: { answer: "yes" } })).status, 400);
+    const start = () => shim.api(at, { method: "POST", body: { answer: "start", model: "cxw-1" } });
+    const replies = await Promise.all([start(), start()]);
+    assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409], JSON.stringify(await Promise.all(replies.map((r) => r.json()))));
+    const sa = await until(async () => {
+      const rows = await subagentsOf(id);
+      return rows.length && rows[0].status !== "running" ? rows[0] : null;
+    }, "the chosen worker");
+    assert.deepEqual([sa.model, sa.status], ["cxw-1", "done"]);
+    const [after] = (await (await shim.api(base + "/worker-choices")).json()).choices;
+    assert.deepEqual([after.state, after.model, after.agent], ["started", "cxw-1", sa.id]);
+    for (const name of [account, "cxw"]) {
+      const seen = lines(join(logs, name + ".jsonl")).filter((c) => c.method === "turn/start" && JSON.stringify(c.params.input).includes(prompt));
+      assert.equal(seen.length, name === account ? 0 : 1);
+    }
+  });
+}
+
+for (const model of ["m-1", "leader-1"]) {
+  test(`the ${model} parent finishes normally when the person cancels a blocked worker`, async () => {
+    const content = model === "m-1" ? "clean it with a sub-agent"
+      : `~mcpcall agent ${JSON.stringify({ description: "Map the folder", prompt: "List files", subagent_type: "reviewer" })}`;
+    const id = await newSession({ subagents: { pool: [{ model: "personal-1" }] } }, model);
+    const base = "/api/sessions/" + id;
+    const parent = shim.api(base + "/turns", { method: "POST", body: { content, workerChoices: true, stream: false } });
+    const choice = await until(() => shim.app.subagents.workerChoices(id)[0], "the choice for " + model);
+    assert.equal(choice.state, "waiting");
+    const reply = await shim.api(base + "/worker-choices/" + choice.id, { method: "POST", body: { answer: "cancel" } });
+    assert.equal(reply.status, 200, await reply.clone().text());
+    const result = await parent;
+    assert.equal(result.status, 200, await result.clone().text());
+    const words = textOf((await result.json()).content);
+    assert.ok(words, "the main turn still answered");
+    assert.deepEqual(await subagentsOf(id), []);
+    assert.equal(shim.app.subagents.workerChoices(id)[0].state, "cancelled");
+  });
+}
+
+test("unattended calls do not open a history choice", async () => {
+  const id = await newSession({ subagents: { pool: [{ model: "personal-1" }] } });
+  const result = await shim.api("/api/sessions/" + id + "/turns", { method: "POST", body: {
+    content: "clean it with a sub-agent", workerChoices: true, unattended: true, stream: false,
+  } });
+  assert.equal(result.status, 200, await result.clone().text());
+  assert.equal(textOf((await result.json()).content), "AGENT HEARD THE SUB-AGENT");
+  assert.deepEqual(shim.app.subagents.workerChoices(id), []);
+  assert.deepEqual(await subagentsOf(id), []);
+});
+
+test("a one-worker provider choice leaves the Codex pool and history alone", async () => {
+  const id = await newSession({ subagents: { pool: [{ model: "personal-1" }] } });
+  const base = "/api/sessions/" + id;
+  const request = () => shim.api(base + "/subagents", { method: "POST", body: {
+    workerChoices: true, prompt: "Check the local parser", worker: "reviewer", deliver: false,
+  } });
+  const asked = await request();
+  assert.equal(asked.status, 202, await asked.clone().text());
+  const { choice } = await asked.json();
+  const answer = await shim.api(base + "/worker-choices/" + choice.id, { method: "POST", body: { answer: "start", model: "m-1" } });
+  assert.equal(answer.status, 200, await answer.clone().text());
+  const sid = (await answer.json()).choice.agent;
+  const sa = await until(async () => {
+    const row = (await subagentsOf(id)).find((s) => s.id === sid);
+    return row && row.status !== "running" ? row : null;
+  }, "the provider worker");
+  assert.deepEqual([sa.model, sa.status], ["m-1", "done"]);
+  const again = await request();
+  assert.equal(again.status, 202, await again.clone().text());
+  const pending = (await again.json()).choice;
+  assert.equal(pending.model, "personal-1");
+  assert.ok((await shim.app.subagents.answerWorker(id, pending.id, null)).ok);
+});
+
+test("a history choice cannot grant sharing or take an unavailable route", async () => {
+  const id = await newSession();
+  const base = "/api/sessions/" + id;
+  const request = (model = "personal-1") => shim.api(base + "/subagents", { method: "POST", body: { workerChoices: true, prompt: "No consent", model, worker: "reviewer" } });
+  assert.equal((await request("unrouted-1")).status, 400);
+  for (const model of ["personal-1", "unrouted-1"]) {
+    const asked = await request();
+    assert.equal(asked.status, 202, await asked.clone().text());
+    const { choice } = await asked.json();
+    const r = await shim.api(base + "/worker-choices/" + choice.id, { method: "POST", body: { answer: "start", model } });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, model === "personal-1" ? /history/i : /route/i);
+  }
+  assert.deepEqual(await subagentsOf(id), []);
+});
+
+test("the named profile can share after an explicit change and an opted-in list still uses an available worker", async () => {
+  const id = await newSession({ subagents: { pool: [{ model: "personal-1" }, { model: "coder-1" }] } });
+  const base = "/api/sessions/" + id;
+  const body = { workerChoices: true, prompt: "Review settings", worker: "reviewer", deliver: false };
+  const fallback = await shim.api(base + "/subagents", { method: "POST", body });
+  assert.equal(fallback.status, 200, await fallback.clone().text());
+  assert.equal((await fallback.json()).subagent.model, "coder-1");
+  const ask = await shim.api(base + "/subagents", { method: "POST", body: { ...body, model: "personal-1" } });
+  assert.equal(ask.status, 202, await ask.clone().text());
+  const at = base + "/worker-choices/" + (await ask.json()).choice.id;
+  await shareHistory("personal", true);
+  try {
+    const answer = await shim.api(at, { method: "POST", body: { answer: "start", model: "personal-1" } });
+    assert.equal(answer.status, 200, await answer.clone().text());
+    const sid = (await answer.json()).choice.agent;
+    const sa = await until(async () => {
+      const row = (await subagentsOf(id)).find((s) => s.id === sid);
+      return row && row.status !== "running" ? row : null;
+    }, "shared history");
+    assert.deepEqual([sa.model, sa.status], ["personal-1", "done"]);
+  } finally {
+    await shareHistory("personal", false);
+  }
+});
 
 test("a worker preview does not reserve permission to share the profile", async () => {
   const id = await newSession({ subagents: { pool: [{ model: "personal-1" }, { model: "coder-1" }] } });

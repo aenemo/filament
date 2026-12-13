@@ -3,6 +3,7 @@
 // First, before any module that may start a program: on Windows a bare name is the PATH's, never a project folder's.
 import "./adapters/tools/own-programs.js";
 import http from "node:http";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join, dirname, resolve } from "node:path";
@@ -84,7 +85,7 @@ import { ruleFor, rulesFrom } from "./app/agent/rules.js";
 import { addedFoldersOf, createAgentLoopTurn, exposedWords, folderVerdict, loopConfig, newFolderRefusal, outsideRootsWords, parseAgentModel, plainModelProblem, shareKeptOut } from "./app/agent/turn.js";
 import { judgedOutside, permissionMode } from "./app/agent/tools.js";
 import { createLspPool } from "./adapters/lsp/pool.js";
-import { agentKey, agentTitle } from "./core/catalogues.js";
+import { agentAccountFolder, agentKey, agentTitle } from "./core/catalogues.js";
 import { forksOf, forkHeldBack, heldBack, leftBehind, ownWorktree, readWorktree, takeBack, worktreesOf } from "./adapters/git/places.js";
 import { bringUncommitted } from "./adapters/git/carry.js";
 import { taskFolders } from "./adapters/git/changes.js";
@@ -2732,6 +2733,40 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
       memory.observe({ type: "subagent.report", chain: chainId, turn: memory.archive?.turnOfRequest(chainId, launchedBy) ?? null, id: agentId, agentType, model, sentModel, task, report, calls }),
     modelProblem: subagentModelProblem,
     workerProblem,
+    workerProfile(name) {
+      const cfg = config.get();
+      const id = agentSessionOf(cfg, name);
+      const up = id && findUpstream(cfg, id);
+      if (!up || !id) return null;
+      const bridge = destinationFor(up)?.agent;
+      const history = bridge?.workerHistory?.bind(bridge);
+      if (!bridge || !history) return null;
+      const home = agentAccountFolder(up);
+      const shared = up.acp?.shareWorkerHistory === true;
+      const model = agentTurnModel(cfg, name)?.model;
+      const label = up.acp?.account || up.name || id;
+      let identity = accounts.view(id)?.identity;
+      const current = () => {
+        const next = config.get();
+        const u = findUpstream(next, id);
+        return u?.type === up.type && agentSessionOf(next, name) === id && agentTurnModel(next, name)?.model === model &&
+          (u.acp?.account || u.name || id) === label && agentAccountFolder(u) === home && (!shared || u.acp?.shareWorkerHistory === true) &&
+          (!identity || sameIdentity(identity, accounts.view(id)?.identity));
+      };
+      return {
+        upstream: id, account: label, current,
+        key: () => createHash("sha256").update(JSON.stringify([id, home, label, shared, identity?.kind, identity?.email, identity?.detail])).digest("hex"),
+        history: () => history(up),
+        async check() {
+          if (!current()) throw new Error("The Codex account changed. Request this worker again.");
+          await bridge.checkAccount(up);
+          const seen = accounts.view(id);
+          if (!seen?.identity || seen.signedOut) throw new Error(`Sign in to ${label} before starting this worker.`);
+          if (!current()) throw new Error("The Codex account changed. Request this worker again.");
+          identity = seen.identity;
+        },
+      };
+    },
     modelFacts: subagentModelFacts,
     agentOf: (name) => agentSessionOf(config.get(), name),
     // A launch that names its model as a person says it (HarnessV4_Tasks E23): matched against the picker's models at

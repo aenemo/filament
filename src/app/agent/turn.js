@@ -275,6 +275,7 @@ const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves"
  * @property {{ sit: any, prep: any, chain: string | null, rowless: boolean } | null} memState  memory's state, or the
  *   session's settings alone, the session the turn's own tools ride, and whether memory keeps no row of the turn, whose
  *   own agent's pictures are then kept on that session (stages/situate.js `turnMemState`)
+ * @property {boolean} [workerChoices]
  * @property {boolean} [runEvents]  the harness's own turn: the reply carries the run's events (HarnessV3-Responsiveness R3)
  * @property {(() => Promise<{ history: any[], ahead?: any[], id: number, fromTurn: number, toTurn: number, kind: string, method: string, note: string } | { error: string }>) | null} [earlier]  a session's own turn: the sessions service's hand for room in the
  *   whole chat while the turn runs (HarnessV4_Tasks C33); `ahead`, for a turn that answers a pause, every message ahead
@@ -708,7 +709,7 @@ export function createAgentLoopTurn(deps) {
   }
 
   /** @param {AgentTurnArgs} args */
-  async function runTurn({ agent, format, body, rec, res, inboundHeaders, clientAbort, memState, runEvents = false, earlier = null, weights = null, handover = null, resumeAhead = null, goesOn = null, by = null, unattended = false, switching = null, lastEndedOn = null }) {
+  async function runTurn({ agent, format, body, rec, res, inboundHeaders, clientAbort, memState, runEvents = false, workerChoices = false, earlier = null, weights = null, handover = null, resumeAhead = null, goesOn = null, by = null, unattended = false, switching = null, lastEndedOn = null }) {
     /** When this request began: its outcome's time (M7-D48). */
     const startedAt = Date.now();
     /** Why its request was cut: Filament's stop (`cutAll`), else its client's hang-up. */
@@ -1893,7 +1894,8 @@ export function createAgentLoopTurn(deps) {
       const sentOn = profile;
       const connection = config();
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
-      const r = await internalCall({ body: b, reservedUpstream, weights: sending, headers: tickHeaders, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
+      host?.reservation?.verify();
+      const r = await internalCall({ body: b, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: tickHeaders, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
       if (r.id) tickIds.push(r.id);
       // What of the conversation was left out to get the call through the front door, said once on the turn's record.
       for (const n of r.notes || []) if (!(rec.changes ||= []).includes(n)) rec.changes.push(n);
@@ -2707,6 +2709,7 @@ export function createAgentLoopTurn(deps) {
       registry && !host && saChain
         ? registry.openTurn({
             chainId: saChain,
+            workerChoices: workerChoices && !unattended,
             runId: rec.id,
             cwd: root,
             mode: fixedMode,

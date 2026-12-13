@@ -275,6 +275,34 @@ for (const scenario of [
   assert.equal((await status()).last, null, "the backup's speed does not belong to the manually selected primary");
 });
 
+for (const follow of [false, true]) test("an explicit worker decision cannot fail over to a different account " + (follow ? "on a follow-up" : "on launch"), async (t) => {
+  const { app, id, logs } = await chat(t, { backup: true, failover: true, blocked: true, worker: true });
+  const base = "/api/sessions/" + id;
+  const asked = await app.api(base + "/subagents", { method: "POST", body: {
+    worker: "reviewer", model: "codex-work/gpt-6-astra", prompt: follow ? "Check it" : "~fail", deliver: false, workerChoices: true,
+  } });
+  assert.equal(asked.status, 202, await asked.clone().text());
+  const { choice } = await asked.json();
+  const answer = await app.api(base + "/worker-choices/" + choice.id, { method: "POST", body: {
+    answer: "start", model: "codex-personal/gpt-6-astra",
+  } });
+  assert.equal(answer.status, 200, await answer.clone().text());
+  const sid = (await answer.json()).choice.agent;
+  const result = () => until(async () => {
+    const row = (await (await app.api(base + "/subagents/" + sid)).json()).subagent;
+    return row?.status && row.status !== "running" ? row : null;
+  }, "the account chosen for the worker");
+  if (follow) {
+    assert.equal((await result()).status, "done");
+    const more = await app.api(base + "/subagents/" + sid + "/follow-up", { method: "POST", body: { prompt: "~fail" } });
+    assert.equal(more.status, 200, await more.clone().text());
+  }
+  const sa = await result();
+  assert.equal(sa.model, "codex-personal/gpt-6-astra");
+  assert.equal(sa.status, "failed");
+  assert.deepEqual(promptCounts(logs), [follow ? 2 : 1, 0]);
+});
+
 for (const blocked of [false, true]) test("Same as the main agent uses the answering account with " + (blocked ? "worker history blocked" : "a separate worker profile"), async (t) => {
   const { app, id, logs } = await chat(t, { order: [priority[1]], backup: true, failover: true, worker: true, blocked });
   await (await app.api("/api/models?all=1&refresh=1")).text();

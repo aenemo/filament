@@ -205,6 +205,7 @@ GET /api/sessions/*/turns/*/calls/*/result
 GET /api/sessions/*/turns/*/visuals/*
 GET /api/sessions/*/turns/*/work
 GET /api/sessions/*/visuals/*
+GET /api/sessions/*/worker-choices
 GET /api/sessions/holders
 GET /api/skills
 GET /api/skills-found
@@ -465,6 +466,7 @@ POST /api/sessions/*/thread-view-read
 POST /api/sessions/*/threads
 POST /api/sessions/*/turns
 POST /api/sessions/*/wait/skip
+POST /api/sessions/*/worker-choices/*
 POST /api/sessions/draft-start
 POST /api/shutdown
 POST /api/skills

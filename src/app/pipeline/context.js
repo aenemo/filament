@@ -38,6 +38,7 @@
  *   session turn's lock as the sessions service took it: what the turn waits on before its request is sent — memory's
  *   lookups, a coding agent's start — is said on it, and memory's waits let go from the page (HarnessV3-FailurePoints
  *   §5.1 items 2 and 3)
+ * @property {boolean} [workerChoices]
  * @property {boolean} [runEvents]  a session turn whose page asked for the run's events in its reply (R3)
  * @property {{ from: string, text: string, after?: number }} [handover]  what the model a session moved to is handed with
  *   its first prompt or request (sessions/reattach.js `handoverFor`), from the model that answered last; `after`, the

@@ -257,6 +257,7 @@ export const dispatch = (agentTurn) => async (ctx, deps) => {
         confined: !!ctx.memory.confined,
         // Only a harness session's own turn, asked for by its page (R3): a front-door reply stays byte for byte.
         runEvents: ctx.pre?.api === "session" && ctx.pre?.runEvents === true,
+        workerChoices: ctx.pre?.api === "session" && ctx.pre.workerChoices === true,
         unattended: ctx.pre?.api === "session" && ctx.pre?.unattended === true,
         // Who began it, where not the person (core/turn-by.js).
         by: ctx.pre?.api === "session" ? ctx.pre.by ?? null : null,

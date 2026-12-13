@@ -150,6 +150,7 @@ import { UNREAD_DEVICE, fullControl, heldGrant } from "../services/devices.js";
  *   agent's session is offered none of memory's tools — a turn whose situate failed is its chat's, which keeps them
  * @property {boolean} [confined]  the request's caller reaches its own project's sessions alone (another machine without
  *   the admin token), and so do memory's tools for its agent — memory situating the request or not
+ * @property {boolean} [workerChoices]
  * @property {boolean} [runEvents]  the harness's own turn (HarnessV3-ACP AC1-4): its reply carries the run's events,
  *   and is the agent's words and thoughts alone — the run's cards draw the rest
  * @property {boolean} [unattended]  a harness session's turn nobody is at the page for (Filament's replay of it in a
@@ -473,6 +474,7 @@ export function createAcpTurn(deps) {
     leftOut = false,
     confined = false,
     runEvents = false,
+    workerChoices = false,
     unattended = false,
     by: beganBy = null,
     handover = null,
@@ -5768,7 +5770,7 @@ export function createAcpTurn(deps) {
       // A turn the session made read-only — a /plan's (the owner's plan mode of 11-06) — launches its helpers read-only
       // too, as the loop's door does; any other follows the session's mode at each launch.
       const fixed = sessionMode({ config, archive: /** @type {any} */ (memory).archive || null, chain: chainId, sit: mem?.sit, header: modeAsked }).fixed;
-      const door = sa.openTurn({ chainId, runId: rec.id, cwd: String(cwdHint || ""), mode: fixed === "read-only" ? "read-only" : null, readsAs: metaReads, model: accountRoute?.workerModel() ?? String(body.model), thinking: null, runsNow: () => ({ model: accountRoute?.workerModel() ?? nameNow, thinking: null }), fork: null, cache: null, side, emit, round: at, owes: null, before: null, opens: opensNow, attach: attachOf(String(cwdHint || "")) });
+      const door = sa.openTurn({ chainId, workerChoices: workerChoices && !unattended, runId: rec.id, cwd: String(cwdHint || ""), mode: fixed === "read-only" ? "read-only" : null, readsAs: metaReads, model: accountRoute?.workerModel() ?? String(body.model), thinking: null, runsNow: () => ({ model: accountRoute?.workerModel() ?? nameNow, thinking: null }), fork: null, cache: null, side, emit, round: at, owes: null, before: null, opens: opensNow, attach: attachOf(String(cwdHint || "")) });
       turnInbox = door.inbox;
       const lt = createLaunchTurn({
         registry: sa,
@@ -6346,7 +6348,7 @@ export function createAcpTurn(deps) {
             // A change of the chat's model or effort, followed at the agent's next step where its bridge does so itself (the
             // steer's `follows` "step", room-step.js); a call of Filament's own runs on what it was asked on.
             follow: ownCall ? null : followHook,
-            ...(accountRoute ? { beforePrompt: accountRoute.beforePrompt, refreshAccount: accountRoute.refreshAccount } : {}),
+            ...(accountRoute ? { beforePrompt: accountRoute.beforePrompt, refreshAccount: accountRoute.refreshAccount } : host?.reservation ? { beforePrompt: host.reservation.verify } : {}),
           };
           // One prompt of the turn's to the agent: a lead's workers' reports go into it as they land (AC6-4). Once it
           // has ended there is no way into it: what comes meanwhile waits for the next one. `ownTurns`: a later one's

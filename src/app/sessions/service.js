@@ -3232,7 +3232,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * traffic addressed to this chain, then stamp the turn with the settings hash and the composition. The reply goes
    * to `res` in the Anthropic wire shape (SSE when `stream`), exactly as a `/v1/messages` client would get it.
    * @param {string} id
-   * @param {{ content: any, stream?: boolean, permissions?: string | null, allow?: boolean, card?: string, modeSwitch?: boolean, settingsPatch?: any, workerSpeed?: unknown, load?: string | null, runEvents?: boolean, sendAsIs?: boolean, unattended?: boolean, overrules?: unknown, use?: unknown, flow?: boolean, parallel?: boolean, plan?: boolean, carry?: string, resume?: boolean, wake?: boolean, goal?: boolean, sync?: boolean, beside?: boolean, byFilament?: boolean, thread?: boolean, watch?: boolean, works?: boolean, by?: unknown, sendId?: unknown, continues?: unknown }} input
+   * @param {{ content: any, stream?: boolean, permissions?: string | null, allow?: boolean, card?: string, modeSwitch?: boolean, settingsPatch?: any, workerSpeed?: unknown, load?: string | null, runEvents?: boolean, workerChoices?: boolean, sendAsIs?: boolean, unattended?: boolean, overrules?: unknown, use?: unknown, flow?: boolean, parallel?: boolean, plan?: boolean, carry?: string, resume?: boolean, wake?: boolean, goal?: boolean, sync?: boolean, beside?: boolean, byFilament?: boolean, thread?: boolean, watch?: boolean, works?: boolean, by?: unknown, sendId?: unknown, continues?: unknown }} input
    *   `by`: who begins the turn (core/turn-by.js `turnBy`), the person's message where it names none; each boolean below
    *   names its kind as an older caller did, read as that kind — two kinds at once, or a `by` no kind is, refused 400.
    *   `routine`, `ask` and `team`: a routine's run, a Space ask's run, a team's opening, each its chat's first message,
@@ -4953,6 +4953,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         ...(sessionTurns && lock ? { lock: { turns: sessionTurns, key: chain.key, token: lock } } : {}),
         // The page asked for its turn's run events in the reply (HarnessV3-Responsiveness R3).
         ...(input?.runEvents === true ? { runEvents: true } : {}),
+        ...(personWrote && input?.workerChoices === true ? { workerChoices: true } : {}),
         // The page's own name for the send, kept on the turn it begins or goes on in.
         ...(typeof input?.sendId === "string" && SEND_ID.test(input.sendId) ? { send: input.sendId } : {}),
         // A thread's brief: the turn it begins is marked as one (the archive's `brief`), none of the person's.
