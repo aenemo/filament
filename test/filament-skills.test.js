@@ -310,6 +310,18 @@ test("filament-threads names every field of the thread tool, its efforts, its li
   for (const f of flags) assert.match(flat, new RegExp(`--${f}\\b`), `the skill says --${f}`);
 });
 
+test("chat moves are discoverable from the CLI and both chat and setup skills", () => {
+  const help = COMMANDS.find((c) => c.name === "chats")?.more || "";
+  const setup = skillOf("filament-setup").body;
+  const chats = skillOf("filament-chats").body;
+  for (const part of ["chats search", "chats projects", "chats show", "chats move", "--undo", "--outside", "--confirm", "--json"]) {
+    assert.ok(help.includes(part), part);
+    assert.ok(setup.includes(part), part);
+  }
+  for (const part of ["filament-setup", "chats move", "chats show", "review"]) assert.ok(chats.includes(part), part);
+  for (const field of ["review", "version", "undo", "reviewMoveBack", "previousProject", "projectId"]) assert.ok(setup.includes(`\`${field}\``), field);
+});
+
 // (fails before: yes — x99: the coding agents filled filament-setup to its cap, so a new command (`filament desk`) had
 // no row in its table; they get a skill of their own, held to the agents Filament knows, its command and their failures)
 test("filament-coding-agents names every agent Filament knows by its model names, every agents subcommand, and each kind a failure is said as", () => {

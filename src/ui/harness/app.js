@@ -10349,7 +10349,7 @@ window.addEventListener("beforeunload", (e) => {
   e.returnValue = "";
 });
 // A tagged chat's link, wherever it shows — the box, a bubble, a reply — opens the chat, or says it is no longer kept.
-chatLinks(document);
+chatLinks(document, { reviewMove: sidebar.reviewMove });
 
 /**
  * The device /api/state says this page is (the owner's remote Filament of 11-06), wherever /state is read: read from

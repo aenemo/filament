@@ -66,6 +66,7 @@ server. Either connection is enough. Choose **Next** on BYOK to reach **Default 
 | A connector added, changed, switched, tested, removed or its place's list tidied; a skill added, written, switched or removed; a plugin switched; a saved workflow drafted into a chat | `filament library connectors add\|edit\|on\|off\|inherit\|test\|remove <name>`, `library connectors tidy`, `library skills add\|write\|on\|off\|inherit\|remove`, `library plugins on\|off\|inherit <id>`, `library workflows draft <key> --chat <id> <goal>` (skills **filament-connectors**, **filament-tools**, **filament-workflows**) | no |
 | A chat's setting, a project's or every new chat's (effort, mode, the model new chats start on) | `filament set <setting> <value> --chat <id>`, `--project <folder>` or `--defaults`; `--unset` for the layers below | no |
 | Open the harness in a browser, paired | `filament open [console] [--no-open]` | no |
+| Find a chat, its folder and project, or a destination | `filament chats search <words>`, `chats show <id>`, `chats projects`, each with `--json` | yes |
 | Preview a move or undo | `filament chats move <id>` with `--project <id, name or folder>`, `--outside` (No Project) or `--undo` | yes |
 | Apply the move or undo | Repeat with `--confirm <value>` from that preview | no |
 | Send a chat a message | `filament chat [--chat <id>] [--model <name>] [--folder <path>] <message>` | no |
@@ -75,10 +76,17 @@ server. Either connection is enough. Choose **Next** on BYOK to reach **Default 
 
 A plain `filament chat` starts in **No Project** on the chosen machine. For local chats, `--folder .` uses your terminal folder.
 With `--machine`, give the full path there. The remote server resolves any relative path from its own working folder.
-While the desktop app runs locally, use the chat’s **Move to project…** or **Undo move…** menu there.
-Before moving a chat, show the person the destination, settings and memories and wait for approval. Files stay in
-place. Approvals never transfer. Memory learns from earlier turns in their original project.
-With `--json` use the preview's `version` for a move or `undo` for Undo. After a new turn preview a new move back.
+
+For moves, use `filament chats move <id> --project <project-id> --json` or replace the destination with `--undo`.
+- Exit 4 with `review` means nothing moved. Include that Markdown link unchanged in your reply, outside code.
+  It opens the desktop preview for the person to confirm. If unavailable, use the chat menu in the desktop app.
+- For a returned preview, show the destination, permissions, settings and memories. Once approved, repeat the
+  command with `--confirm` and the exact `version` (or `undo` for Undo). A new turn requires a fresh move back.
+- Verify `projectId`, `cwd` and `outside` with `filament chats show <id> --json`. Files stay put. Approvals never
+  transfer. Earlier turns teach Memory in their original project.
+- Asking the moved chat to undo starts a turn. Undo expires when it finishes. On exit 5 wait for any move or turn
+  in progress. Offer `reviewMoveBack` as a **new move** or preview `previousProject` from `chats show`. Get fresh
+  approval. A warm cache or bound coding agent can block a move.
 
 For a coordinated chat, keep the same `--folder <project>` and `--model <model>` throughout.
 Without `--folder`, the worktree source defaults to the terminal folder locally or the newest chat’s folder remotely.

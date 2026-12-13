@@ -107,6 +107,55 @@ function choose(value = "") {
   select.dispatch("change");
 }
 
+test("a desktop review link opens a current preview only for the named chat, source and receipt", async (t) => {
+  const { sb, body, calls, item, moved } = await bar(t);
+  const { inline } = await import("../src/ui/harness/lib/md-stream.js");
+  const { chatLinks } = await import("../src/ui/harness/lib/chat-open.js");
+  chatLinks(body, { reviewMove: sb.reviewMove });
+  const click = (/** @type {string} */ link) => {
+    const html = inline(link);
+    const match = /data-chat-move="([^"]+)"/.exec(html);
+    assert.ok(match, html);
+    const button = document.createElement("button");
+    button.setAttribute("data-chat-move", match[1]);
+    body.dispatch("click", { button: 0, target: button });
+  };
+  for (const text of ["`[Review move](move:c1/p1/to-p2)`", "[Approve](move:c1/p1/to-p2)", "[Review move](move:c1/p1/to-../p2)"])
+    assert.doesNotMatch(inline(text), /data-chat-move/);
+  click("[Review move](move:c1/p2/to-p1)");
+  click("[Review move](move:c1/p1/to-gone)");
+  assert.equal(calls.length, 0);
+  click("[Review move](move:c1/p1/outside)");
+  await until(() => item("Move chat")?.disabled === false, "No Project preview");
+  item("Cancel").click();
+  click("[Review move](move:c1/p1/to-p2)");
+  await until(() => item("Move chat")?.disabled === false, "destination preview");
+  assert.deepEqual(calls, [{ outside: true, preview: true }, { to: "p2", preview: true }]);
+  assert.equal(moved.length, 0);
+  item("Move chat").click();
+  await until(() => moved.length === 1, "desktop confirmation");
+  click("[Review Undo](move:c1/p2/undo-stale)");
+  click("[Review move](move:c1/p1/outside)");
+  assert.equal(calls.length, 3);
+  click("[Review Undo](move:c1/p2/undo-receipt)");
+  await until(() => item("Undo move")?.disabled === false, "review Undo");
+  assert.deepEqual(calls[3], { undo: "receipt", preview: true });
+  assert.equal(moved.length, 1);
+  item("Cancel").click();
+});
+
+test("a review link can name a chat beyond the visible page without replacing a sidebar search", async (t) => {
+  const { sb, chat, sessions, calls, item, requests, row } = await bar(t);
+  await sb.load("First chat");
+  sessions.push({ ...chat, id: "older", title: "Website layout" });
+  await sb.reviewMove("older/p1/to-p2");
+  assert.ok(requests.at(-1)?.includes("ids=older"));
+  assert.equal(row("older"), null);
+  await until(() => item("Move chat")?.disabled === false, "older chat preview");
+  assert.deepEqual(calls, [{ to: "p2", preview: true }]);
+  item("Cancel").click();
+});
+
 test("the keyboard opens a neutral project chooser with No Project last, and Cancel leaves the chat alone", async (t) => {
   const { row, body, calls, item } = await bar(t);
   const chat = row();

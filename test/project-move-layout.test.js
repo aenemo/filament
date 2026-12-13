@@ -13,15 +13,20 @@ const html = `<!doctype html><html lang="en" class="theme-zai-dark"><meta charse
 <link rel="stylesheet" href="/ui/harness/aqua.css">
 <body class="harness">
 <button id="trigger">Move to project…</button>
+<div id="reply" class="md"></div>
 <script type="module">
   import { state } from "/ui/harness/state.js";
   import { createProjectMoves } from "/ui/harness/move-project.js";
+  import { chatLinks } from "/ui/harness/lib/chat-open.js";
+  import { mdChat } from "/ui/harness/lib/md-stream.js";
   const from = { id: "home", name: "Studio", cwd: "/work/" + "a".repeat(98) };
   const to = { id: "next", name: "Website", cwd: "/work/website" };
   state.projects = [from, to];
   const chat = { native: true, id: "chat", title: "Update the navigation", project: from.id, cwd: from.cwd };
   const moves = createProjectMoves({ allowed: () => true, session: () => chat, pending: () => false, spaces: () => new Set(),
     moved: r => Object.assign(chat, { project: r.to, cwd: r.cwd, projectMove: r.undo }) });
+  chatLinks(document, { reviewMove: moves.review });
+  reply.innerHTML = mdChat("[Review move](move:chat/home/to-next)\\n\\n").html.join("");
   window.calls = [];
   window.fetch = async (url, options) => {
     const body = JSON.parse(options.body);
@@ -38,6 +43,15 @@ const html = `<!doctype html><html lang="en" class="theme-zai-dark"><meta charse
 
 describe("Project move dialog in Chrome", { skip: chromeSkip }, () => {
   const { page, send, press } = chromePage(html, "!!window.calls");
+  test("the reply opens a preselected preview and Escape returns to the same button", async () => {
+    await page("find('#reply button').focus()");
+    await press("Enter");
+    await until(() => page("!!find('.move-details summary')"), "review link");
+    assert.equal(await page("find('.move-project select').value"), "next");
+    await press("Escape");
+    assert.equal(await page("document.activeElement === find('#reply button') && !find('.move-project')"), true);
+    assert.deepEqual(await page("calls"), [{ to: "next", preview: true }]);
+  });
   for (const width of [1100, 360]) test(`keyboard move and receipt at ${width}px`, async () => {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 640, deviceScaleFactor: 1, mobile: false });
     await page("document.querySelector('.zc-toast-stack')?.replaceChildren()");

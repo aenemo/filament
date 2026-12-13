@@ -182,9 +182,9 @@ run inside the draft.
 
 ## Where a chat works
 
-- **Move to project…** or drag. Preview folder, settings and memories. Files and approvals stay.
-  Earlier turns teach Memory in their original project. **Undo move…** before a new turn, then preview
-  **Move back to…**. A warm cache or bound agent can block moves. See `filament chats move` in filament-setup.
+- **Move to project…** or drag. Files stay put. Approvals reset. Earlier turns teach their original project.
+  **Undo move…** before a new turn, then **Move back to…**. For `filament chats move` use **filament-setup**.
+  Exit 4 with `review`? Send that link unchanged for desktop approval. Verify with `chats show <id>`.
 - Hover *folder* for its path. **Open in** offers editors, file manager and Copy path.
 - The branch chip offers **Open Changes** and **Move to a worktree…**.
 - **Changes** groups edits by repo and writer, including other chats' worktrees and builders' copies.

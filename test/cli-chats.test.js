@@ -6,13 +6,14 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { ownWorktree } from "../src/adapters/git/places.js";
 import { EXIT } from "../src/cli/client.js";
 import { runCli } from "../src/cli/main.js";
+import { PRESS_HEADER, setPressKey } from "../src/http/guards.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 
@@ -116,6 +117,144 @@ describe("filament chats, against a running Filament", () => {
     assert.match(lineOf((await run(["chats"])).text, id), /No Project/);
     assert.equal((await rowOf(["chats"], previous.id)).project, "repo");
     assert.equal((await run(["chat", "hello", "--folder"])).code, EXIT.usage);
+  });
+
+  test("an agent can prepare a desktop move, check the exact chat and offer Undo without applying either", async () => {
+    const { id } = chat("Review my move");
+    const move = ["chats", "move", id];
+    const show = ["chats", "show", id, "--json"];
+    const readChat = async () => {
+      const result = await run(show);
+      assert.equal(result.code, EXIT.ok, result.text);
+      return JSON.parse(result.out.join("\n"));
+    };
+    const path = `/api/memory/sessions/${id}/move`;
+    const headers = { [PRESS_HEADER]: "test-move" };
+    setPressKey("test-move");
+    try {
+      const before = await readChat();
+      assert.equal(before.title, "Review my move");
+      assert.equal(before.canUndo, false);
+      const projects = await run(["chats", "projects", "--json"]);
+      assert.equal(projects.code, EXIT.ok, projects.text);
+      assert.ok(JSON.parse(projects.out.join("\n")).some((/** @type {any} */ p) => p.id === before.projectId && p.name === "repo"));
+      const request = await run([...move, "--outside", "--json"]);
+      assert.equal(request.code, EXIT.needsPerson, request.text);
+      const link = JSON.parse(request.out.join("\n"));
+      assert.equal(link.review, `[Review move](move:${id}/${before.projectId}/outside)`);
+      assert.equal(link.applied, false);
+      const preview = await shim.api(path, { method: "POST", headers, body: { outside: true, preview: true } });
+      assert.equal(preview.status, 200);
+      const { version } = /** @type {any} */ (await preview.json());
+      const refused = await run([...move, "--outside", "--confirm", version]);
+      assert.equal(refused.code, EXIT.needsPerson, refused.text);
+      assert.equal((await readChat()).projectId, before.projectId);
+      const moved = await shim.api(path, { method: "POST", headers, body: { outside: true, version } });
+      assert.equal(moved.status, 200);
+      const { undo, to } = /** @type {any} */ (await moved.json());
+      const after = await readChat();
+      assert.equal(after.projectId, to);
+      assert.equal(after.project, "No Project");
+      assert.equal(after.outside, true);
+      assert.equal(after.previousProject, before.projectId);
+      assert.equal(after.canUndo, true);
+      const back = await run([...move, "--undo"]);
+      assert.equal(back.code, EXIT.needsPerson);
+      assert.ok(back.text.includes(`[Review Undo](move:${id}/${to}/undo-${undo})`), back.text);
+      const named = await run([...move, "--project", "repo"]);
+      assert.equal(named.code, EXIT.needsPerson);
+      assert.ok(named.text.includes(`[Review move](move:${id}/${to}/to-${before.projectId})`), named.text);
+      assert.equal((await readChat()).projectId, to);
+      assert.equal((await shim.api(path, { method: "POST", headers, body: { undo } })).status, 200);
+      assert.equal((await readChat()).projectId, before.projectId);
+      const byId = await run([...move, "--project", to, "--json"]);
+      assert.equal(byId.code, EXIT.needsPerson, byId.text);
+      assert.equal(JSON.parse(byId.out.join("\n")).review, link.review);
+      assert.equal((await run([...move, "--undo"])).code, EXIT.busy);
+    } finally {
+      setPressKey("");
+    }
+  });
+
+  test("a move in progress holds Undo and a completed turn offers a separate move back", async () => {
+    const { id } = chat("Check my move");
+    const move = ["chats", "move", id];
+    const readChat = async () => JSON.parse((await run(["chats", "show", id, "--json"])).out.join("\n"));
+    const before = await readChat();
+    const preview = await run([...move, "--outside", "--json"]);
+    assert.equal(preview.code, EXIT.ok, preview.text);
+    const { version } = JSON.parse(preview.out.join("\n"));
+    const moved = await run([...move, "--outside", "--confirm", version, "--json"]);
+    assert.equal(moved.code, EXIT.ok, moved.text);
+    const { to, undo } = JSON.parse(moved.out.join("\n"));
+    setPressKey("test-move");
+    try {
+      const turns = /** @type {any} */ (shim.app.sessionTurns);
+      const key = /** @type {any} */ (shim.app.memory.archive).getChain(id).key;
+      const held = turns.acquire(key, { window: "harness", client: "harness" });
+      assert.ok(held.ok);
+      try {
+        const interrupted = await run([...move, "--undo"]);
+        assert.equal(interrupted.code, EXIT.busy, interrupted.text);
+        assert.match(interrupted.text, /turn.*move back/i);
+        assert.match(interrupted.text, /Undo expires when/);
+        assert.ok(interrupted.text.includes(`filament chats move ${id} --project ${before.projectId}`));
+        assert.doesNotMatch(interrupted.text, /\(move:/);
+        assert.equal((await readChat()).canUndo, false);
+      } finally {
+        turns.release(key, held.token);
+      }
+      for (const projectMove of [true, false]) {
+        const moving = turns.acquire(key, { window: "move", projectMove });
+        assert.ok(moving.ok);
+        try {
+          const wait = await run([...move, "--undo"]);
+          assert.equal(wait.code, EXIT.busy, wait.text);
+          assert.match(wait.text, /move in progress/);
+          assert.doesNotMatch(wait.text, /turn|\(move:|--project/);
+          assert.equal((await readChat()).canUndo, false);
+        } finally {
+          turns.release(key, moving.token);
+        }
+      }
+      assert.equal((await readChat()).canUndo, true);
+      const archive = /** @type {any} */ (shim.app.memory.archive);
+      const { turnId } = archive.beginTurn(id, { userMessage: { role: "user", content: "Hello" } });
+      archive.finishTurn(turnId, { finalMessage: { role: "assistant", content: "Done" } });
+      const expired = await run([...move, "--undo", "--json"]);
+      assert.equal(expired.code, EXIT.busy, expired.text);
+      const alternative = JSON.parse(expired.out.join("\n"));
+      assert.equal(alternative.applied, false);
+      assert.equal(alternative.reviewMoveBack, `[Review move](move:${id}/${to}/to-${before.projectId})`);
+      assert.equal(alternative.review, undefined);
+      const stale = await run([...move, "--undo", "--confirm", undo]);
+      assert.equal(stale.code, EXIT.busy, stale.text);
+      assert.doesNotMatch(stale.text, /\(move:/);
+      assert.equal((await readChat()).projectId, to);
+    } finally {
+      setPressKey("");
+    }
+  });
+
+  test("a folder called No Project is distinct from the built-in destination", async () => {
+    const cwd = join(root, "No Project");
+    mkdirSync(cwd);
+    const { id } = sessions().create({ cwd, model: "brain-model", preset: "plain" });
+    const show = await run(["chats", "show", id, "--json"]);
+    assert.equal(show.code, EXIT.ok, show.text);
+    const info = JSON.parse(show.out.join("\n"));
+    assert.equal(info.project, "No Project");
+    assert.equal(info.outside, false);
+    setPressKey("test-move");
+    try {
+      const same = await run(["chats", "move", id, "--project", info.projectId]);
+      assert.equal(same.code, EXIT.busy);
+      const outside = await run(["chats", "move", id, "--outside"]);
+      assert.equal(outside.code, EXIT.needsPerson, outside.text);
+      assert.ok(outside.text.includes(`move:${id}/${info.projectId}/outside`));
+    } finally {
+      setPressKey("");
+    }
   });
 
   // (fails before: yes — chats had no move, preview or undo)

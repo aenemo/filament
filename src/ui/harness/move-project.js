@@ -279,5 +279,19 @@ export function createProjectMoves(o) {
       }),
     };
   }
-  return { row, items, eligible, strip, over, leave: () => highlight(null) };
+  /** @param {string} ref */
+  function review(ref) {
+    const [id, from, action] = ref.split("/");
+    const s = o.session(id);
+    if (!eligible(s) || s.project !== from) return toast(changed, "err");
+    if (action.startsWith("undo-")) {
+      if (!s.projectMove || s.projectMove !== action.slice(5)) return toast(changed, "err");
+      return open(s, undefined, s.projectMove);
+    }
+    const target = moveChoices(s, o.spaces()).find((p) => p.outside ? action === "outside" : action === "to-" + p.id);
+    if (!target) return toast(changed, "err");
+    open(s, target.id);
+  }
+
+  return { row, items, eligible, review, strip, over, leave: () => highlight(null) };
 }

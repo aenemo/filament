@@ -530,6 +530,19 @@ export function createSidebar(host, cb, rail = null) {
       else chatsMoved([r.id]);
     },
   });
+  let reviewRequest = 0;
+  /** @param {string} ref */
+  async function reviewMove(ref) {
+    const [id] = ref.split("/");
+    const request = ++reviewRequest;
+    if (!HOST.project && !cb.viewOnly?.() && !showArchived && !sessionOf(id) && !listedWhole.has(id)) {
+      const result = await api(`/memory/sessions?kind=interactive,fork&ids=${encodeURIComponent(id)}`).catch(() => null);
+      if (request !== reviewRequest) return;
+      const row = result?.sessions?.find((/** @type {any} */ s) => s.id === id);
+      if (row && !sessionOf(id) && !listedWhole.has(id)) listedWhole.set(id, row);
+    }
+    moves.review(ref);
+  }
   const now = createNow({
     moveRow: moves.row,
     chats: chatFacts,
@@ -3457,6 +3470,7 @@ export function createSidebar(host, cb, rail = null) {
 
   return {
     load, draw, drawOpen, loadRuns, loadHolders, cycleTask: cycleChat, placesMoved, openNext, atLibrary, atSpace, atYourSpace, paintAges,
+    reviewMove,
     chatsMoved,
     /** The room in the top bar between Hide and Settings, where the chat's crumb stands while the bar shows. */
     crumbSlot,

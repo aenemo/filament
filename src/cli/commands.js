@@ -64,6 +64,53 @@ async function chatFolder(r, client, worktree) {
 
 const MOVE_USAGE = "chats move <id> (--project <id|name|folder> | --outside | --undo) [--confirm <value>]";
 
+/** @param {any} client @param {string} id */
+async function chatRow(client, id) {
+  if (!/^[\w-]{1,64}$/.test(id)) throw new CliError("Give one chat id from filament chats.", EXIT.usage);
+  const page = await client.get(`/memory/sessions?client=harness&outside=1&ids=${encodeURIComponent(id)}`);
+  const row = page.sessions?.find((/** @type {any} */ s) => s.id === id);
+  if (!row) throw new CliError(`No active chat with id ${id}. Check filament chats archived.`);
+  const outsideId = page.outsideProject;
+  const project = outsideId && row.project === outsideId ? "No Project" : row.projectName || row.cwd || "";
+  return { row, outsideId, project };
+}
+
+/** @param {any} client @param {string} id */
+const chatActivity = async (client, id) => (await client.get(`/sessions/${encodeURIComponent(id)}/live-state`)).live;
+
+/** @param {string} id @param {string} from @param {string} action */
+function moveReview(id, from, action) {
+  if (!/^[\w-]{1,64}$/.test(from) || !/^(outside|(?:undo|to)-[\w-]{1,64})$/.test(action))
+    throw new CliError("Open the chat’s move menu in the desktop app.", EXIT.needsPerson);
+  return `[Review ${action.startsWith("undo-") ? "Undo" : "move"}](move:${id}/${from}/${action})`;
+}
+
+/** @param {Run} r @param {any} client @param {string} id @param {{ undo?: string | boolean, outside?: boolean, to?: string }} target */
+async function desktopMove(r, client, id, target) {
+  const live = await chatActivity(client, id);
+  if (live?.projectMove || live?.window === "move") throw new CliError("There is a move in progress. Check the chat again when it finishes.", EXIT.busy);
+  const { row, outsideId } = await chatRow(client, id);
+  const to = (/** @type {string} */ project) => project === outsideId ? "outside" : `to-${project}`;
+  if (target.undo && (live || !row.projectMove || (target.undo !== true && target.undo !== row.projectMove))) {
+    const previous = row.previousProject;
+    if (target.undo !== true || !previous || !/^[\w-]{1,64}$/.test(previous))
+      throw new CliError("Undo is no longer available. Check the chat before previewing a new move.", EXIT.busy);
+    const moveBack = `filament chats move ${id} ${previous === outsideId ? "--outside" : "--project " + previous}`;
+    const reason = row.projectMove ? "Undo expires when this turn finishes." : "Undo has expired.";
+    const reviewMoveBack = live ? undefined : moveReview(id, row.project, to(previous));
+    if (!json(r, { id, applied: false, reason, moveBack, reviewMoveBack }))
+      r.out(`${reason} Preview a new move back ${live ? "after the turn finishes" : "for approval"}.\n${reviewMoveBack || moveBack}`);
+    return EXIT.busy;
+  }
+  if (target.to === row.project || (target.outside && row.project === outsideId))
+    throw new CliError("This chat is already in that project.", EXIT.busy);
+  const action = target.undo ? `undo-${row.projectMove}` : target.to ? to(target.to) : "outside";
+  const review = moveReview(id, row.project, action);
+  if (!json(r, { id, applied: false, needsPerson: true, review }))
+    r.out(`No change yet. Send this link in the chat for review in the desktop app.\n${review}`);
+  return EXIT.needsPerson;
+}
+
 /** @param {Run} r @param {any} client @param {string} id */
 async function moveChat(r, client, id) {
   const { flags } = r;
@@ -76,7 +123,13 @@ async function moveChat(r, client, id) {
     throw new CliError(`usage: filament ${MOVE_USAGE}`, EXIT.usage);
   const target = undo ? { undo: confirm || true } : outside ? { outside: true } : { to: (await projectOf(client, given)).id };
   const body = !confirm ? { ...target, preview: true } : undo ? target : { ...target, version: confirm };
-  const plan = await client.post(`/memory/sessions/${encodeURIComponent(id)}/move`, body);
+  let plan;
+  try {
+    plan = await client.post(`/memory/sessions/${encodeURIComponent(id)}/move`, body);
+  } catch (/** @type {any} */ e) {
+    if (client.remote || e.status !== 403 || e.body?.press !== true) throw e;
+    return desktopMove(r, client, id, target);
+  }
   if (json(r, plan)) return;
   if (confirm) {
     r.out(`Chat ${id} moved to ${plan.name} (${plan.cwd}).`);
@@ -735,11 +788,13 @@ export const COMMANDS = [
   },
   {
     name: "chats",
-    usage: "chats [archived] | chats search <words> | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> …",
-    summary: "Your newest chats in the harness (each one's id, when, title and project, threads marked); one stopped, archived, pinned, renamed or detached from its lead",
+    usage: "chats [archived] | chats search <words> | chats show <id> | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> …",
+    summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename or detach it",
     more: [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
+      "filament chats show <id>           check an active chat’s project, folder and move receipt",
+      "filament chats projects            list registered projects by id, name and folder",
       "filament chats stop <id> [--force] stops the turn that runs there, as its Stop does (--force: Force stop)",
       "filament chats archive <id>        hides it from the list, as Archive does: a thread's own folder put away, its branch kept",
       "  --threads                        every thread under it archived with it, as Archive all does; without it they stay",
@@ -748,7 +803,8 @@ export const COMMANDS = [
       "filament chats pin <id>            keeps it at the top of its project; unpin lets it go",
       "filament chats rename <id> <title> its name in the list; filament set display.title --unset --chat <id> clears it",
       `filament ${MOVE_USAGE}`,
-      "  While the desktop app runs locally, use the chat’s Move to project… or Undo move… menu there.",
+      "  When the desktop app needs your approval, exit 4 returns a review link. Send it in a Filament reply to open the preview.",
+      "  After a new turn, Undo expires. Exit 5 may offer a fresh move back (reviewMoveBack in JSON). It requires separate approval.",
       "  Preview the move or undo, then repeat with the confirmation shown. Files stay in place. --json gives version for a move and undo for Undo.",
       "A thread's title reads (thread of <its lead's id>), a lead's ends · 3 threads; --json gives threadOf and threads.",
       "Deleting a chat stays the harness's (its ⋯ › Delete…): it cannot be undone.",
@@ -756,6 +812,26 @@ export const COMMANDS = [
     async run(r) {
       const { client } = await ready(r);
       const [sub = "", id, ...rest] = r.words;
+      if (sub === "show") {
+        if (rest.length) throw new CliError("usage: filament chats show <id>", EXIT.usage);
+        const { row, project, outsideId } = await chatRow(client, need(id, "chats show <id>"));
+        const canUndo = !!row.projectMove && !(await chatActivity(client, id));
+        const info = {
+          id: row.id, title: row.title || "", projectId: row.project, project, cwd: row.cwd,
+          outside: !!outsideId && row.project === outsideId, previousProject: row.previousProject || null, canUndo,
+        };
+        if (!json(r, info)) r.out(`Chat ${row.id} · ${info.title}\nProject  ${project} (${info.projectId})\nFolder   ${info.cwd || "—"}\nUndo move  ${canUndo ? "Preview with --undo" : "Unavailable"}`);
+        return;
+      }
+      if (sub === "projects") {
+        if (id !== undefined) throw new CliError("usage: filament chats projects", EXIT.usage);
+        /** @type {any[]} */
+        const projects = (await client.get("/memory/projects")).projects || [];
+        const list = projects.filter((p) => p.cwd && !p.archived && !p.outside && p.id !== "none")
+          .map((p) => ({ id: p.id, name: p.name || p.cwd, cwd: p.cwd }));
+        if (!json(r, list)) r.out(list.length ? table([["ID", "NAME", "FOLDER"], ...list.map((p) => [p.id, p.name, p.cwd])]) : "No projects yet.");
+        return;
+      }
       if (!sub || sub === "archived" || sub === "search") {
         const query = sub === "search" ? need(r.words.slice(1).join(" ").trim(), "chats search <words>") : "";
         const filter = query ? `&q=${encodeURIComponent(query)}` : sub === "archived" ? "&archived=only" : "";
