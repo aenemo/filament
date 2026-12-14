@@ -210,15 +210,16 @@ run inside the draft.
 
 ## Context and compaction
 
-- **Cache** shows the session's cached share of reported prompt tokens to one decimal. Open it for the latest request.
-- Open the ring for this chat or Settings › Context for defaults. **Change…** sets a model's window globally.
+- **Cache** shows the cached share of prompt tokens. Open it for the last request.
+- Open the ring for this chat, Settings › Context for defaults. **Change…** sets the model’s window globally.
   Under **How earlier turns are kept**, `context.compaction` sets **Your line** (`thresholdPercent`, 85%),
   **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).
   `context.results` controls tool outputs.
-- History and rounds can shrink together. The newest round stays. `filament chat` reports charges.
-- If writers decline or fail twice, a free local fold can keep the turn going. Use its `filament_recall` pointer for details.
-- A different side model may write unless **Same model** was chosen. `filament chats context <id>` lists
-  writers that declined. Append `retry` to reset all (**Try the same model again**).
+- Compaction keeps the newest round. `filament chat` reports charges. After refusal or two failures,
+  a free local fold may help. Its `filament_recall` pointer restores details.
+- `filament chats context <id>` shows writer, calls, cost and refusals. Append `retry` to clear refusals.
+  **Same model** excludes side writers.
+- The writer’s window limits one call. `rules.trim.maxSliceTokens` limits slices for oversized or short summaries.
 - Settings › Experimental › **Ask before compacting** offers writers and local folds.
 - **Back after a break** (`context.compaction.resumeQuestion`) asks before a cold cache reads the chat again at
   full price. *Send as it is* skips compaction.

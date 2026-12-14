@@ -229,13 +229,13 @@ export const RULES = group(
     ),
 
     trim: group(
-      "The slice pass: how a compaction summary too big for one call of its writer is read — in sequential slices sized from the writer's window, oldest first, each call carrying the summaries before it. A chat Filament runs falls to it where even its folded turns outgrow one call (Settings › Context names the writer).",
+      "Filament tries a single summary call within the writer's window, allowing room for the reply. If even the folded turns exceed that budget or the reply is empty or unusually short, the writer reads sequential slices, oldest first. Each slice carries the summaries before it.",
       {
         sliceBudgetFraction: p(
           "number",
           0.7,
-          "Share of the summarizer's window one slice call may use.",
-          "The rest is left for the summaries carried into that call and for its reply. Slices are sized **after** each call returns, from the summary it actually produced, so the count is discovered rather than guessed. Lower is safer on a provider that counts tokens differently than Filament does.",
+          "Share of the writer's window available to a single summary request or to each slice.",
+          "Filament allows room for the reply. Each slice also carries earlier summaries, so its size depends on what the previous calls produced. Lower this share if a provider counts more tokens than Filament estimates.",
         ),
         digestCapFraction: p(
           "number",
@@ -252,13 +252,13 @@ export const RULES = group(
         minSummaryPercent: p(
           "number",
           0.5,
-          "Floor under one slice summary, as a percentage of the slice it condenses.",
-          "Measured: a summarizer answered an 88,925-token slice with 51 tokens — three sentences for 86 messages — with HTTP 200, so the empty-reply guard passed it and half the conversation left the summary. Under this floor (never more than a quarter of `sliceSummaryTokens`) the slice is retried at half the size, at most 3 retries per pass, and the rest of the pass stays at the size that worked; a slice that cannot be split further is kept and marked **unusually short** in its heading. A cached summary under the floor is written again instead of reused. `0` disables the check.",
+          "Minimum summary length as a percentage of the transcript or slice it condenses.",
+          "The floor is at most a quarter of `sliceSummaryTokens`. A single transcript summary below it triggers the slice pass. A short slice is retried at half the size, with up to three retries per pass. The rest use the size that worked. A slice that cannot be split further is kept and marked **unusually short**. A cached summary below the floor is written again. `0` disables the length check. Empty replies still fail.",
         ),
         maxSliceTokens: p(
           "number",
           100000,
-          "Ceiling on ONE slice, in tokens — whatever the summarizer's window would allow.",
+          "Maximum tokens per slice. This applies only to the slice pass. A single summary call can read more.",
           "One summary condenses one slice to about `sliceSummaryTokens`, so a slice's size sets how much detail survives. Without a ceiling the slice budget is `0.7 × the model's context window`: a 1M window would make 700k-token slices, each condensed into one summary of some 1,100 words. More, smaller slices cost slightly more and keep more. `0` disables the ceiling and restores window-proportional sizing.",
         ),
         tailMessageCapChars: p(

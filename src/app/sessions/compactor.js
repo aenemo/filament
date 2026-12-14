@@ -27,7 +27,7 @@ import { billingForModel, contextWindowWithSourceFor, outputCeiling, priceCardFo
 import { bareModel, parseModelSuffix } from "../../core/shaping.js";
 import { parseVariant } from "../../core/model-families.js";
 import { levelOnOf } from "../agent/profile.js";
-import { sliceRoom, normalizeTrimPolicy } from "../../core/trim.js";
+import { sliceRoom, normalizeTrimPolicy, summaryFloor } from "../../core/trim.js";
 import { COMPACTION_AGENT_WAYS, COMPACTION_METHODS, COMPACTION_WRITERS, INSTANT_TOKENS, SHAPE_RANK } from "../../services/session-settings.js";
 import { summaryIdleMs } from "../../core/summary-clock.js";
 import { HISTORY_SHAPE } from "../../core/summary.js";
@@ -238,15 +238,15 @@ export function writerWindow(cfg, model) {
   return w.tokens ? { tokens: Number(w.tokens), source: /** @type {string} */ (w.source) } : { tokens: ASSUMED_WINDOW, source: "assumed" };
 }
 
-/**
- * What one call of a writer reads at most — the slice pass's budget for its window — with the window and the most one
- * slice's own summary runs to. A reading bigger than `budget` is written across slices, never cut to fit.
- * @param {any} cfg @param {any} memory @param {string | null} chainId @param {string} model
- */
-export function oneCallRoom(cfg, memory, chainId, model) {
-  const window = writerWindow(cfg, model).tokens;
-  const room = sliceRoom(window, normalizeTrimPolicy(memory?.sliceConfig?.() || {}));
-  return { window, budget: Math.max(room.minSlice, room.budget), summaryTokens: room.summaryTokens };
+/** @param {string | null} lead @param {any[]} list @param {boolean} folded */
+function summaryReadings(lead, list, folded) {
+  const read = (fold) => {
+    const pieces = summaryPieces(lead, list, fold);
+    return { pieces, tokens: transcriptTokens(pieces) };
+  };
+  const whole = read(folded);
+  let smaller = folded ? whole : null;
+  return { whole, fold: () => smaller ??= read(true), past: lead ? [lead] : [] };
 }
 
 /** Dollars for token counts on a model's price card; null when nothing prices it. @param {any} cfg @param {string} model @param {{ input?: number, output?: number, cacheRead?: number, cacheWrite?: number }} t */
@@ -499,6 +499,7 @@ export function chooseWriter({ cfg, doc, sessionModel, refused = null, cheapMode
  *   log: (level: string, msg: string) => void,
  *   subagents?: { forkCall: (chainId: string, instruction: string, o?: any) => Promise<any>, cacheOf: (chainId: string) => any } | null,
  *   costOfRequest?: (id: string) => number | null,
+ *   calibFactorFor?: ((cfg: any, model: string) => number | null) | null,
  *   speedOf?: ((model: string) => { ttftMs: number, tps: number, calls: number } | null) | null,
  *   timeOf?: ((model: string, kind: "compact") => { ms: number, calls: number } | null) | null,
  *   graphKept?: ((chainId: string) => import("../../core/task-graph.js").Kept | null) | null,
@@ -520,7 +521,45 @@ export function chooseWriter({ cfg, doc, sessionModel, refused = null, cheapMode
  *   its head, the newest first (service.js): what its own compaction may take with it, owed to it with what is still
  *   open (`own`, agent/skills-back.js).
  */
-export function createCompactor({ memory, config, ops, log, subagents = null, costOfRequest = () => null, speedOf = null, timeOf = null, graphKept = null, graphWhere = null, stillOpen = null, skillsLoaded = null, now = Date.now }) {
+export function createCompactor({ memory, config, ops, log, subagents = null, costOfRequest = () => null, calibFactorFor = null, speedOf = null, timeOf = null, graphKept = null, graphWhere = null, stillOpen = null, skillsLoaded = null, now = Date.now }) {
+  // One call reserves its reply inside the writer's window. Only the slice pass limits each slice.
+  /** @param {any} cfg @param {string} model @param {ReturnType<typeof summaryReadings>} source @param {boolean} [instant] */
+  function readingFor(cfg, model, source, instant = false) {
+    const window = writerWindow(cfg, model).tokens;
+    const ceiling = outputCeiling(cfg, model);
+    const policy = normalizeTrimPolicy(memory?.sliceConfig?.() || {});
+    const { request } = summaryCallRoom({ window, ceiling, policy, past: source.past });
+    const slice = sliceRoom(window, policy);
+    const sliceBudget = Math.max(slice.minSlice, slice.budget);
+    const room = { window, sliceBudget, sliceTokens: slice.summaryTokens, minSummaryPercent: policy.minSummaryPercent };
+    const factor = calibFactorFor?.(cfg, model) || 1;
+    const prompt = estimateBodyTokens(summaryRequest(""), "conversation", factor);
+    /** @param {typeof source.whole} reading */
+    const fit = ({ pieces, tokens }) => {
+      // The prompt puts a newline on either side. Allow a token per join, counting the full text only at the edge.
+      if (Math.round(tokens * factor) > request) return null;
+      const weigh = () => {
+        const transcript = transcriptOf(pieces);
+        const sent = estimateBodyTokens(summaryRequest(transcript), "conversation", factor);
+        if (sent > request) return null;
+        const maxTokens = fittedMaxTokens({ window, request: sent, cap: ceiling, floor: 1 });
+        return maxTokens ? { transcript, maxTokens } : null;
+      };
+      if (prompt + Math.ceil((tokens + 2) * factor) <= request) return weigh;
+      const call = weigh();
+      return call ? () => call : null;
+    };
+    const whole = fit(source.whole);
+    if (whole) return { ...room, reads: /** @type {const} */ ("whole"), tokens: source.whole.tokens, slices: 1, call: whole };
+    if (instant) return { ...room, reads: /** @type {const} */ ("instant"), tokens: 0, slices: 0, call: null };
+    const folded = source.fold();
+    const call = folded === source.whole ? null : fit(folded);
+    const tokens = folded.tokens;
+    return call
+      ? { ...room, reads: /** @type {const} */ ("folded"), tokens, slices: 1, call }
+      : { ...room, reads: /** @type {const} */ ("slices"), tokens, slices: Math.ceil(tokens / sliceBudget), call: null };
+  }
+
   const archive = () => memory?.archive;
   /** The skills each chat's coding agent is owed after its own compaction: what one asked of it outside a turn took, too. */
   const skillsBack = createSkillsBack({ archive });
@@ -580,10 +619,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     // summary: every turn since the head, and the transcript a writer reads of them — whole, or with their tool calls
     // folded. A coding agent's copy holds each turn's words and not its tool output: its whole is its folds.
     const agentCopy = !!sessionModel && !!agentSessionOf(cfg, sessionModel);
-    const wholeTokens = transcriptTokens(summaryPieces(lead, inWindow, agentCopy));
-    /** @type {number | null} */
-    let foldedCount = null;
-    const foldedTokens = () => (foldedCount ??= agentCopy ? wholeTokens : transcriptTokens(summaryPieces(lead, inWindow, true)));
+    const source = summaryReadings(lead, inWindow, agentCopy);
+    const wholeTokens = source.whole.tokens;
     const summaryOut = summaryEstimate(wholeTokens, compactions);
     // What comes back after a summary of the turns up to `toTurn` (HarnessV3-AtHome AH-D9 b): weighed with the
     // summary's stand-in here, read again when the summary is written (`backAfter`, each time it is asked).
@@ -629,12 +666,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
      */
     const readingOf = (w, side) => {
       if (w.fork) return { reads: /** @type {const} */ ("fork"), tokens: Number(cache?.tokens) || wholeTokens, slices: 1, sliceBudget: null, sliceTokens: 0 };
-      const room = oneCallRoom(cfg, memory, chain.id, w.model);
-      const at = { sliceBudget: room.budget, sliceTokens: room.summaryTokens };
-      if (wholeTokens <= room.budget) return { reads: /** @type {const} */ ("whole"), tokens: wholeTokens, slices: 1, ...at };
-      if (side && instant) return { reads: /** @type {const} */ ("instant"), tokens: 0, slices: 0, ...at };
-      const f = foldedTokens();
-      return f <= room.budget ? { reads: /** @type {const} */ ("folded"), tokens: f, slices: 1, ...at } : { reads: /** @type {const} */ ("slices"), tokens: f, slices: Math.ceil(f / room.budget), ...at };
+      return readingFor(cfg, w.model, source, side && instant);
     };
     const output = summaryOut;
     /**
@@ -648,7 +680,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       const r = readingOf(w, isSide(w));
       const by = { model: w.model, ...(w.agent ? { agentWriter: true } : {}) };
       if (r.reads === "instant")
-        return { after: foldAfter, exact: true, headTurns: inWindow.length, turns: foldTargets.length, earlier: folded.earlier, ...by, fork: false, reads: r.reads, transcriptTokens: foldedTokens(), slices: 0, sliceBudget: r.sliceBudget, calls: 0, cost: 0, listCost: 0, aboutMs: null, possible: true };
+        return { after: foldAfter, exact: true, headTurns: inWindow.length, turns: foldTargets.length, earlier: folded.earlier, ...by, fork: false, reads: r.reads, transcriptTokens: source.fold().tokens, slices: 0, sliceBudget: r.sliceBudget, calls: 0, cost: 0, listCost: 0, aboutMs: null, possible: true };
       const priced = w.fork ? pricedOf(cfg, w.model, { cacheRead: r.tokens, cacheWrite: FORK_INSTRUCTION_TOKENS, output }) : pricedOf(cfg, w.model, { input: r.tokens, output });
       return {
         after: summaryAfter,
@@ -751,9 +783,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
   /**
    * The summary of `list` (the finished turns since the head, or its older part): a fork of the session's warm
    * request when the writer is the session's model and the summary stands for the whole window, else one call over
-   * the transcript — the turns whole where they fit the writer's slice budget, else with their tool calls folded (the
-   * owner's rules of 10-31: `folded` in the answer) — and only where even the folded turns are bigger than it,
-   * the slice pass's sequential slices of them.
+   * the transcript, folding tool calls first when needed. Oversized readings and short replies use slices.
    * `window` is the session model's: the fork's reply is fitted to what it leaves (a kept request near the line has
    * little room for a summary), and a fork with too little room is not made.
    * `folded` says the summary is for a coding agent's copy of the chat: its turns are read as their folds
@@ -786,26 +816,24 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       if (transfer && f) throw new Error(f.ok ? "the fork returned no summary" : f.error);
       if (f && !f.ok) log("warn", `sessions: ${chain.id} compaction fork failed (${f.error}); summarizing the transcript instead`);
     }
-    const room = oneCallRoom(cfg, memory, chain.id, writer.model);
-    let pieces = summaryPieces(lead, list, folded);
-    let tokens = transcriptTokens(pieces);
-    // Too big whole for one call: the tool calls fold first.
-    const folds = !folded && tokens > room.budget;
-    if (folds) {
-      pieces = summaryPieces(lead, list, true);
-      tokens = transcriptTokens(pieces);
-    }
-    const reads = folded || folds;
+    const r = readingFor(cfg, writer.model, summaryReadings(lead, list, folded));
+    const folds = !folded && r.reads !== "whole";
     const as = folds ? { folded: /** @type {const} */ (true) } : {};
-    if (tokens > room.budget && memory?.sliceSummarize) {
-      const messages = [...(lead ? summaryHead(lead) : []), ...list.flatMap((t) => readMessages(t, reads))];
-      // The calls the pass expects to make, as the plan counted them: its progress says them of this total.
-      const planned = Math.ceil(tokens / room.budget);
-      const r = await memory.sliceSummarize({ chainId: chain.id, messages, model: writer.model, windowTokens: room.window, signal, jobId: job, ...(inTurn ? { inTurn } : {}), onProgress: (p) => onStep?.({ message: p.message, percent: p.percent, planned }) });
-      return { text: String(r.text || "").trim(), how: "slices", model: writer.model, calls: r.calls, ...as };
+    const call = r.call?.();
+    if (call) {
+      onStep?.({ message: `${writer.model} writes the summary in one call${folds ? ", from the turns with their tool calls folded" : ""}` });
+      const text = await summarize(memory, { ...call, model: writer.model, chainId: chain.id, signal, jobId: job, inTurn });
+      const floor = summaryFloor(r.tokens, r.sliceTokens, r.minSummaryPercent);
+      if (text && estimateTokens(text) >= floor) return { text, how: "call", model: writer.model, ...as };
+      if (signal?.aborted) throw new Error("the summary's call was stopped");
+      if (!memory?.sliceSummarize) return { text: "", how: "call", model: writer.model, ...as };
+      onStep?.({ message: `${writer.model} returned ${text ? "too short a summary" : "an empty summary"}. Reading the turns in slices.` });
     }
-    onStep?.({ message: `${writer.model} writes the summary in one call${folds ? ", from the turns with their tool calls folded" : ""}` });
-    return { text: await summarize(memory, { transcript: transcriptOf(pieces), model: writer.model, chainId: chain.id, signal, jobId: job, inTurn }), how: "call", model: writer.model, ...as };
+    if (!memory?.sliceSummarize) throw new Error("the turns exceed one call and the slice pass is unavailable");
+    const messages = [...(lead ? summaryHead(lead) : []), ...list.flatMap((t) => readMessages(t, folded || folds))];
+    const planned = Math.ceil(r.tokens / r.sliceBudget);
+    const pass = await memory.sliceSummarize({ chainId: chain.id, messages, model: writer.model, windowTokens: r.window, signal, jobId: job, ...(inTurn ? { inTurn } : {}), onProgress: (p) => onStep?.({ message: p.message, percent: p.percent, planned }) });
+    return { text: String(pass.text || "").trim(), how: "slices", model: writer.model, calls: pass.calls, ...as };
   }
 
   /**

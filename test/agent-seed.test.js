@@ -542,7 +542,7 @@ describe("Cursor's fresh SDK agent", () => {
 });
 
 describe("through the app: a switch into an agent", () => {
-  const SUMMARY = "SUMMARY: the turns so far, condensed.";
+  const SUMMARY = "SUMMARY: the turns so far, condensed. The user sent a long opening message. Keep working in this project and carry the earlier decisions into the next account.";
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
   let up;
   /** @type {Awaited<ReturnType<typeof startApp>>} */

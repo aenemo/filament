@@ -9070,8 +9070,12 @@ the same page as Settings (a project holds none of these). A chat follows your d
   - **Summaries written by** — in the chats Filament runs itself (a GLM chat, say), *Same model* (the chat's own,
     reading its warm cache: the one to pick while the cache is warm) or *Side model* (a cheap one: the one to pick once
     it is cold), each with how it reads the turns — whole where they fit one call, else their tool calls folded, else
-    in slices — and what it costs each time. A side model whose folded turns come to the instant line or under is not
-    called at all: the compaction is the instant fold. A coding agent writes its own.
+    in slices — and what it costs each time. When the whole reading is too large and the folded turns fit the instant
+    line, Filament can skip the side model and fold for free. A coding agent can also write its own summary.
+    For a transcript summary, Filament uses `rules.trim.sliceBudgetFraction` of the writer’s window and leaves room
+    for its reply. The 100K default for `rules.trim.maxSliceTokens` limits individual slices only. If even the folded
+    turns exceed one call, or the reply is empty or below `rules.trim.minSummaryPercent`, Filament tries slices.
+    `filament chats context <id>` shows the plan. The number of slices can change as replies arrive.
 - **History** — the compactions so far, each with what it left; the newest can be undone until you send.
 - **Advanced** — what every request carries. Hover it to see what it holds now.
   - **Every turn › Tool results** — how the finished turns, sent whole, send their tool results: *As is* (the

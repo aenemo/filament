@@ -867,7 +867,7 @@ export const COMMANDS = [
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
       "filament chats show <id>           check an active chat’s project, folder and move receipt",
       "filament chats tools <id> [turn]   inspect saved tool outcomes in a turn (latest by default), without inputs or output",
-      "filament chats context <id> [retry]  show the summary writer and price, or let the same model try again at the next compaction",
+      "filament chats context <id> [retry]  show the summary writer, calls and price, or let the same model try again at the next compaction",
       "filament chats recovery <id>       check the latest interruption or continuation and its original agent",
       "filament chats projects            list registered projects by id, name and folder",
       "filament chats stop <id> [--force] stops the turn that runs there, as its Stop does (--force: Force stop)",
@@ -902,11 +902,21 @@ export const COMMANDS = [
         }
         const plan = (await client.get(at + "/compose?dry=1&compaction=1")).compaction;
         if (json(r, { id, compaction: plan || null })) return;
-        if (!plan) return r.out("The coding agent manages this chat's context.");
+        if (!plan) return void r.out("The coding agent manages this chat's context.");
         const w = plan.writers;
-        const price = plan.methods?.summary?.cost;
+        const summary = plan.methods?.summary;
+        const price = summary?.cost;
         if (w?.refused) r.out(`${[w.refused.model, ...(w.refused.others || [])].join(", ")} declined a summary in this chat. Reset with filament chats context ${id} retry`);
-        r.out(w?.chosen ? `Next summary by ${w.chosen.model}${price != null ? ` (about $${price.toFixed(4)})` : ""}` : "Local fold when possible.");
+        if (summary?.reads === "instant") return void r.out("Instant fold. No model call.");
+        if (!w?.chosen) return void r.out("Local fold when possible.");
+        r.out(`Next summary by ${w.chosen.model}${price != null ? ` (about $${price.toFixed(4)})` : ""}`);
+        if (summary?.reads === "fork") r.out("Reads the warm cache in one call.");
+        if (summary?.reads === "whole") r.out("Reads the turns whole in one call.");
+        if (summary?.reads === "folded") r.out("Reads the folded turns in one call.");
+        if (summary?.reads === "slices") {
+          const limit = summary.sliceBudget ? `, up to ${summary.sliceBudget.toLocaleString("en-US")} tokens per slice` : "";
+          r.out(`Reads the folded turns in about ${summary.slices} ${summary.slices === 1 ? "call" : "calls"}${limit}.`);
+        }
         return;
       }
       if (sub === "workers") return chatWorkers(r, client, need(id, WORKER_USAGE));

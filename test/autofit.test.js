@@ -562,7 +562,7 @@ describe("/autofit typed in the harness chat", () => {
       if (!summary && JSON.stringify(call.body?.messages || []).includes(HEAVY))
         return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 3100 tokens > 2500 maximum" } } };
       const last = [...(call.body?.messages || [])].reverse().find((m) => m.role === "user");
-      const text = summary ? "The user opened with turn one; the reply was long." : textOf(last).includes("turn one") ? HEAVY + "detail ".repeat(3600) : "light.";
+      const text = summary ? "The user opened with turn one. The reply contained a long list of details. Keep the first turn in the summary and continue with the next user request." : textOf(last).includes("turn one") ? HEAVY + "detail ".repeat(3600) : "light.";
       return anthropicReply("", { model: call.body?.model || "m-1", stop: "end_turn", blocks: [{ type: "text", text }], usage: { input_tokens: 5, output_tokens: 3 } });
     });
     shim = await startApp({

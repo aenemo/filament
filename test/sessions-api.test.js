@@ -18,7 +18,8 @@ import { Archive } from "../src/services/memory/archive.js";
 import { SummaryRefusal } from "../src/core/failure.js";
 import { COMPACTION_SYSTEM } from "../src/app/sessions/compaction.js";
 import { textOfMessage } from "../src/core/messages.js";
-import { estimateTokens } from "../src/core/tokens.js";
+import { estimateBodyTokens, estimateTokens, replyHeadroom } from "../src/core/tokens.js";
+import { ASSUMED_WINDOW } from "../src/app/sessions/compactor.js";
 import { until } from "./helpers/wait.js";
 import { HOUSE_ONLY_HEADERS } from "../src/services/house.js";
 import { EventEmitter } from "node:events";
@@ -116,7 +117,8 @@ memory.onArchiveOp = (title, o) => ops.push({ kind: "archive", title, ...(o || {
 memory.start();
 const archive = memory.archive;
 // No network in the suite: the cheap model answers from the harness, as the old stub did.
-memory.callModel = async (a) => { summaries.push(a); return `SUMMARY of ${a.chainId}`; };
+const summaryFor = (a) => `SUMMARY of ${a.chainId}` + " detail".repeat(Math.ceil(estimateTokens(a.user) / 200));
+memory.callModel = async (a) => { summaries.push(a); return summaryFor(a); };
 const forks = [];
 const deps = (pipeline) => ({
   memory,
@@ -1008,7 +1010,7 @@ describe("native sessions: the service", () => {
   test("Undo compaction: the newest one, until the next message — the turns come back, the timeline row goes; refused for any other, after a turn, for a brief, and through the route", async () => {
     const s = createSessions(deps(fakePipeline({ resultText: (n) => `contents ${"x".repeat(8000)} of file ${n}` })));
     const { id } = s.create({ cwd: folder, model: "agent/m" });
-    for (const n of [1, 2, 3]) await s.turn(id, { content: `turn ${n}` }, fakeReq(), new FakeRes());
+    for (const n of [1, 2, 3]) await s.turn(id, { content: long(`turn ${n}`) }, fakeReq(), new FakeRes());
     const before = (await s.preview(id, {})).current.tokens;
     const fold = await s.compact(id, { method: "fold" });
     let b = s.transcript(id).boundaries.find((x) => x.type === "compaction");
@@ -1039,7 +1041,7 @@ describe("native sessions: the service", () => {
   test("an Undo's answer names the compaction now undoable: the one under it while no turn came between, else none", async () => {
     const s = createSessions(deps(fakePipeline({ resultText: (n) => `contents ${"x".repeat(8000)} of file ${n}` })));
     const { id } = s.create({ cwd: folder, model: "agent/m" });
-    for (const n of [1, 2, 3]) await s.turn(id, { content: `turn ${n}` }, fakeReq(), new FakeRes());
+    for (const n of [1, 2, 3]) await s.turn(id, { content: long(`turn ${n}`) }, fakeReq(), new FakeRes());
     const first = await s.compact(id, { method: "fold" });
     const second = await s.compact(id);
     const u = await s.undoCompaction(id, second.compaction.id);
@@ -1061,7 +1063,7 @@ describe("native sessions: the service", () => {
     const said = [];
     const s = createSessions({ ...deps(fakePipeline({ resultText: (n) => `contents ${"x".repeat(8000)} of file ${n}` })), publish: (chainId, e) => said.push({ chainId, ...e }) });
     const { id } = s.create({ cwd: folder, model: "agent/m" });
-    for (const n of [1, 2, 3]) await s.turn(id, { content: `turn ${n}` }, fakeReq(), new FakeRes());
+    for (const n of [1, 2, 3]) await s.turn(id, { content: long(`turn ${n}`) }, fakeReq(), new FakeRes());
     const first = await s.compact(id, { method: "fold" });
     const second = await s.compact(id);
     await s.undoCompaction(id, second.compaction.id);
@@ -1613,6 +1615,7 @@ describe("native sessions: the service", () => {
     for (const n of [1, 2]) await s.turn(id, { content: said(n) }, fakeReq(), new FakeRes());
     const sum = await s.compact(id, { method: "summary" });
     assert.deepEqual([sum.compaction.fromTurn, sum.compaction.toTurn], [1, 2]);
+    const kept = summaryFor(summaries.at(-1));
     for (const n of [3, 4]) await s.turn(id, { content: said(n) }, fakeReq(), new FakeRes());
     let before = summaries.length;
     const f = await s.fork(id, { atTurn: 4, strategy: "brief" });
@@ -1626,7 +1629,7 @@ describe("native sessions: the service", () => {
     const at = await s.fork(id, { atTurn: 2, strategy: "brief" });
     assert.equal(summaries.length, before, "no call");
     const row = archive.getCompactions(at.chainId).find((c) => c.kind === "brief");
-    assert.deepEqual([row.detail?.how, textOfMessage(archive.getMessage(row.summary_hash).message)], ["kept", `SUMMARY of ${id}`]);
+    assert.deepEqual([row.detail?.how, textOfMessage(archive.getMessage(row.summary_hash).message)], ["kept", kept]);
     // Before any summary: every turn up to the fork point, as ever.
     before = summaries.length;
     await s.fork(id, { atTurn: 1, strategy: "brief" });
@@ -2248,7 +2251,8 @@ describe("native sessions: the service", () => {
     assert.equal(summaries.length, before + 1, "one summary call");
     const call = summaries.at(-1);
     assert.equal(call.system, COMPACTION_SYSTEM, "compaction's own brief");
-    assert.ok(!("maxTokens" in call), "no cap of compaction's own: the call asks for all the model can write");
+    const request = estimateBodyTokens({ system: call.system, messages: [{ role: "user", content: call.user }] });
+    assert.equal(call.maxTokens, ASSUMED_WINDOW - request - replyHeadroom(ASSUMED_WINDOW), "the full reply that fits beside the request");
     assert.equal(call.model, "m", "the session's model, agent/ prefix off, when no compaction model is named");
     for (const line of ["## Turn 1", "User: one", 'Tool call read: {"path":"f1.txt"}', "Result: contents of file 1", "Assistant: Turn 1 done.", "## Turn 2"])
       assert.ok(call.user.includes(line), `the transcript carries "${line}"`);
@@ -3687,7 +3691,7 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     let calls = 0;
     memory.callModel = async () => {
       calls++;
-      return "SUMMARY: keep all fixtures intact.";
+      return long("SUMMARY: keep all fixtures intact.");
     };
     try {
       const before = pipe.calls.length;
@@ -3753,7 +3757,7 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     memory.callModel = async () => {
       calls++;
       archive.mergeTurnMeta(turn.turnId, { rewound: { line: "prior", by: "harness" } });
-      return "SUMMARY: obsolete.";
+      return long("SUMMARY: obsolete.");
     };
     try {
       await assert.rejects(s.turn(id, { content: "two" }, fakeReq(), new FakeRes()), { status: 409 });
@@ -3783,7 +3787,7 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
       const other = s.turn(id, input, fakeReq(), new FakeRes()).catch((/** @type {any} */ e) => e);
       const duplicate = await other;
       s.patchSettings(id, { patch: { model: { name: "agent/m3" } } });
-      result.resolve("SUMMARY: the chat so far.");
+      result.resolve(long("SUMMARY: the chat so far."));
       const first = await sending;
       assert.equal(duplicate.status, 409);
       assert.equal(first.status, 409);

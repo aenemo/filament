@@ -1575,7 +1575,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * @param {any} settings @param {any} eff
    */
   const lostFormOf = (settings, eff) => (settings.sources["context.carry"] !== "default" ? carryOf(eff) : "plain");
-  const compactor = createCompactor({ memory, config, ops, log, subagents, costOfRequest: (id) => records?.detail(id)?.cost ?? null, speedOf: (model) => records?.speedOf?.(model) || null, timeOf: (model, kind) => records?.callTimeOf?.(model, kind) || null, graphKept, graphWhere, stillOpen, skillsLoaded: (id) => skillsLoaded(id), now });
+  const compactor = createCompactor({ memory, config, ops, log, subagents, calibFactorFor, costOfRequest: (id) => records?.detail(id)?.cost ?? null, speedOf: (model) => records?.speedOf?.(model) || null, timeOf: (model, kind) => records?.callTimeOf?.(model, kind) || null, graphKept, graphWhere, stillOpen, skillsLoaded: (id) => skillsLoaded(id), now });
   /**
    * How a coding agent's session makes room now (HarnessV3-ACP AC5-3 to AC5-5): the session's way — `chosen`, for this
    * once — with the agent as the summary's writer where that way is Self (the agent writing Filament's summary of the

@@ -9,17 +9,17 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SummaryRefusal } from "../src/core/failure.js";
-import { sameModel, sideAfterRefusal, summaryMemory } from "../src/app/sessions/compactor.js";
+import { sameModel, sideAfterRefusal, summaryCallRoom, summaryMemory } from "../src/app/sessions/compactor.js";
 import { createCompactor, chooseWriter, cheaperOf, pricedOf, compactionSettingsOf, summaryEstimate, filler, SUMMARY_ESTIMATE_PAST, writerWindow, roundsForkInstruction, ASSUMED_WINDOW, FORK_SUMMARY_INSTRUCTION, FORK_MIN_TOKENS, FORK_INSTRUCTION_TOKENS } from "../src/app/sessions/compactor.js";
 import { compose } from "../src/app/sessions/compose.js";
 import { DEFAULT_OUTPUT_TOKENS, fittedMaxTokens, replyHeadroom } from "../src/core/tokens.js";
 import { shapePlan, compactedShapeOf } from "../src/app/sessions/shapes.js";
-import { compactionHead, copyTurns, SUMMARY_ESTIMATE_CEILING } from "../src/app/sessions/compaction.js";
+import { compactionHead, copyTurns, summaryPieces, summaryRequest, transcriptOf, SUMMARY_ESTIMATE_CEILING } from "../src/app/sessions/compaction.js";
 import { resolveSettings, KNOBS } from "../src/services/session-settings.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { compactionWords } from "../src/ui/harness/lib/labels.js";
 import { joinSlices } from "../src/core/trim.js";
-import { estimateTokens } from "../src/core/tokens.js";
+import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 import { goThrough } from "../src/app/agent/still-open.js";
 
 /** A completed turn with one tool round: read a file, answer. `big` pads the result, `finalBig` the answer. */
@@ -48,7 +48,9 @@ const measureFor = (doc, window) => async ({ turns, compactions }) => {
  * The compactor over an in-memory archive and a model that answers from the test. `turns` are mutated in place by a
  * fold compaction's marks, as the archive's rows would be. `agent`: claude/* reaches a coding agent.
  */
-function rig({ turns = [], answer = async () => "THE SUMMARY", summarizer = "house-cheap", sliceConfig = {}, sliceSummarize = null, pricing = {}, subagents = null, compacted = null, agent = false, speedOf = null, timeOf = null, stillOpen = null } = {}) {
+const written = "The user asked to compare the files. The first file was read and the rest still need checking. ".repeat(4).trim();
+
+function rig({ turns = [], answer = async () => written, summarizer = "house-cheap", sliceConfig = {}, sliceSummarize = null, pricing = {}, subagents = null, compacted = null, agent = false, speedOf = null, timeOf = null, stillOpen = null, calibFactorFor = null } = {}) {
   const calls = [];
   const rows = [];
   const recorded = [];
@@ -89,7 +91,7 @@ function rig({ turns = [], answer = async () => "THE SUMMARY", summarizer = "hou
       upstreams: [{ id: "u", type: "openai-compatible", baseUrl: "http://u", pricing }, ...(agent ? [{ id: "claude", type: "acp", acp: { command: "claude-agent-acp" } }] : [])],
     }),
   };
-  const compactor = createCompactor({ memory, config, ops: { record: (...a) => recorded.push(a) }, log: (_l, m) => logs.push(m), subagents, speedOf, timeOf, stillOpen, now: () => 1000 });
+  const compactor = createCompactor({ memory, config, ops: { record: (...a) => recorded.push(a) }, log: (_l, m) => logs.push(m), subagents, speedOf, timeOf, stillOpen, calibFactorFor, now: () => 1000 });
   return { compactor, calls, rows, recorded, logs, meta };
 }
 /** One run of the compactor at the manual door, the session's own document and window. */
@@ -124,11 +126,95 @@ test("before the turn's first round both the saved fork and the transcript fallb
   assert.equal(r.calls[0].inTurn, true);
 });
 
+async function readWithWindow({ turns, window = 500_000, policy = {}, factor = 1, answer = "word ".repeat(1600), ceiling = DEFAULT_OUTPUT_TOKENS }) {
+  const doc = settingsFor({ context: { compaction: { writer: "model", instantTokens: 0 } } });
+  const sliced = [], steps = [];
+  const r = rig({
+    turns, sliceConfig: policy, pricing: { "house-cheap": { contextTokens: window, maxOutputTokens: ceiling } },
+    calibFactorFor: (_cfg, model) => model === "house-cheap" ? factor : null,
+    answer: async ({ system, user, maxTokens }) => {
+      const input = estimateBodyTokens({ system, messages: [{ role: "user", content: user }] }, "conversation", factor);
+      if (input + maxTokens > window || maxTokens > ceiling) throw new Error("request exceeds the writer's limits");
+      return answer;
+    },
+    sliceSummarize: async (o) => {
+      sliced.push(o);
+      o.onProgress({ message: "first slice", percent: 0 });
+      return { text: "Slices landed", calls: 2 };
+    },
+  });
+  const on = { chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 1_000_000, measure: measureFor(doc, 1_000_000) };
+  const plan = (await r.compactor.plan(on)).methods.summary;
+  const out = await r.compactor.run({ ...on, trigger: "manual", method: "summary", onStep: (s) => steps.push(s) });
+  assert.ok(out.ok, out.error);
+  assert.equal(sliced.length, Number(out.how === "slices"));
+  if (plan.reads === "slices") {
+    assert.equal(sliced[0].windowTokens, window);
+    assert.equal(steps.find(s => s.message === "first slice").planned, plan.slices);
+    assert.equal(plan.slices, Math.ceil(plan.transcriptTokens / plan.sliceBudget));
+  }
+  return { ...r, plan, out, sliced, steps };
+}
+
+test("a 500K writer reads 230K folded in one call independent of its slice ceiling", async () => {
+  for (const maxSliceTokens of [100_000, 50_000]) {
+    const { plan, calls, out } = await readWithWindow({ turns: turnsOf(4, { big: 125_000, finalBig: 201_000 }), policy: { maxSliceTokens } });
+    assert.ok(plan.transcriptTokens > 229_000 && plan.transcriptTokens < 231_000, String(plan.transcriptTokens));
+    assert.deepEqual([plan.reads, plan.slices, plan.sliceBudget, out.how, calls.length], ["folded", 1, maxSliceTokens, "call", 1]);
+    assert.doesNotMatch(calls[0].user, /contents of file/);
+    assert.equal(calls[0].maxTokens, DEFAULT_OUTPUT_TOKENS);
+  }
+});
+
+test("the slice ceiling changes counts only after a folded reading outgrows the writer", async () => {
+  for (const [window, finalBig, maxSliceTokens, count] of [[500_000, 347_000, 100_000, 4], [500_000, 347_000, 50_000, 8], [128_000, 131_000, 100_000, 2]]) {
+    const { plan, calls, out } = await readWithWindow({ window, turns: turnsOf(4, { finalBig }), policy: { maxSliceTokens } });
+    assert.deepEqual([plan.reads, plan.slices, out.how, calls.length], ["slices", count, "slices", 0]);
+  }
+});
+
+test("the writer's calibrated request fits at the edge with room for its full reply", async () => {
+  const window = 128_000, policy = { sliceBudgetFraction: 0.95 }, factor = 1.25;
+  const edge = summaryCallRoom({ window, policy, ceiling: DEFAULT_OUTPUT_TOKENS }).request;
+  const turns = turnsOf(1, { big: 0 });
+  const request = () => estimateBodyTokens(summaryRequest(transcriptOf(summaryPieces(null, turns))), "conversation", factor);
+  turns[0].final.content[0].text += " w".repeat(Math.floor((edge - request()) / factor));
+  const sent = request();
+  assert.ok(sent <= edge && sent >= edge - 2, String(sent - edge));
+  const { plan, calls } = await readWithWindow({ turns, window, factor, policy });
+  assert.equal(plan.reads, "whole");
+  const [a] = calls;
+  const weighed = estimateBodyTokens({ system: a.system, messages: [{ role: "user", content: a.user }] }, "conversation", factor);
+  assert.equal(weighed, sent);
+  assert.equal(a.maxTokens, window - sent - replyHeadroom(window));
+  turns[0].final.content[0].text += " w".repeat(100);
+  const over = await readWithWindow({ turns, window, factor, policy });
+  assert.equal(over.out.how, "slices");
+  assert.equal(over.plan.reads, "slices");
+});
+
+test("an empty or hollow single reply falls back to slices without saving the short answer", async () => {
+  for (const answer of ["x ".repeat(51), ""]) {
+    const { rows, calls, out, plan } = await readWithWindow({ turns: turnsOf(4, { finalBig: 260_000 }), answer, policy: { maxSliceTokens: 0 } });
+    assert.deepEqual([plan.reads, calls.length, out.how, rows[0].summaryText], ["whole", 1, "slices", "Slices landed"]);
+  }
+  const off = await readWithWindow({ turns: turnsOf(4, { finalBig: 260_000 }), answer: "concise", policy: { minSummaryPercent: 0 } });
+  assert.equal(off.out.how, "call");
+});
+
+test("a writer's output ceiling can limit a single reading even inside a large window", async () => {
+  const options = { window: 500_000, ceiling: 8192 };
+  const small = await readWithWindow({ ...options, turns: turnsOf(4, { finalBig: 90_000 }) });
+  assert.deepEqual([small.plan.reads, small.calls[0].maxTokens], ["whole", 8192]);
+  const big = await readWithWindow({ ...options, turns: turnsOf(4, { finalBig: 150_000 }) });
+  assert.deepEqual([big.plan.reads, big.out.how, big.calls.length], ["slices", "slices", 0]);
+});
+
 test("one transfer pass can write multiple slices", async () => {
   const turns = turnsOf(4, { finalBig: 3800 });
   const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });
   const order = [];
-  const r = rig({ turns, sliceConfig: { maxSliceTokens: 2000 }, sliceSummarize: async () => {
+  const r = rig({ turns, pricing: { m: { contextTokens: 6500 } }, sliceConfig: { maxSliceTokens: 2000 }, sliceSummarize: async () => {
     order.push("slices");
     return { text: "SLICED SUMMARY", calls: 3 };
   } });
@@ -180,7 +266,7 @@ test("each writer says its step, and its calls carry the compaction's job", asyn
   const onStep = (/** @type {any} */ s) => steps.push(s);
   const subagents = { forkCall: async (/** @type {any[]} */ ...a) => (forks.push(a), { ok: true, text: "FORKED" }) };
   const r = rig({
-    subagents,
+    subagents, pricing: { m: { contextTokens: 6500 } },
     sliceConfig: { maxSliceTokens: 2000 },
     sliceSummarize: async (/** @type {any} */ o) => {
       sliced.push(o);
@@ -279,7 +365,7 @@ test("plan, the preview's figures: the line and the settings, the summary's size
   const p = await planWith(warm(2000));
   assert.deepEqual([p.line, p.mode, p.method, p.writer], [16000, "ask", "summary", "model"]);
   assert.ok(p.methods.summary.summaryTokens >= 1000, "a summary's size, ≈ (6% of what it reads, at least 1,000)");
-  assert.ok(p.methods.summary.sliceBudget > 0 && p.methods.summary.slices === 1, "one call fits the writer's slice budget");
+  assert.ok(p.methods.summary.sliceBudget > 0 && p.methods.summary.slices === 1, "one call fits the writer's window");
   assert.equal(p.methods.summary.model, "house-cheap", "writer model: memory's model, none named");
   assert.deepEqual([p.writers.side.model, p.writers.side.window, p.writers.side.windowSource], ["house-cheap", ASSUMED_WINDOW, "assumed"], "nobody states the side model's window: 128K assumed, and said");
   assert.equal(p.writers.session.window, 20000);
@@ -496,7 +582,7 @@ test("the plan reads back each file its turns used once; the summary, once writt
     assert.equal(new Set(stats).size, 36, "every file the summarized turns used was looked for");
     // The summary takes its time, and what it brings back is the disk as it lands: a file back since the plan is shown.
     stats.length = 0;
-    const r = rig({ turns, answer: async () => (writeFileSync(join(root, "gone-12-c.txt"), "back again\n"), "THE SUMMARY") });
+    const r = rig({ turns, answer: async () => (writeFileSync(join(root, "gone-12-c.txt"), "back again\n"), written + " " + written) });
     const out = await r.compactor.run({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000), trigger: "manual", method: "summary", root });
     assert.equal(out.ok, true, out.error);
     assert.deepEqual(r.rows[0].attached.files, [{ path: "gone-12-c.txt", shown: true }]);
@@ -524,7 +610,7 @@ test("run summary: today's rule — every finished turn since the head, the head
   assert.doesNotMatch(r.calls[0].user, /without recapping/);
   assert.match(r.calls[0].user, /## Turn 3/); assert.match(r.calls[0].user, /## Turn 4/);
   assert.doesNotMatch(r.calls[0].user, /## Turn 1\b/, "turns under the head are its summary's");
-  assert.deepEqual(r.rows.map((x) => ({ fromTurn: x.fromTurn, toTurn: x.toTurn, summaryText: x.summaryText, method: x.method, kind: x.kind })), [{ fromTurn: 1, toTurn: 4, summaryText: "THE SUMMARY", method: "summary", kind: "manual" }]);
+  assert.deepEqual(r.rows.map((x) => ({ fromTurn: x.fromTurn, toTurn: x.toTurn, summaryText: x.summaryText, method: x.method, kind: x.kind })), [{ fromTurn: 1, toTurn: 4, summaryText: written, method: "summary", kind: "manual" }]);
   assert.match(out.note, /turns 1–4 summarized on request by m$/);
 });
 
@@ -610,13 +696,13 @@ test("the fork writer: a warm cache on the session's model writes the summary fr
 
 // (fails before: yes — the slices read the turns whole, every call and its result, where their folds were the last resort's
 // reading: the owner's rules of 10-31)
-test("turns too big for the writer's slice budget even with their tool calls folded are summarized in the slice pass's sequential slices of the folds, sized to the writer's window (assumed when nobody states one)", async () => {
-  const turns = turnsOf(4, { finalBig: 3800 });
+test("turns too big for one call even with their tool calls folded are summarized in the slice pass's sequential slices of the folds, sized to the writer's window (assumed when nobody states one)", async () => {
+  const turns = turnsOf(4, { finalBig: 110_000 });
   const doc = settingsFor({});
   const sliced = [];
   /** @type {any[]} */
   const steps = [];
-  const r = rig({ turns, sliceConfig: { maxSliceTokens: 2000 }, sliceSummarize: async (o) => { sliced.push(o); o.onProgress({ step: "trim", message: "summarizing slice 1", percent: 0 }); return { text: "SLICED SUMMARY", calls: 3 }; } });
+  const r = rig({ turns, sliceConfig: { maxSliceTokens: 35_000 }, sliceSummarize: async (o) => { sliced.push(o); o.onProgress({ step: "trim", message: "summarizing slice 1", percent: 0 }); return { text: "SLICED SUMMARY", calls: 3 }; } });
   const head = { id: 1, from_turn: 1, to_turn: 1, kind: "plain", text: "EARLIER" };
   const out = await runWith(r, { doc, turns, compactions: [head], onStep: (s) => steps.push(s) });
   assert.equal(out.ok, true, out.error);
@@ -654,7 +740,7 @@ test("plan: a way's time is how long that writer's summaries have taken, whole, 
   const bySpeed = await rig({ turns, speedOf, timeOf: () => null }).compactor.plan({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000) });
   assert.equal(bySpeed.methods.summary.aboutMs, Math.round(2000 + (bySpeed.methods.summary.summaryTokens / 50) * 1000), "no summary of its in the log: its first byte, then its rate");
   const big = turnsOf(8, { finalBig: 3000 });
-  const sliced = await rig({ turns: big, sliceConfig: { maxSliceTokens: 2000 }, speedOf, timeOf }).compactor.plan({ chain: CHAIN, doc, turns: big, compactions: [], sessionModel: "m", window: 200000, measure: measureFor(doc, 200000) });
+  const sliced = await rig({ turns: big, pricing: { m: { contextTokens: 6500 } }, sliceConfig: { maxSliceTokens: 2000 }, speedOf, timeOf }).compactor.plan({ chain: CHAIN, doc, turns: big, compactions: [], sessionModel: "m", window: 200000, measure: measureFor(doc, 200000) });
   assert.ok(sliced.methods.summary.slices > 1);
   assert.equal(sliced.methods.summary.aboutMs, sliced.methods.summary.slices * 57_000, "its slices, one after another");
 });
@@ -675,7 +761,7 @@ test("plan: about how long each way takes, by its writer's measured speed in the
   assert.deepEqual([(await planWith(null)).methods.summary.aboutMs, (await planWith(() => null)).methods.summary.aboutMs], [null, null]);
   // Sliced: each call writes a slice's summary, and they go one after another.
   const big = turnsOf(4, { finalBig: 3800 });
-  const sliced = await rig({ turns: big, sliceConfig: { maxSliceTokens: 2000 }, speedOf: () => ({ ttftMs: 1000, tps: 100, calls: 3 }) }).compactor.plan({ chain: CHAIN, doc, turns: big, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000) });
+  const sliced = await rig({ turns: big, pricing: { m: { contextTokens: 6500 } }, sliceConfig: { maxSliceTokens: 2000 }, speedOf: () => ({ ttftMs: 1000, tps: 100, calls: 3 }) }).compactor.plan({ chain: CHAIN, doc, turns: big, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000) });
   assert.ok(sliced.methods.summary.slices > 1, String(sliced.methods.summary.slices));
   assert.ok(sliced.methods.summary.aboutMs >= sliced.methods.summary.slices * 1000, "at least each call's first byte");
   assert.equal(sliced.methods.summary.aboutMs % sliced.methods.summary.slices, 0, "the same for every call, added up");
@@ -825,7 +911,7 @@ for (const source of ["fork", "call", "live"]) {
       answer: async ({ model }) => {
         if (model === "m") return decline();
         requests.push(model);
-        return "FROM THE OTHER MODEL";
+        return "FROM THE OTHER MODEL: " + written;
       },
     });
     const out = await r.compactor.run({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000),
@@ -833,7 +919,7 @@ for (const source of ["fork", "call", "live"]) {
     assert.deepEqual(requests, ["m", "other"]);
     assert.deepEqual([out.ok, out.method, out.model], [true, "summary", "other"]);
     assert.equal(r.rows.length, 1);
-    assert.equal(r.rows[0].summaryText, "FROM THE OTHER MODEL");
+    assert.equal(r.rows[0].summaryText, "FROM THE OTHER MODEL: " + written);
     assert.equal(r.rows[0].detail.refusal.cost, 0.08);
     assert.equal(r.rows[0].detail.refusal.model, "m");
     assert.match(compactionWords(r.rows[0]), /by other.*m declined the summary \(declined\), billed \$0\.08/);
@@ -954,7 +1040,7 @@ test("a side writer that declines on a later compaction stays out until reset", 
   const requests = /** @type {string[]} */ ([]);
   const r = rig({ turns, summarizer: "other", answer: async ({ model }) => {
     requests.push(model);
-    if (requests.length === 2) return "WROTE";
+    if (requests.length === 2) return written;
     throw new SummaryRefusal({ category: "declined" }, "r" + requests.length);
   } });
   const opts = { chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000) };
@@ -1101,7 +1187,7 @@ test("a coding agent's session is summarized from its turns' folds, and the loop
   const measure = measureFor(doc, 200000);
   /** @type {any[]} */
   const sliced = [];
-  const make = () => rig({ turns, agent: true, sliceConfig: { maxSliceTokens: 2000 }, sliceSummarize: async (/** @type {any} */ o) => { sliced.push(o); return { text: "SLICED", calls: 2 }; } });
+  const make = () => rig({ turns, agent: true, pricing: { m: { contextTokens: 6500 }, "house-cheap": { contextTokens: 6500 } }, sliceConfig: { maxSliceTokens: 2000 }, sliceSummarize: async (/** @type {any} */ o) => { sliced.push(o); return { text: "SLICED", calls: 2 }; } });
   const on = (/** @type {string} */ sessionModel) => ({ chain: CHAIN, doc, turns, compactions: [], sessionModel, window: 200000, measure });
   const loop = make(), agent = make();
   const lp = await loop.compactor.plan(on("m"));
@@ -1127,7 +1213,7 @@ test("a coding agent's session too long for one call goes to the slice pass as i
   const turns = turnsOf(61);
   /** @type {any[]} */
   const sliced = [];
-  const r = rig({ turns, agent: true, sliceConfig: { maxSliceTokens: 2000 }, sliceSummarize: async (/** @type {any} */ o) => { sliced.push(o); return { text: "SLICED", calls: 2 }; } });
+  const r = rig({ turns, agent: true, pricing: { m: { contextTokens: 6500 }, "house-cheap": { contextTokens: 6500 } }, sliceConfig: { maxSliceTokens: 2000 }, sliceSummarize: async (/** @type {any} */ o) => { sliced.push(o); return { text: "SLICED", calls: 2 }; } });
   const head = { id: 1, from_turn: 1, to_turn: 1, kind: "plain", text: "EARLIER" };
   const out = await r.compactor.run({ chain: CHAIN, doc, turns, compactions: [head], sessionModel: "claude/sonnet", window: 200000, measure: measureFor(doc, 200000), trigger: "manual", method: "summary" });
   assert.equal(out.ok, true, out.error);
@@ -1154,15 +1240,15 @@ test("a written summary's row says what the next request weighs with it, measure
   const doc = settingsFor({});
   const turns = turnsOf(3);
   const measure = measureFor(doc, 20000);
-  const r = rig({ turns, answer: async () => "A SHORT SUMMARY" });
+  const r = rig({ turns, answer: async () => written });
   const planned = (await r.compactor.plan({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure })).methods.summary.after;
   const out = await runWith(r, { doc, turns, method: "summary" });
   assert.equal(out.ok, true, out.error);
-  const weighed = (await measure({ turns, compactions: [{ from_turn: 1, to_turn: 3, kind: "pending", text: "A SHORT SUMMARY", attached: r.rows[0].attached?.text || null }] })).sent;
+  const weighed = (await measure({ turns, compactions: [{ from_turn: 1, to_turn: 3, kind: "pending", text: written, attached: r.rows[0].attached?.text || null }] })).sent;
   assert.ok(weighed < planned, `the summary as written (${weighed}) weighs less than its stand-in (${planned})`);
   assert.deepEqual([out.after, r.rows[0].detail.after, r.rows[0].detail.exact], [weighed, weighed, true]);
   // What a coding agent holds is not Filament's composition: the figure is the better one, and still said as an estimate.
-  const r2 = rig({ turns, answer: async () => "A SHORT SUMMARY" });
+  const r2 = rig({ turns, answer: async () => written });
   const agents = await r2.compactor.run({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure, trigger: "manual", method: "summary", held: 15_000 });
   assert.equal(agents.ok, true, agents.error);
   assert.deepEqual([r2.rows[0].detail.before, r2.rows[0].detail.after, r2.rows[0].detail.exact], [15_000, weighed, false]);
@@ -1287,17 +1373,12 @@ test("the settings read with their defaults and bounds; a summary's size is gues
 
 // ---- the three kinds (the owner's rules of 10-31) ---------------------------------------------------------------------
 
-/**
- * A side model's compaction of four turns, each with a read whose result goes whole into the transcript: `budget` is
- * what one call of the side model reads at most (the slice ceiling stands in for its window), `instant` the instant
- * line. Whole, the four turns' transcript is about 1,160 tokens; folded, about 290; and the fold leaves about 2,030 of
- * the earlier turns.
- * @param {{ budget: number, instant?: number, writer?: string, sliceSummarize?: any, subagents?: any }} o
- */
-const sideRun = async ({ budget, instant, writer = "model", sliceSummarize = null, subagents = null }) => {
+/** @param {{ window: number, instant?: number, writer?: string, sliceSummarize?: any, subagents?: any }} o */
+const sideRun = async ({ window, instant, writer = "model", sliceSummarize = null, subagents = null }) => {
   const turns = turnsOf(4);
   const doc = settingsFor({ context: { compaction: { writer, ...(instant != null ? { instantTokens: instant } : {}) } } });
-  const r = rig({ turns, sliceConfig: { maxSliceTokens: budget }, sliceSummarize, subagents });
+  const pricing = { m: { contextTokens: window }, "house-cheap": { contextTokens: window } };
+  const r = rig({ turns, pricing, sliceConfig: { maxSliceTokens: 200 }, sliceSummarize, subagents });
   const on = { chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 200_000, measure: measureFor(doc, 200_000) };
   const p = await r.compactor.plan(on);
   const out = await r.compactor.run({ ...on, trigger: "manual" });
@@ -1306,7 +1387,7 @@ const sideRun = async ({ budget, instant, writer = "model", sliceSummarize = nul
 
 // (fails before: yes — the side model's reading had no name in the plan, `reads` undefined)
 test("the side model reads the turns whole where they fit one call of its window: their calls and results, one call", async () => {
-  const { p, out, r, read } = await sideRun({ budget: 10_000 });
+  const { p, out, r, read } = await sideRun({ window: 20_000 });
   assert.deepEqual([p.methods.summary.model, p.methods.summary.reads, p.methods.summary.slices], ["house-cheap", "whole", 1]);
   assert.deepEqual([out.ok, out.method, out.how, out.model], [true, "summary", "call", "house-cheap"]);
   assert.equal(read.length, 1);
@@ -1317,7 +1398,7 @@ test("the side model reads the turns whole where they fit one call of its window
 // (fails before: yes — a side model whose turns did not fit one call read them whole all the same, in one call or in
 // slices, and a fold that left the earlier turns small was never made in its place)
 test("too big whole for the side model: the tool calls fold first, and folded turns at the instant line or under are an instant fold — no model call", async () => {
-  const { p, out, r } = await sideRun({ budget: 1000 });
+  const { p, out, r } = await sideRun({ window: 4000 });
   assert.equal(p.methods.fold.instant, true, `the fold leaves ≈${p.methods.fold.earlier} of the earlier turns, under 20,000`);
   assert.deepEqual([p.methods.summary.reads, p.methods.summary.calls, p.methods.summary.cost, p.methods.summary.after], ["instant", 0, 0, p.methods.fold.after], "the plan says the fold's figures");
   assert.deepEqual([out.ok, out.method, out.how, out.model], [true, "fold", "local", null]);
@@ -1329,7 +1410,7 @@ test("too big whole for the side model: the tool calls fold first, and folded tu
 // (fails before: yes — the side model read the turns whole, every result in its transcript)
 test("over the instant line, the side model summarizes the folded copy in one call where it fits", async () => {
   // The fold leaves ≈300 tokens of these earlier turns, the newest folded too: the line stands under it.
-  const { p, out, r, read } = await sideRun({ budget: 1000, instant: 200 });
+  const { p, out, r, read } = await sideRun({ window: 4000, instant: 200 });
   assert.equal(p.methods.fold.instant, false);
   assert.match(p.methods.fold.instantWhy, /^it leaves ≈[\d,]+ tokens of the earlier turns, over the 200 an instant fold may leave$/);
   assert.equal(p.methods.fold.possible, true, "a fold still runs where it is asked for by name: the line is the offer's");
@@ -1346,7 +1427,7 @@ test("over the instant line, the side model summarizes the folded copy in one ca
 test("still too big folded: the side model's last resort is slices, of the folded copy", async () => {
   /** @type {any[]} */
   const sliced = [];
-  const { p, out } = await sideRun({ budget: 200, instant: 200, sliceSummarize: async (/** @type {any} */ o) => (sliced.push(o), { text: "SLICED", calls: 2 }) });
+  const { p, out } = await sideRun({ window: 3000, instant: 200, sliceSummarize: async (/** @type {any} */ o) => (sliced.push(o), { text: "SLICED", calls: 2 }) });
   assert.equal(p.methods.summary.reads, "slices");
   assert.ok(p.methods.summary.slices > 1, String(p.methods.summary.slices));
   assert.deepEqual([out.ok, out.how], [true, "slices"]);
@@ -1357,11 +1438,11 @@ test("still too big folded: the side model's last resort is slices, of the folde
 // (fails before: yes — the plan had no instant line; `instant` undefined)
 test("the instant line is a setting: 20,000 tokens of the earlier turns by default, 0 for never; the same model never takes it", async () => {
   assert.equal(KNOBS["context.compaction.instantTokens"].default, 20000);
-  const off = await sideRun({ budget: 1000, instant: 0 });
+  const off = await sideRun({ window: 4000, instant: 0 });
   assert.deepEqual([off.p.methods.fold.instant, off.p.methods.summary.reads, off.out.how], [false, "folded", "call"]);
   assert.match(off.p.methods.fold.instantWhy, /instant fold is off/);
   // The same model, too big whole: it reads the folded copy, and writes the summary — no fold in its place.
-  const same = await sideRun({ budget: 1000, writer: "session" });
+  const same = await sideRun({ window: 4000, writer: "session" });
   assert.deepEqual([same.p.methods.fold.instant, same.p.methods.summary.model, same.p.methods.summary.reads], [true, "m", "folded"]);
   assert.deepEqual([same.out.method, same.out.how, same.out.model], ["summary", "call", "m"]);
   assert.ok(!same.read[0].includes("contents of file"));
@@ -1370,11 +1451,11 @@ test("the instant line is a setting: 20,000 tokens of the earlier turns by defau
 // (fails before: yes — no recommendation: the plan named no kind for a warm cache or a cold one)
 test("the plan weighs both writers side by side and recommends by the cache: the same model while it is warm and a fork has room, else the side model", async () => {
   const warm = { cacheOf: () => ({ state: "warm", leftMs: 120_000, tokens: 2000, model: "m", thinking: null }), forkCall: async () => ({ ok: true, text: "FORKED" }) };
-  const hot = await sideRun({ budget: 10_000, writer: "session", subagents: warm });
+  const hot = await sideRun({ window: 20_000, writer: "session", subagents: warm });
   assert.equal(hot.p.recommended, "session");
   assert.deepEqual([hot.p.writers.session.model, hot.p.writers.session.reads, hot.p.writers.side.model, hot.p.writers.side.reads], ["m", "fork", "house-cheap", "whole"]);
   assert.equal(hot.out.how, "fork");
-  const cold = await sideRun({ budget: 10_000, writer: "session" });
+  const cold = await sideRun({ window: 20_000, writer: "session" });
   assert.equal(cold.p.recommended, "model", "cold: the side model");
   assert.deepEqual([cold.p.writers.session.reads, cold.p.writers.session.possible], ["whole", true], "the same model can still write, reading it all again");
   // No side model to write: the same model, whatever the cache.

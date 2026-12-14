@@ -662,6 +662,31 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     }
   });
 
+  test("chats context distinguishes one folded call from a slice pass", async () => {
+    let reads = "folded";
+    const f = await fakeFilament({
+      "GET /memory/sessions?client=harness&outside=1&ids=c1": () => ({ sessions: [{ id: "c1" }] }),
+      "GET /sessions/c1/compose?dry=1&compaction=1": () => ({ compaction: {
+        writers: { chosen: { model: "side" } },
+        methods: { summary: { reads, slices: reads === "slices" ? 3 : 1, sliceBudget: 100000 } },
+      } }),
+    });
+    try {
+      const context = async () => {
+        const r = await run(f.dir, ["chats", "context", "c1"]);
+        assert.equal(r.code, EXIT.ok, r.err.join("\n"));
+        return r.out.join(" ");
+      };
+      assert.match(await context(), /side.*folded turns in one call/i);
+      reads = "slices";
+      assert.match(await context(), /about 3 calls.*100,000 tokens per slice/i);
+      reads = "instant";
+      assert.match(await context(), /instant fold.*no model call/i);
+    } finally {
+      await f.close();
+    }
+  });
+
   test("chats context explains a local fold after multiple side writers decline", async () => {
     const f = await fakeFilament({
       "GET /memory/sessions?client=harness&outside=1&ids=c1": () => ({ sessions: [{ id: "c1" }] }),
