@@ -101,6 +101,7 @@ test("the next native request counts earlier memory, turn-start instructions, th
     assert.equal(second.context.last.rounds, 2);
     const sent = up.received.at(-1)?.body;
     assert.ok(JSON.stringify(sent.system).includes(goal));
+    assert.doesNotMatch(JSON.stringify([sent.system, sent.tools, sent.messages]), /<\/?(?:analysis|thinking|reasoning)>|scratchpad|think step by step|think out loud|your reasoning|private notes/i);
     assert.ok(JSON.stringify(sent.messages).includes("Related memory for this message"));
     assert.ok(JSON.stringify(sent.messages).includes("region from file"));
     assert.ok(JSON.stringify(sent.messages).includes(JSON.stringify(READ_ONLY_TEXT).slice(1, -1)));

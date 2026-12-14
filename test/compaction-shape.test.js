@@ -12,6 +12,52 @@ import { SummaryRefusal } from "../src/core/failure.js";
 import { summarizeInSlices } from "../src/services/trim.js";
 import { COMPACTION_PROMPT_RE, trimPrompt, DIGEST_PROMPT, PROMPT_VERSION } from "../src/core/trim.js";
 
+import { readdirSync, readFileSync } from "node:fs";
+import { systemPromptFor } from "../src/app/agent/prompt.js";
+import { profileFor } from "../src/app/agent/profile.js";
+import { loopToolArgs } from "../src/app/agent/tools.js";
+import { SKILL_TOOL } from "../src/app/agent/skills.js";
+import { memoryToolDefs, recallToolDef } from "../src/app/memory-tools.js";
+import * as learning from "../src/services/memory/learn.js";
+import * as curation from "../src/services/memory/curator.js";
+import { REWRITE_PROMPT } from "../src/services/memory/brain.js";
+import { ESTIMATE_PROMPT } from "../src/services/memory/goal.js";
+
+const asksForReasoning = /<\/?(?:analysis|thinking|reasoning)\b|\b(?:scratchpad|think\s+(?:step[ -]by[ -]step|out\s+loud)|your\s+reasoning|private\s+notes)\b/i;
+
+test("the loop prompt, every offered tool, built-in skills and memory instructions omit requests for private reasoning", () => {
+  for (const delegateRead of [true, false]) {
+    const options = { delegateRead, graph: true, report: true, browser: true, craft: true, comeBack: true, runCheck: true, machines: true, web: { fetch: true, search: true } };
+    const tools = [...loopToolArgs(options), SKILL_TOOL];
+    const memoryTools = [...memoryToolDefs("anthropic"), recallToolDef("anthropic")];
+    const system = systemPromptFor({ root: process.cwd(), ...options });
+    const profile = profileFor({ routes: [], upstreams: [], rules: {} }, {
+      system, tools, memoryTools, model: "test", maxTokens: 100, thinking: null, window: { tokens: 200000, source: "operator" }, chatTtl: null,
+    });
+    assert.ok(profile.system);
+    assert.doesNotMatch(profile.system, asksForReasoning);
+    for (const tool of [...profile.tools, ...memoryTools]) assert.doesNotMatch(JSON.stringify(tool), asksForReasoning, tool.name);
+  }
+  const root = new URL("../src/skills/", import.meta.url);
+  for (const path of readdirSync(root, { recursive: true, encoding: "utf8" }).filter(p => p.endsWith(".md"))) {
+    assert.doesNotMatch(readFileSync(new URL(path.replaceAll("\\", "/"), root), "utf8"), asksForReasoning, path);
+  }
+  const prompts = { ...learning, ...curation, REWRITE_PROMPT, ESTIMATE_PROMPT };
+  for (const [key, value] of Object.entries(prompts)) {
+    if (key.endsWith("_PROMPT")) assert.doesNotMatch(String(value), asksForReasoning, key);
+  }
+});
+
+test("the transcript carries visible replies without rendering hidden reasoning as text", () => {
+  const transcript = messagesTranscript([{ role: "assistant", content: [
+    { type: "thinking", thinking: "HIDDEN", signature: "signed" },
+    { type: "redacted_thinking", data: "SEALED" },
+    { type: "text", text: "VISIBLE" },
+  ] }]);
+  assert.match(transcript, /VISIBLE/);
+  assert.doesNotMatch(transcript, /HIDDEN|SEALED|signed|<thinking>|<analysis>/);
+});
+
 const SECTIONS = ["Request and intent", "Key concepts", "Files and code", "Errors and fixes", "Problem solving", "The user's messages", "Pending tasks", "Current work", "Next step"];
 
 describe("AH-D9 step 1: the summary's shape", () => {
@@ -30,6 +76,7 @@ describe("AH-D9 step 1: the summary's shape", () => {
 
   test("every writer asks for a summary without asking for private reasoning", () => {
     for (const prompt of [trimPrompt(400), DIGEST_PROMPT, COMPACTION_SYSTEM, SUMMARY_KEEPS, PRE_COMPACT_ANSWER.reason, compactionPrompt("x"), FORK_SUMMARY_INSTRUCTION, EARLIER_FORK_INSTRUCTION, roundsForkInstruction(2), roundsForkInstruction(1, "manual")]) {
+      assert.doesNotMatch(prompt, asksForReasoning);
       assert.doesNotMatch(prompt, /\b(?:analysis|think|thinking|reasoning|scratchpad|notes)\b/i);
     }
     assert.ok(FORK_SUMMARY_INSTRUCTION.includes(SUMMARY_SHAPE));

@@ -104,7 +104,7 @@ const GENERIC_KEY = new Set([
 ]);
 // Turns a message into alternative keyword searches, so recall can match past work that words
 // things differently. Answer is JSON; one small call, short timeout, deep-signal messages only.
-const REWRITE_PROMPT = `You turn one message into keyword searches over the user's past session notes. Return ONLY JSON: {"queries":["...","..."]}. 2 to 3 queries, 2 to 6 words each: alternative words, project names, file names or error names for the same intent. No sentences, no explanations.`;
+export const REWRITE_PROMPT = `You turn one message into keyword searches over the user's past session notes. Return ONLY JSON: {"queries":["...","..."]}. 2 to 3 queries, 2 to 6 words each: alternative words, project names, file names or error names for the same intent. No sentences, no explanations.`;
 
 // ---------------------------------------------------------------------------------------------------
 // Pure helpers
