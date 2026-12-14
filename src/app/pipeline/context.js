@@ -46,7 +46,7 @@
  * @property {boolean} [unattended]  a session turn nobody is at the page for: Filament's replay of a session in a copy
  *   (HarnessV4_Tasks C26), where a coding agent's request its mode asks about is refused at once
  *   (HarnessV4_Overnight_Plan OV-D34)
- * @property {() => Promise<{ history: any[], ahead?: any[], id: number, fromTurn: number, toTurn: number, kind: string, method: string, note: string } | { error: string }>} [earlier]  a session turn of Filament's own
+ * @property {(live?: import("../sessions/compactor.js").LiveSummary | null) => Promise<{ history: any[], ahead?: any[], id: number, fromTurn: number, toTurn: number, kind: string, method: string, note: string } | { error: string, covered?: boolean }>} [earlier]  a session turn of Filament's own
  *   loop: room in the whole chat in the middle of the turn (HarnessV4_Tasks C33) — the sessions service compacts the
  *   earlier turns by the session's method and composes the turn again; `history` is every message ahead of the turn's
  *   own, as that composition has them, beside the compaction made (its row's `id`, its turns, kind and method); `ahead`,

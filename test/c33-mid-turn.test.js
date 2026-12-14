@@ -229,19 +229,20 @@ test("the steps the bigger part: they fold as ever, and the earlier turns are no
 });
 
 test("the earlier turns cannot give way (all under a summary already, or the method failed): said, and the turn's own steps fold instead, as before", async () => {
-  const { out, events, summaries } = await run({ usable: 12_000, reads: 5, earlier: async () => ({ error: "summary: every completed turn is already under the summary of turns 1–3" }) });
+  const { out, events, summaries } = await run({ usable: 12_000, reads: 5, earlier: async () => ({ covered: true, error: "summary: every completed turn is already under the summary of turns 1–3" }) });
   assert.equal(out.status, "done");
   assert.equal(marks(events)[0], "earlier:none");
   assert.ok(marks(events).includes("fold"), `the steps folded after it: ${JSON.stringify(marks(events))}`);
   assert.ok(summaries() >= 1);
   assert.equal(marks(events).filter((m) => m.startsWith("earlier")).length, 1, "asked once, not again every round");
-  assert.match(out.notes.join("\n"), /the earlier turns are the bigger part of it, but they could not give way \(summary: every completed turn is already under the summary of turns 1–3\)/);
+  assert.match(out.notes.join("\n"), /the earlier turns could not give way \(summary: every completed turn is already under the summary of turns 1–3\)/);
 });
 
 test("a hand that throws is a way that failed, not a turn that failed", async () => {
   const { out, events } = await run({ usable: 12_000, earlier: async () => { throw new Error("the archive is closed"); } });
   assert.equal(out.status, "done");
   assert.equal(events.find((e) => e.type === "compaction" && e.earlier)?.error, "the archive is closed");
+  assert.deepEqual(events.filter(e => e.type === "compaction" && e.earlier).map(e => e.round), [0, 1]);
 });
 
 test("with no hand (a sub-agent's launch, a request at the front door) the loop is as it was: the steps fold and the line is checked again", async () => {

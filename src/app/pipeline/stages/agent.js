@@ -13,8 +13,8 @@ import { turnMemState } from "./situate.js";
  * @param {NonNullable<import("../context.js").PreParsed["earlier"]>} asked @param {any} rec
  * @returns {NonNullable<import("../context.js").PreParsed["earlier"]>}
  */
-const earlierOn = (asked, rec) => async () => {
-  const r = await asked();
+const earlierOn = (asked, rec) => async (live) => {
+  const r = await asked(live);
   if ("history" in r) rec.view = { ...(rec.view || {}), compactions: [...(rec.view?.compactions || []), compactionStamp(r)] };
   return r;
 };

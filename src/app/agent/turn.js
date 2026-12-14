@@ -62,7 +62,7 @@ import { sendJson, replyLocally } from "../pipeline/respond.js";
 import { readRules, rulesFrom } from "./rules.js";
 import { keptNow } from "./chat-always.js";
 import { sideLineMostNow, sideLineOf, summaryHead, summaryLead, usableWindow, summarize as summarizeTranscript, summaryOfReply } from "../sessions/compaction.js";
-import { chooseWriter, sameModel, summaryEstimate, roundsForkInstruction, transcriptSummary, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
+import { chooseWriter, sameModel, summaryEstimate, earlierForkInstruction, roundsForkInstruction, transcriptSummary, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
 import { reattachBlock } from "../sessions/reattach.js";
 import { createStillOpen } from "./still-open.js";
 import { forkLineOf, forkMessages, forkPays, forkTaskAt, forkWeight, opensForkTask } from "./subagents.js";
@@ -277,7 +277,7 @@ const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves"
  *   own agent's pictures are then kept on that session (stages/situate.js `turnMemState`)
  * @property {boolean} [workerChoices]
  * @property {boolean} [runEvents]  the harness's own turn: the reply carries the run's events (HarnessV3-Responsiveness R3)
- * @property {(() => Promise<{ history: any[], ahead?: any[], id: number, fromTurn: number, toTurn: number, kind: string, method: string, note: string } | { error: string }>) | null} [earlier]  a session's own turn: the sessions service's hand for room in the
+ * @property {((live?: import("../sessions/compactor.js").LiveSummary | null) => Promise<{ history: any[], ahead?: any[], id: number, fromTurn: number, toTurn: number, kind: string, method: string, note: string } | { error: string, covered?: boolean }>) | null} [earlier]  a session's own turn: the sessions service's hand for room in the
  *   whole chat while the turn runs (HarnessV4_Tasks C33); `ahead`, for a turn that answers a pause, every message ahead
  *   of the reply that asked
  * @property {import("../../core/tokens.js").BlockWeights | null} [weights]  a session's own turn: the sessions' keeper of
@@ -2552,7 +2552,19 @@ export function createAgentLoopTurn(deps) {
       // session's method, a side agent's follow-up its earlier exchanges by itself (`exchangesGiveWay`). A side agent's
       // launch has nothing of its own ahead of its message: a fork's start is the main agent's conversation, carried
       // whole for its cache.
-      earlier: host ? (host.brief.exchange > 0 ? exchangesGiveWay : null) : earlier || null,
+      earlier: host ? (host.brief.exchange > 0 ? exchangesGiveWay : null) : !earlier ? null : (/** @type {import("./loop.js").EarlierAsk} */ o) => {
+        const snap = cacheSnapshot();
+        if (!snap && o.door === "line") return earlier();
+        const leftMs = snap ? snap.sentAt + snap.ttlMs - Date.now() : 0;
+        const model = sentProfile().model;
+        return earlier({
+          cache: o.door === "line" && snap?.cached && leftMs > 0 ? { state: "warm", leftMs, tokens: o.held, model } : null,
+          write: signal => forkRounds(o.convo, earlierForkInstruction(o.ahead.length), {
+            signal: signal && o.signal ? AbortSignal.any([signal, o.signal]) : signal || o.signal,
+            onWait: o.onWait, onQueue: o.onQueue, weights: o.weights, sending: o.sending,
+          }),
+        });
+      },
     };
     // The pipe's agent-lane stamp — the pipeline's autofit stage stamps the plain lanes, this stamps the loop's
     // own request: which window applies, where it came from, how much is usable, and the start-of-turn estimate

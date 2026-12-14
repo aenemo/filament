@@ -200,7 +200,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * `onQueue` as a fold's (`CompactAsk`). The session's hand composes the session again from its archive and reads none
  * of it; a sub-agent's summarizes `ahead`. The start a hand returns is one the turn's message follows as it followed
  * `ahead`: where `ahead` ends with a reply whose calls that message answers, the start ends with those calls.
- * @typedef {{ ahead: any[], door: "line" | "overflow", signal?: AbortSignal | null, onWait?: (w: import("../../core/retry.js").Wait | null) => void, onQueue?: (q: import("../../services/call-waits.js").QueueNews | null) => void }} EarlierAsk
+ * @typedef {{ ahead: any[], convo: any[], weights: CompactAsk["weights"], sending: CompactAsk["sending"], held: number, door: "line" | "overflow", signal?: AbortSignal | null, onWait?: (w: import("../../core/retry.js").Wait | null) => void, onQueue?: (q: import("../../services/call-waits.js").QueueNews | null) => void }} EarlierAsk
  */
 /**
  * A switch the turn took at a round's start (turn.js `takeSwitch`): what it is (core/switch-kind.js), what moved, what
@@ -1902,8 +1902,8 @@ async function loopTurn(a, ctl) {
   let firstWhole = Number(a.goesOn?.kept?.firstWhole) >= workFirst ? Number(a.goesOn?.kept?.firstWhole) : workFirst;
   /** This run folded: its head (`roundsHead`) opens the work, the model's line and the summary, and is no round — or the try's did. */
   let headed = a.goesOn?.kept?.headed === true;
-  /** The earlier turns gave way in this turn, or were asked to (HarnessV4_Tasks C33): once a turn. */
-  let earlierTried = false;
+  /** Retry a failed history writer once. An already covered prefix cannot change this turn. */
+  let earlierAttempts = 0;
   /** They gave way: the turn's result says where its conversation starts now (`history`). */
   let gaveWay = false;
   /** One overflow recovery per turn: a round the provider refused for size is cleared, compacted and retried once. */
@@ -1941,9 +1941,10 @@ async function loopTurn(a, ctl) {
    * @param {number} keepRecent @param {any} compactArg the loop's compaction config
    * @param {"line" | "overflow" | "manual"} [door] who asked: the compaction line, the overflow recovery, or the developer
    *   (a `compact` steer — the harness's Compact during a running turn, BUG-21)
+   * @param {Promise<any> | null} [earlier] the other writer reading this same conversation
    * @returns {Promise<"compacted" | "little" | "empty" | "cut">}
    */
-  const compactWork = async (keepRecent, compactArg, door = "line") => {
+  const compactWork = async (keepRecent, compactArg, door = "line", earlier = null) => {
     // The rounds are the replies after this run's head: its line stands for rounds folded already (the bug report's
     // L1). They are numbered from the work's first round, not read off the loop's counter, which runs a round ahead at
     // the overflow door, and the first is no round 1 in a resumed turn's work (L2).
@@ -1966,7 +1967,9 @@ async function loopTurn(a, ctl) {
       wroteSaid = t;
       emit({ type: "compacting", round, chars });
     };
-    const got = await compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote });
+    const writing = compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote });
+    const [got] = await Promise.all([writing, earlier]);
+    if (earlier && (aborted() || stopCut())) return "cut";
     const summary = String(got?.text || "").trim();
     if (!summary && (aborted() || stopCut())) return "cut";
     if (!summary) return "empty";
@@ -2088,59 +2091,40 @@ async function loopTurn(a, ctl) {
     unbindThinking(convo, start + firstChange(older, messages));
     return cleared;
   };
-  /**
-   * Whether the earlier turns are the bigger part of the conversation, and may give way now (HarnessV4_Tasks C33):
-   * a turn whose hand makes that room — the session's own turn, a sub-agent's follow-up (`compact.earlier`); once a
-   * turn. Weighed as the line weighs: every message ahead of the turn's own against the turn's steps — none yet at a
-   * turn's first round, so there the earlier turns are the bigger part whenever the line is reached. A turn that goes
-   * on after a pause weighs everything ahead of the reply that asked — the earlier turns and the paused half's own
-   * work, which its fold cannot reach — against its steps since: they give way together, as the session's composition
-   * stands once they have (`resumeAhead`; the owner's GLM chat of 11-26, whose resumed turns ran past their line). One
-   * that goes on after its failed try holds the try's rounds as its own steps, as a turn holds those it took.
-   * @param {any} c  the loop's compaction config
-   */
+  /** @param {any} c */
+  const canGiveWay = c => typeof c?.earlier === "function" && !gaveWay && earlierAttempts < 2 && (a.resume ? workFrom > 0 : baseLen > 1);
+  /** Overflow gets one recovery. Start with the larger part. @param {any} c */
   const earlierIsBigger = (c) => {
-    if (typeof c?.earlier !== "function" || earlierTried) return false;
+    if (!canGiveWay(c)) return false;
     if (a.resume) return workFrom > 0 && weighConvo(convo.slice(0, workFrom), c, weights, convo) > weighConvo(convo.slice(workFrom), c, weights, convo);
     if (baseLen < 2) return false;
     return weighConvo(convo.slice(0, baseLen - 1), c, weights, convo) > weighConvo(convo.slice(workFrom), c, weights, convo);
   };
-  /**
-   * Room in the whole chat (HarnessV4_Tasks C33): the earlier turns give way, by the hand's own way — the session's
-   * method and writer, or a sub-agent's own model over its earlier exchanges — and the start of the conversation, every
-   * message ahead of this turn's own, is swapped for the start the hand returns. The turn's message and its steps stay
-   * as they are. One deliberate prefix rewrite, as a fold of the steps is: the provider's cache rebuilds from it once.
-   * → "compacted"; "none" where nothing was made (every earlier turn already under a summary, or the method failed with
-   * no fold to fall back on), said in a note and on the run; "cut" when a stop or the hang-up came while it ran, and
-   * the caller ends the turn.
-   * A side agent's (`self`) are its earlier exchanges: its events say so (`exchanges`), and its notes.
-   * @param {any} c  the loop's compaction config @param {"line" | "overflow"} door  who asked
-   * @returns {Promise<"compacted" | "none" | "cut">}
-   */
-  const compactEarlier = async (c, door) => {
-    earlierTried = true;
+  /** @param {any} c @param {"line" | "overflow"} door @param {number} before */
+  const writeEarlier = async (c, door, before) => {
+    earlierAttempts++;
     const of = c.self ? { exchanges: true } : {};
     emit({ type: "compacting", round, earlier: true, ...of });
     if (hooks?.preCompact) for (const o of await hooks.preCompact("auto", round)) noteHook(o);
-    const before = measureConvo(c);
-    const held = standing();
     const said = saidWaits(`${earlierWords(c)} giving way`);
-    /** @type {any} */
-    let got;
     try {
-      got = await c.earlier({ ahead: convo.slice(0, baseLen - 1), door, signal: cut, onWait: said.retry, onQueue: said.queue });
+      return await c.earlier({ ahead: convo.slice(0, baseLen - 1), convo, weights, sending, held: before, door, signal: cut, onWait: said.retry, onQueue: said.queue });
     } catch (/** @type {any} */ e) {
-      got = { error: String(e?.message || e) };
+      return { error: String(e?.message || e) };
     }
+  };
+  /** @param {any} c @param {any} got @param {number} before @param {boolean} together */
+  const applyEarlier = (c, got, before, together) => {
+    const of = c.self ? { exchanges: true } : {};
     if (aborted() || stopCut()) return "cut";
     // A turn that goes on after a pause takes everything ahead of the reply that asked (`ahead`): the earlier turns
     // and the paused half gave way together.
     const start = a.resume ? got?.ahead : got?.history;
     if (!got || got.error || !Array.isArray(start)) {
       const why = String(got?.error || (got && !got.error && a.resume ? "the hand gave no start for a turn that answers a pause" : "nothing came back")).slice(0, 300);
-      notes.push(`agent: the conversation is at its line and ${earlierWords(c)} are the bigger part of it, but they could not give way (${why}); this turn's own steps are summarized instead, where they can be`);
+      if (got?.covered) earlierAttempts = 2;
+      notes.push(`agent: ${earlierWords(c)} could not give way (${why})`);
       emit({ type: "compaction", round, earlier: true, ...of, result: "none", error: why });
-      tellAfterSummary();
       return "none";
     }
     if (a.resume) {
@@ -2160,11 +2144,27 @@ async function loopTurn(a, ctl) {
     // Every reply's thinking was bound to the earlier turns as they were.
     const unbound = unbindThinking(convo, 0);
     const after = measureConvo(c);
-    notes.push(`agent: ${String(got.note || "compaction: the earlier turns gave way").replace(/^compaction: /, "")} — in the middle of this turn, whose own steps stay whole${unbound ? `, ${unboundWords(unbound)} left out` : ""} (the request ≈${before.toLocaleString()} → ≈${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from there`);
+    notes.push(`agent: ${String(got.note || "compaction: the earlier turns gave way").replace(/^compaction: /, "")} — in the middle of this turn${together ? ", alongside its older rounds" : ", whose own steps stay whole"}${unbound ? `, ${unboundWords(unbound)} left out` : ""} (the request ≈${before.toLocaleString()} → ≈${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from there`);
     emit({ type: "compaction", round, earlier: true, ...of, fromTurn: Number(got.fromTurn) || 0, toTurn: Number(got.toTurn) || 0, method: String(got.method || ""), tokensBefore: before, tokensAfter: after });
-    tellAfterSummary();
-    standAgain(held);
     return "compacted";
+  };
+
+  /** Both writers see the same prefix. Apply the work first while its message indices still hold.
+   * @param {any} c @param {number} before @param {"line" | "overflow"} door @param {number | null} keep @param {boolean} earlier */
+  const makeRoom = async (c, before, door, keep, earlier) => {
+    const held = standing();
+    const writing = earlier ? writeEarlier(c, door, before) : null;
+    const work = keep == null ? "little" : await compactWork(keep, c, door, writing);
+    if (work === "cut") return "cut";
+    const history = writing ? applyEarlier(c, await writing, before, work === "compacted") : "none";
+    if (history === "cut") return "cut";
+    if (work === "empty") {
+      notes.push("agent: the compaction summary came back empty");
+      emit({ type: "compaction", round, result: "empty" });
+    }
+    if (writing || work !== "little") tellAfterSummary();
+    if (history === "compacted" || work === "compacted") standAgain(held);
+    return history;
   };
   /** What gives way ahead of the turn's own messages, in the record's words. @param {any} c  the loop's compaction config */
   const earlierWords = (c) => (c?.self ? "its earlier exchanges" : "the earlier turns");
@@ -3653,25 +3653,11 @@ async function loopTurn(a, ctl) {
     const over = (/** @type {number} */ n) => !!comp && ((comp.usable > 0 && n >= comp.usable) || (comp.window > 0 && n > comp.window));
     const compactRan = over(convoTokens);
     if (comp && compactRan) {
-      let plan = linePlan(comp, convoTokens);
-      let held = convoTokens;
-      if (earlierIsBigger(comp) || (!plan.ready && comp.earlier && !earlierTried && (a.resume ? workFrom > 0 : baseLen > 1))) {
-        const made = await compactEarlier(comp, "line");
-        if (made === "cut") return endCut();
-        if (made === "compacted") {
-          held = measureConvo(comp);
-          plan = linePlan(comp, held);
-        }
-      }
-      if (over(held) && plan.ready) {
-        const second = await foldWork(comp, "line", plan.keep);
-        if (second === "cut") return endCut();
-        if (second === "empty") {
-          notes.push("agent: the compaction summary came back empty");
-          emit({ type: "compaction", round, result: "empty" });
-        }
-        held = measureConvo(comp);
-      }
+      const plan = linePlan(comp, convoTokens);
+      const earlier = canGiveWay(comp) && (!plan.ready || convoTokens - plan.weight > comp.target);
+      const made = await makeRoom(comp, convoTokens, "line", plan.ready ? plan.keep : null, earlier);
+      if (made === "cut") return endCut();
+      let held = measureConvo(comp);
       if (over(held)) {
         const cleared = clearOlder(comp);
         if (cleared) {
@@ -4014,7 +4000,7 @@ async function loopTurn(a, ctl) {
         }
         // The same order as at the line (HarnessV4_Tasks C33): the earlier turns first where they are the bigger
         // part; the steps fold too unless that brought the conversation back under its line.
-        const made = earlierIsBigger(a.compact) ? await compactEarlier(a.compact, "overflow") : "none";
+        const made = earlierIsBigger(a.compact) ? await makeRoom(a.compact, measureConvo(a.compact), "overflow", null, true) : "none";
         if (made === "cut") return endCut();
         const under = made === "compacted" && a.compact.usable > 0 && measureConvo(a.compact) < a.compact.usable;
         const second = under ? "little" : await foldWork(a.compact, "overflow");

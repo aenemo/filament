@@ -4867,7 +4867,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const pausedAt = answersLoop ? Number(parked?.at) || 0 : 0;
       /**
        * Room in the whole chat in the middle of this turn (HarnessV4_Tasks C33): Filament's own loop found its
-       * conversation at the line, the earlier turns the bigger part of it. They give way by the session's own method
+       * conversation at the line, with earlier turns above the landing. They give way by the session's own method
        * and writer, as at a send — a summary that fails, or that the person lets go, gives way to fold — and the turn
        * is composed again: the loop takes every message ahead of its own from that composition — ahead of the reply that
        * asked, for a turn that answers a pause (`aheadOf`). Said on the turn's lock while it runs, with the compaction's
@@ -4875,7 +4875,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
        * nothing was made.
        * @type {NonNullable<import("../pipeline/context.js").PreParsed["earlier"]>}
        */
-      const earlier = async () => {
+      const earlier = async (writer) => {
         const method = compactionSettingsOf(eff).method;
         live.skip = new AbortController();
         const skip = live.skip.signal;
@@ -4887,7 +4887,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           made = await compactor.run({
             chain, doc: eff, turns: adapted, compactions, sessionModel: inner, window, measure: composeWith.measure, trigger: "line", signal: live.cancel.signal, root: loopRootOf(chain),
             ...(operation ? transferWrite(chain, operation, "The request needs more room") : {}),
-            skip, fallback: true, job: progress.job, onStep: progress.onStep,
+            live: writer, skip, fallback: true, job: progress.job, onStep: progress.onStep,
           });
           progress.landed(made);
         } finally {
@@ -4895,7 +4895,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           live.skip = null;
           if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, null);
         }
-        if (!made.ok) return { error: made.error };
+        if (!made.ok) return { error: made.error, covered: made.covered || !copyWindow(adapted, compactions).inWindow.length };
         compactions = compactionsOf(chain.id);
         // A turn that goes on after its failed try holds the try as its own work: the earlier turns give way, never it.
         adapted = adaptForCompose(historyOf(modelTurns(chain.id)), eff, chain, compactions, { loop: !agentUp });

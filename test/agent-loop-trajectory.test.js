@@ -141,12 +141,22 @@ test("the provider's count keeps a long turn and its earlier history below the l
   const starts = /** @type {number[]} */ ([]);
   const counts = /** @type {number[]} */ ([]);
   const folds = /** @type {any[]} */ ([]);
+  const writing = new Set();
+  let simultaneous = false;
   const out = await runAgentTurn(args({
     messages: [{ role: "user", content: "older" }, { role: "assistant", content: text(217000) }, { role: "user", content: "go" }],
     compact: {
       window: 1000000, usable, fixed, factor, target: usable / 2, source: "operator",
-      earlier: async () => ({ fromTurn: 1, toTurn: 1, method: "summary", note: "summarized", history: [{ role: "user", content: "older" }, { role: "assistant", content: "Summary." }] }),
-      summarize: async () => ({ text: "Progress.", by: "m" }),
+      earlier: async () => {
+        writing.add("history");
+        await new Promise(resolve => setImmediate(resolve));
+        simultaneous = writing.has("work");
+        return { fromTurn: 1, toTurn: 1, method: "summary", note: "summarized", history: [{ role: "user", content: "older" }, { role: "assistant", content: "Summary." }] };
+      },
+      summarize: async () => {
+        writing.add("work");
+        return { text: "Progress.", by: "m" };
+      },
     },
     call: async ({ body }) => {
       const input = Math.ceil(1.07 * (fixed + estimateBodyTokens(body, "conversation", factor)));
@@ -167,6 +177,8 @@ test("the provider's count keeps a long turn and its earlier history below the l
   assert.ok(Math.max(...counts) < usable, "largest provider request: " + Math.max(...counts));
   assert.ok(folds.some(f => f.earlier) && folds.some(f => f.toRound));
   assert.equal(folds[0].round, folds[1].round);
+  assert.equal(simultaneous, true);
+  assert.equal(folds.filter(f => f.earlier).length, 1);
   assert.ok(counts[folds[0].round] <= usable / 2);
 });
 

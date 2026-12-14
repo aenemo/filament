@@ -53,6 +53,10 @@ export const FORK_MIN_TOKENS = writtenTokens(2048);
 
 /** The instruction a fork of the session's own warm request gets, as its newest user text: the summary's shape. */
 export const FORK_SUMMARY_INSTRUCTION = `[Filament: this conversation has reached its compaction line. Write its compaction summary now: a later model continues the work from your summary alone, in place of everything above — the summary an earlier compaction left at the start included.\n\n${SUMMARY_SHAPE}\n\nDo not call any tool: answer with the analysis and the summary only.]`;
+/** @param {number} messages */
+export const earlierForkInstruction = messages =>
+  `[Filament: summarize only the completed turns (the first ${messages} messages), including any previous summary. Leave out the current request and all its work. That work stays with the current turn.\n\n${SUMMARY_SHAPE}\n\nDo not call any tool: answer with the analysis and the summary only.]`;
+
 /** What a fork's summary costs beyond the cached conversation: the instruction itself, written once. */
 export const FORK_INSTRUCTION_TOKENS = estimateTokens(FORK_SUMMARY_INSTRUCTION);
 
@@ -80,6 +84,7 @@ export const roundsForkInstruction = (keep, door = "line") =>
  *   tools and the new message aside
  * @typedef {(o: { turns: any[], compactions: any[] }) => Promise<Measure>} MeasureFn
  * @typedef {{ state: "warm" | "cold" | "uncached" | "none", leftMs: number, tokens: number, model: string | null, thinking?: number | null } | null} CacheState
+ * @typedef {{ cache: CacheState, write: (signal: AbortSignal | null) => Promise<{ text: string } | { error: string } | null> }} LiveSummary
  * @typedef {{ model: string, fork: boolean, why: string, cost: number | null, listCost: number | null, agent?: true }} Writer
  * @typedef {{ cost: number | null, listCost: number | null }} Priced
  * @typedef {{ model: string, write: (instruction: string, signal: AbortSignal | null) => Promise<import("../../core/ports.js").AgentSummary> }} SelfWriter
@@ -395,9 +400,9 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
    * brings back after it is read from there (`backAfter`), with the chain's task graph. `held` is what a coding agent's
    * context holds (HarnessV3-ACP AC5-3): the session is weighed by it, not by the composition, which only seeds the
    * fresh agent session a compaction starts — what each method's `after` is.
-   * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, root?: string | null, held?: number | null }} o
+   * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, root?: string | null, held?: number | null, live?: LiveSummary | null }} o
    */
-  async function weigh({ chain, doc, turns, compactions, sessionModel, window, measure, root = null, held = null }) {
+  async function weigh({ chain, doc, turns, compactions, sessionModel, window, measure, root = null, held = null, live = null }) {
     const set = compactionSettingsOf(doc);
     const cfg = config.get();
     const win = Number(window) > 0 ? Number(window) : null;
@@ -444,12 +449,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
       ? (await measure({ turns, compactions: [...compactions, { from_turn: head ? Number(head.from_turn) || 1 : fromN, to_turn: last.n, kind: "pending", text: filler(summaryOut), attached: backAfter(last.n).text || null }] })).sent
       : cur.sent;
 
-    const cache = /** @type {CacheState} */ (subagents?.cacheOf?.(chain.id) || null);
+    const cache = live ? live.cache : /** @type {CacheState} */ (subagents?.cacheOf?.(chain.id) || null);
     // Whether a fork of the warm cache could write the summary at all: the kept request, the newest turn's answer after
     // it and the instruction must leave a summary's room under the window, above the kept thinking budget — the fit
     // the fork itself is held to (subagents.js `forkCall`). Warm but too full is said as such, and priced as what
     // would really run: the transcript call.
-    const forkRequest = cache ? (Number(cache.tokens) || 0) + (last?.final ? estimateTokens(textOfMessage(last.final)) : 0) + FORK_INSTRUCTION_TOKENS : 0;
+    const forkRequest = cache ? (Number(cache.tokens) || 0) + (!live && last?.final ? estimateTokens(textOfMessage(last.final)) : 0) + FORK_INSTRUCTION_TOKENS : 0;
     const forkRoom = cache?.state === "warm" ? fittedMaxTokens({ window: win, request: forkRequest, cap: outputCeiling(cfg, cache.model || sessionModel), floor: FORK_MIN_TOKENS, thinking: Number(cache.thinking) || 0 }) : null;
     const writers = writerFor({ doc, sessionModel, cache: forkRoom != null ? cache : null, transcriptTokens: wholeTokens, outTokens: summaryOut });
     /**
@@ -601,12 +606,18 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
    * (compaction.js `readTurn`) from the start. `job` names the compaction each call is part of, and `onStep` hears where it is (§5.1
    * item 3).
    * @param {{ chain: any, list: any[], lead: string | null, whole: boolean, writer: Writer, window?: number | null, signal?: AbortSignal | null,
-   *   folded?: boolean, job?: string | null, onStep?: StepSink | null, transfer?: boolean }} o
+   *   folded?: boolean, job?: string | null, onStep?: StepSink | null, transfer?: boolean, live?: LiveSummary | null }} o
    * @returns {Promise<{ text: string, how: "fork" | "call" | "slices", model: string, calls?: number, folded?: true }>}
    */
-  async function writeSummary({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null, transfer = false }) {
+  async function writeSummary({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null, transfer = false, live = null }) {
     const cfg = config.get();
-    if (writer.fork && whole && subagents?.forkCall) {
+    if (writer.fork && whole && live) {
+      onStep?.({ message: `a fork of the running turn writes the earlier turns' summary (${writer.model})` });
+      const result = await live.write(signal);
+      if (signal?.aborted) throw new Error("the summary's call was stopped");
+      if (result && "text" in result && result.text) return { text: result.text, how: "fork", model: writer.model };
+      if (result && "error" in result) log("warn", `sessions: ${chain.id} live fork failed (${result.error}), summarizing the transcript instead`);
+    } else if (writer.fork && whole && subagents?.forkCall) {
       const last = list[list.length - 1];
       onStep?.({ message: `a fork of the session's own request writes the summary (${writer.model})` });
       const f = await subagents.forkCall(chain.id, FORK_SUMMARY_INSTRUCTION, {
@@ -669,17 +680,17 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
    * summary whose writer fails, falls silent or is let go gives way to fold, and without it one let go writes nothing
    * (the filament-agent plan's D6). `job` and `onStep` go to the summary's writer: its calls carry the job's id, and
    * it says its steps (HarnessV3-FailurePoints §5.1 item 3).
-   * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, held?: number | null, orFold?: boolean,
+   * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, held?: number | null, live?: LiveSummary | null, orFold?: boolean,
    *   trigger: "line" | "manual" | "resume", method?: string | null, signal?: AbortSignal | null, fallback?: boolean, skip?: AbortSignal | null,
    *   transfer?: ((model: string, self: boolean) => string | { message: string }) | null, guard?: (() => string | null) | null, root?: string | null, self?: SelfWriter | null, job?: string | null, onStep?: StepSink | null }} o
    * @returns {Promise<{ ok: true, method: Method, kind: string, id: number, fromTurn: number, toTurn: number, chars: number, before: number, after: number, model: string | null, how: string, note: string, learning: Learning | null }
    *   | { ok: false, method: Method | null, status: number, error: string, covered?: true }>} `covered`: a fold asked where every turn is
    *   folded already
    */
-  async function run({ chain, doc, turns, compactions, sessionModel, window, measure, trigger, method = null, signal = null, fallback = false, skip = null, guard = null, transfer = null, root = null, held = null, orFold = false, self = null, job = null, onStep = null }) {
+  async function run({ chain, doc, turns, compactions, sessionModel, window, measure, trigger, method = null, signal = null, fallback = false, skip = null, guard = null, transfer = null, root = null, held = null, live = null, orFold = false, self = null, job = null, onStep = null }) {
     // What the folder holds, read while the summary is written: the block after it says it.
     const reading = stillOpen?.refresh?.(chain.id) ?? null;
-    const { plan: p, work } = await weigh({ chain, doc, turns, compactions, sessionModel, window, measure, root, held });
+    const { plan: p, work } = await weigh({ chain, doc, turns, compactions, sessionModel, window, measure, root, held, live });
     const asked = self ? "summary" : method || p.method;
     if (!COMPACTION_METHODS.includes(asked)) return { ok: false, method: null, status: 400, error: `"${asked}" is not a compaction method` };
     let m = /** @type {Method} */ (asked);
@@ -769,7 +780,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
       if (self) onStep?.({ message: `${self.model} writes the summary of its own session` });
       w = self
         ? await selfSummary(self, writing)
-        : await writeSummary({ chain, list, lead: work.lead, whole: true, writer: /** @type {Writer} */ (writer), window: p.window, signal: writing, folded: work.folded, job, onStep, transfer: !!transfer });
+        : await writeSummary({ chain, list, lead: work.lead, whole: true, writer: /** @type {Writer} */ (writer), window: p.window, signal: writing, folded: work.folded, job, onStep, transfer: !!transfer, live });
     } catch (/** @type {any} */ e) {
       if (signal?.aborted) return { ok: false, method: m, status: 409, error: "stopped before anything was written" };
       if (skip?.aborted) return letGo();

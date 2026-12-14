@@ -70,7 +70,7 @@ before(async () => {
     try { prompt = estimateBodyTokens(b, "request"); } finally { measuringProvider = false; }
     const usage = b.model === "fresh-model" ? { input_tokens: prompt, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } :
       { ...USAGE, input_tokens: prompt - USAGE.cache_read_input_tokens - USAGE.cache_creation_input_tokens };
-    if (sysOf(b).includes("compaction summaries") || /^\[Filament: this turn has reached the compaction line\./.test(lastText(b.messages?.at(-1)))) {
+    if (sysOf(b).includes("compaction summaries") || /^\[Filament: (this turn has reached the compaction line\.|summarize only the completed turns)/.test(lastText(b.messages?.at(-1)))) {
       summaries.push(b);
       return answer([{ type: "text", text: "<summary>\nSUMMARY-OF-EARLIER-ROUNDS\n</summary>" }], "end_turn", usage);
     }
@@ -169,10 +169,19 @@ test("a turn weighs its history by what the composition kept, and sends and deci
   // the request before ended at (shaping.js `applyCache`), a new block, as the newest message's marked block is.
   const second = await stringified((v) => !v.cache_control && ((v.type === "tool_use" && /^h_/.test(v.id)) || (v.type === "tool_result" && /^h_/.test(v.tool_use_id))), () => turnOf(reused));
   assert.equal(second.n, 0, "the second turn stringified no call or result of the history");
-  assert.equal(first.value.summaries.length, 1, "the loop's fold at the line ran");
+  assert.equal(first.value.summaries.length, 2, "both parts fold at the line");
+  const earlier = first.value.summaries.find(b => lastText(b.messages.at(-1)).includes("summarize only the completed turns"));
+  const work = first.value.summaries.find(b => lastText(b.messages.at(-1)).includes("this turn has reached"));
+  assert.ok(earlier && work, "both writers forked the warm request");
+  assert.deepEqual(earlier.messages.slice(0, -1), work.messages.slice(0, -1));
+  const bytes = messages => JSON.stringify(messages, (key, value) => key === "cache_control" ? undefined : value);
+  assert.equal(bytes(earlier.messages.slice(0, -2)), bytes(first.value.rounds[1].messages));
+  assert.equal(first.value.rec.view.compactions.length, 1);
+  assert.equal(first.value.rec.view.compactions[0].toTurn, 3);
   assert.equal(first.value.rounds.length, 3);
   assert.deepEqual(second.value.rounds, first.value.rounds, "the same requests, round by round");
-  assert.deepEqual(second.value.summaries, first.value.summaries, "the same fork of the conversation for the fold");
+  const byInstruction = requests => requests.slice().sort((a, b) => lastText(a.messages.at(-1)).localeCompare(lastText(b.messages.at(-1))));
+  assert.deepEqual(byInstruction(second.value.summaries), byInstruction(first.value.summaries), "both simultaneous forks match byte for byte");
   assert.ok(first.value.rec?.context?.estimate > 0);
   assert.deepEqual(second.value.rec?.context, first.value.rec?.context, "the same start estimate, line and verdict");
   assert.ok(first.value.rec?.changes?.some((/** @type {string} */ c) => /compacted rounds 1–1 of this turn at the compaction line.*→/.test(c)), "the fold's figures are said");
@@ -184,7 +193,7 @@ test("a turn weighs its history by what the composition kept, and sends and deci
 test("the fold's fork sends the loop's blocks by the names its rounds sent them by: the front door weighs none of them again", async () => {
   const id = await chat();
   const own = await stringified((v) => v.type === "tool_use" && v.id === "r1", () => turnOf(id));
-  assert.equal(own.value.summaries.length, 1, "the loop's fold at the line ran");
+  assert.equal(own.value.summaries.length, 2, "both writers use the loop's blocks");
   assert.ok(own.value.summaries[0].messages.some((/** @type {any} */ m) => Array.isArray(m.content) && m.content.some((/** @type {any} */ c) => c?.type === "tool_use" && c.id === "r1")), "the fork carries the turn's own call");
   // The second round sent it, not the newest block (which the cache's marker makes a new one): weighed there by its name.
   assert.equal(own.n, 2, "the turn's own call, weighed from its bytes by the loop's keeper and once at the front door");
@@ -197,7 +206,7 @@ test("each round and the fold's fork are weighed at the front door as a fresh co
   let replies = 0;
   for (let c = 0; c < 2; c++) {
     const t = await turnOf(await chat("fresh-model"));
-    assert.equal(t.summaries.length, 1, "the loop's fold at the line ran");
+    assert.equal(t.summaries.length, 2, "the earlier turns and the work both fold");
     replies += t.rounds.length + t.summaries.length;
   }
   const learned = calibSnapshot().find((e) => e.key === calibKey("m", "fresh-model"));
