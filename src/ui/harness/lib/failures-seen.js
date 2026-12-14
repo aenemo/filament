@@ -1,8 +1,5 @@
 // @ts-check
-// The failures the person has seen. A failed or cut-off agent of the main agent's needs you in Now until its thread was
-// opened in the Agents tab, where its Retry is, since it failed (the Designer's answer of 10-26, on the owner's words:
-// "show some indicator if it fails so that owner can go and retry"). Kept by this browser, as the agents' closed cards
-// are (E37), by the thread and its try: a retry that fails again is a new try, and needs you again.
+// Now keeps a failure of your own launch until you open its thread. A retry that fails is a new try.
 import { answerKey } from "./side.js";
 
 const KEY = "harness.failuresSeen";

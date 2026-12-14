@@ -90,13 +90,11 @@ test("the mark is the page's: a chat open behind a Space is not marked in Now, a
   assert.deepEqual(marked(), ["Release notes"]);
 });
 
-// (fails before: yes — the owner's words of 10-26: a failed agent of the main agent's was said nowhere outside its chat,
-// and a chat's threads were read only while a run of theirs stood in the runs list)
-test("a failed agent of the main agent's needs you until seen, read on after its run left the list; a press opens its thread", async () => {
+test("only your own failed launch needs you until seen, even alongside a failed helper in the same chat", async () => {
   const t = Date.now();
   const failed = { id: "f1", origin: "agent", status: "failed", card: { tag: "helper", name: "Helper" }, description: "Check the tests", startedAt: t - 90_000, progress: null, exchanges: [{ description: "Check the tests", startedAt: t - 90_000, endedAt: t - 30_000, outcome: { report: "", stoppedBy: null, failure: { said: "the connection was reset" } } }] };
   /** @param {string} p */
-  const call = async (p) => (p.startsWith("/sessions/c1/subagents") ? { subagents: [failed] } : { events: [] });
+  const call = async (p) => (p.startsWith("/sessions/c1/subagents") ? { subagents: [failed, { ...failed, id: "mine", origin: "owner" }] } : { events: [] });
   const seen = new Set();
   /** @type {[string, string | null][]} */
   const opened = [];
@@ -106,12 +104,12 @@ test("a failed agent of the main agent's needs you until seen, read on after its
   assert.equal(now.needs, 1);
   assert.match(textOf(row()), /^Helper · for Fix the rail\|filament\|failed: the connection was reset\|1m$/);
   row().attrs.onclick();
-  assert.deepEqual(opened, [["c1", "f1"]]);
+  assert.deepEqual(opened, [["c1", "mine"]]);
   // Its run gone from the list: the chat's threads are kept, read on its quiet half minute, and it still needs you.
   await now.update([]);
   assert.equal(now.needs, 1);
   // Seen in the Agents tab: it goes, and with no run of the chat's in the list its threads are let go.
-  seen.add("f1");
+  seen.add("mine");
   now.refresh();
   assert.equal(now.needs, 0);
   await now.update([]);

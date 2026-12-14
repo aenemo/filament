@@ -9,7 +9,7 @@
 // yours marked — are lines under its row, in the order they started ("· 2 agents" on it), and the row stays under
 // Working while they work on after its turn (the Designer's answers of 10-26 and 10-27, on the owner's words: "when i
 // fire a side agent myself, that should also show as a child of the session"). One that asks you leaves the lines for a
-// row of its own until it is answered; one that failed or was cut off needs you until its thread is opened in the
+// row of its own until it is answered. A failed launch of yours needs you until its thread is opened in the
 // Agents tab, where its Retry is. A row only names what to open: nothing here answers, starts or sends. In the left bar
 // a chat stands in Now or in its project, never in both (`placeChats`), and one that stays a while with nothing at work
 // is `stayRow`'s.
@@ -250,11 +250,14 @@ export function chainsWithThreads(runs) {
  */
 export const behindItsRun = (t, runs) => t?.status === "running" && !t.progress?.check && !!t.runId && runs.some((r) => r.id === t.runId && r.endedAt != null);
 
+/** @param {string} origin */
+const startedByYou = (origin) => origin === "owner" || origin === "command";
+
 /**
  * Whether a thread has a row under Needs you (`nowRows`): one you started, or one that started by itself, or a past
  * team's worker (its lead gone), that asks you or whose changes wait for your Apply. @param {any} r
  */
-const threadNeedsYou = (r) => !isGuest(r) && needsYou(r) && (r.origin === "owner" || r.origin === "command" || r.origin === "self" || !!r.team);
+const threadNeedsYou = (r) => !isGuest(r) && needsYou(r) && (startedByYou(r.origin) || r.origin === "self" || !!r.team);
 
 /**
  * The chats Now reads on though no sub-agent's run of theirs is in the runs list now (the owner's of 10-28): one with a
@@ -343,8 +346,7 @@ export function nowRows(o) {
   const row = (chain, r) => ({ key: `chat:${chain}`, chain, thread: null, group: "works", title: facts(chain).title, project: facts(chain).project, where: (!r.thread && facts(chain).where) || null, apart: (!r.thread && facts(chain).apart) || null, from: (!r.thread && facts(chain).from) || "", ...(!r.thread && facts(chain).threadOf ? { threadOf: facts(chain).threadOf } : {}), fact: "", tone: "", icon: "messageSquare", tile: "model", model: "", at: 0, under: [], ranOn: facts(chain).ranOn || null, ...r });
 
   // Each chat's threads, by what they need: one that asks you gets a row — yours, a self-started one's, a past team's
-  // worker's, its lead gone —; the agents at work for it, the main agent's and yours, are lines under its row; one whose
-  // failure you have not seen needs you.
+  // worker's, its lead gone. Running agents sit under their chat. Only failures of your own launches need you.
   /** @type {Map<string, any[]>} */
   const crews = new Map();
   // Each chat's flows at work (the owner's of 10-28): one that asks you needs you; the rest keep it at work.
@@ -363,7 +365,7 @@ export function nowRows(o) {
     };
     for (const r of list) {
       if (isGuest(r)) continue;
-      const yours = r.origin === "owner" || r.origin === "command";
+      const yours = startedByYou(r.origin);
       const mine = yours || (r.origin === "self" && needsYou(r));
       if (r.status === "running" && !r.team && (r.origin === "agent" || (yours && !needsYou(r)))) agents.push(r);
       const failed = agentFailure(r);
@@ -567,19 +569,22 @@ function agentName(r) {
   return what && what !== who ? `${who} · ${what}` : who;
 }
 
-/** Whose agents' failures need you: the main agent's, and those you asked yourself — in Start…, or by a command. */
-const FAILS_FOR_YOU = Object.freeze(new Set(["agent", "owner", "command"]));
+/** A follow-up can change hands. “Report to me” gives the person this attempt's result.
+ * @param {any} r @returns {string | null} */
+export function failureOwner(r) {
+  if (r?.status !== "failed" && r?.status !== "aborted") return null;
+  const last = r.exchanges?.at(-1);
+  const by = last?.by ?? r.origin;
+  return by === "agent" && r.aside && last?.delivery === "held" ? "owner" : by;
+}
 
 /**
- * Where an agent ended in a way that needs you (the Designer's answer of 10-26; yours too since 10-26): failed, or cut
- * off, never by a stop — the person's, the main agent's, or its turn's, which cut it with `stoppedBy` — and never at a
- * budget, where it stopped as told. Said with its failure's own short words. A past team's worker's was its lead's, a graph
- * task's its graph's, which sends it back, and one that started by itself is left to its next start. Null where it
- * needs nothing.
+ * A failure that needs you in Now or Still open. Tasks and teams keep their own recovery paths.
  * @param {any} r @returns {string | null}
  */
 export function agentFailure(r) {
-  if (!FAILS_FOR_YOU.has(r?.origin) || r.team || r.task || (r.status !== "failed" && r.status !== "aborted")) return null;
+  const by = failureOwner(r);
+  if (!by || !startedByYou(by) || r.team || r.task) return null;
   const out = r.exchanges?.at(-1)?.outcome || null;
   if (out?.stoppedBy) return null;
   const cut = r.status === "aborted" || !!r.cut;

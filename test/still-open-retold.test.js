@@ -414,8 +414,10 @@ test("the chat's status: a change that waits for the agent and a failure you hav
   const row = (/** @type {string} */ id, /** @type {Record<string, any>} */ over) => ({ id, origin: "agent", status: "done", description: id, card: { tag: "helper", name: "Helper" }, team: null, task: null, aside: false, work: null, exchanges: [{ description: id, outcome: { failure: { said: "the provider refused" } } }], ...over });
   const rows = [
     row("sa_w", { work: { pending: 2 } }),
-    row("sa_f", { status: "failed" }),
-    row("sa_seen", { status: "failed" }),
+    row("sa_f", { origin: "owner", status: "failed" }),
+    row("sa_seen", { origin: "command", status: "failed" }),
+    row("sa_helper", { status: "failed" }),
+    row("sa_cut", { status: "aborted", cut: true }),
     row("sa_r", { status: "running", work: { pending: 1 } }),
     row("sa_a", { aside: true, work: { pending: 1 } }),
     row("sa_t", { task: "t1", work: { pending: 1 } }),

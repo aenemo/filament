@@ -40,6 +40,27 @@ const command = (id, line) => ({ id, command: "npm test", cwd: "C:\\work\\app", 
 const turn = { phase: "running", startedAt: T0, round: 1, error: "" };
 /** What each press did. @type {string[]} */
 const did = [];
+
+test("floating status leaves failed helpers in the conversation, even beside a running agent", () => {
+  for (const mode of ["expanded", "auto"]) {
+    place = mode;
+    const p = sp.createStatusPanel(io);
+    const el = /** @type {any} */ (p.el);
+    doc.document.body.append(el);
+    try {
+      const failed = agent("s1", "Failed helper", { status: "failed" });
+      p.set({ subagents: [failed] });
+      assert.ok(el.classList.contains("hidden"));
+      p.set({ subagents: [failed, agent("s2", "Still running"), agent("s3", "My launch", { origin: "owner", status: "failed" })] });
+      assert.equal(agentRow(el, "Failed helper").row, null);
+      assert.ok(agentRow(el, "Still running").row);
+      assert.ok(agentRow(el, "My launch").row);
+    } finally {
+      el.remove();
+      place = "composer";
+    }
+  }
+});
 /** @type {any} */
 const io = {
   onOpenPlan() {},

@@ -36,7 +36,7 @@ import { agentTaskRows, agentTasksWord } from "../lib/agent-tasks.js";
 import { commandRows, commandsWord } from "../lib/commands.js";
 import { DROP_AGAIN_TITLE, cancelTitle, comeBackClock, comeBackFact, comeBackIn, comeBackRow, comeBackTitle, comeBackWord, idleWakeFact, idleWakeRow, wakeAgainClock, wakeAgainFact, wakeAgainLeft, wakeAgainTitle, wakeAgainWhen } from "../lib/come-back.js";
 import { yourAsk } from "../lib/agent-words.js";
-import { agentFailure } from "../lib/now.js";
+import { agentFailure, failureOwner } from "../lib/now.js";
 import { failureSeen } from "../lib/failures-seen.js";
 import { agoShort } from "../../lib/format.js";
 import { branchWords, placeName } from "../lib/labels.js";
@@ -100,12 +100,8 @@ const errorWords = (text) => {
 const counted = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /**
- * What is still open in the chat past what runs (the owner's plan of 11-02, Phase 4): its sub-agents whose change waits
- * for its agent to apply (`waits`) — as the registry's `openWork` says them to the agent — and those that failed or were
- * cut off whose thread you have not opened since (`failed`, lib/now.js `agentFailure`, as Now says one; the agent is told
- * of those since its chat's newest summary, a cut of its own). Never the person's own kept aside, a graph task's, one
- * that started by itself, or a worker of a team, whose work was its lead's (before teams became orchestrators). Those
- * at work, the agent's own tasks and the commands have their own sections.
+ * Changes waiting for the agent to apply (`waits`) and unseen failures of your own attempts (`failed`).
+ * Results kept aside, graph tasks, self-started agents and team workers have their own destinations.
  * @param {readonly any[]} rows  the chat's sub-agents, as the page lists them @param {(r: any) => boolean} [seen]
  * @returns {{ row: any, fact: string, tone: "warn" | "error", kind: "waits" | "failed" }[]}
  */
@@ -669,7 +665,7 @@ export function createStatusPanel(cb) {
   /** @type {string} */
   let mode = prefs.get("statusPanel") || "composer";
   let expanded = mode === "expanded";
-  /** @type {any} */
+  /** @type {StatusModel} */
   let model = {};
   /** Running sub-agents — and the agent's own tasks — at the last look: Auto expand opens the card when one more
    *  starts, not on every repaint. */
@@ -701,7 +697,11 @@ export function createStatusPanel(cb) {
   function paint() {
     // The branch alone is the header's to name (beside the folder); the capsule opens for work in flight, and for a
     // come-back or Filament's try again that waits.
-    const has = floats(mode) && !!(model.goal || model.plan?.length || model.subagents?.length || model.agentTasks?.tasks.length || model.commands?.length || model.terminals?.length || model.comeBack || model.wakeAgain);
+    const floating = floats(mode);
+    const rows = floating && model.subagents || [];
+    const agents = rows.filter((r) => failureOwner(r) !== "agent");
+    const open = stillOpenRows(rows);
+    const has = floating && !!(model.goal || model.plan?.length || agents.length || open.length || model.agentTasks?.tasks.length || model.commands?.length || model.terminals?.length || model.comeBack || model.wakeAgain);
     el.classList.toggle("hidden", !has);
     el.classList.toggle("expanded", expanded && mode !== "collapsed");
     ticker.set(has && expanded && mode !== "collapsed" && !!model.commands?.length);
@@ -715,14 +715,13 @@ export function createStatusPanel(cb) {
       const done = model.plan.filter((/** @type {any} */ p) => p.status === "done").length;
       bits.push(`${done}/${model.plan.length}`);
     }
-    if (model.subagents?.length) {
-      const running = model.subagents.filter((/** @type {any} */ r) => r.status === "running").length;
-      const n = running || model.subagents.length;
+    if (agents.length) {
+      const running = agents.filter((r) => r.status === "running").length;
+      const n = running || agents.length;
       bits.push(`${n} agent${n === 1 ? "" : "s"}${running ? " running" : ""}`);
     }
     if (model.agentTasks?.tasks.length) bits.push(agentTasksWord(model.agentTasks.tasks));
     if (model.commands?.length) bits.push(commandsWord(model.commands));
-    const open = stillOpenRows(model.subagents || []);
     if (open.length) bits.push(`${open.length} still open`);
     if (model.wakeAgain) bits.push(wakeAgainFact(model.wakeAgain));
     if (model.comeBack) bits.push(comeBackWord(model.comeBack));
@@ -736,7 +735,7 @@ export function createStatusPanel(cb) {
     const sections = [];
     if (model.goal) sections.push(goalSection(cb, model.goal, body));
     if (model.plan?.length) sections.push(planSection(cb, model.plan, model.turn?.phase === "running"));
-    if (model.subagents?.length) sections.push(subagentsSection(cb, model.subagents, model.subagentsQueued || 0));
+    if (agents.length) sections.push(subagentsSection(cb, agents, model.subagentsQueued || 0));
     if (model.agentTasks?.tasks.length) sections.push(agentTasksSection(cb, model.agentTasks));
     if (model.commands?.length) sections.push(commandsSection(cb, model));
     if (model.idleWake) sections.push(idleWakeSection(model.idleWake));

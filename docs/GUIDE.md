@@ -3576,11 +3576,12 @@ asks you something or waits for your yes, a message a card stopped before it was
 message?* — nothing ran, so it never reads as finished; **Not now** gives the message back to the box and the chat goes
 home to its project, open or not; **Compact and send** moves it under **Working**, *making room*, until its turn
 starts), a turn that stopped on an error (the line says why), a thread of yours on the
-side that asks you, and an agent your agent started — or one you asked yourself, in New agent or with `/subagent` — that
-failed or was cut off (*Reviewer · for Fix the login bug*, in red: *failed: the connection was reset*) — pressing it
+side that asks you, and a failed or interrupted agent you started, retried or asked to **Report to me**.
+Pressing the failure (*Reviewer · for Fix the login bug*, in red: *failed: the connection was reset*)
 opens its chat with its thread in a tile beside it (over the chat where the window has no room for the panes), where
 **Retry** is, and the row goes once that thread is opened there or in the Agents tab (or once it runs again); a second
-failure brings it back. Any agent's line under a chat in Now opens the same way: its chat, the thread beside it. One stopped by you, by your agent or at a budget needs nothing of you,
+failure brings it back. When your agent runs a helper, it receives any failure and can follow up. The failure stays
+on the helper’s card in the conversation and scrolls with it. Any agent's line under a chat in Now opens the same way: its chat, the thread beside it. One stopped by you, by your agent or at a budget needs nothing of you,
 nor does one that started by itself; a graph task is its graph's. **Working**: each chat whose agent runs, with its round and
 what it does now ("round 75 · running npm test"), and what works for a chat shows under it, a line each under its row in the order they started: the agents your
 agent started (*Explorer · Find every caller of login()*), and those you started yourself — marked **yours**. A chat whose turn is over
@@ -6587,7 +6588,7 @@ but its screenshots are files in the temp folder, outside the project, which the
   the clock), *Working | 2 agents · 1 task* once
   the turn is over and its agents still work, *Stopped* with the error's first words when the newest turn failed, and
   in grey *Still open | 2* when nothing else shows: a sub-agent's change that waits for the agent to apply it, or a
-  sub-agent that failed and whose thread you have not opened yet (its title says which).
+  sub-agent you started or retried that failed and whose thread you have not opened yet (its title says which).
   Press it for the goal, the plan, the agents at work, the coding agent's own tasks, the commands, what is **Still
   open** — a row each that opens its thread —, the changes and the terminals,
   with **Open Agents** at its foot. **Appearance › Chat

@@ -22,18 +22,17 @@ transcript and the chat's settings.
 
 ## The left bar
 
-- **New chat** is at the top. **Now** groups **Needs you** (asks, cards, errors, failed agents), **Working**
-  (running chats, rounds and agents) and **Done** (latest three, **Earlier**, **Clear**). Alt+N opens the
-  first needing you. Rows only open items. Each shows its maker's mark and colour, with spinning marks
-  for active agents. Chats and indented threads count once at their highest priority. Click *12 finished*
-  to expand seen threads. Collapse **Now** to a count that survives reloads. Chats keep their project
-  marks. When idle it reads “Nothing running · 2 finished today”.
+- **New chat** tops the bar. **Now** groups **Needs you** (asks, cards, chat errors, failures of agents the person
+  started, retried or took over), **Working** (chats, rounds, agents) and **Done** (latest three, **Earlier**,
+  **Clear**). Alt+N opens the first request. Handle your helpers’ failures yourself. Their cards scroll with the chat.
+  Rows only open items. Active
+  agents’ marks spin. Chats keep project marks and count once with their threads at the highest priority.
+  Collapse **Now** to a count across reloads. Idle reads “Nothing running · 2 finished today”.
 - **Pinned**, then **Projects** (the **+** adds one; the filter groups by project or time: *Now on top*, *Show
-  archived*, *Rounds and agents*). A chat's row leads with the mark of the maker whose model answered it (no known
-  model: the chat glyph; a maker with no mark: its first letter in a frame; a Claude model: Claude's spark), each in
-  the row's tone. A ring turns round it while a turn runs;
-  one dot in its corner: waits for you (orange), its last turn failed (red), finished since you looked (blue, its name
-  bold). Hover to **Pin**. A lead shows its thread count and marks. Use its chevron or → to open, ← to fold
+  archived*, *Rounds and agents*). Rows show the model maker’s mark (Claude’s spark, a framed initial if no mark,
+  chat glyph if unknown). A ring spins during turns. The dot is orange when waiting for you, red on failure,
+  blue with a bold name when newly finished. Hover to **Pin**. A lead shows its thread count and marks.
+  Use its chevron or → to open, ← to fold
   (two levels, saved across reloads). Finished, seen threads fold into one row like *12 finished*. Press it or
   use its chevron or arrow keys. Running, waiting, failed or unread threads each keep a row.
 - Hover half a second in Projects, Pinned or Now for the chat's model, runner, account and fullest window,

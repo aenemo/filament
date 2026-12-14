@@ -351,10 +351,7 @@ describe("the left bar's parts", () => {
   });
 });
 
-// The owner's words of 10-26: "have it show up as a child … the way team worker shows up and make it disappear when the
-// agent sends it's envelope after finishing up or show some indicator if it fails so that owner can go and retry" — as
-// the Designer answered it.
-describe("Now: the main agent's own agents", () => {
+describe("Now: sub-agents", () => {
   /** One of the main agent's agents, started `ago` ms before now. @param {string} id @param {number} ago @param {Record<string, any>} [over] */
   const mine = (id, ago, over = {}) => agentRow(id, { origin: "agent", status: "running", startedAt: NOW - ago, exchanges: [{ description: `Job ${id}`, startedAt: NOW - ago, endedAt: null, delivery: "auto" }], ...over });
   /** One that ended as `status` says, its try's outcome `outcome`. @param {string} id @param {string} status @param {any} outcome @param {Record<string, any>} [over] */
@@ -393,9 +390,30 @@ describe("Now: the main agent's own agents", () => {
     assert.deepEqual(groups({ runs, threads: new Map([["a", [ended("h1", "done", { report: "ok", stoppedBy: null })]]]) }).works, []);
   });
 
-  // (fails before: yes — a failure of theirs was said only on its card in the chat and its row in the Agents tab)
-  test("one that failed or was cut off needs you, in its failure's own words, until its try was seen; a stop, a budget, a team's worker and a graph task's do not", () => {
-    const threads = new Map([["a", [ended("f1", "failed", RESET), ended("f2", "aborted", { report: "", stoppedBy: null }), ended("f3", "aborted", { report: "", stoppedBy: null }, { cut: true }), ended("f4", "failed", { report: "", stoppedBy: null })]]]);
+  test("a failed or interrupted helper is the spawning agent's to handle and does not keep its chat in Now", () => {
+    const threads = new Map([["a", [ended("f1", "failed", RESET), ended("f2", "aborted", { stoppedBy: null }), ended("f3", "aborted", { stoppedBy: null }, { cut: true })]]]);
+    const g = groups({ threads });
+    assert.deepEqual([g.needs, g.works, g.done], [[], [], []]);
+    assert.deepEqual(chainsThatNeed(threads, () => false), []);
+  });
+
+  test("the latest attempt owns its failure, including a helper whose report you took over", () => {
+    const retry = (/** @type {string} */ origin, /** @type {string} */ by) => ended(by, "failed", RESET, {
+      origin, exchanges: [{ by: origin }, { by, outcome: RESET }],
+    });
+    const taken = ended("taken", "failed", RESET, { aside: true, exchanges: [{ by: "agent", delivery: "held", outcome: RESET }] });
+    const threads = new Map([["a", [retry("agent", "owner"), retry("agent", "command"), retry("owner", "agent"), taken]]]);
+    assert.deepEqual(groups({ threads }).needs.map((r) => r.thread).sort(), ["command", "owner", "taken"]);
+    assert.deepEqual(chainsThatNeed(threads, (r) => r.id !== "agent"), []);
+  });
+
+  test("one you started that failed or was cut off needs you, in its failure's own words, until its try was seen", () => {
+    const threads = new Map([["a", [
+      ended("f1", "failed", RESET, { origin: "owner" }),
+      ended("f2", "aborted", { report: "", stoppedBy: null }, { origin: "owner" }),
+      ended("f3", "aborted", { report: "", stoppedBy: null }, { origin: "owner", cut: true }),
+      ended("f4", "failed", { report: "", stoppedBy: null }, { origin: "owner" }),
+    ]]]);
     const g = groups({ threads });
     assert.deepEqual(g.needs.map((r) => [r.title, r.fact, r.tone, r.tile, r.thread, r.at]), [
       ["Builder · for Fix the rail", "failed: the connection was reset", "error", "agent", "f1", NOW - 30_000],
@@ -413,8 +431,10 @@ describe("Now: the main agent's own agents", () => {
       ended("s4", "stopped", { report: "", stoppedBy: "owner" }),
       ended("w1", "failed", RESET, { team: { name: "Architect", role: "Engineer" } }),
       ended("t1", "failed", RESET, { task: { id: "t1", review: false } }),
-    ])
+    ]) {
       assert.equal(agentFailure(r), null, r.id);
+      assert.equal(agentFailure({ ...r, origin: "owner" }), null, r.id);
+    }
     // Asked again, it works: a line under its chat, no longer a row of its own.
     const again = groups({ runs: [turn("r1", "a")], threads: new Map([["a", [mine("f1", 5_000)]]]) });
     assert.deepEqual([again.needs.length, again.works[0].under.map((u) => u.thread)], [0, ["f1"]]);
