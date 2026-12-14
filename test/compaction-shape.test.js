@@ -99,8 +99,7 @@ describe("AH-D9 step 1: the summary's shape", () => {
     assert.equal(SUMMARY_KEEPS, "Whatever else the summary holds, it keeps every rule, constraint, preference and correction the user gave on how to work, word for word: a later model keeps to them. Where the user's newest request calls for a next step, the summary names it with that request quoted word for word so the work does not drift from it.");
   });
 
-  // (fails before: yes — there was no summaryOfReply: a reply was stored as it came)
-  test("a refused slice ends the pass, and a legacy writer's notes stay out of the joined summary", async () => {
+  test("a refused slice ends the pass without a retry", async () => {
     const messages = [{ role: "user", content: "hello ".repeat(15000) }];
     let calls = 0;
     const refusal = new SummaryRefusal({ category: "reasoning_extraction" }, "refused", 0.04);
@@ -109,10 +108,14 @@ describe("AH-D9 step 1: the summary's shape", () => {
       throw refusal;
     } }), refusal);
     assert.equal(calls, 1);
+  });
+
+  test("plain excerpt replies preserve examples of complete and unfinished tags", async () => {
+    const messages = [{ role: "user", content: "hello ".repeat(15000) }];
+    const quoted = "- Example\n<summary>\nquoted body\n</summary>\n- Unfinished tag\n<analysis>\n" + "FACT ".repeat(300).trim();
     const { text } = await summarizeInSlices({ messages, windowTokens: 8000,
-      callModel: async () => "<analysis>NOTES</analysis>\n<summary>" + "FACT ".repeat(300) + "</summary>" });
-    assert.match(text, /FACT/);
-    assert.doesNotMatch(text, /NOTES|<summary>/);
+      callModel: async () => "  " + quoted + "\n" });
+    assert.ok(text.includes(quoted));
   });
 
   test("summaryOfReply keeps the summary and drops the notes; a reply without tags is kept whole", () => {

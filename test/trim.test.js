@@ -15,6 +15,7 @@ import {
   normalizeTrimPolicy, wordsInPieces, pieceChars, TRIM_DEFAULTS, COMPACTION_PROMPT_RE, DIGEST_PROMPT, trimPrompt, summaryFloor,
 } from "../src/services/trim.js";
 import { SCHEMAS } from "../src/core/schema.js";
+import { SummaryRefusal } from "../src/core/failure.js";
 import { Archive } from "../src/services/memory/archive.js";
 
 // A conversation of `turns` turns, each message roughly `chars` long, with a tool leg every `toolEvery` turns.
@@ -76,6 +77,22 @@ test("summarizeInSlices: no call carries a cap of its own, and a summary longer 
   assert.ok(pass.written >= 1, `summaries landed (${pass.written})`);
   assert.ok(!text.includes("capped by Filament"), "nothing was cut");
   assert.ok(text.includes("a decision and its reason. ".repeat(500).trim()), "the summary is in the text whole");
+});
+
+test("a rolling digest keeps quoted tags in the carried text and rethrows a refusal", async () => {
+  const opts = { messages: convo(200, { chars: 900 }), policy: { sliceSummaryTokens: 1200, digestCapFraction: 0.05 }, windowTokens: 8000, model: "cheap-1" };
+  const quoted = "<analysis>\n- The example tag was never closed";
+  const excerpt = "condensed fact ".repeat(107);
+  const { text } = await summarizeInSlices({ ...opts, callModel: async ({ system }) => system === DIGEST_PROMPT ? "  " + quoted + "\n" : excerpt });
+  assert.ok(text.includes(quoted));
+  const refusal = new SummaryRefusal({ category: "declined" }, "digest");
+  let digests = 0;
+  await assert.rejects(summarizeInSlices({ ...opts, callModel: async ({ system }) => {
+    if (system !== DIGEST_PROMPT) return excerpt;
+    digests++;
+    throw refusal;
+  } }), refusal);
+  assert.equal(digests, 1);
 });
 
 // (fails before: yes — an empty digest replaced every carried summary with nothing, and the pass went on without them)

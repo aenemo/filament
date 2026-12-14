@@ -21,7 +21,6 @@ import {
   turnGroups,
   wordsInPieces,
 } from "../core/trim.js";
-import { summaryOfReply } from "../core/summary.js";
 import { SummaryRefusal } from "../core/failure.js";
 export * from "../core/trim.js";
 
@@ -99,12 +98,11 @@ export async function sliceSummaries({ groups: given, rendered, tokens, policy: 
         percent: percentOf(groups, gi),
       });
       try {
-        const merged = summaryOfReply(
-          (await callModel({
-            system: DIGEST_PROMPT,
-            user: `${digest ? `PREVIOUS DIGEST:\n${digest}\n\n` : ""}SUMMARIES TO MERGE:\n${before}`,
-          })) || "",
-        );
+        const raw = await callModel({
+          system: DIGEST_PROMPT,
+          user: `${digest ? `PREVIOUS DIGEST:\n${digest}\n\n` : ""}SUMMARIES TO MERGE:\n${before}`,
+        });
+        const merged = (raw || "").trim();
         // An empty digest is a failed one: replacing the carried summaries with it would drop them all.
         if (!merged) throw new Error("the digest came back empty");
         digest = merged;
@@ -210,7 +208,7 @@ export async function sliceSummaries({ groups: given, rendered, tokens, policy: 
           user: `${carriedPrefix(digest, slices)}EXCERPT (messages ${msgNo(pick.fromMsg)} to ${msgNo(pick.toMsg - 1)} of the conversation):\n\n${sliceText}`,
         });
         calls++;
-        summary = summaryOfReply(raw);
+        summary = (raw || "").trim();
         // An empty reply is a failed slice, not a free one: count it and say so. (Kept inside the same try, so the
         // note itself must not throw — a ReferenceError here would be swallowed by the catch below and double-count.)
         if (!summary) {
