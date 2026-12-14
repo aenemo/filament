@@ -313,12 +313,13 @@ describe("the welcome tour", () => {
     assert.equal(text(q(".wel-h")), "Add a provider or local server");
     assert.match(text(q(".wel-why")), /optional/i);
     assert.match(text(q(".wel-status")), /1 model\b/);
-    assert.deepEqual([qa(".wel-agents").length, agents.size(), accounts.size()], [0, 0, 0]);
+    assert.deepEqual([qa(".wel-agents").length, agents.size(), accounts.size()], [0, 0, 1], "only the API key page's availability listener remains");
     press("Previous");
     assert.ok(q(".wel-agents"));
     press("Next");
     press("Skip for now");
     assert.deepEqual(done, ["skip"]);
+    assert.deepEqual([agents.size(), accounts.size()], [0, 0], "skipping releases the availability listener");
     assert.deepEqual(kept, ["welcome", "connect", "byok", "connect", "byok"]);
     const resumed = open(routes, { agents, accounts, step: W.stepAt(kept.at(-1)) });
     assert.ok(q(".wel-keys"));
@@ -371,6 +372,85 @@ describe("the welcome tour", () => {
     press("Set up a worker profile");
     assert.deepEqual(settings, ["agents"]);
     assert.deepEqual([accounts.size(), agents.size(), catalogue.size()], [0, 0, 0]);
+  });
+
+  test("sign-in and sign-out change readiness on keys, Default model and Ready without another discovery", async () => {
+    const out = [{ upstream: "cx", account: { signedOut: true, identity: { kind: "none" } } }];
+    const active = [{ upstream: "cx", account: { signedOut: false, identity: { kind: "account", plan: "Plus" } } }];
+    const accounts = keeper(out);
+    const agents = keeper({ entries: [{ id: "codex", name: "Codex", state: "connected", upstreams: ["cx"] }] });
+    const { t, calls } = open({
+      "GET /start": () => {
+        const ok = !accounts.rows()[0].account.signedOut;
+        return { connected: { ok, models: ok ? 1 : 0 } };
+      },
+      "GET /providers": { providers: [] },
+      "GET /upstreams": { upstreams: [] },
+      "GET /models?all=1": { models: [{ id: "cx/mini", upstream: "cx" }] },
+    }, { agents, accounts, step: stepOf("byok") });
+    await settle();
+    assert.match(text(q(".wel-status")), /Nothing can answer/);
+    accounts.set(active);
+    await settle();
+    assert.match(text(q(".wel-status")), /1 model/);
+    t.go(stepOf("model"));
+    await settle();
+    const before = calls.filter((c) => c.path === "/models?all=1").length;
+    assert.ok(q(".wel-model .sp-model"));
+    const readsBeforeIdentity = calls.length;
+    accounts.set([{ upstream: "cx", account: {} }]);
+    await settle();
+    assert.equal(facts()["Coding agents"], "1 connected");
+    accounts.set(active);
+    await settle();
+    assert.equal(facts()["Coding agents"], "1 signed in");
+    assert.equal(calls.length, readsBeforeIdentity, "identity updates do not request a new catalogue or status");
+    accounts.set(out);
+    await settle();
+    assert.equal(qa(".wel-model .sp-model").length, 0);
+    assert.match(text(q(".wel-model")), /Sign in/);
+    accounts.set(active);
+    await settle();
+    assert.ok(q(".wel-model .sp-model"));
+    assert.equal(calls.filter((c) => c.path === "/models?all=1").length, before);
+    t.go(stepOf("ready"));
+    await settle();
+    assert.match(text(q(".wel-summary")), /1 model can answer/);
+    accounts.set(out);
+    await settle();
+    assert.match(text(q(".wel-summary")), /Nothing can answer/);
+    assert.doesNotMatch(text(q(".wel-summary")), /Not needed|Codex · Plus/);
+    accounts.set(active);
+    await settle();
+    assert.match(text(q(".wel-summary")), /1 model can answer/);
+    assert.match(text(q(".wel-summary")), /Codex · Plus/);
+    const reads = calls.length;
+    accounts.set([{ ...active[0], at: 123 }]);
+    await settle();
+    assert.equal(calls.length, reads, "an unchanged login does not ask again");
+    closeIt();
+    assert.deepEqual([agents.size(), accounts.size()], [0, 0]);
+  });
+
+  test("Look again checks a signed-out account after a separate terminal login", async () => {
+    const listed = { entries: [{ id: "codex", name: "Codex", state: "connected", upstreams: ["cx"] }] };
+    const agents = keeper(listed);
+    const accounts = keeper([{ upstream: "cx", account: { identity: { kind: "none" }, signedOut: true } }]);
+    /** @type {string[]} */
+    const checks = [];
+    const check = async (/** @type {string} */ id) => {
+      checks.push(id);
+      accounts.set([{ upstream: id, account: { identity: { kind: "account", plan: "Plus" } } }]);
+    };
+    open({ "GET /coding-agents": listed }, { agents, accounts: { ...accounts, check }, step: stepOf("connect") });
+    await settle();
+    assert.match(text(q(".wel-agents")), /Not signed in/);
+    assert.equal(checks.length, 0);
+    press("Look again");
+    await settle();
+    assert.deepEqual(checks, ["cx"]);
+    assert.match(text(q(".wel-agents")), /Signed in/);
+    closeIt();
   });
 
   test("a key-only setup jumps directly to the optional API keys page without connecting agents", async () => {

@@ -4797,7 +4797,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
           // How many models can answer, so `--open` lands where the person can start (LD-D1). A catalogue that could
           // not be read is none: the console's Home says why.
           const answering = catalogueNow()
-            .then((models) => modelsThatAnswer(config.get(), models).length)
+            .then((models) => modelsThatAnswer(config.get(), models, accounts).length)
             .catch(() => 0);
           // The network's listener, where server.lan asks for it: a port it cannot have is said on its row, never a
           // start that fails.

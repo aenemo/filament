@@ -88,7 +88,7 @@ Open it again with `/welcome` to resume where you left off. Each change takes ef
 - **Welcome** introduces Filament.
 - **Coding agents** lets you use an existing subscription through a supported agent such as Claude Code or Codex.
   Choose **Connect** and sign in if prompted. No provider API key is needed. The tour returns to this step after
-  sign-in or installation. **Look again** checks for newly installed agents. **Use an API key** on Welcome or
+  sign-in or installation. **Look again** checks for new agents and rechecks signed-out accounts. **Use an API key** on Welcome or
   Coding agents takes you directly to providers. For Codex, **Set up a worker profile** opens Coding agents
   in Settings. Use **Add account** there to keep worker history separate from your personal Recents.
 - **API keys (optional)** follows Coding agents. If your agent is ready, choose **Next** to continue without

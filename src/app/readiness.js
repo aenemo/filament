@@ -1,11 +1,13 @@
 // @ts-check
 // Whether Filament can answer yet (HarnessV3-Launch LD-D1, LD-D2): one rule, read by the console's Get started, Home's
 // hero and `--open` from the server, so no page keeps a copy of it.
-import { UPSTREAM_TYPES, isMachineUpstream } from "../core/schema.js";
+import { UPSTREAM_TYPES, isAgentUpstream, isMachineUpstream } from "../core/schema.js";
 import { findUpstream } from "../core/routing.js";
 import { providerForBaseUrl } from "../core/providers.js";
-import { isOtherRow } from "../core/model-families.js";
+import { buildFamilies, isOtherRow } from "../core/model-families.js";
 import { offlineWords } from "../adapters/providers/filament.js";
+
+/** @typedef {Pick<import("../services/agent-accounts.js").AgentAccounts, "view">} Accounts */
 
 /**
  * Whether an upstream holds what its type needs to answer: a key; nothing for a coding agent (it brings its own login)
@@ -13,9 +15,11 @@ import { offlineWords } from "../adapters/providers/filament.js";
  * for another machine's models, the machine named — and not found offline, which a call or its listing tells
  * (adapters/providers/filament.js). Whether the key is right only a request can tell: this is whether one is there.
  * @param {any} u  an upstream as configured
+ * @param {Accounts | null} [accounts]
  */
-export function upstreamCanAnswer(u) {
+export function upstreamCanAnswer(u, accounts = null) {
   if (!u || u.enabled === false) return false;
+  if (isAgentUpstream(u) && accounts?.view(u.id)?.signedOut) return false;
   if (isMachineUpstream(u)) return !!String(u.machine || "").trim() && !offlineWords(u.id);
   const type = UPSTREAM_TYPES[/** @type {keyof typeof UPSTREAM_TYPES} */ (u.type)];
   if (type?.keyless) return true;
@@ -32,16 +36,16 @@ const NOT_A_MODEL = new Set(["effort-variant"]);
  * included: it answers a task whole). The effort twins are the same model again, and a model that isn't for chat
  * answers no task: neither counts.
  * @param {any} cfg @param {readonly any[]} models  the catalogue (`aggregateModels(…).models`)
+ * @param {Accounts | null} [accounts]
  * @returns {any[]}
  */
-export function modelsThatAnswer(cfg, models) {
-  return (models || []).filter(
-    (m) =>
-      m &&
-      !NOT_A_MODEL.has(m.source) &&
-      !isOtherRow(cfg, m) &&
-      upstreamCanAnswer(findUpstream(cfg, m.upstream)),
-  );
+export function modelsThatAnswer(cfg, models, accounts = null) {
+  const ready = new Map();
+  return (models || []).filter((m) => {
+    if (!m || NOT_A_MODEL.has(m.source) || isOtherRow(cfg, m)) return false;
+    if (!ready.has(m.upstream)) ready.set(m.upstream, upstreamCanAnswer(findUpstream(cfg, m.upstream), accounts));
+    return ready.get(m.upstream);
+  });
 }
 
 /**
@@ -55,16 +59,17 @@ export const frontDoorUrl = (base, answering) => (answering > 0 ? `${base}/ui/ha
  * harness has a task yet. `unlisted` names the providers set up that Filament has no list of models for (LD-D3): each
  * can answer and a route reaches it, but nothing has asked it for its models (`discoveryOf`'s `unasked`), so the
  * catalogue lists none of them.
- * @param {{ cfg: any, models: readonly any[], memory: any, discoveryOf?: ((id: string) => any) | null }} o
+ * @param {{ cfg: any, models: readonly any[], memory: any, accounts?: Accounts | null, discoveryOf?: ((id: string) => any) | null }} o
  */
-export async function startFacts({ cfg, models, memory, discoveryOf = null }) {
-  const answering = modelsThatAnswer(cfg, models);
+export async function startFacts({ cfg, models, memory, accounts = null, discoveryOf = null }) {
+  const answering = modelsThatAnswer(cfg, models, accounts);
+  const choices = buildFamilies(cfg, answering).length;
   const listedOn = new Set((models || []).map((m) => m?.upstream));
   const unlisted = (cfg.upstreams || [])
     .filter(
       (/** @type {any} */ u) =>
-        upstreamCanAnswer(u) &&
         !listedOn.has(u.id) &&
+        upstreamCanAnswer(u, accounts) &&
         (cfg.routes || []).some((/** @type {any} */ r) => r.enabled !== false && r.upstream === u.id) &&
         !!discoveryOf?.(u.id)?.unasked,
     )
@@ -86,7 +91,7 @@ export async function startFacts({ cfg, models, memory, discoveryOf = null }) {
     // no archive: no task can be known
   }
   return {
-    connected: { ok: answering.length > 0, models: answering.length, example: answering[0]?.id || null, unlisted },
+    connected: { ok: choices > 0, models: choices, example: answering[0]?.id || null, unlisted },
     memory: {
       enabled: !!st?.enabled,
       installed: !!st?.engine?.installed,

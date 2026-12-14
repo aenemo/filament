@@ -200,8 +200,9 @@ the table above.
 - **A key was added and chats fail**: `filament keys test <id>` asks the provider; its words say why (a 401 is a
   wrong key; a 429 a plan's limit). "This account or its key has no balance or plan left": recharge it, or sign in
   with a key a plan covers.
-- **A coding agent says not signed in**: `filament agents sign-in <id>`; `filament agents check <id>` reads it again
-  after a sign-in in another terminal. Codex "not logged in": `codex login`, or the sign-in above.
+- **A coding agent says not signed in**. A signed-out account can list models that cannot answer. After a terminal
+  login, run `filament agents check <id>` or choose **Look again** in the tour. To sign in, use
+  `filament agents sign-in <id>` or, for Codex, `codex login`.
 - **Memory learns with nothing**: `filament memory` says why; `filament memory model <name>` sets the model it learns
   with. Not set (`auto`), it takes each chat's compaction model, else the chat's own.
 - **Exit 3, or "did not take the owner key"**: the command found another data folder; use the line Filament gave

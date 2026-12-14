@@ -111,6 +111,29 @@ describe("welcome tour on narrow screens", { skip: chromeSkip }, () => {
     assert.deepEqual(result, [null, "row:cx:cx/astra", null, "astra", true]);
   });
 
+  test("signing out of the last account removes the open picker and focuses a way back", async () => {
+    const result = await page(`(async () => {
+      let update;
+      let signedOut = false;
+      const accounts = {
+        rows: () => [{ upstream: "cx", account: { signedOut } }],
+        listen: fn => { update = fn; return () => {}; },
+      };
+      const tour = begin("model", { accounts }, async path =>
+        path.startsWith("/models") ? { models: [{ id: "cx/astra", upstream: "cx" }] } : {});
+      try {
+        await new Promise(requestAnimationFrame);
+        document.querySelector(".wel-model .model-chip").click();
+        const open = !!document.querySelector(".mp-row");
+        signedOut = true;
+        update();
+        await new Promise(requestAnimationFrame);
+        return [open, !!document.querySelector(".mp-row"), document.activeElement?.innerText];
+      } finally { tour.close(); }
+    })()`);
+    assert.deepEqual(result, [true, false, "Coding agents"]);
+  });
+
   // A status could run under Connect or Change even when the sheet itself fit.
   for (const [id, expected] of [["connect", "Installed, not connected"], ["byok", "Anthropic"], ["ready", "None connected"]]) {
     test(`${id} keeps its labels and active step visible at 320px`, async () => {

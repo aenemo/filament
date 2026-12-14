@@ -256,7 +256,7 @@ export function upstreamRoutes(a) {
         for (const m of out.models) m.outputCeiling = maxOutputForModel(cfg, m.id) || null;
         // Whether a chat can run on it, as Get started counts them (readiness.js): the command line's list of models is
         // these, never a second rule of its own.
-        const answering = new Set(modelsThatAnswer(cfg, out.models));
+        const answering = new Set(modelsThatAnswer(cfg, out.models, accounts));
         for (const m of out.models) m.answers = answering.has(m);
         // Another machine's models (the remote-agents plan's m-upstream) name their machine, and while it is found
         // offline, why: the picker's tab for them says it (composer/model.js `sourceMachine`).

@@ -1,10 +1,10 @@
 // @ts-check
 import { h } from "../../lib/dom.js";
-import { accountName, accountState, maskEmail, signedInUnnamed } from "../../lib/accounts.js";
+import { accountName, accountState, maskEmail, offered, signedInUnnamed } from "../../lib/accounts.js";
 import { CUSTOM, fillUrl, hostWord, inAddOrder, placeholders, sourceNames } from "../../lib/providers.js";
 import { engineMissing, engineProgress } from "../../lib/engine.js";
 import { api } from "../lib/api.js";
-import { button, sheet } from "../lib/ui.js";
+import { button, closeOverlaysFor, sheet } from "../lib/ui.js";
 import { ICONS } from "../lib/icons.js";
 import { prettyModel, levelWords, familyName, locate, memberFor, tuningOf, fitLevel, needsThinking } from "../lib/families.js";
 import { askAfter, listed } from "../lib/agent-cards.js";
@@ -333,7 +333,7 @@ export function agentRowOf(e, rows, checking) {
     if (!r) return { state: "connected", words: "Connected", act: null };
     if (r.signingIn) return { state: "signing-in", words: "Signing in…", act: { kind: "sign-in", label: "Show the sign-in", upstream: r.upstream } };
     const id = r.account?.identity;
-    if (!id && checking?.has(r.upstream)) return { state: "checking", words: "Connected — asking who is signed in…", act: null };
+    if (checking?.has(r.upstream) && (!id || r.account.signedOut)) return { state: "checking", words: "Connected — asking who is signed in…", act: null };
     const out = !!id && (r.account.signedOut || id.kind === "none");
     if (id && !out) {
       const who = String(id.label || id.email || accountName(r)).replace(/[^\s<>@]+@[^\s<>@]+/g, maskEmail);
@@ -761,6 +761,17 @@ export function openWelcome(o, io = {}) {
     note("connect", signed.length ? `${signed.length} signed in` : words);
     return signed.length ? signed.join(", ") : words || "None connected";
   };
+  /** @param {(changed: boolean) => void} update */
+  const watchAccounts = (update) => {
+    const unavailable = () => JSON.stringify((o.accounts.rows() || []).filter((r) => r.here === false || r.account?.signedOut).map((r) => r.upstream).sort());
+    let previous = unavailable();
+    offs.push(o.accounts.listen(() => {
+      const now = unavailable();
+      const changed = previous !== now;
+      previous = now;
+      update(changed);
+    }));
+  };
   const connectionFinished = (provider = false) => {
     if (!s.el.isConnected) return;
     if (provider) readProviders();
@@ -794,7 +805,17 @@ export function openWelcome(o, io = {}) {
       const moreRows = m("div", { class: "wel-rows" });
       const moreCount = m("span", {});
       const more = /** @type {HTMLDetailsElement} */ (m("details", { class: "wel-more", hidden: "" }, m("summary", {}, moreCount), moreRows));
-      const look = button({ label: "Look again", variant: "ghost", size: "sm", onClick: () => void call("/coding-agents").then((l) => o.agents.keep(l), (e) => o.onToast?.(e.message, "err")) });
+      const look = button({ label: "Look again", variant: "ghost", size: "sm", onClick: () => {
+        void call("/coding-agents").then((list) => {
+          o.agents.keep(list);
+          if (!box.isConnected) return;
+          for (const e of connectedAgents(list.entries || [])) {
+            const r = accountOf(e, o.accounts.rows() || []);
+            if (r?.account?.signedOut && !r.signingIn) check(r.upstream);
+          }
+          paint();
+        }, (e) => o.onToast?.(e.message, "err"));
+      } });
       box.append(
         m("section", { class: "wel-agents wel-part" },
           m("div", { class: "wel-titled" }, m("h4", {}, "Your coding agents"), look),
@@ -805,6 +826,17 @@ export function openWelcome(o, io = {}) {
       /** The accounts being asked who is signed in, and those asked once already while the step shows. */
       const checking = new Set();
       const asked = new Set();
+      const check = (/** @type {string} */ upstream) => {
+        if (!o.accounts.check || checking.has(upstream)) return;
+        asked.add(upstream);
+        checking.add(upstream);
+        void o.accounts.check(upstream).catch((err) => {
+          if (box.isConnected) o.onToast?.(err.message, "err");
+        }).finally(() => {
+          checking.delete(upstream);
+          if (box.isConnected) paint();
+        });
+      };
       /** The agents connected when the banner was last read. @type {string | null} */
       let connected = null;
       const paint = () => {
@@ -824,13 +856,7 @@ export function openWelcome(o, io = {}) {
         // A connected agent whose account was never read is asked, once, as Settings' Check now asks: a read that never spends.
         for (const e of entries) {
           const r = e.state === "connected" ? accountOf(e, rows) : null;
-          if (!r || r.account?.identity || r.signingIn || !o.accounts.check || asked.has(r.upstream)) continue;
-          asked.add(r.upstream);
-          checking.add(r.upstream);
-          void o.accounts.check(r.upstream).catch(() => {}).finally(() => {
-            checking.delete(r.upstream);
-            if (box.isConnected) paint();
-          });
+          if (r && !r.account?.identity && !r.signingIn && !asked.has(r.upstream)) check(r.upstream);
         }
         const mine = entries.filter((e) => e.installing || e.state === "connected" || e.state === "ready" || e.state === "off");
         const others = entries.filter((e) => !mine.includes(e));
@@ -878,7 +904,11 @@ export function openWelcome(o, io = {}) {
 
     // ③ A provider's key or a compatible server.
     byok(box) {
-      connectionStatus(box, "Nothing can answer yet. Add a provider here or go back to Coding agents.");
+      const readStart = connectionStatus(box, "Nothing can answer yet. Add a provider here or go back to Coding agents.");
+      watchAccounts((changed) => {
+        agentFact();
+        if (changed) readStart();
+      });
       const have = m("div", { class: "wel-rows" });
       const form = m("div", { class: "wel-form" }, m("p", { class: "wel-muted" }, "Reading the providers…"));
       const said = m("p", { class: "wel-said", role: "status" });
@@ -1089,6 +1119,41 @@ export function openWelcome(o, io = {}) {
         m("p", { class: "wel-muted" }, "Settings › General keeps where new chats start."),
       );
       let reading = 0;
+      const closePickers = () => {
+        let closed = false;
+        for (const control of holder.querySelectorAll("button")) {
+          if (closeOverlaysFor(control)) closed = true;
+        }
+        return closed;
+      };
+      offs.push(closePickers);
+      const paintChoices = () => {
+        const accounts = catalogue.accounts();
+        const listed = cat.models.length > 0;
+        if (!cat.models.some((model) => offered(accounts, model.upstream))) {
+          const none = m("div", { class: "wel-status warn" }, listed
+            ? "Sign in to a coding agent or add a provider to choose a model."
+            : "Nothing can answer yet. Connect a coding agent or add a provider to choose a model.");
+          const connect = button({ label: listed ? "Coding agents" : "Connect a coding agent", variant: "default", onClick: () => go(stepAt("connect")) });
+          const focused = closePickers() || holder.contains(document.activeElement);
+          holder.replaceChildren(none, m("div", { class: "wel-line" }, connect, keyLink()));
+          if (focused) connect.focus();
+          if (!listed) void call("/start").then((r) => {
+            const unlisted = unlistedOf(r?.connected);
+            if (unlisted.length && none.isConnected) none.replaceChildren(...unlistedLine(unlisted, () => box.isConnected && go(at)));
+          }, () => {});
+          return;
+        }
+        families = cat.families;
+        if (!row.row.isConnected) {
+          const focused = holder.contains(document.activeElement);
+          holder.replaceChildren(row.row);
+          if (focused) holder.querySelector("button")?.focus();
+        }
+        row.relist();
+        row.show(shown(), words(), levelOf(shown()));
+        modelFact();
+      };
       const readModels = async (/** @type {any} */ latest = null) => {
         const n = ++reading;
         try {
@@ -1101,32 +1166,19 @@ export function openWelcome(o, io = {}) {
           }
           cat.models = withProviders(c?.models || c?.data || [], st);
           cat.families = c?.families || [];
-          if (!cat.models.length) {
-            const none = m("div", { class: "wel-status warn" }, "Nothing can answer yet. Connect a coding agent or add a provider to choose a model.");
-            holder.replaceChildren(none, m("div", { class: "wel-line" },
-              button({ label: "Connect a coding agent", variant: "default", onClick: () => go(stepAt("connect")) }),
-              keyLink()));
-            // Set up, its models never listed: the click that lists them, and the step drawn again with them.
-            void call("/start").then((r) => {
-              const unlisted = unlistedOf(r?.connected);
-              if (unlisted.length && box.isConnected) none.replaceChildren(...unlistedLine(unlisted, () => box.isConnected && go(at)));
-            }, () => {});
-            return;
-          }
-          families = cat.families;
-          if (!row.row.isConnected) holder.replaceChildren(row.row);
-          row.relist();
-          row.show(shown(), words(), levelOf(shown()));
-          modelFact();
+          paintChoices();
         } catch (/** @type {any} */ e) {
           if (n === reading && box.isConnected) holder.replaceChildren(m("p", { class: "wel-said bad" }, `The models did not read: ${e?.message || e}`));
         }
       };
       refreshConnections = (latest) => { void readStartFacts().catch(() => {}); void readModels(latest); };
-      offs.push(o.accounts.listen(() => {
+      watchAccounts((changed) => {
         agentFact();
-        row.relist();
-      }));
+        if (changed) {
+          void readStartFacts().catch(() => {});
+          if (cat.models.length) paintChoices();
+        } else if (row.row.isConnected) row.relist();
+      });
       void readModels();
     },
 
@@ -1619,7 +1671,7 @@ export function openWelcome(o, io = {}) {
       offs.push(() => { shows = () => {}; });
       if (!chats.st.data && !chats.st.failed) readChats();
       const updateAgents = () => { agents.textContent = agentFact(); };
-      offs.push(o.agents.listen(updateAgents), o.accounts.listen(updateAgents));
+      offs.push(o.agents.listen(updateAgents));
       let answering = false;
       /** @type {any[] | null | undefined} */
       let providersHere;
@@ -1653,6 +1705,10 @@ export function openWelcome(o, io = {}) {
         memory.textContent = mem ? (mem.enabled ? `On${!mem.learnsWith ? ", no model for it yet" : mem.chosen ? ", learning with each chat's own model" : `, learning with ${modelName(mem.learnsWith)}`}` : "Off") : "Not read";
       };
       refreshConnections = () => void readSummary();
+      watchAccounts((changed) => {
+        updateAgents();
+        if (changed) void readSummary();
+      });
       void readSummary();
     },
   };

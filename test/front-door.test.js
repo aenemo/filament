@@ -3,6 +3,7 @@
 // hero and `--open`; LD-D2: Get started's facts come from the server.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { upstreamCanAnswer, modelsThatAnswer, frontDoorUrl, startFacts } from "../src/app/readiness.js";
 import { buildFamilies } from "../src/core/model-families.js";
@@ -11,7 +12,7 @@ import { PAGES, HELP_TABS, TAB_ALIAS, HOME_PANES, parseHash, palettePages } from
 import { bindUi, state as uiState } from "../src/ui/runtime.js";
 import { overview } from "../src/ui/pages/home.js";
 import { fmt } from "../src/ui/lib/format.js";
-import { startApp, fakeUpstream } from "./helpers/app.js";
+import { startApp, fakeUpstream, FIXTURES } from "./helpers/app.js";
 import { loadConfig } from "../src/config.js";
 import { until } from "./helpers/wait.js";
 import { fakeH, textOf, buttonsOf } from "./helpers/fake-dom.js";
@@ -63,6 +64,45 @@ describe("a model can answer (LD-D1)", () => {
     const models = [{ id: "agent-loop/glm", upstream: "agent-loop", upstreamModel: "glm", source: "discovered" }];
     assert.deepEqual(modelsThatAnswer(cfg, models).map((m) => m.id), ["agent-loop/glm"], "the upstream itself answers");
     assert.deepEqual(buildFamilies(cfg, models).flatMap((f) => f.members.map((/** @type {any} */ m) => m.id)), ["agent-loop/glm"]);
+  });
+
+  test("setup and the catalogue follow Codex sign-in without losing its listed models", async (t) => {
+    const shim = await startApp({
+      configure(cfg, { dataDir }) {
+        cfg.upstreams = [{
+          id: "cx", name: "Codex", type: "codex", enabled: true,
+          acp: {
+            command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], cwdDefault: dataDir,
+            env: { CODEX_HOME: dataDir, FAKE_CODEX_SIGNED_OUT: "home" },
+          },
+        }];
+        cfg.routes = [{ match: "cx/*", upstream: "cx", upstreamModel: "{1}", enabled: true }];
+      },
+    });
+    t.after(() => shim.stop());
+    const read = async (/** @type {string} */ path) => (await shim.api("/api/" + path)).json();
+    const auth = async (/** @type {string} */ action, body = {}) => {
+      const res = await shim.api("/api/agent-accounts/cx/" + action, { method: "POST", body });
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    const checkAvailability = async (/** @type {boolean} */ signedIn) => {
+      const { models, families } = await read("models?all=1");
+      const { connected } = await read("start");
+      assert.ok(models.some((/** @type {any} */ m) => m.upstream === "cx"), "Codex listed models");
+      assert.ok(families.length > 0 && families.length < models.length, "effort options share a model row");
+      assert.equal(connected.ok, signedIn);
+      assert.equal(connected.models, signedIn ? families.length : 0);
+      assert.equal(!!connected.example, signedIn);
+      assert.equal(models.some((/** @type {any} */ m) => m.answers), signedIn);
+    };
+    assert.equal((await auth("check")).agent.account.signedOut, true);
+    await checkAvailability(false);
+    await auth("sign-in", { way: "chatgpt-code" });
+    await until(async () => (await read("agent-accounts")).agents[0]?.lastSignIn?.outcome === "signed-in", "test account signed in");
+    await checkAvailability(true);
+    await auth("sign-out");
+    await checkAvailability(false);
   });
 
   test("--open lands on the harness once a model can answer, on the console's Home before that", () => {

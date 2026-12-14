@@ -213,7 +213,7 @@ export function systemRoutes(a) {
       "GET",
       "/start",
       guard(async (r) =>
-        sendJson(r.res, 200, await startFacts({ cfg: config.get(), models: await catalogue(), memory, discoveryOf })),
+        sendJson(r.res, 200, await startFacts({ cfg: config.get(), models: await catalogue(), memory, accounts, discoveryOf })),
       ),
     ],
     // This machine's clones of a repository, named by its remote's URL in any of its forms — its ssh one finds a clone
