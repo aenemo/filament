@@ -9,6 +9,7 @@ import { runAgentTurn } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
 import { trajectoryProblem } from "../src/app/sessions/shapes.js";
 import { roundsLead, ROUNDS_LINE } from "../src/app/sessions/compaction.js";
+import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
 const reply = (content) => ({ ok: true, status: 200, json: { content, usage: { input_tokens: 10, output_tokens: 5 } }, id: null });
@@ -109,6 +110,41 @@ test("a pause: the parked reply is the last work message and the question is the
   assert.match(out.final[0].text, /May I run this command\? `npm test`/);
   // agent/turn.js drops the dangling reply from the archived work (it is parked with the pause), leaving user + final.
   assert.equal(trajectoryProblem({ turnId: 1, n: 1, user: { role: "user", content: "go" }, work: [], final: { role: "assistant", content: out.final }, meta: {} }), null);
+});
+
+test("the provider's count keeps a long turn and its earlier history below the line", async () => {
+  const usable = 400000, fixed = 40000, factor = 0.8;
+  const text = (/** @type {number} */ n) => "w".repeat(Math.ceil(n * 10000 / estimateTokens("w".repeat(10000))));
+  const starts = /** @type {number[]} */ ([]);
+  const counts = /** @type {number[]} */ ([]);
+  const folds = /** @type {any[]} */ ([]);
+  const out = await runAgentTurn(args({
+    messages: [{ role: "user", content: "older" }, { role: "assistant", content: text(217000) }, { role: "user", content: "go" }],
+    compact: {
+      window: 1000000, usable, fixed, factor, target: 400000, source: "operator",
+      earlier: async () => ({ fromTurn: 1, toTurn: 1, method: "summary", note: "summarized", history: [{ role: "user", content: "older" }, { role: "assistant", content: "Summary." }] }),
+      summarize: async () => ({ text: "Progress.", by: "m" }),
+    },
+    call: async ({ body }) => {
+      const input = Math.ceil(1.07 * (fixed + estimateBodyTokens(body, "conversation", factor)));
+      counts.push(input);
+      const n = counts.length;
+      const r = reply(n > 80 ? [{ type: "text", text: "Done." }] : [toolUse("r" + n, "read", { path: n + ".txt" })]);
+      r.json.usage = { input_tokens: input, output_tokens: 20 };
+      return r;
+    },
+    runHand: async () => text(9400),
+    onEvent: (e) => {
+      if (e.type === "round-start") starts.push(e.context);
+      if (e.type === "compaction") folds.push(e);
+    },
+  }));
+  assert.equal(out.status, "done");
+  assert.equal(counts.length, 81);
+  assert.ok(Math.max(...counts) < usable, "largest provider request: " + Math.max(...counts));
+  assert.ok(folds.some(f => f.earlier) && folds.some(f => f.toRound));
+  assert.equal(folds[0].round, folds[1].round);
+  assert.ok(counts[folds[0].round] <= usable / 2);
 });
 
 // (fails before: yes — the fold at the line waited for 2,000 tokens of growth: a turn whose folds landed just under its
