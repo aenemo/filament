@@ -164,6 +164,26 @@ describe("Codex through the app", () => {
     assert.equal(heard("thread/resume").length, resumed + 1);
   });
 
+  test("Codex command notes agree across run events, the transcript and the work page", async () => {
+    const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "codex/gpt-6-astra", preset: "plain" } });
+    assert.equal(made.status, 200);
+    const base = "/api/sessions/" + (await made.json()).id;
+    const res = await shim.api(base + "/turns", { method: "POST", body: { content: "~search-results", stream: true, runEvents: true } });
+    assert.equal(res.status, 200);
+    const events = parseSse(await res.text()).filter((f) => f.event === "filament_run").map((f) => f.data.event);
+    const expected = [
+      ["empty", true, 1, "no-match"], ["limited", true, 1, "limited"],
+      ["broken", true, 2, undefined], ["test", true, 1, undefined],
+    ];
+    assert.deepEqual(events.filter((e) => e.type === "tool-end").map((e) => [e.id, !e.ok, e.exitCode, e.commandNote]), expected);
+    const { turns } = await (await shim.api(base + "/transcript")).json();
+    const { work } = await (await shim.api(base + "/turns/1/work")).json();
+    for (const tools of [turns[0].tools, work.flatMap((/** @type {any} */ w) => w.tools || [])]) {
+      assert.deepEqual(tools.map((/** @type {any} */ t) => [t.id, t.isError, t.exitCode, t.commandNote]), expected);
+      assert.match(tools[2].result, /no such file/);
+    }
+  });
+
   test("a harness turn on Codex is a run: its calls are cards, its plan is the turn's, the record counts them", async () => {
     const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "codex/gpt-6-astra", preset: "plain" } });
     assert.equal(made.status, 200, await made.clone().text());

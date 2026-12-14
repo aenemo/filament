@@ -5,7 +5,8 @@
 // thread of its own (`collabAgentToolCall`): the child thread's items reach the card of the call that spawned it.
 
 import { isAbsolute, join } from "node:path";
-import { changeInput, commandCall, fileCall, hookCalls, itemCall, itemFailed, itemResult } from "../../../core/codex-items.js";
+export { powershellCommand } from "../../../core/codex-items.js";
+import { argvOf, powershellCommand, commandNote, changeInput, commandCall, fileCall, hookCalls, itemCall, itemFailed, itemResult } from "../../../core/codex-items.js";
 import { saysCache } from "../../../core/cache-facts.js";
 
 /** A plan step's status, in the agent events' words. */
@@ -71,75 +72,6 @@ export function changeDiff(change) {
   const mark = kind === "add" ? "+" : "-";
   const body = diff ? diff.replace(/\n$/, "").split("\n").map((l) => mark + l).join("\n") : "";
   return `${kind === "add" ? "--- /dev/null" : `--- ${path}`}\n${kind === "add" ? `+++ ${path}` : "+++ /dev/null"}\n${body}`;
-}
-
-/** What Codex's wording leaves outside quotes: the characters no shell reads more into. */
-const PLAIN_WORD = /[A-Za-z0-9_+\-./:@\],=%^]/;
-
-/**
- * The words of a command as Codex ran it, read back from how Codex words it: its argv joined as a POSIX shell would
- * quote it (Rust's shlex) — a word in '…' as it is, in "…" with a backslash before `"`, `\`, `$` and a backtick, bare
- * when it holds plain characters alone, the pieces of one word side by side. Null for any other wording: a line some
- * shell is to read is not an argv, and reading it as one would guess at that shell.
- * @param {string} command @returns {string[] | null}
- */
-function argvOf(command) {
-  /** @type {string[]} */
-  const out = [];
-  /** @type {string | null} */
-  let w = null;
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i];
-    if (c === " ") {
-      if (w !== null) out.push(w);
-      w = null;
-    } else if (c === "'") {
-      const j = command.indexOf("'", i + 1);
-      if (j < 0) return null;
-      w = (w ?? "") + command.slice(i + 1, j);
-      i = j;
-    } else if (c === '"') {
-      let j = i + 1;
-      let inner = "";
-      for (; j < command.length && command[j] !== '"'; j++) {
-        if (command[j] === "\\" && /["\\$`]/.test(command[j + 1] ?? "")) j++;
-        inner += command[j];
-      }
-      if (j >= command.length) return null;
-      w = (w ?? "") + inner;
-      i = j;
-    } else if (PLAIN_WORD.test(c)) w = (w ?? "") + c;
-    else return null;
-  }
-  if (w !== null) out.push(w);
-  return out;
-}
-
-/** PowerShell's own switches Codex may put before its script: the bare ones, and the one that takes a value. */
-const PS_BARE = new Set(["-noprofile", "-nop", "-nologo", "-nol", "-noninteractive", "-noni"]);
-const PS_VALUED = new Set(["-executionpolicy", "-ep", "-ex"]);
-
-/**
- * The script of a command Codex runs through PowerShell, and the program it names (HarnessV4_Tasks C10): on Windows
- * Codex wraps every command as `powershell.exe -Command <script>`, and judged as that line each was a call to one
- * program named PowerShell — none read as only reading, and an always-allow learned from it covered them all. `-Command`
- * takes every word after it, joined by spaces, as PowerShell itself joins them. Null when the command is no such
- * wrapper: a script file, an encoded one, a script read from input, or a switch not known here.
- * @param {string} command @returns {{ program: string, script: string } | null}
- */
-export function powershellCommand(command) {
-  const argv = argvOf(String(command ?? ""));
-  if (!argv || argv.length < 3 || !/^(powershell|pwsh)(\.exe)?$/i.test(argv[0].split(/[\\/]/).pop() || "")) return null;
-  for (let k = 1; k < argv.length; k++) {
-    const word = argv[k].toLowerCase();
-    if (word === "-command" || word === "-c") {
-      const script = argv.slice(k + 1).join(" ");
-      return script.trim() && script.trim() !== "-" ? { program: argv[0], script } : null;
-    }
-    if (PS_VALUED.has(word)) k++;
-    else if (!PS_BARE.has(word)) return null;
-  }
-  return null;
 }
 
 /** The command that finished, even when its card shows a file. Only a complete shell invocation identifies the script.
@@ -398,9 +330,11 @@ export function createCodexReader({ threadId, out, onEvent, notes, turn, version
     }
     if (type === "commandExecution") {
       const output = String(item.aggregatedOutput ?? "");
+      const note = commandNote(item);
       const ok = item.status === "completed" && (item.exitCode == null || Number(item.exitCode) === 0);
       endEvent(sub, id, ok, {
         executed: executedCommand(item),
+        ...(note ? { commandNote: note } : {}),
         ...(item.exitCode != null ? { exitCode: Number(item.exitCode) } : {}),
         ...(item.status === "declined" && !output ? declined(id, "Declined: Codex did not run it.") : { content: [{ type: "content", content: { type: "text", text: output } }] }),
       });

@@ -522,7 +522,7 @@ export class Sink {
       const was = have?.meta || {};
       /** @type {Record<string, any>} */
       const marks = {};
-      for (const k of ["facts", "stopped", "failed", "own", "commandBy", "ownCompaction"]) if (JSON.stringify(m[k] ?? null) !== JSON.stringify(was[k] ?? null)) marks[k] = m[k] ?? undefined;
+      for (const k of ["facts", "stopped", "failed", "own", "commandBy", "ownCompaction", "commandEnds"]) if (JSON.stringify(m[k] ?? null) !== JSON.stringify(was[k] ?? null)) marks[k] = m[k] ?? undefined;
       if (Object.keys(marks).length) this.a.mergeTurnMeta(turnId, marks);
       // A turn both have: the newest with an answer is where a fork would start.
       if (have && (have.ended_at != null || final !== undefined)) {

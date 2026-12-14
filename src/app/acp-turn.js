@@ -629,7 +629,10 @@ export function createAcpTurn(deps) {
       const blockAfter = deps.sessions?.blockAfterOwn ? (/** @type {number} */ toTurn, /** @type {any} */ cut) => /** @type {any} */ (deps.sessions).blockAfterOwn(at.chain, toTurn, cut) : null;
       const row = own.compacted ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, model: modelId, compacted: own.compacted, blockAfter }) : null;
       if (own.left) memory.archive.mergeTurnMeta(at.turn, { ownCompaction: { by: agentName, left: own.left } });
-      if (own.ends.length) memory.archive.mergeTurnMeta(at.turn, { keptMarks: own.ends });
+      if (own.ends.length || own.commandEnds) memory.archive.mergeTurnMeta(at.turn, {
+        ...(own.ends.length ? { keptMarks: own.ends } : {}),
+        ...(own.commandEnds ? { commandEnds: own.commandEnds } : {}),
+      });
       const copy = "Filament's copy keeps the turns as they were";
       const said = [
         row && `acp: ${agentName} compacted its own context during the turn and handed its summary over: Filament's copy of the chat starts from that summary, then ${row.kept ? `what it kept whole from turn ${row.kept} on` : "this turn from there on"}`,

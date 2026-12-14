@@ -46,7 +46,7 @@ import { redactSecrets } from "../../core/redact.js";
 import { clip, cut, durationWords, keptWords, listed } from "../../core/text.js";
 import { findingsOf, mergeFindings, mergedWords } from "../../core/findings.js";
 import { callLog } from "../../core/messages.js";
-import { callLines, kindOfName, pathsWritten, toolsOfTurn } from "../../core/tool-vocab.js";
+import { callLines, isCommandNote, kindOfName, pathsWritten, toolsOfTurn } from "../../core/tool-vocab.js";
 import { wireFormatOf } from "../../core/turn-adapter.js";
 import { cutReportOfRun } from "../../core/run-work.js";
 import { isArtifactName } from "../../core/artifacts.js";
@@ -185,6 +185,7 @@ const toolEndThere = (e) => {
   if (typeof e.ok === "boolean") out.ok = e.ok;
   for (const k of ["ms", "chars", "exitCode"]) if (typeof e[k] === "number" && Number.isFinite(e[k])) out[k] = e[k];
   for (const k of ["preview", "reason"]) if (typeof e[k] === "string" && e[k]) out[k] = thereWord(e[k]);
+  if (isCommandNote(e.commandNote)) out.commandNote = e.commandNote;
   for (const k of END_FLAGS) if (e[k] === true) out[k] = true;
   if (e.card) out.card = cardThere(e.card);
   return out;

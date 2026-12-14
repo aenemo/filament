@@ -662,6 +662,52 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     }
   });
 
+  test("chats tools warns when a busy turn ends between pages and never sends work", async () => {
+    let ended = false;
+    const f = await fakeFilament({
+      "GET /memory/sessions?client=harness&outside=1&ids=c1": () => ({ sessions: [{ id: "c1" }] }),
+      "GET /sessions/c1/live-state": () => ({ live: !ended }),
+      "GET /sessions/c1/turns/1/work?from=0": () => ({ next: 2, total: 4, work: [{ tools: [{ name: "bash", result: "" }] }] }),
+      "GET /sessions/c1/turns/1/work?from=2": () => {
+        ended = true;
+        return { next: null, work: [{ tools: [{ name: "grep", isError: true, result: "error", commandNote: "no-match", exitCode: 2 }] }] };
+      },
+    });
+    try {
+      const r = await run(f.dir, ["chats", "tools", "c1", "1", "--json"]);
+      assert.equal(r.code, EXIT.ok, r.err.join("\n"));
+      const { busy, tools } = JSON.parse(r.out.join("\n"));
+      assert.deepEqual(tools.map((/** @type {any} */ t) => t.status), ["returned", "failed"]);
+      assert.equal(busy, true);
+      assert.ok(f.came.every(c => c.method === "GET"));
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("chat prints command outcomes on stderr and preserves the answer", async () => {
+    const f = await fakeFilament({
+      "POST /sessions/c1/turns": (_b, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        for (const part of [{ commandNote: "no-match", exitCode: 1 }, { commandNote: "limited", exitCode: 1 }, { exitCode: 2 }]) {
+          const event = { type: "tool-end", name: "bash", ok: false, preview: "violet", ...part };
+          res.write(`event: filament_run\ndata: ${JSON.stringify({ type: "filament_run", event })}\n\n`);
+        }
+        res.write('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Done"}}\n\n');
+        res.end('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+      },
+    });
+    try {
+      const r = await run(f.dir, ["chat", "--chat", "c1", "check"]);
+      assert.equal(r.code, EXIT.ok, r.err.join("\n"));
+      assert.equal(r.written, "Done\n");
+      assert.match(r.err.join("\n"), /No matches.*exit 1[\s\S]*Results limited.*exit 1[\s\S]*Failed.*exit 2/);
+      assert.doesNotMatch(r.err.join("\n"), /violet/);
+    } finally {
+      await f.close();
+    }
+  });
+
   test("an account interruption points to the receipt before another message", async () => {
     const f = await fakeFilament({
       "POST /sessions/c1/turns": (_b, res) => {

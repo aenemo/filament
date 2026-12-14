@@ -33,7 +33,8 @@ const pressesPrompt = (show) => (/** @type {Event} */ e) => {
  * @returns {HTMLElement}
  */
 export function toolRow(o) {
-  const summary = h("summary", {}, ...("line" in o ? o.line : rowWords(o)), o.body ? h("span", { class: "tool-chev", html: ICONS.chevronRight }) : null);
+  const marked = !("line" in o) && (o.status || o.outcome?.ok === false) && (o.tone === "terminal" || o.tone === "explore");
+  const summary = h("summary", marked ? { class: "tool-result" } : {}, ...("line" in o ? o.line : rowWords(o)), o.body ? h("span", { class: "tool-chev", html: ICONS.chevronRight }) : null);
 
   const tone = o.tone ? { "data-tone": o.tone } : {};
   if (!o.body) return h("div", { class: `tool-row${o.running ? " running" : ""}`, ...tone }, summary);
@@ -199,15 +200,26 @@ export function refusedWhy(t) {
   return t.rule ? `rule ${t.rule}` : t.hook ? `hook ${t.hook}` : t.reason || "";
 }
 
-/** The failure word, or null when the call did not fail. Only Failed is destructive. @param {any} t */
+/** @param {any} t */
+export function displayState(t) {
+  if (t?.state !== "failed" || !t.commandNote) return t?.state;
+  if (["declined", "stopped", "refused", "vetoed"].includes(t.commandNote)) return t.commandNote;
+  if (t.exitCode === 1 && (t.commandNote === "limited" || t.commandNote === "no-match")) return t.commandNote;
+  return t.state;
+}
+
+/** @param {any} t */
 export function statusOf(t) {
-  if (t?.state === "failed") return { word: "Failed", title: t.error || "the call failed" };
-  if (t?.state === "refused") return { word: "Refused", title: t.rule ? `refused by the session rule ${t.rule}` : t.hook ? `blocked by the pre-tool hook ${t.hook}` : t.reason ? `not run: ${t.reason}` : "refused by the permission mode", soft: true };
-  if (t?.state === "declined") return { word: "Denied", title: "the developer declined", soft: true };
-  if (t?.state === "vetoed") return { word: "Stopped", title: "vetoed by the developer", soft: true };
-  if (t?.state === "stopped") return { word: "Stopped", title: t.notRun ? "not run: the turn was stopped before it started" : "stopped with the turn — its output so far is below", soft: true };
+  const state = displayState(t);
+  if (state === "no-match") return { word: "No matches", title: "The search returned no matches (exit 1).", soft: true };
+  if (state === "limited") return { word: "Results limited", title: "The requested number of results was shown. PowerShell reported exit 1.", soft: true };
+  if (state === "failed") return { word: "Failed", title: t.error || "the call failed" };
+  if (state === "refused") return { word: "Refused", title: t.rule ? `refused by the session rule ${t.rule}` : t.hook ? `blocked by the pre-tool hook ${t.hook}` : t.reason ? `not run: ${t.reason}` : "refused by the permission mode", soft: true };
+  if (state === "declined") return { word: "Denied", title: t.commandNote === "declined" ? "The call was denied before it ran." : "the developer declined", soft: true };
+  if (state === "vetoed") return { word: "Stopped", title: "vetoed by the developer", soft: true };
+  if (state === "stopped") return { word: "Stopped", title: t.notRun ? "not run: the turn was stopped before it started" : "stopped with the turn — its output so far is below", soft: true };
   // What its run's end left running (lib/labels.js alignEvents, HarnessV4_Tasks U1).
-  if (t?.state === "cut") return { word: "Cut off", title: "Filament stopped while this call ran: its run ended without it, and its result was never recorded", soft: true };
+  if (state === "cut") return { word: "Cut off", title: "Filament stopped while this call ran: its run ended without it, and its result was never recorded", soft: true };
   // The developer sent the running command to the background (HarnessV4_Four_Plan E21): it runs on as that shell.
   if (t?.background)
     return {
@@ -215,6 +227,6 @@ export function statusOf(t) {
       title: t.movedBy === "timeout" ? `It ran past its timeout, so Filament sent it to the background: it runs on as ${t.background}, and the agent is told when it ends` : `You sent it to the background: it runs on as ${t.background}, and the agent is told when it ends`,
       soft: true,
     };
-  if (t?.state === "unfollowed") return { word: "Not followed", title: "this call was running when its turn's run ended, and the run heard no more of it: what followed is in the agent's own conversation, where Filament still holds one", soft: true };
+  if (state === "unfollowed") return { word: "Not followed", title: "this call was running when its turn's run ended, and the run heard no more of it: what followed is in the agent's own conversation, where Filament still holds one", soft: true };
   return null;
 }

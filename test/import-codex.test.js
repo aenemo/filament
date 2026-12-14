@@ -218,6 +218,20 @@ test("a summary of the model's reasoning is a thought; a picture rides with the 
   assert.deepEqual(t.final.content, [{ type: "thinking", thinking: "**Looking** at the picture" }, { type: "text", text: "A cat." }]);
 });
 
+test("Codex command notes survive import separately from the messages the model sees", () => {
+  const r = rollout(idOf(73));
+  r.ask("Look for elm")
+    .exec("c1", "search").ran("i1", PS("rg elm src"), { exit: 1, status: "failed" }).out("c1", "")
+    .exec("c2", "test").ran("i2", PS("npm test"), { said: "error", exit: 1 }).out("c2", "error")
+    .say("Done", "final_answer").done();
+  const [t] = parseCodexSession(r.text()).turns;
+  const cards = toolsOfTurn(t.work, "anthropic", t.meta.commandEnds);
+  assert.deepEqual(cards.map((c) => [c.id, c.exitCode, c.commandNote, c.result, c.isError]), [
+    ["i1", 1, "no-match", "", true], ["i2", 1, undefined, "error", true],
+  ]);
+  assert.doesNotMatch(JSON.stringify(t.work), /commandNote|no-match|exitCode/);
+});
+
 // (fails before: yes — no reader)
 test("what Codex did is written as the calls Filament's own Codex turns show: a read, a command, a change a file at a time, an MCP tool", () => {
   const r = rollout(idOf(3));

@@ -946,6 +946,21 @@ async function play(threadId, turnId, text) {
     await say(threadId, turnId, "Added a line to notes.txt.");
     return end(threadId, turnId, "completed");
   }
+  if (script === "search-results") {
+    const search = { type: "search", query: "elm", path: "src" };
+    for (const [id, cmd, aggregatedOutput, exitCode] of /** @type {[string, string, string, number][]} */ ([
+      ["empty", "rg elm src", "", 1],
+      ["limited", 'powershell.exe -Command "rg -n elm src | Select-Object -First 1"', "a:4:elm\n", 1],
+      ["broken", "rg elm missing", "rg: missing: no such file", 2],
+      ["test", "npm test", "Assertion failed", 1],
+    ])) {
+      await command(threadId, turnId, { type: "commandExecution", id, command: cmd, cwd: ".", status: "failed",
+        commandActions: [{ ...(id === "empty" || id === "broken" ? search : { type: "unknown" }), command: cmd }],
+        aggregatedOutput, exitCode, durationMs: 3 });
+    }
+    await say(threadId, turnId, "Finished the checks.");
+    return end(threadId, turnId, "completed");
+  }
   if (script === "readboth") {
     const command = "cat a.txt b.txt";
     whole(threadId, turnId, {

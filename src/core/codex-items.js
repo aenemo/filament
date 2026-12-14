@@ -16,6 +16,90 @@ export function changeInput(change) {
   return { path, patch: String(change?.diff ?? "") };
 }
 
+/** What Codex's wording leaves outside quotes: the characters no shell reads more into. */
+const PLAIN_WORD = /[A-Za-z0-9_+\-./:@\],=%^]/;
+
+/** Read Codex's shell-quoted argv. Return null for unknown syntax.
+ * @param {string} command @returns {string[] | null} */
+export function argvOf(command) {
+  /** @type {string[]} */
+  const out = [];
+  /** @type {string | null} */
+  let w = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === " ") {
+      if (w !== null) out.push(w);
+      w = null;
+    } else if (c === "'") {
+      const j = command.indexOf("'", i + 1);
+      if (j < 0) return null;
+      w = (w ?? "") + command.slice(i + 1, j);
+      i = j;
+    } else if (c === '"') {
+      let j = i + 1;
+      let inner = "";
+      for (; j < command.length && command[j] !== '"'; j++) {
+        if (command[j] === "\\" && /["\\$`]/.test(command[j + 1] ?? "")) j++;
+        inner += command[j];
+      }
+      if (j >= command.length) return null;
+      w = (w ?? "") + inner;
+      i = j;
+    } else if (PLAIN_WORD.test(c)) w = (w ?? "") + c;
+    else return null;
+  }
+  if (w !== null) out.push(w);
+  return out;
+}
+
+/** PowerShell's own switches Codex may put before its script: the bare ones, and the one that takes a value. */
+const PS_BARE = new Set(["-noprofile", "-nop", "-nologo", "-nol", "-noninteractive", "-noni"]);
+const PS_VALUED = new Set(["-executionpolicy", "-ep", "-ex"]);
+
+/** Only unwrap complete PowerShell -Command invocations with known switches.
+ * @param {string} command @returns {{ program: string, script: string } | null} */
+export function powershellCommand(command) {
+  const argv = argvOf(String(command ?? ""));
+  if (!argv || argv.length < 3 || !/^(powershell|pwsh)(\.exe)?$/i.test(argv[0].split(/[\\/]/).pop() || "")) return null;
+  for (let k = 1; k < argv.length; k++) {
+    const word = argv[k].toLowerCase();
+    if (word === "-command" || word === "-c") {
+      const script = argv.slice(k + 1).join(" ");
+      return script.trim() && script.trim() !== "-" ? { program: argv[0], script } : null;
+    }
+    if (PS_VALUED.has(word)) k++;
+    else if (!PS_BARE.has(word)) return null;
+  }
+  return null;
+}
+
+/** @param {any} item */
+export function commandNote(item) {
+  if (item.status === "declined") return "declined";
+  if (item.status === "cancelled" || item.status === "interrupted") return "stopped";
+  const output = item.aggregatedOutput;
+  if (item.exitCode !== 1 || !["failed", "completed"].includes(item.status) || typeof output !== "string" ||
+      output.length > 32768 || item.stderr || item.error || item.commandActions?.length > 1) return;
+
+  const command = String(item.command || "");
+  const ps = powershellCommand(command);
+  const argv = ps ? null : argvOf(command);
+  const bash = argv?.length === 3 && /^(?:\/(?:usr\/)?bin\/)?bash$/.test(argv[0]) && ["-c", "-lc"].includes(argv[1]);
+  const script = ps?.script ?? (bash ? argv[2] : command);
+  if (/[\r\n$\x60]/.test(script)) return;
+  const limit = ps && /\|\s*Select-Object\s+-First\s+([1-9]\d*)\s*$/i.exec(script);
+  const words = argvOf(limit ? script.slice(0, limit.index) : script);
+  if (!words || words.length < 2 || !/^(?:\/(?:usr\/)?bin\/)?rg(?:\.exe)?$/.test(words[0])) return;
+  if (words.some((w) => /^(?:-[^-]*v|--(?:invert-match|no-messages|files|files-without-match|type-list|pre|help|version)(?:=|$))/.test(w))) return;
+  if (!limit) return output === "" ? "no-match" : undefined;
+
+  // PowerShell can stop a native search early. Count only numbered matches, never diagnostic lines.
+  if (!words.includes("-n") && !words.includes("--line-number")) return;
+  const lines = output.replace(/\r?\n$/, "").split(/\r?\n/);
+  if (lines.length === Number(limit[1]) && lines.every((s) => !/^rg:/i.test(s) && /^(?:[^:\r\n]+:)?\d+:/.test(s))) return "limited";
+}
+
 /**
  * A command's card. Codex reads each command for what it does (`commandActions`): one that only reads a file, lists
  * a folder or searches reads as that call, as Codex's own app shows it; anything else is a command. Each carries the

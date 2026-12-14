@@ -414,6 +414,7 @@ function endTool(tools, order, e) {
   // A refused, declined or vetoed call carries no preview; the absence is the truth, not an empty result.
   if (e.preview) t.preview = e.preview;
   if (e.exitCode != null) t.exitCode = e.exitCode;
+  if (e.commandNote) t.commandNote = e.commandNote;
   // Sent to the background by the developer (HarnessV4_Four_Plan E21): the shell it runs on as.
   if (e.background) t.background = String(e.background);
   if (e.movedBy === "timeout") t.movedBy = "timeout";

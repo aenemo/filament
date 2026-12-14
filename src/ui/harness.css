@@ -2135,6 +2135,7 @@ html.app-frame .zc-sheet { height: calc(100dvh - var(--bar-h) - 20px); }
 .sc-caret { display: inline-flex; }
 .sc-caret svg { width: 12px; height: 12px; }
 .tool-row { display: flex; flex-direction: column; align-items: flex-start; max-width: 100%; }
+.tool-row::details-content { max-width: 100%; }
 .tool-row summary, .tool-row > summary {
   display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
   padding: 2px 0; cursor: pointer; list-style: none;

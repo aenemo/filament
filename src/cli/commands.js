@@ -9,6 +9,7 @@ import { CliError, EXIT, connect, whereFilament } from "./client.js";
 import { connectRemote, connectTo, disconnect, machineOf, readRemotes, remoteNamed, shownRemote } from "./remotes.js";
 import { askChoice, askLine, askYes, readAll } from "./ask.js";
 import { accountFlag, accountLabel, accountOf, accountWord, accountsNamed, addKey, flagValue, limitsOf, named, openPage, runAccount, signIn, signedInOf, signedInWords, tryKey } from "./flows.js";
+import { savedTools, toolLine, toolSummary } from "./chat-tools.js";
 import { accountOrder } from "./account-order.js";
 import { learningModels, learningWords, modelWords, setLearningModel } from "./memory.js";
 import { runSetup } from "./setup.js";
@@ -860,12 +861,13 @@ export const COMMANDS = [
   },
   {
     name: "chats",
-    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
+    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats tools <id> [turn] | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
     summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename or detach it",
     more: [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
       "filament chats show <id>           check an active chat’s project, folder and move receipt",
+      "filament chats tools <id> [turn]   inspect saved tool outcomes in a turn (latest by default), without inputs or output",
       "filament chats recovery <id>       check the latest interruption or continuation and its original agent",
       "filament chats projects            list registered projects by id, name and folder",
       "filament chats stop <id> [--force] stops the turn that runs there, as its Stop does (--force: Force stop)",
@@ -889,6 +891,18 @@ export const COMMANDS = [
       const { client } = await ready(r);
       const [sub = "", id, ...rest] = r.words;
       if (sub === "workers") return chatWorkers(r, client, need(id, WORKER_USAGE));
+      if (sub === "tools") {
+        await chatRow(client, need(id, "chats tools <id> [turn]"));
+        const startedBusy = !!(await chatActivity(client, id));
+        const { turn, tools } = await savedTools(client, id, rest);
+        const busy = startedBusy || !!(await chatActivity(client, id));
+        if (json(r, { id, turn, busy, tools })) return;
+        if (busy) r.out("This chat was busy during the check. Saved results may be incomplete.");
+        if (turn == null) return r.out("This chat has no turns.");
+        r.out(`Turn ${turn} · ${tools.length} saved tool call${tools.length === 1 ? "" : "s"}`);
+        tools.forEach((tool, i) => r.out(`${i + 1}. ${toolLine(tool)}`));
+        return;
+      }
       if (sub === "recovery") {
         if (rest.length) throw new CliError("usage: filament chats recovery <id>", EXIT.usage);
         await chatRow(client, need(id, "chats recovery <id>"));
@@ -1191,6 +1205,7 @@ export const COMMANDS = [
               said = true;
               if (text) open = !text.endsWith("\n");
             } else if (ev?.type === "tool-start") r.err(`  · ${ev.name || "a tool"}${ev.args ? ` ${String(ev.args).slice(0, 120)}` : ""}`);
+            else if (ev?.type === "tool-end" && ev.ok === false) r.err(`  · ${toolLine(toolSummary(ev))}`);
             // What the agent asks the person: the chat's own turn's ask ends its reply; a coding agent's, or a sub-agent's,
             // waits with no end of its own (the review of 9fc83b83a: the command printed nothing and never returned). At a
             // terminal each is asked here; else it is said, and left to the harness or the asks route.

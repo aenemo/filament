@@ -748,6 +748,16 @@
 .tool-row .tool-ic { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; color: var(--tool-tone-text); background: color-mix(in oklab, var(--tool-tone) 16%, transparent); }
 .tool-row .tool-ic svg { width: 12px; height: 12px; stroke-width: 2.3; }
 .tool-row .tool-kind { color: var(--aq-label); font-weight: 600; }
+.tool-secondary:has(> .tool-exit) { display: inline-flex; }
+.tool-secondary > .tool-exit { flex: none; white-space: pre; }
+.tool-secondary > .tool-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cards, .sav-tools { container: tools / inline-size; }
+@container tools (max-width: 390px) {
+  .tool-row > summary.tool-result { display: flex; flex-wrap: wrap; gap: 1px 4px; padding-right: 4px; }
+  .tool-result > .tool-primary { flex: 1; }
+  .tool-row > .tool-result > .tool-secondary { order: 1; flex: 1 1 max(8em, 100% - 7em); margin-left: 24px; color: var(--aq-label-2); }
+  .tool-result > :is(.tool-source, .tool-prompt) { order: 1; }
+}
 .tool-row .tool-primary { color: var(--aq-label); }
 .tool-row .tool-primary .file-chip { color: var(--aq-label); }
 .tool-row .tool-secondary { color: var(--aq-label-3); }

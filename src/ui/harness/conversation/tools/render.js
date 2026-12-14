@@ -6,7 +6,7 @@
 import { h, morph, morphChildren, on, placeChildren, setHtml, standing } from "../../../lib/dom.js";
 import { prefs } from "../../prefs.js";
 import { ICONS } from "../../lib/icons.js";
-import { toolRow, rowWords, fileChip, factsOf, statusOf, refusedWhy, chipActions } from "./layout.js";
+import { toolRow, rowWords, fileChip, factsOf, statusOf, displayState, refusedWhy, chipActions } from "./layout.js";
 import { endFromList } from "../../lib/subagents.js";
 import { guestId } from "../../lib/guest-thread.js";
 import { failureCard, failureWords } from "../../lib/failure.js";
@@ -1212,6 +1212,14 @@ const runningFor = (ms) => {
 /** The asks a call's card keeps with their answers: an MCP server's questions and sampling, the agent's secret. */
 const ASKED_ON_CALL = new Set(["elicitation", "mcp-sampling", "filament-secret"]);
 
+/** @param {string} subject @param {number | null} exit @param {string} facts */
+function withExit(subject, exit, facts) {
+  const details = [exit == null ? "" : `exit ${exit}`, facts].filter(Boolean).join(" · ");
+  if (!exit) return [subject, details].filter(Boolean).join(" · ");
+  const code = h("span", { class: "tool-exit" }, (subject ? " · " : "") + details);
+  return subject ? [h("span", { class: "tool-subject", title: subject }, subject), code] : [code];
+}
+
 /**
  * How a command ended, where its host draws it as a mark of its own (`outcomes`: an agent's thread, the owner's of 12-04,
  * design artifact agents-tab-redrawn-bryh): ✗ and its exit code where it exited other than 0, ✓ and what it returned
@@ -1235,6 +1243,8 @@ function ranOutcome(t, facts) {
  * @param {{ onPrompt?: (t: any) => void, runId?: string, round?: number | null, turnAt?: TurnAt | null, moveRun?: string | null, drawn?: DrawnRows | null, live?: boolean, outcomes?: boolean }} [o]
  */
 function stubOf(t, o = {}) {
+  const state = displayState(t);
+  if (state !== t.state) t = { ...t, state };
   const name = String(t.name || "").toLowerCase();
   const a = argsOf(t);
   // D8: a server-attached card names the target in the call's own words — the path, the command, the pattern —
@@ -1246,7 +1256,7 @@ function stubOf(t, o = {}) {
   const prompt = t.requestId && o.onPrompt ? showsPrompt(o.onPrompt, t) : undefined;
   const tone = name.startsWith("filament_memory") ? "memory" : name === "agent" || name === "task" || t.sub ? "agent" : familyOf(t) || "other";
   const ended = statusOf(t);
-  const status = ended && o.outcomes && t.state === "refused" ? { ...ended, soft: false } : ended;
+  const status = ended && o.outcomes && state === "refused" ? { ...ended, soft: false } : ended;
   const base = { running, status: status || undefined, prompt, source: t.source || undefined, tone };
 
   const bare = name.replace(/^mcp__filament__/, "");
@@ -1276,7 +1286,7 @@ function stubOf(t, o = {}) {
     return toolRow({
       ...base, icon: ICONS.search, kind: t.card?.title || (running ? "Reading" : "Read"),
       primary: [fileChip(subj ?? a.path ?? "", o.turnAt?.there)],
-      secondary: readFacts(t),
+      secondary: t.exitCode ? withExit("", t.exitCode, facts) : readFacts(t),
       body: shots ? h("div", { class: "term-card picture-card" }, shots) : t.preview ? previewBody(t) : undefined,
       open: pictured(t),
     });
@@ -1284,13 +1294,14 @@ function stubOf(t, o = {}) {
   if (k === "search" || k === "list") {
     const listing = t.card ? k === "list" : name === "glob";
     const pattern = line(subj ?? a.pattern ?? "");
-    const hits = searchHits(t.preview, listing);
+    const hits = state === "done" || state === "limited" ? searchHits(t.preview, listing) : [];
+    const subject = [a.path || a.dir ? line(a.path || a.dir) : "", hits.length ? `${hits.length} hit${hits.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
     return toolRow({
       ...base, icon: ICONS.search,
       kind: t.card?.title || (running ? (listing ? "Listing" : "Searching") : (listing ? "Listed" : "Searched")),
       primary: pattern ? [`${listing ? "List" : "Find"} ${pattern}`] : [],
-      secondary: [a.path || a.dir ? line(a.path || a.dir) : "", hits.length ? `${hits.length} hit${hits.length === 1 ? "" : "s"}` : "", facts].filter(Boolean).join(" · "),
-      body: hits.length ? previewBody(t) : undefined,
+      secondary: withExit(subject, t.exitCode || null, facts),
+      body: hits.length || (state !== "done" && t.preview) ? previewBody(t) : undefined,
     });
   }
   if (k === "write" || k === "edit") {
@@ -1352,7 +1363,6 @@ function stubOf(t, o = {}) {
     const command = line(subj ?? a.command);
     // Where its host draws how it ended, its exit code and facts are that mark's, and a failure its status says no more.
     const outcome = o.outcomes ? ranOutcome(t, facts) : null;
-    const code = !outcome && t.exitCode != null ? `exit ${t.exitCode}` : "";
     // The row reads the command without its shell (the card's subject); opened, the card shows the line the call ran.
     const ran = typeof a.command === "string" && a.command.trim() ? a.command : command;
     // A command the developer may send to the background while it runs (HarnessV4_Four_Plan E21): through the run
@@ -1366,16 +1376,15 @@ function stubOf(t, o = {}) {
     const body = h("div", { class: "term-card" },
       h("pre", { class: "term-cmd" }, "$ ", ran || "(no command)"),
       t.preview
-        ? termOut(`term-out${t.state === "failed" ? " fail" : ""}${held ? " held" : ""}`, t.preview, true)
+        ? termOut(`term-out${state === "failed" ? " fail" : ""}${held ? " held" : ""}`, t.preview, true)
         : running && (t.live || movable)
           // Still running: the live tail of its output, pinned to its end. The way to the background is on its row.
           ? [t.live ? termOut("term-out live", t.live) : null,
              h("p", { class: "pane-note" }, "Still running — the result replaces this when the command exits.")]
-          : t.state === "done" || t.state === "failed" ? h("div", { class: "term-none" }, t.noResult ? "The output was not kept." : "No output.") : null);
-    const kind = t.card?.title || (running ? "Running" : t.state === "declined" ? "Declined" : t.state === "vetoed" ? "Vetoed" : t.state === "refused" ? "Refused" : "Ran");
+          : state === "done" || state === "failed" || state === "no-match" ? h("div", { class: "term-none" }, t.noResult ? "The output was not kept." : "No output.") : null);
+    const kind = t.card?.title || (running ? "Running" : state === "declined" ? "Declined" : state === "vetoed" ? "Vetoed" : state === "refused" ? "Refused" : state === "stopped" ? "Command" : "Ran");
     const why = refusedWhy(t);
-    const rest = [code, outcome ? "" : facts, why].filter(Boolean);
-    const secondary = [command, ...rest].filter(Boolean).join(" · ");
+    const secondary = withExit(command, outcome ? null : t.exitCode, [outcome ? "" : facts, why].filter(Boolean).join(" · "));
     // While it runs, its seconds after its words, never cut with a long command's, and past OFFER_AFTER_MS its Run in
     // background where it may move (the Designer's of 10-28). Its card stands folded however long it runs; one the
     // person opened stays open at its end while its turn runs (`heldOpen`).
@@ -1848,8 +1857,7 @@ function groupSummary(tools, family) {
     const counts = [added ? `+${added}` : "", removed ? `−${removed}` : ""].filter(Boolean).join(" ");
     return `${n} file${n === 1 ? "" : "s"}${counts ? ` ${counts}` : ""}`;
   }
-  const failed = tools.filter((t) => t.state === "failed").length;
-  return [`${tools.length} command${tools.length === 1 ? "" : "s"}`, failed ? `${failed} failed` : ""].filter(Boolean).join(" · ");
+  return `${tools.length} command${tools.length === 1 ? "" : "s"}`;
 }
 
 /**
@@ -2028,7 +2036,7 @@ export function roundRows(cell, o = {}) {
     const run = found ? tools.slice(i, i + found.length) : [t];
     const family = found?.family || null;
     if (run.length >= 2) {
-      const failed = run.filter((x) => x.state === "failed").length;
+      const failed = run.filter((x) => displayState(x) === "failed").length;
       const kids = run.map((x) => rememberedStub(x, o));
       // The group's open state lives under its OWN key: sharing the first child's made opening the child stamp the
       // group (and a rebuild then reopened the group, which stamped the child — cards opening by themselves).
@@ -2275,6 +2283,8 @@ export function archivedStubs(tools, o = {}) {
       // and its card says the output was not kept, never that there was none (`noResult`).
       chars: x.result == null ? null : notRun ? 0 : x.resultChars || 0,
       ...(x.result == null ? { noResult: true } : {}),
+      ...(x.exitCode != null ? { exitCode: x.exitCode } : {}),
+      ...(x.commandNote ? { commandNote: x.commandNote } : {}),
       state: x.isError ? (vetoedResult(x.result) ? "vetoed" : stoppedResult(x.result) ? "stopped" : "failed") : "done",
       ...(notRun ? { notRun: true } : {}),
       // A command the developer sent to the background (HarnessV4_Four_Plan E21), as its answer names its shell.

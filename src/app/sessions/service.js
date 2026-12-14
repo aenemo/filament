@@ -7006,7 +7006,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       total,
       from: start,
       next: end < total ? end : null,
-      work: workSteps(kept, format),
+      work: workSteps(kept, format, t.meta?.commandEnds),
     };
   }
 
@@ -7621,7 +7621,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         ...(t.meta?.own ? { own: t.meta.own } : {}),
         // The turn's tool calls as cards (D8), read from its work in its own wire format — a turn without a run (an
         // outside client's) draws these; a turn with a run keeps its richer run events.
-        ...(work === true ? { tools: t.work.length ? toolsOfTurn(t.work, t.meta?.format ?? wireFormatOf([t.user, ...t.work, t.final]) ?? "anthropic") : [] } : {}),
+        ...(work === true ? { tools: t.work.length ? toolsOfTurn(t.work, t.meta?.format ?? wireFormatOf([t.user, ...t.work, t.final]) ?? "anthropic", t.meta?.commandEnds) : [] } : {}),
         // A rewound line (Step 3 D11): kept in the archive, out of every request, openable as a fork.
         ...(t.meta?.rewound
           ? {

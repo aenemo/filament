@@ -8,7 +8,7 @@
 import { statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { cardOf } from "../core/tool-vocab.js";
+import { cardOf, commandEnd, isCommandNote } from "../core/tool-vocab.js";
 import { MCP_DOOR, doorCall } from "../core/mcp-door.js";
 import { driveSpelled, editsSaid } from "../core/call-place.js";
 import { redactSecrets } from "../core/redact.js";
@@ -159,6 +159,7 @@ const unfenced = (s) => {
  * @property {any} outTimer
  * @property {string} output  everything the command said
  * @property {number | null} exitCode
+ * @property {string} [commandNote]
  * @property {import("../adapters/agents/turn-bridge.js").LoopCall} [executed]  A shell command the agent presented as a file read or search.
  * @property {string} result  the result's words as the agent showed them
  * @property {boolean} cut  the turn's end cut it: the archive answers it in the loop's words
@@ -294,6 +295,8 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
   let snapshotCount = 0;
   /** @type {Map<string, Call>} */
   const calls = new Map();
+  /** @type {import("../core/tool-vocab.js").CommandEnd[]} */
+  const commandEnds = [];
   /** Every round's words and calls, for the archive of an agent that sends no raw messages. */
   /** @type {{ n: number, text: string, calls: string[] }[]} */
   const rounds = [];
@@ -824,6 +827,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       ...(how.notRun ? { chars: 0 } : shown ? { chars: result.length } : {}),
       ...(!how.notRun && result ? { preview: cut(result, previewChars) } : {}),
       ...(c.exitCode != null ? { exitCode: c.exitCode } : {}),
+      ...(c.commandNote && !how.notRun ? { commandNote: c.commandNote } : {}),
       ...(how.stopped ? { stopped: true } : {}),
       // As the loop ends a call it kept from running (loop.js): a hook's refusal names the hook, a rule's says why.
       ...(how.notRun === "declined" ? { declined: true } : how.notRun === "refused" ? { refused: true, ...(how.hook ? { hook: how.hook } : how.why ? { reason: how.why } : {}) } : how.notRun === "vetoed" ? { vetoed: true } : how.notRun === "stopped" ? { notRun: true } : {}),
@@ -843,6 +847,10 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       const top = c.sub.top || c.sub;
       publish({ type: "subagent-tool-end", round: top.round, parent: top.stub, ...fields });
       return;
+    }
+    if (!c.ok && !c.cut && (c.executed || how.notRun)) {
+      const info = commandEnd(c.id, c.exitCode, how.notRun || c.commandNote);
+      if (info) commandEnds.push(info);
     }
     // A sub-agent launched in the background came back at once: its card runs on, and its task's end ends it, once.
     if (!sub?.background || (sub.ended && !sub.closed)) publish({ type: "tool-end", round: c.round, ...fields });
@@ -989,6 +997,10 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     if (!c.started && ready(c)) start(c);
     seenBy(c);
     if (ev.terminalOutput?.output) addOutput(c, String(ev.terminalOutput.output));
+    if (isCommandNote(ev.commandNote)) {
+      const search = ev.commandNote === "no-match" || ev.commandNote === "limited";
+      if (!search || !c.output || c.output === c.result) c.commandNote = ev.commandNote;
+    }
     // A call its permission's answer, or a hook before it, kept from running (the bridge's word, not the agent's: such an
     // agent says nothing more of it), answered in the archive as the loop answers one — in the words its model read in
     // its place, where the bridge knows them (`said`); one the turn's stop came before is Stopped.
@@ -1896,7 +1908,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
      * its context leave Filament's copy of the chat (`compacted`, `left`; app/sessions/agent-copy.js), and the marks of
      * its newest messages in Claude's own conversation (`ends`, `keptMarks`), which place what a compaction after the
      * turn keeps whole of it (sessions/compactor.js `own`).
-     * @returns {{ work: any[], final: any[],
+     * @returns {{ work: any[], final: any[], commandEnds?: import("../core/tool-vocab.js").CommandEnd[],
      *   compacted: { summary: string, cutAfter: string | null, earlier?: string[], manual: boolean, before: number, after: number, ms: number } | null,
      *   left: "partial" | "unsaid" | null, ends: import("../core/kept-marks.js").KeptMarks }}
      */
@@ -1912,6 +1924,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       const newest = ownCompactions.at(-1) || null;
       return {
         work: closed ? msgs.slice(0, -1) : msgs,
+        ...(commandEnds.length ? { commandEnds: commandEnds.slice() } : {}),
         final: closed ? last.content : [],
         compacted: own ? { summary: own.summary, cutAfter: own.cutAfter, ...(own.earlier ? { earlier: own.earlier } : {}), manual: own.manual, before: own.before, after: own.after, ms: own.ms } : null,
         left: /** @type {"partial" | "unsaid" | null} */ (!newest || newest === own ? null : newest.partial ? "partial" : newest.summary ? null : "unsaid"),

@@ -93,6 +93,47 @@ const launchInBackground = (t) => {
   t.run.take({ type: "tool", id: "b_task", status: "completed", content: [{ type: "content", content: placeholder[0] }] });
 };
 
+test("Codex command notes retain a refusal before the command starts", async () => {
+  const t = make();
+  t.run.take({ type: "tool", id: "c", toolName: "bash", kind: "execute", rawInput: { command: "npm test" }, status: "pending", refusedAhead: true });
+  t.run.take({ type: "tool", id: "c", status: "failed", notRun: "refused", why: "a project rule" });
+  await t.run.close({ status: "done" });
+  assert.equal(t.of("tool-end")[0].refused, true);
+  assert.deepEqual(t.run.archive().commandEnds, [{ id: "c", commandNote: "refused" }]);
+});
+
+test("Codex command notes require streamed output to agree with the final result", async () => {
+  for (const [note, text] of [["no-match", ""], ["limited", "a:2:elm\n"]]) {
+    for (const output of ["rg: missing", text]) {
+      const t = make();
+      const command = "rg -n elm src";
+      t.run.take({ type: "tool", id: "c", toolName: "bash", kind: "execute", title: command, rawInput: { command }, status: "pending" });
+      t.run.take({ type: "tool", id: "c", terminalOutput: { output }, status: "in_progress" });
+      t.run.take({ type: "tool", id: "c", status: "failed", exitCode: 1, commandNote: note, executed: { name: "bash", input: { command } },
+        content: [{ type: "content", content: { type: "text", text } }] });
+      await t.run.close({ status: "done" });
+      const [end] = t.of("tool-end");
+      assert.equal(end.commandNote, output === text ? note : undefined);
+      assert.equal(t.run.archive().commandEnds?.[0].commandNote, end.commandNote);
+      assert.equal(end.ok, false);
+    }
+  }
+});
+
+test("Codex command notes stay on the run and turn metadata, outside model messages", async () => {
+  const t = make();
+  const command = "rg elm src";
+  t.run.take({ type: "tool", id: "c", toolName: "bash", kind: "execute", title: command, rawInput: { command }, status: "pending" });
+  t.run.take({ type: "tool", id: "c", status: "failed", exitCode: 1, commandNote: "no-match", executed: { name: "bash", input: { command } } });
+  const [end] = t.of("tool-end");
+  assert.deepEqual([end.ok, end.exitCode, end.commandNote], [false, 1, "no-match"]);
+  await t.run.close({ status: "done" });
+  const { work, commandEnds } = t.run.archive();
+  assert.deepEqual(commandEnds, [{ id: "c", exitCode: 1, commandNote: "no-match" }]);
+  assert.equal(work[1].content[0].is_error, true);
+  assert.doesNotMatch(JSON.stringify(work), /commandNote|no-match|exitCode/);
+});
+
 describe("an agent's questions (AC2-4)", () => {
   const setup = fromCursorQuestion(
     { toolCallId: "c_ask", title: "Setup", questions: [{ id: "db", prompt: "Which database?", options: [{ id: "pg", label: "Postgres" }, { id: "lite", label: "SQLite" }] }] },

@@ -1084,6 +1084,18 @@ export function keptCardOf(name, input) {
 /** How much of a tool result the transcript carries per call; `resultChars` says the whole. */
 export const RESULT_PREVIEW_CHARS = 2000;
 
+/** @typedef {{ id: string, exitCode?: number, commandNote?: string }} CommandEnd */
+
+/** @param {any} note */
+export const isCommandNote = (note) => ["no-match", "limited", "declined", "stopped", "refused", "vetoed"].includes(note);
+
+/** @param {string} id @param {unknown} code @param {string} [note] @returns {CommandEnd | null} */
+export function commandEnd(id, code, note) {
+  const exit = typeof code === "number" && Number.isInteger(code) && code !== 0;
+  if (!id || (!exit && !isCommandNote(note))) return null;
+  return { id, ...(exit ? { exitCode: code } : {}), ...(isCommandNote(note) ? { commandNote: note } : {}) };
+}
+
 /**
  * A turn's tool calls as cards (D8), from its work messages in either wire format: each call paired with its
  * result by id, in order — `{ id, name, card, input, result, resultChars, isError }`. The result is the result
@@ -1092,18 +1104,20 @@ export const RESULT_PREVIEW_CHARS = 2000;
  * result (an interrupted leg) still appear. A call kept by its target alone names it on its card (`keptCardOf`).
  * @param {any[]} messages  the turn's work, in `format`
  * @param {"anthropic" | "openai"} format
- * @returns {{ id: string | null, name: string, card: { kind: string, title: string, subject: string }, input: any, result: string | null, resultChars: number, isError: boolean }[]}
+ * @param {CommandEnd[]} [commandEnds]
+ * @returns {{ id: string | null, name: string, card: { kind: string, title: string, subject: string }, input: any, result: string | null, resultChars: number, isError: boolean, exitCode?: number, commandNote?: string }[]}
  */
-export function toolsOfTurn(messages, format) {
-  return callsOf(messages, format).cards;
+export function toolsOfTurn(messages, format, commandEnds) {
+  return callsOf(messages, format, commandEnds).cards;
 }
 
 /**
  * `toolsOfTurn`'s cards and, for each, the place in `messages` of the message that made its call.
  * @param {any[]} messages @param {"anthropic" | "openai"} format
+ * @param {CommandEnd[]} [commandEnds]
  * @returns {{ cards: ReturnType<typeof toolsOfTurn>, at: number[] }}
  */
-function callsOf(messages, format) {
+function callsOf(messages, format, commandEnds) {
   const card = keptCardOf;
   /** @type {any[]} */
   const out = [];
@@ -1147,6 +1161,10 @@ function callsOf(messages, format) {
         if (entry) Object.assign(entry, capped(r.text));
       }
     }
+  }
+  if (Array.isArray(commandEnds)) for (const end of commandEnds) {
+    const entry = byId.get(end.id);
+    if (entry?.isError) Object.assign(entry, commandEnd(end.id, end.exitCode, end.commandNote));
   }
   return { cards: out, at };
 }
@@ -1242,10 +1260,11 @@ function cappedInput(input) {
  * it said (`saidOf`), with the calls it made as cards (`tools`: `toolsOfTurn`'s, each paired with what it returned
  * within the stretch, its input's long strings cut). What the calls returned rides in the cards alone.
  * @param {any[]} messages  the stretch, in `format` @param {"anthropic" | "openai"} format
+ * @param {CommandEnd[]} [commandEnds]
  */
-export function workSteps(messages, format) {
+export function workSteps(messages, format, commandEnds) {
   const list = Array.isArray(messages) ? messages : [];
-  const { cards, at } = callsOf(list, format);
+  const { cards, at } = callsOf(list, format, commandEnds);
   return list.flatMap((m, i) => {
     const said = saidOf(m);
     if (!said) return [];

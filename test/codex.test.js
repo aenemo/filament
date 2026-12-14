@@ -347,6 +347,50 @@ describe("Codex's reader", () => {
     assert.equal(out.error, null, "a retried error is not the turn's");
   });
 
+  test("Codex command evidence distinguishes empty searches and limited results without changing the exit or content", () => {
+    const ps = (/** @type {string} */ script) => 'powershell.exe -NoProfile -Command "' + script + '"';
+    const first = ps("rg -n 'const' src | Select-Object -First 4");
+    const rows = "a:2:const a\r\nb:6:const b\r\nc:1:const c\r\nd:8:const d\r\n";
+    const search = { type: "search", query: "const" };
+    for (const { command, code, output, note, actions, status, stderr } of [
+      { command: "rg const src", code: 0, output: "const a" },
+      { command: "rg const src", code: 1, output: "", note: "no-match", actions: [search] },
+      { command: "/bin/bash -lc 'rg -n const src'", code: 1, output: "", note: "no-match" },
+      { command: ps("rg -n 'const' src"), code: 1, output: "", note: "no-match" },
+      { command: "rg -vn const src", code: 1, output: "" },
+      { command: "/bin/bash -lc 'rg --invert-match const src'", code: 1, output: "" },
+      { command: ps("rg --files-without-match const src"), code: 1, output: "" },
+      { command: "rg const src", code: 2, output: "rg: src: missing" },
+      { command: "rg const src", code: 1, output: null },
+      { command: "rg const src", code: 1, output: "", stderr: "rg: src: missing" },
+      { command: "rg const src", code: 1, output: "", actions: [search, { type: "unknown" }] },
+      { command: "rg const src", code: 1, output: "", status: "declined", note: "declined" },
+      { command: "rg const src", code: 1, output: "", status: "cancelled", note: "stopped" },
+      { command: "rg const src", code: 1, output: "error", actions: [search] },
+      { command: ps("rg '[' src"), code: 1, output: "rg: regex parse error" },
+      { command: ps("rg const missing 2>$null"), code: 1, output: "" },
+      { command: ps("rg const src; exit 1"), code: 1, output: "" },
+      { command: "/bin/bash -lc 'rg const src && false'", code: 1, output: "" },
+      { command: "npm test", code: 1, output: "" },
+      { command: first, code: 1, output: rows, note: "limited" },
+      { command: first, code: 1, output: rows, stderr: "rg: missing" },
+      { command: first, code: 1, output: rows + "rg: missing" },
+      { command: first, code: 1, output: rows.replace("d:8:const d", "rg: file missing") },
+      { command: first, code: 1, output: "a:2:const a\r\n" },
+      { command: first, code: 2, output: rows },
+      { command: ps("npm test | Select-Object -First 4"), code: 1, output: rows },
+      { command: ps("rg -n const src | Select-Object -First 4; exit 1"), code: 1, output: rows },
+    ]) {
+      const { hear, events } = reading();
+      const item = { type: "commandExecution", id: "cmd", command, commandActions: actions || [{ type: "unknown" }] };
+      hear("item/started", { item: { ...item, status: "inProgress" } });
+      hear("item/completed", { item: { ...item, status: status || (code ? "failed" : "completed"), exitCode: code, aggregatedOutput: output, stderr } });
+      const end = events.at(-1);
+      assert.deepEqual([end.status, end.exitCode, end.commandNote], [code ? "failed" : "completed", code, note], command + " " + output);
+      if (status !== "declined") assert.equal(end.content[0].content.text, output ?? "");
+    }
+  });
+
   // (fails before: no — a guard the mutation pass asked for: an MCP call's name, kind and error, a web search's
   // query from its action, a command's exit code and its failure)
   test("an MCP call: its server in its name, a read where it says so, its error its result; a search by its action", () => {

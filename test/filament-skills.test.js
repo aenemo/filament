@@ -246,6 +246,8 @@ test("the account skills distinguish a preview, a paid start and a continuation"
     assert.ok(proxy.includes(words), words);
   assert.match(skillOf("filament-coding-agents").body, /agents revoke-paid <connection>/);
   assert.match(skillOf("filament-chats").body, /filament agents order <agent>/);
+  for (const name of ["filament-chats", "filament-coding-agents"])
+    assert.ok(skillOf(name).body.includes("filament chats tools <id> [turn] --json"));
   for (const name of ["filament-chats", "filament-proxy", "filament-coding-agents"])
     assert.match(skillOf(name).body, /filament chats recovery <id> --json/);
   for (const name of ["filament-settings", "filament-chats", "filament-coding-agents"])

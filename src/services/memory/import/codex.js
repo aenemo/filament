@@ -19,7 +19,8 @@
 import { closeSync, openSync, readSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { changeInput, commandCall, fileCall, itemCall, itemFailed, itemResult } from "../../../core/codex-items.js";
+import { commandEnd } from "../../../core/tool-vocab.js";
+import { commandNote, changeInput, commandCall, fileCall, itemCall, itemFailed, itemResult } from "../../../core/codex-items.js";
 import { ownTurnText, textOfMessage } from "../../../core/messages.js";
 import { Sink, expandHome, noop, parseJson, pct, previewOf, readLines, scrub, shapeTurn, summary, throwIfStopped, toMs, turnFacts, unansweredLine } from "./sink.js";
 import { breather } from "../../../core/breather.js";
@@ -152,7 +153,8 @@ function itemOf(raw) {
       id,
       command: Array.isArray(raw.command) ? shellWords(raw.command) : String(raw.command ?? ""),
       commandActions: (Array.isArray(raw.parsed_cmd) ? raw.parsed_cmd : []).map((/** @type {any} */ a) => ({ ...camelKeys(a), type: a?.type === "list_files" ? "listFiles" : a?.type })),
-      aggregatedOutput: String(raw.aggregated_output ?? ""),
+      aggregatedOutput: raw.aggregated_output ?? null,
+      stderr: raw.stderr,
       exitCode: raw.exit_code ?? null,
       status: statusOf(raw.status),
     };
@@ -186,7 +188,7 @@ function itemCalls(item) {
   if (item.type === "commandExecution") {
     const c = commandCall(item);
     const ok = item.status === "completed" && (item.exitCode == null || Number(item.exitCode) === 0);
-    return [pair(item.id, c.toolName, c.rawInput, item.aggregatedOutput, !ok)];
+    return [pair(item.id, c.toolName, c.rawInput, String(item.aggregatedOutput ?? ""), !ok)];
   }
   if (item.type === "fileChange") {
     const ok = item.status === "completed";
@@ -256,9 +258,9 @@ function joined(outputs) {
 /**
  * A turn's steps, in the order Codex took them, as the messages the archive keeps: the model's words and thoughts
  * and the calls they led to in one message, the calls' answers in the next, and so on in turn.
- * @param {readonly any[]} steps @returns {{ msg: any, at: number | null }[]}
+ * @param {readonly any[]} steps @param {import("../../../core/tool-vocab.js").CommandEnd[]} commandEnds @returns {{ msg: any, at: number | null }[]}
  */
-function messagesOf(steps) {
+function messagesOf(steps, commandEnds) {
   /** @type {{ msg: any, at: number | null }[]} */
   const out = [];
   const say = (/** @type {"assistant" | "user"} */ role, /** @type {any[]} */ blocks, /** @type {number | null} */ at) => {
@@ -277,6 +279,10 @@ function messagesOf(steps) {
     // What it did, where the file says: the script that asked for it is not kept beside its own effects.
     const pairs = st.items.flatMap(itemCalls);
     if (pairs.length) {
+      for (const item of st.items) if (item.type === "commandExecution") {
+        const end = commandEnd(item.id, item.exitCode, commandNote(item));
+        if (end) commandEnds.push(end);
+      }
       say("assistant", pairs.map((/** @type {any} */ p) => p.use), st.at);
       say("user", pairs.map((/** @type {any} */ p) => p.result), st.endAt ?? st.at);
       continue;
@@ -363,7 +369,9 @@ export function codexReader({ before = null } = {}) {
     const t = cur;
     cur = null;
     s.turns++;
-    const items = messagesOf(t.steps);
+    /** @type {import("../../../core/tool-vocab.js").CommandEnd[]} */
+    const commandEnds = [];
+    const items = messagesOf(t.steps, commandEnds);
     const ends = items.map((i) => i.at).filter((v) => typeof v === "number");
     const facts =
       t.calls || t.failed
@@ -379,6 +387,7 @@ export function codexReader({ before = null } = {}) {
         : null;
     const meta = {
       format: "anthropic",
+      ...(commandEnds.length ? { commandEnds } : {}),
       ...(t.own ? { own: t.own } : {}),
       ...(t.stopped ? { stopped: t.stopped } : {}),
       ...(t.failed ? { failed: { cause: t.failed } } : {}),

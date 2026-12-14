@@ -173,6 +173,7 @@ did not type.
 | `filament memory` · `memory models` · `memory model <name, auto or off>` | Check the active model, list eligible destinations, choose one or pause learning. Review account quota and backups before confirming with `--yes`. |
 | `filament memory on` · `memory off` | Enable or disable Memory, including recall. Chat history stays available. |
 | `filament chats projects` · `filament chats show <id>` | Find a project by name, id and folder. Check a particular active chat’s project, working folder and whether it has an Undo receipt, even when it’s outside the newest 20. Both accept `--json`. |
+| `filament chats tools <id> [turn] --json` | List saved tool names, statuses, error flags and known exit codes for an active chat. Omit the turn number for the latest turn. A busy chat may have more results coming. |
 | `filament chats recovery <id> --json` | Check the latest turn and its account continuation. Wait if busy. When `agent` is set, use `filament agents order <agent>` to review the original account order. Neither command sends a message. |
 | `filament chats workers <id> --json` | List waiting workers and recent decisions. Add `<choice> --model <name>` to preview a worker, then `--confirm <target.version>` to start it. Use `<choice> --cancel` instead to cancel it. |
 | `filament chats move <id>` with `--project <id, name or folder>`, `--outside` or `--undo` | Preview the move or undo. Check the folder, settings and memories, then repeat with `--confirm <value>` using the value shown. With `--json`, use `version` for a move or `undo` for Undo. If the desktop app requires your approval, the command exits with 4 and returns a review link (`review` in JSON). An agent can include it in a reply. Open it to review the current preview, then confirm or cancel. Check the result with `filament chats show <id>`. |
@@ -1507,6 +1508,16 @@ guess:
 | Codex | Codex's own items: its commands, file changes, searches and sub-agents. |
 | Cursor | Its own tools named (a sub-agent's task, to-dos, questions, plans, images); the rest by their kind and title. |
 | Qoder CLI | Named as Claude Code's tools are (Read, Edit, Bash…), with their whole input. |
+
+A Codex search may exit with code 1 when it found nothing (**No matches**) or when PowerShell
+stopped after the requested number of results (**Results limited**). Check the exit code and output
+on the card. A broken search or an unclear result still shows **Failed**. For a single file,
+`rg -m 4 pattern file` limits matches directly.
+
+Use `filament chats tools <id> [turn] --json` to inspect a saved turn without sending another message.
+The summary omits arguments and output. Its `status` describes what happened. The original `isError`
+can still be true for `no-match` or `limited`. Older turns may lack the details to tell them apart.
+In a live `filament chat`, tool updates go to stderr so the answer stays on stdout.
 
 Qoder announces an edit or a command it asks permission for only in the question, so its card is drawn from
 the question and stands while you answer. A call the answer keeps from running ends on its card: **Denied** when

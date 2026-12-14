@@ -84,6 +84,48 @@ describe("filament chats, against a running Filament", () => {
   /** A chat's line of the list. @param {string} said @param {string} id */
   const lineOf = (said, id) => said.split("\n").find((l) => l.startsWith(`${id} `)) || "";
 
+  test("chats tools reports a saved turn without disclosing arguments, replies or results", async () => {
+    const { id } = chat("Tools");
+    const command = ["chats", "tools", id];
+    const inspect = async (/** @type {string[]} */ ...args) => {
+      const result = await run([...command, ...args, "--json"]);
+      assert.equal(result.code, EXIT.ok, result.text);
+      assert.doesNotMatch(result.text, /violet/);
+      return JSON.parse(result.out.join("\n"));
+    };
+    assert.deepEqual(await inspect(), { id, turn: null, busy: false, tools: [] });
+    const archive = /** @type {any} */ (shim.app).memory.archive;
+    const userMessage = { role: "user", content: "violet" };
+    const { turnId } = archive.beginTurn(id, { userMessage });
+    const use = (/** @type {string} */ id) => ({ type: "tool_use", name: "bash", id, input: { command: "violet" } });
+    const result = (/** @type {string} */ id, is_error = true) => ({ type: "tool_result", tool_use_id: id, content: "violet", is_error });
+    archive.addWork(turnId, [
+      { role: "assistant", content: [use("a"), use("b"), use("c"), use("d")] },
+      { role: "user", content: [result("a"), result("b"), result("c"), result("d", false)] },
+      { role: "assistant", content: [use("e")] },
+    ]);
+    archive.mergeTurnMeta(turnId, { format: "anthropic", commandEnds: [
+      { id: "a", exitCode: 1, commandNote: "no-match" }, { id: "b", exitCode: 1, commandNote: "limited" }, { id: "c", exitCode: 2 },
+    ] });
+    archive.finishTurn(turnId, { finalMessage: { role: "assistant", content: "violet" } });
+    const saved = await inspect();
+    assert.equal(saved.turn, 1);
+    assert.deepEqual(saved.tools.map((/** @type {any} */ t) => [t.name, t.status, t.exitCode, t.isError]), [
+      ["bash", "no-match", 1, true], ["bash", "limited", 1, true], ["bash", "failed", 2, true],
+      ["bash", "returned", undefined, false], ["bash", "unavailable", undefined, false],
+    ]);
+    const human = (await run(command)).text;
+    assert.match(human, /No matches.*exit 1/);
+    assert.match(human, /Results limited.*exit 1/);
+    assert.match(human, /Failed.*exit 2/);
+    assert.doesNotMatch(human, /violet/);
+    archive.beginTurn(id, { userMessage: { ...userMessage, content: "another violet turn" } });
+    assert.equal((await inspect()).turn, 2);
+    assert.deepEqual(await inspect("1"), saved);
+    for (const bad of [["0"], ["1.2"], ["2x"], ["1", "2"]]) assert.equal((await run([...command, ...bad])).code, EXIT.usage);
+    assert.equal(archive.turnBodies(id).length, 2);
+  });
+
   test("account recovery lookup follows a continuation without printing messages or starting work", async () => {
     const { id } = chat("Recovery");
     const command = ["chats", "recovery", id];

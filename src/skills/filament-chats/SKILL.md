@@ -146,9 +146,8 @@ run inside the draft.
   check-in and a goal's next round wait for its next turn. An archived project runs no routine or watcher.
 - **Unarchive**: Settings › **Archived chats**, or the chat's right-click once the left bar's filter has *Show
   archived* on. Writing in an archived chat brings it back too.
-- A chat whose agent started threads asks first: **Archive all** (it and every thread under it) or **Only this chat**,
-  which leaves them under the nearest chat above that is not archived. Their worktrees, and what comes back with the
-  chat: skill **filament-threads**.
+- For a chat with threads, **Archive all** includes its threads. **Only this chat** leaves them under
+  the nearest active chat above it. For worktrees and restoration see **filament-threads**.
 - From a terminal: `filament chats archive <id>` is Only this chat and says how many threads stay, `--threads` Archive
   all; `filament chats unarchive <id>` names the threads back and each folder git did not make again
   (`foldersNotMade` in `--json`), `filament chats detach <id>` detaches a thread.
@@ -167,6 +166,8 @@ run inside the draft.
 - `/subagent <task>` (`model=`, `may=`, `start=ask|job|review|catchup`, `as=<tag>`…), `/subagent list|stop|apply <id>`;
   `/btw <question>` asks a read-only fork of this chat on the same model and effort. Its answer stays in Agents.
   If the fork is unavailable the draft comes back. The CLI uses `filament chat --chat <id> "/btw <question>"`.
+- `filament chats tools <id> [turn] --json` lists saved tool outcomes without inputs or output.
+  Defaults to the latest turn. Check `busy` before relying on the list.
 - Check `filament chats recovery <id> --json` after a limit. Wait if busy. When `agent` is set, review
   `filament agents order <agent>`. Check actual work even without a receipt. On request, send only what
   remains with `filament chat --chat <id> "<remaining task>"`.

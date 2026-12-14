@@ -200,6 +200,10 @@ and never cancels it (agy's cancel ends the command). When one ends, what Antigr
 
 ## Why an agent's turn failed
 
+For tool calls, use `filament chats tools <id> [turn] --json`. Read `status` alongside `isError`.
+Codex can report exit 1 for an empty search (`no-match`) or a capped result (`limited`). Check failures
+before retrying. For one file, prefer `rg -m 4 pattern file` to a PowerShell pipeline.
+
 Its request's pill in the console's Traffic names the kind:
 
 | Kind | What happened | What to do |
@@ -213,11 +217,9 @@ Its request's pill in the console's Traffic names the kind:
 
 - **Not signed in**: `filament agents sign-in <id>`; `filament agents check <id>` reads it again after a sign-in in
   another terminal. Codex "not logged in": `codex login`, or the sign-in above.
-- **Its context filled up** ("Prompt is too long", Codex's context window exceeded), or its own compaction left it past
-  the chat's line: that session can go on no further, so the agent's next turn lets it go and starts a fresh one from
-  Filament's copy (which starts from the agent's summary, then what the agent kept whole outside it, such as its newest
-  answer, the turn before's, or its last call), asking nothing, after a switch away and back too; where the copy is past
-  the line, Filament makes room on it first. The turn's record says why. `/new` lets a session go by hand.
+- **Its context filled up** or compaction left the session too large. Next turn, Filament opens a fresh
+  session from its copy, making room first if needed. It keeps the summary and recent work. Check the
+  turn record for details. Use `/new` to start fresh by hand.
 - **It works in the home folder**: no project folder reached it; start the chat in a folder.
 - **A new model is missing**: **Refresh** on its card; for Antigravity **Update** first.
 
