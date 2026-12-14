@@ -3,11 +3,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
-import { projectOf } from "../src/services/memory/brain.js";
+import { messageHash, projectOf } from "../src/services/memory/brain.js";
 import { newGoal } from "../src/services/memory/goal.js";
 import { READ_ONLY_TEXT } from "../src/core/mode-words.js";
-import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
+import { countedHistory, estimateBodyTokens, estimateTokens, messageDigest } from "../src/core/tokens.js";
 import { startApp, fakeUpstream, anthropicReply, openaiReply } from "./helpers/app.js";
+
+test("a receipt scales the reply estimate only when its output cannot be reused", () => {
+  const prefix = [{ role: "user", content: "where" }];
+  const reply = [{ role: "assistant", content: [{ type: "text", text: "answer ".repeat(80) }] }];
+  const history = [...prefix, ...reply];
+  const receipt = { model: "m", upstream: "api", prefix: messageDigest(prefix), reply: messageDigest(reply), input: 1200, output: 50, ratio: 1.7 };
+  const estimate = estimateBodyTokens({ messages: reply }, "conversation");
+  assert.equal(countedHistory(history, receipt, "all"), 1250);
+  assert.equal(countedHistory(history, receipt, "none"), 1200 + Math.round(1.7 * estimate));
+  assert.equal(countedHistory(history, { ...receipt, output: 0 }, "all"), 1200 + Math.round(1.7 * estimate));
+  assert.equal(countedHistory(history, { ...receipt, ratio: 100 }, "none"), 1200 + estimate);
+});
 
 for (const wireApi of ["chat-completions", "responses"]) test(`${wireApi} charges hidden reasoning without adding it to the next round or message`, async () => {
   const model = "brain-model";
@@ -56,6 +68,81 @@ for (const wireApi of ["chat-completions", "responses"]) test(`${wireApi} charge
     }
     assert.equal(up.received.length, 3);
     assert.ok(up.received.every(r => r.kind === (wireApi === "responses" ? "responses" : "openai")));
+  } finally {
+    await shim.stop();
+    await up.close();
+  }
+});
+
+test("an ordinary loop turn fails once on an OpenAI refusal, even with a stop finish reason", async () => {
+  const model = "brain-model";
+  const up = await fakeUpstream(async () => {
+    const reply = openaiReply("", { model });
+    Object.assign(reply.json.choices[0].message, { content: null, refusal: "Declined by the test provider." });
+    return reply;
+  });
+  const shim = await startApp({
+    memory: true,
+    configure(cfg, { dataDir }) {
+      cfg.upstreams = [{ id: "m", name: "m", type: "openai-compatible", baseUrl: up.url, apiKey: "s", enabled: true, wireApi: "chat-completions" }];
+      cfg.routes = [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
+      cfg.agentLoop = { enabled: true, permissions: "edit", roots: [dataDir], readerModel: "" };
+      cfg.memory.autopilot = { enabled: true };
+    },
+  });
+  try {
+    const { id } = await (await shim.post("/api/sessions", { cwd: shim.dataDir, model, preset: "plain" })).json();
+    const path = "/api/sessions/" + id;
+    const r = await shim.post(path + "/turns", { content: "hello", stream: false });
+    const { error } = await r.json();
+    assert.equal(r.status, 502);
+    assert.match(error.message, /declined to answer: Declined by the test provider \(refusal\)/);
+    assert.equal(up.received.length, 1);
+  } finally {
+    await shim.stop();
+    await up.close();
+  }
+});
+
+test("the native compose and receipt agree on which briefing occupies the system prompt", async () => {
+  const model = "brain-model";
+  const up = await fakeUpstream(async () => anthropicReply("answer", { model, usage: { input_tokens: 60000, output_tokens: 17 } }));
+  const shim = await startApp({
+    memory: true,
+    configure(cfg, { dataDir }) {
+      cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { [model]: { input: 1, output: 1, contextTokens: 200000 } } }];
+      cfg.routes = [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
+      cfg.agentLoop = { enabled: true, permissions: "edit", roots: [dataDir], readerModel: "" };
+      cfg.memory.autopilot = { enabled: true };
+    },
+  });
+  try {
+    const { archive } = shim.app.memory;
+    assert.ok(archive);
+    const measurements = [];
+    for (const scenario of ["stale", "off", "carried", "empty"]) {
+      const { id } = await (await shim.post("/api/sessions", { cwd: shim.dataDir, model, preset: "plain" })).json();
+      const path = "/api/sessions/" + id;
+      const send = async (/** @type {string} */ content) => {
+        const r = await shim.post(path + "/turns", { content, stream: false });
+        assert.equal(r.status, 200, await r.text());
+        return shim.record(String(r.headers.get("x-filament-request-id")));
+      };
+      await send("hello there");
+      const text = "Seated text. ".repeat(120);
+      if (scenario !== "empty") archive.setBriefing(id, "Current text. ".repeat(250));
+      archive.mergeMeta(id, { briefingSeat: { harness: { system: true, head: scenario === "stale" ? 1 : 0, text } } });
+      if (scenario === "off") {
+        const r = await shim.api(path + "/settings", { method: "PATCH", body: { memory: { briefing: false } } });
+        assert.equal(r.status, 200, await r.text());
+      }
+      if (scenario === "carried") archive.setBlock(id, messageHash({ role: "user", content: [{ type: "text", text: "hello there" }] }), text, 1, "briefing");
+      const { current } = await (await shim.api(path + "/compose?dry=1&prompt=1&text=next")).json();
+      const rec = await send("next");
+      const fixed = rec.context.last.receipt.fixedTokens;
+      measurements.push({ scenario, compose: current.fixed, receipt: fixed });
+    }
+    assert.deepEqual(measurements, measurements.map(m => ({ ...m, compose: m.receipt })));
   } finally {
     await shim.stop();
     await up.close();

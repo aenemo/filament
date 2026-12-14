@@ -87,7 +87,7 @@ const lettersSaid = (msgs, recall) =>
  *   window?: number | null,
  *   factor?: number | null, native?: { model: string, upstream: string, thinking?: "all" | "signed" | "none" } | null,
  *   media?: ((messages: any[]) => (block: any) => string | null) | null,
- *   fixed?: number, briefingTokens?: number, goalTokens?: (body: any, compactions: any[]) => number,
+ *   fixed?: number, briefingTokens?: (body: any, compactions: any[]) => number, goalTokens?: (body: any, compactions: any[]) => number,
  *   agentHolds?: boolean,
  *   asks?: boolean,
  *   weights?: import("../../core/tokens.js").BlockWeights | null,
@@ -239,7 +239,7 @@ export async function compose(args) {
   const history = assemble();
   const body = bodyOf(history);
   const goalTokens = args.goalTokens?.(body, args.compactions || []) || 0;
-  const briefingTokens = args.briefingTokens || 0;
+  const briefingTokens = args.briefingTokens?.(body, args.compactions || []) || 0;
   const estimatedFixed = (Number(args.fixed) > 0 ? Math.round(Number(args.fixed)) : 0) + goalTokens + briefingTokens;
   const previous = turns.at(-1)?.meta?.facts?.context?.receipt;
   const lane = args.native && previous?.model === args.native.model && previous.upstream === args.native.upstream ? previous : null;

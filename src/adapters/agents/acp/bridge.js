@@ -4454,14 +4454,17 @@ export class AcpBridge extends TurnBridge {
       signal?.addEventListener("abort", onAbort, { once: true });
       this.#listeners.set(sid, reader);
       if (at) this.#hearFirst(sid, at, onAbort);
-      const res = await proc.request("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: instruction }] }, 0);
+      let requestId = null;
+      const res = await proc.request("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: instruction }] }, 0, null, null, (_, id) => { requestId = `acp:${id}`; });
       if (at?.hookless) throw new Error(unheardFork(upstream));
       if (signal?.aborted || res?.stopReason === "cancelled") throw new Error("stopped while the agent wrote the summary");
       if (reader.apiError()) notes.push(`acp: Claude met an API error while it wrote the summary: ${reader.apiError()}`);
       // What the summary cost is its own, booked with it: the session's next turn counts its own from the figure it left.
-      if (!fork && typeof reader.cost() === "number") this.#countFrom(proc, sid, reader.cost());
-      if (res?.stopReason === "refusal") throw new SummaryRefusal({ category: null, explanation: null }, null, null, agentTitle(upstream));
-      return { text: reader.text(), how: fork ? "fork" : "session", usage: turnUsage([res], [], readProfile(proc.initResult, confirmedOf(upstream))).usage };
+      const usage = turnUsage([res], [], readProfile(proc.initResult, confirmedOf(upstream))).usage;
+      const spent = { context: { cost: reader.cost() } };
+      if (!fork) this.#ownCost(proc, sid, spent);
+      if (res?.stopReason === "refusal") throw new SummaryRefusal({ category: null, explanation: null }, requestId, spent.context.cost, agentTitle(upstream), usage);
+      return { text: reader.text(), how: fork ? "fork" : "session", usage };
     } catch (e) {
       // A fork the agent lost is the fork's alone: the session it was forked from lives on.
       if (sid === conv.sessionId) this.#lostUnder(conv, e);

@@ -441,7 +441,7 @@ export const PRESS_TABLE = [
   ["GET /sessions/:id/letters", AGENT],
   ["PUT /tabs/open", CHAT],
   ["POST /sessions/:id/compact", CHAT],
-  ["POST /sessions/:id/compact/reset-writer", NARROWS],
+  ["POST /sessions/:id/compact/reset-writer", CHAT],
   ["POST /sessions/:id/compact/stop", NARROWS],
   ["POST /sessions/:id/compactions/:cid/undo", CHAT],
   ["GET /sessions/:id/rewind", READS],

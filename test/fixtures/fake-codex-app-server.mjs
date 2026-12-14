@@ -877,6 +877,10 @@ async function play(threadId, turnId, text) {
   const script = /~([a-z-]+)/.exec(text)?.[1] || "";
   // A thread a `~nextfails` turn marked: this turn fails on the plan's usage limit, saying nothing and spending nothing.
   const marked = threads.get(threadId);
+  if (script === "summary-refused") {
+    usage(threadId, turnId, 1400, 1000, 50);
+    return end(threadId, turnId, "failed", { message: "Declined", codexErrorInfo: "misalignmentPolicyViolation" });
+  }
   if (marked?.failNext) {
     marked.failNext = false;
     const error = { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null };

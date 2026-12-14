@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { pushNote, appendNotes } from "../../../core/notes.js";
+import { SummaryRefusal } from "../../../core/failure.js";
 import { limitsKey, withLifts } from "../../../core/tool-limits.js";
 import { readToml } from "../../../core/toml.js";
 import { estimateTokens } from "../../../core/tokens.js";
@@ -2028,8 +2029,13 @@ export class CodexBridge extends TurnBridge {
       const ended = /** @type {any} */ (await Promise.race([r.ended, exit.gone]));
       if (moved) throw new Error("Codex moved the side question to another model. Filament stopped the fork without retrying.");
       if (signal?.aborted || String(ended?.status) === "interrupted") throw new Error(stopped);
-      if (String(ended?.status) === "failed") throw codexError(ended?.error || out.error);
-      return { text: out.text, usage: r.usage().usage };
+      const failure = ended?.error || out.error;
+      const kind = failure && codexError(failure).data.errorKind;
+      const usage = r.usage().usage;
+      if (held === this.summaries && (kind === "misalignmentPolicyViolation" || kind === "cyberPolicy" || ended?.stopReason === "refusal"))
+        throw new SummaryRefusal({ category: kind || null, explanation: null }, ended?.id || r.turnId(), null, agentTitle(upstream), usage);
+      if (String(ended?.status) === "failed") throw codexError(failure);
+      return { text: out.text, usage };
     } finally {
       unhook();
       signal?.removeEventListener("abort", interrupt);

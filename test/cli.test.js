@@ -783,7 +783,7 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
           { type: "compaction", fromRound: 9, toRound: 11, by: "helper", refusal: { message: "first declined the summary (declined), billed $0.02" } },
           { type: "compaction", result: "empty", error: "max_tokens" },
           { type: "compaction", result: "cleared", cleared: 3 },
-          { type: "compaction", method: "fold", fromRound: 12, toRound: 15, reason: "the writer failed twice", summary: "violet" },
+          { type: "compaction", method: "fold", fromRound: 12, toRound: 15, reason: "the writer failed twice", summary: "violet", saved: false, costUsd: 0 },
         ]) res.write(`event: filament_run\ndata: ${JSON.stringify({ type: "filament_run", event })}\n\n`);
         res.write('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Done"}}\n\n');
         res.end('event: message_stop\ndata: {"type":"message_stop"}\n\n');
@@ -798,6 +798,7 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
       assert.match(r.err.join("\n"), /Summarized rounds 1–4[\s\S]*max_tokens[\s\S]*Cleared 3 older tool results/);
       assert.match(r.err.join("\n"), /Summarized turns 1–2 and rounds 5–8/);
       assert.match(r.err.join("\n"), /Rounds 12–15 folded without a model: the writer failed twice/);
+      assert.match(r.err.join("\n"), /originals not saved · fold cost \$0/);
       assert.match(r.err.join("\n"), /rounds 9–11 by helper[\s\S]*first declined the summary .*\$0\.02/);
     } finally {
       await f.close();

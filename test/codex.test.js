@@ -605,6 +605,19 @@ describe("Codex's bridge against a fake app-server", () => {
     return { out, events };
   }
 
+  test("a Codex policy refusal on a summary fork retains the turn and usage", async () => {
+    const upstream = fake("cx-refused-summary");
+    await send(upstream, "hello");
+    const write = instruction => bridge.summarize({ upstream, conversationId: "chat", instruction });
+    await assert.rejects(write("~summary-refused"), (/** @type {any} */ e) => {
+      assert.equal(e.refusal.category, "misalignmentPolicyViolation");
+      assert.ok(e.refusal.requestId);
+      assert.equal(e.refusal.usage.output, 50);
+      return true;
+    });
+    assert.ok((await write("try again")).text);
+  });
+
   test("Codex speed discovery keeps the offer beside all efforts, including cached listings", async () => {
     const up = fake("cx-tiers", {}, { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1" });
     for (const source of ["model/list", "cache"]) {

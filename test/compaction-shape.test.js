@@ -20,7 +20,14 @@ import { SKILL_TOOL } from "../src/app/agent/skills.js";
 import { memoryToolDefs, recallToolDef } from "../src/app/memory-tools.js";
 import * as learning from "../src/services/memory/learn.js";
 import * as curation from "../src/services/memory/curator.js";
-import { REWRITE_PROMPT } from "../src/services/memory/brain.js";
+import { REWRITE_PROMPT, briefingHead } from "../src/services/memory/brain.js";
+import { agentContext } from "../src/app/agent-context.js";
+import { buildAgentTools } from "../src/app/agent-tools.js";
+import { ASK_OWN_TOOL, coderAgentToolFor } from "../src/app/agent/tools.js";
+import { SECRET_OWN_TOOL } from "../src/app/agent/secret-tool.js";
+import { DOOR_SERVED, DOOR_ALONE_SERVED } from "../src/core/mcp-door.js";
+import { MCP_TOOLS, serverInstructions } from "../src/http/mcp.js";
+import { SHIPPED_CARDS } from "../src/services/agent-cards.js";
 import { ESTIMATE_PROMPT } from "../src/services/memory/goal.js";
 
 const asksForReasoning = /<\/?(?:analysis|thinking|reasoning)\b|\b(?:scratchpad|think\s+(?:step[ -]by[ -]step|out\s+loud)|your\s+reasoning|private\s+notes)\b/i;
@@ -45,6 +52,23 @@ test("the loop prompt, every offered tool, built-in skills and memory instructio
   const prompts = { ...learning, ...curation, REWRITE_PROMPT, ESTIMATE_PROMPT };
   for (const [key, value] of Object.entries(prompts)) {
     if (key.endsWith("_PROMPT")) assert.doesNotMatch(String(value), asksForReasoning, key);
+  }
+});
+
+test("coding-agent MCP tools, standing instructions, briefings and preset cards omit requests for private reasoning", () => {
+  for (const tool of [...MCP_TOOLS, ...buildAgentTools(), DOOR_SERVED, DOOR_ALONE_SERVED, ASK_OWN_TOOL, SECRET_OWN_TOOL])
+    assert.doesNotMatch(JSON.stringify(tool), asksForReasoning, tool.name);
+  for (const [tag, card] of Object.entries(SHIPPED_CARDS))
+    assert.doesNotMatch(JSON.stringify(card), asksForReasoning, tag);
+  for (const native of [true, false]) {
+    assert.doesNotMatch(serverInstructions({ native, cwd: "/project", space: true, thread: true, flow: true, secret: true, asks: true, background: true, comeBack: true, door: true }), asksForReasoning);
+    assert.doesNotMatch(JSON.stringify(coderAgentToolFor({ asks: [], held: native, machines: native })), asksForReasoning);
+    const blocks = agentContext({
+      format: "anthropic", body: { messages: [] }, graph: true, work: "main", briefing: briefingHead(native),
+      trailer: true, edits: true, parallel: native, care: true,
+    });
+    assert.ok(blocks.standing.some(b => b.id === "briefing" && b.text.includes("Long-term memory")));
+    assert.doesNotMatch(JSON.stringify(blocks), asksForReasoning);
   }
 });
 

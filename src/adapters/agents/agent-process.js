@@ -646,7 +646,7 @@ export class RpcProcess extends EventEmitter {
    * promise's own takers run.
    * @param {string} method @param {unknown} [params] @param {number} [timeoutMs]  a probe's limit; 0, the default: none
    * @param {AbortSignal | null} [signal] @param {((result: any) => void) | null} [late]  takes the answer a stop no longer waited for
-   * @param {((result: any) => void) | null} [answered]
+   * @param {((result: any, id: number) => void) | null} [answered]
    * @returns {Promise<any>}
    */
   request(method, params, timeoutMs = 0, signal = null, late = null, answered = null) {
@@ -674,7 +674,7 @@ export class RpcProcess extends EventEmitter {
         signal?.removeEventListener("abort", onStop);
       };
       this.pending.set(id, {
-        resolve: (/** @type {any} */ v) => (settled(), answered?.(v), resolve(v)),
+        resolve: (/** @type {any} */ v) => (settled(), answered?.(v, id), resolve(v)),
         reject: (/** @type {any} */ e) => (settled(), reject(e)),
         timer,
         method,

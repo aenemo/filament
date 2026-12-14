@@ -215,12 +215,11 @@ run inside the draft.
   Under **How earlier turns are kept**, `context.compaction` sets **Your line** (`thresholdPercent`, 85%),
   **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).
   `context.results` controls tool outputs.
-- Compaction keeps the newest round. `filament chat` reports charges. After refusal or two failures,
-  a free local fold may help. Its `filament_recall` pointer restores details.
-- The ring updates at compaction. `filament chats context <id>` shows that count, writer, calls, cost and refusals.
-  Append `retry` to clear refusals.
-  **Same model** excludes side writers.
-- The writer’s window limits one call. `rules.trim.maxSliceTokens` limits slices for oversized or short summaries.
+- Compaction keeps the newest round. After refusal or two failures a free fold can help. `filament chat`
+  shows charges and whether `filament_recall` can restore originals. Learning skips the declined writer.
+- The ring updates at compaction. `filament chats context <id>` shows count, writer, calls, cost and refusals.
+  Append `retry` to clear refusals. **Same model** excludes side writers.
+- The writer’s window limits one call. `rules.trim.maxSliceTokens` limits slices. The row explains a fallback.
 - Settings › Experimental › **Ask before compacting** offers writers and local folds.
 - **Back after a break** (`context.compaction.resumeQuestion`) asks before a cold cache reads the chat again at
   full price. *Send as it is* skips compaction.

@@ -121,6 +121,18 @@ describe("the harness's doors", () => {
     return id;
   };
 
+  test("the fold after a refusal cannot send the same history to the same model for learning", async () => {
+    const id = await session(3);
+    mem().archive.mergeMeta(id, { summaryRefused: [{ model: "m-1", base: "m-1", session: true }] });
+    const before = learned.length;
+    const out = await compact(id, "fold");
+    await mem().learner.settled();
+    assert.equal(learned.length, before);
+    assert.equal(out.learning.learning, false);
+    assert.match(out.learning.why, /m-1 declined/);
+    assert.ok(!mem().archive.getChain(id).meta.learnedThrough);
+  });
+
   test("Compact now learns every turn it compacted, oldest first, by its door: the user's rule is filed on the turn that said it, the cursor ends at the newest turn, and the note, the answer and the op say so (M7-D27, M7-D28)", async () => {
     const id = await session(3);
     const before = learned.length;

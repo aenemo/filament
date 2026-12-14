@@ -326,6 +326,47 @@ test("a clear that cannot bring the request under the line changes nothing and r
   assert.ok(!JSON.stringify(bodies).includes(CLEARED_TEXT));
 });
 
+test("a declined writer cannot fill the window with previous folds of long replies", async () => {
+  const fixed = 40000, chunk = sizedText(2600);
+  const counts = /** @type {number[]} */ ([]), saved = /** @type {string[]} */ ([]), folds = /** @type {any[]} */ ([]);
+  let tries = 0;
+  const out = await runAgentTurn(args({
+    compact: { window: 128000, usable: 108800, fixed, target: 54400, source: "operator",
+      keepRounds: async text => { saved.push(text); return String(saved.length).padStart(8, "0"); },
+      summarize: async () => { tries++; throw new SummaryRefusal({ category: "declined" }, "r"); } },
+    call: async ({ body }) => {
+      const n = counts.push(fixed + estimateBodyTokens(body));
+      if (n > 1) assert.ok(answered(body).includes("r" + (n - 1)), "the last round is still whole");
+      const blocks = n > 160 ? [{ type: "text", text: "Done." }] : [
+        { type: "text", text: "Reading file " + n + ". " + chunk },
+        toolUse("r" + n, "read", { path: "file" + n }),
+      ];
+      const r = reply(blocks);
+      r.json.usage = { input_tokens: counts[n - 1], output_tokens: estimateBodyTokens({ messages: [{ role: "assistant", content: blocks }] }) };
+      return r;
+    },
+    runHand: async () => "read",
+    onEvent: e => { if (e.type === "compaction" && e.method === "fold") folds.push(e); },
+  }));
+  const peak = Math.max(...counts);
+  assert.equal(out.status, "done", JSON.stringify({ peak, tries, calls: counts.length, folds: folds.length }));
+  assert.deepEqual([counts.length, tries, saved.length], [161, 1, folds.length]);
+  assert.ok(peak < 115000 && folds.length > 4);
+  assert.ok(folds.every(e => estimateTokens(e.summary) <= 13600 && !e.summary.includes(chunk)));
+  const reachable = new Set();
+  const follow = (/** @type {string} */ text) => {
+    for (const [, ref] of text.matchAll(/r:(\d{8})/g)) if (!reachable.has(ref)) {
+      reachable.add(ref);
+      follow(saved[Number(ref) - 1]);
+    }
+  };
+  follow(folds.at(-1).summary);
+  assert.equal(reachable.size, saved.length, "recall can still reach every earlier fold");
+  assert.ok(saved.some(s => s.includes("filament_recall")), "a previous head was displaced");
+  assert.ok(folds.every(e => e.saved));
+  assert.ok(saved.every(s => s.includes(chunk)));
+});
+
 for (const [window, usable, size] of [[128000, 108800, 2600], [1000000, 400000, 10000]]) {
   for (const outage of ["declined", "unavailable", "recovers"]) {
     test(`large writes finish below the ${usable} line plus one retry interval when the writer ${outage}`, async () => {
@@ -467,8 +508,42 @@ test("the window takes priority over a writer retry and a failed save leaves no 
   assert.equal(attempts, 1);
   assert.equal(events.length, 1);
   assert.match(events[0].reason, /window/);
+  assert.equal(events[0].saved, false);
   assert.doesNotMatch(events[0].summary, /filament_recall/);
   assert.deepEqual(answered({ messages: out.work }), ["w2"]);
+});
+
+for (const store of ["absent", "failed", "saved"]) test(`a full local fold displaces reports only with recall (store ${store})`, async () => {
+  const work = Array.from({ length: 16 }, (_, i) => [
+    { role: "assistant", content: [toolUse("a" + i, "agent", {})] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "a" + i, content: "report-" + i + "-" + "a".repeat(7800) }] },
+  ]).flat();
+  let saved = "", sent = "";
+  const out = await runAgentTurn(args({
+    goesOn: { work, round: 16 },
+    compact: { ...writer([]), usable: 20000, target: 10000, window: 24000, fixed: 1000,
+      keepRounds: store === "absent" ? null : async text => {
+        if (store === "failed") throw new Error("storage unavailable");
+        saved = text;
+        return "12345678";
+      },
+      summarize: async () => { throw new SummaryRefusal({ category: "declined" }, "r"); } },
+    call: async ({ body }) => {
+      sent = JSON.stringify(body.messages);
+      return reply([{ type: "text", text: "done" }]);
+    },
+  }));
+  if (store === "saved") {
+    assert.equal(out.status, "done");
+    assert.match(saved, /report-0-/);
+    assert.doesNotMatch(sent, /report-0-/);
+    assert.match(sent, /r:12345678/);
+    assert.match(sent, /report-15-/);
+  } else {
+    assert.equal(out.status, "stopped");
+    assert.equal(sent, "");
+    assert.match(JSON.stringify(out.work), /report-0-/);
+  }
 });
 
 test("a newest round larger than the window still stops before another request", async () => {

@@ -22,6 +22,7 @@ import { widenedWords } from "../git/sparse.js";
 import { modelLabels, planVariant, resolveMode } from "./acp/negotiate.js";
 import { MODE_ALIASES } from "./acp/configure.js";
 import { flattenMessages } from "../../core/wire/flatten.js";
+import { SummaryRefusal } from "../../core/failure.js";
 import { SETTINGS_UNREAD } from "../../core/redact.js";
 import { handCardOff } from "../../core/tools-off.js";
 import { composePrompt, countTaken, told } from "./acp/prompt.js";
@@ -1864,11 +1865,15 @@ export class CursorSdkBridge extends TurnBridge {
       if (signal?.aborted) await cancel();
       const result = await ending.of(run);
       if (signal?.aborted || result?.status === "cancelled") throw new Error("stopped while Cursor wrote the summary");
+      const usage = runUsage(result?.usage);
+      const declined = [result?.finishReason, result?.stopReason, result?.status, result?.error?.code].find(reason =>
+        ["refusal", "content_filter", "content_policy_violation"].includes(reason));
+      if (declined) throw new SummaryRefusal({ category: declined, explanation: null }, result?.id || run?.id || null, null, upstream.name, usage);
       if (result?.status === "error") throw new Error(result.error?.message || "the Cursor run failed");
       return {
         text: text || (typeof result?.result === "string" ? result.result : ""),
         how: "session",
-        usage: runUsage(result?.usage),
+        usage,
       };
     } finally {
       this.writing.delete(conv.agentId);

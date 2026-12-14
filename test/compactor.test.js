@@ -17,7 +17,7 @@ import { shapePlan, compactedShapeOf } from "../src/app/sessions/shapes.js";
 import { compactionHead, copyTurns, summaryPieces, summaryRequest, transcriptOf, SUMMARY_ESTIMATE_CEILING } from "../src/app/sessions/compaction.js";
 import { resolveSettings, KNOBS } from "../src/services/session-settings.js";
 import { Archive } from "../src/services/memory/archive.js";
-import { compactionWords } from "../src/ui/harness/lib/labels.js";
+import { compactionFacts, compactionWords } from "../src/ui/harness/lib/labels.js";
 import { joinSlices } from "../src/core/trim.js";
 import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 import { goThrough } from "../src/app/agent/still-open.js";
@@ -193,10 +193,18 @@ test("the writer's calibrated request fits at the edge with room for its full re
   assert.equal(over.plan.reads, "slices");
 });
 
+test("the compaction row explains a last measurement that changed one call to slices", () => {
+  const detail = { model: "writer", how: "slices", calls: 2 };
+  assert.doesNotMatch(compactionFacts({ detail }), /one call/);
+  assert.match(compactionFacts({ detail: { ...detail, slicedBecause: "size" } }), /in 2 slices.*too large for one call/);
+});
+
 test("an empty or hollow single reply falls back to slices without saving the short answer", async () => {
   for (const answer of ["x ".repeat(51), ""]) {
     const { rows, calls, out, plan } = await readWithWindow({ turns: turnsOf(4, { finalBig: 260_000 }), answer, policy: { maxSliceTokens: 0 } });
     assert.deepEqual([plan.reads, calls.length, out.how, rows[0].summaryText], ["whole", 1, "slices", "Slices landed"]);
+    assert.match(compactionFacts(rows[0]), /in 2 slices.*first reply was too short/);
+    assert.match(out.note, /first reply was too short/);
   }
   const off = await readWithWindow({ turns: turnsOf(4, { finalBig: 260_000 }), answer: "concise", policy: { minSummaryPercent: 0 } });
   assert.equal(off.out.how, "call");

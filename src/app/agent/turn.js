@@ -2533,7 +2533,7 @@ export function createAgentLoopTurn(deps) {
         };
         try {
           const result = await first().catch(e => afterSummaryRefusal(e, {
-            cfg: config(), doc: memState?.sit?.settings, memory, model: e?.refusal?.model || profile.model, signal: o.signal, declinedWriters: decisions.all(),
+            cfg: config(), doc: compSettingsNow(), memory, model: e?.refusal?.model || profile.model, signal: o.signal, declinedWriters: decisions.all(),
           }, model => fromTranscript(model, model)));
           if (result.refusal) decisions.remember(profile.model, result.refusal);
           return result;

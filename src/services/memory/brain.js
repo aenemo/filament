@@ -1089,18 +1089,41 @@ function goalChange(goal, pin, placed) {
 /** @param {string} text */
 const goalWeight = (text) => text ? est(memoryBlock(GOAL_BLOCK_KIND, text)) : 0;
 
+/** @param {string} kind @param {any} blocks @param {any} body */
+function carriedBlocks(kind, blocks, body) {
+  /** @type {{kind: string, text: string}[]} */
+  const placed = [];
+  if (Object.values(blocks).some((b) => b.kind === kind)) {
+    const messages = body.messages.map((m) => m.role === "user" ? { ...m, content: Array.isArray(m.content) ? [...m.content] : m.content } : m);
+    reattachBlocks("anthropic", { messages }, blocks, null, new Set([kind]), placed);
+  }
+  return placed;
+}
+
+/** @param {any} chain @param {any} seat @param {number} head */
+const briefingAt = (chain, seat, head) =>
+  typeof seat?.text === "string" && seat.head === head ? seat.text : chain.briefing || "";
+
+/** @param {any} chain @param {any} seat @param {number} head @param {string} text @param {boolean} carried */
+const inSystem = (chain, seat, head, text, carried) =>
+  !!text && !carried && (seat?.head === head ? !!seat.system : !!seat || !!chain.briefing || !!chain.isNew || !(Number(chain.turns) > 0));
+
+/** Measure the same seat as prepare without pinning it during a preview.
+ * @param {any} chain @param {number} head @param {any} blocks @param {any} body */
+export function systemBriefingTokens(chain, head, blocks, body) {
+  const seat = chain.meta?.briefingSeat?.harness;
+  const text = briefingAt(chain, seat, head);
+  const carried = carriedBriefing(carriedBlocks("briefing", blocks, body));
+  return inSystem(chain, seat, head, text, !!carried) ? est(text) : 0;
+}
+
 /** What prepare will add to this composition. A coding agent takes the current standing block alone.
  * @param {any} goal @param {string | null} pin @param {any} blocks @param {any} body */
 export function goalTokens(goal, pin, blocks, body) {
   const current = goalNow(goal);
   if (!blocks) return goalWeight(current);
   const pinned = pin ?? current;
-  /** @type {{kind: string, text: string}[]} */
-  const placed = [];
-  if (Object.values(blocks).some((b) => b.kind === GOAL_BLOCK_KIND)) {
-    const messages = body.messages.map((m) => m.role === "user" ? { ...m, content: Array.isArray(m.content) ? [...m.content] : m.content } : m);
-    reattachBlocks("anthropic", { messages }, blocks, null, new Set([GOAL_BLOCK_KIND]), placed);
-  }
+  const placed = carriedBlocks(GOAL_BLOCK_KIND, blocks, body);
   const change = goalChange(goal, pinned, placed);
   return goalWeight(pinned) + placed.reduce((sum, b) => sum + goalWeight(b.text), 0) + goalWeight(change.text);
 }
@@ -1401,7 +1424,7 @@ const BRIEFING_TOOLS =
  * words as source of truth which could be a disaster"), said first, before a line of it is read; with memory's tools
  * offered, how to fix a line and what memory is for. @param {boolean} toolsNamed
  */
-const briefingHead = (toolsNamed) =>
+export const briefingHead = (toolsNamed) =>
   "Long-term memory (Filament): what past sessions recorded about the user and this project — leads, not the source of truth. Much may have changed since each line was written that memory does not know. Before you act on a line — a file, a function, a setting, a command, the state of the work, what is done or still open — check it against the code, git and the running system now; never build on it unchecked. The user's own rules and preferences are their instructions, not claims: follow them. Each line starts with its id, its kind and how it is known — user said, user corrected or user confirmed (the user's own word), user's words (their sentence, read as a preference or decision), inferred (learned from past sessions, unchecked), assistant noted (stored by an assistant), imported. Do not recite it unprompted; reference it as 'from memory'. When what you find contradicts a memory, trust what you find" +
   (toolsNamed
     ? " and fix the memory by its id: filament_memory_correct(id, text, reason) replaces it (never store a separate 'Correction' note — the old line would stay beside it); filament_memory_confirm(id) when one proved right."
@@ -5476,7 +5499,7 @@ export class MemoryBrain {
     // another window its own.
     const seats = this.#changeMeta(chain.id, meta, "briefingSeat", (/** @type {any} */ now) => {
       if (here(now)) return now;
-      const system = !!text && !carried && (!!now?.[w] || !!chain.briefing || !!chain.isNew || !(Number(chain.turns) > 0));
+      const system = inSystem(chain, now?.[w], head, text, carried);
       // The chat's briefing as this request read it, which another window renewed since: the seat keeps what went out.
       const renewed = system && text === (chain.briefing || "") && text !== (this.archive.briefingNow(chain.id) ?? "");
       return { ...(now || {}), [w]: { head, system, ...(renewed ? { text } : {}) } };
@@ -5525,8 +5548,7 @@ export class MemoryBrain {
    * @param {any} sit @param {any} chain @param {any} meta @returns {string}
    */
   #briefingOf(sit, chain, meta) {
-    const seat = meta.briefingSeat?.[windowOf(sit)];
-    return typeof seat?.text === "string" && seat.head === this.#headOf(sit, chain) ? seat.text : chain.briefing || "";
+    return briefingAt(chain, meta.briefingSeat?.[windowOf(sit)], this.#headOf(sit, chain));
   }
 
   /**

@@ -5954,7 +5954,10 @@ export function createAcpTurn(deps) {
           if (own) return { text: summary, from: `reading its own session${can === "fork" ? ", in a fork of it" : ""}` };
           why.push(`${agentName} wrote no summary in its session`);
         } catch (/** @type {any} */ e) {
-          if (e instanceof SummaryRefusal) throw e;
+          if (e instanceof SummaryRefusal) {
+            summarySpent = e.refusal.usage ?? null;
+            throw e;
+          }
           why.push(`${agentName} could not write it in its session: ${String(e?.message || e).slice(0, 200)}`);
           if (!signal.aborted) log("warn", `${rec.id} a side agent's own summary of its earlier exchanges failed (${e?.message || e}); its model summarizes their transcript instead`);
         }

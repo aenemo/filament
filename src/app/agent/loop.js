@@ -45,7 +45,7 @@ import { RUN_CHECK, RUN_CHECK_OFF } from "./run-check.js";
 import { MCP_RESOURCES } from "./mcp-resources.js";
 import { BROWSER, actingSite, browserGate } from "./browser-tool.js";
 import { ERRORS_WAIT_MS, LSP, errorsCarded, errorsLedger, errorsOfDiagnostics } from "./lsp-tool.js";
-import { carriesReply, contextRatio, createBlockWeights, estimateBodyTokens, everyNamed, namedCopies } from "../../core/tokens.js";
+import { carriesReply, contextRatio, createBlockWeights, estimateBodyTokens, estimateTokens, everyNamed, namedCopies } from "../../core/tokens.js";
 import { MediaResult, picturesIn } from "../../core/media.js";
 import { detectOverflow } from "../../core/autofit.js";
 import { earlierRounds, opensWithSummary, roundsHead, roundsLead, roundsSummaryOf } from "../sessions/compaction.js";
@@ -1914,25 +1914,35 @@ async function loopTurn(a, ctl) {
   const localRounds = async (c, upTo, from, to, keep, started) => {
     const prior = headed ? roundsSummaryOf(convo[workFrom + 1]?.content?.[0]?.text) : null;
     const work = convo.slice(headed ? workFrom + 2 : workFrom, upTo).map(m => beforeClear.get(m) || m);
-    const { lines } = foldLines(work, 0, work.length, "anthropic", { stubChars: 160, canStub: canClearResult });
+    const { lines } = foldLines(work, 0, work.length, "anthropic", { stubChars: 160, canStub: canClearResult, proseSide: 256 });
+    // Reserve the recall line, then keep whole entries from the newest back. A displaced head is saved with this cut.
+    const limit = Math.min(16000, Math.max(4096, Math.floor((c.usable || c.window) / 8)));
+    let room = limit - 128;
+    let first = lines.length;
+    while (first > 0 && (room -= estimateTokens(lines[first - 1]) + 1) >= 0) first--;
+    const moved = !!prior && (first > 0 || estimateTokens(prior) > room);
+    const needsSave = moved || first > 0;
+    if (needsSave && !c.keepRounds) return null;
     const render = (/** @type {string} */ ref) => {
-      const recall = ref ? ` filament_recall({ result: "r:${ref}" }) brings back rounds ${from} to ${to} in full.` : "";
-      return [prior, `[No model wrote this fold.${recall}]`, ...lines].filter(Boolean).join("\n");
+      const recall = ref ? ` filament_recall({ result: "r:${ref}" }) brings back rounds ${from} to ${to} in full${moved ? " and the earlier fold" : ""}.` : "";
+      return [moved ? null : prior, `[No model wrote this fold.${recall}]`, ...lines.slice(first)].filter(Boolean).join("\n");
     };
     // Reserve space for a pointer, but only archive a fold that makes room.
     const trial = roundsHead(roundsLead(workFirst, to, render(c.keepRounds ? "00000000" : "")));
     const saving = weighConvo(convo.slice(workFrom, upTo), c, weights, convo) - weighConvo(trial, c, weights);
     if (saving <= 0 || (keep > 1 && measureConvo(c) - Math.floor(ratio * saving) > c.target)) return null;
-    if (!started) await beginCompaction("line", { method: "fold" });
     let ref = "";
     if (c.keepRounds) {
       try {
-        ref = await c.keepRounds(JSON.stringify(stripThinking(work).messages));
+        const originals = stripThinking(work).messages;
+        ref = await c.keepRounds(JSON.stringify(moved ? [{ role: "user", content: prior }, ...originals] : originals));
       } catch {
         notes.push("agent: the original rounds could not be stored for recall");
       }
     }
-    return render(ref);
+    if (needsSave && !ref) return null;
+    if (!started) await beginCompaction("line", { method: "fold" });
+    return { text: render(ref), saved: !!ref };
   };
   let lineHeld = false;
   /** They gave way: the turn's result says where its conversation starts now (`history`). */
@@ -2019,7 +2029,7 @@ async function loopTurn(a, ctl) {
     };
     const draft = local ? await localRounds(compactArg, upTo, fromRound, toRound, keepRecent, local.started) : null;
     if (local && draft == null) return "little";
-    const writing = local ? { text: draft }
+    const writing = local ? { text: draft?.text }
       : Promise.resolve().then(() => compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote }))
       .catch(error => ({ error: String(error?.message || error), ...(error instanceof SummaryRefusal ? { refusal: error.refusal } : {}) }));
     const [got] = await Promise.all([writing, earlier?.writing]);
@@ -2096,7 +2106,7 @@ async function loopTurn(a, ctl) {
     notes.push(`agent: compacted rounds ${fromRound}–${toRound} of this turn ${door === "overflow" ? "after a size refusal" : door === "manual" ? "on the developer's request" : "at the compaction line"}${local ? `, folded without a model: ${local.reason}` : got.by ? `, summarized by ${got.by}` : ""}${shown ? `, ${shown} file${shown === 1 ? "" : "s"} brought back after it` : ""}${unbound ? `, ${unboundWords(unbound)} of the kept rounds left out` : ""} (${before.toLocaleString()} → ${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from the summary`);
     const attached = back?.text || sealedNow.length ? { shown, named: back ? back.files.length - shown : 0, plan: !!back?.plan, ...(back?.graph ? { graph: true } : {}), ...(back?.open ? { open: back.open } : {}), ...(sealedNow.length ? { envelopes: sealedNow.map((e) => e.n) } : {}) } : null;
     // The summary goes on the run's log too: a reader beside the turn starts from it (core/run-work.js `newestCompaction`).
-    finish({ type: "compaction", round, fromRound, toRound, tokensBefore: before, tokensAfter: after, summary, ...(local ? { method: "fold", reason: local.reason, costUsd: 0 } : {}), ...(got.refusal ? { refusal: got.refusal } : {}), ...(fallback ? { fallback } : {}), ...(got.by ? { by: got.by } : {}), ...(got.fork ? { fork: true } : {}), ...(door === "manual" ? { manual: true } : {}), ...(attached ? { attached } : {}) });
+    finish({ type: "compaction", round, fromRound, toRound, tokensBefore: before, tokensAfter: after, summary, ...(local ? { method: "fold", reason: local.reason, costUsd: 0, saved: !!draft?.saved } : {}), ...(got.refusal ? { refusal: got.refusal } : {}), ...(fallback ? { fallback } : {}), ...(got.by ? { by: got.by } : {}), ...(got.fork ? { fork: true } : {}), ...(door === "manual" ? { manual: true } : {}), ...(attached ? { attached } : {}) });
     return "compacted";
   };
   /**

@@ -791,13 +791,17 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    * item 3).
    * @param {{ chain: any, list: any[], lead: string | null, whole: boolean, writer: Writer, window?: number | null, signal?: AbortSignal | null,
    *   folded?: boolean, job?: string | null, onStep?: StepSink | null, transfer?: boolean, live?: LiveSummary | null, inTurn?: boolean }} o
-   * @returns {Promise<{ text: string, how: "fork" | "call" | "slices", model: string, calls?: number, folded?: true }>}
+   * @returns {Promise<{ text: string, how: "fork" | "call" | "slices", model: string, calls?: number, folded?: true, slicedBecause?: string }>}
    */
   async function callWriter({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null, transfer = false, live = null, inTurn = !!live }) {
     const cfg = config.get();
     if (writer.fork && whole && live) {
       onStep?.({ message: `a fork of the running turn writes the earlier turns' summary (${writer.model})` });
-      const result = await live.write(signal);
+      const result = await live.write(signal).catch(e => {
+        // The live fork runs under the turn's request. Only the replacement belongs to this job.
+        if (e instanceof SummaryRefusal) e.refusal.onTurn = true;
+        throw e;
+      });
       if (signal?.aborted) throw new Error("the summary's call was stopped");
       if (result && "text" in result && result.text) return { text: result.text, how: "fork", model: writer.model };
       if (result && "error" in result) log("warn", `sessions: ${chain.id} live fork failed (${result.error}), summarizing the transcript instead`);
@@ -833,7 +837,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const messages = [...(lead ? summaryHead(lead) : []), ...list.flatMap((t) => readMessages(t, folded || folds))];
     const planned = Math.ceil(r.tokens / r.sliceBudget);
     const pass = await memory.sliceSummarize({ chainId: chain.id, messages, model: writer.model, windowTokens: r.window, signal, jobId: job, ...(inTurn ? { inTurn } : {}), onProgress: (p) => onStep?.({ message: p.message, percent: p.percent, planned }) });
-    return { text: String(pass.text || "").trim(), how: "slices", model: writer.model, calls: pass.calls, ...as };
+    const slicedBecause = call ? "short" : r.call ? "size" : null;
+    return { text: String(pass.text || "").trim(), how: "slices", model: writer.model, calls: pass.calls, ...(slicedBecause ? { slicedBecause } : {}), ...as };
   }
 
   /**
@@ -943,7 +948,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
         status: 409,
         error: fallback ? `sent on without the summary, and fold has no room to make: ${/** @type {any} */ (p.methods.fold).why || "nothing to fold"}` : "sent on without the summary",
       };
-    /** @type {{ text: string, how: string, model: string, calls?: number, folded?: true, refusal?: SummaryRefusal["refusal"], usage?: import("../../core/ports.js").AgentSummary["usage"] }} */
+    /** @type {{ text: string, how: string, model: string, calls?: number, folded?: true, slicedBecause?: string, refusal?: SummaryRefusal["refusal"], usage?: import("../../core/ports.js").AgentSummary["usage"] }} */
     let w;
     // How long the summary took to write: its row says it (HarnessV4_Tasks U3-5, UX-8).
     // A whole pass, including its slices, is one writer. Planning and instant folds never reserve it.
@@ -1021,15 +1026,16 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const after = weighed ?? est.after;
     // What a coding agent holds (`held`) is not Filament's composition: there the figure stays an estimate.
     const exact = weighed != null && !work.folded && !(Number(held) > 0);
-    const { id } = a.addCompaction(chain.id, { fromTurn, toTurn, summaryText: w.text, kind, window: "harness", method: m, detail: { before: p.now, after, exact, model: w.model, how: w.how, ...failedCall, ...(w.calls ? { calls: w.calls } : {}), ...(w.folded ? { folded: true } : {}), ms: Math.max(0, now() - began) }, attached: back?.text ? back : null });
+    const { id } = a.addCompaction(chain.id, { fromTurn, toTurn, summaryText: w.text, kind, window: "harness", method: m, detail: { before: p.now, after, exact, model: w.model, how: w.how, ...failedCall, ...(w.calls ? { calls: w.calls } : {}), ...(w.slicedBecause ? { slicedBecause: w.slicedBecause } : {}), ...(w.folded ? { folded: true } : {}), ms: Math.max(0, now() - began) }, attached: back?.text ? back : null });
     // What is still open, as the block after it says it, is what the agent reads from now on.
     stillOpen?.told(chain.id);
     const learning = learns(chain, trigger);
+    const sliced = w.slicedBecause === "size" ? " (the final request was too large for one call)" : w.slicedBecause === "short" ? " (the first reply was too short)" : "";
     const how =
       w.how === "fork"
         ? `${w.model}, from its warm cache`
         : w.how === "slices"
-          ? `${w.model}, in ${w.calls ?? "several"} slices`
+          ? `${w.model}, in ${w.calls ?? "several"} slices${sliced}`
           : w.how === "agent-fork"
             ? `${w.model}, the agent itself, in a fork of its session`
             : w.how === "agent"
@@ -1153,7 +1159,10 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    * @returns {Learning | null}
    */
   function learns(chain, door) {
-    return memory?.compacted ? memory.compacted(chain.id, { door }) : null;
+    if (!memory?.compacted) return null;
+    const refused = decisions(chain.id).all();
+    const skipWriter = (/** @type {string} */ model) => !!declined(config.get(), refused, model);
+    return memory.compacted(chain.id, { door, ...(refused.length ? { skipWriter } : {}) });
   }
 
   /** Partial histories (autofit and fork briefs) bypass run(), which records full compaction refusals.
@@ -1170,7 +1179,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
   const resetWriter = (/** @type {string} */ id) => decisions(id).reset();
   const onModel = (/** @type {string} */ id, /** @type {string} */ model) => decisions(id).onModel(model);
   const refusedBy = (/** @type {string} */ id, /** @type {string} */ model) => decisions(id).forModel(model);
-  return { plan, run, own, writerFor, writeSummary, resetWriter, onModel, refusedBy };
+  return { plan, run, own, writerFor, writeSummary, resetWriter, onModel, refusedBy, learns };
 }
 
 /** What memory answers when a compaction starts its learning run (HarnessV3-Memory M7-D27). @typedef {{ learning: true, model: string } | { learning: false, why: string }} Learning */

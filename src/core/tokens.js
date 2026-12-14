@@ -484,7 +484,7 @@ export function countedHistory(history, receipt, thinking) {
   const messages = history.slice(-1);
   const reply = receipt.output > 0 && thinking !== "none" && messageDigest(messages) === receipt.reply
     ? receipt.output
-    : estimateBodyTokens({ messages }, "conversation", null, { thinking });
+    : Math.round(contextRatio(receipt.ratio) * estimateBodyTokens({ messages }, "conversation", null, { thinking }));
   return receipt.input + reply;
 }
 

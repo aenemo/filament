@@ -1696,14 +1696,16 @@ export class MemoryService {
    * for are learned now, off the hot path, before the session goes on without them. Answers in words for the door's
    * note, op and trace: learning now (on `model`), or `why` not — memory off, learning off, the session opted out or
    * muted, no learning model.
-   * @param {string} chainId @param {{ door: string }} o
+   * @param {string} chainId @param {{ door: string, skipWriter?: (model: string) => boolean }} o
    * @returns {{ learning: true, model: string } | { learning: false, why: string }}
    */
-  compacted(chainId, { door }) {
+  compacted(chainId, { door, skipWriter }) {
     const off = this.#learningOff(chainId);
     if (off) return off;
-    /** @type {MemoryLearner} */ (this.learner).learnChain(chainId, { reason: "compaction", door }).catch(() => {});
-    return { learning: true, model: this.modelFor({ chainId }).model };
+    const model = this.modelFor({ chainId }).model;
+    if (skipWriter?.(model)) return { learning: false, why: `${model} declined a summary in this chat` };
+    /** @type {MemoryLearner} */ (this.learner).learnChain(chainId, { reason: "compaction", door, ...(skipWriter ? { skipWriter } : {}) }).catch(() => {});
+    return { learning: true, model };
   }
   /**
    * Why a session's compaction learns nothing now, the widest switch first (the one to turn on first), or null when it

@@ -2138,7 +2138,11 @@ export function roundCompactionWords(/** @type {any} */ e) {
   const span = from && to ? (from === to ? `round ${to}` : `rounds ${from}–${to}`) : "the older rounds";
   const figures = Number(e.tokensBefore) > 0 && Number(e.tokensAfter) > 0 ? ` · ${fmt.k(Number(e.tokensBefore))} → ${fmt.k(Number(e.tokensAfter))}` : "";
   const back = backWords(e.attached);
-  if (e.method === "fold") return `⌁ ${span} folded without a model: ${e.reason}${figures}${back ? ` · ${back}` : ""}`;
+  if (e.method === "fold") {
+    const saved = e.saved == null ? "" : e.saved ? " · originals saved" : " · originals not saved";
+    const cost = Number.isFinite(e.costUsd) ? ` · fold cost $${e.costUsd}` : "";
+    return `⌁ ${span} folded without a model: ${e.reason}${figures}${saved}${cost}${back ? ` · ${back}` : ""}`;
+  }
   return `⌁ ${e.manual ? "Compacted on your request" : "Compacted at the line"}: ${span} summarized into one, the newest kept whole${figures}${back ? ` · ${back}` : ""}`;
 }
 
@@ -2204,7 +2208,7 @@ export function compactionCostWords(cost) {
  * Each says how long it took, where its row kept it (HarnessV4_Tasks U3-5, UX-8); a coding agent's own compaction
  * (AC5-5) also the context it held before where it named no after. Empty for a row whose writer kept no figures (a
  * client's own summary, an imported one).
- * @param {{ detail?: { before?: number, after?: number, exact?: boolean, model?: string | null, how?: string, calls?: number, ms?: number,
+ * @param {{ detail?: { before?: number, after?: number, exact?: boolean, model?: string | null, how?: string, calls?: number, slicedBecause?: string, ms?: number,
  *   cost?: { paid?: number | null, list?: number | null } | null, attached?: { shown?: number, named?: number, plan?: boolean, graph?: boolean } | null } | null }} b
  */
 export function compactionFacts(b) {
@@ -2215,6 +2219,8 @@ export function compactionFacts(b) {
   else if (d.how === "agent-own" && Number(d.before) > 0) parts.push(`at ${fmt.k(d.before)}`);
   if (Number(d.ms) > 0) parts.push(tookWords(Number(d.ms)));
   if (d.model) parts.push(`${String(d.model).replace(/^agent\//, "")}${d.how === "fork" ? ", from its cache" : d.how === "slices" ? `, in ${d.calls || "several"} slices` : d.how === "agent" || d.how === "agent-fork" ? ", the agent itself" : ""}`);
+  if (d.slicedBecause === "size") parts.push("the final request was too large for one call");
+  if (d.slicedBecause === "short") parts.push("the first reply was too short");
   const cost = compactionCostWords(d.cost);
   if (cost) parts.push(cost);
   const back = backWords(d.attached);

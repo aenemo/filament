@@ -1064,7 +1064,8 @@ describe("native sessions: the service", () => {
     const { id } = s.create({ cwd: folder, model: "agent/m" });
     for (const n of [1, 2, 3]) await s.turn(id, { content: long(`turn ${n}`) }, fakeReq(), new FakeRes());
     const before = (await s.preview(id)).current.whole;
-    archive.mergeMeta(id, { briefingSeat: { harness: { system: true, text: "Notes for the chat. ".repeat(300) } } });
+    archive.setBriefing(id, "Notes for the chat. ".repeat(300));
+    archive.mergeMeta(id, { briefingSeat: { harness: { head: 0, system: true } } });
     assert.ok((await s.preview(id)).current.whole > before);
     for (const method of ["fold", "summary"]) {
       const { boundary } = await s.compact(id, { method });
@@ -1446,6 +1447,43 @@ describe("native sessions: the service", () => {
       assert.equal(archive.getCompactions(id).at(-1)?.detail?.ms, 72_000, "and the archive's");
     } finally {
       memory.callModel = was;
+    }
+  });
+
+  test("a declined live fork stays on its turn while the replacement belongs to the job", async () => {
+    const log = Object.assign(new EventEmitter(), { forChain: () => ({ records: [] }), detail: () => null });
+    const pipe = fakePipeline({ finalText: () => "y".repeat(60000) });
+    const handle = pipe.handle;
+    const svc = createSessions({ ...deps(pipe), records: log });
+    const { id } = svc.create({ cwd: folder, model: "agent/m", settings: { context: { compaction: { method: "summary" } } } });
+    await svc.turn(id, { content: "one" }, fakeReq(), new FakeRes());
+    const was = memory.callModel;
+    const side = memory.summarizerModel;
+    let forks = 0;
+    memory.summarizerModel = () => "helper";
+    memory.callModel = async (a) => {
+      log.emit("event", { type: "finish", record: { id: a.model, jobId: a.jobId, cost: 0.05, status: "ok" } });
+      return "SUMMARY";
+    };
+    pipe.handle = async (req, res, format, pre) => {
+      await pre.earlier({
+        cache: { state: "warm", leftMs: 120000, tokens: 17000, model: "m", thinking: null },
+        write: async () => {
+          forks++;
+          throw new SummaryRefusal({ category: "declined" }, "turn-fork", 0.02);
+        },
+      });
+      return handle.call(pipe, req, res, format, pre);
+    };
+    try {
+      await svc.turn(id, { content: "two" }, fakeReq(), new FakeRes());
+      assert.equal(forks, 1);
+      const row = archive.getCompactions(id).at(-1);
+      assert.equal(row.detail.model, "helper");
+      assert.deepEqual(row.detail.cost, { paid: 0.05, list: null, calls: 1 });
+    } finally {
+      memory.callModel = was;
+      memory.summarizerModel = side;
     }
   });
 

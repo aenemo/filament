@@ -148,11 +148,11 @@ export const declinedOf = (reply) =>
 
 /** A refused summary must bypass every other writer of the same prompt. */
 export class SummaryRefusal extends Error {
-  /** @param {{ category: string | null, explanation?: string | null }} declined @param {string | null} requestId @param {number | null} [cost] @param {string} [model] */
-  constructor({ category, explanation }, requestId, cost = null, model = "") {
+  /** @param {{ category: string | null, explanation?: string | null }} declined @param {string | null} requestId @param {number | null} [cost] @param {string} [model] @param {import("./ports.js").AgentSummary["usage"]} [usage] */
+  constructor({ category, explanation }, requestId, cost = null, model = "", usage = null) {
     super(`${model ? `${model}: ` : ""}the provider declined the summary${category ? ` (${category})` : ""}${explanation ? `: ${explanation}` : ""}`);
-    /** @type {{ category: string | null, requestId: string | null, cost: number | null, message: string, model?: string, second?: SummaryRefusal["refusal"] }} */
-    this.refusal = { category, requestId, cost, message: this.message, ...(model ? { model } : {}) };
+    /** @type {{ category: string | null, requestId: string | null, cost: number | null, message: string, model?: string, onTurn?: boolean, usage?: import("./ports.js").AgentSummary["usage"], second?: SummaryRefusal["refusal"] }} */
+    this.refusal = { category, requestId, cost, message: this.message, ...(model ? { model } : {}), ...(usage ? { usage } : {}) };
   }
 }
 

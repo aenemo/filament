@@ -443,6 +443,7 @@ describe("ratchets: the admin API surface", () => {
       if (c.press === "kept") assert.match(read(`src/http/admin/${c.by.split(/[ ,]/)[0]}`), /pressRefused\(/, `${r}: ${c.by} weighs the press`);
     }
     assert.deepEqual(pressClass("POST /a-row-nobody-classed"), { press: "always" }, "a row with no class is a press");
+    assert.deepEqual(pressClass("POST /sessions/:id/compact/reset-writer"), { press: "no", why: NO_PRESS.chat });
     assert.deepEqual(pressClass("GET /a-row-nobody-classed"), { press: "always" }, "a read too");
   });
 });

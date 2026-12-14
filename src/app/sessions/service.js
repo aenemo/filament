@@ -35,7 +35,7 @@ import { mergeRules, parseModelSuffix } from "../../core/shaping.js";
 import { sessionWindowFor } from "../../core/model-families.js";
 import { modelCapsFor, placeOfName, turnModelName } from "../../core/model-caps.js";
 import { exactRowKey } from "../../core/pricing.js";
-import { capturedOut, clientLabel, goalTokens, personTextAt, projectOf, ranOnRow } from "../../services/memory/brain.js";
+import { capturedOut, clientLabel, goalTokens, personTextAt, projectOf, ranOnRow, systemBriefingTokens } from "../../services/memory/brain.js";
 import { calibFactor } from "../../services/token-calib.js";
 import { pinHashOf } from "../../core/fold.js";
 import { textOfMessage, askLine, useLine, withoutAskLine, ownTurnText } from "../../core/messages.js";
@@ -1449,18 +1449,23 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const said = modelCapsFor(cfg, parseAgentModel(model)?.model || model)?.tools;
     return said && !said.available ? { recall: false } : {};
   };
-  /** Reserve the same space for the Goal in a preview, a compactor trial and the actual send.
-   * @param {any} chain @param {boolean} coding */
-  const weighGoal = (chain, coding) => {
+  /** Reserve the same standing text in a preview, a compactor trial and the actual send.
+   * @param {any} chain @param {boolean} coding @param {boolean} briefing */
+  const weighStanding = (chain, coding, briefing) => {
     const goal = chain.meta?.goal;
-    if (!goal || memory.chatLeftOut?.(chain.id)) return undefined;
-    const pin = chain.meta.goalPinned?.harness;
+    if ((!goal && !briefing) || memory.chatLeftOut?.(chain.id)) return {};
+    const pin = chain.meta?.goalPinned?.harness;
     const blocks = coding ? null : archive().blocksFor(chain.id);
     // A compactor trial moves the system pin just as a real compaction will.
-    return (/** @type {any} */ body, /** @type {any[]} */ compactions) => {
-      const pinned = blocks && pin && pin.head === archive().newestCompactionId(chain.id, "harness") &&
-        !compactions.some((c) => (!c.window || c.window === "harness") && (!c.id || c.id > pin.head));
-      return goalTokens(goal, pinned ? pin.text : null, blocks, body);
+    const head = (/** @type {any[]} */ compactions) => {
+      const current = archive().newestCompactionId(chain.id, "harness");
+      return compactions.some(c => (!c.window || c.window === "harness") && (!c.id || c.id > current)) ? -1 : current;
+    };
+    return {
+      goalTokens: goal ? (/** @type {any} */ body, /** @type {any[]} */ cs) =>
+        goalTokens(goal, blocks && pin && pin.head === head(cs) ? pin.text : null, blocks, body) : undefined,
+      briefingTokens: briefing ? (/** @type {any} */ body, /** @type {any[]} */ cs) =>
+        systemBriefingTokens(chain, head(cs), blocks, body) : undefined,
     };
   };
 
@@ -1483,11 +1488,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const coding = !!agentSessionOf(cfg, inner);
     const route = !coding && findRoute(cfg, inner);
     const native = route ? { model: inner, upstream: route.upstream, thinking: thinkingOnWire(cfg, inner) } : null;
-    const goalTokens = weighGoal(chain, coding);
-    const seat = chain.meta?.briefingSeat?.harness;
-    const briefingTokens = native && seat?.system && eff?.memory?.briefing !== false && !memory.chatLeftOut?.(chain.id)
-      ? estimateTokens(seat.text ?? chain.briefing ?? "") : 0;
-    // `answers`: the new message answers the loop's pause the newest turn ended on (compose.js `answers`).
+    const briefing = !!native && eff?.memory?.briefing !== false && !!(chain.briefing || chain.meta?.briefingSeat?.harness?.text);
+    const { goalTokens, briefingTokens } = weighStanding(chain, coding, briefing);
     const args = { settings: eff, ...(seed || recallOf(cfg, model)), newUser, model, factor: calibFactorFor(cfg, calib), media, ...(maxTokens > 0 ? { maxTokens } : {}), stream, window, fixed, agentHolds, asks, ...(answers ? { answers: true } : {}) };
     /** @param {any[]} turns @param {any[]} compactions @param {Formed | null} [carry] @param {import("./reattach.js").BroughtBack | null} [read] */
     const run = async (turns, compactions, carry = null, read = null) => {
@@ -5264,6 +5266,14 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // fails below, so no send waits on it for ever.
       try {
         liveTurns.delete(chain.id);
+        // Until the turn ends, its last request can still be forked on the model it left.
+        if (live.switching && live.switching.began !== live.switching.knobs) {
+          try {
+            compactor.onModel(chain.id, live.switching.name);
+          } catch (/** @type {any} */ e) {
+            log("warn", `sessions: session ${chain.id}: could not update the declined writers after switching (${e?.message || e})`);
+          }
+        }
         // What the turn ran on is said no more, whatever was said of it while it ran (the feed or a read): the page's
         // readouts read the settings again. A change it never took waits for the next turn, which runs on it: the card
         // that asked about it goes. One it ended for is said with it (`moves`): the turn that goes on there starts now. A
@@ -6155,7 +6165,6 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // The engine reports what it already took. A newer choice affects the next step and
         // invalidates the old claim on any notes, even though this acknowledgement stands.
         const approved = sw.pending?.id === id && sw.pending.follows && !sw.pending.problem && !sw.pending.stays && !live.cancel.signal.aborted;
-        compactor.onModel(chain.id, p.name);
         sw.on = p.to;
         sw.name = p.name;
         sw.backingModel = p.backingModel;
@@ -8433,7 +8442,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // A live fork can be billed on the parent run, outside this job. Count each request just once.
         for (const refusal of [made?.refusal, made?.refusal?.second]) {
           const id = refusal?.requestId;
-          if (!id || j.calls.has(id)) continue;
+          if (!id || refusal.onTurn || j.calls.has(id)) continue;
           const record = records?.detail(id);
           j.calls.set(id, { done: true, thinking: 0, text: 0, paid: refusal.cost ?? record?.cost ?? null, list: record?.listCost ?? null });
         }
@@ -8709,7 +8718,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       stillOpen?.told(chain.id);
       progress.landed(row);
       // The turns it stands for are learned now (HarnessV3-Memory M7-D27), as after every compaction a window adopts.
-      const learning = memory?.compacted ? memory.compacted(chain.id, { door: "autofit" }) : null;
+      const learning = compactor.learns(chain, "autofit");
       ops.record("compaction", `session ${chain.id}: turns ${fromTurn}–${upTo} compacted by /autofit`, { sub: "autofit", detail: { chainId: chain.id, fromTurn, toTurn: upTo, chars: text.length, model: writer.model, method: "summary", ...learningDetail(learning) }, ref: { chainId: chain.id } });
       const covered = `${turnsWord(headTo + 1, upTo)}${headRow ? ` (with the summary of ${turnsWord(fromTurn, headTo)})` : ""}`;
       return {

@@ -510,6 +510,18 @@ describe("Cursor's SDK", () => {
     assert.match(on.text, /graph:Added a\./, "and answer again");
   });
 
+  test("Cursor declines a summary after partial text and reports the run's usage", async () => {
+    await turn("next");
+    const write = instruction => bridge.summarize({ upstream: up, conversationId: "sdk-chat", instruction });
+    await assert.rejects(write("~summary-refused"), (/** @type {any} */ e) => {
+      assert.match(e.refusal.requestId, /^run-/);
+      assert.equal(e.refusal.usage.output, 20);
+      assert.equal(e.refusal.category, "content_filter");
+      return true;
+    });
+    await assert.rejects(write("~fail"), (/** @type {any} */ e) => !e.refusal && /overloaded/.test(e.message));
+  });
+
   // (fails before: yes — Cursor's agent wrote the summary whatever compaction it stood on: after an undo, from the
   // compaction undone)
   test("only from an agent standing on the chat's newest compaction (the bug report's L28)", async () => {
@@ -622,6 +634,9 @@ describe("through the app", () => {
     const result = await compact.json();
     assert.equal(result.compaction.method, "fold");
     assert.match(result.note, /declined the summary/);
+    const refusal = result.boundary.detail.refusal;
+    assert.match(refusal.requestId, /^acp:\d+$/);
+    assert.deepEqual([refusal.cost, refusal.usage.total, refusal.usage.output], [0.0123, 945, 40]);
     assert.equal(up.received.length, asked);
     assert.equal(forks("declines").length, 1);
     const path = `/api/sessions/${encodeURIComponent(id)}`;

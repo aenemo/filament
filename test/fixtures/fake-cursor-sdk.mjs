@@ -144,6 +144,12 @@ class FakeRun {
       if (/~waitbreaks/.test(text)) { this.status = "error"; this._break(Object.assign(new Error("the run's stream broke off"), { name: "NetworkError" })); return; }
       this.result = "two calls"; this.status = "finished"; this._finish({ id: this.id, status: "finished", result: this.result, model: this.model, durationMs: 50 }); return;
     }
+    if (/~summary-refused/.test(text)) {
+      await d({ type: "text-delta", text: "Partial summary" });
+      this.status = "finished";
+      this._finish({ id: this.id, status: this.status, finishReason: "content_filter", usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 } });
+      return;
+    }
     if (/~fail/.test(text)) { this.status = "error"; this.error = { message: "model overloaded", code: "resource_exhausted" }; this._finish({ id: this.id, status: "error", error: this.error }); return; }
     // `~fills <n>`: what it reads appends n tokens to its context, as a long file read does.
     const fills = /~fills (\d+)/.exec(text);

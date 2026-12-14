@@ -517,6 +517,24 @@ test("a compaction's run that comes while one is going runs once that one ends, 
   }
 });
 
+test("a queued compaction still checks its writer when the next span starts", async () => {
+  const r = rig(() => ({ items: [] }));
+  try {
+    const { ch } = session(r.a, 3);
+    const first = r.learner.learnChain(ch.id, { reason: "idle" });
+    const t = r.a.beginTurn(ch.id, { requestId: "r4", userMessage: { role: "user", content: "step 4" } });
+    r.a.finishTurn(t.turnId, { finalMessage: { role: "assistant", content: "done" }, requestId: "r4" });
+    const next = await r.learner.learnChain(ch.id, { reason: "compaction", door: "line", skipWriter: () => true });
+    assert.equal(next.queued, true);
+    await first;
+    await r.learner.settled();
+    assert.deepEqual(r.prompts.map(spanOf), [[1, 3]]);
+    assert.equal(r.a.getChain(ch.id).meta.learnedThrough, 3);
+  } finally {
+    r.close();
+  }
+});
+
 test("a turn passed over moves the cursor past it, even when the run then fails on the next turn (M7-D28)", async () => {
   const r = rig((user) => {
     if (user.includes("prime the model")) return { items: [] };

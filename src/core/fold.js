@@ -8,7 +8,7 @@
 // Deterministic: a folded turn is a pure function of its bytes and VIEW_VERSION, so every request sends the same
 // folded turn and the provider's cache of the prefix holds.
 import { sha256 as sha } from "./hash.js";
-import { squash, cut } from "./text.js";
+import { squash, cut, headChars, tailChars } from "./text.js";
 import { textOfMessage } from "./messages.js";
 import { canonicalOf } from "./tool-vocab.js";
 
@@ -248,6 +248,12 @@ function callsOf(m, format) {
 export function foldLines(messages, from, to, format, P) {
   const results = collectResults(messages, from, to, format);
   const lines = [];
+  const prose = (/** @type {string} */ text) => {
+    const t = text.trim();
+    if (!t) return;
+    const side = P.proseSide;
+    lines.push(side && t.length > side * 2 ? `${headChars(t, side)} … ${tailChars(t, side)}` : t);
+  };
   const tally = P.calls === "tally" ? callTally() : null;
   let stubs = 0;
   for (let i = from; i < to; i++) {
@@ -256,9 +262,9 @@ export function foldLines(messages, from, to, format, P) {
       if (Array.isArray(m.content))
         for (const b of m.content) {
           const t = b?.type === "text" ? String(b.text ?? "") : "";
-          if (t.trim()) lines.push(t.trim());
+          if (t) prose(t);
         }
-      else if (typeof m.content === "string" && m.content.trim()) lines.push(m.content.trim());
+      else if (typeof m.content === "string") prose(m.content);
       for (const c of callsOf(m, format)) {
         const r = results.get(c.id);
         if (tally) {

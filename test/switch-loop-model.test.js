@@ -335,10 +335,16 @@ describe("through the app: another model answered step while a round's call is o
 
   // (fails before: yes — as above; and a fold after the switch was written by the new model reading the transcript anew,
   // the old model's warm cache unread)
-  test("to a model whose line the conversation is past: the old model folds the turn's rounds from its warm cache, as sent, before the new model's first round", async () => {
+  for (const scenario of ["declined", "changed", "warm"]) test(
+    scenario === "declined" ? "a switch cannot fork the previous model after it declined a summary" :
+    scenario === "changed" ? "a refusal consults the live writer setting after a switch" :
+    "to a model whose line the conversation is past: the old model folds the turn's rounds from its warm cache, as sent, before the new model's first round", async () => {
     // The chat's line at half the window: 100,000 tokens on brain-model, 50,000 on other-model. The switch is made once a
     // round's request passes ≈60,000 tokens (240,000 characters), well under the old line and the new window.
     const c = await chat({ model: { thinking: { budget: 2048 } }, context: { compaction: { thresholdPercent: 50 } } });
+    const { archive } = shim.app.memory;
+    assert.ok(archive);
+    if (scenario === "declined") archive.mergeMeta(c.id, { summaryRefused: [{ model: "brain-model", base: "brain-model", session: true }] });
     /** @type {{ kind: "round" | "fork" | "transcript", body: any }[]} */
     const calls = [];
     let read = 0;
@@ -355,6 +361,12 @@ describe("through the app: another model answered step while a round's call is o
       }
       if (lastText(b.messages.at(-1)).includes("this turn has reached the compaction line")) {
         calls.push({ kind: "fork", body: b });
+        if (scenario === "changed") {
+          const patch = { context: { compaction: { model: "brain-side", writer: "model" } } };
+          const set = await shim.api(c.at + "/settings", { method: "PATCH", body: { patch } });
+          assert.equal(set.status, 200, await set.clone().text());
+          return cached([{ type: "text", text: "DECLINED" }], "refusal", b.model);
+        }
         return cached([{ type: "text", text: "FORK-SUMMARY: the big files were read one by one." }], "end_turn", b.model);
       }
       calls.push({ kind: "round", body: b });
@@ -371,6 +383,15 @@ describe("through the app: another model answered step while a round's call is o
     const { text, rec } = await turn(c, "read the big files one by one until told otherwise");
     assert.match(text, /done on the other model/);
     assert.ok(switched, "the switch was made");
+    if (scenario === "changed") {
+      assert.deepEqual(calls.filter(x => x.kind !== "round").map(x => [x.kind, x.body.model]), [["fork", "brain-model"], ["transcript", "brain-side"]]);
+      return;
+    }
+    if (scenario === "declined") {
+      assert.deepEqual(calls.filter(x => x.kind !== "round").map(x => [x.kind, x.body.model]), [["transcript", "other-model"]]);
+      assert.ok(!archive.getChain(c.id).meta.summaryRefused, "the change clears the previous refusal after the turn");
+      return;
+    }
     const at = calls.findIndex((x) => x.kind === "fork");
     assert.ok(at > 0, `the fold forked: ${calls.map((x) => `${x.kind}:${x.body.model}`).join(" ")}`);
     assert.equal(calls.filter((x) => x.kind === "transcript").length, 0, "no transcript summary");

@@ -207,7 +207,7 @@ export class MemoryLearner {
   #findingsLine = Promise.resolve();
   /** The learning runs going now, for `settled`. @type {Set<Promise<any>>} */
   #going = new Set();
-  /** A compaction's run that came while a run was going on its session, to run once that one ends (M7-D30). @type {Map<string, { reason: string, door: string | null }>} */
+  /** A compaction's run that came while a run was going on its session, to run once that one ends (M7-D30). @type {Map<string, { reason: string, door: string | null, skipWriter?: (model: string) => boolean }>} */
   #again = new Map();
   /** Whether the learning model has answered JSON since this learner started: only then is a span it cannot answer the span's fault (M7-D28). */
   #answered = false;
@@ -436,17 +436,17 @@ export class MemoryLearner {
    * noted for its next boundary. A compaction's run that comes while one is going on the session runs once that one
    * ends (M7-D30). Resolves with what the run did: its totals, or why it skipped or failed.
    * @param {string} chainId
-   * @param {{ reason?: string, force?: boolean, uncapped?: boolean, door?: string | null }} [o]
+   * @param {{ reason?: string, force?: boolean, uncapped?: boolean, door?: string | null, skipWriter?: (model: string) => boolean }} [o]
    * @returns {Promise<any>}
    */
-  learnChain(chainId, { reason = "manual", force = false, uncapped = false, door = null } = {}) {
+  learnChain(chainId, { reason = "manual", force = false, uncapped = false, door = null, skipWriter } = {}) {
     if (this.running.has(chainId)) {
       if (reason !== "compaction") return Promise.resolve({ skipped: "running" });
-      this.#again.set(chainId, { reason, door });
+      this.#again.set(chainId, { reason, door, skipWriter });
       return Promise.resolve({ skipped: "running", queued: true });
     }
     this.running.add(chainId);
-    const run = this.#learnChain(chainId, { reason, force, uncapped, door }).finally(() => {
+    const run = this.#learnChain(chainId, { reason, force, uncapped, door, skipWriter }).finally(() => {
       this.running.delete(chainId);
       this.#going.delete(run);
       const again = this.#again.get(chainId);
@@ -458,8 +458,8 @@ export class MemoryLearner {
     this.#going.add(run);
     return run;
   }
-  /** learnChain's run, once the session is its own. @param {string} chainId @param {{ reason: string, force: boolean, uncapped: boolean, door: string | null }} o */
-  async #learnChain(chainId, { reason, force, uncapped, door }) {
+  /** learnChain's run, once the session is its own. @param {string} chainId @param {{ reason: string, force: boolean, uncapped: boolean, door: string | null, skipWriter?: (model: string) => boolean }} o */
+  async #learnChain(chainId, { reason, force, uncapped, door, skipWriter }) {
     const t0 = this.now();
     /** What the run did, pass by pass (#readSpan adds to it). */
     const run = {
@@ -488,6 +488,7 @@ export class MemoryLearner {
     };
     /** @param {any} a */
     const model = async (a) => {
+      if (skipWriter?.(a.model)) throw new LearningPaused("the learning model declined the summary");
       run.modelCalls++;
       const r = await this.callModel({ ...a, purpose: "learn", chainId, includeUsage: true, signal: this.#life.signal });
       if (typeof r === "string") return r; // a callModel that answers with the text alone: no usage to add
