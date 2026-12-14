@@ -341,6 +341,15 @@ test("Spending now marks a chat whose threads work or wait a lead; a finished th
   assert.equal(rolesOf([turn("r1", "c1", "running", MIN), turn("r2", "t1", "running", 2 * MIN)])["Ship remote access"], "lead", "its thread at work");
 });
 
+test("worker history states follow each Codex account with or without a quota meter", () => {
+  const list = rows().map((r) => r.upstream === "codex" ? { ...r, workerHistory: "shared" } : r);
+  list.push(row({ type: "codex", upstream: "workers", agent: "codex", agentName: "Codex", label: "Workers", added: true, workerHistory: "separate" }));
+  const { body } = open({ rows: list });
+  assert.match(textOf(cardOf(body, "codex")), /Worker history · Shared/);
+  const quiet = every(body, "acl-qr").find((q) => q.attrs["data-upstream"] === "workers");
+  assert.match(textOf(quiet), /Worker history · Separate/);
+});
+
 // (fails before: yes — no page)
 test("the page: a card per account with windows, the plans that report none, the agents off, what spends each account and the resets", async () => {
   const { body, acts, opened } = open();

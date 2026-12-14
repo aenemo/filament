@@ -144,6 +144,8 @@ import { createWorkPane } from "./views/agent-work.js";
 import { workOf } from "./lib/agent-work.js";
 import { openBoxSheet, openSaveSheet } from "./views/flow-sheet.js";
 import { sideActions } from "./conversation/side-offer.js";
+import { createWorkerDock } from "./conversation/worker-choice.js";
+import { accountActs } from "./lib/account-acts.js";
 import { heldActions, heldGone } from "./conversation/held-launch.js";
 import { routineActions } from "./conversation/routine-card.js";
 import { JUST_DO_TEXT, PLAN_GO_TEXT, planSendText, planWordsOf } from "./lib/plan-ask.js";
@@ -3272,6 +3274,19 @@ const views = createViews({
     rows: () => subagentStore.rows(),
     own: () => subagentStore.own(),
     chainId: () => subagentStore.chainId(),
+    workerChoices: () => viewOnlyPage() ? [] : subagentStore.workerChoices(),
+    reviewWorker: (id) => reviewWorker(id),
+    confirmResend: () => confirmDialog({
+      title: "Send the worker request again?",
+      description: "Filament couldn’t confirm whether the worker started. Check Agents first. Sending again could run the same work twice.",
+      confirmLabel: "Send again",
+    }),
+    workerResult: async (chain, id) => {
+      const { choices } = await api(`/sessions/${encodeURIComponent(chain)}/worker-choices`);
+      const result = choices.find((/** @type {any} */ c) => c.id === id && c.chainId === chain);
+      if (result?.state === "started" && result.catchUp && result.agent) openCatchUp(chain, result.agent);
+      return result || null;
+    },
     cards: () => agentCards.all(),
     starts: () => sideStarts,
     facts: () => sideFacts(),
@@ -3296,14 +3311,13 @@ const views = createViews({
     btw: (chain, body, signal) => api(`/sessions/${encodeURIComponent(chain)}/btw`, { method: "POST", body, signal }),
     launch: async (body) => {
       const chain = subagentStore.chainId();
-      const row = await subagentRoutes(chain).spawn(body);
-      // A start that brings its own question is Catch me up: the quiet line over the box has done its part, and its
-      // answer stands open in the chat too (AG-207).
-      if ("start" in body && sideStarts.some((s) => s.id === body.start && s.task)) {
-        caughtUp(chain);
-        const chat = chatOf(state.currentId);
-        if (chat?.chainId === chain) (chat.cardsOpen ||= new Set()).add(`${row.id}:0`);
+      const result = await subagentRoutes(chain).request(body);
+      if ("choice" in result) {
+        await subagentStore.refresh();
+        return result;
       }
+      const row = result.subagent;
+      if ("start" in body && sideStarts.some((s) => s.id === body.start && s.task)) openCatchUp(chain, row.id);
       await subagentStore.refresh();
       return row;
     },
@@ -3941,6 +3955,37 @@ const decisions = createDecisions({
   keys: () => viewOnlyPage() ? null : dockKeys({ draft: composer.draft(), modal: !!document.querySelector('[aria-modal="true"]'), active: document.activeElement, body: document.body, box: composer.box }),
 });
 composer.asks.append(decisions.el);
+const workerAccounts = accountActs({ keeper: accountKeeper, signIn: signInTo, useResetCredit, toast, paint: paintWorkers });
+const workerDock = createWorkerDock({
+  accounts: accountKeeper.rows, families: () => state.families, add: workerAccounts.add, signIn: signInTo,
+  share: workerAccounts.workerHistory, check: workerAccounts.check, refresh: () => subagentStore.refresh(), call: api, toast, focus: () => composer.box.focus(),
+});
+composer.asks.append(workerDock.el);
+function paintWorkers() {
+  const same = chatOf(state.currentId)?.chainId === subagentStore.chainId();
+  workerDock.paint(same && !viewOnlyPage() ? subagentStore.workerChoices() : []);
+}
+/** @param {string} id */
+function reviewWorker(id) {
+  if (!subagentStore.workerChoices().some((c) => c.id === id) || viewOnlyPage()) return;
+  views.show("chat");
+  paintWorkers();
+  workerDock.show(id);
+}
+accountKeeper.listen(paintWorkers);
+subagentStore.onChange((moved) => {
+  if (!moved.list) return;
+  paintWorkers();
+  if (subagentStore.known() && !viewOnlyPage()) void views.side.refreshWorker(chatByChain(subagentStore.chainId()));
+});
+onBus((m) => {
+  if (m?.type !== "worker-choice" || !m.choice) return;
+  if (["started", "failed", "expired", "cancelled"].includes(m.choice.state))
+    views.side.workerEnded(chatByChain(m.chainId), m.choice.id, m.choice.agent);
+  if (m.chainId !== subagentStore.chainId()) return;
+  if (m.choice?.state === "started" && m.choice.catchUp && m.choice.agent) openCatchUp(m.chainId, m.choice.agent);
+  if (m.choice?.state === "expired") toast("Worker request expired. Ask for the worker again.");
+});
 // The flows that wait for you stand over the box, a draft whole (HarnessV4_Flow_Plan F5).
 const flowDock = createFlowDock(flowIO, flowCards);
 composer.asks.append(flowDock.el);
@@ -3974,6 +4019,12 @@ function connectorNotice(chat, e) {
 function paintCatchUp() {
   const id = chatOf(state.currentId)?.chainId || "";
   catchUpLine.paint(!viewOnlyPage() && !!id && movedChains.has(id));
+}
+/** @param {string} chain @param {string} agent */
+function openCatchUp(chain, agent) {
+  caughtUp(chain);
+  const chat = chatOf(state.currentId);
+  if (chat?.chainId === chain) (chat.cardsOpen ||= new Set()).add(`${agent}:0`);
 }
 /** Someone reads or writes the session: its line goes. @param {string | null | undefined} chainId */
 function caughtUp(chainId) {
@@ -10489,6 +10540,7 @@ async function boot() {
       state.families = models.families || [];
       // A fresh install's model, once the accounts are read too. Only a read that is painted picks.
       pickFirstModel();
+      if (subagentStore.workerChoices().length) paintWorkers();
       // An unborn chat's Start board weighs the model the catalogue gave it, or says none can answer yet (LD-D4).
       if (!chatOf(state.currentId)?.chainId) transcript.startChanged();
     },

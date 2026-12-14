@@ -488,7 +488,7 @@ export function renderAccounts(body, cb, io = {}) {
     return m("section", { class: `acl-card${tone}`, "data-upstream": r.upstream },
       m("div", { class: "acl-head" },
         makerTile(m, makerOf({ model: "", agent: r.agent })),
-        m("div", { class: "acl-who" }, nameOf(rows, r), m("div", { class: "acl-sub" }, [whoWords(r), spendWords(spend)].filter(Boolean).join(" · "))),
+        m("div", { class: "acl-who" }, nameOf(rows, r), m("div", { class: "acl-sub" }, [whoWords(r), spendWords(spend)].filter(Boolean).join(" · ")), shared.historyLine(r, "acl-sub")),
         tag ? m("span", { class: `acl-tag${tag.tone ? ` is-${tag.tone}` : ""}` }, tag.text) : null,
         ...accountButtons(r)),
       m("div", { class: "acl-wins" }, ...a.windows.filter((w) => w.state !== "reset").map((w) => winRow(a, w, t))),
@@ -533,7 +533,7 @@ export function renderAccounts(body, cb, io = {}) {
     const who = state === "in" ? whoWords(r) : "";
     return m("div", { class: "acl-qr", "data-upstream": r.upstream },
       makerTile(m, makerOf({ model: "", agent: r.agent })),
-      m("div", { class: "acl-who" }, nameOf(rows, r), m("div", { class: "acl-sub" }, who && !/^Signed in/.test(words) ? `${who} · ${words}` : words)),
+      m("div", { class: "acl-who" }, nameOf(rows, r), m("div", { class: "acl-sub" }, who && !/^Signed in/.test(words) ? `${who} · ${words}` : words), shared.historyLine(r, "acl-sub")),
       act,
       more);
   };

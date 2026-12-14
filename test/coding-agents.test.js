@@ -313,6 +313,16 @@ describe("Settings → Coding agents", () => {
     assert.deepEqual(every(cards[0], "cag-row").map((r) => r.attrs["data-upstream"]), ["claude-code", "claude-code-alpha", "claude-code-work"]);
   });
 
+  test("worker history states in Settings explain the account scope and recovery", () => {
+    const codex = { upstream: "cx", agent: "codex", agentName: "Codex", type: "codex" };
+    for (const [workerHistory, label] of /** @type {const} */ ([
+      ["blocked", /Blocked.*Add account/], ["separate", /Separate.*Recents/], ["shared", /Shared.*every chat/],
+    ])) {
+      const p = settings([acct({ ...codex, workerHistory }, SIGNED_IN)]);
+      assert.match(textOf(rowOf(p.body, "cx")), label);
+    }
+  });
+
   test("an account's row: where it stands, who it runs as with the email masked until clicked, a meter per window of its plan, when it was heard", () => {
     const p = settings([acct({}, SIGNED_IN)]);
     const r = rowOf(p.body, "claude-code");

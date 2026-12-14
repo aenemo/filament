@@ -60,6 +60,17 @@ export function accountActs(cb, io = {}) {
     } });
   };
 
+  /** @param {AgentRow} r @param {string} cls @param {boolean} [explain] */
+  const historyLine = (r, cls, explain = false) => {
+    if (!r.workerHistory) return null;
+    const hint = {
+      blocked: "Use Add account for a separate profile, or choose Share worker history in More.",
+      separate: "Workers stay out of your personal Codex Recents.",
+      shared: "Workers can appear in Recents for every chat on this account. Choose Block shared worker history in More to stop sharing.",
+    }[r.workerHistory];
+    return m("div", { class: cls, title: hint }, "Worker history · " + cap(r.workerHistory) + (explain ? ". " + hint : ""));
+  };
+
   /** An act on an account, its buttons waiting while it runs. @param {AgentRow} r @param {() => Promise<void>} act */
   const holding = async (r, act) => {
     busy.add(r.upstream);
@@ -195,8 +206,8 @@ export function accountActs(cb, io = {}) {
   const workerHistory = async (r) => {
     const share = r.workerHistory === "blocked";
     if (share && !await ask({
-      title: `Share worker history on ${accountName(r)}?`,
-      description: "Codex saves each worker for follow-ups. Workers can appear in Recents in the Codex app. For separate history, use Add account and sign in. Pick its model in the chat's Agents tab under Agents run on. Plain chat plan tasks use the chat model.",
+      title: `Share worker history on ${r.agentName} · ${r.label}?`,
+      description: "This applies to every chat using this account. Codex saves workers for follow-ups and they can appear in Recents. Block sharing later in Settings › Coding agents. Existing threads stay in Recents.",
       confirmLabel: "Share worker history",
     })) return;
     await holding(r, async () => {
@@ -235,5 +246,5 @@ export function accountActs(cb, io = {}) {
     ].filter(Boolean);
   };
 
-  return { busy, menusOn, openMenu, word, add, rename, remove, signOut, resetCredit, check, items };
+  return { busy, menusOn, openMenu, word, add, rename, remove, signOut, resetCredit, check, workerHistory, historyLine, items };
 }

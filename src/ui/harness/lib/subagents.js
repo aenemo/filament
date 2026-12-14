@@ -17,6 +17,8 @@ import { oneBehind } from "./one-behind.js";
 import { whenPageShown } from "./page-shown.js";
 import { readAgents } from "./agents-since.js";
 
+/** @typedef {{ id: string, chainId: string, kind: string, account: string, upstream: string, model: string, description: string,
+ *   writes?: boolean, state: "waiting" | "paused" | "checking", until: number | null }} WorkerChoice */
 const RESYNC_MS = 5000;
 /** Work that waits for Apply, nothing running: the server reads it against the folder at most once in 30 s (`SETTLE_EVERY_MS`), so a read sooner finds nothing more. */
 const WAITING_MS = 30_000;
@@ -574,13 +576,15 @@ export function subagentRoutes(chainId) {
   /** @param {string} path @param {any} [body] */
   const post = (path, body = {}) => api(`${base}${path}`, { method: "POST", body });
   return {
-    /** @returns {Promise<{ subagents: SubagentRow[], own?: GuestRow[], queued: number, envelopes?: { n: number, from: string, description: string, sender: string, subject: string }[], cache: CacheState, limit?: Seats, nextSeat?: { model: string, own: boolean } | null, refusedPictures?: { model: string, said: string }[] }>} */
+    /** @returns {Promise<{ subagents: SubagentRow[], own?: GuestRow[], workerChoices?: WorkerChoice[], queued: number, envelopes?: { n: number, from: string, description: string, sender: string, subject: string }[], cache: CacheState, limit?: Seats, nextSeat?: { model: string, own: boolean } | null, refusedPictures?: { model: string, said: string }[] }>} */
     // As the rows that moved since this page's last read of the chat's list (`readAgents`, the slowness of 11-02).
     list: () => readAgents(chainId, api),
     /** Ask saved agents (HarnessV4_Tasks E15 step 2). @param {AskSpec} spec @returns {Promise<{ subagents: SubagentRow[], refused: { tag: string, model?: string, error: string }[] }>} */
     ask: (spec) => post("", spec),
     /** The developer's launch. @param {SpawnSpec} spec @returns {Promise<SubagentRow>} */
     spawn: async (spec) => (await post("", spec)).subagent,
+    /** @param {SpawnSpec} spec @returns {Promise<{ choice: WorkerChoice } | { subagent: SubagentRow }>} */
+    request: (spec) => post("", { ...spec, workerChoices: true }),
     /** @param {string} id */
     stop: (id) => post(`/${encodeURIComponent(id)}/stop`),
     /** Its thread deleted, from the Agents tab (the owner's ask of 10-23). @param {string} id */
@@ -753,6 +757,8 @@ export function createSubagentStore() {
   /** Who waits for the cards' forms on their way to be drawn (`cardsHeard`). @type {(() => void)[]} */
   let cardWaiters = [];
   let queued = 0;
+  /** @type {WorkerChoice[]} */
+  let workerChoices = [];
   /**
    * The session's envelopes still sealed, oldest first, as the list last said (HarnessV4_Envelopes_Plan EN5): each its
    * number, who sent it and its subject — the line over the box says them until its agent opens them (the owner's of
@@ -829,7 +835,7 @@ export function createSubagentStore() {
   const schedule = () => {
     if (resyncTimer) clearTimeout(resyncTimer);
     const marked = rows.some((r) => !!r.work?.lastApplied?.marked?.length);
-    const busy = rows.some((r) => r.status === "running") || own.some((g) => g.status === "running") || marked;
+    const busy = workerChoices.length > 0 || rows.some((r) => r.status === "running") || own.some((g) => g.status === "running") || marked;
     const waits = rows.some((r) => r.status !== "running" && (Number(r.work?.pending) || 0) > 0);
     resyncTimer = busy ? setTimeout(load, RESYNC_MS) : waits ? setTimeout(load, WAITING_MS) : null;
   };
@@ -866,6 +872,7 @@ export function createSubagentStore() {
       known = true;
       listGen++;
       queued = Number(r?.queued) || 0;
+      workerChoices = (r.workerChoices || []).filter((c) => c.chainId === chainId);
       envelopes = sealedOf(r?.envelopes);
       limit = r?.limit && Number(r.limit.max) > 0 ? { max: Number(r.limit.max), running: Number(r.limit.running) || 0 } : null;
       seats = seatsOf(r?.limit);
@@ -896,7 +903,8 @@ export function createSubagentStore() {
   // moved (EN5), or its main agent read reports. A progress that moves where its agent stands (`standingOf`) moves the
   // list; one that moves its live line alone, only that.
   onBus((msg) => {
-    if ((msg?.type === "subagent" || msg?.type === "subagent-cache" || msg?.type === "subagent-envelopes" || msg?.type === "subagent-read") && chainId && msg.chainId === chainId) soon();
+    if (msg?.type === "hello" && known && chainId) soon();
+    else if ((msg?.type === "worker-choice" || msg?.type === "subagent" || msg?.type === "subagent-cache" || msg?.type === "subagent-envelopes" || msg?.type === "subagent-read") && chainId && msg.chainId === chainId) soon();
     else if (msg?.type === "subagent-progress") {
       const stood = standingOf(rows.find((r) => r.id === msg.id)?.progress);
       if (!mergeProgress(rows, chainId, msg)) return;
@@ -918,6 +926,7 @@ export function createSubagentStore() {
       cardRows.clear();
       cardFailed.clear();
       queued = 0;
+      workerChoices = [];
       envelopes = [];
       limit = null;
       seats = null;
@@ -939,6 +948,7 @@ export function createSubagentStore() {
     running: () => rows.filter((r) => r.status === "running"),
     /** Reports waiting for the session's next turn. */
     queued: () => queued,
+    workerChoices: () => workerChoices,
     /**
      * Whether the session's envelope of that number is still sealed (EN5): null until the list has answered.
      * @param {number} n @returns {boolean | null}

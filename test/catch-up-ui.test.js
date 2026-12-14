@@ -90,7 +90,9 @@ describe("Catch me up's quiet line (wireframe 4.6)", () => {
     assert.match(app, /\/\/ Whoever sends is caught up\.\n\s*caughtUp\(chat\.chainId\);/);
     assert.match(app, /function catchUp\(\) \{\n\s*if \(chatOf\(state\.currentId\)\?\.chainId\) views\.side\.begin\("catchup"\);\n\s*\}/, "the button opens the question in the Sub Agents tab");
     assert.ok(!app.includes('spawn({ start: "catchup"'), "no press sends it: Send in the tab does (the owner's word of 10-18)");
-    assert.ok(app.includes("(chat.cardsOpen ||= new Set()).add(`${row.id}:0`);"), "once sent, its card stands open in the chat");
+    assert.ok(app.includes("openCatchUp(chain, row.id);"), "an immediate start opens its card");
+    assert.ok(app.includes("openCatchUp(m.chainId, m.choice.agent);"), "a delayed start opens its card");
+    assert.ok(app.includes("(chat.cardsOpen ||= new Set()).add(`${agent}:0`);"), "once sent, its card stands open in the chat");
     assert.ok(app.includes('{ id: "catch-up", label: "Catch me up…", icon: "history"'), "and it is in the command center whenever you want it, opening the same question");
   });
 });

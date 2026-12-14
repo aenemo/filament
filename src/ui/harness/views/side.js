@@ -88,6 +88,10 @@ import { guestOn, makerMark, makerNamed, makerOf, onKey, subagentOn } from "../l
  *   chainId: () => string,
  *   cards: () => import("../lib/agent-cards.js").AgentCard[],
  *   starts: () => import("../lib/subagents.js").StartRow[],
+ *   workerChoices?: () => import("../lib/subagents.js").WorkerChoice[],
+ *   reviewWorker?: (id: string) => void,
+ *   confirmResend?: () => Promise<boolean>,
+ *   workerResult?: (chain: string, id: string) => Promise<{ state: string, agent?: string } | null>,
  *   facts: () => import("../lib/side.js").SideFacts,
  *   readSizes: (patches: boolean) => void,
  *   models: () => any[],
@@ -99,7 +103,7 @@ import { guestOn, makerMark, makerNamed, makerOf, onKey, subagentOn } from "../l
  *   whoRuns?: () => import("../widgets/runs-on.js").RunsOnIO | null,
  *   priceOf: (model: string) => string,
  *   fallsToMain: () => boolean,
- *   launch: (body: ReturnType<typeof launchBody> | { start: string, prompt: string, images?: any[] }) => Promise<import("../lib/subagents.js").SubagentRow>,
+ *   launch: (body: ReturnType<typeof launchBody> | { start: string, prompt: string, images?: any[] }) => Promise<import("../lib/subagents.js").SubagentRow | { choice: import("../lib/subagents.js").WorkerChoice }>,
  *   btw: (chain: string, body: { prompt: string, images?: any[] }, signal: AbortSignal) => Promise<SideAnswer>,
  *   questionsChanged?: () => void,
  *   enhance: (prompt: string, o: { readOnly?: boolean, view?: string }) => Promise<import("../lib/subagents.js").Enhanced>,
@@ -210,6 +214,7 @@ const GEAR_TIP = "This chat's agent settings: whom your agent may use, and what 
  *   fresh: (tag?: string) => void, begin: (start: string) => void, ask: (chat: any, question: string, files?: any[], show?: () => void) => Promise<string | null>,
  *   openGear: () => void,
  *   badge: (chat: any) => import("./tabs.js").Badge | null, seen: (chat: any, id: string, exchange: number) => void,
+ *   workerEnded: (chat: any, id: string, agent?: string) => void, refreshWorker: (chat: any) => Promise<void>,
  *   pane: (chat: any) => string, aim: (chat: any, id: string) => void, close: () => void }}
  */
 export function createSideView(io, o = {}) {
@@ -592,6 +597,10 @@ export function createSideView(io, o = {}) {
    * nothing opens that pane.
    */
   const chatThreadsLine = () => (io.openChatThreads ? io.chatThreads?.() || null : null);
+  const waiting = () => (io.workerChoices?.() || []).filter((c) => c.chainId === chat?.chainId);
+  /** @param {import("../lib/subagents.js").WorkerChoice} c */
+  const status = (c) => c.state === "paused" ? "Paused" : c.state === "checking" ? "Checking account…" : "Waiting for you";
+
   /** The list as a menu, where the window has no room for the column; the line on the chat's threads at its foot. @param {any} anchor */
   function openThreads(anchor) {
     const st = stateOf(chat);
@@ -600,6 +609,7 @@ export function createSideView(io, o = {}) {
     const started = chatThreadsLine();
     openMenu([
       { label: TITLE, icon: "plus", onClick: () => fresh() },
+      ...waiting().map((c) => ({ label: c.description, icon: "lock", desc: status(c), onClick: () => io.reviewWorker?.(c.id) })),
       ...(st.questions || []).map((q) => ({ type: "radio", label: q.question, icon: "messagesSquare", desc: q.answer?.model || "Asking…", checked: st.open === q.id, onClick: () => open(q.id) })),
       ...groups().flatMap((g) => [{ type: "label", label: g.title },
         ...g.entries.map((e) => {
@@ -817,6 +827,74 @@ export function createSideView(io, o = {}) {
     }
   }
 
+  /** @type {WeakMap<object, { id: string, text: string, draft: string, files: any[], checking?: boolean, missing?: boolean }>} */
+  const held = new WeakMap();
+  /** @param {any} mine */
+  function pendingDraft(mine) {
+    const request = held.get(mine);
+    if (!request) return null;
+    const st = stateOf(mine);
+    const files = boxFor === mine ? ui.atts.list() : st.files;
+    return st.text === request.text && JSON.stringify(st.draft) === request.draft &&
+      files.length === request.files.length && request.files.every((f, i) => f === files[i]) ? request.id : null;
+  }
+
+  /** @param {any} mine @param {string} id */
+  function sent(mine, id) {
+    const to = stateOf(mine);
+    held.delete(mine);
+    to.text = "";
+    to.filled = null;
+    to.before = null;
+    to.title = null;
+    to.files = [];
+    const start = to.draft?.start ?? null;
+    to.draft = start && shortcuts().find((s) => s.id === start)?.task ? null : draftOn(start, draftOf(to).tag);
+    if (to.open === NEW) to.open = id;
+    if (boxFor === mine) {
+      ui.task.value = "";
+      ui.atts.clear();
+    }
+  }
+
+  /** @param {any} mine @param {string} id @param {string} [agent] */
+  function workerEnded(mine, id, agent) {
+    if (held.get(mine)?.id !== id) return;
+    if (agent && pendingDraft(mine) === id) {
+      sent(mine, agent);
+      if (chat === mine) paint(chat);
+    } else held.delete(mine);
+  }
+
+  /** @param {any} mine @param {boolean} [resend] */
+  async function refreshWorker(mine, resend = false) {
+    const request = held.get(mine);
+    if (!request || request.checking || (request.missing && !resend) || !io.workerResult || mine.chainId !== io.chainId() ||
+        io.workerChoices?.().some((c) => c.id === request.id)) return;
+    request.checking = true;
+    try {
+      const result = await io.workerResult(mine.chainId, request.id);
+      if (held.get(mine) !== request) return;
+      if (!result) {
+        request.missing = true;
+        const unchanged = () => chat === mine && mine.chainId === io.chainId() && held.get(mine) === request &&
+          pendingDraft(mine) === request.id && !waiting().some((w) => w.id === request.id);
+        if (resend && unchanged() && await io.confirmResend?.() && unchanged()) {
+          held.delete(mine);
+          void launch();
+        }
+        return;
+      }
+      request.missing = false;
+      if (["started", "cancelled", "expired", "failed"].includes(result.state))
+        workerEnded(mine, request.id, result.agent);
+    } catch {
+      if (chat === mine && held.get(mine) === request) io.toast("Couldn't check the worker. Your draft is here. Try again when connected.", "err");
+    } finally {
+      request.checking = false;
+    }
+  }
+
   /** The words go: one agent, asked by its card's tag; its thread opens. A refusal leaves the box as it was. */
   async function launch() {
     const st = stateOf(chat);
@@ -828,6 +906,10 @@ export function createSideView(io, o = {}) {
       pressed = true;
       return paintNotes();
     }
+    const pending = pendingDraft(mine);
+    if (pending) return waiting().some((w) => w.id === pending) ? io.reviewWorker?.(pending) : refreshWorker(mine, true);
+    const draft = JSON.stringify(st.draft);
+    const words = st.text;
     launching = true;
     syncBox();
     const files = ui.atts.list();
@@ -835,21 +917,12 @@ export function createSideView(io, o = {}) {
     const images = files.filter((/** @type {any} */ a) => a.kind === "image").map((/** @type {any} */ a) => ({ name: String(a.name || "picture"), mediaType: String(a.type || "image/png"), data: a.data }));
     try {
       const row = await io.launch(launchBody(c, `${text}${texts}`, { title: st.title, images }));
-      const to = stateOf(mine);
-      to.text = "";
-      to.filled = null;
-      to.before = null;
-      to.title = null;
-      to.files = [];
-      // Where an answer goes and what the main agent is told are one thread's choices: the next begins on the
-      // start alone — or, after one that brought its own question, on the first that takes your words.
-      const start = to.draft?.start ?? null;
-      to.draft = start && shortcuts().find((s) => s.id === start)?.task ? null : draftOn(start, to.draft?.tag || c.tag);
-      to.open = row.id;
-      if (chat === mine) {
-        ui.task.value = "";
-        ui.atts.clear();
+      if ("choice" in row) {
+        held.set(mine, { id: row.choice.id, text: words, draft, files });
+        if (chat === mine) io.reviewWorker?.(row.choice.id);
+        return;
       }
+      sent(mine, row.id);
       if (row.shares) io.toast(`It works in the session's folder: no copy could be made (${row.shares}).`);
     } catch (e) {
       io.toast(`Not sent: ${/** @type {any} */ (e)?.message || e}`, "err");
@@ -1050,6 +1123,13 @@ export function createSideView(io, o = {}) {
     // Under a head of their own, as a part's (the owner's of 12-04): what your agent sent in steps, and the flows.
     const feetHead = feetTitle ? keepNode("head feet", "div", { class: "sd-group is-feet", role: "heading", "aria-level": "3" }, null, [feetTitle], () => [mk("span", { class: "sd-group-title" }, feetTitle)]) : null;
     const feet = [...(feetHead ? [feetHead] : []), ...(workEl ? [workEl] : []), ...(flowsEl ? [flowsEl] : [])];
+    const requests = waiting().map((c) => keepNode(c.id, "button", { class: "sd-row sd-worker-choice", type: "button", title: c.description },
+      () => io.reviewWorker?.(c.id), [c.description, c.state, c.account], () => [
+        mk("span", { class: "sd-av", html: ICONS.lock }),
+        mk("span", { class: "sd-row-text" },
+          mk("span", { class: "sd-row-task" }, c.description),
+          mk("span", { class: "sd-row-meta" }, mk("span", { class: "sd-row-fact" }, status(c)), " · ", c.account)),
+      ]));
     const questions = (st.questions || []).map((q) => {
       const on = st.open === q.id;
       const label = q.answer?.model || "Asking…";
@@ -1062,6 +1142,7 @@ export function createSideView(io, o = {}) {
             mk("span", { class: "sd-row-meta" }, mk("span", { class: "sd-row-fact" }, `Side question · ${label}`))),
         ]);
     });
+    const prompts = [...requests, ...questions];
     const footWords = () => st.questions?.some((q) => q.id === st.open) ? "Side question" : (st.open === FLOW_HOME ? "Workflows" : st.open === WORK_ITEM ? WORK_ROW : "");
     // The threads this chat started, in a quiet line that opens their pane: no row, as each is a chat of its own.
     const started = chatThreadsLine();
@@ -1073,12 +1154,12 @@ export function createSideView(io, o = {}) {
       : null;
     if (!all.some((g) => g.entries.length)) {
       // With nobody at work here, it stands under the list's words, before the rows at its foot.
-      place(ui.groups, [...(questions.length ? questions : [mk("p", { class: "sd-none" }, NO_THREADS)]), ...(startedEl ? [startedEl] : []), ...feet]);
+      place(ui.groups, [...(prompts.length ? prompts : [mk("p", { class: "sd-none" }, NO_THREADS)]), ...(startedEl ? [startedEl] : []), ...feet]);
       letGoUndrawn();
       ui.threadsWords.replaceChildren(footWords() || TITLE);
       return;
     }
-    keepingFocus(ui.groups, () => place(ui.groups, [...questions, ...all.flatMap((g) => {
+    keepingFocus(ui.groups, () => place(ui.groups, [...prompts, ...all.flatMap((g) => {
       // Past the newest done — agents and flows alike, by when each began — the rest fold under Earlier, unfolded while
       // the open thread, or a line of a flow's box among them, is there.
       const older = g.id === "done" ? g.entries.length - DONE_SHOWN : 0;
@@ -1464,6 +1545,8 @@ export function createSideView(io, o = {}) {
     fresh,
     begin,
     ask,
+    workerEnded,
+    refreshWorker,
     /** Open this chat's Agents in this chat gear sheet (e.g. from the model picker's Workers… button). */
     openGear() {
       if (!chat?.chainId) return;

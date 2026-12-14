@@ -564,6 +564,131 @@ describe("Side: the view", () => {
     const chat = /** @type {any} */ ({ id: "chat-1", chainId: "c1", turns: [] });
     return { io, view, chat, ...s, el: view.el };
   }
+  for (const change of ["cancel", "started", "edit", "file"]) test("Agents keeps the right draft after a held worker " + change, async () => {
+    let launches = 0;
+    const waiting = [{ id: "wc_1", chainId: "c1", state: "waiting", description: "Inspect", account: "Personal" }];
+    const opened = /** @type {string[]} */ ([]);
+    const { view, el, files, chat } = viewOf({
+      launch: async () => { launches++; return { choice: waiting[0] }; },
+      workerChoices: () => waiting, reviewWorker: (/** @type {string} */ id) => opened.push(id),
+    });
+    view.paint(chat);
+    const box = write(el, "Inspect");
+    files.list = [{ kind: "text", name: "one", text: "one" }];
+    box.dispatch("keydown", { key: "Enter" });
+    await settled();
+    assert.deepEqual([box.value, files.list.length, chat.side.text], ["Inspect", 1, "Inspect"]);
+    box.dispatch("keydown", { key: "Enter" });
+    await settled();
+    assert.equal(launches, 1);
+    assert.equal(opened.at(-1), "wc_1");
+    if (change === "edit") write(el, "Another task");
+    if (change === "file") files.list = [{ kind: "text", name: "two", text: "two" }];
+    view.close();
+    waiting.length = 0;
+    if (change !== "cancel") view.workerEnded(chat, "wc_1", "s9");
+    view.paint(chat);
+    if (change === "started") {
+      assert.deepEqual([chat.side.text, chat.side.files, chat.side.open], ["", [], "s9"]);
+    } else {
+      assert.equal(one(el, "sd-task").value, change === "edit" ? "Another task" : "Inspect");
+      assert.equal(files.list[0].name, change === "file" ? "two" : "one");
+    }
+  });
+
+  test("Agents checks a missing worker receipt before sending a held draft again", async () => {
+    let launches = 0;
+    let reads = 0;
+    let offline = true;
+    const waiting = [{ id: "wc_1", chainId: "c1", state: "waiting" }];
+    const { view, el, chat } = viewOf({
+      launch: async () => { launches++; return { choice: waiting[0] }; },
+      workerChoices: () => waiting,
+      workerResult: async (/** @type {string} */ chain, /** @type {string} */ id) => {
+        reads++;
+        if (offline) throw new Error("Disconnected");
+        return chain === "c1" && id === "wc_1" ? { state: "started", agent: "s9" } : null;
+      },
+    });
+    view.paint(chat);
+    const box = write(el, "Inspect");
+    box.dispatch("keydown", { key: "Enter" });
+    await settled();
+    waiting.length = 0;
+    box.dispatch("keydown", { key: "Enter" });
+    await settled();
+    assert.deepEqual([launches, reads, chat.side.text], [1, 1, "Inspect"]);
+    offline = false;
+    await Promise.all([view.refreshWorker(chat), view.refreshWorker(chat)]);
+    assert.deepEqual([launches, reads, chat.side.text, chat.side.open], [1, 2, "", "s9"]);
+  });
+
+  test("Agents requires an explicit resend when the worker receipt is gone", async () => {
+    let launches = 0;
+    let prompts = 0;
+    let allow = false;
+    const waiting = [{ id: "wc_1", chainId: "c1", state: "waiting" }];
+    const { view, el, chat } = viewOf({
+      launch: async () => ++launches === 1 ? { choice: waiting[0] } : { id: "s9" },
+      workerChoices: () => waiting,
+      workerResult: async () => null,
+      confirmResend: async () => { prompts++; return allow; },
+    });
+    view.paint(chat);
+    const box = write(el, "Inspect");
+    const send = async () => {
+      box.dispatch("keydown", { key: "Enter" });
+      await settled();
+    };
+    await send();
+    waiting.length = 0;
+    await view.refreshWorker(chat);
+    assert.equal(prompts, 0);
+    await send();
+    await send();
+    assert.deepEqual([launches, prompts, chat.side.text], [1, 2, "Inspect"]);
+    allow = true;
+    await send();
+    assert.deepEqual([launches, prompts, chat.side.text, chat.side.open], [2, 3, "", "s9"]);
+  });
+
+  test("a late worker start during resend confirmation leaves the edited draft alone", async () => {
+    let launches = 0;
+    const waiting = [{ id: "wc_1", chainId: "c1", state: "waiting" }];
+    const { view, el, chat } = viewOf({
+      launch: async () => ++launches === 1 ? { choice: waiting[0] } : { id: "duplicate" },
+      workerChoices: () => waiting,
+      workerResult: async () => null,
+      confirmResend: async () => {
+        write(el, "Next review");
+        view.workerEnded(chat, "wc_1", "s9");
+        return true;
+      },
+    });
+    view.paint(chat);
+    const box = write(el, "Inspect");
+    box.dispatch("keydown", { key: "Enter" });
+    await settled();
+    waiting.length = 0;
+    box.dispatch("keydown", { key: "Enter" });
+    await settled();
+    assert.deepEqual([launches, box.value, chat.side.text], [1, "Next review", "Next review"]);
+  });
+
+  test("Agents keeps a waiting worker reachable until its request ends", () => {
+    const waiting = [{ id: "wc_1", chainId: "c1", state: "waiting", description: "Check the menu", account: "Personal" }];
+    const opened = /** @type {string[]} */ ([]);
+    const { view, chat, el } = viewOf({ workerChoices: () => waiting, reviewWorker: (/** @type {string} */ id) => opened.push(id) });
+    view.paint(chat);
+    const row = one(el, "sd-worker-choice");
+    assert.match(textOf(row), /Check the menu.*Waiting for you/);
+    row.dispatch("click");
+    assert.deepEqual(opened, ["wc_1"]);
+    waiting.length = 0;
+    view.paint(chat);
+    assert.equal(byClass(el, "sd-worker-choice").length, 0);
+  });
+
   /** The chips' words: the agent the @ chip names, then each chip's. @param {any} el */
   const line = (el) => [textOf(one(el, "sd-agent-name")), ...byClass(el, "sd-part-words").map((n) => textOf(n))];
 
@@ -1638,7 +1763,9 @@ describe("Side: a tab among the session's views", () => {
     const app = readFileSync(new URL("../src/ui/harness/app.js", import.meta.url), "utf8");
     // (fails before: yes — the owner's word of 10-18: Catch me up was launched on one press of the quiet line; now it is
     // sent from the tab, and the line goes and its answer stands open in the chat as before)
-    assert.match(app, /launch: async \(body\) => \{\n\s*const chain = subagentStore\.chainId\(\);\n\s*const row = await subagentRoutes\(chain\)\.spawn\(body\);\n(\s*\/\/[^\n]*\n)+\s*if \("start" in body && sideStarts\.some\(\(s\) => s\.id === body\.start && s\.task\)\) \{\n\s*caughtUp\(chain\);\n\s*const chat = chatOf\(state\.currentId\);\n\s*if \(chat\?\.chainId === chain\) \(chat\.cardsOpen \|\|= new Set\(\)\)\.add\(`\$\{row\.id\}:0`\);\n\s*\}\n\s*await subagentStore\.refresh\(\);\n\s*return row;\n\s*\},/,
+    assert.match(app, /launch: async \(body\) => \{\n\s*const chain = subagentStore\.chainId\(\);\n\s*const result = await subagentRoutes\(chain\)\.request\(body\);\n\s*if \("choice" in result\) \{\n\s*await subagentStore\.refresh\(\);\n\s*return result;\n\s*\}\n\s*const row = result\.subagent;\n\s*if \("start" in body && sideStarts\.some\(\(s\) => s\.id === body\.start && s\.task\)\) openCatchUp\(chain, row\.id\);\n\s*await subagentStore\.refresh\(\);\n\s*return row;\n\s*\},/);
+    assert.ok(app.includes('if (m.choice?.state === "started" && m.choice.catchUp && m.choice.agent) openCatchUp(m.chainId, m.choice.agent);'));
+    assert.match(app, /function openCatchUp\(chain, agent\) \{\n\s*caughtUp\(chain\);\n\s*const chat = chatOf\(state\.currentId\);\n\s*if \(chat\?\.chainId === chain\) \(chat\.cardsOpen \|\|= new Set\(\)\)\.add\(`\$\{agent\}:0`\);\n\}/,
       "a Catch me up sent from the tab clears the quiet line over the chat's box, and its card stands open in the chat (AG-207)");
     // (fails before: yes — U12-D2, U12-D6, U12-D7: the tab had no seats, no effort)
     assert.match(app, /cards: \(\) => agentCards\.all\(\),\n\s*starts: \(\) => sideStarts,/, "Start…'s agents");

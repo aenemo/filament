@@ -98,6 +98,8 @@
   transition: background-color var(--t-fast) var(--ease);
 }
 .sd-row:hover { background: var(--color-hover); }
+.sd-worker-choice { background: color-mix(in oklab, var(--color-sys-orange) 8%, transparent); }
+.sd-worker-choice .sd-av, .sd-worker-choice .sd-row-fact { color: var(--color-sys-orange-text); }
 .sd-row.is-on { background: var(--color-selected); }
 /* Its glyph (U12-D4), its role's, on a tile, with its state in the tile's corner (lib/side.js `rowBadge`). */
 .sd-av {

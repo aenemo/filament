@@ -425,7 +425,7 @@ describe("the page's wiring", () => {
   test("the store keeps them from the list's answer and looks again while one works; the running turn's run says when one began or ended", () => {
     const store = src("lib/subagents.js");
     assert.match(store, /own = Array\.isArray\(r\?\.own\) \? r\.own : \[\];/);
-    assert.match(store, /const busy = rows\.some\(\(r\) => r\.status === "running"\) \|\| own\.some\(\(g\) => g\.status === "running"\) \|\| marked;/);
+    assert.match(store, /const busy = workerChoices\.length > 0 \|\| rows\.some\(\(r\) => r\.status === "running"\) \|\| own\.some\(\(g\) => g\.status === "running"\) \|\| marked;/);
     assert.match(store, /resyncTimer = busy \? setTimeout\(load, RESYNC_MS\) :/);
     // (fails before: yes — the Designer's of 10-28: a file resolved in the editor left its row waiting until the next message)
     assert.match(store, /const marked = rows\.some\(\(r\) => !!r\.work\?\.lastApplied\?\.marked\?\.length\);/, "and while a file an apply left with markers still has them");

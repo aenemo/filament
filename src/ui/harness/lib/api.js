@@ -236,6 +236,7 @@ export async function postTurn({ chainId, content, sendId = null, permissions = 
     // Sent as the person acts in this tab (a press, a key): it takes the session over from the tab that writes it.
     headers: chatHeaders({ "x-filament-ui": "1", "x-filament-sent-at": String(Date.now()), "x-filament-tab": TAB_ID, ...(take ? { "x-filament-take": chainId } : {}), ...viaHeader(via), ...(pressBridge() ? await pressHeaders(pressBridge()) : {}) }),
     body: JSON.stringify({
+      workerChoices: true,
       content,
       stream: true,
       runEvents: true,

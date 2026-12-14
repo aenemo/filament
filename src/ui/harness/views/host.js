@@ -510,6 +510,8 @@ export function createViews(o) {
      * card), and a paint now, for what the view reads having landed.
      */
     side: {
+      workerEnded: side.workerEnded,
+      refreshWorker: side.refreshWorker,
       /** @param {string} id @param {{ followUp?: boolean }} [o2] */
       open(id, o2) {
         show("side");

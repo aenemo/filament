@@ -253,6 +253,7 @@ export function renderAgents(body, cb, io = {}) {
               id && !windows.length && a?.noWindows ? m("span", { class: "cag-quiet" }, a.noWindows) : null,
               a?.at ? m("span", { class: "cag-age" }, `Updated ${ago(a.at, t)}`) : null)
           : null,
+        shared.historyLine(r, "cag-quiet", true),
         fixed ? m("div", { class: "cag-held" }, fixed) : null,
         fromKey ? m("div", { class: "cag-quiet cag-key" }, fromKey) : null,
         untried ? m("div", { class: "cag-held" }, "Key kept; its next turn tries it.") : null,

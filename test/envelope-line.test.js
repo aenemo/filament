@@ -75,6 +75,30 @@ test("the line drawn: hidden with none, its words and hover as they wait, hidden
   assert.ok(el.classList.contains("hidden"));
 });
 
+test("worker choices survive a feed gap, clear when answered and never cross chats", async () => {
+  const s = store.createSubagentStore();
+  const choice = { id: "wc_a", chainId: "c2", state: "waiting" };
+  s.setChain("c2");
+  try {
+    reads.shift()?.answer({ subagents: [] });
+    await settle();
+    for (const [type, rows] of /** @type {const} */ ([["hello", [choice]], ["worker-choice", []], ["worker-choice", [choice]]])) {
+      feed.onmessage({ data: JSON.stringify({ type, chainId: "c2" }) });
+      for (let i = 0; i < 50 && !reads.length; i++) await new Promise((r) => setTimeout(r, 10));
+      assert.ok(reads.length, type);
+      reads.shift()?.answer({ subagents: [], ...(rows.length ? { workerChoices: rows } : {}) });
+      await settle();
+      assert.deepEqual(s.workerChoices(), rows);
+    }
+    s.setChain("c3");
+    assert.deepEqual(s.workerChoices(), []);
+    reads.shift()?.answer({ subagents: [] });
+    await settle();
+  } finally {
+    s.setChain(null);
+  }
+});
+
 // (fails before: yes — the store kept the sealed envelopes' numbers alone)
 test("the store keeps the session's sealed envelopes whole, oldest first, and says them again as one is sealed and as it is opened", async () => {
   const s = store.createSubagentStore();
