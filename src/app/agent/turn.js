@@ -1831,6 +1831,9 @@ export function createAgentLoopTurn(deps) {
     const ttlAsked = chatTtl ? { "x-filament-cache-ttl": chatTtl } : {};
     // A tick answers memory's calls in the loop's own next round, from what Filament tells it they returned (`onMemory`):
     // the loop's limits bound them, never a count of rounds hidden inside one call (pipeline/dispatch/memory-loop.js).
+    let turnUser = -1;
+    /** @returns {Record<string, string>} */
+    const turnMarker = () => turnUser >= 0 ? { "x-filament-cache-turn": String(turnUser) } : {};
     const tickHeaders = {
       ...lineage,
       ...ttlAsked,
@@ -1888,15 +1891,16 @@ export function createAgentLoopTurn(deps) {
      */
     const onAsked = host ? (/** @type {import("../../services/call-waits.js").AskedOf} */ of) => registry?.callsGo(host.id, of) : null;
     /** @type {import("./loop.js").LoopArgs["call"]} */
-    const call = async ({ body: b, reservedUpstream, weights: sending = null, onDelta = null, onCall = null, signal = null, onQueue = null, onMemory = null }) => {
+    const call = async ({ body: b, turnUser: at = -1, reservedUpstream, weights: sending = null, onDelta = null, onCall = null, signal = null, onQueue = null, onMemory = null }) => {
       const sentAt = Date.now();
       // The round's own: the turn's profile moves only at a round's start, before the loop reads it (`takeSwitch`), so
       // the one standing now is the one this body was built on.
       const sentOn = profile;
+      turnUser = at;
       const connection = config();
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
       host?.reservation?.verify();
-      const r = await internalCall({ body: b, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: tickHeaders, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
+      const r = await internalCall({ body: b, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
       if (r.id) tickIds.push(r.id);
       // What of the conversation was left out to get the call through the front door, said once on the turn's record.
       for (const n of r.notes || []) if (!(rec.changes ||= []).includes(n)) rec.changes.push(n);
@@ -2664,7 +2668,7 @@ export function createAgentLoopTurn(deps) {
             wrote += d.text.length;
             onWrote?.(wrote);
           };
-          return internalCall({ body: { ...forkBaseOf(sent), max_tokens: maxOut, messages }, weights: sending, headers: { ...forkHeaders, "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: active, onBytes, onDelta, onQueue, onAsked });
+          return internalCall({ body: { ...forkBaseOf(sent), max_tokens: maxOut, messages }, weights: sending, headers: { ...forkHeaders, ...turnMarker(), "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: active, onBytes, onDelta, onQueue, onAsked });
         }, { signal: active, onWait }));
       } catch (/** @type {any} */ e) {
         return { error: e.message };

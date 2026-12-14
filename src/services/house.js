@@ -83,6 +83,7 @@ export const HOUSE_ONLY_HEADERS = Object.freeze([
   "x-filament-call",
   "x-filament-background",
   "x-filament-cache-ttl",
+  "x-filament-cache-turn",
   "x-filament-chain",
   // The session a loop's model calls name, its chat's or its sub-agent's (core/conversation.js `SESSION_HEADER`).
   "x-filament-loop-session",

@@ -262,7 +262,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  *   none), and `reattach` writes what comes back after a fold's summary (HarnessV3-AtHome AH-D9 b): the
  *   files, read from the loop's folder under the session's rules and redaction and within `room` tokens (half of what
  *   the fold freed), the plan, and the task graph while it has open tasks
- * @property {(args: { body: any, reservedUpstream?: string | null, weights?: import("../../core/tokens.js").BlockWeights | null, onDelta?: ((d: { kind: "text" | "thinking" | "signature", text: string }) => void) | null, onCall?: ((c: { id: string, name: string, text: string }) => void) | null, signal?: AbortSignal | null, onQueue?: ((q: import("../../services/call-waits.js").QueueNews | null) => void) | null, onMemory?: ((c: import("../../services/call-waits.js").MemoryCall) => void) | null }) => Promise<{ ok: boolean, status: number, json: any, id: string | null, upstream?: string | null, sent?: string, retryAfter?: number | null, shouldRetry?: boolean | null, failedBefore?: import("../../core/failure.js").FailedOn[] }>} call
+ * @property {(args: { body: any, turnUser?: number, reservedUpstream?: string | null, weights?: import("../../core/tokens.js").BlockWeights | null, onDelta?: ((d: { kind: "text" | "thinking" | "signature", text: string }) => void) | null, onCall?: ((c: { id: string, name: string, text: string }) => void) | null, signal?: AbortSignal | null, onQueue?: ((q: import("../../services/call-waits.js").QueueNews | null) => void) | null, onMemory?: ((c: import("../../services/call-waits.js").MemoryCall) => void) | null }) => Promise<{ ok: boolean, status: number, json: any, id: string | null, upstream?: string | null, sent?: string, retryAfter?: number | null, shouldRetry?: boolean | null, failedBefore?: import("../../core/failure.js").FailedOn[] }>} call
  *   one model call through Filament's own front door; a failure names its provider and what that provider asks of
  *   another try (internal-call.js), which the round's retries read (retry.js); `onQueue` hears the call wait for a
  *   slot at its provider, and get it (HarnessV3-AtHome AH-F5); `onCall` hears each tool call as the model writes it,
@@ -3803,6 +3803,7 @@ async function loopTurn(a, ctl) {
         // A model that takes no tools gets no tools field at all (HarnessV4_Tasks E4): some refuse even an empty one.
         body: { model, max_tokens: cap, ...(think ? { thinking: think } : {}), system, messages: convo, ...(tools.length ? { tools } : {}) },
         weights: sending,
+        turnUser: workFrom - 1,
         reservedUpstream: reserved?.upstream ?? (switchingNotes.length ? took?.to.upstream : null),
         signal: cut,
         onQueue,

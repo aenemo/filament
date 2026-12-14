@@ -28,6 +28,12 @@ describe("isMachineryRequest: the machinery rule's one owner", () => {
       assert.ok(HOUSE_ONLY_HEADERS.includes(name), name);
   });
 
+  test("only the native loop can name the turn's cache boundary", () => {
+    const hint = { "x-filament-cache-turn": "2" };
+    assert.equal(admitHeaders(hint).headers["x-filament-cache-turn"], undefined);
+    assert.equal(admitHeaders({ ...hint, ...houseAuth() }).headers["x-filament-cache-turn"], "2");
+  });
+
   // HarnessV3-FixRound decision 27. (fails before: yes — the header did not exist; a client's copy would have labelled
   // its own request a Compaction fork on Traffic)
   test("only the house names a compaction fork: a client's copy of the header is dropped", () => {

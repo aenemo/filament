@@ -122,6 +122,11 @@ describe(`Compact during a running agent turn (${!warm ? "cold: the transcript" 
     // (fails before: yes, declined — the stub the fork wrote before its refusal was the summary)
     assert.equal(summarized, declines ? 2 : 1, declines ? "the fork, declined, then the transcript's, when round 4 began" : "one summary, written when round 4 began");
     assert.equal(rounds.length, 4);
+    for (const b of rounds) {
+      assert.ok(b.messages[0].content.at(-1).cache_control, "the turn's message carries its own marker on every request");
+      assert.deepEqual(b.messages[0], rounds[0].messages[0]);
+      assert.ok((JSON.stringify(b).match(/"cache_control"/g) || []).length <= 4);
+    }
     const r4 = JSON.stringify(rounds[3].messages);
     assert.ok(r4.includes("SUMMARY-OF-EARLIER-ROUNDS"), "round 4 carries the summary");
     // (fails before: yes — the writer's notes and tags rode into round 4 with the summary)

@@ -295,7 +295,7 @@ function dropEffort(body) {
 /** A block with the cache marker on it, as a copy. @param {any} b @param {any} marker */
 const marked = (b, marker) => Object.assign(Array.isArray(b) ? [...b] : { ...b }, { cache_control: { ...marker } });
 
-function applyCache(body, rules, changes) {
+function applyCache(body, rules, changes, turnUser) {
   const mode = rules.cache.ensureBreakpoints;
   if (!mode || mode === "off") return;
   if (rules.cache.respectClient && hasAnyCacheControl(body)) return;
@@ -304,7 +304,7 @@ function applyCache(body, rules, changes) {
   if (body.system && textLength(body.system) >= (rules.cache.minSystemChars || 0)) {
     const system = typeof body.system === "string" ? [{ type: "text", text: body.system }] : body.system;
     const last = system[system.length - 1];
-    if (last && typeof last === "object") {
+    if (last && typeof last === "object" && last.type !== "thinking" && last.type !== "redacted_thinking") {
       const copy = Array.isArray(system) ? system.slice() : { ...system };
       copy[system.length - 1] = marked(last, marker);
       body.system = copy;
@@ -318,7 +318,7 @@ function applyCache(body, rules, changes) {
       const content = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
       const blocks = Array.isArray(content) ? content : null;
       const last = blocks && blocks[blocks.length - 1];
-      if (!last || typeof last !== "object" || last.type === "thinking") return false;
+      if (!last || typeof last !== "object" || last.type === "thinking" || last.type === "redacted_thinking") return false;
       body.messages[i] = { ...m, content: [...blocks.slice(0, -1), marked(last, marker)] };
       return true;
     };
@@ -330,6 +330,9 @@ function applyCache(body, rules, changes) {
     const reply = body.messages.findLastIndex((/** @type {any} */ m, /** @type {number} */ i) => i < lastUser && m?.role === "assistant");
     const before = reply > 0 ? body.messages.findLastIndex((/** @type {any} */ m, /** @type {number} */ i) => i < reply && m?.role === "user") : -1;
     if (before >= 0 && mark(before)) added.push("the user message before the newest reply");
+    // A fold of the running turn leaves this prefix intact, even beyond the provider's lookback.
+    if (Number.isSafeInteger(turnUser) && turnUser >= 0 && turnUser !== before && turnUser !== lastUser &&
+        body.messages[turnUser]?.role === "user" && mark(turnUser)) added.push("the start of the turn");
   }
   if (added.length) changes.push(`cache_control added on ${added.join(" + ")} (${rules.cache.ttl})`);
 }
@@ -463,7 +466,7 @@ export function thinkingAsSent(asked, { rules, model, caps = null, changes = [] 
  */
 export const thinkingOff = (thinking) => !!thinking && (thinking.type === "disabled" || thinking.type === "between_tools");
 
-export function shapeAnthropic({ body: input, rules, requested, upstreamModel, caps = /** @type {any} */ (null) }) {
+export function shapeAnthropic({ body: input, rules, requested, upstreamModel, turnUser = -1, caps = /** @type {any} */ (null) }) {
   const body = shallowBody(input, "messages");
   const changes = [];
   const model = bareModel(upstreamModel || requested.base);
@@ -557,7 +560,7 @@ export function shapeAnthropic({ body: input, rules, requested, upstreamModel, c
 
   applyStrips(body, rules, model, changes);
   applyMaxTokens(body, rules, changes);
-  applyCache(body, rules, changes);
+  applyCache(body, rules, changes, turnUser);
   const streamInfo = applyStreamMode(body, rules, changes);
   return { body, changes, extraBetas, fast: body.speed === "fast", ...streamInfo };
 }

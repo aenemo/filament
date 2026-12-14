@@ -8,6 +8,32 @@ import { appendFollowUp } from "../src/app/memory-tools.js";
 
 const req = (model, rules) => parseModelSuffix(model, rules);
 
+test("the turn's marker survives a fold and shares a block with neither a second mark nor thinking", () => {
+  const rules = mergeRules({ cache: { ensureBreakpoints: "system-and-last-user", respectClient: true, minSystemChars: 0, ttl: "1h" } });
+  const input = { model: "claude-opus-4-6", max_tokens: 1000, system: "steady", messages: [] };
+  const shape = turnUser => shapeAnthropic({ body: input, rules, requested: req(input.model, rules), turnUser }).body;
+  const marks = b => b.messages.flatMap((m, i) => m.content.some(c => c.cache_control) ? [i] : []);
+  const user = text => ({ role: "user", content: [{ type: "text", text }] });
+  const assistant = { role: "assistant", content: [{ type: "text", text: "answer" }] };
+  input.messages.push(user("earlier"), assistant, user("current"));
+  assert.deepEqual(marks(shape(2)), [0, 2]);
+  input.messages.push(assistant, user("step"), assistant, user("newest"));
+  const before = structuredClone(input);
+  const usual = shape(undefined);
+  const marked = shape(2);
+  assert.deepEqual(marks(usual), [4, 6]);
+  assert.deepEqual(marks(marked), [2, 4, 6]);
+  assert.deepEqual(marked.messages[2].content[0].cache_control, { type: "ephemeral", ttl: "1h" });
+  delete marked.messages[2].content[0].cache_control;
+  assert.deepEqual(marked, usual);
+  assert.deepEqual(input, before);
+  for (const invalid of [-1, 1, 99, 2.5, "2", null]) assert.deepEqual(shape(invalid), usual);
+  for (const type of ["thinking", "redacted_thinking"]) {
+    input.messages[2].content = [{ type, signature: "s", data: "t" }];
+    assert.deepEqual(marks(shape(2)), [4, 6]);
+  }
+});
+
 /** A conversation that every changing rule finds something in. */
 const anthropicBody = () => ({
   model: "claude-opus-4-6",

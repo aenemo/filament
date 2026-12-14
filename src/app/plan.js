@@ -103,6 +103,8 @@ export function plan(
   const upstream = findUpstream(cfgX, candidate.upstream);
   if (!upstream) return { error: offWhy(cfgX, candidate.upstream) || `upstream "${candidate.upstream}" not found or disabled` };
   const rules = mergeRules(cfgX.rules, upstream.rules, route.rules, cacheTtlLayer(inboundHeaders));
+  const marker = inboundHeaders?.["x-filament-cache-turn"];
+  const turnUser = typeof marker === "string" && /^\d+$/.test(marker) ? Number(marker) : -1;
   // Which wire format goes upstream: the route's explicit format, else the client's format if the upstream speaks
   // it, else the other one. A difference means translation (unless the translate rule says never).
   const other = format === "anthropic" ? "openai" : "anthropic";
@@ -152,7 +154,7 @@ export function plan(
   } else {
     shaped =
       upstreamFormat === "anthropic"
-        ? shapeAnthropic({ body: working, rules, requested, upstreamModel, caps })
+        ? shapeAnthropic({ body: working, rules, requested, upstreamModel, caps, turnUser })
         : shapeOpenAI({ body: working, rules, requested, upstreamModel, caps });
     if (translated) shaped.changes = [...translated.notes, ...shaped.changes];
     // A call's input as the model writes it, where the server must be asked for it (Z.ai's `tool_stream`).
