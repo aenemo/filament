@@ -15,6 +15,10 @@ const realFetch = g.fetch;
 g.fetch = async (/** @type {string} */ url) => ({
   ok: true, status: 200,
   json: async () => {
+    if (String(url).endsWith("/account-priorities/codex/preview")) return {
+      active: true, current: "home", chosen: { upstream: "work" }, backup: "home",
+      rows: [{ upstream: "work", billing: "plan" }, { upstream: "home", billing: "plan" }],
+    };
     if (String(url).startsWith("/api/commands")) return { groups: [{ title: "In any chat", commands: [{ command: "/status", summary: "The chat's state" }, { command: "/flow <words>" }] }] };
     if (String(url).endsWith("/agent-commands")) return { agent: "Example", commands: [{ name: "workflow" }, { name: "FLOW" }, { name: "workflow-status" }] };
     return {};
@@ -74,6 +78,39 @@ describe("the / panel and the box's picker", () => {
     assert.deepEqual(rows.map((r) => r.querySelector(".slash-label")?.textContent), ["/workflow-status", "/workflow <words>"]);
     rows[1].dispatch("click");
     assert.deepEqual(inserted, ["/workflow "]);
+  });
+
+  test("the picker names the current, next and backup accounts and opens the order for this chat", async (t) => {
+    const element = g.HTMLElement;
+    g.HTMLElement = doc.document.body.constructor;
+    t.after(() => { if (element) g.HTMLElement = element; else delete g.HTMLElement; });
+    const writes = /** @type {any[]} */ ([]);
+    const picker = createModelSelect({ accountChoice: () => ({
+      session: "s1", model: "codex/gpt-test", automatic: "codex",
+      save: async (...args) => { writes.push(args); return true; },
+    }) });
+    const policy = { order: ["work", "home"] };
+    picker.setAccounts(/** @type {any} */ (["home", "work"].map((upstream) => ({
+      upstream, agent: "codex", agentName: "Codex", label: upstream === "home" ? "Personal" : "Work",
+      priority: { policy, failover: true, askHandoff: true },
+    }))));
+    picker.setModels([{ id: "codex/gpt-test", upstream: "home" }]);
+    picker.set("codex/gpt-test");
+    picker.open();
+    await settle();
+    const find = (/** @type {string} */ sel) => /** @type {any} */ (doc.document.querySelector(sel));
+    assert.match(find(".mp-account-note")?.textContent, /Current · Personal.*Next turn · Work.*Backup · Personal/);
+    find(".mp-account").dispatch("click");
+    await settle();
+    assert.ok(find(".acl-sheet .acl-grip"));
+    assert.match(find(".acl-result").textContent, /Next turn · Work/);
+    assert.equal(writes.length, 0);
+    const manual = doc.document.querySelectorAll(".zc-dialog-foot button").find((b) => b.textContent === "Use manual");
+    assert.ok(manual);
+    manual.dispatch("click");
+    await settle();
+    assert.deepEqual(writes, [[null, false, policy]]);
+    assert.equal(find(".acl-sheet"), null);
   });
 
   // (fails before: yes — the picker opened only on the model in force, and had no word for what its search finds)

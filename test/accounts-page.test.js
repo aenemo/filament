@@ -114,7 +114,7 @@ const groups = () => {
 
 /**
  * The page on the fake DOM. Every call of the routes, of Check now, of the sheets and of Now is recorded.
- * @param {{ rows?: any[], entries?: any[], viewOnly?: boolean, now?: () => any, approve?: boolean }} [o]
+ * @param {{ rows?: any[], entries?: any[], viewOnly?: boolean, now?: () => any, approve?: boolean, failure?: string }} [o]
  */
 function open(o = {}) {
   let list = o.rows ?? rows();
@@ -157,6 +157,7 @@ function open(o = {}) {
     api: async (path, x) => {
       calls.push([x?.method || "GET", path]);
       if (x?.body) writes.push(x.body);
+      if (o.failure) throw new Error(o.failure);
       return {};
     },
     confirm: async (q) => { asks.push(q); return !!o.approve; },
@@ -589,6 +590,42 @@ const ordered = (until = 0) => rows().slice(0, 2).map((r, i) => ({
       extra: { spent: 470, limit: 1000, currency: "USD", at: T, source: "/usage" } } : { billing: "plan" },
   },
 }));
+
+test("reordering keeps focus, announces the move and supports cancelling a keyboard drag", () => {
+  const { body, dialogs, writes } = open({ rows: ordered() });
+  buttonsOf(body).find((b) => textOf(b) === "Edit order")?.dispatch("click");
+  const sheet = dialogs[0].body;
+  buttonsOf(sheet).find((b) => b.attrs["aria-label"] === "Move Work up")?.dispatch("click");
+  const top = () => one(sheet, "acl-grip");
+  assert.ok(top()?.focused);
+  const status = () => textOf(one(sheet, "acl-announcement"));
+  assert.match(status(), /Work.*1 of 2/);
+  top().dispatch("keydown", { key: " " });
+  top().dispatch("keydown", { key: "ArrowDown" });
+  const second = every(sheet, "acl-grip")[1];
+  assert.ok(second.focused);
+  assert.match(status(), /Work.*2 of 2/);
+  second.dispatch("keydown", { key: "Escape" });
+  assert.ok(top().focused);
+  assert.match(top().attrs["aria-label"], /Work/);
+  top().dispatch("keydown", { key: "ArrowDown", altKey: true });
+  assert.match(status(), /Work.*2 of 2/);
+  assert.equal(writes.length, 0);
+});
+
+test("a stale save keeps the reordered accounts and payment choice available for review", async () => {
+  const { body, dialogs } = open({ rows: ordered(), failure: "The account order changed." });
+  buttonsOf(body).find((b) => textOf(b) === "Edit order")?.dispatch("click");
+  const d = dialogs[0];
+  buttonsOf(d.body).find((b) => b.attrs["aria-label"] === "Move Work up")?.dispatch("click");
+  one(d.body, "acl-block-paid").checked = true;
+  d.actions.find((/** @type {any} */ a) => a.label === "Save order").onClick();
+  await settle();
+  assert.match(textOf(one(d.body, "cag-error")), /order changed/);
+  assert.match(one(d.body, "acl-grip").attrs["aria-label"], /Work/);
+  assert.ok(one(d.body, "acl-block-paid").checked);
+  assert.ok(d.guard());
+});
 
 test("a legacy spending setting stays blocked until the person changes it", async () => {
   for (const monthlyLimitCents of [0, 12000]) {

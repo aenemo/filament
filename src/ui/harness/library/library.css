@@ -676,7 +676,38 @@
 .acl-orders .acl-quiets { margin: 10px 0; }
 .acl-orders .acl-qr, .acl-order .acl-qr { flex-wrap: wrap; gap: 6px; }
 :is(.acl-orders, .acl-order) .acl-who { min-width: min(125px, 100%); overflow-wrap: anywhere; }
-.acl-order label { font-size: var(--text-ui-sm); }
+.zc-dialog.acl-sheet { max-width: min(100% - 24px, 590px); gap: 12px; }
+.acl-sheet .zc-dialog-foot { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+.acl-order, .acl-editor { display: flex; flex-direction: column; gap: 9px; overflow-wrap: anywhere; }
+.acl-order > *, .acl-editor > * { flex-shrink: 0; }
+.acl-editor { border: 0; margin: 0; min-width: 0; padding: 0; }
+.acl-editor legend { padding: 0; font-weight: 600; }
+.acl-order label { display: flex; gap: 8px; align-items: baseline; font-size: var(--text-ui-sm); }
+.acl-order input { flex-shrink: 0; accent-color: var(--aq-accent); }
+.acl-order :is(.cag-error, .acl-announcement):empty { display: none; }
+.acl-order .acl-qr { padding: 9px 10px; }
+.acl-row-actions, .acl-save-order { display: flex; gap: 6px; align-items: center; }
+.acl-row-actions { margin-left: auto; }
+.acl-save-order { justify-content: space-between; flex-wrap: wrap; }
+.acl-order .cag-icon { height: 32px; width: 32px; flex-shrink: 0; }
+.acl-order .acl-grip { cursor: grab; }
+.acl-order .acl-picked { background: color-mix(in srgb, var(--aq-accent) 12%, transparent); border-radius: 10px; }
+.acl-order :focus-visible { outline: 2px solid var(--aq-accent); outline-offset: 2px; }
+.acl-requirements, .acl-preview { display: grid; gap: 5px; padding: 12px; font-size: var(--text-ui-sm); border-radius: 12px; }
+.acl-requirements { background: var(--aq-card); border: 1px solid var(--aq-hairline); }
+.acl-preview { background: color-mix(in srgb, var(--aq-accent) 8%, transparent); }
+.acl-order .acl-quiet { font-size: var(--text-ui-sm); }
+.acl-rank, .acl-requirements > div { display: flex; gap: 4px 16px; flex-wrap: wrap; align-items: baseline; }
+.acl-rank strong { font-size: var(--text-ui-base); }
+.acl-requirements > div { justify-content: space-between; }
+.acl-chat-rule { display: grid; gap: 5px; padding-top: 10px; border-top: 1px solid var(--aq-hairline); }
+.mp-foot .mp-account-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.acl-order a { color: var(--aq-accent); }
+@media (max-width: 480px), (pointer: coarse) {
+  .acl-order :is(.cag-icon, .zc-btn), .acl-sheet .zc-dialog-foot button { min-height: 42px; min-width: 42px; }
+  .acl-order .acl-row-actions { flex-basis: 100%; justify-content: flex-end; }
+  .acl-sheet .zc-dialog-foot { gap: 6px; }
+}
 
 .acl-side { display: flex; flex-direction: column; gap: 12px; }
 .acl-box { padding: 12px 14px; border: 1px solid var(--aq-hairline); border-radius: 12px; background: var(--aq-card); }

@@ -100,7 +100,8 @@ A coding agent's account is under Settings › Coding agents instead, and every 
 ## Automatic coding agent accounts
 
 - In **Library › Accounts & limits**, the person uses **Set order** for one coding agent. The first
-  connection is primary. Each local chat opts in through the model picker. Choose **Use manual** to leave
+  connection is primary. The model picker opens the same editor. **Save order** applies to all chats on
+  Automatic. **Check again** previews the choice. **Use automatic** opts in this chat. Choose **Use manual** to leave
   the order. The order never authorizes a different model, effort, Codex Speed or worker profile.
 - Run `filament agents order codex --json` for the connections and saved order. Substitute the agent ID.
   Preview `filament agents order codex set <first-id> <next-id>` with the complete list. Other changes
@@ -128,7 +129,7 @@ A coding agent's account is under Settings › Coding agents instead, and every 
 - **Same as the main agent** requires the same eligible plan and sign-in that answered. Refresh stale
   readings in **Accounts & limits**. After restart, a new chat turn must confirm the account. Workers
   cannot inherit paid approval. Respect explicit worker choices and the paired machine’s own settings.
-- **Continue on** can repeat the message. After work, the optional `model.accountRecovery` permits one
+- **Switch to** can repeat the message. After work, the optional `model.accountRecovery` permits one
   new turn after a confirmed plan limit if Filament can verify the work. Check the original turn’s
   status first. If paused, review effects and send only the remaining task in a new message.
 

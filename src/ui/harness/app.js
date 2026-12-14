@@ -3487,11 +3487,12 @@ const composer = createComposer(shell.dock, {
   // A model or tuning choice (HarnessV3 §15 item 92): the name and every setting it moves, as one change.
   onSettingsWrite: async (change) => {
     const chat = chatOf(state.currentId);
-    if (!chat?.chainId || !await writeSessionSettings(chat, change)) return;
+    if (!chat?.chainId || !await writeSessionSettings(chat, change)) return false;
     const model = change.patch?.model;
     if (model?.name && model.codexSpeed === "standard" && chatOf(state.currentId) === chat) {
       toast("This model doesn’t offer Fast. Speed set to Standard.");
     }
+    return true;
   },
   onPickMeta: (card) => void pickOrchestrator(card),
   onClearMeta: () => void clearOrchestrator(),

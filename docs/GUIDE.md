@@ -3764,15 +3764,17 @@ Ctrl+B brings the bar back at its previous width. In Ctrl+K, type `pin` to pin o
 
 ### Choosing a coding agent account automatically
 
-1. In **Library › Accounts & limits**, choose **Set order** beside a coding agent with separate accounts.
-   Include only accounts you’re willing to share this chat’s history with. Move the preferred account to
-   the top and choose **Save order**. **Edit order** changes the list for every chat using it.
-2. Open the model picker in a local chat. Choose **Manual** beside the account, then **Preview automatic
-   selection**. Check the eligible accounts and the reasons for any exclusions. Choose **Use automatic**
-   for this chat. You can also do this before the first message. A turn in progress keeps its account.
-3. Choose **Automatic** and **Use manual**, or pick a model manually, to stop using the order for this chat.
-   **Disable** in the order editor removes the order. Chats still requesting it must switch to manual
-   selection or get a new order before they can use it again.
+1. Open **Set order** or **Edit order** in **Library › Accounts & limits**. You can also open the same
+   editor from **Manual** or **Automatic** in a local chat’s model picker.
+2. Include only accounts you’re willing to share history with. Drag or tap the arrows to reorder.
+   With the handle focused, press Space, move with the arrow keys, then press Space to drop or Escape
+   to undo the move. **Save order** updates every chat using this agent on Automatic.
+3. In the picker, review which account Automatic would use, the eligible backup and why any accounts
+   were skipped. **Check again** refreshes the preview. Choose **Use automatic** to opt in this chat.
+   You can do this before the first message. A turn in progress keeps its account.
+4. Choose **Use manual** or pick a model manually to stop using the order in this chat.
+   **Disable** in the Library removes the order. Chats still requesting it need a manual choice
+   or a new order.
 
 **Backups** must be on to use another account. Filament checks the route, model, effort, Codex Speed,
 permissions and current plan readings before sending. It can skip an unavailable account. It stays on
@@ -3798,7 +3800,7 @@ After a restart, send a new chat message to confirm the account before launching
 Explicit worker choices and paired machines keep their own account and history settings.
 
 If the plan runs out before work begins, Filament can try another eligible account. A busy server or a
-generic rate limit alone won’t trigger that switch. **Continue on** resends the original message when
+generic rate limit alone won’t trigger that switch. **Switch to** resends the original message when
 available. After work has begun, the optional continuation checkbox allows one new turn on a different
 account if Filament can verify what finished and transfer the history safely. The original turn shows
 where work continued or why it paused. Check edits and tool results before sending a new message that
@@ -9199,7 +9201,7 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   last from its warm cache (never one whose provider just ran out), else into Filament's loop the instant fold within
   its line, else the side model's summary, else it goes as it is and the new side's line makes room. One that fails
   gives way to the next. With the switch on, the card asks: the first message after you switch the chat to another
-  account or another model of a coding agent (the composer's model menu, *Continue on* on a limit card) stops, and a card says what
+  account or another model of a coding agent (the composer's model menu, *Switch to* on a limit card) stops, and a card says what
   happens now: the new side starts a new session of the chat and Filament hands it its own copy — the newest
   compaction's summary and the turns since, or every turn — while the agent's thinking stays behind and nothing is
   cached there yet. Back on an agent whose session of the chat is still up, the card says it goes on in it and is handed

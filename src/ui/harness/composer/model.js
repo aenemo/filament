@@ -15,9 +15,8 @@
 // its listing has any (`setMachines`), saying why it lists nothing.
 import { h, morphChildren, standing } from "../../lib/dom.js";
 import { ICONS } from "../lib/icons.js";
-import { dialog, popover } from "../lib/ui.js";
-import { api } from "../lib/api.js";
-import { routeFor } from "../lib/router.js";
+import { popover } from "../lib/ui.js";
+import { accountOrderDialog, accountSummary, previewAccounts } from "../lib/account-order.js";
 import { VENDORS, familyName, prettyModel, windowWords, locate, levelWords, pickable } from "../lib/families.js";
 import { makerGlyph, makerNamed, makerOf } from "../lib/makers.js";
 import { cardIcon, cardTone, parallelWriters, tagOf } from "../lib/agent-cards.js";
@@ -290,62 +289,10 @@ export function chipLabelOf(meta, backing, blank) {
 
 /**
  * @typedef {{ automatic?: string | null, recovery?: boolean, session?: string, model: string,
- *   effort?: string | null, codexSpeed?: string | null, save: (automatic: string | null, recovery: boolean) => void }} AccountChoice
+ *   effort?: string | null, codexSpeed?: string | null, save: (automatic: string | null, recovery: boolean, policy: import('../../lib/accounts.js').AccountOrder | null) => Promise<boolean> }} AccountChoice
  */
 
-/** @param {AgentRow} row @param {AgentRow[]} accounts @param {AccountChoice} choice */
-function accountDialog(row, accounts, choice) {
-  const p = row.priority;
-  if (!p) return;
-  const label = (/** @type {string} */ id) => accounts.find((r) => r.upstream === id)?.label || id;
-  const active = !!choice.automatic;
-  const recovery = /** @type {HTMLInputElement} */ (h("input", { class: "mp-recovery", type: "checkbox" }));
-  recovery.checked = !!choice.recovery;
-  const result = h("div", { role: "status", class: "acl-quiet" });
-  const preview = async () => {
-    check.disabled = true;
-    result.replaceChildren("Checking accounts…");
-    try {
-      const { session, model, effort, codexSpeed } = choice;
-      const out = await api(`/account-priorities/${encodeURIComponent(row.agent)}/preview`, {
-        method: "POST", body: session ? { session, model } : { model, effort, codexSpeed },
-      });
-      result.replaceChildren(
-        h("strong", {}, out.chosen ? `First eligible now · ${label(out.chosen.upstream)}` : out.rows?.length ? "No eligible account" : out.error),
-        ...(out.rows || []).map((/** @type {any} */ r) => h("div", {}, `${label(r.upstream)} · ${r.reason || (r.billing === "plan" ? "Included plan" : "Paid use approved")}${r.stop ? " · Stops here" : ""}`)));
-    } catch (/** @type {any} */ e) {
-      result.replaceChildren(String(e?.message || e));
-    } finally {
-      check.disabled = false;
-    }
-  };
-  const check = /** @type {HTMLButtonElement} */ (h("button", {
-    type: "button", class: "mp-preview zc-btn zc-btn-v-outline zc-btn-s-sm", onclick: () => void preview(),
-  }, "Preview automatic selection"));
-  const set = (/** @type {boolean} */ use) => {
-    d.close();
-    choice.save(use ? row.agent : null, use && recovery.checked);
-  };
-  const d = dialog({
-    title: `${row.agentName} accounts`,
-    description: `${choice.model} · ${active ? "Automatic" : "Manual · " + row.label}`,
-    body: h("div", { class: "cag-ask" },
-      p.policy ? h("strong", {}, p.policy.order.map(label).join(" → ")) : "No account order is set.",
-      p.policy ? h("p", { class: "acl-quiet" }, "Automatic uses the same model and effort on eligible accounts. ",
-        p.failover ? "It may switch after a confirmed plan limit." : "Backups are off. Only the model’s own account can run.",
-        p.askHandoff ? " You’ll be asked before a handoff." : " A handoff can carry chat history into another account.",
-        " Picking a model returns to manual selection.") : null,
-      h("a", { href: routeFor("library", { page: "accounts" }), onclick: () => d.close() }, "Manage order and paid use in Accounts & limits"),
-      p.policy ? check : null, result,
-      p.policy ? h("label", {}, recovery, " Allow one new turn to continue interrupted work after a plan limit") : null,
-      p.policy ? h("p", { class: "acl-quiet" }, "If Filament cannot verify what finished, it pauses for you. A running turn keeps its current choice.") : null),
-    actions: [
-      { label: "Cancel", variant: "outline", onClick: () => d.close() },
-      ...(active ? [{ label: "Use manual", variant: "outline", onClick: () => set(false) }] : []),
-      ...(p.policy ? [{ label: active ? "Save automatic" : "Use automatic", onClick: () => set(true) }] : []),
-    ],
-  });
-}
+
 
 /**
  * @param {{ accountChoice?: () => AccountChoice | null, automatic?: () => boolean, onPick?: (family: any, member: any) => void, onChange?: (name: string) => void, onUseDefault?: () => void, defaultDesc?: string,
@@ -712,14 +659,18 @@ export function createModelSelect(cb = {}) {
     });
     const choice = cb.accountChoice?.();
     const account = choice && !here?.family.onMachine && accounts.find((r) => r.upstream === here?.family.upstream && r.priority);
+    const group = account ? [account, ...accounts.filter((r) => r !== account && r.agent === account.agent && r.priority)] : [];
+    const accountNote = h("span", { class: "mp-foot-note mp-account-note" }, !account || account.priority?.policy ? "Account" : "Set up Automatic");
+    const preview = account && choice && account.priority?.policy && choice.automatic === account.agent
+      ? previewAccounts(account, choice, account.priority.policy) : undefined;
     const box = h("div", { class: "mp" },
       h("div", { class: "mp-search" }, h("span", { class: "mp-search-ic", html: ICONS.search }), search),
       orchBanner,
       h("div", { class: "mp-body" }, nav, list),
       here && account && choice ? h("div", { class: "mp-foot" },
-        h("span", { class: "mp-foot-note" }, `Account for ${familyName(here.family)}`),
+        accountNote,
         h("button", { class: "mp-foot-btn mp-account", type: "button", "data-writes": "",
-          onclick: () => { d.close(); accountDialog(account, accounts, choice); } },
+          onclick: () => { d.close(); chip.focus(); accountOrderDialog(group, { choice, preview }); } },
         choice.automatic ? "Automatic…" : `Manual · ${account.label}…`)) : null,
       running ? h("div", { class: "mp-running", role: "note" }, h("span", { class: "mp-running-ic", html: ICONS.arrowRightLeft }), running) : null,
       foot);
@@ -727,6 +678,11 @@ export function createModelSelect(cb = {}) {
       side: "top", align: cb.align || "end", width: 580, label: "Choose a model",
       onClose: () => { refreshMenu = null; o.onClose?.(); },
     });
+    void preview?.then((out) => {
+      if (!d.el.isConnected) return;
+      accountNote.textContent = accountSummary(group, out);
+      d.place?.();
+    }).catch(() => { accountNote.textContent = "Check account availability"; });
     if (!d.el.isConnected) return;
     let pending = false;
     refreshMenu = () => {

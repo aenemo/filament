@@ -62,7 +62,7 @@ const NO_TUNING = Object.freeze({ effort: null, speed: "standard", thinking: "of
 /**
  * @param {HTMLElement} host
  * @param {{ onSend: (text: string, attachments: any[], modifier: "normal" | "veto", o?: { queued?: boolean, overrules?: import("./overrule-line.js").Overruling[], sendAsIs?: boolean, carry?: string, modeSwitch?: boolean, via?: import("./queue.js").SendVia, why?: { said: string, again: boolean } }) => (boolean | "queue" | void | Promise<boolean | "queue" | void>), onStop: () => void, onForceStop?: () => void, getChat: () => any, onToast?: (msg: string) => void, onOpenOverview?: () => void,
- *   onSettingChange?: (path: string, value: any | null) => void, onSettingsWrite?: (change: { patch?: any, unset?: string[] }) => void, onLive?: () => void, onDraft?: () => void, onHeldChange?: () => void, newChatEffort?: () => string | null, newChatCodexSpeed?: () => string | undefined, lastSpeed?: (upstream: string) => any, newChatEffortBy?: () => string | null, onTakeOver?: () => void,
+ *   onSettingChange?: (path: string, value: any | null) => void, onSettingsWrite?: (change: { patch?: any, unset?: string[] }) => void | Promise<boolean>, onLive?: () => void, onDraft?: () => void, onHeldChange?: () => void, newChatEffort?: () => string | null, newChatCodexSpeed?: () => string | undefined, lastSpeed?: (upstream: string) => any, newChatEffortBy?: () => string | null, onTakeOver?: () => void,
  *   onForgetRule?: (rule: import("./mode.js").RuleRow) => void, onModel?: (name: string) => void,
  *   onPickMeta?: (card: any) => void, onClearMeta?: () => void, onOpenWorkers?: () => void,
  *   onPlanDetails?: () => void, onRunMoved?: () => void,
@@ -344,23 +344,24 @@ export function createComposer(host, cb) {
       const upstream = model.family()?.upstream;
       const row = accounts.find((r) => r.upstream === upstream);
       const p = row?.priority;
-      return JSON.stringify([upstream, row?.agent, p?.policy, p?.failover, p?.askHandoff]);
+      return { route: JSON.stringify([upstream, row?.agent, p?.failover, p?.askHandoff]), policy: JSON.stringify(p?.policy) };
     };
     const before = order();
     return {
       session, automatic, recovery, model: session && eff?.name || name,
       effort: tune?.effort, codexSpeed: tune?.codexSpeed,
-      save(agent, resume) {
+      async save(agent, resume, policy) {
         const latest = accountChoice();
+        const now = order();
         if (!latest || chat !== currentChat() || session !== latest.session || name !== model.name() ||
-            automatic !== latest.automatic || recovery !== latest.recovery || (agent && before !== order())) {
+            automatic !== latest.automatic || recovery !== latest.recovery || (agent && (before.route !== now.route ||
+              (before.policy !== now.policy && JSON.stringify(policy) !== now.policy)))) {
           cb.onToast?.("The chat or account choice changed. Open the model picker again.");
-          return;
+          return false;
         }
         if (session) {
-          cb.onSettingsWrite?.(agent ? { patch: { model: { accountPriority: agent, accountRecovery: resume } } }
-            : { unset: ["model.accountPriority", "model.accountRecovery"] });
-          return;
+          return await cb.onSettingsWrite?.(agent ? { patch: { model: { accountPriority: agent, accountRecovery: resume } } }
+            : { unset: ["model.accountPriority", "model.accountRecovery"] }) !== false;
         }
         clearHeldAccount();
         if (agent) {
@@ -371,6 +372,7 @@ export function createComposer(host, cb) {
         }
         model.set(name);
         cb.onHeldChange?.();
+        return true;
       },
     };
   };

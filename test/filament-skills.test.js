@@ -242,7 +242,7 @@ test("filament-settings names every Settings page, every row its search lists, a
 
 test("the account skills distinguish a preview, a paid start and a continuation", () => {
   const proxy = skillOf("filament-proxy").body;
-  for (const words of ["agents order codex set", "paid block|review", "grants no payment approval", "agents preview codex chat", "agents preview codex model", "model.accountPriority --unset --chat", "uncapped", "model.accountRecovery", "Continue on"])
+  for (const words of ["agents order codex set", "paid block|review", "grants no payment approval", "agents preview codex chat", "agents preview codex model", "model.accountPriority --unset --chat", "uncapped", "model.accountRecovery", "Switch to", "Check again", "Save order"])
     assert.ok(proxy.includes(words), words);
   for (const name of ["filament-settings", "filament-chats", "filament-coding-agents"])
     assert.match(skillOf(name).body, /\*\*filament-proxy\*\*/);

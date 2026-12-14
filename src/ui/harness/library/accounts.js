@@ -23,6 +23,7 @@ import {
   percentWords, planTag, reachedWords, readsAs, signedInUnnamed, spentWords, toneOf, untilWords, whenWords, whoOf, windowName,
 } from "../../lib/accounts.js";
 import { accountActs } from "../lib/account-acts.js";
+import { accountOrderDialog } from "../lib/account-order.js";
 import { api } from "../lib/api.js";
 import { ICONS } from "../lib/icons.js";
 import { makerMark, makerOf, makerTile } from "../lib/makers.js";
@@ -325,81 +326,7 @@ export function renderAccounts(body, cb, io = {}) {
     const id = whoOf(r);
     return id?.organization || (id?.email ? maskEmail(id.email) : signedInUnnamed(r.account) ? "Signed in" : "");
   };
-  /** @param {AgentRow[]} group */
-  const editOrder = (group) => {
-    const { agent, agentName } = group[0];
-    const was = group[0].priority?.policy ?? null;
-    const order = [...(was?.order || [])];
-    const list = m("div", { class: "acl-quiets" });
-    const error = m("p", { class: "cag-error", role: "alert" });
-    const back = /** @type {HTMLInputElement} */ (m("input", { type: "checkbox", class: "acl-return" }));
-    const stop = /** @type {HTMLInputElement} */ (m("input", { type: "checkbox", class: "acl-stop" }));
-    back.checked = !!was?.returnToPrimary;
-    stop.checked = was?.onPaymentDenied === "stop";
-    const block = /** @type {HTMLInputElement} */ (m("input", { type: "checkbox", class: "acl-block-paid" }));
-    block.checked = was?.blockPaid === true || was?.monthlyLimitCents != null;
-    const draw = () => {
-      const names = [...order, ...group.map((r) => r.upstream).filter((id) => !order.includes(id))];
-      list.replaceChildren(...names.map((id, i) => {
-        const row = group.find((r) => r.upstream === id);
-        const label = row?.label || id;
-        const selected = i < order.length;
-        const move = (/** @type {number} */ n) => {
-          order.splice(i, 1);
-          order.splice(i + n, 0, id);
-          draw();
-        };
-        return m("div", { class: "acl-qr" },
-          m("div", { class: "acl-who" },
-            m("div", { class: "acl-name" }, selected ? `${i + 1}. ${label}` : label),
-            m("div", { class: "acl-quiet" }, [id, row?.off ? "Off" : row ? whoWords(row) : "Unavailable"].filter(Boolean).join(" · "))),
-          selected ? iconBtn("arrowUp", `Move ${label} up`, () => move(-1), { disabled: i === 0 }) : null,
-          selected ? iconBtn("arrowDown", `Move ${label} down`, () => move(1), { disabled: i === order.length - 1 }) : null,
-          btn("outline", selected ? "Remove" : "Include", () => {
-            if (selected) order.splice(i, 1);
-            else order.push(id);
-            draw();
-          }, { disabled: !selected && !!row?.off }));
-      }));
-    };
-    draw();
-    let saving = false;
-    const save = async (disable = false) => {
-      if (saving) return;
-      if (!disable && !order.length) return error.replaceChildren("Include at least one account.");
-      const policy = disable ? null : {
-        order: [...order], returnToPrimary: back.checked, onPaymentDenied: stop.checked ? "stop" : "skip",
-        ...(block.checked && was?.monthlyLimitCents != null ? { monthlyLimitCents: was.monthlyLimitCents } : { blockPaid: block.checked }),
-      };
-      saving = true;
-      try {
-        await call(`/account-priorities/${encodeURIComponent(agent)}`, { method: "PUT", body: { was, policy } });
-        d.close(true);
-        toast(disable ? "Account order disabled. Pick an account in chats using this order." : "Order saved. Choose Automatic in the chat’s model picker to use it.");
-      } catch (/** @type {any} */ e) {
-        error.replaceChildren(String(e?.message || e));
-      } finally {
-        saving = false;
-      }
-    };
-    const d = (io.dialog || dialog)({
-      title: `${agentName} account order`,
-      description: "Include the accounts that Automatic may use. The first is primary. Changes apply to every chat using this order.",
-      guard: () => !saving,
-      body: m("div", { class: "cag-ask acl-order" }, list,
-        m("label", {}, back, " Return to primary when a new reading confirms plan time is available"),
-        m("label", {}, stop, " Stop instead of skipping an account without payment approval"),
-        m("label", {}, block, " Block automatic paid use for this order"),
-        m("p", { class: "acl-quiet" }, (was?.monthlyLimitCents != null ? "Your previous spending limit blocks all automatic paid use. " : "") +
-          "Turning this off still requires separate approval for each paying account. There is no guaranteed spending cap."),
-        error),
-      actions: [
-        { label: "Cancel", variant: "outline", onClick: () => d.close() },
-        ...(was ? [{ label: "Disable", variant: "outline", onClick: () => void save(true) }] : []),
-        { label: "Save order", onClick: () => void save() },
-      ],
-    });
-  };
+
 
   /** @param {AgentRow} row @param {boolean} revoke */
   const payment = async (row, revoke) => {
@@ -459,7 +386,7 @@ export function renderAccounts(body, cb, io = {}) {
             m("div", { class: "acl-who" },
               m("div", { class: "acl-name" }, first.agentName),
               m("p", { class: "acl-quiet" }, order.length ? order.map((r) => r.label).join(" → ") : "No order set")),
-            btn("secondary", p.policy ? "Edit order" : "Set order", () => editOrder(group))),
+            btn("secondary", p.policy ? "Edit order" : "Set order", () => accountOrderDialog(group, { ...io, toast, clock }))),
           ...order.map((r) => billingRow(r, t)));
       }),
       m("p", { class: "acl-quiet" },

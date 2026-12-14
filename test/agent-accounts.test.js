@@ -1183,7 +1183,7 @@ describe("the accounts through the app: Check now, a plan's windows and its end,
     const limit = /** @type {NonNullable<ReturnType<typeof planLimit>>} */ (planLimit(rec));
     assert.deepEqual([rec.failure?.kind, limit.account.email], ["limit", "ops@example.com"]);
     await check("claude");
-    assert.ok(alternativesOf(limit, await rows()).same.some((r) => r.upstream === "claude"), "Continue on offers the agent's other account");
+    assert.ok(alternativesOf(limit, await rows()).same.some((r) => r.upstream === "claude"), "Switch to offers the agent's other account");
     // Continue on: the chat's model moved to that account, and its words sent again.
     const next = await turn("claude/sonnet", "pick up the failing tests", "acc-moved");
     assert.equal(next.status, 200);
@@ -2278,9 +2278,7 @@ describe("the limit card (harness conversation/interaction.js)", () => {
     assert.deepEqual(await press(Promise.resolve(true)), [true, true, null], "it went: spent, the countdown let go");
   });
 
-  // (fails before: yes — the hunt's lead (e): a Continue on under way stood every way down, the countdown's Cancel with it,
-  // [true, true]: nothing on the card could stop a write that never answered)
-  test("while a Continue on is under way, the countdown's Cancel stays live: it stops the way, and the card comes back as it stood", async () => {
+  test("Cancel stops an account switch and restores the countdown controls", async () => {
     /** @type {number | null} */
     let armed = NOW + HOUR;
     /** @type {(v: boolean) => void} */
@@ -2290,7 +2288,6 @@ describe("the limit card (harness conversation/interaction.js)", () => {
       rows: () => [FROM, SAME],
       now: () => NOW,
       resumeAt: () => armed,
-      // The page's Cancel lets the countdown go and stops the Continue on, which answers that it was not taken.
       onResume: (at) => {
         armed = at;
         if (at == null) answer(false);
@@ -2298,17 +2295,15 @@ describe("the limit card (harness conversation/interaction.js)", () => {
       onContinue: () => new Promise((r) => (answer = r)),
     }));
     const button = (/** @type {RegExp} */ re) => el.querySelectorAll("button").find((/** @type {any} */ b) => re.test(b.textContent));
-    button(/^Continue on/).dispatch("click");
+    button(/^Switch to/).dispatch("click");
     const cancel = button(/Cancel/);
-    assert.deepEqual([!!button(/^Continue on/).disabled, !!cancel.disabled], [true, false], "the way under way stands down; Cancel does not");
+    assert.deepEqual([!!button(/^Switch to/).disabled, !!cancel.disabled], [true, false], "the way under way stands down; Cancel does not");
     cancel.dispatch("click");
     await new Promise((r) => setImmediate(r));
-    assert.deepEqual([!!button(/^Continue on/).disabled, armed], [false, null], "the card back, the countdown let go");
+    assert.deepEqual([!!button(/^Switch to/).disabled, armed], [false, null], "the card back, the countdown let go");
   });
 
-  // (fails before: yes — found reading the code: a Continue on under way with no countdown armed stood every way down and
-  // offered no Cancel, [true, "no Cancel"]: nothing on the card could stop a write that never answered)
-  test("a Continue on under way with no countdown armed has a Cancel of its own: it stops the way, and the card comes back as it stood", async () => {
+  test("Cancel stops an account switch even without a countdown", async () => {
     /** @type {(v: boolean) => void} */
     let answer = () => {};
     let cancelled = 0;
@@ -2328,18 +2323,15 @@ describe("the limit card (harness conversation/interaction.js)", () => {
     /** The button whose words match, where it shows. @param {RegExp} re */
     const button = (re) => el.querySelectorAll("button").find((/** @type {any} */ b) => re.test(b.textContent) && !b.classList.contains("hidden"));
     const before = button(/^Cancel$/) ?? null;
-    button(/^Continue on/).dispatch("click");
+    button(/^Switch to/).dispatch("click");
     const cancel = button(/^Cancel$/);
-    const under = [!!button(/^Continue on/).disabled, cancel ? !!cancel.disabled : "no Cancel"];
+    const under = [!!button(/^Switch to/).disabled, cancel ? !!cancel.disabled : "no Cancel"];
     cancel?.dispatch("click");
     await new Promise((r) => setImmediate(r));
-    assert.deepEqual([before, under, cancelled, !!button(/^Continue on/).disabled, button(/^Cancel$/) ?? null], [null, [true, false], 1, false, null], "none before the way; live while it is under way; gone with it");
+    assert.deepEqual([before, under, cancelled, !!button(/^Switch to/).disabled, button(/^Cancel$/) ?? null], [null, [true, false], 1, false, null], "none before the way; live while it is under way; gone with it");
   });
 
-  // (fails before: yes — the review of bbe9eab53: Continue on that the page refused, a turn running in the chat or a
-  // message waiting for it, spent the card — every way disabled, the Resume it had armed cancelled — though the toast
-  // said to answer it once the chat was free)
-  test("a Continue on or Continue with the page could not take gives the card back as it was, its Resume armed again", async () => {
+  test("a refused switch restores the card and arms Resume again", async () => {
     for (const refused of [false, Promise.resolve(false)]) {
       /** @type {number | null} */
       let armed = NOW + HOUR;
@@ -2354,7 +2346,7 @@ describe("the limit card (harness conversation/interaction.js)", () => {
         onContinue: (u) => (asked.push(u), refused),
       }));
       const buttons = () => /** @type {any[]} */ (el.querySelectorAll("button"));
-      buttons().find((b) => /^Continue on/.test(b.textContent)).dispatch("click");
+      buttons().find((b) => /^Switch to/.test(b.textContent)).dispatch("click");
       await new Promise((r) => setTimeout(r, 0));
       assert.deepEqual(asked, ["claude2"]);
       assert.deepEqual(buttons().filter((b) => b.disabled).map((b) => b.textContent), [], "every way stands again");
@@ -2381,7 +2373,7 @@ describe("the limit card (harness conversation/interaction.js)", () => {
     }));
     const buttons = () => /** @type {any[]} */ (el.querySelectorAll("button"));
     // A menu's row is no button of the card's: pressed while the card's own are disabled.
-    const pick = () => buttons().find((b) => /^Continue on/.test(b.textContent)).dispatch("click");
+    const pick = () => buttons().find((b) => /^Switch to/.test(b.textContent)).dispatch("click");
     pick();
     pick();
     assert.deepEqual(asked, ["claude2"], "one Continue at a time");
@@ -2392,13 +2384,10 @@ describe("the limit card (harness conversation/interaction.js)", () => {
     pick();
     await settle();
     assert.deepEqual([asked, retried], [["claude2"], 1], "Retry took the card: the row picked after it sends nothing");
-    assert.deepEqual(buttons().filter((b) => !b.disabled && /^(Continue|Retry|Resume)/.test(b.textContent)).map((b) => b.textContent), [], "and nothing comes back");
+    assert.deepEqual(buttons().filter((b) => !b.disabled && /^(Switch to|Continue|Retry|Resume)/.test(b.textContent)).map((b) => b.textContent), [], "and nothing comes back");
   });
 
-  // (fails before: yes — the review of 19650663a: a card a Continue on spent stayed spent where its words were refused
-  // after they went — its Resume armed again behind a Cancel nobody could press — and let go of the countdown itself,
-  // after the page had armed it again)
-  test("a card a Continue on spent is given back by the page, and a card another way spent is not", async () => {
+  test("only a refused switch restores the spent card", async () => {
     /** @type {() => void} */
     let back = () => {};
     let armed = /** @type {number | null} */ (NOW + HOUR);
@@ -2413,19 +2402,17 @@ describe("the limit card (harness conversation/interaction.js)", () => {
       watchResume: (_p, b) => void (back = b),
     }));
     const buttons = () => /** @type {any[]} */ (el.querySelectorAll("button"));
-    buttons().find((b) => /^Continue on/.test(b.textContent)).dispatch("click");
+    buttons().find((b) => /^Switch to/.test(b.textContent)).dispatch("click");
     await settle();
     assert.equal(armed, NOW + HOUR, "the countdown is the page's to let go");
-    assert.ok(buttons().find((b) => /^Continue on/.test(b.textContent)).disabled, "spent");
+    assert.ok(buttons().find((b) => /^Switch to/.test(b.textContent)).disabled, "spent");
     back();
     assert.deepEqual(buttons().filter((b) => b.disabled).map((b) => b.textContent), [], "given back");
     buttons().find((b) => b.textContent === "Retry").dispatch("click");
     back();
-    assert.ok(buttons().find((b) => /^Continue on/.test(b.textContent)).disabled, "Retry spent it: nothing to give back");
+    assert.ok(buttons().find((b) => /^Switch to/.test(b.textContent)).disabled, "Retry spent it: nothing to give back");
   });
 
-  // (fails before: yes — the review of 134f74bd5: the card said the countdown only as it was pressed, so one drawn while
-  // a Continue on held it, or one whose countdown fired, said the opposite of the page's)
   test("its Resume says the page's countdown as the page changes it away from the card", () => {
     /** @type {number | null} */
     let armed = null;
@@ -2479,13 +2466,13 @@ describe("the limit card (harness conversation/interaction.js)", () => {
     a.el.remove();
     b.el.remove();
     assert.deepEqual(one, [["Retry", "Show details"], true, "It has reset since: the turn can go again."]);
-    assert.deepEqual(armedNow, ["Continue on Claude (ops)", `Resumes at ${whenWords(NOW + HOUR, NOW + HOUR)} · Cancel`, "Retry", "Show details"]);
-    assert.deepEqual([b.shown(), !!b.retry()?.classList.contains("primary")], [["Continue on Claude (ops)", "Retry", "Show details"], false], "fired: no Resume at a time gone; Continue on stays the way first offered");
+    assert.deepEqual(armedNow, ["Switch to Claude (ops)", `Resumes at ${whenWords(NOW + HOUR, NOW + HOUR)} · Cancel`, "Retry", "Show details"]);
+    assert.deepEqual([b.shown(), !!b.retry()?.classList.contains("primary")], [["Switch to Claude (ops)", "Retry", "Show details"], false], "fired: no Resume at a time gone; Switch to stays the way first offered");
   });
 
   // (fails before: yes — the card never heard its countdown fire: a Retry pressed after "continue" went sent a second
   // message, [null, [], 1]; a way taken was said nowhere, and the card drawn again offered its ways anew)
-  test("a way taken — the page's countdown that fired, a Continue on or a Retry that went — is said in the ways' place, and the card offers none again, drawn again too", async () => {
+  test("a way taken — the page's countdown that fired, an account switch or a Retry that went — is said in the ways' place, and the card offers none again, drawn again too", async () => {
     /** The way taken, as the page keeps it on the turn. @type {any} */
     let kept = null;
     let retried = 0;
@@ -2504,7 +2491,7 @@ describe("the limit card (harness conversation/interaction.js)", () => {
     /** What the card says it took, and the ways it still offers. @param {any} el */
     const seen = (el) => {
       const said = el.querySelector(".ix-limit-taken");
-      const ways = el.querySelectorAll("button").filter((/** @type {any} */ b) => !b.disabled && /^(Continue|Retry|Resume)/.test(b.textContent));
+      const ways = el.querySelectorAll("button").filter((/** @type {any} */ b) => !b.disabled && /^(Switch to|Continue|Retry|Resume)/.test(b.textContent));
       return [said && !said.classList.contains("hidden") ? said.textContent : null, ways.map((/** @type {any} */ b) => b.textContent)];
     };
     const press = (/** @type {any} */ el, /** @type {RegExp} */ re) => el.querySelectorAll("button").find((/** @type {any} */ b) => re.test(b.textContent)).dispatch("click");
@@ -2517,7 +2504,7 @@ describe("the limit card (harness conversation/interaction.js)", () => {
     // A Continue on that went, and the card drawn again; a Retry that went.
     kept = null;
     const b = draw();
-    press(b, /^Continue on/);
+    press(b, /^Switch to/);
     await settle();
     const continued = [...seen(b), kept?.by];
     const redrawn = seen(draw());
@@ -2526,24 +2513,24 @@ describe("the limit card (harness conversation/interaction.js)", () => {
     press(c, /^Retry$/);
     assert.deepEqual([fired, continued, redrawn, seen(c)], [
       ["“continue” went at the reset", [], 0],
-      ["Continued on Claude (ops)", [], "continue"],
-      ["Continued on Claude (ops)", []],
+      ["Switched to Claude (ops)", [], "continue"],
+      ["Switched to Claude (ops)", []],
       ["Sent again", []],
     ]);
   });
 
-  test("its words and its ways: Continue on the agent's other account first, Continue with another agent, Resume at the reset", async () => {
+  test("its words and its ways: Switch to the agent's other account first, Continue with another agent, Resume at the reset", async () => {
     const c = card(limit(), [FROM, SAME, OTHER]);
     assert.equal(c.el.querySelector(".ix-limit-title").textContent, "Claude Max's 5-hour window is spent");
     assert.equal(c.el.querySelector(".ix-limit-line").textContent, `It's free again at ${whenWords(NOW + HOUR, NOW)}, in 1 h.`);
-    assert.deepEqual(c.shown(), ["Continue on Claude (ops)", "Continue with Codex", `Resume at ${whenWords(NOW + HOUR, NOW)}`, "Show details", "Dismiss"], "Retry waits for the reset");
-    assert.deepEqual([c.button(/^Continue on/).classList.contains("primary"), c.button(/^Continue with/).classList.contains("primary"), c.button(/^Resume/).classList.contains("primary")], [true, false, false]);
-    assert.equal(c.button(/^Continue on/).getAttribute("title"), summaryWords(SAME, NOW));
+    assert.deepEqual(c.shown(), ["Switch to Claude (ops)", "Continue with Codex", `Resume at ${whenWords(NOW + HOUR, NOW)}`, "Show details", "Dismiss"], "Retry waits for the reset");
+    assert.deepEqual([c.button(/^Switch to/).classList.contains("primary"), c.button(/^Continue with/).classList.contains("primary"), c.button(/^Resume/).classList.contains("primary")], [true, false, false]);
+    assert.equal(c.button(/^Switch to/).getAttribute("title"), summaryWords(SAME, NOW));
     c.button(/^Resume/).dispatch("click");
-    c.button(/^Continue on/).dispatch("click");
+    c.button(/^Switch to/).dispatch("click");
     await settle();
     assert.deepEqual(c.did, ["resume in 60 min", "continue claude2"], "a Continue leaves the countdown to the page, which holds it while it takes the way");
-    assert.deepEqual(c.buttons().filter((b) => b.disabled).map((b) => b.textContent), ["Continue on Claude (ops)", "Continue with Codex", `Resumes at ${whenWords(NOW + HOUR, NOW)} · Cancel`, "Retry"], "and stands the other ways down, the countdown said as the page has it");
+    assert.deepEqual(c.buttons().filter((b) => b.disabled).map((b) => b.textContent), ["Switch to Claude (ops)", "Continue with Codex", `Resumes at ${whenWords(NOW + HOUR, NOW)} · Cancel`, "Retry"], "and stands the other ways down, the countdown said as the page has it");
     assert.equal(card(limit(), [FROM, OTHER]).button(/^Continue with/).classList.contains("primary"), true, "no other account: another agent comes first");
   });
 

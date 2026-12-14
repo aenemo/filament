@@ -1841,32 +1841,16 @@ export function switchNowCard(sw, cb = {}) {
 /** The longest a limit card waits between looks for its reset: one drawn away stops looking within it. */
 const RESET_LOOK_MS = 60_000;
 
-/**
- * The way a limit card's turn went on, said on the card where its ways stood: `by` which — a Retry, a Continue on or
- * with, the page's countdown with its "continue" —, `said` its words.
- * @typedef {{ by: "retry" | "continue" | "resume", said: string }} LimitTaken
- */
+/** @typedef {{ by: "retry" | "continue" | "resume", said: string }} LimitTaken */
 
 /**
- * The limit card (HarnessV3-ACP AC3-6), in place of the error banner on a coding agent's turn its plan stopped: the
- * window that ran out and when the plan is free again, in words, and the ways on — *Continue on* another account of
- * the same agent with room, *Continue with* another agent with room (each switches the session's model to it and sends
- * the turn's words again: the agent's new session is seeded from Filament's copy), *Resume at* the reset (a countdown
- * in this tab that sends "continue" then), a Codex reset credit where one is left (Codex's word on it back: once it
- * reset the plan, Retry takes its place), Retry once the plan may have room again — its reset come while the card is on
- * screen too: Retry takes the countdown's place then, and no Resume at a time gone is offered —, the agent's own words
- * (Show details), and Dismiss. The alternatives are read as the card is drawn. A way taken is said in the ways' place,
- * which offer none again.
+ * A switch resends the message. Resume sends "continue" when the plan resets.
  * @param {import("../../lib/accounts.js").PlanLimit} limit
  * @param {{ message: string, detail?: string, rows: () => import("../../lib/accounts.js").AgentRow[], now?: () => number,
  *   onContinue?: (upstream: string) => unknown, onCancel?: () => void, resumeAt?: () => number | null, onResume?: (at: number | null) => void,
  *   onResetCredit?: (upstream: string) => Promise<string | null>, onRetry?: () => unknown, onDismiss?: () => void,
  *   taken?: () => LimitTaken | null, onTaken?: (way: LimitTaken | null) => void,
- *   watchResume?: (paint: () => void, back: () => void) => void }} cb  onCancel: the Cancel of a Continue on under way
- *   where no countdown is armed — the page stops the way, which answers that it was not taken; taken, onTaken: the way
- *   taken as the page keeps it on the turn — its countdown's too —, and the card's own taken there, or given back;
- *   watchResume: the page says the card again as its countdown changes away from it — it fires, a Continue on holds it
- *   or gives it back —, and gives back the card a Continue on spent whose words were refused after they went
+ *   watchResume?: (paint: () => void, back: () => void) => void }} cb
  */
 export function limitCard(limit, cb) {
   const now = cb.now || Date.now;
@@ -1953,9 +1937,8 @@ export function limitCard(limit, cb) {
         },
       })
     : null;
-  // A Continue on under way where no countdown is armed: its own Cancel, which the page answers by stopping the way.
   const stopWay = cb.onCancel
-    ? h("button", { class: "ghost sm hidden", type: "button", title: "Stop the Continue on under way: the session stays on its model, and nothing is sent", onclick: () => cb.onCancel?.() }, "Cancel")
+    ? h("button", { class: "ghost sm hidden", type: "button", title: "Cancel the switch. The chat keeps its model and nothing is sent.", onclick: () => cb.onCancel?.() }, "Cancel")
     : null;
   /** The card as it stands: its ways — none once one is taken, which it says; the countdown's Cancel, or the way's own,
    *  alone while a Continue is under way —, and its Resume as the page has the countdown. */
@@ -2035,7 +2018,7 @@ export function limitCard(limit, cb) {
     h("span", { class: "ix-error-ic", html: ICONS.gauge }),
     h("span", { class: "ix-limit-text" }, h("b", { class: "ix-limit-title" }, words.title), lineEl),
     h("div", { class: "ix-limit-ways" },
-      goButton(alt.same, "Continue on", "Continued on", true),
+      goButton(alt.same, "Switch to", "Switched to", true),
       goButton(alt.other, "Continue with", "Continued with", !alt.same.length),
       resume,
       stopWay,
@@ -2047,7 +2030,7 @@ export function limitCard(limit, cb) {
       cb.onDismiss ? h("button", { class: "ghost sm ix-keep", type: "button", onclick: cb.onDismiss }, "Dismiss") : null),
     detail);
   paintResume();
-  // The page gives back a Continue on whose words were refused after they went — no other way's.
+  // Only a refused switch can reactivate this card.
   cb.watchResume?.(paintResume, () => (taken()?.by === "continue" ? keep(null) : paintResume()));
   // The reset is looked for while the card is on the page: at its time, a minute at most between looks — a card drawn
   // away looks no more.

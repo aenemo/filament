@@ -50,8 +50,11 @@ const box = (defaults) => {
   return { c, chat, now };
 };
 
-test("a chat can use an account order on its first message, and picking the same model restores manual selection", (t) => {
+test("a chat can use an account order on its first message, and picking the same model restores manual selection", async (t) => {
   const element = g.HTMLElement;
+  const fetch = g.fetch;
+  g.fetch = async () => ({ ok: true, status: 200, json: async () => ({ chosen: { upstream: "a" }, rows: [{ upstream: "a", billing: "plan" }] }) });
+  t.after(() => { g.fetch = fetch; });
   g.HTMLElement = doc.document.body.constructor;
   t.after(() => { if (element === undefined) delete g.HTMLElement; else g.HTMLElement = element; });
   const b = box({ effort: "high" });
@@ -66,11 +69,12 @@ test("a chat can use an account order on its first message, and picking the same
   assert.match(pick.textContent, /Manual.*Home/);
   pick.dispatch("click");
   const sheet = page.querySelector(".zc-dialog");
-  assert.match(sheet.textContent, /Home → Office/);
+  assert.deepEqual(sheet.querySelectorAll(".acl-name").map((r) => r.textContent), ["1. Home", "2. Office"]);
   const recovery = sheet.querySelector(".mp-recovery");
   assert.equal(recovery.checked, false);
   recovery.checked = true;
   sheet.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");
+  await new Promise((done) => setImmediate(done));
   assert.deepEqual(b.now().body.settings?.model, { accountPriority: "claude-code", accountRecovery: true });
   assert.match(page.querySelector(".model-name").textContent, /Automatic/);
   b.chat.meta = "orchestrator";
@@ -80,12 +84,15 @@ test("a chat can use an account order on its first message, and picking the same
   page.querySelector(".mp-account").dispatch("click");
   const buttons = page.querySelectorAll(".zc-dialog-foot button");
   buttons.find((/** @type {any} */ button) => button.textContent === "Use manual").dispatch("click");
+  await new Promise((done) => setImmediate(done));
   assert.equal(b.now().body.model, "", "removing the order restores the orchestrator's list");
   delete b.chat.meta;
   delete b.chat.metaPinsModel;
   b.c.openModel();
   page.querySelector(".mp-account").dispatch("click");
   page.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");
+  await new Promise((done) => setImmediate(done));
+  assert.ok(b.now().body.settings?.model?.accountPriority);
   b.c.openModel();
   page.querySelector(".mp-row").dispatch("click");
   assert.equal(b.now().body.settings, undefined);
@@ -93,6 +100,46 @@ test("a chat can use an account order on its first message, and picking the same
   b.chat.runOn = "other";
   b.c.openModel();
   assert.equal(page.querySelector(".mp-account"), null);
+});
+
+test("an exhausted order can be saved for later, but a stale preview cannot change the chat", async (t) => {
+  const element = g.HTMLElement;
+  const fetch = g.fetch;
+  const page = /** @type {any} */ (doc.document.body);
+  g.HTMLElement = page.constructor;
+  t.after(() => { g.fetch = fetch; if (element === undefined) delete g.HTMLElement; else g.HTMLElement = element; });
+  let stale = true;
+  let checks = 0;
+  g.fetch = async () => {
+    checks++;
+    return { ok: true, status: 200, json: async () => stale
+      ? { rows: [], error: "The account settings changed." }
+      : { rows: [{ upstream: "a", reason: "Plan exhausted" }], chosen: null } };
+  };
+  const b = box({ effort: "high" });
+  b.c.setFamilies([{ ...FAMILIES[0], codingAgent: true }]);
+  b.c.setAccounts(/** @type {any} */ ([{ upstream: "a", agent: "claude-code", agentName: "Claude Code", label: "Home",
+    priority: { policy: { order: ["a"] }, failover: true, askHandoff: false } }]));
+  b.c.openModel();
+  page.querySelector(".mp-account").dispatch("click");
+  const sheet = page.querySelector(".zc-dialog");
+  sheet.querySelector(".mp-recovery").checked = true;
+  const use = sheet.querySelectorAll(".zc-dialog-foot button").at(-1);
+  use.dispatch("click");
+  await new Promise((done) => setImmediate(done));
+  assert.match(sheet.textContent, /settings changed/);
+  assert.equal(b.now().body.settings, undefined);
+  stale = false;
+  const again = sheet.querySelectorAll("button").find((/** @type {any} */ btn) => btn.textContent === "Check again");
+  again.dispatch("click");
+  await new Promise((done) => setImmediate(done));
+  assert.match(sheet.textContent, /Plan exhausted/);
+  const before = checks;
+  use.dispatch("click");
+  again.dispatch("click");
+  await new Promise((done) => setImmediate(done));
+  assert.equal(checks, before + 1);
+  assert.deepEqual(b.now().body.settings?.model, { accountPriority: "claude-code", accountRecovery: true });
 });
 
 test("restoring a draft keeps its account order until a manual account or backing model is chosen", () => {
@@ -116,12 +163,12 @@ test("a saved chat can preview the order, end Automatic or reject an edit opened
   const writes = [], reads = [];
   g.fetch = async (url, init) => {
     reads.push([url, JSON.parse(init.body)]);
-    return { ok: true, status: 200, json: async () => ({ chosen: { upstream: "b" }, rows: [
+    return { ok: true, status: 200, json: async () => ({ active: true, chosen: { upstream: "b" }, rows: [
       { upstream: "a", reason: "Plan spent" }, { upstream: "b", billing: "plan" },
     ] }) };
   };
   const chat = { chainId: "saved", turns: [] };
-  const c = createComposer(page, { getChat: () => chat, onStop() {}, onSend: () => true, onSettingsWrite: (change) => writes.push(change) });
+  const c = createComposer(page, { getChat: () => chat, onStop() {}, onSend: () => true, onSettingsWrite: (change) => { writes.push(change); } });
   c.setFamilies([{ ...FAMILIES[0], codingAgent: true }]);
   const priority = { policy: { order: ["a", "b"] }, failover: true, askHandoff: false };
   const accounts = ["a", "b"].map((upstream, i) => ({ upstream, label: i ? "Office" : "Home", agent: "claude-code", agentName: "Claude Code", priority }));
@@ -135,22 +182,27 @@ test("a saved chat can preview the order, end Automatic or reject an edit opened
   };
   const sheet = open();
   assert.ok(sheet.querySelector(".mp-recovery").checked);
-  sheet.querySelector(".mp-preview").dispatch("click");
   await new Promise((done) => setImmediate(done));
-  assert.deepEqual(reads, [["/api/account-priorities/claude-code/preview", { session: "saved", model: "a/opus" }]]);
-  assert.match(sheet.textContent, /First eligible now · Office/);
+  assert.deepEqual(reads, [["/api/account-priorities/claude-code/preview", { session: "saved", model: "a/opus", was: priority.policy }]]);
+  assert.match(sheet.textContent, /Next turn · Office/);
   assert.match(sheet.textContent, /Plan spent/);
   assert.equal(writes.length, 0);
   sheet.querySelectorAll(".zc-dialog-foot button")[1].dispatch("click");
+  await new Promise((done) => setImmediate(done));
   assert.deepEqual(writes, [{ unset: ["model.accountPriority", "model.accountRecovery"] }]);
   const next = open();
   chat.chainId = "another";
   next.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");
+  await new Promise((done) => setImmediate(done));
   assert.equal(writes.length, 1);
+  assert.match(next.textContent, /wasn’t saved/);
+  next.querySelector(".zc-dialog-x").dispatch("click");
   const stale = open();
   c.setAccounts(/** @type {any} */ (accounts.map((a) => ({ ...a, priority: { ...priority, policy: { order: ["b"] } } }))));
   stale.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");
+  await new Promise((done) => setImmediate(done));
   assert.equal(writes.length, 1, "an order changed while the picker was open needs review");
+  assert.match(stale.textContent, /wasn’t saved/);
 });
 
 describe("a new chat's effort (x84)", () => {
