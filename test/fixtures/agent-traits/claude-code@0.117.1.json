@@ -8,10 +8,10 @@
       "value": {
         "system": {
           "before": [
-            "system"
+            "system-prompt"
           ],
           "after": [
-            "system"
+            "system-prompt"
           ]
         },
         "prompt": {
@@ -23,7 +23,7 @@
         },
         "hook": {
           "before": [
-            "system"
+            "system-message"
           ],
           "after": []
         },

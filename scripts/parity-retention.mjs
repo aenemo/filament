@@ -8,11 +8,12 @@ export const marks = Object.freeze({
 function carriers(body, mark) {
   const roles = new Set();
   const has = (value) => JSON.stringify(value ?? "").includes(mark);
-  if (has(body.system ?? body.systemInstruction ?? body.instructions)) roles.add("system");
+  if (has(body.system ?? body.systemInstruction ?? body.instructions)) roles.add("system-prompt");
   for (const m of body.input ?? body.messages ?? body.contents ?? []) {
+    const role = m.role === "system" ? "system-message" : m.role || m.type;
     const parts = m.content ?? m.parts ?? m.output ?? m;
     for (const part of Array.isArray(parts) ? parts : [parts]) {
-      if (has(part)) roles.add((m.role || m.type) + (part?.type === "tool_result" || part?.functionResponse ? "/tool_result" : ""));
+      if (has(part)) roles.add(role + (part?.type === "tool_result" || part?.functionResponse ? "/tool_result" : ""));
     }
   }
   return [...roles].sort();
@@ -21,7 +22,7 @@ function carriers(body, mark) {
 /** @param {any[]} requests @param {string} [prompt] */
 export function retention(requests, prompt) {
   const next = requests.findIndex(r => carriers(r, marks.next).length);
-  const summary = next >= 0 && carriers(requests[next], marks.summary).some(role => ["user", "developer", "system"].includes(role));
+  const summary = next >= 0 && carriers(requests[next], marks.summary).some(role => ["user", "developer", "system-message", "system-prompt"].includes(role));
   if (!summary) throw new Error("No marked summary in the first request after compaction");
   const before = requests.slice(0, next).findLast(r => carriers(r, marks.prompt).length && !carriers(r, marks.summary).length);
   if (!before) throw new Error("No marked request before compaction");

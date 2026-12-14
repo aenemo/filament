@@ -27,13 +27,23 @@ test("retention distinguishes tool results and hooks in a user message and syste
   const messages = [prompt(marks.prompt), prompt([{ type: "tool_result", content: marks.tool }, { type: "text", text: marks.hook }])];
   const next = [prompt(marks.summary), prompt(marks.next)];
   assert.deepEqual(retention([{ system, messages }, { system, messages: next }]), {
-    system: { before: ["system"], after: ["system"] },
+    system: { before: ["system-prompt"], after: ["system-prompt"] },
     prompt: { before: ["user"], after: [] },
     hook: { before: ["user"], after: [] },
     tool: { before: ["user/tool_result"], after: [] },
   });
   const gemini = (rows) => ({ systemInstruction: { parts: system }, contents: rows.map(m => ({ role: m.role, parts: [{ text: m.content }] })) });
-  assert.deepEqual(retention([gemini([prompt(marks.prompt)]), gemini(next)]).system.after, ["system"]);
+  assert.deepEqual(retention([gemini([prompt(marks.prompt)]), gemini(next)]).system.after, ["system-prompt"]);
+});
+
+test("a system message is distinct from the cached system prompt even with the same words", () => {
+  const system = content => ({ role: "system", content });
+  const start = { instructions: marks.system, input: [prompt(marks.prompt), system(marks.system + marks.hook)] };
+  const end = { instructions: marks.system, input: [system(marks.summary), prompt(marks.next)] };
+  const got = retention([start, end]);
+  assert.deepEqual(got.system, { before: ["system-message", "system-prompt"], after: ["system-prompt"] });
+  assert.deepEqual(got.hook, { before: ["system-message"], after: [] });
+  assert.deepEqual(retention([start, { system: marks.summary, messages: [prompt(marks.next)] }]).hook, got.hook);
 });
 
 test("a recalled excerpt of a prompt does not prove that its whole text survived", () => {
