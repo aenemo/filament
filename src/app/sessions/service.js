@@ -4569,7 +4569,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
               };
               const self = agentFailed ? null : agentWay?.writer || null;
               compacted = await compactor.run({ ...ours, self, fallback: !held && !self });
-              if (self && !operation?.attempted && !compacted.ok && !live.cancel.signal.aborted && !skip.aborted) {
+              if (self && !operation?.attempted && !compacted.ok && !compacted.refusal && !live.cancel.signal.aborted && !skip.aborted) {
                 agentFailed = compacted.error;
                 compacted = await compactor.run(ours);
               }
@@ -7933,7 +7933,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           };
           r = await compactor.run({ ...ours, self: agentFailed ? null : room?.writer || null });
           // A way named for this once is that way or none (the bug report's L29): a Self that failed says why.
-          if (room?.writer && !transfer?.attempted && way !== "self" && !agentFailed && !r.ok && r.status !== 409) {
+          if (room?.writer && !transfer?.attempted && way !== "self" && !agentFailed && !r.ok && !r.refusal && r.status !== 409) {
             agentFailed = r.error;
             r = await compactor.run(ours);
           }

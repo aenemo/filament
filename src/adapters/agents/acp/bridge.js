@@ -25,6 +25,7 @@ import { SETTINGS_UNREAD } from "../../../core/redact.js";
 import { agentArgs, agentFollowsInTurn, agentKey, agentLaunchEnv, agentTitle, catalogueSignIn, confirmedOf, pagesRefused, signInAdvice } from "../../../core/catalogues.js";
 import { accountRecord, agyEveryModel, agyIdentity, claudeExtra, claudeIdentity, claudeUsageExtra, claudeUsageWindows, claudeWindow, mergeWindows, sameIdentity } from "../../../core/agent-limits.js";
 import { classifyFailure, saysSignedOut } from "./failures.js";
+import { SummaryRefusal } from "../../../core/failure.js";
 import { flattenMessages, isUserTurn, textOf } from "../../../core/wire/flatten.js";
 import { conversationKey } from "../../../core/conversation.js";
 import { tookWords } from "../../../core/routines.js";
@@ -4459,6 +4460,7 @@ export class AcpBridge extends TurnBridge {
       if (reader.apiError()) notes.push(`acp: Claude met an API error while it wrote the summary: ${reader.apiError()}`);
       // What the summary cost is its own, booked with it: the session's next turn counts its own from the figure it left.
       if (!fork && typeof reader.cost() === "number") this.#countFrom(proc, sid, reader.cost());
+      if (res?.stopReason === "refusal") throw new SummaryRefusal({ category: null, explanation: null }, null, null, agentTitle(upstream));
       return { text: reader.text(), how: fork ? "fork" : "session", usage: turnUsage([res], [], readProfile(proc.initResult, confirmedOf(upstream))).usage };
     } catch (e) {
       // A fork the agent lost is the fork's alone: the session it was forked from lives on.

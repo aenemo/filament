@@ -1473,7 +1473,7 @@ async function handle(m) {
       while (Date.now() < reading) { await askClient("fs/read_text_file", { sessionId, path: join(s.cwd, "README.md") }); await new Promise((r) => setTimeout(r, 100)); }
       notify(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "<analysis>Going through it.</analysis>\n" } });
       notify(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `<summary>The session heard: ${s.prompts.slice(0, -1).join(" | ")}</summary>` } });
-      return reply({ stopReason: "end_turn", usage: { inputTokens: 5, outputTokens: 40, cachedReadTokens: 900, cachedWriteTokens: 0, totalTokens: 945 } });
+      return reply({ stopReason: process.env.FAKE_ACP_SUMMARY_REFUSE ? "refusal" : "end_turn", usage: { inputTokens: 5, outputTokens: 40, cachedReadTokens: 900, cachedWriteTokens: 0, totalTokens: 945 } });
     }
     const say = (sid, kind, words, msg) => notify(sid, { sessionUpdate: kind, content: { type: "text", text: words }, ...(claude ? { messageId: msg } : {}) });
     const named = (name, extra = {}) => (claude ? { _meta: { claudeCode: { toolName: name }, ...extra } } : Object.keys(extra).length ? { _meta: extra } : {});

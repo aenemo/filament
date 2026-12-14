@@ -551,11 +551,13 @@ describe("through the app", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           agent("ag"),
+          agent("declines", { FAKE_ACP_SUMMARY_REFUSE: "1" }),
           agent("fails", { FAKE_ACP_SUMMARY_FAIL: "1" }),
           agent("cc", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CONFIG: "1", FAKE_ACP_SUMMARY_TRIES: "1", FAKE_ACP_SUMMARY_HOOKS: "1" }),
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
         ];
         cfg.routes = [
+          { match: "declines/*", upstream: "declines", upstreamModel: "{1}", enabled: true },
           { match: "ag/*", upstream: "ag", upstreamModel: "{1}", enabled: true },
           { match: "fails/*", upstream: "fails", upstreamModel: "{1}", enabled: true },
           { match: "cc/*", upstream: "cc", upstreamModel: "{1}", enabled: true },
@@ -608,6 +610,26 @@ describe("through the app", () => {
     const op = ops.find((/** @type {any} */ o) => o.detail?.chainId === id);
     const d = op?.detail || {};
     assert.deepEqual([d.how, d.inputTokens, d.outputTokens, d.cacheReadTokens, d.cacheWriteTokens], ["agent-fork", 5, 40, 900, 0], "what the summary cost, mostly read from the agent's cache");
+  });
+
+  test("an ACP summary refusal overrides partial text and cannot silently switch a chosen writer", async () => {
+    const id = await open("declines/fake-a", { writer: "session" });
+    await say(id, "one ~holds 1000");
+    await say(id, "two ~holds 5000");
+    const asked = up.received.length;
+    const compact = await shim.api(`/api/sessions/${encodeURIComponent(id)}/compact`, { method: "POST", body: {} });
+    assert.equal(compact.status, 502);
+    assert.match((await compact.json()).error, /declined the summary/);
+    assert.equal(up.received.length, asked);
+    assert.equal(forks("declines").length, 1);
+
+    const next = await open("declines/fake-a", { writer: "session" });
+    await say(next, "one ~holds 1000");
+    await say(next, "two ~holds 180000");
+    const { rec } = await say(next, "three");
+    assert.match(rec.changes.join("\n"), /declined the summary/);
+    assert.equal(up.received.length, asked);
+    assert.equal(forks("declines").length, 2);
   });
 
   test("an agent that cannot write it: Filament makes room on its copy, and says why", async () => {
