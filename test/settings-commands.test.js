@@ -14,7 +14,8 @@ import { flatten } from "../src/services/session-settings.js";
 import { parseSettingsCommand } from "../src/app/commands/parse.js";
 import { settingsSetReply, settingsListReply } from "../src/app/commands/settings.js";
 import { parseKnobText, formatKnobText, knobByName } from "../src/services/session-settings.js";
-import { startApp, fakeUpstream } from "./helpers/app.js";
+import { startApp, anthropicReply } from "./helpers/app.js";
+import { countedUpstream } from "./helpers/counted-upstream.js";
 
 describe("Phase 2B: the value grammar and name matching (D10/D9)", () => {
   test("parseKnobText for every type and edge case; formatKnobText round-trips", () => {
@@ -239,7 +240,7 @@ describe("Phase 2B: the commands through the real pipeline", () => {
  */
 async function harnessChat({ leftOut = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), "filament-2b-harness-"));
-  const up = await fakeUpstream();
+  const up = await countedUpstream(call => call.kind === "anthropic" ? anthropicReply("MODEL ANSWER", { model: call.body.model }) : undefined);
   const shim = await startApp({
     memory: leftOut,
     configure: (cfg) => {

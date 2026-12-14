@@ -433,8 +433,11 @@ describe("the popover as a browser shows it (V4-D211 to V4-D214)", () => {
     assert.equal(textOf(now), "≈30|%|60K of 200K", "the big number carries the ≈; the tokens under it do not say it again");
     assert.equal(now.attrs.title, "The agent's own count as of its newest model call, and what it has written since. Its count at the turn's end replaces it.");
     assert.doesNotMatch(textOf(running), /The agent's own count/);
-    const loop = popover({ live: { facts: loopFacts(64_000), streaming: true, liveHeld: 70_000 } }).draw();
-    assert.equal(byClass(loop, "inst-meter-head").attrs.title, "An estimate while the turn runs — the loop's own measure of what it sends. The provider's exact count replaces it when the turn ends.");
+    const current = popover({ live: { facts: loopFacts(64_000), streaming: true, liveHeld: 70_000 } });
+    assert.match(String(current.spec.title?.()), /provider.*count for unchanged history/);
+    assert.doesNotMatch(String(current.spec.title?.()), /exact count lands/);
+    const loop = current.draw();
+    assert.equal(byClass(loop, "inst-meter-head").attrs.title, "Filament estimates new material and uses the provider’s count for unchanged history when available.");
     assert.doesNotMatch(textOf(loop), /An estimate while the turn runs/);
     // Nothing counted: the words take the number's place; the note says when a count comes.
     const none = popover({ agent: true, live: { estimate: 4000 } }).draw();

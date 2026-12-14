@@ -5,6 +5,7 @@
 // now and Fold now, the card that asks before a message, a typed /compact — and Stop and compact's wait, which ends
 // with the turn's lock and may find the turn paused rather than stopped. A compaction being written when a question
 // is asked writes nothing.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -41,7 +42,7 @@ describe("a compaction while a question waits for the person's answer", () => {
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-compact-asking-"));
     writeFileSync(join(root, "notes.txt"), "hello\n");
-    up = await fakeUpstream(async (call) => brain(call));
+    up = await countedUpstream(async (call) => brain(call));
     shim = await startApp({
       memory: true,
       configure: (cfg) => {

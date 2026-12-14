@@ -202,6 +202,6 @@ describe("the composer after a stop (source contract: the page boots a DOM at im
     // Said once, on the big number (HarnessV4_Tasks U3, V4-D212): windowFace's text, which the popover's number reads.
     assert.match(ctx, /const approx = l\.streaming \|\| fig\.estimated \? "≈" : "";/);
     assert.match(ctx, /drawIn\(num, kids\(\[share \? pctText\(\)\.replace\("%", ""\)/);
-    assert.match(ctx, /The provider's exact count replaces it when the turn ends\./);
+    assert.match(ctx, /Filament estimates new material and uses the provider’s count for unchanged history when available\./);
   });
 });

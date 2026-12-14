@@ -2,6 +2,7 @@
 // command's own turn — one row, learned from first, undoable until the next message, answered with the compactor's
 // note. Typed by an outside client it is the client's own message: it goes to the client's model and Filament writes
 // no compaction (the owner's rule of 10-31: an outside client gets a plain proxy plus memory).
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -26,7 +27,7 @@ describe("/compact where Filament composes the turn: Compact now, by the session
   /** @type {any} */ let shim;
   /** @type {any} */ let up;
   before(async () => {
-    up = await fakeUpstream(async (/** @type {any} */ call) =>
+    up = await countedUpstream(async (/** @type {any} */ call) =>
       isLearnCall(call) ? anthropicReply(JSON.stringify({ title: "Two turns", state: { summary: "two turns" }, turns: [], items: [] }), { model: "m-1" }) : isSummaryCall(call) ? anthropicReply("SUMMARY: turn one, condensed.", { model: "m-1" }) : replyTo(call),
     );
     shim = await startApp({

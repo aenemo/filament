@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SummaryRefusal } from "../src/core/failure.js";
 import { MemoryService } from "../src/memory-service.js";
 import { defaultsOf, RULES } from "../src/core/schema.js";
 import { DEFAULT_OUTPUT_TOKENS, estimateTokens, replyHeadroom } from "../src/core/tokens.js";
@@ -106,7 +107,8 @@ test("includeUsage: the call's billed usage; a count the route did not report st
 test("a call its provider declines fails in the provider's words, never as an empty answer", async () => {
   const d = await door(() => ({ ...said("Not this"), stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber", explanation: "No." } }));
   try {
-    await assert.rejects(d.svc.callModel({ system: "s", user: "u", model: "roomy-model", purpose: "compact" }), /roomy-model: the model's provider declined to answer \(cyber\): No\./);
+    await assert.rejects(d.svc.callModel({ system: "s", user: "u", model: "roomy-model", purpose: "compact" }), { constructor: SummaryRefusal, message: "roomy-model: the provider declined the summary (cyber): No." });
+    await assert.rejects(d.svc.callModel({ system: "s", user: "u", model: "roomy-model", purpose: "recall" }), /roomy-model: the model's provider declined to answer \(cyber\): No\./);
   } finally {
     d.close();
   }

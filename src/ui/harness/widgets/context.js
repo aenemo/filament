@@ -545,6 +545,7 @@ export function contextWidget(ctx, io = {}) {
 
   /** The room before the line, in the words a person would use: the pill's title, and the popover's sentence where it
    *  draws no line (no window known, no line, nothing counted yet). */
+  const loopEstimate = "Filament estimates new material and uses the provider’s count for unchanged history when available.";
   const roomSentence = () => {
     const f = figure();
     const wf = facts();
@@ -856,7 +857,7 @@ export function contextWidget(ctx, io = {}) {
       // How the figure is counted, as its title; what changes what to do stays a note below (V4-D212).
       const said = agent() ? agentNote(l, f) : null;
       headEl.setAttribute("title", said ? said.how : l.streaming || f.estimated
-        ? "Filament estimates new material and uses the provider’s count for unchanged history when available."
+        ? loopEstimate
         : f.known ? "The provider’s latest input count includes cache reads and writes." : "");
       // The fill: each part its share of the WINDOW, in its legend's color, so the empty track is the room left; with
       // nothing itemised, one fill in the tone's color is the held figure.
@@ -1056,7 +1057,7 @@ export function contextWidget(ctx, io = {}) {
           : "Context: nothing counted yet — the agent counts its context after its first model call";
       const est = f.known && !f.estimated ? "" : " (estimate)";
       const hedge = !live().streaming ? ""
-        : !agent() ? " — the loop's measure while the turn runs; the exact count lands when it ends"
+        : !agent() ? " — " + loopEstimate
         : Number(live().liveHeld) > 0 ? " — the agent's count as it works; its count at the turn's end replaces it"
         : " — where its last turn ended; its count for this turn arrives as it works";
       return wf.window

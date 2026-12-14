@@ -562,7 +562,7 @@ export class MemoryService {
     const declined = declinedOf(j);
     if (declined && purpose === "compact") {
       const id = r.headers.get("x-filament-request-id");
-      throw new SummaryRefusal(declined, id, id ? this.records?.byId.get(id)?.cost ?? null : null);
+      throw new SummaryRefusal(declined, id, id ? this.records?.byId.get(id)?.cost ?? null : null, mdl);
     }
     if (declined) throw new Error(`${mdl}: ${declinedSaid(declined)}`);
     if (purpose === "estimate" && j.stop_reason && j.stop_reason !== "end_turn")

@@ -3,6 +3,7 @@
 // harness chat goes back to before one of the person's messages — files and conversation, the conversation alone, or
 // the files alone — each file the chat's agents changed from that turn on back to how it was before, the turns kept as
 // a rewound line, and Undo puts both back until the next message. Against a throwaway repository under the temp folder.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -42,7 +43,7 @@ describe("rewind in place, against a real Filament", () => {
     writeFileSync(join(root, "c.txt"), "keep\n");
     run(root, ["add", "."]);
     run(root, ["commit", "-q", "-m", "init"]);
-    up = await fakeUpstream(async (call) => {
+    up = await countedUpstream(async (call) => {
       if (call.kind !== "anthropic") return undefined;
       if (!call.body?.tools?.length) return anthropicReply("A rewind chat", { model: "brain-model" });
       calls.push(call);

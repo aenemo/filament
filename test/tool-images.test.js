@@ -3,6 +3,7 @@
 // (the estimate, the Anthropic → OpenAI and Responses → Chat translations); `read` and an MCP tool show one; a model
 // that refuses images has them withdrawn once and is told so; a session's history keeps the image as it keeps one the
 // developer attached — until a fold (or compaction) leaves a placeholder.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -366,7 +367,7 @@ test("a session's history keeps a read image as it keeps an attached one; a fold
   let round = 0;
   /** @type {string[]} */
   const bodies = [];
-  const up = await fakeUpstream(async (call) => {
+  const up = await countedUpstream(async (call) => {
     if (call.method === "GET") return { json: { data: [{ id: "m-1", type: "model", display_name: "m-1" }], has_more: false } };
     bodies.push(JSON.stringify(call.body));
     round++;

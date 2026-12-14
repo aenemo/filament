@@ -3,12 +3,13 @@
 // loop). The transcript a writer model reads cut every note to 500 characters, the developer's own messages among them,
 // and every result to 1,000, a sub-agent's report among them: a summary written from it lost what they said past the
 // cut. Bulk — a file read, a command's output — is still cut.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { startApp, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 
 /** @param {any} b */
@@ -30,7 +31,7 @@ const MESSAGE = `please keep the old file names; ${"the reason is the deploy scr
 before(async () => {
   root = mkdtempSync(join(tmpdir(), "filament-keep-words-"));
   for (const f of ["a", "b", "c"]) writeFileSync(join(root, `${f}.txt`), `MARKER-${f.toUpperCase()} ${"words ".repeat(3000)}TAIL-OF-${f.toUpperCase()}`);
-  up = await fakeUpstream(async (/** @type {any} */ call) => {
+  up = await countedUpstream(async (/** @type {any} */ call) => {
     const b = call.body || {};
     if (sysOf(b).includes("compaction summaries")) {
       transcripts.push(JSON.stringify(b.messages));

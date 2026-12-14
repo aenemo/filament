@@ -3,6 +3,7 @@
 // (Compact now, the line) on native sessions; a client's (its own summary) on a client's conversation. /autofit's
 // door is in autofit.test.js, where its window is sized. One fake provider answers the loop's turns, the compaction
 // summaries and the learning model, which files the user's rule on the turn that said it.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, before, after, describe } from "node:test";
 import assert from "node:assert/strict";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
@@ -36,7 +37,7 @@ let shim;
 /** What each learning call was given to read, in order. @type {string[]} */
 const learned = [];
 before(async () => {
-  up = await fakeUpstream((call) => {
+  up = await countedUpstream((call) => {
     const model = String(call.body?.model || "m-1");
     const say = (/** @type {string} */ text) => anthropicReply(text, { model, usage: { input_tokens: 10, output_tokens: 5 } });
     if (isLearnCall(call)) {

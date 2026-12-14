@@ -2,6 +2,7 @@
 // proactively when the window is known, not reactively after a refusal, not by a local 413. The stage observes
 // (rec.context on every request); the person drives with /autofit (the manual, fit-aware compact: the smallest
 // prefix of oldest turns that holds the margin, verified by recomposing).
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, before, after, describe } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -560,7 +561,7 @@ describe("/autofit typed in the harness chat", () => {
   /** @param {any} m */
   const textOf = (m) => (typeof m?.content === "string" ? m.content : (m?.content || []).filter((b) => b?.type === "text").map((b) => b.text).join(""));
   before(async () => {
-    up = await fakeUpstream(async (call) => {
+    up = await countedUpstream(async (call) => {
       const summary = isSummaryCall(call);
       // The provider's own rule: a prompt still carrying turn one's words verbatim is past the window.
       if (!summary && JSON.stringify(call.body?.messages || []).includes(HEAVY))

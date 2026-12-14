@@ -1,10 +1,11 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mockTimers } from "./helpers/clock.js";
 import { withSummaryClock } from "../src/core/summary-clock.js";
 
 test("a summary's clock resets on each chunk and stops only a silent writer", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  mockTimers(t.mock.timers, { apis: ["setTimeout"] });
   const stop = new AbortController();
   const states = [];
   const stalled = withSummaryClock(stop.signal, async (signal, received) => {

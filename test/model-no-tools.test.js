@@ -4,6 +4,7 @@
 // listing does (OpenRouter's `supported_parameters`, Mistral's `capabilities.function_calling`); nobody saying is not
 // a no. Filament's own agent then runs it in words only, memory offers it none of its tools,
 // the harness's picker says "No tools", and a client's own tools still go as the client sent them.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -170,7 +171,7 @@ describe("Filament's own agent on a model that takes none", () => {
   let bodies = [];
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-notools-loop-"));
-    up = await fakeUpstream(async (call) => {
+    up = await countedUpstream(async (call) => {
       if (call.kind !== "anthropic") return undefined;
       bodies.push(call.body);
       return anthropicReply("", { model: call.body.model, stop: "end_turn", blocks: [{ type: "text", text: "In words." }], usage: { input_tokens: 30, output_tokens: 4 } });

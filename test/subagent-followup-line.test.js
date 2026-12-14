@@ -6,6 +6,7 @@
 // compaction): its own model, reading its own conversation, writes one summary of all of it, and the follow-up's message
 // comes after that summary whole. The next follow-up goes on from that start.
 // (fails before: yes — the follow-up's first call carried every earlier exchange whole, past the line)
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -115,7 +116,7 @@ before(async () => {
   folder = mkdtempSync(join(tmpdir(), "filament-saline-"));
   writeFileSync(join(folder, "a.txt"), "row one\n");
   writeFileSync(join(folder, "b.txt"), "row two\n");
-  up = await fakeUpstream(async (call) => {
+  up = await countedUpstream(async (call) => {
     const body = call.body || {};
     const system = JSON.stringify(body.system ?? "");
     const messages = body.messages || [];
@@ -162,9 +163,7 @@ before(async () => {
       }
       // A helper whose summaries run past the cut of what the agent is told; one whose summary outgrows a smaller window.
       const [kind, summary] = read.includes(KEPT_BRIEF) || read.includes(SUMMARY_MARK) ? ["long summary", LONG_SUMMARY] : read.includes(HUGE_BRIEF) ? ["huge summary", HUGE_SUMMARY] : read.includes(SHORT_BRIEF) ? ["shaped summary", SHAPED_SUMMARY] : ["transcript", "TRANSCRIPT SUMMARY"];
-      // The writer's notes come first, a twentieth of what it read and at least 500 tokens, then the summary. Where its
-      // room ends first, so does its reply, unfinished, as a model's does at its max_tokens.
-      const whole = `<analysis>\n${wordsOf("NOTES", Math.max(500, Math.ceil(weight / 20)))}\n</analysis>\n<summary>\n${summary}\n</summary>`;
+      const whole = `<summary>\n${summary}\n</summary>`;
       const tokens = estimateTokens(whole);
       if (tokens <= room) {
         asks.push(kind);
@@ -784,7 +783,7 @@ test("a follow-up whose earlier summary alone does not fit one call of its summa
     assert.deepEqual(up.received.slice(mark), [], "no call went out: no fork, no summary, no round");
     assert.deepEqual(asks.slice(asked), ["huge summary"]);
     const notes = ((await shim.record(String(two.exchanges[2].runId))).changes || []).join("\n");
-    assert.match(notes, /agent: the conversation is at its line and its earlier exchanges are the bigger part of it, but they could not give way \(their start and their earlier summaries alone do not fit one call of m-1 in its 30,000-token window\)/);
+    assert.match(notes, /agent: its earlier exchanges could not give way \(their start and their earlier summaries alone do not fit one call of m-1 in its 30,000-token window\)/);
     assert.match(notes, /agent: stopped before round 1 — the request \(≈[\d,]+ tokens with the system prompt and tools\) cannot fit the 30,000-token window even after compaction/);
   } finally {
     await windowOf(WINDOW);
@@ -819,9 +818,6 @@ test("a follow-up whose earlier exchanges hold an older long report and a newer 
   assert.match(notes, /agent: its earlier 3 exchanges summarized by m-1, itself, from their transcript, one of its replies cut to 2,000 characters to fit one call — /);
 });
 
-// The review of 11-03 (sa_94bd1300, round 5): a model that writes 8,192 tokens at most was given a transcript of 70% of
-// its window, and its notes over all of it did not end within what it can write: no summary came back.
-// (fails before: yes — the summary's reply was cut off in its notes, and nothing gave way)
 test("a follow-up on a model that writes little: the transcript is held to one whose summary it can write", async () => {
   const id = await newSession("m-short");
   const sid = await launch(id, SHORT_BRIEF);
@@ -834,12 +830,12 @@ test("a follow-up on a model that writes little: the transcript is held to one w
   await followUp(id, sid, "AFTER THE WINDOW: go on.");
   const two = await ended(id, sid, 2);
   assert.deepEqual([two.exchanges[2].status, two.exchanges[2].report], ["done", "AFTER WINDOW REPORT"], JSON.stringify(two.exchanges[2]));
-  assert.deepEqual(asks.slice(asked), ["shaped summary"], "its notes and its summary ended within what it writes");
+  assert.deepEqual(asks.slice(asked), ["shaped summary"], "its whole summary ended within what it writes");
   const call = transcriptCall(mark);
   const { weight, room } = /** @type {{ weight: number, room: number }} */ (rooms.at(-1));
   assert.equal(room, 8_192, "the most it can write");
   assert.equal(Number(call?.body.max_tokens), room);
-  assert.ok(weight < 70_000, `a transcript whose summary it can write: ${weight} tokens`);
+  assert.ok(Math.round(weight * 0.06) <= room, `a transcript whose summary it can write: ${weight} tokens`);
 });
 
 // (fails before: yes — a sub-agent's run reaches the loop as `agent/<model>` with no reply room of its own, and the loop

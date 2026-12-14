@@ -215,14 +215,11 @@ run inside the draft.
   Under **How earlier turns are kept**, `context.compaction` sets **Your line** (`thresholdPercent`, 85%),
   **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).
   `context.results` controls tool outputs.
-- Filament checks its own loop before each round using the latest matching provider count, including cache
-  reads and writes. **≈** marks estimates. It aims for half the line, summarizing older rounds and making room
-  in completed turns together when needed. After 90 seconds of silence a cache fork gives way to the transcript
-  writer. A provider refusal stops that summary without another call. The run records the reason and any
-  charge. If needed the loop clears older results, keeps the newest round and checks again. The transcript
-  and `filament chat` on stderr say what changed or why the request still reached the line.
-- Settings › Experimental defaults to Recommended. Enable **Ask before compacting** for the choice of same
-  model, side model, instant fold or agent compaction, then **Compact and send** or **Not now**.
+- Each round uses provider counts plus estimates (≈) for additions. History and rounds can shrink together
+  to half the line. After 90s of silence a transcript replaces the fork. Refusals stop retries and record
+  any charge. The newest round stays. See the transcript or `filament chat` stderr.
+- Settings › Experimental › **Ask before compacting** offers same model, side model, instant fold or
+  agent compaction, then **Compact and send** or **Not now**.
 - **Back after a break** (`context.compaction.resumeQuestion`) asks before a cold cache reads the chat again at
   full price. *Send as it is* skips compaction.
 - **After an update** (`context.compaction.changeQuestion`) asks *Update the session before this message?*
@@ -237,11 +234,9 @@ run inside the draft.
 
 ## Common questions
 
-- **"It keeps asking me"**: the chat's mode (the chip), **Always allow in this project**, or New chats start in.
-- **"My message didn't send"**: it is past the line; answer the card.
-- **"Where are the edits?"**: Changes, or Outputs for files outside git. Filament never commits.
-- **"I want this off main"**: **Move to a worktree…**, or Works in › A new worktree at the start.
-- **"Go back"**: `/rewind`, or Esc twice in an empty box.
-- **"Stop it now"**: **Stop**, then **Force stop** if it holds; Esc stops nothing.
+- Repeated asks: check the mode chip, **Always allow in this project** and New chats start in.
+- Past the line: answer the card. Edits: Changes (Outputs outside git). Filament never commits.
+- Off main: **Move to a worktree…**, or start in one under Works in.
+- Go back: `/rewind` or Esc twice in an empty box. To stop use **Stop**, then **Force stop** if needed.
 - **"My message is stuck over the box"**: the queue paused (a stop, a failure, a question): **Continue**.
 - **"Where did my old chat go?"**: archived (Settings › Archived chats, **Unarchive**).

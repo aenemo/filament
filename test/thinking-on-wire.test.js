@@ -2,12 +2,13 @@
 // an OpenAI-format upstream never receives (the translation drops them all), or an unsigned one an Anthropic-format
 // upstream never receives (the shaping drops them), costs nothing in the window's measure. The bench's second run
 // found the measure counting them: 191K "of the window" while GLM was sent 10K a call.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp, fakeUpstream, anthropicReply, openaiReply } from "./helpers/app.js";
+import { startApp, anthropicReply, openaiReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 import { estimateBodyParts, estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 import { thinkingOnWire } from "../src/core/routing.js";
@@ -99,7 +100,7 @@ describe("the loop on an OpenAI-format upstream: a long turn that thinks hard ke
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-thinking-root-"));
     writeFileSync(join(root, "a.txt"), "the file's words\n");
-    up = await fakeUpstream(async (call) => brain(call));
+    up = await countedUpstream(async (call) => brain(call));
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [

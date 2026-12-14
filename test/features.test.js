@@ -2,6 +2,7 @@
 // HarnessV2 Phase 6 (§10.6) — the Feature board and replay-compare: the board pure over a config, a request ring, an
 // archive and a session's truth; then end to end — a native session's last turns replayed on a copy under other settings,
 // followed through its run, the two sides' numbers in the summary, the original untouched.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -114,7 +115,7 @@ describe("replay-compare — end to end", () => {
   let calls = 0;
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-replay-"));
-    up = await fakeUpstream(async (call) => {
+    up = await countedUpstream(async (call) => {
       calls++;
       const last = String(call.body?.messages?.at(-1)?.content || "");
       return anthropicReply(`answer to "${last.slice(0, 30)}" (${call.body.messages.length} messages)`, { model: "brain-model", usage: { input_tokens: 10 * call.body.messages.length, output_tokens: 8 } });

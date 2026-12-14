@@ -6,6 +6,7 @@
 // what a prompt carries once it goes out: a turn stopped before then leaves the next to seed it, or to catch it up
 // (the bug report's L21), and a restart keeps what it heard. Each bridge against its fake, memory's budget, then the
 // switch through the app.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -559,7 +560,7 @@ describe("through the app: a switch into an agent", () => {
     mkdirSync(projDir);
     writeFileSync(join(projDir, "README.md"), "hello agent\n");
     // The model the chat starts on, and the compaction's writer.
-    up = await fakeUpstream(() => anthropicReply(SUMMARY, { model: "m-1", usage: { input_tokens: 10, output_tokens: 5 } }));
+    up = await countedUpstream(() => anthropicReply(SUMMARY, { model: "m-1", usage: { input_tokens: 10, output_tokens: 5 } }));
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [

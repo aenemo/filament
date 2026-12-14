@@ -7,6 +7,7 @@
 // what reached the agent; its own compaction outside a turn and Filament's summary of its chat each bring the list back;
 // Filament's own loop says at a turn's start a change it was told of that went. The block after a summary is
 // still-open.test.js's.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -474,7 +475,7 @@ describe("through the app", () => {
     mkdirSync(join(root, "cxticks"));
     process.env.FAKE_SDK_LOG = join(root, "sdk.jsonl");
     // Filament's own model: a summary when one is asked for, else a long answer, so a summary leaves the chat smaller.
-    up = await fakeUpstream((call) => {
+    up = await countedUpstream((call) => {
       const asked = JSON.stringify(call.body || {});
       const summary = asked.includes("compaction summaries") || /summar/i.test(JSON.stringify(call.body?.messages?.at(-1) || ""));
       if (!summary && refuseNext) {

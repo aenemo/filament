@@ -4,6 +4,7 @@
 // carry none of theirs; the agent loads what it needs on demand). Before, its text went in as a `## Skill:` section of
 // the system prompt for that turn alone, so the provider wrote the whole chat to its cache twice; then it rode the
 // message whole.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -28,7 +29,7 @@ describe("a tagged skill is the agent's to load: nothing rides the message, and 
   const bare = (x) => JSON.parse(JSON.stringify(x, (k, v) => (k === "cache_control" ? undefined : v)));
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-skill-message-"));
-    up = await fakeUpstream(async (c) => {
+    up = await countedUpstream(async (c) => {
       if (c.kind !== "anthropic") return undefined;
       if (!(c.body?.tools || []).length) return anthropicReply("A title", { model: "brain-model" });
       // The agent loads the skill its message tags, once, then answers.

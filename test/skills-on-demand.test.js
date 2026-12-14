@@ -5,6 +5,7 @@
 // skills by words — the Library's off here named and marked —; a skill's text is read when it is loaded; and any
 // skill of the Library loads by its name, on demand, turning nothing on — a $<name> in the person's message names one
 // for the agent to load (the owner's of 11-07: on is the prompt's list, a tag is loaded on demand).
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -173,7 +174,7 @@ describe("skills on demand through Filament", () => {
   let brain = () => undefined;
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-skills-demand-"));
-    up = await fakeUpstream(async (call) => brain(call));
+    up = await countedUpstream(async (call) => brain(call));
     shim = await startApp({
       memory: true,
       configure: (cfg) => {

@@ -376,7 +376,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * @property {(() => { id: string, command: string }[]) | null} [shellsRunning]  a sub-agent's own background commands
  *   that still run: said once each as its turn would end (`shellsReminder`, the friction of 11-09), since their ends go
  *   to whoever launched it once its run is over — null for an agent whose chat a command's end wakes
- * @property {((convo: any[], round: () => number, weigh: () => number, work: () => any[]) => void) | null} [expose]  hands
+ * @property {((convo: any[], round: () => number, weigh: (fork?: boolean) => number, work: () => any[]) => void) | null} [expose]  hands
  *   the live conversation and the round counter over once — for a fork of the loop's request as it stands (the spawn
  *   widget's Enhance) and for the developer's sub-agent marks on the turn's timeline, and by a sub-agent's own run to its
  *   registry, where its edit cards read their changes; the loop never reads anything back from them. `weigh`: what the
@@ -1001,7 +1001,7 @@ async function loopTurn(a, ctl) {
     const got = new Map(roundResults.map((r) => [r?.tool_use_id, r]));
     return [...work, { role: "user", content: [...uses.map((/** @type {any} */ u) => got.get(u.id) || { type: "tool_result", tool_use_id: u.id, content: STILL_RUNNING }), ...saidBeside(uses)] }];
   };
-  a.expose?.(convo, () => round, () => weighNow(), workSoFar);
+  a.expose?.(convo, () => round, fork => weighNow(fork), workSoFar);
 
   /**
    * The gate's verdict under the rules that cover the call (`ruled`), with the record's line when a rule reaches only
@@ -2231,7 +2231,7 @@ async function loopTurn(a, ctl) {
     a.compact && (a.compact.usable > 0 || a.compact.window > 0) ? measureConvo(a.compact) : null;
   /** What the request as it stands carries, on the line's scale, whether or not a window is known: what a fork of it
    *  copies (`expose`), weighed against the fork's own line. */
-  const weighNow = () => measureConvo(a.compact);
+  const weighNow = (fork = false) => fork ? estimateConvo(a.compact) : measureConvo(a.compact);
   /**
    * What refuses a call a pre-tool hook rewrote as it refuses any call, in words that say the hook rewrote it: a worker's
    * fence, and the session's read-only mode. → the refusal's words, which follow the rewrite's, and its why for the

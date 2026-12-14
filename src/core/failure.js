@@ -148,9 +148,9 @@ export const declinedOf = (reply) =>
 
 /** A refused summary must bypass every other writer of the same prompt. */
 export class SummaryRefusal extends Error {
-  /** @param {{ category: string | null }} declined @param {string | null} requestId @param {number | null} [cost] */
-  constructor({ category }, requestId, cost = null) {
-    super(`the provider declined the summary${category ? ` (${category})` : ""}`);
+  /** @param {{ category: string | null, explanation?: string | null }} declined @param {string | null} requestId @param {number | null} [cost] @param {string} [model] */
+  constructor({ category, explanation }, requestId, cost = null, model = "") {
+    super(`${model ? `${model}: ` : ""}the provider declined the summary${category ? ` (${category})` : ""}${explanation ? `: ${explanation}` : ""}`);
     this.refusal = { category, requestId, cost, message: this.message };
   }
 }

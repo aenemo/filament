@@ -4,6 +4,7 @@
 // shown about it that do you wanna update the session with latest stuff that is added or want to continue with current
 // one"). In the loop every request sends them as they stand, so a warm cache would be written whole again; a coding
 // agent's session that goes on can keep what it already loaded in its old form. Send as it is goes on, and the chat keeps the new print.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -53,7 +54,7 @@ describe("a chat of the loop", () => {
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-prefix-changed-"));
     // Its replies read the cache: a warm one, for five minutes after a turn.
-    up = await fakeUpstream(async (c) => (c.kind === "anthropic" ? anthropicReply((c.body?.tools || []).length ? "ok" : "A title", { model: "brain-model" }) : undefined));
+    up = await countedUpstream(async (c) => (c.kind === "anthropic" ? anthropicReply((c.body?.tools || []).length ? "ok" : "A title", { model: "brain-model" }) : undefined));
     shim = await startApp({
       memory: true,
       configure: (cfg) => {

@@ -6,6 +6,7 @@
 // read), and its run (the left bar's model, a `switched` mark at the round, read again after a restart). The next turn
 // on the model it ended on asks no switch question; one on a third model offers the summary of the model that answered
 // last, from its cache, read off that model's own rounds after a restart too.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -199,7 +200,7 @@ describe("through the app: a turn that took another model, and the turns after i
   let c = { app: null, at: "" };
   before(async () => {
     root = folder();
-    up = await fakeUpstream(answers(() => c));
+    up = await countedUpstream(answers(() => c));
     shim = await startApp({ memory: true, environment: TEST_ENVIRONMENT, configure: (cfg) => configure(cfg, root, up.url) });
   });
   after(async () => {
@@ -264,7 +265,7 @@ test("after a restart, the card reads the cache of the model that answered last 
   const root = folder();
   /** @type {{ app: Awaited<ReturnType<typeof startApp>> | null, at: string }} */
   let c = { app: null, at: "" };
-  const up = await fakeUpstream(answers(() => c));
+  const up = await countedUpstream(answers(() => c));
   const first = await startApp({ memory: true, keep: true, environment: TEST_ENVIRONMENT, configure: (cfg) => configure(cfg, root, up.url) });
   /** @type {Awaited<ReturnType<typeof startApp>> | null} */
   let second = null;

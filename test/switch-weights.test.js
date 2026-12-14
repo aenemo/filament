@@ -7,6 +7,7 @@
 // model on the same engine, what the turn carries to it and whether that fits under its line, else who writes the
 // summary that makes room; a move to another engine, the question the next turn's start would ask, each form of the
 // copy weighed with the running turn in it, and what the model that answered last can write first.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -115,7 +116,7 @@ describe("through the app: what a switch made while the turn runs weighs", () =>
     gate2 = join(root, "step-gate-2");
     for (let i = 1; i <= 4; i++) writeFileSync(join(root, `big${i}.txt`), `BIG-${i} ${"z ".repeat(12000)}`);
     let read = 0;
-    up = await fakeUpstream(async (/** @type {any} */ call) => {
+    up = await countedUpstream(async (/** @type {any} */ call) => {
       const b = call.body;
       if (call.kind !== "anthropic") return undefined;
       if (!(b.tools || []).length) return anthropicReply("A title", { model: b.model });

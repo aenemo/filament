@@ -1,6 +1,7 @@
 // filament_recall across a fold in the middle of a turn (HarnessV4_Tasks C33; the owner's rules of 10-31: prompt
 // caching stays intact). The tool rides every request of Filament's own chats, so a fold of the earlier turns while the
 // turn runs changes the messages and leaves the tools section as it was.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -24,7 +25,7 @@ before(async () => {
   // The tools and the system prompt weigh about 25K of it: the third turn opens near 41K and its read takes it near 49K,
   // the line between with room on both sides (at 80K it stood under the turn's start once the thread tool came).
   for (const name of ["one", "two", "three"]) writeFileSync(join(root, `${name}.txt`), Array.from({ length: 2400 }, (_, i) => `${name} line ${i}: some words to read`).join("\n"));
-  up = await fakeUpstream(async (call) => brain(call));
+  up = await countedUpstream(async (call) => brain(call));
   shim = await startApp({
     memory: true,
     keep: true,

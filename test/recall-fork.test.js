@@ -2,6 +2,7 @@
 // A fork reads the ticks' cache, so it carries the ticks' exact tools, filament_recall among them, or its prefix
 // differs from theirs and the provider reads it all again at full price; a fold changes the messages, never the tools.
 // An outside client's request is proxied: memory apart, Filament adds nothing to it.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -19,7 +20,7 @@ let root;
 before(async () => {
   root = mkdtempSync(join(tmpdir(), "filament-recall-fork-"));
   for (const name of ["one", "two", "three"]) writeFileSync(join(root, `${name}.txt`), Array.from({ length: 400 }, (_, i) => `${name} line ${i}: some words to read`).join("\n"));
-  up = await fakeUpstream(async (call) => {
+  up = await countedUpstream(async (call) => {
     const b = call.body;
     const last = b.messages.at(-1);
     const text = typeof last?.content === "string" ? last.content : (last?.content || []).map((/** @type {any} */ x) => x?.text || "").join("");

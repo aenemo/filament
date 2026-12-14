@@ -3,6 +3,7 @@
 // set the compaction line to be 75% but it compacted at 85%"). The loop fixed the line from the settings the turn
 // started with, while the page's meter drew the line as it stands now: a move made during a long turn showed at once
 // and did nothing until the next message.
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -34,7 +35,7 @@ const hold = gate();
 before(async () => {
   root = mkdtempSync(join(tmpdir(), "filament-line-live-"));
   for (const f of ["a", "b", "c"]) writeFileSync(join(root, `${f}.txt`), `MARKER-${f.toUpperCase()} ${"words ".repeat(3000)}`);
-  up = await fakeUpstream(async (call) => {
+  up = await countedUpstream(async (call) => {
     const b = call.body || {};
     // The summarizer: the session's writer or a fork of the loop's own conversation.
     if (sysOf(b).includes("compaction summaries") || /^\[Filament: this turn has reached the compaction line\./.test(lastText(b.messages?.at(-1)))) {

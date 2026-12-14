@@ -2601,7 +2601,7 @@ export function createAgentLoopTurn(deps) {
     let liveConvo = null;
     /** @type {(() => number) | null} */
     let liveRound = null;
-    /** What the loop's request as it stands carries, on its line's scale, a window known or not. @type {(() => number) | null} */
+    /** What the loop's request as it stands carries, on its line's scale, a window known or not. @type {((fork?: boolean) => number) | null} */
     let liveWeigh = null;
     /** The turn's work as the session would keep it were the turn to end now (loop.js `workSoFar`). @type {(() => any[]) | null} */
     let liveWork = null;
@@ -2735,7 +2735,7 @@ export function createAgentLoopTurn(deps) {
             thinking,
             runsNow,
             // The loop's request as it stands, on the profile its rounds are sent with now.
-            fork: () => (liveConvo ? { body: { ...forkBaseOf(profile), messages: structuredClone(liveConvo) }, headers: forkHeaders, tokens: liveWeigh?.() ?? null, names: mcpNames } : null),
+            fork: () => (liveConvo ? { body: { ...forkBaseOf(profile), messages: structuredClone(liveConvo) }, headers: forkHeaders, tokens: liveWeigh?.(true) ?? null, names: mcpNames } : null),
             cache: cacheSnapshot,
             // An event that carries the round it was launched in keeps it: a sub-agent reports at its call's.
             emit: (evt) => onEvent({ round: liveRound ? liveRound() : 0, ...evt }),
@@ -2765,7 +2765,7 @@ export function createAgentLoopTurn(deps) {
     // conversation as it stands — what the fork copies — where that is the larger (`forkWeight`).
     const forkable = () => {
       const snap = cacheSnapshot() || (graphTurn && registry?.keptFork?.(graphTurn.chainId, profile.model)) || null;
-      const now = liveConvo ? liveWeigh?.() : null;
+      const now = liveConvo ? liveWeigh?.(true) : null;
       const line = forkLineOf(sessionWindowFor(config(), profile.model, (docNow() || memState?.sit?.settings)?.model?.window).tokens, sideLineMostNow(config()));
       return forkPays(snap ? { ...snap, tokens: forkWeight(snap.tokens + (Number(snap.reply) || 0), now), reply: 0 } : null, line, Date.now());
     };

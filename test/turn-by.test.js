@@ -14,6 +14,7 @@
 // result and flow's line: drift), every `by` row, a pasted wake line drawn as the person's, a brief counted in
 // `personLast`, the marks, the callers' `by`, and the module's own tests; no for the other characterisation rows, which
 // guard what the flags did)
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -122,7 +123,7 @@ describe("who begins a turn, through a running Filament", () => {
   const chats = new Map();
 
   before(async () => {
-    up = await fakeUpstream(async (/** @type {any} */ c) => {
+    up = await countedUpstream(async (/** @type {any} */ c) => {
       if (c.kind !== "anthropic") return undefined;
       if (!c.body?.tools?.length) return anthropicReply("A title", { model: "m-1" });
       const last = textOf((c.body.messages || []).at(-1));
