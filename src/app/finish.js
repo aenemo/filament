@@ -187,6 +187,7 @@ export function ledgerEntry(rec, upstream, own, agent = false) {
     // agent's turn is one record for all its model calls: its newest is the last request.
     own,
     agent,
+    ...(rec.cacheTtlMs ? { ttlMs: rec.cacheTtlMs } : {}),
     ...(rec._lastModelCall ? { call: rec._lastModelCall } : {}),
   };
 }

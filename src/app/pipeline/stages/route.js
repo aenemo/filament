@@ -169,6 +169,8 @@ export async function route(ctx, { config, usage, health, liveAborts, agentAccou
   // memory guide's "Filament's own traffic is never captured" promise already claimed. The record says why a body
   // is absent rather than leaving the drawer silently empty.
   const internalCall = headersAreInternal(headers);
+  const ttl = headers["x-filament-cache-ttl"];
+  if (ctx.house && (ttl === "5m" || ttl === "1h")) rec.cacheTtlMs = ttl === "1h" ? 3_600_000 : 300_000;
   // Another machine's chat's prompt and answer are its own: Traffic keeps what it spent, never what it said.
   const bodiesAllowed = !lent && (!internalCall || cfg.observability.storeInternalBodies === true);
   if (lent)

@@ -19,7 +19,7 @@ import { PAST_TEAM_WORDS } from "../../core/legacy-teams.js";
 import { placeOf } from "../../adapters/git/snapshot.js";
 import { languageServers } from "../../adapters/lsp/servers.js";
 import { redactorOf } from "../../core/redact.js";
-import { AGENT_CACHE_MS, cacheClock, resumeWords, writtenTtlMs, routeCacheTtl, ttlMsOf } from "./cache-clock.js";
+import { AGENT_CACHE_MS, agentCacheClock, cacheClock, cacheLifetime, resumeWords, writtenTtlMs, routeCacheTtl, ttlMsOf } from "./cache-clock.js";
 import { STEERING_HEAD, relayedWords } from "../../core/relay-words.js";
 import { imageBlock } from "../../core/media.js";
 import { AGENT_CARRIES, LOOP_CARRIES, handedNote, handedOf, movedLine, movedOnLine, switchWords } from "./switch-question.js";
@@ -1595,7 +1595,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * markers asked for: the chat's, else the route's rules'. Null where another model or upstream answered that turn: the
    * cache is not this model's to go on in — and where that turn's usage said no cache numbers (core/cache-facts.js)
    * and no kept request says otherwise: nothing says there is a cache, or that there is none.
-   * @param {{ id: string }} chain @param {any} cfg @param {string} model  the session's, its engine prefix aside
+   * @param {{ id: string, meta?: any }} chain @param {any} cfg @param {string} model  the session's, its engine prefix aside
    * @param {any} last @param {unknown} [chose]  the chat's `model.cacheTtl`, which a turn's markers ask for over the rules'
    */
   const modelCache = (chain, cfg, model, last, chose = null) => {
@@ -1612,13 +1612,15 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // another model while it ran left the cache of each its own, and a sub-agent's calls are none of it.
     const own = Array.isArray(facts.models) ? facts.models.find((/** @type {any} */ m) => sameRouteModel(cfg, m?.model, wire) || sameRouteModel(cfg, m?.model, model)) : null;
     const t = own || facts.tokens || {};
+    const sent = chain.meta?.spend?.last;
+    const lifetime = sent?.upstream === via && (sameRouteModel(cfg, sent.model, wire) || sameRouteModel(cfg, sent.model, model)) ? sent.ttlMs : 0;
     if (!cacheSaid(t) && live?.state !== "warm" && live?.state !== "cold") return null;
     return cacheClock({
       endedAt: endedAtOf(last),
-      ttlMs: live?.ttlMs || writtenTtlMs(t) || ttlMsOf(chose === "5m" || chose === "1h" ? chose : routeCacheTtl(cfg, model)),
+      ttlMs: live?.ttlMs || lifetime || writtenTtlMs(t) || ttlMsOf(chose === "5m" || chose === "1h" ? chose : routeCacheTtl(cfg, model)),
       now: now(),
       cached: live ? live.state !== "uncached" : (Number(t.cacheRead) || 0) + (Number(t.cacheWrite) || 0) > 0,
-      leftMs: live?.state === "warm" ? live.leftMs : null,
+      leftMs: live?.state === "warm" || live?.state === "cold" ? live.leftMs : null,
     });
   };
   /**
@@ -1650,7 +1652,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const ref = { upstream: up, chainId: chain.id, cwd, base: basesOf(compactions, turns).of(up) };
       if (!agentSelf?.how(ref)) return null;
       if (!(await handoffShrinks(chain, cfg, settings, all, turns, compactions, name, null))) return null;
-      return { way: "self", by: found ? agentTitle(found) : up, cache: cacheClock({ endedAt: endedAtOf(last), ttlMs: AGENT_CACHE_MS, now: now() }) };
+      return { way: "self", by: found ? agentTitle(found) : up, cache: agentCacheClock(chain.meta?.spend?.last, up, endedAtOf(last), now()) };
     }
     // Its route by the model's own name, the effort the turn ran at aside, as the turn's own went (the hunt of 11-08: a
     // turn at an effort names "m-1-high", which no route of "m-1" matched); its cache is read by that name too.
@@ -2545,26 +2547,16 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   }
 
   /**
-   * The chat's prompt-cache lifetime as the Cache widget offers it (`model.cacheTtl`): the one its next turn asks for —
-   * the chat's choice, else the route's rules — who said it, and whether the chat can choose: a chat of Filament's own,
-   * whose turns Filament's agent sends and marks, on a route that speaks Anthropic's format with markers on. A coding
-   * agent keeps its own markers, and a client's chat opened here (not `native`) sends its own requests. `same`: whether
-   * the chat's next request goes where its ledger's last one went (`at`: that request's moment) — the same upstream,
-   * and for a model Filament calls the same model, as a provider caches by model —: what that request left in a cache
-   * is the next one's to read only then. While a turn runs, its next request is that turn's, on what it runs on now.
-   * Left out where the ledger's last request names no upstream (one kept before it did) or no route answers the
-   * model. `atMost`: on a coding agent, the longest its cache can be kept
-   * (`AGENT_CACHE_MS`, the clock the cold question asks by) — a request of its that said no lifetime (one an older
-   * Filament booked, an agent that says none) is cold past it, whichever lifetime it had.
+   * The Cache card shows who chose the next lifetime and whether the last request used the same provider and model.
+   * Coding agents own their markers. Where they report no duration, atMost bounds the clock.
    * @param {any} chain @param {any} eff
-   * @returns {{ ttl: "5m" | "1h", from: "chat" | "rules", settable: boolean, same?: { at: number, is: boolean }, atMost?: number } | null}
+   * @returns {(ReturnType<typeof cacheLifetime> & { settable: boolean, same?: { at: number, is: boolean }, atMost?: number }) | null}
    */
   function cacheSettingOf(chain, eff) {
     const cfg = config.get();
     const name = String(eff?.model?.name || chain.model || "").trim();
     const inner = parseAgentModel(name)?.model || name;
     if (!inner) return null;
-    const chose = eff?.model?.cacheTtl === "5m" || eff?.model?.cacheTtl === "1h" ? eff.model.cacheTtl : null;
     const r = findRoute(cfg, inner);
     const up = r ? findUpstream(cfg, r.upstream) : null;
     const format = r?.format && r.format !== "auto" ? r.format : up && upstreamSupports(up, "anthropic") ? "anthropic" : "openai";
@@ -2580,7 +2572,16 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const nup = runs ? (nr ? findUpstream(cfg, nr.upstream) : null) : up;
     const wire = nr ? renderUpstreamModel(nr.upstreamModel, next, nr.captures || []) || next : null;
     const same = last?.upstream && nr ? { at: Number(last.at) || 0, is: last.upstream === nr.upstream && ((!!nup && isAgentUpstream(nup)) || sameRouteModel(cfg, last.model, wire) || sameRouteModel(cfg, last.model, next)) } : null;
-    return { ttl: chose || routeCacheTtl(cfg, inner), from: chose ? "chat" : "rules", settable: !!chain.meta?.native && !!up && !isAgentUpstream(up) && format === "anthropic" && marks, ...(same ? { same } : {}), ...(up && isAgentUpstream(up) ? { atMost: AGENT_CACHE_MS } : {}) };
+    const snapshot = subagents?.cacheOf?.(chain.id);
+    let warmMs = 0;
+    if (snapshot?.state === "warm" && sameRouteModel(cfg, snapshot.model, next)) warmMs = snapshot.ttlMs;
+    else if (same?.is && (last.cacheWrite || last.cacheRead) && same.at + AGENT_CACHE_MS > now()) {
+      // Before the ledger recorded lifetimes, only the provider's split or the old rule told us.
+      const ms = last.ttlMs || writtenTtlMs(archive().lastReplyReceipts(chain.id)?.facts?.tokens) || ttlMsOf(routeCacheTtl(cfg, next));
+      if (same.at + ms > now()) warmMs = ms;
+    }
+    const lifetime = cacheLifetime(cfg, next, { choice: eff?.model?.cacheTtl, defaultTtl: eff?.model?.defaultCacheTtl, warmMs });
+    return { ...lifetime, settable: !!chain.meta?.native && !!up && !isAgentUpstream(up) && format === "anthropic" && marks, ...(same ? { same } : {}), ...(up && isAgentUpstream(up) ? { atMost: AGENT_CACHE_MS } : {}) };
   }
 
   /**
@@ -4219,9 +4220,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // Filament's for the model; none while nobody knows a window.
       const lineWindow = agentUp ? namedWindow(viewed, agentUp, seeds ? sides.windowName : "") || at?.window || window || (seeds ? DEFAULT_WINDOW : null) : null;
       const agentsLine = lineWindow ? usableWindow(lineWindow, eff.context?.compaction) : null;
-      // What will read the session, and its cache as the message is sent (cache-clock.js): what the question shows,
-      // whichever it is. A coding agent's cache is counted where that agent answered last and its session goes on,
-      // for the longest life a cache has; a model Filament calls has its own (`modelCache`).
+      // A coding agent's last request counts only while that session continues on the same upstream.
       /** @type {import("./cache-clock.js").Reader} */
       const reads = agentUp ? { kind: "agent", name: agentName, from: seeds ? "copy" : "session" } : { kind: "model", name: inner, from: "copy" };
       const lastTurn = typedCommand ? null : seen.at(-1) || null;
@@ -4231,7 +4230,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         : !agentUp
           ? modelCache(chain, cfg, inner, lastTurn, eff.model?.cacheTtl)
           : lastUp === agentUp && !seeds
-            ? cacheClock({ endedAt: at?.endedAt || endedAtOf(lastTurn), ttlMs: AGENT_CACHE_MS, now: now() })
+            ? agentCacheClock(chain.meta?.spend?.last, agentUp, at?.endedAt || endedAtOf(lastTurn), now())
             : null;
       const askSwitch = switchedIn && !answering && !unattended && who.person && input?.sendAsIs !== true && !chosenForm;
       // A switch into a model Filament calls (the owner's of 11-08: the card should offer a handoff, and a switch into
@@ -5058,6 +5057,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         ...(live.switching ? { switching: switchHook(chain, live, owedMove) } : {}),
         // Filament's own loop: the name the newest turn the model reads ended on, at its level — the level the
         // conversation was last sent at, which a change of level since is marked against (core/effort-marks.js).
+        ...(!agentUp && cache?.state === "warm" && !compacted?.ok && !compactions.some(k => Number(k.created_at) > endedAtOf(lastTurn) && !ofCopyAlone(k))
+          ? { warmCache: { ttlMs: cache.ttlMs, until: endedAtOf(lastTurn) + cache.idleMs + cache.leftMs } } : {}),
         ...(!agentUp && viewed.at(-1)?.model ? { lastEndedOn: String(viewed.at(-1)?.model) } : {}),
       };
       // A quota refusal before work may move this message only if the whole

@@ -393,7 +393,7 @@ export const RULES = group(
         "enum",
         "5m",
         "Cache lifetime requested on markers the shim adds.",
-        "`1h` costs more to write but survives longer idle periods. Some accounts need the extended-cache-ttl beta for `1h`.",
+        "In Filament chats an explicit upstream or route rule overrides `model.defaultCacheTtl` (one hour on supported Anthropic services). A warm cache keeps its lifetime until expiry or compaction unless you change `model.cacheTtl`.",
         { options: ["5m", "1h"] },
       ),
       minSystemChars: p(

@@ -8,6 +8,7 @@
 
 import { findRoute, findUpstream, renderUpstreamModel, thinkingOnWire } from "../../core/routing.js";
 import { bareModel, mergeRules, parseModelSuffix } from "../../core/shaping.js";
+import { cacheLifetime, ttlMsOf } from "../sessions/cache-clock.js";
 import { levelOfName, readModelName } from "../../core/model-caps.js";
 import { upstreamModelOf } from "../plan.js";
 import { estimateTokens } from "../../core/tokens.js";
@@ -85,7 +86,7 @@ export function profileFor(cfg, { model, system, tools, memoryTools = [], maxTok
     factor: up ? calibFactor(up.id, parseModelSuffix(wire, cfg.rules).base) : null,
     wireThinking: thinkingOnWire(cfg, model),
     media: mediaWeights(cfg, model),
-    cacheTtlMs: chatTtl ? (chatTtl === "1h" ? 3_600_000 : 300_000) : mergeRules(cfg.rules, r && findUpstream(cfg, r.upstream)?.rules, r?.rules).cache?.ttl === "1h" ? 3_600_000 : 300_000,
+    cacheTtlMs: ttlMsOf(chatTtl || cacheLifetime(cfg, model).ttl),
   });
 }
 

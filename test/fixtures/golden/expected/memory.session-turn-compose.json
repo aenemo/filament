@@ -3645,7 +3645,7 @@
           "rawTurns": 0,
           "results": "keep",
           "sentTokens": 12,
-          "settingsHash": "0d552672518267a9",
+          "settingsHash": "b4ac4cfc430f5787",
           "shapedTokens": 0,
           "shapes": [],
           "stubs": 0,
@@ -3671,6 +3671,7 @@
         "agentOf": "<rec:1>",
         "attempt": 1,
         "billing": "metered",
+        "cacheTtlMs": 300000,
         "changes": [
           "memory: a loop's own tick — the developer's request already did memory's work; nothing of memory's own is added or recorded",
           "context: filament_recall offered to the model — pointers and folded turns in the history resolve through it (Filament answers from the archive)",
@@ -4199,7 +4200,7 @@
           },
           "results": "keep",
           "sentTokens": 12,
-          "settingsHash": "0d552672518267a9",
+          "settingsHash": "b4ac4cfc430f5787",
           "shapedTokens": 19,
           "shapes": [
             {
@@ -4231,6 +4232,7 @@
         "agentOf": "<rec:3>",
         "attempt": 1,
         "billing": "metered",
+        "cacheTtlMs": 300000,
         "changes": [
           "memory: a loop's own tick — the developer's request already did memory's work; nothing of memory's own is added or recorded",
           "context: filament_recall offered to the model — pointers and folded turns in the history resolve through it (Filament answers from the archive)",

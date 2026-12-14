@@ -430,24 +430,39 @@ export const claudeSettingsHeaders = (o = {}) => claudeSettingsVar(CLAUDE_HEADER
  * makes of one that is no string is not Filament's to guess. Read, never written; a file that cannot be read or parsed
  * sets nothing.
  * @param {{ cwd?: string | null, env?: Record<string, string | undefined>, read?: (file: string) => string, platform?: string, user?: boolean }} [o]
- * @returns {Record<string, string>}
+ * @returns {{ ownLifts: Record<string, string>, ownTtl: boolean }}
  */
-export function claudeLiftsSet({ cwd = null, env = process.env, read, platform = process.platform, user = true } = {}) {
+export function claudeSessionDefaults({ cwd = null, env = process.env, read, platform = process.platform, user = true } = {}) {
   const home = env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const files = [...(cwd ? [join(cwd, ".claude", "settings.local.json"), join(cwd, ".claude", "settings.json")] : []), ...(user ? [join(home, "settings.json")] : []), claudeManagedSettings(platform)];
   /** @type {Record<string, string>} */
   const set = {};
+  const named = (/** @type {any} */ vars) => ["CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", "FORCE_PROMPT_CACHING_5M", "ENABLE_PROMPT_CACHING_1H"].some(key => vars?.[key] != null);
+  let ownTtl = named(env);
   for (const file of files) {
     let vars;
     try {
-      vars = readClaudeJson(file, read)?.env;
+      const settings = readClaudeJson(file, read);
+      vars = settings?.env;
+      if (settings?.promptCacheTtl != null || settings?.subagentPromptCacheTtl != null || named(vars)) ownTtl = true;
     } catch {
       continue;
     }
     if (!vars || typeof vars !== "object") continue;
     for (const [name] of Object.values(CLAUDE_LIFT)) if (!Object.hasOwn(set, name) && vars[name] != null) set[name] = String(vars[name]);
   }
-  return set;
+  return { ownLifts: set, ownTtl };
+}
+
+/** The opening options persist across restarts. Even an absent override is part of a warm session's settings.
+ * @param {boolean} short @param {boolean} ownTtl @param {any} [prior] @returns {Record<string, string>} */
+export function claudeCacheEnv(short, ownTtl, prior) {
+  if (ownTtl) return {};
+  const key = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+  const was = prior?.opened?.sessionMeta?._meta?.claudeCode?.options?.env?.[key];
+  if (prior && Date.now() - prior.lastUsed < (was === "5m" ? 300_000 : 3_600_000))
+    return was === "1h" || was === "5m" ? { [key]: was } : {};
+  return { [key]: short ? "5m" : "1h" };
 }
 /**
  * What one answer of Filament's hook after a call, and of the one as its turn would end, carries whole to Claude's
@@ -743,7 +758,7 @@ export const openedNative = (opened) => opened?.sessionMeta?._meta?.disableBuilt
  * Filament's door, so Filament's ask rides after them (`claudeSessionHeaders`). `hooksRefused`: why the person's own
  * settings may keep Filament's hooks from Claude Code, by a hook's address (`claudeHooksRefused`); none, nothing read.
  * → `hooksOut`: what `hooksRefused` said of the hooks this session is given, null where it said nothing or none are.
- * `ownLifts`: the variables of `CLAUDE_LIFT` the person's own settings set (`claudeLiftsSet`), whose cut is then theirs.
+ * `ownLifts`: the variables of `CLAUDE_LIFT` the person's own settings set (`claudeSessionDefaults`), whose cut is then theirs.
  */
 export function planToolset({
   acp,
@@ -778,6 +793,8 @@ export function planToolset({
   atDoor = false,
   hooksRefused = /** @type {((url: string) => string | null) | null} */ (null),
   ownLifts = /** @type {Record<string, string>} */ ({}),
+  ownTtl = false,
+  prior = /** @type {any} */ (null),
 }) {
   let pending = null;
   const mcpHttpOk = httpMcpOf(proc.initResult);
@@ -1066,7 +1083,8 @@ export function planToolset({
   // session again but once, as the update changes what one opens with.
   const quietOff = profile.ownQuiet && profile.sessionEnv;
   // And the cuts of its servers' tools its variables lift (`lifting`), as the session's limits say for the shapes.
-  const env = { ...offs, ...(quietOff ? { [CLAUDE_OFF.quiet[0]]: CLAUDE_OFF.quiet[1] } : {}), ...lifting };
+  const cache = profile.sessionEnv ? claudeCacheEnv(side || subWanted || turn.sessionPurpose === "worker" || turn.sessionPurpose === "job", ownTtl, prior) : {};
+  const env = { ...offs, ...(quietOff ? { [CLAUDE_OFF.quiet[0]]: CLAUDE_OFF.quiet[1] } : {}), ...lifting, ...cache };
   const options = { ...(turn.sessionPurpose === "job" ? { persistSession: false } : {}), ...thinking, ...ownAgents, ...kept, ...theirs, ...(Object.keys(env).length ? { env } : {}), ...(settings ? { settings } : {}) };
   const meta = {
     ...(native ? { disableBuiltInTools: true } : {}),

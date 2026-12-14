@@ -35,7 +35,7 @@ import { readSessionOffer, modelSelection, listedModels, matchOffered, modelLabe
 import { KEY_MODELS_MS, keyAccess, keyListWords, keyModels } from "./key-models.js";
 import { SessionMap, forkGiven, givenAgain, ownAddress, ownedWhole, resumedConversation, newConversation, windowNamed } from "./sessions.js";
 import { authenticateMethod, promptIn, readProfile, ProfileStore, usageCommandOf, withPrompt } from "./profile.js";
-import { CLAUDE_HOOK_MOST, claudeCompactWindow, claudeHookCall, claudeHooksRefused, claudeLaunchEnv, claudeLiftsSet, claudeSessionHeaders, claudeSettingsVar, configuredMcpServers, filamentsDoor, httpMcpOf, openedNative, planToolset, noteToolset, splitGiven, toolsetMode, withSettingsHeaders, withSettingsHooks, withSettingsIdle } from "./toolset.js";
+import { CLAUDE_HOOK_MOST, claudeCompactWindow, claudeHookCall, claudeHooksRefused, claudeLaunchEnv, claudeCacheEnv, claudeSessionDefaults, claudeSessionHeaders, claudeSettingsVar, configuredMcpServers, filamentsDoor, httpMcpOf, openedNative, planToolset, noteToolset, splitGiven, toolsetMode, withSettingsHeaders, withSettingsHooks, withSettingsIdle } from "./toolset.js";
 import { heldAtStart, heldOpened, heldUnknownSaid, heldWanted } from "./own-agents.js";
 import { grokRefusal, heldCall, refusesAtCall } from "./held-calls.js";
 import { chatKeyOf } from "../chat-servers.js";
@@ -162,7 +162,9 @@ const modeSaid = (notes) => notes.findLast((n) => n.startsWith("acp: mode ")) ||
 /** Why a fork that only reads was stopped (`#mustHear`). @param {any} upstream */
 const unheardFork = (upstream) => `${agentTitle(upstream)}'s fork was stopped as it answered: none of the hooks that keep it to reading had reached Filament`;
 /** What a `/usage` session asks of Claude's adapter: the raw message that carries the report, and no transcript kept. */
-const USAGE_SESSION = { claudeCode: { emitRawSDKMessages: [{ type: "assistant" }], options: { persistSession: false } } };
+const usageSession = (/** @type {Record<string, string>} */ env) => ({
+  claudeCode: { emitRawSDKMessages: [{ type: "assistant" }], options: { persistSession: false, ...(Object.keys(env).length ? { env } : {}) } },
+});
 /**
  * What Check now says of a reading of a plan (`AccountCheck`'s `said`), by its reader: the plan as it was, an answer
  * without it (Claude Code's while its usage service doesn't answer), an ask that failed; for Antigravity's, too, no
@@ -1702,7 +1704,10 @@ export class AcpBridge extends TurnBridge {
       await p.initialize({ signal });
       // The session opens while the agent says who it runs as, and is read once it has: nobody signed in, the open
       // fails, as Claude's adapter's does — and the login is what Check now is to say.
-      const opening = p.request("session/new", { cwd: determineCwd(acp, [], null).cwd, mcpServers: [], _meta: USAGE_SESSION }, 0, signal);
+      const { cwd } = determineCwd(acp, [], null);
+      const env = agentEnv(agentLaunchEnv(upstream), acp.envRemove).env;
+      const cache = readProfile(p.initResult).sessionEnv ? claudeCacheEnv(true, claudeSessionDefaults({ cwd, env }).ownTtl) : {};
+      const opening = p.request("session/new", { cwd, mcpServers: [], _meta: usageSession(cache) }, 0, signal);
       opening.catch(() => {});
       await p.waitFor(p.heardWho(this.usageWhoMs), { signal, what: "its word on who it runs as" });
       const kind = this.accounts.get(upstream.id)?.identity?.kind;
@@ -6460,7 +6465,7 @@ export class AcpBridge extends TurnBridge {
       // adapter run by node or npx takes them too, and its objection is offered only where they reach it.
       hooksRefused: claudeHooksRefused({ cwd, env: launchEnv }),
       // The variables of Filament's lifts the person's own settings set, read where its process reads them: theirs stand.
-      ...(agentKey(upstream) === "claude-code" ? { ownLifts: claudeLiftsSet({ cwd, env: launchEnv, user: turn.toolsAt?.agentsChat !== true }) } : {}),
+      ...(agentKey(upstream) === "claude-code" ? { prior, ...claudeSessionDefaults({ cwd, env: launchEnv, user: turn.toolsAt?.agentsChat !== true }) } : {}),
     });
     // One that cannot be opened again keeps what it opened with until a new session — Filament's own tools as the
     // chat's servers and folders; said once for each change, and again for a change made again. Filament's tools never

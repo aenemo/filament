@@ -1304,7 +1304,7 @@ describe("Claude's plan usage through /usage: Check now and a turn's end ask a t
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [
-          { id: "meter", name: "Meter", type: "acp", acp: claude("meter", { FAKE_ACP_AUTH: "max", FAKE_ACP_USAGE: usage }) },
+          { id: "meter", name: "Meter", type: "acp", acp: claude("meter", { FAKE_ACP_AUTH: "max", FAKE_ACP_USAGE: usage, FAKE_ACP_CLAUDE_VERSION: "0.117.1", CLAUDE_CONFIG_DIR: root }) },
           { id: "broken", name: "Broken", type: "acp", acp: claude("broken", { FAKE_ACP_AUTH: "max", FAKE_ACP_USAGE: "fail" }) },
           { id: "quiet", name: "Quiet", type: "acp", acp: claude("quiet", { FAKE_ACP_AUTH: "max", FAKE_ACP_USAGE: "none" }) },
           { id: "keyed", name: "Keyed", type: "acp", acp: claude("keyed", { FAKE_ACP_AUTH: "key", FAKE_ACP_USAGE: usage }) },
@@ -1339,6 +1339,8 @@ describe("Claude's plan usage through /usage: Check now and a turn's end ask a t
     ]);
     assert.equal(agent.account.windows[0].resetsAt, Math.round(Date.parse(USAGE.limits[0].resets_at) / 1000) * 1000);
     const [ask] = asked("meter");
+    const probe = lines(join(root, "meter-calls.jsonl")).find(c => c.method === "session/new" && c.pid === ask.pid);
+    assert.equal(probe?.env?.CLAUDE_CODE_PROMPT_CACHE_TTL, "5m");
     assert.deepEqual(asked("meter").map((c) => c.persist), [false], "asked once, in a session that keeps no transcript");
     assert.notEqual(ask.pid, app.acp.processInfo("meter").pid, "a throwaway agent, not the one its turns run on");
     await until(() => !alive(ask.pid), "the throwaway agent to be let go of");

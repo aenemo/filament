@@ -2225,10 +2225,14 @@ describe("native sessions: the service", () => {
     const { s, id } = make();
     await say(s, id, "turn 1");
     ended(id);
+    archive.mergeMeta(id, { spend: { last: { at: Date.now(), model: "m", upstream: "u", cacheWrite: 100 } } });
+    const older = s.settingsOf(id).cache;
+    assert.deepEqual([older.ttl, older.from], ["5m", "warm"], "a five-minute prefix from before lifetimes were recorded");
     skew = 4 * 60_000;
     await say(s, id, "turn 2: within the five minutes");
     ended(id);
     skew = 6 * 60_000;
+    assert.equal(s.settingsOf(id).cache.ttl, "1h", "the default applies once the old cache is cold");
     await assert.rejects(say(s, id, "turn 3"), (/** @type {any} */ e) => {
       assert.equal(e.status, 409);
       assert.match(e.message, /^This session has been idle 6 m, and m keeps its cache 5 m after a turn: the cache has gone cold, so going on sends all ≈[\d,]+ tokens of its 200,000-token window at the full price again\. Send it as it is, or make room first\?$/);
@@ -2929,6 +2933,22 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
   });
 
   // (fails before: yes — HarnessV4_Tasks C26: the question waited 70 idle minutes and 100,000 tokens held)
+  test("a coding agent's reported five-minute cache is cold after six minutes", async () => {
+    idle(0);
+    const { s, id } = open(fakePipeline());
+    await say(s, id, "turn 1");
+    holds(id, 5000);
+    archive.mergeMeta(id, { spend: { last: { upstream: "ag", model: "sonnet", at: Date.now(), cacheWrite: 5000, ttlMs: 300000 } } });
+    idle(6 * 60_000);
+    await assert.rejects(say(s, id, "turn 2"), (/** @type {any} */ e) => {
+      const q = e.extra?.resumeQuestion;
+      assert.deepEqual([q?.why, q?.cache?.ttlMs, q?.cache?.seen], ["cold", 300000, true]);
+      assert.match(e.message, /5 min/);
+      return true;
+    });
+    idle(0);
+  });
+
   test("the cold question: a session an hour idle asks first, whatever its agent holds; Send as it is goes on once, Don't ask again for the session", async () => {
     idle(0);
     const { s, id } = open(fakePipeline());

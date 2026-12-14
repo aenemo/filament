@@ -161,11 +161,13 @@ test("a popover's page drawn again keeps its buttons and the field being typed i
 test("the open Cache popover drawn again keeps its lifetime choice; a press on it writes, and the chosen one is painted on the button that stood", () => {
   const now = Date.now();
   const usage = { usd: 0.3, requests: 5, input: 1000, output: 3000, cacheRead: 90000, cacheWrite: 9000, savedUsd: 0.8, last: { at: now - 60_000, input: 100, cacheRead: 30000, cacheWrite: 900, output: 200 } };
-  const view = { settings: { usage, effective: { context: { results: "keep" } }, cache: { ttl: "5m", from: "rules", settable: true } } };
+  const view = /** @type {any} */ ({ settings: { usage, price: { input: 5, cacheRead: 0.5 }, effective: { context: { results: "keep" } }, cache: { ttl: "5m", from: "rules", settable: true } } });
   const turns = [{ n: 1, facts: { tokens: { input: 100, cacheRead: 0, cacheWrite: 900, cacheWrite1h: 0 } } }];
   /** @type {any[]} */
   const writes = [];
-  const pill = frame.featureWidget(cache.cacheWidget(ctxOf(view, { write: (/** @type {any} */ c) => writes.push(c), turns: () => turns }), {}), { popover });
+  const live = /** @type {any} */ ({ streaming: true, call: { ...usage.last, ttlMs: 300_000 } });
+  const pill = frame.featureWidget(cache.cacheWidget(ctxOf(view, { write: (/** @type {any} */ c) => writes.push(c), turns: () => turns, live: () => live,
+    subagents: { cache: () => ({ state: "warm", leftMs: 240_000, ttlMs: 300_000 }) } }), {}), { popover });
   doc.document.body.append(pill.el);
   pill.show();
   const body = doc.document.body.querySelector(".widget-pop-cache");
@@ -176,12 +178,25 @@ test("the open Cache popover drawn again keeps its lifetime choice; a press on i
   same(button(body, "1 hour"), hour, "1 hour");
   same(button(body, "5 min"), five, "5 min");
   hour.dispatch("click");
-  assert.deepEqual(writes, [{ patch: { model: { cacheTtl: "1h" } } }], "the press writes the chat's setting");
+  assert.deepEqual(writes, [], "the timing choice comes before replacing a warm prefix");
+  assert.match(body.textContent, /30,900 tokens.*\$0\.31/);
+  button(body, "At next rewrite").dispatch("click");
+  assert.deepEqual(writes, [{ patch: { model: { cacheTtl: "1h-after" } } }]);
+  view.settings.cache = { ttl: "5m", from: "warm", settable: true, pending: "1h" };
+  pill.paint();
+  assert.match(body.textContent, /Five-minute prompt cache.*1 hour after expiry or compaction/);
+  button(body, "Now").dispatch("click");
+  assert.deepEqual(writes[1], { patch: { model: { cacheTtl: "1h" } } });
   view.settings.cache = { ttl: "1h", from: "chat", settable: true };
   pill.paint();
   same(button(body, "1 hour"), hour, "1 hour, once chosen");
   assert.equal(hour.getAttribute("aria-checked"), "true", "the choice painted on the button that stood");
   assert.equal(five.getAttribute("aria-checked"), "false");
+  assert.match(body.textContent, /Five-minute prompt cache.*1 hour on the next request/);
+  live.call = { ...usage.last, ttlMs: 3_600_000, at: Date.now() };
+  pill.paint();
+  assert.match(body.textContent, /One-hour prompt cache/);
+  assert.doesNotMatch(body.textContent, /1 hour on the next request/);
   pill.close();
   pill.el.remove();
 });

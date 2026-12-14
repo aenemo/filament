@@ -1,19 +1,51 @@
 // @ts-check
-// A session's prompt cache as a message is about to be sent (HarnessV4_Tasks C26). A provider keeps a conversation's
-// prefix for a while after the last request that read or wrote it: while it does, going on reads all the session
-// holds at the cache's price; once it has let go, the next message pays for all of it again at the full price. So a
-// message a person sends into a session whose cache has gone cold asks first (`context.compaction.resumeQuestion`),
-// where the same model or agent goes on in it. For a model Filament calls the cache's life is the one its last turn's
-// markers asked for — as the provider split that turn's writes, else the chat's choice (`model.cacheTtl`), else its
-// route's (`cache.ttl`): five minutes or one hour — counted from the end of the session's last turn, and a model whose
-// replies read and wrote no cache has none to lose. A coding agent calls its model itself, and Filament sees nothing of
-// its cache: one hour is the longest any provider keeps one, so past it the agent's cache is cold whichever model it calls.
-import { findRoute, findUpstream } from "../../core/routing.js";
+// Use the lifetime the last request reported. Where a coding agent gives no lifetime, allow up to an hour.
+import { findRoute, findUpstream, upstreamBaseUrl, upstreamSupports } from "../../core/routing.js";
 import { mergeRules } from "../../core/shaping.js";
 import { CARRY_WORDS } from "../../core/context-words.js";
 
 /** The longest any provider keeps a prompt cache: past it a coding agent's cache is cold. */
 export const AGENT_CACHE_MS = 60 * 60_000;
+
+/** @param {any} last @param {string} upstream @param {number} endedAt @param {number} now */
+export function agentCacheClock(last, upstream, endedAt, now) {
+  const ttl = last?.upstream === upstream && Number(last?.ttlMs) > 0 ? Number(last.ttlMs) : 0;
+  return cacheClock({ endedAt, ttlMs: ttl || AGENT_CACHE_MS, now, cached: ttl ? true : null });
+}
+
+/** A compatible wire alone does not imply support for extended caching. @param {any} up */
+function supportsHour(up) {
+  if (!up || !upstreamSupports(up, "anthropic")) return false;
+  try {
+    const { protocol, hostname } = new URL(upstreamBaseUrl(up));
+    return protocol === "https:" && (hostname === "api.anthropic.com" ||
+      /^(?:aws-external-anthropic|bedrock-mantle)\.[\w-]+\.api\.aws$/.test(hostname) ||
+      /^bedrock-runtime\.[\w-]+\.amazonaws\.com$/.test(hostname) ||
+      /^(?:[\w-]+-)?aiplatform\.googleapis\.com$/.test(hostname) ||
+      /^[\w-]+\.services\.ai\.azure\.com$/.test(hostname));
+  } catch {
+    return false;
+  }
+}
+
+/** @param {any} cfg @param {string} model
+ * @param {{ choice?: unknown, defaultTtl?: unknown, worker?: boolean, forkMs?: number, warmMs?: number }} [o]
+ * @returns {{ ttl: "5m" | "1h", from: "fork" | "worker" | "warm" | "chat" | "rules" | "default", pending?: "1h" }} */
+export function cacheLifetime(cfg, model, { choice, defaultTtl, worker = false, forkMs = 0, warmMs = 0 } = {}) {
+  if (forkMs) return { ttl: forkMs >= AGENT_CACHE_MS ? "1h" : "5m", from: "fork" };
+  if (!worker && (choice === "5m" || choice === "1h")) return { ttl: choice, from: "chat" };
+  if (!worker && choice === "1h-after") return warmMs === 300_000
+    ? { ttl: "5m", from: "warm", pending: "1h" } : { ttl: "1h", from: "chat" };
+  if (warmMs) return { ttl: warmMs >= AGENT_CACHE_MS ? "1h" : "5m", from: "warm" };
+  const r = model ? findRoute(cfg, model) : null;
+  const up = r && findUpstream(cfg, r.upstream);
+  const ttl = r?.rules?.cache?.ttl ?? up?.rules?.cache?.ttl;
+  if (ttl === "5m" || ttl === "1h") return { ttl, from: "rules" };
+  if (worker) return { ttl: "5m", from: "worker" };
+  if ((!r?.format || r.format === "auto" || r.format === "anthropic") && supportsHour(up))
+    return { ttl: defaultTtl === "5m" ? "5m" : "1h", from: "default" };
+  return { ttl: routeCacheTtl(cfg, model), from: "rules" };
+}
 
 /** The cache lifetime the route's rules ask for a model: "1h" or "5m". @param {any} cfg @param {string} model */
 export function routeCacheTtl(cfg, model) {
@@ -111,6 +143,8 @@ export function resumeWords(q) {
     return `What this chat sends ahead of its history changed (${changed || "Filament's words or tools"}), so going on writes ${held ? `all ${held}` : "the whole session"} to ${q.reads.name}'s cache again, at a write's price — making room first leaves less to write. ${ask}`;
   const too = changed ? ` What it sends ahead of its history changed too: ${changed}.` : "";
   const life = idleWords(q.cache?.ttlMs ?? 0);
+  if (q.reads.kind === "agent" && q.cache?.seen)
+    return `This session has been idle ${idleWords(q.idleMs)}. ${q.reads.name}'s last request reported a cache lifetime of ${q.cache.ttlMs === 300_000 ? "5 minutes" : life}. It has gone cold, so going on pays for ${held || "the whole session"} again.${too} ${ask}`;
   if (q.reads.kind === "agent")
     return `This session has been idle ${idleWords(q.idleMs)}${held ? `, and ${q.reads.name} holds ${held}` : `, and ${q.reads.name} has not said how much it holds`}: a coding agent's cache lasts ${life} at the most, so going on pays for all of it again at the full price.${too} ${ask}`;
   return `This session has been idle ${idleWords(q.idleMs)}, and ${q.reads.name} keeps its cache ${life} after a turn: the cache has gone cold, so going on sends ${held ? `all ${held}` : "the whole session"} at the full price again.${too} ${ask}`;

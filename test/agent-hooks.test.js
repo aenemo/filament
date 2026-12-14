@@ -21,9 +21,9 @@ import { SUMMARY_KEEPS, SUMMARY_SHAPE } from "../src/app/sessions/compaction.js"
 import { pathShown } from "../src/http/front-door.js";
 import { CLAUDE_HOOK_EVENTS, CONNECTOR_PATH, HOOK_EVENTS, HOOK_TIMEOUT_S, HOOK_WORK_S, LiveTurn, hookAddress, hookTimeoutS } from "../src/adapters/agents/turn-bridge.js";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
-import { SessionMap } from "../src/adapters/agents/acp/sessions.js";
+import { SessionMap, kept, keptConversations } from "../src/adapters/agents/acp/sessions.js";
 import { HOOKS_FROM, readProfile } from "../src/adapters/agents/acp/profile.js";
-import { CLAUDE_HEADERS_VAR, CLAUDE_IDLE_OFF, CLAUDE_LIFT, CLAUDE_OFF, claudeHookCall, claudeLiftsSet, claudeHooks, claudeHooksRefused, claudeManagedSettings, planToolset, withSettingsHeaders, withSettingsHooks, withSettingsIdle } from "../src/adapters/agents/acp/toolset.js";
+import { CLAUDE_HEADERS_VAR, CLAUDE_IDLE_OFF, CLAUDE_LIFT, CLAUDE_OFF, claudeHookCall, claudeSessionDefaults, claudeHooks, claudeHooksRefused, claudeManagedSettings, planToolset, withSettingsHeaders, withSettingsHooks, withSettingsIdle } from "../src/adapters/agents/acp/toolset.js";
 import { confirmedOf } from "../src/core/catalogues.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 
@@ -254,15 +254,47 @@ describe("the token's live turn", () => {
 describe("the session's options", () => {
   /**
    * One turn's plan for a Claude session at `version`. @param {string} version
-   * @param {{ memoryWanted?: boolean, token?: string | null, mcpBase?: string | null, hooksRefused?: (url: string) => string | null, ownLifts?: Record<string, string>, toolsAt?: Record<string, any> }} [o]
+   * @param {{ memoryWanted?: boolean, token?: string | null, mcpBase?: string | null, hooksRefused?: (url: string) => string | null, ownLifts?: Record<string, string>, ownTtl?: boolean, prior?: any, purpose?: string, toolsAt?: Record<string, any> }} [o]
    */
-  const plan = (version, { memoryWanted = true, token = "tok", mcpBase = "http://127.0.0.1:20399", hooksRefused, ownLifts, toolsAt = {} } = {}) => {
+  const plan = (version, { memoryWanted = true, token = "tok", mcpBase = "http://127.0.0.1:20399", hooksRefused, ownLifts, ownTtl, prior, purpose, toolsAt = {} } = {}) => {
     const init = claudeInit(version);
     /** @type {string[]} */
     const notes = [];
-    const p = planToolset({ acp: CLAUDE.acp, upstream: CLAUDE, proc: { initResult: init }, profile: readProfile(init, confirmedOf(CLAUDE)), turn: { bridge: "prompts", toolsAt }, fullBridge: false, cwd: "/w", mcpBase, memoryWanted, existingToken: token, notes, ...(hooksRefused ? { hooksRefused } : {}), ...(ownLifts ? { ownLifts } : {}) });
+    const p = planToolset({ acp: CLAUDE.acp, upstream: CLAUDE, proc: { initResult: init }, profile: readProfile(init, confirmedOf(CLAUDE)), turn: { bridge: "prompts", toolsAt, sessionPurpose: purpose }, prior, ownTtl, fullBridge: false, cwd: "/w", mcpBase, memoryWanted, existingToken: token, notes, ...(hooksRefused ? { hooksRefused } : {}), ...(ownLifts ? { ownLifts } : {}) });
     return { p, notes, settings: /** @type {any} */ (p.sessionMeta)._meta?.claudeCode?.options?.settings };
   };
+
+  test("Claude cache preferences come from the launch, project, user and managed settings", () => {
+    const env = { CLAUDE_CONFIG_DIR: "/home/me/.claude" };
+    for (const name of ["CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", "FORCE_PROMPT_CACHING_5M", "ENABLE_PROMPT_CACHING_1H"]) {
+      assert.equal(claudeSessionDefaults({ env: { ...env, [name]: "1" }, read: () => "{}" }).ownTtl, true);
+    }
+    for (const path of ["/p/.claude/settings.local.json", "/p/.claude/settings.json", "/home/me/.claude/settings.json", "/etc/claude-code/managed-settings.json"]) {
+      for (const value of [{ promptCacheTtl: "1h" }, { subagentPromptCacheTtl: "5m" }, { env: { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" } }]) {
+        const read = (/** @type {string} */ f) => JSON.stringify(f.replaceAll("\\", "/") === path ? value : {});
+        assert.equal(claudeSessionDefaults({ cwd: "/p", env, platform: "linux", read }).ownTtl, true, path);
+        assert.equal(claudeSessionDefaults({ cwd: "/p", env, platform: "linux", read, user: false }).ownTtl, !path.startsWith("/home/"));
+      }
+    }
+  });
+
+  test("Claude session cache defaults preserve warm choices and leave explicit preferences alone", () => {
+    const ttl = (/** @type {any} */ options, version = "0.117.1") =>
+      /** @type {any} */ (plan(version, options).p.sessionMeta)._meta?.claudeCode?.options?.env?.CLAUDE_CODE_PROMPT_CACHE_TTL;
+    assert.equal(ttl({}), "1h");
+    assert.equal(ttl({ purpose: "worker" }), "5m");
+    assert.equal(ttl({ toolsAt: { by: { id: "sa_1" } } }), "5m");
+    assert.equal(ttl({ purpose: "job" }), "5m");
+    assert.equal(ttl({ ownTtl: true }), undefined);
+    assert.equal(ttl({}, "0.92.0"), undefined);
+    const prior = { lastUsed: Date.now(), opened: { sessionMeta: plan("0.117.1", { purpose: "worker" }).p.sessionMeta } };
+    assert.equal(ttl({ prior }), "5m");
+    const saved = kept({ ...prior, sessionId: "chat", upstreamId: "cc", turns: 2, cwd: "/w" });
+    const restored = keptConversations(JSON.parse(JSON.stringify({ conversations: { chat: saved } }))).chat;
+    assert.equal(ttl({ prior: restored }), "5m", "a resumed warm conversation retains its lifetime");
+    assert.equal(ttl({ prior: { lastUsed: Date.now(), opened: { sessionMeta: {} } } }), undefined);
+    assert.equal(ttl({ prior: { ...prior, lastUsed: Date.now() - 301000 } }), "1h");
+  });
 
   test("a Claude session offered Filament's server carries a hook at each event under its MCP address; without the server, or on an adapter before the one read, none", () => {
     const { p, settings, notes } = plan(HOOKS_FROM);
@@ -341,12 +373,12 @@ describe("the session's options", () => {
     };
     const home = { CLAUDE_CONFIG_DIR: "/home/me/.claude" };
     const read = at({ "/p/.claude/settings.local.json": { env: { [name]: "8000" } }, "/home/me/.claude/settings.json": { env: { OTHER: "1" } } });
-    assert.deepEqual(claudeLiftsSet({ cwd: "/p", env: home, read, platform: "linux" }), { [name]: "8000" }, "read where Claude Code reads its settings");
-    assert.deepEqual(claudeLiftsSet({ cwd: "/q", env: home, read, platform: "linux" }), {});
+    assert.deepEqual(claudeSessionDefaults({ cwd: "/p", env: home, read, platform: "linux" }).ownLifts, { [name]: "8000" }, "read where Claude Code reads its settings");
+    assert.deepEqual(claudeSessionDefaults({ cwd: "/q", env: home, read, platform: "linux" }).ownLifts, {});
     const own = at({ "/home/me/.claude/settings.json": { env: { [name]: 8000 } } });
-    assert.deepEqual(claudeLiftsSet({ cwd: "/q", env: home, read: own, platform: "linux" }), { [name]: "8000" }, "a value that is no string counts");
-    assert.deepEqual(claudeLiftsSet({ cwd: "/q", env: home, read: own, platform: "linux", user: false }), {}, "a session opened without the person's own settings reads none of theirs");
-    assert.deepEqual(claudeLiftsSet({ cwd: "/q", env: home, read: at({ "/etc/claude-code/managed-settings.json": { env: { [name]: "2000" } } }), platform: "linux", user: false }), { [name]: "2000" }, "their organization's managed file");
+    assert.deepEqual(claudeSessionDefaults({ cwd: "/q", env: home, read: own, platform: "linux" }).ownLifts, { [name]: "8000" }, "a value that is no string counts");
+    assert.deepEqual(claudeSessionDefaults({ cwd: "/q", env: home, read: own, platform: "linux", user: false }).ownLifts, {}, "a session opened without the person's own settings reads none of theirs");
+    assert.deepEqual(claudeSessionDefaults({ cwd: "/q", env: home, read: at({ "/etc/claude-code/managed-settings.json": { env: { [name]: "2000" } } }), platform: "linux", user: false }).ownLifts, { [name]: "2000" }, "their organization's managed file");
   });
 
   test("its options, the session's fingerprint, stay the same across turns at the same token, and move with a new one", () => {

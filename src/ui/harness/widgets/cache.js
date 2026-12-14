@@ -5,8 +5,7 @@
 // this session; and the prediction for the next turn. Every figure is the server's — the
 // session's usage ledger (`settings.usage`), each model call of a running turn as its run says it (`round-cache`), the
 // turns' facts, the main agent's cache state — and the prediction is arithmetic on the compose preview. It never fetches.
-// Where Filament's own agent adds the cache markers, the popover chooses how long the provider keeps the cache — five
-// minutes or an hour (`model.cacheTtl`) — for the chat's next turn on.
+// A change to the markers can start on the next request or wait until the prefix needs writing again.
 // A request with no cache numbers leaves a gap in the chart and contributes nothing to the average.
 // The clock and prediction apply when the latest request has a known lifetime and the next one uses the same cache.
 // A coding agent's cache whose lifetime nothing says (a request an older Filament booked, an agent that says none) has no clock
@@ -237,7 +236,12 @@ export function cacheWidget(ctx, io = {}) {
     if (lapsed()) return { words: `This request ran ${spanWords(idle())} ago, and no provider keeps a prompt cache longer than ${spanWords(atMost())}: it has gone cold, so the next turn writes the whole prompt again.`, short: `idle ${spanWords(idle())}` };
     return { words: "Nothing says how long this cache is kept, so there is no countdown and no forecast.", short: "its lifetime is not known" };
   };
-  const warmth = () => warmthOf(state(), lastAt(), Date.now(), { inFlight: !!ctx.live()?.streaming, ttlMs: life() });
+  const warmth = () => {
+    const snapshot = state();
+    const inFlight = !!ctx.live()?.streaming;
+    const newer = inFlight && ctx.live()?.call && callTtl() && callTtl() !== Number(snapshot.ttlMs);
+    return warmthOf(newer ? { state: "none", ttlMs: 0, leftMs: 0 } : snapshot, lastAt(), Date.now(), { inFlight, ttlMs: life() });
+  };
   /** The cache has expired since the last request: the pill's rate is history, not what the next turn will get. */
   const coldNow = () => (timed() && !warmth().warm) || lapsed();
   /** That it is cold, in the words its clock gives — or, with no clock, how long it has been idle. */
@@ -254,10 +258,25 @@ export function cacheWidget(ctx, io = {}) {
     return x == null ? "—" : sessionPercent.format(x);
   };
   /** The header's quiet line: the cache's lifetime where it has a clock, and that the newest request gave no numbers. */
-  const headSub = () => (!said() ? (ahead() ? (setting().ttl === "1h" ? "One-hour prompt cache" : "Five-minute prompt cache") : ever() ? "No cache numbers for the newest request" : "No cache numbers") : timed() ? (warmth().ttlMs >= HOUR_MS ? "One-hour prompt cache" : "Five-minute prompt cache") : "Prompt cache");
+  let choosingTime = false;
+  const pending = () => {
+    const s = setting();
+    if (!s?.settable || !timed()) return "";
+    const w = warmth();
+    const target = s.pending || s.ttl;
+    if ((w.ttlMs >= HOUR_MS) === (target === "1h")) return "";
+    return s.pending && w.warm ? "1 hour after expiry or compaction" : (target === "1h" ? "1 hour" : "5 minutes") + " on the next request";
+  };
+  const headSub = () => {
+    if (!said() && !ahead()) return ever() ? "No cache numbers for the newest request" : "No cache numbers";
+    if (said() && !timed()) return "Prompt cache";
+    const hour = said() ? warmth().ttlMs >= HOUR_MS : setting().ttl === "1h";
+    return [hour ? "One-hour prompt cache" : "Five-minute prompt cache", pending()].filter(Boolean).join(" · ");
+  };
 
   /** @param {typeof h} m @param {() => void} close */
   const panel = (m, close) => {
+    choosingTime = false;
     const subBox = m("span", {});
     const ringBox = m("span", { class: "inst-ring-svg" });
     const ringCenter = m("div", { class: "inst-ring-center" });
@@ -406,9 +425,7 @@ export function cacheWidget(ctx, io = {}) {
   };
 
   /**
-   * How long the provider keeps the cache: where Filament's own agent adds the markers, the choice of five minutes or
-   * an hour for the chat's next turn on — a turn running keeps the one it started with; a coding agent's, the lifetime
-   * its own markers asked for, said and not chosen. Nothing where neither is known.
+   * A warm five-minute prefix needs a new write to last an hour. Coding agents set their own markers.
    * @param {typeof h} m
    */
   const lifetimeRow = (m) => {
@@ -417,19 +434,36 @@ export function cacheWidget(ctx, io = {}) {
       const t = agent() ? callTtl() : 0;
       return t ? group(m, row(m, { label: "Cache lifetime", sub: "Set by the agent's own requests", value: t >= HOUR_MS ? "1 hour" : "5 min" })) : null;
     }
-    const running = !!ctx.live()?.streaming;
-    const ran = Number(state().ttlMs) > 0 ? (Number(state().ttlMs) >= HOUR_MS ? "1h" : "5m") : null;
-    const sub = running && ran && ran !== s.ttl ? "From the next turn; this one keeps the one it started with" : s.ttl === "1h" ? "Writes cost 2× the input price; reads cost the same" : "Writes cost 1.25× the input price; reads cost the same";
+    const canExtend = () => timed() && warmth().warm && warmth().ttlMs === FIVE_MIN_MS;
+    const confirm = canExtend() && (choosingTime || s.pending);
+    const choose = (/** @type {string} */ id) => {
+      choosingTime = false;
+      ctx.write({ patch: { model: { cacheTtl: id } } });
+    };
+    const tokens = (Number(last()?.cacheRead) || 0) + (Number(last()?.cacheWrite) || 0);
+    const input = Number(ctx.view()?.settings?.price?.input);
+    const price = input > 0 ? " for about " + usd(tokens * input * 2 / 1e6) : " at twice the input rate";
+    const sub = confirm ? "Waiting for expiry or compaction avoids an extra write."
+      : s.ttl === "1h" ? "Writes cost 2× the input price. Reads cost the same." : "Writes cost 1.25× the input price. Reads cost the same.";
     return group(m, row(m, {
       label: "Cache lifetime",
       sub,
       trailing: segmented(m, {
         options: LIFETIMES,
-        value: () => String(setting()?.ttl || "5m"),
+        value: () => String(setting()?.pending || setting()?.ttl || "5m"),
         ariaLabel: "How long the provider keeps this chat's prompt cache",
-        onChange: (id) => { if (id !== setting()?.ttl || setting()?.from !== "chat") ctx.write({ patch: { model: { cacheTtl: id } } }); },
+        onChange: (id) => {
+          if (id === "1h" && canExtend() && s.ttl !== id) {
+            choosingTime = true;
+            painter?.(false);
+          } else if (s.pending || id !== s.ttl || s.from !== "chat") choose(id);
+          else if (choosingTime) { choosingTime = false; painter?.(false); }
+        },
       }).el,
-    }));
+    }),
+    confirm ? row(m, { label: "Switch to one hour", sub: "Switching now rewrites about " + tokens.toLocaleString("en-US") + " tokens" + price + " on the next request." }) : null,
+    confirm && !s.pending ? row(m, { label: "At next rewrite", onClick: () => choose("1h-after") }) : null,
+    confirm ? row(m, { label: "Now", onClick: () => choose("1h") }) : null);
   };
 
   /** What a cached token costs against a new one, from the model's price card when the server sent it. */

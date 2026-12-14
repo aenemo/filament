@@ -2874,11 +2874,11 @@ export class MemoryService {
    * The spend ledger `cur` with one model call's entry added (`spendAdd`).
    * @param {any} cur
    * @param {{ usd?: number, listUsd?: number, inputTokens?: number, outputTokens?: number, cacheReadTokens?: number, cacheWriteTokens?: number,
-   *   cacheWrite1hTokens?: number, savedUsd?: number, unpriced?: number, listUnpriced?: number, model?: string, at?: number,
+   *   cacheWrite1hTokens?: number, ttlMs?: number, savedUsd?: number, unpriced?: number, listUnpriced?: number, model?: string, at?: number,
    *   call?: { input?: number, cacheRead?: number, cacheWrite?: number, ttlMs?: number } | null, own?: boolean, agent?: boolean,
    *   cacheSeen?: boolean, upstream?: string }} [entry]
    */
-  #spendAfter(cur, { usd = 0, listUsd = 0, inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, cacheWrite1hTokens = 0, savedUsd = 0, unpriced = 0, listUnpriced = 0, model = "", at = 0, call = null, own = true, agent = false, cacheSeen = undefined, upstream = "" } = {}) {
+  #spendAfter(cur, { usd = 0, listUsd = 0, inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, cacheWrite1hTokens = 0, ttlMs = 0, savedUsd = 0, unpriced = 0, listUnpriced = 0, model = "", at = 0, call = null, own = true, agent = false, cacheSeen = undefined, upstream = "" } = {}) {
     const round6 = (n) => Math.round(n * 1e6) / 1e6;
     const p = call || { input: inputTokens, cacheRead: cacheReadTokens, cacheWrite: cacheWriteTokens };
     const prompt = (Number(p.input) || 0) + (Number(p.cacheRead) || 0) + (Number(p.cacheWrite) || 0);
@@ -2952,6 +2952,7 @@ export class MemoryService {
             cacheRead: Number(cacheReadTokens) || 0,
             cacheWrite: Number(cacheWriteTokens) || 0,
             cacheSeen: said,
+            ...(ttlMs > 0 ? { ttlMs } : {}),
             savedUsd: round6(Number(savedUsd) || 0),
             unpriced: Number(unpriced) || 0,
             ...where,

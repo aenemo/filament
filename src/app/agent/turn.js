@@ -24,6 +24,7 @@ import { COME_BACK } from "./come-back.js";
 import { RUN_CHECK } from "./run-check.js";
 import { PROMPT_VERSION } from "./prompt.js";
 import { loopSystem } from "./system.js";
+import { cacheLifetime, ttlMsOf } from "../sessions/cache-clock.js";
 import { forkBaseOf, profileFor } from "./profile.js";
 import { createEnvironmentKeeper } from "./environment.js";
 import { composition } from "../../core/fold.js";
@@ -298,6 +299,7 @@ const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves"
  * @property {boolean} [unattended]  a session's own turn nobody is at the page for (pipeline/context.js `unattended`)
  * @property {import("../pipeline/context.js").SwitchHook | null} [switching]  a session's own turn: a change of the
  *   chat's model or effort made while it runs, as the person chose to take it (sessions/service.js `switchHook`)
+ * @property {{ ttlMs: number, until: number } | null} [warmCache]
  * @property {string | null} [lastEndedOn]  a session's own turn: the name the newest turn its history holds ended on, at
  *   its level (pipeline/context.js `lastEndedOn`)
  */
@@ -711,7 +713,7 @@ export function createAgentLoopTurn(deps) {
   }
 
   /** @param {AgentTurnArgs} args */
-  async function runTurn({ agent, format, body, rec, res, inboundHeaders, clientAbort, memState, composed, runEvents = false, workerChoices = false, earlier = null, weights = null, handover = null, resumeAhead = null, goesOn = null, by = null, unattended = false, switching = null, lastEndedOn = null }) {
+  async function runTurn({ agent, format, body, rec, res, inboundHeaders, clientAbort, memState, composed, runEvents = false, workerChoices = false, earlier = null, weights = null, handover = null, resumeAhead = null, goesOn = null, by = null, unattended = false, switching = null, warmCache = null, lastEndedOn = null }) {
     /** When this request began: its outcome's time (M7-D48). */
     const startedAt = Date.now();
     /** Why its request was cut: Filament's stop (`cutAll`), else its client's hang-up. */
@@ -1752,6 +1754,8 @@ export function createAgentLoopTurn(deps) {
     };
     const topic = `run:${rec.id}`;
     const onEvent = (evt) => {
+      if (evt.type === "compaction" && (evt.toRound || evt.toTurn)) warmCache = null;
+      if (evt.type === "round-cache" && lastCall) evt = { ...evt, ttlMs: lastCall.profile.cacheTtlMs };
       events.publish(topic, evt);
       if (host) registry?.relay(host.id, evt);
     };
@@ -1826,12 +1830,13 @@ export function createAgentLoopTurn(deps) {
     /** @type {Record<string, string>} */
     const theirsSaid = agentsChat ? { [AGENTS_CHAT_HEADER]: "1" } : {};
     const lineage = { "x-filament-agent-of": rec.id, "x-filament-cwd": sessionCwd, ...asBackground, ...theirsSaid };
-    // The cache lifetime the chat chose (`model.cacheTtl`), fixed for the turn as it starts — a change reaches the next
-    // turn: the markers Filament adds ask for it, on the turn's ticks and its forks alike — a fork launched as a
-    // sub-agent's run too, whose prefix is the turn's. Another sub-agent's calls keep the route's.
-    const chatTtl = (!host || forked) && (doc?.model?.cacheTtl === "5m" || doc?.model?.cacheTtl === "1h") ? String(doc.model.cacheTtl) : null;
-    /** @type {Record<string, string>} */
-    const ttlAsked = chatTtl ? { "x-filament-cache-ttl": chatTtl } : {};
+    let warmedFor = model;
+    const lifetime = (/** @type {any} */ settings, /** @type {string} */ name, /** @type {any} */ connection) => cacheLifetime(connection, name, {
+      choice: settings?.model?.cacheTtl, defaultTtl: settings?.model?.defaultCacheTtl,
+      worker: !!host, forkMs: forked?.ttlMs,
+      warmMs: warmCache && name === warmedFor && Date.now() < warmCache.until ? warmCache.ttlMs : 0,
+    }).ttl;
+    const ttlHeaders = (/** @type {import("./profile.js").TurnProfile} */ sent) => ({ "x-filament-cache-ttl": sent.cacheTtlMs === 3_600_000 ? "1h" : "5m" });
     // A tick answers memory's calls in the loop's own next round, from what Filament tells it they returned (`onMemory`):
     // the loop's limits bound them, never a count of rounds hidden inside one call (pipeline/dispatch/memory-loop.js).
     let turnUser = -1;
@@ -1839,7 +1844,6 @@ export function createAgentLoopTurn(deps) {
     const turnMarker = () => turnUser >= 0 ? { "x-filament-cache-turn": String(turnUser) } : {};
     const tickHeaders = {
       ...lineage,
-      ...ttlAsked,
       "x-filament-memory": "tools",
       "x-filament-answers-memory": "1",
       ...(conversationId ? { "x-filament-conversation": conversationId } : {}),
@@ -1898,12 +1902,13 @@ export function createAgentLoopTurn(deps) {
       const sentAt = Date.now();
       // The round's own: the turn's profile moves only at a round's start, before the loop reads it (`takeSwitch`), so
       // the one standing now is the one this body was built on.
-      const sentOn = profile;
       turnUser = at;
       const connection = config();
+      const cacheTtlMs = ttlMsOf(lifetime(host ? doc : docNow() || doc, profile.model, connection));
+      const sentOn = cacheTtlMs === profile.cacheTtlMs ? profile : Object.freeze({ ...profile, cacheTtlMs });
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
       host?.reservation?.verify();
-      const r = await internalCall({ body: b, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
+      const r = await internalCall({ body: b, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
       if (r.id) tickIds.push(r.id);
       // What of the conversation was left out to get the call through the front door, said once on the turn's record.
       for (const n of r.notes || []) if (!(rec.changes ||= []).includes(n)) rec.changes.push(n);
@@ -1917,6 +1922,8 @@ export function createAgentLoopTurn(deps) {
         const parent = !host && r.upstream && !r.notes?.length && memState?.prep?.turn && archiveOf?.newestCompactionId && connection === config()
           ? { turn: Number(memState.prep.turn), compaction: archiveOf.newestCompactionId(memState.prep.chain), upstream: r.upstream, effort: sentOn.effort ?? null, window: sentOn.window, settings: new WeakRef(connection) }
           : undefined;
+        warmedFor = sentOn.model;
+        warmCache = { ttlMs: cacheTtlMs, until: sentAt + cacheTtlMs };
         lastCall = { body: { ...b, messages: b.messages.slice() }, reply: r.json.content, sentAt, id: r.id, prompt: heldOf(r.json.usage), output: Number(r.json.usage?.output_tokens) || 0, profile: sentOn, parent };
       }
       if (r.ok && !saidKept) keepSaid();
@@ -2328,7 +2335,7 @@ export function createAgentLoopTurn(deps) {
      * It moves only at a round's start, where the loop takes a switch the person chose (`takeSwitch`) just before it reads
      * the profile, so a round's call and what weighs it never see two profiles.
      */
-    let profile = profileFor(cfg, { model, system: fullSystem, tools, memoryTools, maxTokens, thinking, window: windowOf, chatTtl });
+    let profile = profileFor(cfg, { model, system: fullSystem, tools, memoryTools, maxTokens, thinking, window: windowOf, chatTtl: lifetime(doc, model, cfg) });
     /**
      * The profile the conversation the provider holds was sent with: the newest request's that came back whole, else
      * the turn's own. A fork of what was sent reads that one's cache.
@@ -2374,7 +2381,7 @@ export function createAgentLoopTurn(deps) {
       /** @type {{ max_tokens: number, thinking?: { type: string, budget_tokens: number } }} */
       const fit = { max_tokens: cap, ...(budget ? { thinking: { type: "enabled", budget_tokens: budget } } : {}) };
       lowerOutputTo(fit, cap);
-      return profileFor(cfgNow, { model: name, system, tools: profile.tools, memoryTools, maxTokens: cap, thinking: fit.thinking || null, window, chatTtl });
+      return profileFor(cfgNow, { model: name, system, tools: profile.tools, memoryTools, maxTokens: cap, thinking: fit.thinking || null, window, chatTtl: lifetime(doc, name, cfgNow) });
     };
     /**
      * A change of the chat's model or effort the person chose to take while the turn runs (sessions/service.js
@@ -2408,7 +2415,7 @@ export function createAgentLoopTurn(deps) {
           const next =
             s.kind === "model"
               ? profileOn(cfgNow, name, s.to)
-              : profileFor(cfgNow, { model: name, system: profile.system, tools: profile.tools, memoryTools, maxTokens: profile.maxTokens, thinking: profile.thinking, window: sessionWindowFor(cfgNow, name, s.to.window), chatTtl });
+              : profileFor(cfgNow, { model: name, system: profile.system, tools: profile.tools, memoryTools, maxTokens: profile.maxTokens, thinking: profile.thinking, window: sessionWindowFor(cfgNow, name, s.to.window), chatTtl: lifetime(compSettingsNow(), name, cfgNow) });
           // Taken once the server holds it as what the turn runs on: else it is handed again at the next step.
           if (!switching.switched(s.id)) return null;
           profile = next;
@@ -2644,7 +2651,6 @@ export function createAgentLoopTurn(deps) {
     // tool among them, so its prefix reads their cache.
     const forkHeaders = {
       "x-filament-cwd": sessionCwd,
-      ...ttlAsked,
       "x-filament-memory": "tools",
       ...(conversationId ? { "x-filament-conversation": conversationId } : {}),
       ...(chainRef ? { [CHAIN_HEADER]: chainRef } : {}),
@@ -2699,7 +2705,7 @@ export function createAgentLoopTurn(deps) {
             wrote += d.text.length;
             onWrote?.(wrote);
           };
-          return summaryAttempt(internalCall, { body: { ...forkBaseOf(sent), max_tokens: maxOut, messages }, weights: sending, headers: { ...forkHeaders, ...turnMarker(), "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: cutBy, onDelta, onQueue, onAsked }, summaryIdleMs(usage.speedOf?.(sent.model)));
+          return summaryAttempt(internalCall, { body: { ...forkBaseOf(sent), max_tokens: maxOut, messages }, weights: sending, headers: { ...forkHeaders, ...ttlHeaders(sent), ...turnMarker(), "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: cutBy, onDelta, onQueue, onAsked }, summaryIdleMs(usage.speedOf?.(sent.model)));
         }, { signal: cutBy, onWait });
       } catch (/** @type {any} */ e) {
         return { error: e.message };
@@ -2729,7 +2735,7 @@ export function createAgentLoopTurn(deps) {
       const reply = lastCall.reply.some((b) => b?.type === "tool_use") ? lastCall.reply : lastCall.reply.filter((b) => b?.type !== "thinking" && b?.type !== "redacted_thinking");
       return {
         body: { ...lastCall.body, messages: [...lastCall.body.messages, ...(reply.length ? [{ role: "assistant", content: reply }] : [])] },
-        headers: forkHeaders,
+        headers: { ...forkHeaders, ...ttlHeaders(lastCall.profile) },
         parent: lastCall.parent,
         sentAt: lastCall.sentAt,
         ttlMs: lastCall.profile.cacheTtlMs,
@@ -2764,7 +2770,7 @@ export function createAgentLoopTurn(deps) {
             thinking,
             runsNow,
             // The loop's request as it stands, on the profile its rounds are sent with now.
-            fork: () => (liveConvo ? { body: { ...forkBaseOf(profile), messages: structuredClone(liveConvo) }, headers: forkHeaders, tokens: liveWeigh?.(true) ?? null, names: mcpNames } : null),
+            fork: () => (liveConvo ? { body: { ...forkBaseOf(profile), messages: structuredClone(liveConvo) }, headers: { ...forkHeaders, ...ttlHeaders(sentProfile()) }, ttlMs: sentProfile().cacheTtlMs, tokens: liveWeigh?.(true) ?? null, names: mcpNames } : null),
             cache: cacheSnapshot,
             // An event that carries the round it was launched in keeps it: a sub-agent reports at its call's.
             emit: (evt) => onEvent({ round: liveRound ? liveRound() : 0, ...evt }),

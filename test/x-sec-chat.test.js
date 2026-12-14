@@ -523,9 +523,7 @@ describe("a coding agent in another machine's agents' chat", () => {
     const mine = plan("prompts", { chain: "c-mine", turn: "t1", mcp: [] });
     assert.deepEqual(mine.mcpServers.map((/** @type {any} */ s) => s.name), ["keys"]);
     const own = /** @type {any} */ (mine.sessionMeta)._meta.claudeCode.options;
-    // Its env holds Claude Code's own quiet-stretch reminder off (k10) and its description's caps lifted (s6 g-claude)
-    // alone, as every Claude session's does.
-    assert.deepEqual([own.disallowedTools, own.env, own.strictMcpConfig], [undefined, { [CLAUDE_OFF.quiet[0]]: CLAUDE_OFF.quiet[1], [CLAUDE_LIFT.description[0]]: CLAUDE_LIFT.description[1] }, undefined]);
+    assert.deepEqual([own.disallowedTools, own.env, own.strictMcpConfig], [undefined, { [CLAUDE_OFF.quiet[0]]: CLAUDE_OFF.quiet[1], [CLAUDE_LIFT.description[0]]: CLAUDE_LIFT.description[1], CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }, undefined]);
     assert.deepEqual(/** @type {any} */ (plan("native", { chain: "c-mine", turn: "t1" }).sessionMeta)._meta.claudeCode.options.tools, ["Skill", "AskUserQuestion"]);
     /** @type {string[]} */
     const said = [];

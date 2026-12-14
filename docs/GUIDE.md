@@ -9037,6 +9037,23 @@ The composer holds small **instruments**, each a live figure that opens a popove
   again, warm or not, and your next message asks first. **Memory** is a tile on Overview, not a pill: the strip's left
   holds where the chat works.
 
+**Cache lifetime.** New chats on supported Anthropic services ask for one hour. Independent sub-agents
+ask for five minutes. A fork uses the lifetime of the request it copied. You can change the chat default
+with `filament set model.defaultCacheTtl 5m --defaults`. An upstream or route's explicit `rules.cache.ttl`
+takes precedence over those defaults. Other compatible providers keep their configured lifetime.
+
+Open **Cache** to see the lifetime in use. A change to the default leaves a warm chat alone until expiry
+or compaction. If you choose **1 hour** while a five-minute cache is warm, **At next rewrite** waits for
+that point. **Now** applies to the next request, even during a turn. The card estimates how many tokens
+will be written again and what that costs where the route has a price. One-hour writes cost twice the
+input rate and five-minute writes cost 1.25 times that rate. Reads cost the same on either setting.
+From the terminal use `filament set model.cacheTtl 1h-after --chat <id>` to wait, or use `1h` or `5m`
+for the next request. Use `--unset` in place of the value to return to the default.
+
+Claude Code controls its own markers. On adapters with per-session settings, Filament requests one hour
+for chats and five minutes for workers, jobs and usage checks. Your Claude Code settings and environment
+take priority. A warm session keeps its opening options.
+
 The context ring in the typing row shows the share of the window in use and the token count, for example *6% 11K*.
 Under the box, *Cache 99.1%* means the provider read 99.1% of this session's reported prompt tokens from cache.
 Requests without cache data are left out. Open the chip to see the latest request in the ring.
@@ -9061,7 +9078,7 @@ the same page as Settings (a project holds none of these). A chat follows your d
     then your message goes. A turn that is already running makes room by itself either way.
   - **Back after a break** — *Ask me* (the default) or *Send as it is*. A message sent once the cache has gone cold
     reads the whole chat again at the full price, so the card asks first. A model's cache lasts five minutes or an
-    hour, by its route; a coding agent's an hour at the most.
+    hour. Filament uses the lifetime reported by a coding agent's requests, or an hour if none was reported.
   - **After an update** — *Ask me* (the default) or *Send as it is*. A message sent once what the chat sends ahead of
     its history changed — Filament updated, an MCP server connected, removed or changed, a tool, a skill, web or the
     browser switched — asks first: see the card below. In a coding agent's chat, a switch that opens its session again
@@ -9258,7 +9275,7 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   it calls for a next step. Filament says it when Claude Code is about to compact (its PreCompact hook), after any words
   you gave Compact, whether a turn runs or not — wherever Filament's hooks reach Claude Code. Your own Claude settings
   can keep them out (`disableAllHooks`, or hooks only from managed settings); the turn's note says so where they may.
-- **A cold cache.** A message sent once the agent's cache has gone cold (one hour after its last turn ended) waits,
+- **A cold cache.** A message sent after the agent's reported cache lifetime (an hour if unknown) waits,
   whatever the session holds, and the card asks: send it as it is, or let the agent compact first. **Just send from
   now on**, under More ways, stops the question (switch it back in **How earlier turns are kept › Back after a
   break**).
