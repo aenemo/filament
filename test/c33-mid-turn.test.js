@@ -171,6 +171,7 @@ test("the hand is given the messages ahead of the turn's own and the door that a
   });
   assert.equal(out.status, "done");
   assert.deepEqual(asked.ahead, history().slice(0, -1), "every message ahead of the turn's own");
+  assert.deepEqual(asked.liveUser, history().at(-1));
   assert.equal(asked.door, "line");
   assert.ok(asked.signal === null || asked.signal instanceof AbortSignal);
   assert.deepEqual(out.history, COMPOSED);
@@ -179,12 +180,35 @@ test("the hand is given the messages ahead of the turn's own and the door that a
   assert.equal(plain.history, undefined);
 });
 
+test("resuming covers the original request and finished tools, up to the call awaiting an answer", async () => {
+  const before = [...history(), { role: "assistant", content: [toolUse("check", "read", { path: "a" })] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "check", content: "original finding" }] }];
+  const pending = toolUse("question", "ask", { question: "Now?" });
+  const parked = { role: "assistant", content: [pending] };
+  const requests = /** @type {import("../src/app/agent/loop.js").EarlierAsk[]} */ ([]);
+  const { out, bodies } = await run({
+    usable: 12000, reads: 1,
+    resume: { answer: "yes", paused: { kind: "ask", convo: [...before, parked], results: [], pending, remaining: [],
+      round: 2, root: tmpdir(), plan: null, readerModel: "", heard: [], baseLen: history().length, workFrom: before.length } },
+    earlier: async (/** @type {any} */ o) => {
+      requests.push(o);
+      return { ahead: COMPOSED, history: [], fromTurn: 1, toTurn: 4, method: "summary", note: "finished" };
+    },
+  });
+  assert.equal(out.status, "done");
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].ahead, before);
+  assert.equal(requests[0].liveUser, null);
+  assert.deepEqual(bodies[0].messages.slice(0, 3), [...COMPOSED, parked]);
+  assert.equal(bodies[0].messages[3].content[0].content, "yes");
+});
+
 test("a refusal ends automatic attempts for those rounds and earlier turns, even while the line stays crossed", async () => {
   let earlier = 0, rounds = 0;
   const refused = new SummaryRefusal({ category: "reasoning_extraction" }, "declined", 0.09);
   const { events, bodies, out } = await run({
     usable: 800, reads: 8,
-    earlier: async () => { earlier++; throw refused; },
+    earlier: async () => { earlier++; return { error: refused.message, refusal: refused.refusal }; },
     summarize: async () => { rounds++; throw refused; },
   });
   assert.equal(out.status, "done");
@@ -246,7 +270,7 @@ test("the steps the bigger part: they fold as ever, and the earlier turns are no
 });
 
 test("the earlier turns cannot give way (all under a summary already, or the method failed): said, and the turn's own steps fold instead, as before", async () => {
-  const { out, events, summaries } = await run({ usable: 12_000, reads: 5, earlier: async () => ({ covered: true, error: "summary: every completed turn is already under the summary of turns 1–3" }) });
+  const { out, events, summaries } = await run({ usable: 12_000, reads: 5, more: { runHand: async () => "the file contents ".repeat(100) }, earlier: async () => ({ covered: true, error: "summary: every completed turn is already under the summary of turns 1–3" }) });
   assert.equal(out.status, "done");
   assert.equal(marks(events)[0], "earlier:none");
   assert.ok(marks(events).includes("fold"), `the steps folded after it: ${JSON.stringify(marks(events))}`);
@@ -267,8 +291,8 @@ test("with no hand (a sub-agent's launch, a request at the front door) the loop 
   assert.equal(out.status, "done");
   assert.ok(!marks(events).some((m) => m.startsWith("earlier")));
   assert.ok(marks(events).includes("fold"));
-  assert.ok(events.filter(e => e.type === "compaction" && e.result === "held").length >= 2);
-  assert.ok(events.some(e => e.type === "compaction" && e.result === "cleared"));
+  assert.equal(events.filter(e => e.type === "compaction" && e.result === "held").length, 1);
+  assert.ok(!events.some(e => e.type === "compaction" && e.result === "cleared"), "the earlier history alone exceeds the line");
 });
 
 test("a turn that pauses after the earlier turns gave way remembers its new start", async () => {

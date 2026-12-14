@@ -27,6 +27,7 @@ import { billingForModel, contextWindowWithSourceFor, outputCeiling, priceCardFo
 import { parseModelSuffix } from "../../core/shaping.js";
 import { sliceRoom, normalizeTrimPolicy } from "../../core/trim.js";
 import { COMPACTION_AGENT_WAYS, COMPACTION_METHODS, COMPACTION_WRITERS, INSTANT_TOKENS, SHAPE_RANK } from "../../services/session-settings.js";
+import { HISTORY_SHAPE } from "../../core/summary.js";
 import { SummaryRefusal } from "../../core/failure.js";
 import { compactionModelOf, compactionHead, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
 import { methodName } from "../../core/context-words.js";
@@ -54,9 +55,7 @@ export const FORK_MIN_TOKENS = 2048;
 
 /** The instruction a fork of the session's own warm request gets, as its newest user text: the summary's shape. */
 export const FORK_SUMMARY_INSTRUCTION = `[Filament: this conversation has reached its compaction line. Write its compaction summary now: a later model continues the work from your summary alone, in place of everything above — the summary an earlier compaction left at the start included.\n\n${SUMMARY_SHAPE}\n\nDo not call tools. Return only the <summary> block.]`;
-/** @param {number} messages */
-export const earlierForkInstruction = messages =>
-  `[Filament: summarize only the completed turns (the first ${messages} messages), including any previous summary. Leave out the current request and all its work. That work stays with the current turn.\n\n${SUMMARY_SHAPE}\n\nDo not call tools. Return only the <summary> block.]`;
+export const EARLIER_FORK_INSTRUCTION = `[Filament: summarize only the completed turns, including any previous summary. The user message immediately above this instruction is being worked on now. Exclude it entirely, including from the list of messages and next steps. Use only the history before it.\n\n${HISTORY_SHAPE}\n\nDo not call tools. Return only the <summary> block.]`;
 
 /** What a fork's summary costs beyond the cached conversation: the instruction itself, written once. */
 export const FORK_INSTRUCTION_TOKENS = estimateTokens(FORK_SUMMARY_INSTRUCTION);

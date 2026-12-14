@@ -63,7 +63,7 @@ import { sendJson, replyLocally } from "../pipeline/respond.js";
 import { readRules, rulesFrom } from "./rules.js";
 import { keptNow } from "./chat-always.js";
 import { sideLineMostNow, sideLineOf, summaryHead, summaryLead, usableWindow, summarize as summarizeTranscript, summaryOfReply } from "../sessions/compaction.js";
-import { chooseWriter, sameModel, summaryEstimate, earlierForkInstruction, roundsForkInstruction, transcriptSummary, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
+import { chooseWriter, sameModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, transcriptSummary, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
 import { reattachBlock } from "../sessions/reattach.js";
 import { createStillOpen } from "./still-open.js";
 import { forkLineOf, forkMessages, forkPays, forkTaskAt, forkWeight, opensForkTask } from "./subagents.js";
@@ -2559,9 +2559,12 @@ export function createAgentLoopTurn(deps) {
         if (!snap && o.door === "line") return earlier();
         const leftMs = snap ? snap.sentAt + snap.ttlMs - Date.now() : 0;
         const model = sentProfile().model;
+        const prefix = o.liveUser ? [...o.ahead, o.liveUser] : o.ahead;
+        const instruction = o.liveUser ? EARLIER_FORK_INSTRUCTION : FORK_SUMMARY_INSTRUCTION;
         return earlier({
           cache: o.door === "line" && snap?.cached && leftMs > 0 ? { state: "warm", leftMs, tokens: o.held, model } : null,
-          write: signal => forkRounds(o.convo, earlierForkInstruction(o.ahead.length), {
+          write: signal => forkRounds(prefix, instruction, {
+            history: true,
             signal: signal && o.signal ? AbortSignal.any([signal, o.signal]) : signal || o.signal,
             onWait: o.onWait, onQueue: o.onQueue, weights: o.weights, sending: o.sending,
           }),
@@ -2643,7 +2646,7 @@ export function createAgentLoopTurn(deps) {
      *   developer's Compact (`roundsForkInstruction`), or all of `convo` — a side agent's earlier exchanges
      *   (`FORK_SUMMARY_INSTRUCTION`)
      * @param {{ signal?: AbortSignal | null, onWait?: (w: import("../../core/retry.js").Wait | null) => void, onQueue?: (q: import("../../services/call-waits.js").QueueNews | null) => void,
-     *   onWrote?: ((chars: number) => void) | null,
+     *   onWrote?: ((chars: number) => void) | null, history?: boolean,
      *   weights?: import("../../core/tokens.js").BlockWeights | null, sending?: import("../../core/tokens.js").BlockWeights | null }} [o]
      *   `onWrote`: what the fork has written so far, its thinking with its words, in characters, as it streams (a try
      *   again starts the count anew); `weights`: the keeper of what the loop's conversation weighs, whose blocks the fork
@@ -2651,8 +2654,9 @@ export function createAgentLoopTurn(deps) {
      *   sends them by, so the front door weighs only what the fork adds
      * @returns {Promise<{ text: string } | { error: string } | null>}
      */
-    const forkRounds = async (convo, instruction, { signal = null, onWait = undefined, onQueue = undefined, onWrote = null, weights: kept = null, sending = null } = {}) => {
-      const messages = forkMessages(convo, instruction);
+    const forkRounds = async (convo, instruction, { history = false, signal = null, onWait = undefined, onQueue = undefined, onWrote = null, weights: kept = null, sending = null } = {}) => {
+      // A separate message leaves the turn marker on the last block of the cached prefix.
+      const messages = history ? [...convo, { role: "user", content: [{ type: "text", text: instruction }] }] : forkMessages(convo, instruction);
       const sent = sentProfile();
       const request = sent.fixed + estimateBodyTokens({ messages }, "conversation", sent.factor, { thinking: sent.wireThinking, weights: kept });
       // Filament's own call: the summary asks for the most the model can write, fitted to what the window leaves — never

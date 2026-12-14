@@ -200,7 +200,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * `onQueue` as a fold's (`CompactAsk`). The session's hand composes the session again from its archive and reads none
  * of it; a sub-agent's summarizes `ahead`. The start a hand returns is one the turn's message follows as it followed
  * `ahead`: where `ahead` ends with a reply whose calls that message answers, the start ends with those calls.
- * @typedef {{ ahead: any[], convo: any[], weights: CompactAsk["weights"], sending: CompactAsk["sending"], held: number, door: "line" | "overflow", signal?: AbortSignal | null, onWait?: (w: import("../../core/retry.js").Wait | null) => void, onQueue?: (q: import("../../services/call-waits.js").QueueNews | null) => void }} EarlierAsk
+ * @typedef {{ ahead: any[], liveUser: any | null, weights: CompactAsk["weights"], sending: CompactAsk["sending"], held: number, door: "line" | "overflow", signal?: AbortSignal | null, onWait?: (w: import("../../core/retry.js").Wait | null) => void, onQueue?: (q: import("../../services/call-waits.js").QueueNews | null) => void }} EarlierAsk
  */
 /**
  * A switch the turn took at a round's start (turn.js `takeSwitch`): what it is (core/switch-kind.js), what moved, what
@@ -2145,7 +2145,8 @@ async function loopTurn(a, ctl) {
     if (hooks?.preCompact) for (const o of await hooks.preCompact("auto", round)) noteHook(o);
     const said = saidWaits(`${earlierWords(c)} giving way`);
     try {
-      return await c.earlier({ ahead: convo.slice(0, baseLen - 1), convo, weights, sending, held: before, door, signal: cut, onWait: said.retry, onQueue: said.queue });
+      const boundary = a.resume ? workFrom : baseLen - 1;
+      return await c.earlier({ ahead: convo.slice(0, boundary), liveUser: a.resume ? null : convo[boundary], weights, sending, held: before, door, signal: cut, onWait: said.retry, onQueue: said.queue });
     } catch (/** @type {any} */ e) {
       return { error: String(e?.message || e), ...(e instanceof SummaryRefusal ? { refusal: e.refusal } : {}) };
     }

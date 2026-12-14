@@ -5,7 +5,7 @@ const RULES_KEPT = "every rule, constraint, preference and correction the user g
 const REQUEST_KEPT = "with that request quoted word for word so the work does not drift from it";
 
 /** Every Filament summary writer returns just the record a later model needs. */
-export const SUMMARY_SHAPE = [
+const sections = [
   "Review the conversation in order. Check the user's requests, decisions, changes, errors and remaining work against the record.",
   "Return only one <summary> block with these nine numbered headings in order.",
   "1. Request and intent: everything the user asked for and what they meant by it, in detail.",
@@ -15,9 +15,20 @@ export const SUMMARY_SHAPE = [
   "5. Problem solving: what was worked out, and what is still being worked out.",
   `6. The user's messages: every message the user wrote, tool results aside, each in a line or two and in order. They show how the request moved. Then ${RULES_KEPT}`,
   "7. Pending tasks: what the user asked for that is not done yet.",
+];
+const ending = 'Write plainly. A heading with nothing under it says "None."';
+export const SUMMARY_SHAPE = [
+  ...sections,
   "8. Current work: exactly what was being done just before this point: the files, the code, the last step taken.",
   `9. Next step: the step that follows directly from the current work, if the user's newest request calls for one, ${REQUEST_KEPT}. With nothing left to do, say so.`,
-  'Write plainly. A heading with nothing under it says "None."',
+  ending,
+].join("\n");
+
+export const HISTORY_SHAPE = [
+  ...sections,
+  "8. Current work: where the completed turns stopped, including the last files and changes.",
+  "9. Next step: only what those completed turns left to do. Exclude the request in progress.",
+  ending,
 ].join("\n");
 
 /**

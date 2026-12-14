@@ -8958,7 +8958,9 @@ count, including cache reads and writes, adds the reply the model will see again
 At the line, Filament aims for half the line. For example, at 400,000 tokens it aims for 200,000. It summarizes
 older rounds, keeping the newest three or just one. When that alone would leave too much, earlier turns give way
 at the same time by the chat's chosen method. A warm cache lets the same model read both summaries' source material
-from the running turn. Files brought back take at most a tenth of the line and half of what the summary freed.
+from the running turn. The history writer reads through the current request and leaves that request out of
+the summary. When a turn resumes, it includes the work before the pause. The pending call stays with its answer.
+Files brought back take at most a tenth of the line and half of what the summary freed.
 A rounds summary needs a tenth of the line in work it can replace. If the attempt fails, Filament waits for
 another tenth before trying again. Past the model's window it tries with any older work available.
 

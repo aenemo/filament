@@ -58,6 +58,7 @@ let root;
 let rounds = [];
 /** The summaries the loop's fold at the line asked for in the turn running. @type {any[]} */
 let summaries = [];
+const cacheReads = new WeakMap();
 
 before(async () => {
   root = mkdtempSync(join(tmpdir(), "filament-turn-weights-"));
@@ -72,6 +73,22 @@ before(async () => {
       { ...USAGE, input_tokens: prompt - USAGE.cache_read_input_tokens - USAGE.cache_creation_input_tokens };
     if (sysOf(b).includes("compaction summaries") || /^\[Filament: (this turn has reached the compaction line\.|summarize only the completed turns)/.test(lastText(b.messages?.at(-1)))) {
       summaries.push(b);
+      if (lastText(b.messages.at(-1)).includes("summarize only the completed turns")) {
+        const prefix = b.messages.slice(0, -1);
+        if (b.model !== "fresh-model" && prefix.at(-1)?.content.at(-1)?.cache_control &&
+            JSON.stringify(prefix) === JSON.stringify(rounds[0].messages)) {
+          measuringProvider = true;
+          try {
+            usage.cache_read_input_tokens = estimateBodyTokens({ ...b, messages: prefix }, "request");
+            usage.cache_creation_input_tokens = prompt - usage.cache_read_input_tokens;
+            usage.input_tokens = 0;
+            cacheReads.set(b, usage);
+          } finally { measuringProvider = false; }
+        }
+        const prior = b.messages.slice(0, -2);
+        const text = prior.map(lastText).join("\n");
+        return answer([{ type: "text", text: "<summary>\n" + text + "\n</summary>" }], "end_turn", usage);
+      }
       return answer([{ type: "text", text: "<summary>\nSUMMARY-OF-EARLIER-ROUNDS\n</summary>" }], "end_turn", usage);
     }
     // The rounds stream (reply-stream.js); the fold's fork is answered whole (reply-json.js).
@@ -173,9 +190,18 @@ test("a turn weighs its history by what the composition kept, and sends and deci
   const earlier = first.value.summaries.find(b => lastText(b.messages.at(-1)).includes("summarize only the completed turns"));
   const work = first.value.summaries.find(b => lastText(b.messages.at(-1)).includes("this turn has reached"));
   assert.ok(earlier && work, "both writers forked the warm request");
-  assert.deepEqual(earlier.messages.slice(0, -1), work.messages.slice(0, -1));
+  assert.deepEqual(earlier.messages.slice(0, -1), first.value.rounds[0].messages, "the history fork stops at the marked request");
+  assert.ok(earlier.messages.at(-2).content.at(-1).cache_control);
+  const seen = cacheReads.get(earlier);
+  assert.ok(seen.cache_read_input_tokens > 20000 && seen.cache_creation_input_tokens < 1000);
+  assert.ok(JSON.stringify(work.messages).includes("MARKER-A"));
+  assert.ok(!JSON.stringify(earlier.messages).includes("MARKER-A"));
+  const archive = /** @type {any} */ (shim.app.memory).archive;
+  const saved = archive.getMessage(archive.getCompactions(fresh).at(-1).summary_hash).message.content;
+  assert.match(saved, /Part 3 read/);
+  assert.doesNotMatch(saved, /read a and b|MARKER-A|MARKER-B/);
   const bytes = messages => JSON.stringify(messages, (key, value) => key === "cache_control" ? undefined : value);
-  assert.equal(bytes(earlier.messages.slice(0, -2)), bytes(first.value.rounds[1].messages));
+  assert.equal(bytes(earlier.messages.slice(0, -1)), bytes(first.value.rounds[1].messages.slice(0, earlier.messages.length - 1)));
   assert.equal(first.value.rec.view.compactions.length, 1);
   assert.equal(first.value.rec.view.compactions[0].toTurn, 3);
   assert.equal(first.value.rounds.length, 3);
@@ -194,7 +220,7 @@ test("the fold's fork sends the loop's blocks by the names its rounds sent them 
   const id = await chat();
   const own = await stringified((v) => v.type === "tool_use" && v.id === "r1", () => turnOf(id));
   assert.equal(own.value.summaries.length, 2, "both writers use the loop's blocks");
-  assert.ok(own.value.summaries[0].messages.some((/** @type {any} */ m) => Array.isArray(m.content) && m.content.some((/** @type {any} */ c) => c?.type === "tool_use" && c.id === "r1")), "the fork carries the turn's own call");
+  assert.ok(own.value.summaries.find(b => lastText(b.messages.at(-1)).includes("this turn has reached")).messages.some((/** @type {any} */ m) => Array.isArray(m.content) && m.content.some((/** @type {any} */ c) => c?.type === "tool_use" && c.id === "r1")), "the fork carries the turn's own call");
   // The second round sent it, not the newest block (which the cache's marker makes a new one): weighed there by its name.
   assert.equal(own.n, 2, "the turn's own call, weighed from its bytes by the loop's keeper and once at the front door");
 });
