@@ -1510,8 +1510,8 @@ export function createComposer(host, cb) {
       const next = Number(at) > 0 ? Number(at) : null;
       if (figures.usedAt !== next) setFigures({ usedAt: next });
     },
-    /** The speed gauge's figure (HarnessV3-AtHome AH-S1): the running reply's, read from its stream, else the last
-     *  reply's average; null before any. Drawn again only when it moved.
+    /** The speed gauge's figure (HarnessV3-AtHome AH-S1): the average over the chat's last minute of writing, as the
+     *  running reply reads it, else as the last reply left it; null before any. Drawn again only when it moved.
      *  @param {import("../lib/speed.js").SpeedFigure | null} s */
     setSpeed(s) {
       const next = s || null;

@@ -1213,10 +1213,10 @@ export function rateNow(samples, now, windowMs = 1000) {
 }
 
 // Writing time, counted the way the composer's speed gauge counts it (ui/harness/lib/speed.js: PAUSE_MS, LEAST_MS), so
-// the tray and the composer say one speed: output that grows within WRITE_PAUSE_MS of its last growth was being
-// written — a provider may send its words in bursts (Z.AI's GLM, some two seconds apart); a longer gap, or one an
-// agent's stage says was no writing (its tools running, its question waiting), was a pause, and neither its time nor
-// the output that ends it counts.
+// the tray says a call's average as the composer says a reply's: output that grows within WRITE_PAUSE_MS of its last
+// growth was being written — a provider may send its words in bursts (Z.AI's GLM, some two seconds apart); a longer
+// gap, or one an agent's stage says was no writing (its tools running, its question waiting), was a pause, and neither
+// its time nor the output that ends it counts.
 export const WRITE_PAUSE_MS = 4000;
 const WRITE_LEAST_MS = 250;
 /** An agent's stages that are writing: the rest stop it. */

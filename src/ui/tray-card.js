@@ -222,10 +222,10 @@ export function flightRows(mk, active) {
   /** @param {any} a @param {number} depth */
   const add = (a, depth) => {
     const call = active.find((x) => x.parentId === a.id && !TURNS.includes(String(x.source)));
-    // The composer's gauge's speed: the last second's while the model writes, else its average while it wrote.
+    // Its average over the time it wrote, as the composer's gauge says a reply's own: muted while it isn't writing.
     const sp = a.now ? call : a;
     const writing = !!sp && n0(sp.liveTpsNow) > 0;
-    const tps = writing ? sp.liveTpsNow : sp ? sp.liveTpsWriting : null;
+    const tps = sp ? sp.liveTpsWriting : null;
     out.push(
       row(mk, {
         label: String(a.model || "–"),
