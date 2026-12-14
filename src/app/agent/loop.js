@@ -1965,7 +1965,9 @@ async function loopTurn(a, ctl) {
     for (let i = headed ? workFrom + 2 : workFrom; i < convo.length; i++) if (convo[i]?.role === "assistant") opens.push(i);
     if (opens.length <= keepRecent || !opens.length) return "little";
     const upTo = keepRecent > 0 ? opens[opens.length - keepRecent] : convo.length;
-    const workWeight = () => Math.round(ratio * weighConvo(convo.slice(headed ? workFrom + 2 : workFrom, upTo), compactArg, weights, convo));
+    // Compare the same span as linePlan's largest candidate, even when this attempt kept more rounds.
+    const end = compactArg?.self ? convo.length : opens[opens.length - 1];
+    const workWeight = () => Math.round(ratio * weighConvo(convo.slice(headed ? workFrom + 2 : workFrom, end), compactArg, weights, convo));
     const fromRound = firstWhole;
     const toRound = roundAfter(fromRound, opens.length - keepRecent - 1);
     const finish = (/** @type {any} */ e) => {

@@ -301,6 +301,21 @@ test("a failing writer waits for a tenth of the line in new work", async () => {
   for (let i = 1; i < attempts.length; i++) assert.ok(attempts[i] - attempts[i - 1] >= 3);
 });
 
+for (const [size, gap] of [[900, 3], [400, 5]]) {
+  test(`failed summaries exclude the kept rounds from new work (${size} tokens)`, async () => {
+    const attempts = /** @type {number[]} */ ([]);
+    let calls = 0;
+    const out = await runAgentTurn(args({
+      call: async () => reply(++calls > 49 ? [{ type: "text", text: "done" }] : [toolUse("w" + calls, "write", { path: "a", content: sizedText(size) })]),
+      compact: { ...writer([]), usable: 20000, window: 100000, target: 10000, fixed: 1000,
+        summarize: async () => { attempts.push(calls); throw new Error("writer unavailable"); } },
+    }));
+    assert.equal(out.status, "done");
+    assert.ok(attempts.length >= 2, JSON.stringify(attempts));
+    assert.equal(attempts[1] - attempts[0], gap, JSON.stringify(attempts));
+  });
+}
+
 test("an oversized rounds summary does not replace the rounds or retry without growth", async () => {
   let attempts = 0;
   const out = await runAgentTurn(args({
