@@ -232,11 +232,11 @@ test("after the earlier turns gave way, the turn's first fold comes at the line:
   assert.equal(out.status, "done", JSON.stringify(out.error || out.notes));
   const starts = events.filter((e) => e.type === "round-start").map((e) => Number(e.context) || 0);
   assert.ok(starts.length >= 4, JSON.stringify(starts));
-  assert.equal(summaries, 1, `one fold of the turn's steps (rounds began at ${starts.join(", ")})`);
-  // Every round went out under the line or folded at it: none past it by a round's growth and more.
-  const fold = events.find((e) => e.type === "compaction" && e.toRound);
-  assert.ok(fold && fold.tokensBefore + 0 > 0, JSON.stringify(fold));
-  assert.ok(starts.every((t) => t < usable + 4_000), `no round went out far past the line: ${starts.join(", ")}`);
+  const folds = events.filter((e) => e.type === "compaction" && e.toRound);
+  assert.equal(summaries, 2, "one alongside the earlier turns, one when the line is reached again");
+  assert.deepEqual(folds.map(e => [e.round, e.fromRound, e.toRound]), [[2, 1, 1], [5, 2, 4]]);
+  assert.ok(folds.every(e => e.tokensBefore >= usable && e.tokensAfter < usable));
+  assert.ok(starts.every(t => t < usable), `every request under the line: ${starts.join(", ")}`);
 });
 
 // The run says a summary moves while it is written, and says its end when it came back empty.
