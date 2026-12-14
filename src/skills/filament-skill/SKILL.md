@@ -31,7 +31,6 @@ Filament may be older.
 | A server, a cloud VM, a Windows host or a Mac run with no one at it: install, service, update, set up over SSH | **filament-servers** |
 | Providers and the model proxy: adding a provider step by step, a model's row (agents at once, backups), connecting Claude Code, Codex or an SDK, model names, routes, failover, a busy or refusing provider, the console, endpoints, cost | **filament-proxy** |
 | One check run on every machine at once, with one table of what passed where | **run-everywhere** |
-| Changing Filament's own code, or hunting a regression in it | **filament_regression** |
 
 A question that spans parts: load each skill it needs. A skill's words name the exact commands, settings paths,
 labels and tool fields; use them as written.

@@ -3727,7 +3727,7 @@ model that takes no tools can load none: there a tagged skill is sent whole on y
 text whole up to 40,000 characters, a page's worth; a longer one comes that far, to its last whole line, and names
 the line of its SKILL.md the agent's next read with the skill tool goes on at. A
 Space's **⋯** › **Skills…** opens the page with that place picked, and Settings › Instructions links
-here. Filament ships nineteen skills. One, **filament-skill**, is on in every chat unless you turn it off — Filament
+here. Filament ships eighteen skills. One, **filament-skill**, is on in every chat unless you turn it off — Filament
 turns it on beneath your defaults, so its switch for all chats says *from Filament*, and turned off at all chats, a
 project or a chat it stays off there. It is the index of the rest: whenever something about Filament is unclear to
 an agent, you ask how a part of Filament works, or something in it needs setting up, the agent reads it and loads the
@@ -3751,9 +3751,7 @@ drafts, routines, watchers), **filament-remote-access** (pairing a machine, phon
 certificate, devices, the owner key), **filament-machines** (the desk, Run on and Bring back, agents, commands and
 models on another machine, what one machine lets another do), **filament-servers** (install, service, update and set up over SSH on Linux, a
 Windows host or a Mac), **filament-proxy** (adding a provider step by step, connecting other tools, model names,
-routes, failover, what happens when a provider is busy or refuses, the console),
-**filament_regression** — how to work on a codebase: read before deciding, a plan with its reasons, a failing test
-before the fix, the gates, a drive against the real thing, an as-built record, honest status —, and
+routes, failover, what happens when a provider is busy or refuses, the console), and
 **run-everywhere**, one check on every machine paired for your agents with one table of what passed where (its agent
 learns of it as it lists your machines). **Memory** is what memory
 holds, by workspace: its claims, the dossier and its questions; a chat's memory widget opens it on the chat's

@@ -243,21 +243,22 @@ describe("the skill store (S1-6)", () => {
     w.done();
   });
 
-  // (fails before: yes — HarnessV4_Skills_Plan step 4: Filament shipped no skill)
-  test("the skills Filament ships: its working rules (filament_regression), read from src/skills, Filament's own, its references in reach", () => {
+  test("a shipped skill and its references are readable and cannot be removed", (t) => {
     const w = world();
-    const s = createSkillStore({ dataDir: join(w.root, "data"), shippedDir: join(import.meta.dirname, "..", "src", "skills"), home: join(w.root, "home"), env: {} });
-    const rules = s.list().find((x) => x.name === "filament_regression");
-    assert.ok(rules, "shipped");
+    t.after(w.done);
+    const refs = join(w.root, "shipped/opus-rules/references");
+    mkdirSync(refs);
+    writeFileSync(join(refs, "examples.md"), "# Examples");
+    const s = w.store();
+    const rules = s.list().find((x) => x.name === "opus-rules");
+    assert.ok(rules);
     assert.deepEqual([rules.kind, rules.from, rules.there], ["shipped", "filament", true]);
-    // (changed with the bug hunt of 12-10: every shipped skill's description opens on when to load it)
-    assert.match(rules.description, /^Load it when you change Filament in a way that matters, hunt a regression or a bug in it, or review a change to it\. How to change Filament/);
-    const page = s.get("filament_regression");
-    assert.match(page.text, /## In five lines\n\n1\. Read the code before you decide\./);
-    assert.deepEqual(page.files.map((f) => f.path), ["references", "references/filament.md", "references/practices.md", "SKILL.md"]);
-    assert.match(s.readFile("filament_regression", "references/practices.md").text, /^# The practices, with examples\n\n## Mutation testing/);
-    assert.throws(() => s.remove("filament_regression"), /comes with Filament: turn it off where it is on instead/);
-    w.done();
+    assert.equal(rules.description, "How Opus works");
+    const page = s.get("opus-rules");
+    assert.match(page.text, /Do it well/);
+    assert.deepEqual(page.files.map((f) => f.path), ["references", "references/examples.md", "SKILL.md"]);
+    assert.equal(s.readFile("opus-rules", "references/examples.md").text, "# Examples");
+    assert.throws(() => s.remove("opus-rules"), /comes with Filament: turn it off where it is on instead/);
   });
 
   // (fails before: yes — Hunter's finds: a project's own .claude/skills was kept as "a folder"; make at the cap left a

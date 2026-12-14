@@ -68,6 +68,35 @@ const former = "filament-flows";
 const current = "filament-workflows";
 const shippedDir = join(import.meta.dirname, "..", "src", "skills");
 
+test("the retired regression skill is absent on install and old selections still resolve personal copies", (t) => {
+  const name = "filament_regression";
+  const dataDir = mkdtempSync(join(tmpdir(), "skills-retired-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const open = () => createSkillStore({ dataDir, shippedDir, home: dataDir, env: {} });
+  const store = open();
+  assert.equal(store.has(name), false);
+  assert.ok(!store.get("filament-skill").text.includes(name));
+  const fresh = loadSkills(store.into(resolveSettings({}).effective));
+  assert.equal(skillAnswer(fresh.skills, { name }, null, fresh.library).ok, false);
+  const card = [{ name, load: "full" }];
+  assert.deepEqual(readCardSkills(card, libraryFinder(store))?.missing, [name]);
+  const pin = { skills: { on: [{ name }, { name: "also-missing" }] } };
+  for (const layer of ["global", "project", "session"]) {
+    const doc = resolveSettings({ [layer]: pin }).effective;
+    const upgraded = store.into(doc);
+    assert.deepEqual(upgraded.skills.gone, [name, "also-missing"]);
+    assert.deepEqual(loadSkills(upgraded).skills.map((s) => s.name), ["filament-skill"]);
+  }
+  const previous = createSkillStore({ dataDir, home: dataDir, env: {} });
+  previous.make({ name });
+  previous.writeFile(name, "SKILL.md", `---\nname: ${name}\n---\nPersonal notes.`);
+  const reopened = open();
+  const personal = reopened.into(resolveSettings({ global: pin }).effective);
+  assert.deepEqual(personal.skills.gone, ["also-missing"]);
+  assert.deepEqual(loadSkills(personal).skills.map((s) => s.name), ["filament-skill", name]);
+  assert.match(readCardSkills(card, libraryFinder(reopened))?.full[0].text || "", /Personal notes/);
+});
+
 test("the Workflow skill has one entry, both spellings, and the original cached listing for an enabled chat", (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), "skills-workflow-"));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));

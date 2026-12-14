@@ -295,16 +295,16 @@ describe("the list", () => {
     assert.deepEqual(p.toasts.at(-1), ["pack was up to date already.", undefined]);
   });
 
-  // (fails before: yes — the owner's of 12-10: $filament_regression stood before $filament-agents, `_` sorting before
+  // (fails before: yes — $filament_notes stood before $filament-agents, `_` sorting before
   // `-`, and the page kept whatever order the server read the folders in)
   test("yours and Filament's own are listed by their names' words, the marks between them read alike", async () => {
     const names = (/** @type {string[]} */ ns, /** @type {string} */ kind) => ns.map((name) => skill({ name, kind, from: kind === "shipped" ? "filament" : "codex" }));
-    const p = pageWith({ reply: (path) => (path.startsWith("/skills?") ? listOf({ skills: [...names(["filament_regression", "filament-tools", "filament-agents"], "shipped"), ...names(["zeta", "game_rules", "game-art"], "linked")] }) : undefined) });
+    const p = pageWith({ reply: (path) => (path.startsWith("/skills?") ? listOf({ skills: [...names(["filament_notes", "filament-tools", "filament-agents"], "shipped"), ...names(["zeta", "game_rules", "game-art"], "linked")] }) : undefined) });
     renderSkills(p.body, { onToast: p.onToast }, p.io);
     await flush();
     const order = (/** @type {any} */ el) => textOf(el).match(/\$[\w-]+/g);
     assert.deepEqual(order(keyed(p.body, "yours")), ["$game-art", "$game_rules", "$zeta"]);
-    assert.deepEqual(order(keyed(p.body, "shipped").querySelector("skl-tags")), ["$filament-agents", "$filament_regression", "$filament-tools"]);
+    assert.deepEqual(order(keyed(p.body, "shipped").querySelector("skl-tags")), ["$filament-agents", "$filament_notes", "$filament-tools"]);
   });
 
   // (fails before: yes — Hunter's finds: a place whose list could not be read kept the last place's switches, which

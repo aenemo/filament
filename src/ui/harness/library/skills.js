@@ -117,7 +117,7 @@ export function agentsCard(agents) {
 
 /**
  * Skills in the order the page lists them: by their names' words, the marks between them read alike, so
- * `filament-agents` comes before `filament_regression` (`_` sorts before `-` otherwise). The agent's own list keeps its
+ * `game-art` comes before `game_rules` (`_` sorts before `-` otherwise). The agent's own list keeps its
  * order (app/agent/skills.js), which a running chat's prompt was cached with.
  * @param {{ name: string }} a @param {{ name: string }} b
  */
