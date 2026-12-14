@@ -805,7 +805,10 @@ for (const account of ["personal", "alias"]) {
     assert.deepEqual(await subagentsOf(id), []);
     const at = base + "/worker-choices/" + choice.id;
     assert.equal((await shim.api(at, { method: "POST", body: { answer: "yes" } })).status, 400);
-    const start = () => shim.api(at, { method: "POST", body: { answer: "start", model: "cxw-1" } });
+    const pending = await (await shim.api(base + "/subagents?heads=1")).json();
+    assert.deepEqual(pending.workerChoices, [choice]);
+    const { target } = await (await shim.api(at + "?model=cxw-1")).json();
+    const start = () => shim.api(at, { method: "POST", body: { answer: "start", model: "cxw-1", version: target.version } });
     const replies = await Promise.all([start(), start()]);
     assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409], JSON.stringify(await Promise.all(replies.map((r) => r.json()))));
     const sa = await until(async () => {
@@ -814,7 +817,8 @@ for (const account of ["personal", "alias"]) {
     }, "the chosen worker");
     assert.deepEqual([sa.model, sa.status], ["cxw-1", "done"]);
     const [after] = (await (await shim.api(base + "/worker-choices")).json()).choices;
-    assert.deepEqual([after.state, after.model, after.agent], ["started", "cxw-1", sa.id]);
+    assert.deepEqual([after.state, after.model, after.agent, after.upstream], ["started", "cxw-1", sa.id, "cxw"]);
+    assert.equal((await (await shim.api(base + "/subagents?heads=1")).json()).workerChoices?.length || 0, 0);
     for (const name of [account, "cxw"]) {
       const seen = lines(join(logs, name + ".jsonl")).filter((c) => c.method === "turn/start" && JSON.stringify(c.params.input).includes(prompt));
       assert.equal(seen.length, name === account ? 0 : 1);
@@ -853,6 +857,59 @@ test("unattended calls do not open a history choice", async () => {
   assert.deepEqual(await subagentsOf(id), []);
 });
 
+test("Catch me up opens the right answer only after its worker starts", async () => {
+  const id = await newSession();
+  const base = "/api/sessions/" + id;
+  const held = await shim.api(base + "/subagents", { method: "POST", body: {
+    start: "catchup", prompt: "What changed?", workerChoices: true, model: "personal-1",
+  } });
+  assert.equal(held.status, 202, await held.clone().text());
+  const { choice } = await held.json();
+  assert.equal(choice.catchUp, true);
+  assert.equal(choice.agent, undefined);
+  const at = base + "/worker-choices/" + choice.id;
+  const { target } = await (await shim.api(at + "?model=m-1")).json();
+  const started = await shim.api(at, { method: "POST", body: { answer: "start", model: "m-1", version: target.version } });
+  assert.equal(started.status, 200, await started.clone().text());
+  const receipt = (await started.json()).choice;
+  assert.equal(receipt.catchUp, true);
+  assert.equal(receipt.agent, (await subagentsOf(id))[0].id);
+});
+
+test("a worker preview checks the exact model and profile without starting or consuming the choice", async () => {
+  const id = await newSession();
+  const base = "/api/sessions/" + id;
+  const launch = await shim.api(base + "/subagents", { method: "POST", body: {
+    workerChoices: true, prompt: "Review the parser", model: "personal-1", worker: "reviewer", deliver: false,
+  } });
+  assert.equal(launch.status, 202, await launch.clone().text());
+  const { choice } = await launch.json();
+  const at = base + "/worker-choices/" + choice.id;
+  const preview = (model = "") => shim.api(at + "?model=" + encodeURIComponent(model));
+  const privateRow = await preview("cxw-1");
+  assert.equal(privateRow.status, 200, await privateRow.clone().text());
+  const { target } = await privateRow.json();
+  assert.deepEqual([target.model, target.upstream, target.history], ["cxw-1", "cxw", "separate"]);
+  assert.ok(target.version);
+  assert.equal(JSON.stringify(target).includes(logs), false);
+  assert.match((await (await preview("alias-1")).json()).error, /history/i);
+  assert.match((await (await preview()).json()).error, /history/i);
+  assert.match((await (await preview("unrouted-1")).json()).error, /route/i);
+  const provider = (await (await preview("m-1")).json()).target;
+  assert.equal(provider.history, null);
+  assert.notEqual(provider.version, target.version);
+  assert.deepEqual(await subagentsOf(id), []);
+  assert.deepEqual((await (await shim.api(base + "/worker-choices")).json()).choices, [choice]);
+  const changed = await shim.api(at, { method: "POST", body: { answer: "start", model: "m-1", version: target.version } });
+  assert.equal(changed.status, 409);
+  assert.match((await changed.json()).error, /changed/i);
+  assert.deepEqual(await subagentsOf(id), []);
+  assert.equal((await preview("m-1")).status, 200);
+  assert.deepEqual((await (await shim.api(base + "/worker-choices")).json()).choices, [choice]);
+  assert.ok((await shim.app.subagents.answerWorker(id, choice.id, null)).ok);
+  assert.equal((await preview("m-1")).status, 409);
+});
+
 test("a one-worker provider choice leaves the Codex pool and history alone", async () => {
   const id = await newSession({ subagents: { pool: [{ model: "personal-1" }] } });
   const base = "/api/sessions/" + id;
@@ -862,7 +919,9 @@ test("a one-worker provider choice leaves the Codex pool and history alone", asy
   const asked = await request();
   assert.equal(asked.status, 202, await asked.clone().text());
   const { choice } = await asked.json();
-  const answer = await shim.api(base + "/worker-choices/" + choice.id, { method: "POST", body: { answer: "start", model: "m-1" } });
+  const at = base + "/worker-choices/" + choice.id;
+  const { target } = await (await shim.api(at + "?model=m-1")).json();
+  const answer = await shim.api(at, { method: "POST", body: { answer: "start", model: "m-1", version: target.version } });
   assert.equal(answer.status, 200, await answer.clone().text());
   const sid = (await answer.json()).choice.agent;
   const sa = await until(async () => {
@@ -905,7 +964,12 @@ test("the named profile can share after an explicit change and an opted-in list 
   const at = base + "/worker-choices/" + (await ask.json()).choice.id;
   await shareHistory("personal", true);
   try {
-    const answer = await shim.api(at, { method: "POST", body: { answer: "start", model: "personal-1" } });
+    const { target } = await (await shim.api(at + "?model=personal-1")).json();
+    const start = (/** @type {string} */ version) => shim.api(at, { method: "POST", body: { answer: "start", model: "personal-1", version } });
+    const missing = await shim.api(at, { method: "POST", body: { answer: "start", model: "personal-1" } });
+    assert.equal(missing.status, 409);
+    assert.match((await missing.json()).error, /preview/i);
+    const answer = await start(target.version);
     assert.equal(answer.status, 200, await answer.clone().text());
     const sid = (await answer.json()).choice.agent;
     const sa = await until(async () => {

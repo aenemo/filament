@@ -37,7 +37,7 @@
 // (graph-runner.js): its brief is its task, it never forks and takes no follow-up, and its `report` ends it. Its end goes
 // to the runner with what Filament saw — its worktree's change and the commands it ran with their exits — never to the
 // main agent as a report: the runner moves the task on and tells the agent in the graph's words.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInternalCall } from "../internal-call.js";
@@ -6555,42 +6555,58 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       const { doc, sub } = settingsOf(chainId);
       const session = ctx?.session(chainId);
       return JSON.stringify([session?.cwd, session?.projectId, session?.worktreeSet, session?.model, session?.kind,
-        doc?.model, doc?.loop?.permissions, sub, cardOf(kind), turn?.runId ?? ctx?.newestTurn?.(chainId)]);
+        doc?.model, doc?.loop?.permissions, sub, cardOf(kind)]);
     };
     const before = stamp();
+    const context = () => turn?.runId ?? ctx?.newestTurn?.(chainId);
+    const initial = context();
     const current = () => !stopping && !!ctx?.session(chainId) && !ctx.agentsChat?.(chainId) && (!turn || turn.current()) && origin.current() && stamp() === before;
     const changed = "The chat, worker or account changed. Request this worker again.";
     if (!current()) throw new Error(changed);
     const may = spec.may || cardOf(kind)?.may;
+    const nonce = randomBytes(16).toString("hex");
+    /** @param {string} name */
+    const inspect = async (name) => {
+      if (!current()) throw new Error(changed);
+      const next = name === model ? spec : { ...spec, model: name, among: undefined, chose: undefined };
+      const dryRun = () => {
+        const result = launch({ ...next, dry: true });
+        if (!result.ok) throw new Error(result.error);
+        if (result.dry?.model !== name) throw new Error(changed);
+      };
+      dryRun();
+      const target = ctx?.workerProfile?.(name);
+      const place = ctx?.modelFacts?.(name)?.at;
+      if (!place) throw new Error(changed);
+      const history = target ? await target.history() : null;
+      if (history === "blocked") throw new Error("Shared Codex history is blocked. Choose a separate profile or allow sharing in Settings.");
+      if (!current() || (target && !target.current())) throw new Error(changed);
+      const account = target?.account || place.name || place.upstream;
+      const latest = context();
+      const version = createHash("sha256").update(JSON.stringify([nonce, latest, name, place.upstream, place.model, account, history, target?.key()])).digest("hex");
+      const view = { model: name, upstream: place.upstream, account, history, version, ...(latest !== initial ? { chatChanged: true } : {}) };
+      return { view, next, target, place, dryRun, latest };
+    };
     return choices.offer({
-      chainId, runId: turn?.runId ?? null, ms: cardWaitMs(settingsOf(chainId).doc), release: turn?.release,
-      view: { model, kind, description, account: origin.account, upstream: origin.upstream, writes: may !== "read" && may !== "copy" },
-      prepare: async (name) => {
-        if (!current()) throw new Error(changed);
-        const next = name === model ? spec : { ...spec, model: name, among: undefined, chose: undefined };
-        const dryRun = () => {
-          const result = launch({ ...next, dry: true });
-          if (!result.ok) throw new Error(result.error);
-          if (result.dry?.model !== name) throw new Error(changed);
-        };
-        dryRun();
-        const target = ctx?.workerProfile?.(name);
-        const place = ctx?.modelFacts?.(name)?.at;
-        if (target) {
-          if (await target.history() === "blocked") throw new Error("Shared Codex history is blocked. Choose a separate profile or allow sharing in Settings.");
-          await target.check();
-        }
-        if (!place) throw new Error(changed);
+      chainId, current, runId: turn?.runId ?? null, ms: cardWaitMs(settingsOf(chainId).doc), release: turn?.release,
+      view: { model, kind, description, account: origin.account, upstream: origin.upstream, writes: may !== "read" && may !== "copy", ...(spec.since === "message" ? { catchUp: true } : {}) },
+      preview: async (name) => (await inspect(name)).view,
+      prepare: async (name, version) => {
+        const { view, next, target, place, dryRun, latest } = await inspect(name);
+        if (view.version !== version) return null;
+        await target?.check();
         const reservation = reserveWorker(chainId, name, {
           upstream: place.upstream, model: place.model, profile: target?.key() ?? null,
           inherited: !!settingsOf(chainId).doc?.model?.accountPriority && ctx?.session(chainId)?.model === name,
         });
         return () => {
           if (!current()) throw new Error(changed);
+          if (context() !== latest) return null;
           reservation.verify();
           dryRun();
           const confirmed = { ...next, reservation };
-          return turn ? turn.start(confirmed) : launch(confirmed);
+          const result = turn ? turn.start(confirmed) : launch(confirmed);
+          return result.ok ? { ok: true, id: result.id, target: view } : result;
         };
       },
     });
@@ -9468,6 +9484,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       return choice ? { choice } : launch(spec);
     },
     workerChoices: choices.list,
+    previewWorker: choices.preview,
     answerWorker: choices.answer,
     apply,
     markTaken,

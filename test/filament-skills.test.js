@@ -254,6 +254,9 @@ test("worker and memory skills explain Codex history, consent and remote support
   assert.match(coding, /agents account workers codex share --account Default/);
   assert.match(coding, /agents account workers codex block --account Default/);
   assert.match(coding, /Share worker history/);
+  for (const part of ["--model <name>", "--confirm <target.version>", "--cancel", "Exit 4"]) assert.ok(coding.includes(part), part);
+  for (const name of ["filament-coding-agents", "filament-agents", "filament-setup"])
+    assert.match(skillOf(name).body, /filament chats workers <id> --json/);
   assert.match(coding, /Blocked\*\* is the default/);
   assert.match(coding, /chat's \*\*Agents\*\* tab, pick a model from the new account under \*\*Agents run on/i);
   assert.match(skillOf("filament-agents").body, /Codex Recents/);

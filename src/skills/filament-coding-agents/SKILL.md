@@ -5,20 +5,14 @@ description: Load it when the person asks to install, connect, sign in or update
 
 # Coding agents in Filament
 
-A coding agent is another program's agent (Claude Code, Codex…) that Filament runs a chat on, as it runs its own loop
-on a provider's model. Filament names its command line in your Environment section, or for a coding agent in what
-its server tells you as it connects; `filament` stands for that line here.
+Filament runs coding agents such as Claude Code and Codex. Use the `filament` command in your Environment or connection instructions.
 
 ## Always
 
-1. A sign-in is the person's: `filament agents sign-in <id>` opens their browser, or gives them a line to run. Never
-   sign in an account they did not ask for, and never your own.
-2. A key is the person's to type: in a terminal of their own (stars), piped in (`--key-stdin`), or one Filament keeps
-   for a provider of theirs (`--from <provider id>`). Never on a command line, never in the chat.
-3. An account **Turned off** is the person's choice (its sign-in kept, no chat runs on it), never a sign-in missing:
-   leave it off.
-4. Look first: `filament agents` says each agent, its state, who each account is signed in as, the version it runs
-   and the one this Filament was tested with, and Filament's updates of it under way; it changes nothing.
+1. Only start a requested sign-in. `filament agents sign-in <id>` opens the person's browser or gives them a command.
+2. Keys belong in the person's terminal (hidden input or `--key-stdin`) or a saved provider (`--from <provider id>`). Never put a key in arguments or chat.
+3. Leave **Turned off** accounts off. They keep their sign-in.
+4. First run `filament agents` to check status, accounts, running and tested versions and updates.
 
 ## The agents
 
@@ -156,7 +150,11 @@ Refresh models in **Settings › Coding agents** if unavailable.
   Never copy sign-ins or replay a failed resume.
 - Only on explicit request, confirm **Share worker history…** or run `filament agents account workers codex share --account Default`.
   **Block shared worker history** or `filament agents account workers codex block --account Default` stops sharing.
-  Use the real label. History stays intact.
+  Use the real label. This applies across chats. History stays intact.
+- `filament chats workers <id> --json` lists decisions. For a waiting worker, append `<choice> --model <name>`
+  using `filament models`. Check the exact account, history, edits and cost. Only on request, repeat with
+  `--confirm <target.version>` or cancel with `filament chats workers <id> <choice> --cancel`.
+  Exit 4 means send the person the `review` link. Check the list again. Never enable sharing to get past a block.
 
 ## A switch while its turn runs
 

@@ -206,6 +206,7 @@ GET /api/sessions/*/turns/*/visuals/*
 GET /api/sessions/*/turns/*/work
 GET /api/sessions/*/visuals/*
 GET /api/sessions/*/worker-choices
+GET /api/sessions/*/worker-choices/*
 GET /api/sessions/holders
 GET /api/skills
 GET /api/skills-found

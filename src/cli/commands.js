@@ -62,6 +62,52 @@ async function chatFolder(r, client, worktree) {
   return outside.cwd;
 }
 
+const WORKER_USAGE = "chats workers <id> [<choice> (--model <name> [--confirm <version>] | --cancel)]";
+
+/** @param {Run} r @param {any} client @param {string} id */
+async function chatWorkers(r, client, id) {
+  const { flags, words } = r;
+  const choice = words[2];
+  const model = flagValue(flags, "model").trim();
+  const confirm = flagValue(flags, "confirm").trim();
+  const cancel = flags.cancel === true;
+  if (!/^[\w-]{1,64}$/.test(id) || words.length > 3 ||
+      (flags.cancel !== undefined && !cancel) || (flags.model !== undefined && !model) ||
+      (flags.confirm !== undefined && !confirm) || (confirm && !model) ||
+      (words.length === 2 ? cancel || model : !/^wc_[a-f0-9]{16}$/.test(choice) || cancel === !!model))
+    throw new CliError(`usage: filament ${WORKER_USAGE}`, EXIT.usage);
+  const base = `/sessions/${id}/worker-choices`;
+  if (!choice) {
+    const { choices } = await client.get(base);
+    if (json(r, choices)) return;
+    if (!choices.length) return r.out("No worker history decisions in this chat.");
+    for (const c of choices) r.out(`${c.id}  ${c.state}  ${c.description} · ${c.account} · ${c.model}${c.writes ? " · can edit" : ""}${c.agent ? " · " + c.agent : ""}${c.error ? " · " + c.error : ""}`);
+    return;
+  }
+  const at = base + "/" + choice;
+  if (!cancel && !confirm) {
+    const plan = await client.get(at + "?model=" + encodeURIComponent(model));
+    if (json(r, plan)) return;
+    const t = plan.target;
+    r.out(`${plan.choice.description} · ${plan.choice.writes ? "can edit" : "no edits retained"}\n${t.account} · ${t.model}${t.history ? " · " + t.history + " Codex history" : ""}`);
+    if (t.chatChanged) r.out("The chat has newer messages. Check them before starting this worker.");
+    r.out(`This worker only. Check the account and any charges before starting. To start, repeat with --confirm ${t.version}`);
+    return;
+  }
+  let result;
+  try {
+    result = await client.post(at, cancel ? { answer: "cancel" } : { answer: "start", model, version: confirm });
+  } catch (/** @type {any} */ e) {
+    if (cancel || client.remote || e.status !== 403 || e.body?.press !== true) throw e;
+    const review = `[Review worker](chat:${id})`;
+    if (!json(r, { id, choice, model, needsPerson: true, review }))
+      r.out(`No worker started. Ask the person to review ${model} in this chat.\n${review}`);
+    return EXIT.needsPerson;
+  }
+  const c = result.choice;
+  if (!json(r, result)) r.out(cancel ? `Cancelled ${choice}.` : `Started ${c.agent} on ${c.account} · ${c.model}.`);
+}
+
 const MOVE_USAGE = "chats move <id> (--project <id|name|folder> | --outside | --undo) [--confirm <value>]";
 
 /** @param {any} client @param {string} id */
@@ -788,7 +834,7 @@ export const COMMANDS = [
   },
   {
     name: "chats",
-    usage: "chats [archived] | chats search <words> | chats show <id> | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> …",
+    usage: "chats [archived] | chats search <words> | chats show <id> | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
     summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename or detach it",
     more: [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
@@ -802,6 +848,9 @@ export const COMMANDS = [
       "filament chats detach <id>         a thread made a chat of its own, as Detach from its lead does: its folder and branch stay",
       "filament chats pin <id>            keeps it at the top of its project; unpin lets it go",
       "filament chats rename <id> <title> its name in the list; filament set display.title --unset --chat <id> clears it",
+      `filament ${WORKER_USAGE}`,
+      "  List pending and recent Codex decisions. Choose an exact model to preview one worker. --json returns target.version.",
+      "  Only start or cancel on request. Exit 4 asks the person to review the worker in chat. Sharing stays unchanged.",
       `filament ${MOVE_USAGE}`,
       "  When the desktop app needs your approval, exit 4 returns a review link. Send it in a Filament reply to open the preview.",
       "  After a new turn, Undo expires. Exit 5 may offer a fresh move back (reviewMoveBack in JSON). It requires separate approval.",
@@ -812,6 +861,7 @@ export const COMMANDS = [
     async run(r) {
       const { client } = await ready(r);
       const [sub = "", id, ...rest] = r.words;
+      if (sub === "workers") return chatWorkers(r, client, need(id, WORKER_USAGE));
       if (sub === "show") {
         if (rest.length) throw new CliError("usage: filament chats show <id>", EXIT.usage);
         const { row, project, outsideId } = await chatRow(client, need(id, "chats show <id>"));

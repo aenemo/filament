@@ -4,10 +4,11 @@ import { randomBytes } from "node:crypto";
 /** @typedef {{ upstream: string, account: string, key: () => string, current: () => boolean, history: () => Promise<string>, check: () => Promise<void> }} WorkerProfile */
 /** @typedef {{ upstream: string, model: string, profile: string | null, inherited: boolean }} WorkerPin */
 /** @typedef {{ upstream: string, pin: WorkerPin, verify: () => void }} WorkerReservation */
-/** @typedef {{ description: string, kind: string, model: string, upstream: string, account: string, writes?: boolean }} WorkerTarget */
+/** @typedef {{ description: string, kind: string, model: string, upstream: string, account: string, writes?: boolean, catchUp?: boolean }} WorkerTarget */
 /** @typedef {WorkerTarget & { id: string, chainId: string, at: number, until: number | null, state: "waiting" | "paused" | "checking" | "started" | "expired" | "cancelled" | "failed", agent?: string, error?: string }} WorkerChoice */
-/** @typedef {() => { ok: true, id: string } | { ok: false, error: string }} Start */
-/** @typedef {{ chainId: string, runId: string | null, view: WorkerTarget, ms: number | null, prepare: (model: string) => Promise<Start>, release?: () => void }} Offer */
+/** @typedef {() => null | { ok: true, id: string, target?: WorkerPreview } | { ok: false, error: string }} Start */
+/** @typedef {{ model: string, upstream: string, account: string, history: string | null, version: string, chatChanged?: boolean }} WorkerPreview */
+/** @typedef {{ chainId: string, runId: string | null, view: WorkerTarget, ms: number | null, current?: () => boolean, preview: (model: string) => Promise<WorkerPreview>, prepare: (model: string, version?: string) => Promise<Start | null>, release?: () => void }} Offer */
 /** @typedef {{ card: WorkerChoice, spec: Offer | null, remaining: number | null, generation: number, done: Promise<void>, settle: () => void }} Entry */
 
 /** @param {{ now: () => number, later: (fn: () => void, ms: number) => void, publish: (card: WorkerChoice) => void, tell?: (card: WorkerChoice) => void }} deps */
@@ -80,8 +81,23 @@ export function createWorkerChoices({ now, later, publish, tell }) {
     return { ...entry.card };
   }
 
-  /** @param {string} chainId @param {string} id @param {string | null} model */
-  async function answer(chainId, id, model) {
+  /** @param {string} chainId @param {string} id @param {string} model */
+  async function preview(chainId, id, model) {
+    const entry = rows(chainId).find((e) => e.card.id === id);
+    if (!entry?.spec) return closed;
+    const { card, spec, generation } = entry;
+    const waiting = () => card.state === "waiting" && generation === entry.generation && (card.until == null || now() < card.until);
+    if (!waiting()) return closed;
+    try {
+      const target = await spec.preview(model || card.model);
+      return waiting() ? { ok: /** @type {const} */ (true), choice: { ...card }, target } : closed;
+    } catch (e) {
+      return waiting() ? { ok: /** @type {const} */ (false), error: e instanceof Error ? e.message : "Could not check this worker." } : closed;
+    }
+  }
+
+  /** @param {string} chainId @param {string} id @param {string | null} model @param {string} [version] */
+  async function answer(chainId, id, model, version) {
     const entry = rows(chainId).find((e) => e.card.id === id);
     if (!entry?.spec) return closed;
     const { card, spec } = entry;
@@ -94,23 +110,44 @@ export function createWorkerChoices({ now, later, publish, tell }) {
     } else {
       if (card.state !== "waiting") return closed;
       const generation = entry.generation;
+      let starting = false;
       card.state = "checking";
       publish({ ...card });
       try {
-        const start = await spec.prepare(model);
+        const start = await spec.prepare(model, version);
         if (!entry.spec || generation !== entry.generation) return closed;
         if (card.until != null && now() >= card.until) {
           finish(entry, "expired");
           return closed;
         }
-        const result = start();
+        starting = true;
+        const result = start?.();
+        if (!result) {
+          card.state = "waiting";
+          publish({ ...card });
+          return { ok: /** @type {const} */ (false), error: "The worker preview changed. Check the chat, model and account again." };
+        }
         if (!result.ok) throw new Error(result.error);
         card.agent = result.id;
         card.model = model;
+        if (result.target) {
+          card.upstream = result.target.upstream;
+          card.account = result.target.account;
+        }
         finish(entry, "started");
       } catch (e) {
         if (!entry.spec || generation !== entry.generation) return closed;
-        card.error = e instanceof Error ? e.message : "Could not start this worker.";
+        const error = e instanceof Error ? e.message : "Could not start this worker.";
+        if (!starting && spec.current?.()) {
+          if (card.until != null && now() >= card.until) {
+            finish(entry, "expired");
+            return closed;
+          }
+          card.state = "waiting";
+          publish({ ...card });
+          return { ok: /** @type {const} */ (false), error };
+        }
+        card.error = error;
         finish(entry, "failed");
         return { ok: /** @type {const} */ (false), error: card.error };
       }
@@ -126,10 +163,11 @@ export function createWorkerChoices({ now, later, publish, tell }) {
 
   return {
     offer,
+    preview,
     answer,
     pause,
     drop,
-    list: (/** @type {string} */ chainId) => rows(chainId).map((e) => ({ ...e.card })),
+    list: (/** @type {string} */ chainId, pending = false) => rows(chainId).filter((e) => !pending || e.spec).map((e) => ({ ...e.card })),
     /** @param {string} chainId @param {string} runId */
     owed: (chainId, runId) => rows(chainId).find((e) => e.spec?.runId === runId)?.done ?? null,
     /** @param {string} chainId @param {string | null} runId */

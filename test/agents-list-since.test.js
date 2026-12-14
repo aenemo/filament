@@ -35,9 +35,9 @@ test("versions: every row at first and for a version not kept; the rows that mov
   assert.equal(v.take("c2", [row("a", "running")], moved.version).ids, undefined, "another chat's version: every row");
 });
 
-/** The list route over a registry the test moves. @param {() => any[]} rows */
-const route = (rows) => {
-  const subagents = { list: rows, settleWaiting: () => {}, seatsNow: () => ({ limit: null, most: null, nextSeat: null }), queued: () => 0, envelopes: () => [], cacheOf: () => ({ state: "cold" }), refusedPictures: () => [] };
+/** The list route over a registry the test moves. @param {() => any[]} rows @param {(id: string, active: boolean) => any[]} [workerChoices] */
+const route = (rows, workerChoices = () => []) => {
+  const subagents = { list: rows, workerChoices, settleWaiting: () => {}, seatsNow: () => ({ limit: null, most: null, nextSeat: null }), queued: () => 0, envelopes: () => [], cacheOf: () => ({ state: "cold" }), refusedPictures: () => [] };
   const call = createRouter(sessionRoutes(/** @type {any} */ ({ memory: {}, usage: {}, ops: {}, sessions: {}, subagents, config: { get: () => ({}) } })));
   /** @param {string} path */
   return async (path) => {
@@ -102,6 +102,23 @@ test("the route: heads=1 asks the registry for heads, its versions kept apart fr
   const back = await get(`/sessions/c1/subagents?heads=1&since=${encodeURIComponent(plain.body.version)}`);
   assert.equal(back.body.ids, undefined, "nor the other way");
   assert.deepEqual(asked, [true, false, true, true]);
+});
+
+test("waiting workers appear and clear even when the agent list version stays the same", async () => {
+  const pending = [{ id: "wc_1", state: "waiting" }];
+  const get = route(() => [row("a", "running")], (id, active) => {
+    assert.equal(id, "c-worker");
+    assert.equal(active, true);
+    return pending;
+  });
+  const read = async () => readAgents("c-worker", async (p) => (await get(p)).body);
+  const first = await read();
+  assert.deepEqual(first.workerChoices, pending);
+  pending.length = 0;
+  const next = await read();
+  assert.equal(next.version, first.version);
+  assert.equal(next.workerChoices, undefined);
+  assert.deepEqual(next.subagents, first.subagents);
 });
 
 test("the page: an answer that moved from another version is asked again; a list with no version is read whole", async () => {

@@ -67,6 +67,8 @@ server. Either connection is enough. Choose **Next** on BYOK to reach **Default 
 | A chat's setting, a project's or every new chat's (effort, mode, the model new chats start on) | `filament set <setting> <value> --chat <id>`, `--project <folder>` or `--defaults`; `--unset` for the layers below | no |
 | Open the harness in a browser, paired | `filament open [console] [--no-open]` | no |
 | Find a chat, its folder and project, or a destination | `filament chats search <words>`, `chats show <id>`, `chats projects`, each with `--json` | yes |
+| Review waiting workers | `filament chats workers <id> --json` | yes |
+| Start or cancel one worker on request | `filament chats workers --help` and **filament-coding-agents** | no |
 | Preview a move or undo | `filament chats move <id>` with `--project <id, name or folder>`, `--outside` (No Project) or `--undo` | yes |
 | Apply the move or undo | Repeat with `--confirm <value>` from that preview | no |
 | Send a chat a message | `filament chat [--chat <id>] [--model <name>] [--folder <path>] <message>` | no |

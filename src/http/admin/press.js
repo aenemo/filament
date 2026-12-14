@@ -379,6 +379,7 @@ export const PRESS_TABLE = [
   ["POST /sessions/:id/graph/side-offer/ignore", NARROWS],
   ["POST /sessions/:id/graph/side-run", CHAT],
   ["GET /sessions/:id/worker-choices", READS],
+  ["GET /sessions/:id/worker-choices/:choice", READS],
   ["POST /sessions/:id/worker-choices/:choice", body((b) => b?.answer !== "cancel")],
   ["GET /sessions/:id/held-launches", READS],
   // The person's Accept or One at a time on the card for sub-agents that change files, in their chat; Always accept in

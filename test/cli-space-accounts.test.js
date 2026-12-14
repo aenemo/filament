@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { EXIT } from "../src/cli/client.js";
+import { setPressKey } from "../src/http/guards.js";
 import { runCli } from "../src/cli/main.js";
 import { runSpace } from "../src/cli/space-tools.js";
 import { routineFields } from "../src/core/routines.js";
@@ -66,6 +67,56 @@ describe("filament agents account and filament space, against a running Filament
   };
   /** @param {string} id */
   const account = async (id) => /** @type {any} */ ((await (await shim.api("/api/agent-accounts")).json()).agents.find((/** @type {any} */ a) => a.upstream === id));
+
+  test("chats workers previews one launch, respects desktop confirmation and cancels without sharing", async () => {
+    const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "brain-model", preset: "plain" } });
+    const { id } = await made.json();
+    const path = "/api/sessions/" + id + "/subagents";
+    const ask = async () => {
+      const r = await shim.api(path, { method: "POST", body: {
+        workerChoices: true, worker: "reviewer", prompt: "Read the build file", model: "codex/gpt-6-astra", deliver: false,
+      } });
+      assert.equal(r.status, 202, await r.clone().text());
+      return (await r.json()).choice.id;
+    };
+    const first = await ask();
+    const second = await ask();
+    const cmd = ["chats", "workers", id];
+    const rows = await run([...cmd, "--json"]);
+    assert.equal(rows.code, 0, rows.text);
+    assert.deepEqual(JSON.parse(rows.text).map((/** @type {any} */ c) => c.id), [first, second]);
+    assert.match((await run(cmd)).text, /Read the build file/);
+    for (const args of [["--cancel"], [first, "--cancel", "--model", "brain-model"], [first, "--model"], [first, "--confirm", "bad"], ["..", "--cancel"]])
+      assert.equal((await run([...cmd, ...args])).code, EXIT.usage);
+    const pick = [...cmd, first, "--model", "brain-model", "--json"];
+    const seen = await run(pick);
+    assert.equal(seen.code, 0, seen.text);
+    const { target } = JSON.parse(seen.text);
+    assert.equal(target.model, "brain-model");
+    assert.ok(target.version);
+    const other = await run([...cmd, second, "--model", "brain-model", "--json"]);
+    assert.notEqual(JSON.parse(other.text).target.version, target.version);
+    const start = [...pick, "--confirm", target.version];
+    setPressKey("test-worker");
+    try {
+      const held = await run(start);
+      assert.equal(held.code, EXIT.needsPerson, held.text);
+      assert.equal(JSON.parse(held.text).needsPerson, true);
+      const cancelled = await run([...cmd, second, "--cancel", "--json"]);
+      assert.equal(cancelled.code, 0, cancelled.text);
+      assert.equal(JSON.parse(cancelled.text).choice.state, "cancelled");
+    } finally {
+      setPressKey("");
+    }
+    assert.deepEqual((await (await shim.api(path)).json()).subagents, []);
+    const accepted = await run(start);
+    assert.equal(accepted.code, 0, accepted.text);
+    const { choice } = JSON.parse(accepted.text);
+    assert.deepEqual([choice.state, choice.model, choice.upstream], ["started", "brain-model", "m"]);
+    assert.ok(choice.agent);
+    assert.notEqual((await run(start)).code, 0);
+    assert.equal((await account("codex")).workerHistory, "blocked");
+  });
 
   // (fails before: yes — every worker saved to the Default account and there was no way to choose)
   test("agents account workers: sharing is explicit, reversible and stays on the chosen Codex account", async () => {

@@ -283,8 +283,11 @@ for (const follow of [false, true]) test("an explicit worker decision cannot fai
   } });
   assert.equal(asked.status, 202, await asked.clone().text());
   const { choice } = await asked.json();
-  const answer = await app.api(base + "/worker-choices/" + choice.id, { method: "POST", body: {
-    answer: "start", model: "codex-personal/gpt-6-astra",
+  const at = base + "/worker-choices/" + choice.id;
+  const model = "codex-personal/gpt-6-astra";
+  const { target } = await (await app.api(at + "?model=" + encodeURIComponent(model))).json();
+  const answer = await app.api(at, { method: "POST", body: {
+    answer: "start", model, version: target.version,
   } });
   assert.equal(answer.status, 200, await answer.clone().text());
   const sid = (await answer.json()).choice.agent;

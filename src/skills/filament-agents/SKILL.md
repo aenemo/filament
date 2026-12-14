@@ -21,8 +21,8 @@ description: Load it when the person asks to run agents side by side, to make or
 
 ## Sub-agents: the `agent` tool
 
-Filament blocks workers in personal Codex Recents by default. Pick a separate profile's model under **Agents
-run on**. Share history only on explicit request. See **filament-coding-agents**.
+Workers stay out of personal Codex Recents by default. Check `filament chats workers <id> --json`.
+See **filament-coding-agents** for a separate profile or another model. Share only on explicit request.
 
 | Field | What it does |
 | --- | --- |

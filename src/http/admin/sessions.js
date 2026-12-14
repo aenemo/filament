@@ -918,7 +918,8 @@ export function sessionRoutes(a) {
         // that name a version too: the page reads the list whole once, then by version.
         reg.settleWaiting(r.params.id, { person: true });
         const seats = reg.seatsNow(r.params.id);
-        return send(r.res, 200, { chainId: r.params.id, version: sent.version, ...(sent.ids ? { since, ids: sent.ids } : {}), subagents: sent.rows, own: guests ? guests.list(r.params.id) : [], queued: reg.queued(r.params.id), envelopes: reg.envelopes ? reg.envelopes(r.params.id) : [], cache: reg.cacheOf(r.params.id), limit: seats.limit, nextSeat: seats.nextSeat, refusedPictures: reg.refusedPictures() });
+        const workerChoices = reg.workerChoices(r.params.id, true);
+        return send(r.res, 200, { chainId: r.params.id, ...(workerChoices.length ? { workerChoices } : {}), version: sent.version, ...(sent.ids ? { since, ids: sent.ids } : {}), subagents: sent.rows, own: guests ? guests.list(r.params.id) : [], queued: reg.queued(r.params.id), envelopes: reg.envelopes ? reg.envelopes(r.params.id) : [], cache: reg.cacheOf(r.params.id), limit: seats.limit, nextSeat: seats.nextSeat, refusedPictures: reg.refusedPictures() });
       }),
     ],
     [
@@ -1075,6 +1076,14 @@ export function sessionRoutes(a) {
       guard(async (r) => sendJson(r.res, 200, { choices: subagentsOn().workerChoices(r.params.id) })),
     ],
     [
+      "GET",
+      "/sessions/:id/worker-choices/:choice",
+      guard(async (r) => {
+        const out = await subagentsOn().previewWorker(r.params.id, r.params.choice, r.url.searchParams.get("model")?.trim() || "");
+        return sendJson(r.res, out.ok ? 200 : 409, out);
+      }),
+    ],
+    [
       "POST",
       "/sessions/:id/worker-choices/:choice",
       guard(writes(async (r) => {
@@ -1083,7 +1092,8 @@ export function sessionRoutes(a) {
         const model = typeof b?.model === "string" ? b.model.trim() : "";
         if (b?.answer !== "cancel" && !(b?.answer === "start" && model))
           return sendJson(r.res, 400, { error: "Cancel the worker or choose a model to start it." });
-        const out = await subagentsOn().answerWorker(r.params.id, r.params.choice, b.answer === "cancel" ? null : model);
+        if (b.version !== undefined && typeof b.version !== "string") return sendJson(r.res, 400, { error: "Invalid worker preview." });
+        const out = await subagentsOn().answerWorker(r.params.id, r.params.choice, b.answer === "cancel" ? null : model, b.version);
         return sendJson(r.res, out.ok ? 200 : 409, out);
       })),
     ],

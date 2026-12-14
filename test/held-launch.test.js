@@ -57,6 +57,10 @@ describe("Codex worker history choices", () => {
     const hold = (runId = "run", ms = /** @type {number | null} */ (1000)) => choices.offer({
       chainId: "chat", runId, ms,
       view: { description: "Read this", kind: "reviewer", model: "personal-1", upstream: "personal", account: "Personal" },
+      preview: async (model) => {
+        await checked;
+        return { model, upstream: "work", account: "Work", history: "separate", version: "v1" };
+      },
       prepare: async (model) => {
         await checked;
         return () => {
@@ -67,6 +71,16 @@ describe("Codex worker history choices", () => {
     });
     return { choices, hold, jobs, proceed, time, events };
   }
+
+  test("a late model preview cannot reopen a cancelled worker", async () => {
+    const { choices, hold, jobs, proceed } = setup();
+    const card = hold();
+    const pending = choices.preview("chat", card.id, "work-1");
+    assert.ok((await choices.answer("chat", card.id, null)).ok);
+    proceed();
+    assert.equal((await pending).ok, false);
+    assert.deepEqual(jobs, []);
+  });
 
   test("only one answer starts a worker and another chat cannot answer it", async () => {
     const { choices, hold, jobs, proceed, events } = setup();
@@ -380,7 +394,7 @@ describe("the card", () => {
  * A registry over the real card store, its writers held where `holds` says, and a coding agent's turn on it; with
  * `taskHelper`, a graph whose every task may take a helper; `ask`, the saved agents the chat's agent may use on its
  * own; `made`, cards of the person's in the store; `kept`, why the chat takes no work (a team's own, kept to read).
- * @param {{ holds?: boolean, taskHelper?: boolean, ask?: string[], made?: any[], kept?: () => string | null, workerChoices?: boolean, threads?: Map<string, import("../src/app/agent/subagents.js").SavedThread>, history?: { share: boolean, id: string, remote?: boolean, beforeSend?: () => void, check?: () => void, pool?: string[] } }} [o]
+ * @param {{ holds?: boolean, taskHelper?: boolean, ask?: string[], made?: any[], kept?: () => string | null, workerChoices?: boolean, threads?: Map<string, import("../src/app/agent/subagents.js").SavedThread>, history?: { share: boolean, id: string, remote?: boolean, beforeSend?: () => void, check?: () => void, latest?: number, pool?: string[] } }} [o]
  */
 function scripted({ holds = true, taskHelper = false, ask = [], made = [], kept = () => null, workerChoices = false, history, threads } = {}) {
   const store = createAgentCardStore({ dataDir: null });
@@ -417,7 +431,7 @@ function scripted({ holds = true, taskHelper = false, ask = [], made = [], kept 
       },
       mark: (_chain, m) => ({ ...m, afterTurn: 1 }),
       holdsWriters: () => holds,
-      newestTurn: () => 4,
+      newestTurn: () => history?.latest ?? 4,
       keptToRead: kept,
       ...(taskHelper ? { taskHelper: { refusal: () => null, took: () => {} } } : {}),
     },
@@ -432,7 +446,12 @@ function scripted({ holds = true, taskHelper = false, ask = [], made = [], kept 
   const door = registry.openTurn({ workerChoices, chainId: "c1", runId: "turn-1", cwd: tmpdir(), mode: null, model: "coder-1", thinking: null, fork: null, emit: () => {}, round: () => 1 });
   const turn = createLaunchTurn({ registry, door, chainId: "c1", emit: () => {}, note: () => {}, mailbox: () => null, signal: new AbortController().signal, stopSignal: new AbortController().signal, callOf: async () => null });
   const running = () => registry.list("c1").filter((/** @type {any} */ s) => s.status === "running" || s.status === "done").length;
-  return { registry, turn, door, time, published, running, sends: () => n };
+  const confirm = async (/** @type {string} */ id, model = "m-sub") => {
+    const review = await registry.previewWorker("c1", id, model);
+    if (!review.ok) assert.fail(review.error);
+    return registry.answerWorker("c1", id, model, review.target.version);
+  };
+  return { registry, turn, door, time, published, running, confirm, sends: () => n };
 }
 
 describe("worker history decisions in a live turn", () => {
@@ -449,7 +468,7 @@ describe("worker history decisions in a live turn", () => {
     const waited = s.door.inbox.owed();
     assert.ok(waited);
     history.share = true;
-    const answer = await s.registry.answerWorker("c1", card.id, "m-sub");
+    const answer = await s.confirm(card.id);
     if (!answer.ok) assert.fail(answer.error);
     await waited;
     assert.equal(answer.choice.state, "started");
@@ -464,7 +483,7 @@ describe("worker history decisions in a live turn", () => {
     await s.turn.call("agent", ask);
     const [card] = s.registry.workerChoices("c1");
     history.share = true;
-    const out = await s.registry.answerWorker("c1", card.id, "m-sub");
+    const out = await s.confirm(card.id);
     if (!out.ok) assert.fail(out.error);
     const worker = await until(() => {
       const sa = s.registry.get(String(out.choice.agent));
@@ -481,7 +500,7 @@ describe("worker history decisions in a live turn", () => {
     await s.turn.call("agent", ask);
     const [card] = s.registry.workerChoices("c1");
     history.share = true;
-    const out = await s.registry.answerWorker("c1", card.id, "m-sub");
+    const out = await s.confirm(card.id);
     if (!out.ok) assert.fail(out.error);
     assert.equal(s.registry.get(String(out.choice.agent))?.models, null);
   });
@@ -496,7 +515,7 @@ describe("worker history decisions in a live turn", () => {
       await s.turn.call("agent", ask);
       const [card] = s.registry.workerChoices("c1");
       history.share = true;
-      assert.equal((await s.registry.answerWorker("c1", card.id, "m-sub")).ok, false);
+      assert.equal((await s.confirm(card.id)).ok, false);
       assert.equal(s.running(), 0);
     });
   }
@@ -508,7 +527,7 @@ describe("worker history decisions in a live turn", () => {
     await s.turn.call("agent", ask);
     const [card] = s.registry.workerChoices("c1");
     history.share = true;
-    const out = await s.registry.answerWorker("c1", card.id, "m-sub");
+    const out = await s.confirm(card.id);
     if (!out.ok) assert.fail(out.error);
     const id = String(out.choice.agent);
     await until(() => s.registry.get(id)?.status === "done", "the chosen worker");
@@ -536,6 +555,53 @@ describe("worker history decisions in a live turn", () => {
     assert.ok((await s.registry.answerWorker("c1", manual.choice.id, null)).ok);
   });
 
+  test("a manual worker can review newer chat context but cannot reuse an old preview", async () => {
+    const history = { share: false, id: "u", latest: 4, check() {} };
+    const s = scripted({ workerChoices: true, history });
+    const manual = await s.registry.requestWorker({ origin: "owner", chainId: "c1", prompt: "Check", worker: "reviewer" });
+    assert.ok("choice" in manual);
+    const { id } = manual.choice;
+    const review = () => s.registry.previewWorker("c1", id, "m-sub");
+    const start = (/** @type {string} */ version) => s.registry.answerWorker("c1", id, "m-sub", version);
+    history.share = true;
+    const first = await review();
+    assert.ok(first.ok);
+    history.latest++;
+    const second = await review();
+    assert.ok(second.ok);
+    assert.equal(first.target.chatChanged, undefined);
+    assert.equal(second.target.chatChanged, true);
+    assert.notEqual(second.target.version, first.target.version);
+    assert.equal((await start(first.target.version)).ok, false);
+    assert.equal((await s.registry.answerWorker("c1", id, "m-sub")).ok, false);
+    history.check = () => { history.latest++; };
+    assert.equal((await start(second.target.version)).ok, false);
+    assert.equal(s.running(), 0);
+    history.check = () => {};
+    const latest = await review();
+    assert.ok(latest.ok);
+    assert.ok((await start(latest.target.version)).ok);
+    assert.equal(s.running(), 1);
+  });
+
+  test("a temporary profile error preserves the waiting worker for a fresh decision", async () => {
+    const history = { share: false, id: "u", check() { throw new Error("Sign in again"); } };
+    const s = scripted({ workerChoices: true, history });
+    await s.turn.call("agent", ask);
+    const [card] = s.registry.workerChoices("c1");
+    history.share = true;
+    const preview = await s.registry.previewWorker("c1", card.id, "m-sub");
+    assert.ok(preview.ok);
+    const answer = await s.registry.answerWorker("c1", card.id, "m-sub", preview.target.version);
+    assert.ok(!answer.ok && /Sign in again/.test(answer.error));
+    assert.equal(s.registry.workerChoices("c1")[0].state, "waiting");
+    assert.ok(s.door.inbox.owed());
+    assert.equal(s.running(), 0);
+    assert.ok((await s.confirm(card.id, "different")).ok);
+    assert.equal(s.running(), 1);
+    assert.equal(s.registry.workerChoices("c1")[0].error, undefined);
+  });
+
   test("a paused worker waits for the resumed turn before accepting a choice", async () => {
     const history = { share: false, id: "u" };
     const s = scripted({ workerChoices: true, history });
@@ -549,7 +615,7 @@ describe("worker history decisions in a live turn", () => {
     const again = s.registry.openTurn({ chainId: "c1", runId: "turn-2", cwd: tmpdir(), mode: null, model: "coder-1", thinking: null, fork: null, before });
     assert.equal(s.registry.workerChoices("c1")[0].state, "waiting");
     assert.ok(again.inbox.owed());
-    assert.ok((await s.registry.answerWorker("c1", card.id, "m-sub")).ok);
+    assert.ok((await s.confirm(card.id)).ok);
     assert.equal(s.running(), 1);
     again.close();
   });
@@ -575,11 +641,13 @@ describe("worker history decisions in a live turn", () => {
       const s = scripted({ workerChoices: true, history });
       await s.turn.call("agent", ask);
       const [card] = s.registry.workerChoices("c1");
+      history.share = true;
+      const review = await s.registry.previewWorker("c1", card.id, "m-sub");
+      assert.ok(review.ok);
       if (why === "account") history.id = "other";
       if (why === "stop") s.door.close({ stopped: true });
       if (why === "cancel") assert.ok((await s.registry.answerWorker("c1", card.id, null)).ok);
-      history.share = true;
-      assert.equal((await s.registry.answerWorker("c1", card.id, "m-sub")).ok, false);
+      assert.equal((await s.registry.answerWorker("c1", card.id, "m-sub", review.target.version)).ok, false);
       assert.equal(s.door.inbox.owed(), null);
       assert.equal(s.running(), 0);
     });
