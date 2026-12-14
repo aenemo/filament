@@ -313,19 +313,23 @@ export const hooksSaidBlock = (said) => ({
   gone: "What the plugins' hooks said at this chat's start no longer stands: their hooks are off here.",
 });
 
+/** Memory's briefing among the blocks that stand for a session, by its kind. */
+const BRIEFING_BLOCK_KIND = "briefing";
+
 /** What an agent is told when a block of memory's leaves its session. @param {string} kind */
 function goneOf(kind) {
   if (kind === GOAL_BLOCK_KIND) return "The session's goal no longer stands: it was finished or set aside.";
-  if (kind === "briefing") return "Memory's briefing no longer stands for this session.";
+  if (kind === BRIEFING_BLOCK_KIND) return "Memory's briefing no longer stands for this session.";
   return `Memory's ${kind} block no longer stands for this session.`;
 }
 
 /**
  * The context of one turn to a coding agent. Memory's blocks are taken from `body` — none is left on any message.
  * `briefing`, `goal`: the briefing and the goal in force for the session, where memory gave the request them (brain.js
- * `briefingInForce`, `goalInForce`: the text, "" for none) — each stands in the agent's context, changed as it changes,
- * in place of the one memory's blocks carry: the system prompt keeps what stood at the chat's newest compaction, and
- * what came since rides a person's message once.
+ * `briefingInForce`, `goalInForce`: the text, "" for none) — each stands in the agent's context in place of the one
+ * memory's blocks carry: the system prompt keeps what stood at the chat's newest compaction, and what came since rides
+ * a person's message once. The goal changes as it changes; the briefing is `seated`: a session holds one, and a newer
+ * one takes its place where its system channel is next given the context.
  * `graph`: the session has the task graph. `role`: a sub-agent's or a worker's part (agent-worker.js), or an active
  * orchestrator's (core/meta-words.js), first; `roleGone`, the words for its going where the session goes on without it
  * (an orchestrator's). `launch`: what the session offers its agent of
@@ -371,7 +375,7 @@ export function agentContext({ format, body, graph, trailer = false, edits = fal
   const lifted = liftMemoryBlocks(format, body);
   /** @type {[string, string][]} */
   const inForce = [];
-  for (const [kind, text] of /** @type {[string, string | null][]} */ ([["briefing", briefing], [GOAL_BLOCK_KIND, goal]])) if (typeof text === "string") inForce.push([kind, text]);
+  for (const [kind, text] of /** @type {[string, string | null][]} */ ([[BRIEFING_BLOCK_KIND, briefing], [GOAL_BLOCK_KIND, goal]])) if (typeof text === "string") inForce.push([kind, text]);
   const given = new Set(inForce.map(([kind]) => kind));
   /** Memory's blocks, less those whose kind is given in force. @param {{ kind: string, text: string }[]} bs */
   const mine = (bs) => bs.filter((b) => !given.has(b.kind));
@@ -385,7 +389,7 @@ export function agentContext({ format, body, graph, trailer = false, edits = fal
     ...(work === "main" && asks && !ask ? [askBlock()] : []),
     ...(work && ownArtifacts ? [ownArtifactsBlock(ownArtifacts)] : []),
     ...(work && care ? [careBlock(work)] : []),
-    ...system.map((b) => ({ id: b.kind, text: memoryBlock(b.kind, b.text), gone: goneOf(b.kind), ...(b.kind === GOAL_BLOCK_KIND ? { steers: true } : {}) })),
+    ...system.map((b) => ({ id: b.kind, text: memoryBlock(b.kind, b.text), gone: goneOf(b.kind), ...(b.kind === GOAL_BLOCK_KIND ? { steers: true } : {}), ...(b.kind === BRIEFING_BLOCK_KIND ? { seated: true } : {}) })),
   ];
   if (graph) standing.push({ id: GRAPH_TOOL, text: `<filament-context kind="tasks">\n${CODER_GRAPH_TEXT}\n</filament-context>`, gone: GRAPH_GONE, tool: GRAPH_TOOL });
   if (graph && parallel && launch) standing.push({ id: PARALLEL_BLOCK, text: `<filament-context kind="parallel">\n${CODER_PARALLEL_TEXT}\n</filament-context>`, gone: PARALLEL_GONE, tool: GRAPH_TOOL });

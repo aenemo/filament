@@ -138,14 +138,15 @@ test("through its turns: an agent whose context falls to under half with no word
   const log = join(dir, "prompts.jsonl");
   const up = { id: "quiet", name: "Quiet", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: log }, cwdDefault: dir, permissions: "allow-all" } };
   const briefing = (/** @type {string} */ b) => `<filament-memory kind="briefing">\n${b}\n</filament-memory>`;
+  const GOAL = `<filament-memory kind="goal">\nShip v2\n</filament-memory>`;
   /** The prompts as the agent got them. @returns {string[]} */
   const sent = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l).prompt) : []);
-  /** A turn of the chat, its context as memory prepared it. @param {string} text @param {string} [b] its briefing */
-  const turn = (text, b = "B1") => {
-    const body = { model: "m", max_tokens: 100, system: briefing(b), messages: [{ role: "user", content: text }] };
+  /** A turn of the chat, its context as memory prepared it. @param {string} text @param {string} [b] its briefing @param {boolean} [goal] with the goal set */
+  const turn = (text, b = "B1", goal = false) => {
+    const body = { model: "m", max_tokens: 100, system: [briefing(b), ...(goal ? [GOAL] : [])].join("\n\n"), messages: [{ role: "user", content: text }] };
     return bridge.run({ upstream: up, modelId: "fake-a", format: "anthropic", body, conversationId: "chat", onEvent: () => {}, mcpBase: "http://127.0.0.1:9", context: agentContext({ format: "anthropic", body, graph: false }), toolsAt: { chain: "ch_1", turn: "t_1", graph: false, team: false } });
   };
-  const whole = (/** @type {string} */ text, b = "B1") => `${CONTEXT_HEAD}\n\n${briefing(b)}\n\n---\n${text}`;
+  const whole = (/** @type {string} */ text, b = "B1", goal = false) => `${CONTEXT_HEAD}\n\n${briefing(b)}${goal ? `\n\n${GOAL}` : ""}\n\n---\n${text}`;
   const fell = (/** @type {any} */ out) => out.notes.filter((/** @type {string} */ n) => n.includes("with no compaction said"));
   try {
     // The fake says what its context holds as each turn ends (`~holds <n>`), and never a word of a compaction.
@@ -153,13 +154,14 @@ test("through its turns: an agent whose context falls to under half with no word
     assert.equal(sent().at(-1), whole("one ~holds 60000"), "ahead of its first prompt, as for any agent with no channel of its own");
     assert.deepEqual(fell(await turn("two ~holds 40000")), [], "a third less is no compaction");
     assert.equal(sent().at(-1), "two ~holds 40000", "said once");
-    // Its briefing changed: said ahead of the prompt of the turn whose context then falls, which the summary may drop.
-    assert.deepEqual(fell(await turn("three ~holds 12000", "B2")), ["acp: the agent's context fell from 40,000 to 12,000 tokens with no compaction said: taken as one, and Filament's standing context is said again"]);
-    assert.equal(sent().at(-1), `${UPDATE_HEAD}\n\n${briefing("B2")}\n\n---\nthree ~holds 12000`);
-    const four = await turn("four", "B2");
-    assert.equal(sent().at(-1), whole("four", "B2"), "the prompt after the fall says it again, whole, the briefing said just before it too");
-    assert.deepEqual(four.given?.said, { added: ["briefing"], removed: [], whole: true });
-    await turn("five", "B2");
+    // A goal set since: said ahead of the prompt of the turn whose context then falls, which the summary may drop. Its
+    // briefing renewed with it is not said beside the one the session holds.
+    assert.deepEqual(fell(await turn("three ~holds 12000", "B2", true)), ["acp: the agent's context fell from 40,000 to 12,000 tokens with no compaction said: taken as one, and Filament's standing context is said again"]);
+    assert.equal(sent().at(-1), `${UPDATE_HEAD}\n\n${GOAL}\n\n---\nthree ~holds 12000`);
+    const four = await turn("four", "B2", true);
+    assert.equal(sent().at(-1), whole("four", "B2", true), "the prompt after the fall says it again, whole: the briefing in force, and the goal said just before it too");
+    assert.deepEqual(four.given?.said, { added: ["briefing", "goal"], removed: [], whole: true });
+    await turn("five", "B2", true);
     assert.equal(sent().at(-1), "five", "and once");
   } finally {
     bridge.shutdown();

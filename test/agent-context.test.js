@@ -18,9 +18,13 @@ import { coderEnvironmentText, environmentText } from "../src/app/agent/environm
 import {
   CONTEXT_HEAD,
   OWN_EDITS_TOOL,
+  PROMPT_AGAIN_HEAD,
+  PROMPT_HEAD,
   UPDATE_HEAD,
   agentCompacted,
   ahead,
+  besideAgain,
+  besidePrompt,
   compacted,
   contextState,
   contextUpdate,
@@ -255,6 +259,7 @@ describe("memory's blocks, lifted out of an agent's request (AC4-2)", () => {
     const briefed = agentContext({ format: "anthropic", body: structuredClone(held), graph: false, briefing: "B2", goal: "" });
     assert.deepEqual(briefed.standing.map((b) => [b.id, b.text]), [["briefing", block("briefing", "B2")]], "the briefing in force stands");
     assert.deepEqual(briefed.prompt, [], "not in the prompt");
+    assert.deepEqual(now.standing.map((b) => [b.id, b.seated === true, b.steers === true]), [["briefing", true, false], ["goal", false, true]], "a session holds one briefing; the goal steers it");
   });
 
   // (fails before: yes — the owner's of 11-04: "if things needs to be done multiple steps then either todo checklist
@@ -334,6 +339,32 @@ describe("the standing context, said once (AC4-1)", () => {
     said(none, [b("briefing", "A")], /** @type {any} */ (contextUpdate(none, [b("briefing", "A")])));
     compacted(none);
     assert.equal(contextUpdate(none, [b("briefing", "A")])?.whole, true, "an agent with no system channel hears it whole again");
+  });
+
+  // (fails before: yes — the owner's of 12-14: each briefing memory renewed was said ahead of a prompt, beside the one
+  // the session held; a Codex thread, which keeps its user messages whole through its compactions, came to hold 16)
+  test("a block the session holds one of (memory's briefing) is never said beside the one it has: a newer one waits for the system channel's next open, or for the session to have none", () => {
+    const seat = (/** @type {string} */ text) => b("briefing", text, { seated: true, gone: "No briefing." });
+    const s = contextState();
+    openedWith(s, [seat("A")]);
+    assert.equal(contextUpdate(s, [seat("A2")]), null, "its system channel holds one");
+    compacted(s);
+    assert.equal(contextUpdate(s, [seat("A3")]), null, "through the agent's compaction too");
+    const goal = contextUpdate(s, [seat("A3"), b("goal", "G")]);
+    assert.deepEqual([goal?.added, goal?.text], [["goal"], `${UPDATE_HEAD}\n\nG`], "what else changed is said without it");
+    openedWith(s, [seat("A3")]);
+    assert.equal(contextUpdate(s, [seat("A3")]), null, "the open took the newer one");
+    const gone = contextUpdate(s, []);
+    assert.deepEqual([gone?.removed, gone?.text], [["briefing"], `${UPDATE_HEAD}\n\nNo briefing.`]);
+    said(s, [], /** @type {any} */ (gone));
+    assert.deepEqual(contextUpdate(s, [seat("A4")])?.added, ["briefing"], "one that returns is said: the session has none");
+    // An agent with no system channel: said ahead of its first prompt, and again once its compaction took that.
+    const none = contextState();
+    said(none, [seat("A")], /** @type {any} */ (contextUpdate(none, [seat("A")])));
+    assert.equal(contextUpdate(none, [seat("A2")]), null);
+    compacted(none);
+    const again = contextUpdate(none, [seat("A2")]);
+    assert.deepEqual([again?.whole, again?.text], [true, `${CONTEXT_HEAD}\n\nA2`], "the one in force, once");
   });
 
   test("an agent that compacted after the prompt: what the prompt said is not the session's, what went is gone; steering is said again (AC-R4)", () => {
@@ -446,6 +477,10 @@ describe("the standing context, said once (AC4-1)", () => {
       givenNote("acp", g, "Claude's system prompt"),
       `acp: Filament's context — briefing in Claude's system prompt; ahead of the prompt: goal new or changed, tasks gone; memory's recall after the person's words (~${g.tokens} tokens)`,
     );
+    assert.equal(
+      givenNote("codex", g, "Codex's developer instructions", "a developer item"),
+      `codex: Filament's context — briefing in Codex's developer instructions; in a developer item ahead of the prompt: goal new or changed, tasks gone; memory's recall in a developer item ahead of the prompt (~${g.tokens} tokens)`,
+    );
   });
 
   test("an agent's own command is its command only when the agent published it", () => {
@@ -477,6 +512,22 @@ describe("the prompt's layout (AC4-1, AC4-2)", () => {
       `UPD\n\n---\nEarlier conversation (from another assistant; continue it, do not repeat it):\n\n### User\nearlier\n\n---\nLatest user message:\n\nhello\n\n${block("recall", "R")}`,
     );
     assert.equal(r.command, false);
+  });
+
+  test("beside the prompt, for an agent that takes Filament's context there: the update, then the prompt's blocks under their head; nothing for none", () => {
+    const update = { text: "UPD", added: ["goal"], removed: [], whole: false };
+    assert.equal(besidePrompt(null, []), "");
+    assert.equal(besidePrompt(update, []), "UPD");
+    assert.equal(besidePrompt(null, [recall]), `${PROMPT_HEAD}\n\n${block("recall", "R")}`);
+    assert.equal(besidePrompt(update, [recall]), `UPD\n\n${PROMPT_HEAD}\n\n${block("recall", "R")}`);
+  });
+
+  test("said again in its turn, what went beside a prompt: under its own head, the prompt's blocks, then the update; nothing for none", () => {
+    const update = { text: "UPD", added: ["goal"], removed: [], whole: false };
+    assert.equal(besideAgain(null, []), "");
+    assert.equal(besideAgain(update, []), `${PROMPT_AGAIN_HEAD}\n\nUPD`);
+    assert.equal(besideAgain(null, [recall]), `${PROMPT_AGAIN_HEAD}\n\n${block("recall", "R")}`);
+    assert.equal(besideAgain(update, [recall]), `${PROMPT_AGAIN_HEAD}\n\n${block("recall", "R")}\n\nUPD`);
   });
 
   // (fails before: yes — a session that had taken a turn read as steered, so one whose first prompt was the agent's

@@ -750,8 +750,8 @@ for (const confirm of [false, true]) test("a quota refusal before work in an exi
     return r?.acp?.run && r.status !== "pending" ? r : null;
   }, "the quota refusal");
   assert.deepEqual(promptCounts(logs), confirm ? [2, 0] : [2, 1], stream.slice(-350));
-  const primary = readFileSync(logs[0], "utf8").trim().split("\n").map((line) => JSON.parse(line)).findLast((row) => row.what === "prompt");
-  assert.equal(primary.text.match(/pending memory result green/g)?.length, 1, "the first attempt got the deferred result");
+  const primary = readFileSync(logs[0], "utf8").trim().split("\n").map((line) => JSON.parse(line)).findLast((row) => row.what === "beside");
+  assert.equal(primary.text.match(/pending memory result green/g)?.length, 1, "the first attempt got the deferred result, beside its prompt");
   if (confirm) {
     assert.equal(record.status, "error");
     assert.equal(record.failover, undefined);
@@ -766,7 +766,7 @@ for (const confirm of [false, true]) test("a quota refusal before work in an exi
     assert.match(history?.text || "", /remember amber/);
     assert.doesNotMatch(history.text, /continue violet/);
     assert.equal(prompt.text.match(/continue violet/g)?.length, 1);
-    assert.equal(prompt.text.match(/pending memory result green/g)?.length, 1, "the backup got the deferred result");
+    assert.equal(seen.find((row) => row.what === "beside").text.match(/pending memory result green/g)?.length, 1, "the backup got the deferred result, beside its prompt");
     assert.equal(history.sessionId, prompt.sessionId);
     const third = await send({ content: "and next" });
     assert.equal(third.status, 200, await third.text());

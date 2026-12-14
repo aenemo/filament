@@ -9,7 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CONTEXT_HEAD, UPDATE_HEAD } from "../../src/adapters/agents/context.js";
+import { CONTEXT_HEAD, PROMPT_HEAD, UPDATE_HEAD } from "../../src/adapters/agents/context.js";
 import { MCP_DOOR } from "../../src/core/mcp-door.js";
 import { COMPACTION_SYSTEM } from "../../src/app/sessions/compaction.js";
 import { FORK_SUMMARY_INSTRUCTION } from "../../src/app/sessions/compactor.js";
@@ -180,6 +180,16 @@ const resultText = (b) => (typeof b.content === "string" ? b.content : (b.conten
  */
 export function promptParts(text) {
   return text.split(PART).map((part) => ({ boundary: part.startsWith(CONTEXT_HEAD) ? "first-prompt" : part.startsWith(UPDATE_HEAD) ? "update" : "prompt", text: part }));
+}
+
+/**
+ * What Filament said beside a prompt (context.js `besidePrompt`), as `promptParts` reads a prompt's: the standing
+ * context or an update to it, then its blocks for the message under their head.
+ * @param {string} text @returns {ReturnType<typeof promptParts>}
+ */
+export function besideParts(text) {
+  const at = text.startsWith(PROMPT_HEAD) ? 0 : text.indexOf(`\n\n${PROMPT_HEAD}`);
+  return [...promptParts(at < 0 ? text : text.slice(0, at)), ...(at < 0 ? [] : [{ boundary: /** @type {const} */ ("prompt"), text: text.slice(at).trimStart() }])].filter((p) => p.text);
 }
 
 /**
@@ -655,9 +665,15 @@ export async function openStage() {
       const starts = [...sent, ...(how.wakeFrom ? [how.wakeFrom.seen] : [])].sort((a, b) => a - b);
       /** Each session a turn prompted, by where the turn began. @type {Set<string>} */
       const prompted = new Set();
+      /** What Filament said beside each session's next prompt (Codex's developer item). @type {Map<string, string>} */
+      const beside = new Map();
       for (let i = 0; i < all.length; i++) {
         const l = all[i];
         const begun = starts.filter((s) => s <= i).at(-1) ?? -1;
+        const besideIt = l.what === "prompt" && !l.running ? beside.get(l.sessionId) : undefined;
+        // One said again in its turn is the same words for the same prompt: read where the first went.
+        if (l.what === "beside" && !l.again) beside.set(l.sessionId, [beside.get(l.sessionId), String(l.text)].filter(Boolean).join("\n\n"));
+        else if (l.what === "prompt" && !l.running) beside.delete(l.sessionId);
         // The prompt Filament carries a turn on with once it cancelled it at a step, known as the module that writes it
         // reads it back: whatever ended the turn before it, a prompt of another's is none.
         const carried = l.what === "prompt" && !l.running && carryOnParts(String(l.text)) !== null;
@@ -674,11 +690,14 @@ export async function openStage() {
           // A turn Filament started by itself: one begun past the wake's mark with no turn of the stage's since.
           const wake = how.wakeFrom;
           const woke = !!wake && i >= wake.seen && !sent.some((s) => s >= wake.seen && s <= i);
+          const started = keeps ? "turn-end" : woke && session === "main" ? "own-turn" : "prompt";
+          // What Filament said beside the prompt reads where the prompt's own blocks do.
+          for (const p of besideIt ? besideParts(besideIt) : []) out.push({ step, boundary: p.boundary !== "prompt" ? p.boundary : started, text: p.text, session });
           if (l.running) out.push({ step, boundary: agent === "codex" ? "steer" : "queued", text: String(l.text), session });
           // Filament's own prompt between the turn's steps.
           else if (carried) out.push({ step, boundary: "carry-on", text: String(l.text), session });
           else if (String(l.text).includes(FORK_SUMMARY_INSTRUCTION.slice(0, 60))) out.push({ step, boundary: "summary-ask", text: String(l.text), session });
-          else for (const p of promptParts(String(l.text))) out.push({ step, boundary: p.boundary !== "prompt" ? p.boundary : keeps ? "turn-end" : woke && session === "main" ? "own-turn" : "prompt", text: p.text, session });
+          else for (const p of promptParts(String(l.text))) out.push({ step, boundary: p.boundary !== "prompt" ? p.boundary : started, text: p.text, session });
         }
         // The history a Codex thread is handed before its first prompt (thread/inject_items): standing context ahead of it.
         // Every server the session opened with, whole, as the agent's program was served it, and what Filament holds of

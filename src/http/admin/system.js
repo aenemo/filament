@@ -31,7 +31,7 @@ import { CODER_GRAPH_TEXT } from "../../app/agent-context.js";
 import { workerWords } from "../../app/agent-worker.js";
 import { cardSkillsText, libraryFinder, readCardSkills } from "../../app/agent/card-skills.js";
 import { SKILL_TOOL_NAME } from "../../app/agent/skills.js";
-import { CONTEXT_HEAD, UPDATE_HEAD } from "../../adapters/agents/context.js";
+import { CONTEXT_HEAD, PROMPT_HEAD, UPDATE_HEAD } from "../../adapters/agents/context.js";
 import { MCP_TOOLS, serverInstructions } from "../mcp.js";
 import { AGENT_WORK } from "../../adapters/agents/acp/bridge.js";
 import { agentsDevice, isLocalCaller, loopbackTrusted, onTailnetDoor } from "../guards.js";
@@ -387,6 +387,7 @@ export function systemRoutes(a) {
           coder: {
             head: CONTEXT_HEAD,
             update: UPDATE_HEAD,
+            prompt: PROMPT_HEAD,
             server: serverInstructions({ cwd: root }),
             graph: CODER_GRAPH_TEXT,
             subagent: workerWords({ id: "", card: /** @type {any} */ (cardOf(OWN_WORKERS[0])), skills: skillsOf(cardOf(OWN_WORKERS[0])), readOnly: false, asks: false, task: null }, { skillTool: true }),

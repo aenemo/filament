@@ -3194,8 +3194,13 @@ each step. A request with tools of its own is never sent again: its tools are it
    same through its own channels: the briefing and the session's goal in Claude Code's
    system prompt or Codex's developer instructions as its session opens — for any other agent, ahead of its first
    message — what changes since ahead of its next message, said again after the agent compacts its own context, and
-   the per-message block after your words. An agent's own command (`/compact`) goes as you typed it. The request's
-   record says what the session was given.
+   the per-message block after your words. An agent's session holds one briefing: a newer one takes the old one's
+   place where its system prompt is next given (a new session; for Codex also a thread opened again, once it next
+   compacts), never beside it. Codex keeps your messages whole through its own compactions, so Filament writes nothing
+   of its own into them: what changed and the per-message block go ahead of your message in a message of Filament's
+   own, which Codex lets go of as it compacts. Where Codex compacts as your message arrives, before its model read
+   that message of Filament's, Filament says it again in the same turn. An agent's own command (`/compact`) goes as
+   you typed it. The request's record says what the session was given.
 6. *Offers the memory tools* to the model: `filament_memory_search`, `_grep`, `_load`, `_sessions`, `_remember`,
    `_correct`, `_confirm`, `_close`, `_forget`, and `filament_recall`. When the model calls one, Filament runs it and asks the model again before anything reaches
    your client, up to a few rounds. Coding agents get the same tools through Filament's own MCP server — Claude Code

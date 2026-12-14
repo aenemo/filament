@@ -24,7 +24,7 @@ import { cancelComeBack, comeBackLater, comeBackOf, disposeBackgroundShells, dis
 import { SHELL } from "../src/adapters/tools/shell.js";
 import { FAKE_ACP_AGENT, FIXTURES, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
-import { hookedIn } from "./helpers/fake-calls.js";
+import { besideIn, hookedIn } from "./helpers/fake-calls.js";
 
 // An agent that takes no MCP server over HTTP stands for one Filament's tools don't reach: with the relay off, as
 // FILAMENT_MCP_RELAY=off keeps it (the review of 11-10 gave such an agent the relay where it works).
@@ -740,25 +740,28 @@ describe("through the app", () => {
 
   /** Codex's first prompt of each turn, its words. */
   const codexStarts = () => lines(join(root, "cx.jsonl")).filter((c) => c.method === "turn/start").map((c) => (c.params?.input || []).filter((/** @type {any} */ i) => i.type === "text").map((/** @type {any} */ i) => i.text).join("\n"));
+  /** What Filament said beside each of them: a developer item of the thread's, never the person's message. */
+  const codexBeside = () => besideIn(join(root, "cx.jsonl"));
 
   // (fails before: yes — the review of 11-11: Codex's call ends say no kind, so neither a file it read nor one it patched
   // was seen, and a change to it went unsaid)
-  test("a file Codex read and patched changes between its turns: its next turn's first prompt names it, once", async () => {
+  test("a file Codex read and patched changes between its turns: it is named beside its next turn's first prompt, once", async () => {
     writeFileSync(join(projDir, "notes.txt"), "hello\n");
     const id = await open("cx/gpt-5.5");
     await say(id, "~work");
     writeFileSync(join(projDir, "notes.txt"), "hello\nedited by the person\n");
     const { notes } = await say(id, "two");
-    const told = String(codexStarts().at(-1));
-    assert.ok(told.startsWith("two\n\n") && told.includes("Note: a file you read changed since") && told.includes("\n- notes.txt: 1 line added."), told);
+    const told = String(codexBeside().at(-1));
+    assert.equal(codexStarts().at(-1), "two", "the person's message alone is the prompt");
+    assert.ok(told.includes("Note: a file you read changed since") && told.includes("\n- notes.txt: 1 line added."), told);
     assert.ok(notes.includes("acp: files read or written in this chat changed since — named with Codex's first prompt of the turn"), notes.join("\n"));
     await say(id, "three");
-    assert.ok(!String(codexStarts().at(-1)).includes("you read changed since"), "said once");
+    assert.ok(!String(codexBeside().at(-1)).includes("you read changed since"), "said once");
   });
 
   // (fails before: yes — the review of 11-11: Codex reads files with its shell, and only a command that read one file
   // alone was a read: one that read two left no sighting)
-  test("files Codex read with one command change between its turns: its next turn's first prompt names them", async () => {
+  test("files Codex read with one command change between its turns: they are named beside its next turn's first prompt", async () => {
     writeFileSync(join(projDir, "a.txt"), "a\n");
     writeFileSync(join(projDir, "b.txt"), "b\n");
     const id = await open("cx/gpt-5.5");
@@ -766,8 +769,9 @@ describe("through the app", () => {
     writeFileSync(join(projDir, "a.txt"), "a\nand more\n");
     writeFileSync(join(projDir, "b.txt"), "B\n");
     await say(id, "two");
-    const told = String(codexStarts().at(-1));
-    assert.ok(told.startsWith("two\n\n") && told.includes("Note: 2 files you read changed since") && told.includes("\n- a.txt: 1 line added.") && told.includes("\n- b.txt: 1 line added, 1 line removed."), told);
+    const told = String(codexBeside().at(-1));
+    assert.equal(codexStarts().at(-1), "two", "the person's message alone is the prompt");
+    assert.ok(told.includes("Note: 2 files you read changed since") && told.includes("\n- a.txt: 1 line added.") && told.includes("\n- b.txt: 1 line added, 1 line removed."), told);
   });
 
   // (fails before: yes — the review of 11-11: a sighting was kept by the path as its call spelled it — Claude's read with
@@ -797,7 +801,7 @@ describe("through the app", () => {
     writeFileSync(join(projDir, "README.md"), "hello agent\nedited by the person\n");
     const res = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "two", stream: false, settingsPatch: { model: { name: "cx/gpt-5.5" } }, sendAsIs: true } });
     assert.equal(res.status, 200, await res.clone().text());
-    const moved = String(codexStarts().at(-1));
+    const moved = String(codexBeside().at(-1));
     assert.ok(moved.includes("Note: a file read or written in this chat before it moved to you changed since — the developer, a formatter or a command made the change.") && moved.includes("Read it before you rely on what this chat says of it:\n- README.md: "), moved);
     assert.ok(!moved.includes("you read"), moved);
     // (fails before: yes — fxm's left: the record said "files Codex read changed since" of files Codex never read)
@@ -806,11 +810,11 @@ describe("through the app", () => {
     assert.ok(notes.includes("acp: files read or written in this chat changed since — named with Codex's first prompt of the turn"), notes.join("\n"));
     assert.ok(!notes.some((n) => n.includes("Codex read")), notes.join("\n"));
     await say(id, "three");
-    assert.ok(!String(codexStarts().at(-1)).includes("changed since"), "said once");
+    assert.ok(!String(codexBeside().at(-1)).includes("changed since"), "said once");
     // It changes again, and Codex has still read none of it.
     writeFileSync(join(projDir, "README.md"), "hello agent\nedited by the person\nand again\n");
     await say(id, "four");
-    const again = String(codexStarts().at(-1));
+    const again = String(codexBeside().at(-1));
     assert.ok(again.includes("Note: a file read or written in this chat before it moved to you changed since") && !again.includes("you read"), again);
   });
 
@@ -1240,18 +1244,19 @@ describe("through the app", () => {
     const run = command(id);
     await say(id, "~compact");
     assert.deepEqual(heard(id), { lost: true });
-    const startsOf = () => lines(join(root, "cx.jsonl")).filter((c) => c.method === "turn/start");
-    const before = startsOf().length;
+    // What Filament said beside Codex's prompts: a prompt each.
+    const besideOf = () => besideIn(join(root, "cx.jsonl"));
+    const before = besideOf().length;
     const res = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "two", stream: false, settingsPatch: { model: { name: "cx/gpt-5.5" } }, sendAsIs: true } });
     assert.equal(res.status, 200, await res.clone().text());
-    const first = JSON.stringify(startsOf().slice(before).map((c) => c.params));
+    const first = besideOf().slice(before).join("\n");
     assert.ok(first.includes("[Filament handed these over as this chat moved to you from") && first.includes(run.id), first.slice(-1500));
     assert.ok(first.includes(RECALL_AFTER), first.slice(-1500));
     assert.ok(!first.includes("You compacted your context"), "the model the chat moved to never compacted its own");
     assert.deepEqual(heard(id), { keys: [`command:${run.id}`] });
-    const next = startsOf().length;
+    const next = besideOf().length;
     await say(id, "three");
-    assert.ok(!JSON.stringify(startsOf().slice(next)).includes(RECALL_AFTER), "said once");
+    assert.ok(!besideOf().slice(next).join("\n").includes(RECALL_AFTER), "said once");
     await stopShell(run.id, { session: id, agent: null });
   });
 
@@ -1447,19 +1452,21 @@ describe("through the app", () => {
     const hooked = () => lines(join(root, "cx-seen.jsonl")).filter((s) => s.what === "hook" && s.text).map((s) => String(s.text));
     /** @param {string[]} said */
     const theList = (said) => said.length === 1 && said[0].includes(JUST_NOW) && said[0].includes(`- background command ${run.id}: `);
-    const before = { c: callsOf().length, h: hooked().length };
+    /** What Filament said beside its prompts: a prompt each. */
+    const besideOf = () => besideIn(join(root, "cx.jsonl"));
+    const before = { c: callsOf().length, h: hooked().length, b: besideOf().length };
     await say(cx, "~compact");
     const that = callsOf().slice(before.c);
     assert.deepEqual(that.map((c) => c.method), ["turn/start"], "its own message alone");
-    assert.ok(!JSON.stringify(that).includes(JUST_NOW));
+    assert.ok(!JSON.stringify(that).includes(JUST_NOW) && !besideOf().slice(before.b).join("\n").includes(JUST_NOW));
     assert.deepEqual(hooked().slice(before.h), [], "nor with its Stop hook: a turn that took no step after it, as Claude's");
     assert.deepEqual(heard(cx), { lost: true });
     writeFileSync(join(root, "cxticks", "tick"), "");
-    const after = { c: callsOf().length, h: hooked().length };
+    const after = { c: callsOf().length, h: hooked().length, b: besideOf().length };
     const { text } = await say(cx, "~steer ~compactfirst");
     const started = callsOf().slice(after.c);
     assert.deepEqual(started.map((c) => c.method), ["turn/start"], "its own message alone");
-    assert.ok(JSON.stringify(started[0].params).includes("You compacted your context before this message"), "the first message carries what the last turn never said");
+    assert.ok(besideOf().slice(after.b).join("\n").includes("You compacted your context before this message"), "what the last turn never said goes beside its first message");
     assert.ok(theList(hooked().slice(after.h)), hooked().slice(after.h).join("\n----\n"));
     assert.ok(text.includes(`heard:[Filament: ${JUST_NOW}`), text);
     assert.deepEqual(heard(cx), { keys: [`command:${run.id}`] });

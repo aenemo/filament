@@ -76,7 +76,7 @@ export const BOUNDARIES = Object.freeze({
   system: "the standing context a session opens with, in the agent's own system channel (the native loop's system prompt)",
   "first-prompt": "the standing context ahead of the first prompt, for an agent with no system channel",
   update: "what changed in the standing context, ahead of the next prompt",
-  prompt: "Filament's blocks on the person's message as a turn starts",
+  prompt: "Filament's blocks on the person's message as a turn starts, or beside it where the agent takes them there (Codex's developer item)",
   queued: "a prompt queued at the agent while it works",
   "carry-on": "the prompt Filament carries a coding agent's turn on with once it cancelled the turn at a step (Grok Build / Cursor from 2.0): each part under whose it says it is",
   steer: "words steered into the agent's running turn (Codex's turn/steer)",

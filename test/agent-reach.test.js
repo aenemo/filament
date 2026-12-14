@@ -24,6 +24,7 @@ import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { agentContext } from "../src/app/agent-context.js";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
+import { besideIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { startOAuthMcp, pressAllow } from "./helpers/oauth-mcp-fake.js";
 
@@ -671,17 +672,16 @@ describe("Codex and Cursor's SDK, each given the chat's servers and folders its 
       // (fails before: yes — the thread went on with a server's tools gone, its history naming them, and Codex was told
       // nothing: TS-04)
       const NOTE = "[Filament: the MCP servers changed since your last turn. Go by the tools you have now, not by earlier turns:\n- web was switched off or removed: its tools are gone.]";
-      const toldFewer = words(heard("turn/start").at(-1));
-      assert.ok(toldFewer.includes("fewer") && toldFewer.indexOf(NOTE) > toldFewer.indexOf("fewer"), `the loop's note, after the person's words: ${toldFewer}`);
+      assert.deepEqual([words(heard("turn/start").at(-1)), besideIn(calls).at(-1)?.endsWith(NOTE)], ["fewer", true], `the loop's note, beside the person's words: ${besideIn(calls).at(-1)}`);
       assert.ok(fewer.notes.includes("codex: told cx the chat's MCP servers changed since its last turn (gone: web)"), fewer.notes.join("\n"));
-      assert.equal(words(heard("turn/start")[0]).includes("the MCP servers changed"), false, "a thread the chat never held goes by what it opened with");
+      assert.equal(besideIn(calls)[0].includes("the MCP servers changed"), false, "a thread the chat never held goes by what it opened with");
       await run("still fewer", { mcp: [CHAT[0]], dirs: [added] });
-      assert.equal(words(heard("turn/start").at(-1)).includes("the MCP servers changed"), false, "said once");
+      assert.equal(besideIn(calls).at(-1)?.includes("the MCP servers changed"), false, "said once");
       const file = join(dir, "codex-sessions.json");
       const kept = await until(() => (existsSync(file) && /"mcpHeard":\s*\[\s*"files"\s*\]/.test(readFileSync(file, "utf8")) ? JSON.parse(readFileSync(file, "utf8")) : null), "the threads' record on disk, the servers it went by by name alone");
       assert.deepEqual(secretsIn(kept), [], "the thread's record on disk holds the list's hash");
       await run("both", { mcp: CHAT, dirs: [added] });
-      assert.ok(words(heard("turn/start").at(-1)).includes("- web was added: its tools are offered from this turn.]"), words(heard("turn/start").at(-1)));
+      assert.ok(besideIn(calls).at(-1)?.includes("- web was added: its tools are offered from this turn.]"), besideIn(calls).at(-1));
     } finally {
       bridge.shutdown();
     }

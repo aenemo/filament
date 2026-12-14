@@ -27,7 +27,7 @@ import { ADDS_HEADER, ADDS_NOTHING_LINE, conversationKey } from "../../../core/c
 import { agentLaunchEnv, agentTitle, catalogueSignIn, signInAdvice } from "../../../core/catalogues.js";
 import { accountRecord, codexCredits, codexIdentity, codexMain, codexResetCredits, codexWindows, mergeWindows, sameIdentity } from "../../../core/agent-limits.js";
 import { LiveTurn, TurnBridge, addressGiven, addressKept, askingPolicy, describeToolCall, isPolicy, mcpAddress, noteUnanswerable, policyRefused, preToolDecision } from "../turn-bridge.js";
-import { ENVELOPES_TOOL, ahead, compacted, contextFingerprint, contextUpdate, givenNote, givenRecord, givenSays, givenTools, notHeldIn, openedWith, ownRead, promptFor, readingFor, said, standingFor, standingText, stateOf, steeringAgain, withPromptBlocks } from "../context.js";
+import { ENVELOPES_TOOL, ahead, besideAgain, besidePrompt, compacted, contextFingerprint, contextUpdate, givenNote, givenRecord, givenSays, givenTools, notHeldIn, openedWith, ownRead, promptFor, readingFor, said, standingFor, standingText, stateOf, steeringAgain, withPromptBlocks } from "../context.js";
 import { fromCodexQuestion, fromElicitation, toCodexQuestion, toElicitation } from "../asks.js";
 import { ClientToolset } from "../client-bridge.js";
 import { determineCwd, extractAttachments, findSession } from "../acp/bridge.js";
@@ -54,12 +54,13 @@ import { CODEX_HOOK_MOST, FILAMENT_SERVER, codexHookAnswer, codexHookFlags, hook
  *   effort?: string | null, context?: { used: number, size?: number } | null,
  *   given?: import("../context.js").ContextState, toolsGraph?: boolean, toolsMemory?: boolean, toolsReport?: boolean, toolsAsksLead?: string, toolsLaunch?: string, toolsVisuals?: boolean, toolsArtifacts?: boolean, toolsThread?: boolean, toolsFlow?: boolean, toolsBrowser?: boolean, toolsSkills?: boolean, toolsSpace?: boolean, toolsOffNamed?: string[], toolsMcp?: string, toolsShape?: string | null, toolsDoor?: import("../../../core/ports.js").McpDoor | null,
  *   sessionPurpose?: "chat" | "worker" | "job", mcpToken?: string | null, basedOn?: number, before?: any, made?: boolean, fresh?: boolean, harness?: boolean,
- *   compactBriefing?: import("../context.js").Had | null,
+ *   instructed?: import("../context.js").ContextState["sys"],
  *   opened?: any, chatServers?: string[], fenced?: boolean, ownAtDoor?: boolean, said?: { model: string, asked: string | null } | null,
  *   threadSpeed?: "standard" | "fast" | null, readOnlySaid?: boolean, mcpHeard?: string[] }} CodexConv
  *   `said`: the model the thread said it is on as it last opened, with the one it was asked for then.
  *   `readOnlySaid`: the chat was told that Codex works read-only in it (`#sandboxNote`).
- *   `given`: what the thread has of Filament's context. `toolsGraph`: whether it was given the task graph's tool as it
+ *   `given`: what the thread has of Filament's context; `instructed`: the blocks of it its newest open named in its
+ *   instructions, which Codex rebuilds the thread's from as it compacts (`codexCompacted`). `toolsGraph`: whether it was given the task graph's tool as it
  *   last opened; `toolsMemory`, memory's tools (D4 of 11-01); `toolsReport`, a graph task's report (AC6-1); `toolsAsksLead`, the id of the team's worker whose ask_lead it was given before teams became orchestrators (the plan's p8), which opens it again once, "" for none; `toolsLaunch`, the
  *   word of what the session offered of Filament's sub-agents (HarnessV4_Tasks E12 step 2), "" for nothing;
  *   `toolsShape`, Codex's probed limits by name as the thread opened, which Filament's own tools are shaped for (core/tool-shape.js);
@@ -78,20 +79,33 @@ import { CODEX_HOOK_MOST, FILAMENT_SERVER, codexHookAnswer, codexHookFlags, hook
  *   resume outside a turn gives none of them (`#openAgain`). `mcpHeard`: the chat's own servers, by name, its
  *   conversation last went by (TS-04): its record on disk keeps them, which hold no secret.
  */
-/** @param {import("../context.js").ContextState} state @param {CodexConv["compactBriefing"]} briefing */
-function codexCompacted(state, briefing) {
-  const delivered = state.said.briefing;
+/**
+ * Codex compacted the thread: it keeps the user's messages whole, lets go of what Filament said beside them, and
+ * rebuilds its instructions from those its newest open named.
+ * @param {import("../context.js").ContextState} state @param {CodexConv} conv
+ */
+function codexCompacted(state, conv) {
   compacted(state);
-  if (delivered) state.said.briefing = delivered;
-  // Codex rebuilds developer instructions from the most recent open during compaction.
-  if (briefing === undefined) return;
-  if (briefing) state.sys.briefing = briefing;
-  else delete state.sys.briefing;
-  if (state.left) delete state.left.briefing;
+  if (!conv.instructed) return;
+  state.sys = stateOf({ sys: conv.instructed }).sys;
+  delete state.left;
 }
+
+/** What steers of the blocks an open named (its role, the chat's goal and mode), as a word two opens are told apart by. @param {CodexConv["instructed"]} named */
+const steeringOf = (named) =>
+  Object.entries(named || {})
+    .filter(([, h]) => h.steers)
+    .map(([id, h]) => `${id}:${h.hash}`)
+    .sort()
+    .join(" ");
 
 /** Filament's own server among the servers a thread is opened with, by its key in Codex's config. */
 const OWN_SERVER = `mcp_servers.${FILAMENT_SERVER}`;
+/**
+ * Codex's feature that keeps a client's developer items through its compactions, held off in a thread given Filament's
+ * context whatever the person's config says: what goes beside a prompt is for that prompt alone.
+ */
+const CODEX_BESIDE_GOES = Object.freeze({ "features.retain_client_developer_messages": false });
 /**
  * The key of a thread's config that trusts hooks by their hash: Filament's own (codex/hooks.js), in a thread opened with
  * its server, beside the person's own trust, which it joins.
@@ -534,6 +548,8 @@ const historyItem = (m) =>
   m.role === "assistant"
     ? { type: "message", role: "assistant", content: [{ type: "output_text", text: m.text }] }
     : { type: "message", role: "user", content: [{ type: "input_text", text: m.text }] };
+/** Filament's own words as an item of Codex's history: the developer's, which its compaction lets go of. @param {string} text */
+const developerItem = (text) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
 
 export class CodexBridge extends TurnBridge {
   /** @param {{ log?: (level: string, msg: string) => void, stateFile?: string | null, profiles?: { put: (id: string, p: any) => void } | null, upstreams?: () => readonly any[] }} [o] */
@@ -2226,7 +2242,7 @@ export class CodexBridge extends TurnBridge {
       // The thread as it stood before, with what it had of Filament's context then.
       const was = forkId ? { ...conv, sessionId: forkId, given: conv.given ? stateOf(conv.given) : conv.given, before: conv.before ?? null, made: true } : null;
       // What Filament said ahead of its prompts may be summarised away: the next prompt says it again (AC4-1).
-      if (conv.given) codexCompacted(conv.given, conv.compactBriefing);
+      if (conv.given) codexCompacted(conv.given, conv);
       const id = record(facts);
       if (was) conv.before = was;
       conv.basedOn = id;
@@ -2540,12 +2556,12 @@ export class CodexBridge extends TurnBridge {
     /** What of Codex's own the thread is opened holding back: for Filament's tools, and by the person's switches. */
     const holdConfig = Object.assign({}, ...heldKinds.map((k) => CODEX_HOLDS[k]), ...offFor.map(([, h]) => h.config));
     // The standing context (AC4-1) goes in the developer instructions at every open, after the client's own: the chat's
-    // instruction files as they stand now (k5b) — what a thread loaded again read otherwise is said ahead of its prompt.
+    // instruction files as they stand now (k5b) — what a thread loaded again read otherwise is said beside its prompt.
     // The chat's Read-only mode stands in it, as for an ACP agent (acp/prompt.js `modeBlocks`, SS-29): the switch where a
     // harness chat's turn has one, else the upstream's policy — so a refusal it brings is no answer of the person's, and
     // Codex's compaction of its thread leaves it in place (CP-06). So do the chat's added folders, which a thread takes no
-    // other way (SS-02, core/added-folders.js): its sandbox bounds what it writes, not what it reads. A change goes ahead
-    // of the next prompt (below).
+    // other way (SS-02, core/added-folders.js): its sandbox bounds what it writes, not what it reads. A change goes
+    // beside the next prompt (below).
     const sessionMode = () => this.modeNow(turn) ?? (this.policyOf(acp, upstream.id) === "read-only" ? "read-only" : null);
     // And the tools its person's switches keep from it, as the thread holds them back (SS-28, `toolsOffBlocks`).
     // The person's own MCP servers (HarnessV4_Overnight_Plan OV-D15, OV-D16): the card's and the chat's, one dotted
@@ -2566,6 +2582,7 @@ export class CodexBridge extends TurnBridge {
     const doored = async (/** @type {import("../../../core/ports.js").McpDoor | null | undefined} */ d) => (context && d ? doorBlocks(await this.toolDoorFor(d).catch(() => null)) : []);
     const ownBlocks = (/** @type {readonly string[]} */ named) => (context ? [...modeBlocks(sessionMode()), ...toolsOffBlocks(named), ...addedBlocks(turn.toolsAt?.dirs || [])] : []);
     const opening = [...standingFor(context, givenTools({ graph: wantMcp && graphWanted, launch: wantMcp && !!launchWanted, skills: wantMcp && skillsWanted, thread: wantMcp && threadWanted }), ownHeld), ...ownBlocks(offNamed), ...(await doored(door))];
+    const naming = Object.fromEntries(opening.map((b) => [b.id, contextFingerprint(b)]));
     const readsBy = switched === "read-only" && process.platform === "win32" ? READS_ON_WINDOWS : "";
     const devText = [sysText, standingText(opening), readsBy].filter(Boolean).join("\n\n");
     const settings = { approvalPolicy: want.approvalPolicy, sandbox: want.sandbox, ...(sel.model ? { model: sel.model } : {}), ...(devText ? { developerInstructions: devText } : {}) };
@@ -2578,7 +2595,7 @@ export class CodexBridge extends TurnBridge {
     // Its model calls that the person's own config sends through Filament's door ask it to add nothing (`addsNothingAt`):
     // the door known by Filament's places, a turn given no address of Filament's too, else by the turn's own.
     const doorAsk = addsNothingAt(upstream, filamentsDoor(this.ownPlaces, mcpBase));
-    const own = { ...codexServers(chat.servers), ...(fenced ? theirsOff(upstream, !!mcpToken) : {}), ...(sideLine ? { model_auto_compact_token_limit: sideLine } : {}), ...holdConfig, ...doorAsk.asks };
+    const own = { ...codexServers(chat.servers), ...(fenced ? theirsOff(upstream, !!mcpToken) : {}), ...(sideLine ? { model_auto_compact_token_limit: sideLine } : {}), ...(context ? CODEX_BESIDE_GOES : {}), ...holdConfig, ...doorAsk.asks };
     const openWith = () => {
       if (!mcpToken) return Object.keys(own).length ? { ...settings, config: own } : settings;
       this.pendingMcp.set(mcpToken, { cwd, upstream: { id: upstream.id, name: upstream.name || upstream.id, acp }, chain: turn.toolsAt?.chain ?? null, results: turn.toolsAt?.door ? String(turn.toolsAt.door) : null, graph: graphWanted, report: reportWanted, launch: !!launchWanted, held: ownHeld, visuals: visualsWanted, artifacts: artifactsWanted, thread: threadWanted, flow: flowWanted, browser: browserWanted, skills: skillsWanted, ...(turn.toolsAt?.leftOut ? { leftOut: true } : {}), confined: turn.toolsAt?.confined === true, ...(turn.toolsAt?.by ? { by: turn.toolsAt.by } : {}), ...(turn.toolsAt?.space === false ? { space: false } : {}), shape, door, at: Date.now() });
@@ -2600,6 +2617,8 @@ export class CodexBridge extends TurnBridge {
     let resumed = false;
     let reused = false;
     let started = false;
+    /** The thread was opened again with empty instructions, to let go of the ones its last open named. */
+    let unnamed = false;
     const verifyWorker = async (sending = false) => {
       try {
         await worker?.();
@@ -2672,7 +2691,10 @@ export class CodexBridge extends TurnBridge {
     // switches: Codex keeps a loaded thread's features and tools as it opened.
     const heldWas = conv && proc.opened.has(conv.sessionId) ? proc.opened.get(conv.sessionId)?.config || {} : null;
     const ownMoved = !!heldWas && HOLD_KEYS.some((k) => heldWas[k] !== holdConfig[k]);
-    if (conv && proc.loaded.has(conv.sessionId) && (toolsMoved || chatMoved || lineMoved || fenceMoved || ownMoved)) {
+    // What steers it changed since its newest open named it: Codex rebuilds a thread's instructions from that open's as
+    // it compacts, and Filament would say the change again in the middle of each turn that did.
+    const steerMoved = !!conv && steeringOf(conv.instructed) !== steeringOf(naming);
+    if (conv && proc.loaded.has(conv.sessionId) && (toolsMoved || chatMoved || lineMoved || fenceMoved || ownMoved || steerMoved)) {
       proc.loaded.delete(conv.sessionId);
       proc.opened.delete(conv.sessionId);
       await proc.request("thread/unsubscribe", { threadId: conv.sessionId }, 0, signal).catch((e) => this.log("debug", `[codex] thread/unsubscribe ${short(conv?.sessionId)}: ${e.message}`));
@@ -2681,13 +2703,16 @@ export class CodexBridge extends TurnBridge {
       if (fenceMoved) notes.push(`codex: thread ${short(conv.sessionId)} opened again: another machine's agents' chat, its Full control switched ${fenced ? "off" : "on"}, takes the person's own Codex MCP servers ${fenced ? "off" : "on"}`);
       if (lineMoved) notes.push(`codex: thread ${short(conv.sessionId)} opened again: it opened with ${lineHeld ? `a compaction line of ${Number(lineHeld).toLocaleString()} tokens` : "no compaction line"}, and Codex keeps a loaded thread's auto-compact limit as it opened`);
       if (ownMoved && !toolsMoved) notes.push(`codex: thread ${short(conv.sessionId)} opened again: it opened holding back Codex's own ${heldSaid(heldWas || {})}, and holds back its ${heldSaid(holdConfig)} now`);
+      if (steerMoved) notes.push(`codex: thread ${short(conv.sessionId)} opened again: what steers it changed (its role, the chat's goal or mode), and Codex rebuilds a thread's instructions from its newest open's as it compacts`);
     }
     if (opts.refreshAccount) await opts.refreshAccount();
     if (conv && proc.loaded.has(conv.sessionId)) {
       reused = true;
       if (!resumed) notes.push(`codex: thread ${short(conv.sessionId)} reused (turn ${conv.turns + 1})`);
     } else if (conv) {
-      const openSettings = openWith();
+      // An open that names no instructions leaves Codex the last named: empty ones let go of blocks that all went.
+      unnamed = !devText && Object.keys(conv.instructed || {}).length > 0;
+      const openSettings = unnamed ? { ...openWith(), developerInstructions: "" } : openWith();
       onEvent({ type: "step", step: "resuming" });
       if (worker) await verifyWorker();
       else if (opts.beforePrompt) checkAccount();
@@ -2807,16 +2832,11 @@ export class CodexBridge extends TurnBridge {
         );
       }
     }
-    // What the thread has of Filament's context (AC4-1): a new one's developer instructions carry the standing context
-    // whole. A resumed one may keep the instructions it started with, so what changed since goes ahead of the prompt
-    // too — said twice at worst, never lost.
+    // What the thread has of Filament's context (AC4-1). Its model reads the instructions it started with until Codex
+    // compacts it, which rebuilds them from its newest open's (`instructed`): what changed goes beside its prompts.
     conv.given = stateOf(conv.given);
     if (started) openedWith(conv.given, opening);
-    if (opened) {
-      const briefing = opening.find(b => b.id === "briefing");
-      conv.compactBriefing = briefing ? contextFingerprint(briefing) : null;
-    }
-    const compactBriefing = conv.compactBriefing;
+    if (opened && (started || devText || unnamed)) conv.instructed = naming;
     // What Codex read itself of the instruction files (k5b): a new thread read them now; one loaded again keeps what it
     // read as it started.
     ownRead(conv.given, context, started ? "new" : opened ? "load" : null);
@@ -2825,10 +2845,6 @@ export class CodexBridge extends TurnBridge {
     // In the words for its own sub-agents as the thread holds them, on or off (`CODEX_OWN_AGENTS_OFF`).
     const standing = [...standingFor(context, has, ownOffIn(conv.opened), conv.given), ...ownBlocks(conv.toolsOffNamed || []), ...(await doored(conv.toolsDoor))];
     const update = context ? contextUpdate(conv.given, standing) : null;
-    const briefing = standing.find(b => b.id === "briefing");
-    const delivered = conv.given.said.briefing;
-    const changedBriefing = briefing && update?.added.includes("briefing") ? contextFingerprint(briefing) : null;
-    const refreshBriefing = conv.given.anew && delivered && delivered.hash !== conv.given.sys.briefing?.hash && !changedBriefing && briefing;
     // A thread already loaded keeps the settings it was opened with: a policy, or a switch, changed since goes with
     // this turn.
     const setting = switched ? `switch:${switched}` : policy;
@@ -2865,7 +2881,7 @@ export class CodexBridge extends TurnBridge {
           : null;
       const prior = history.filter((m) => m.role !== "system");
       if (arch) {
-        carry = [{ type: "message", role: "developer", content: [{ type: "input_text", text: `${EARLIER_WORDS}:\n\n${arch.text}` }] }];
+        carry = [developerItem(`${EARLIER_WORDS}:\n\n${arch.text}`)];
         carried = `seeded from Filament's archive (${arch.view} view): ${arch.turns} turn(s), ~${arch.tokens} tokens${arch.dropped ? `, ${arch.dropped} older turn(s) dropped to fit the ${arch.budget}-token budget` : ""}`;
       } else if (prior.length && base != null) {
         // The harness's composition whole: each call with its whole input, each result whole (HarnessV4_Tasks A7).
@@ -2885,41 +2901,22 @@ export class CodexBridge extends TurnBridge {
     }
     // The prompt's blocks, as a thread that begins from the chat's history takes them where it does (`promptFor`). What
     // the history handed over says already goes with the prompt once: there (`notHeldIn`).
-    // The chat's MCP servers changed since the conversation last went by them (TS-04): the loop's note, after the
-    // person's words as the loop puts it, until a prompt that carries it goes out. Only a harness chat's thread is given
+    // The chat's MCP servers changed since the conversation last went by them (TS-04): the loop's note, among the
+    // prompt's blocks, until a prompt that carries it goes out. Only a harness chat's thread is given
     // Filament's context; Codex connects to the servers itself, so none is said as not answering.
     const mcpNote = context && conv.mcpHeard ? mcpChangeNote(conv.mcpHeard, conv.chatServers || [], [], () => "its tools") : null;
     const recall = [...promptFor(context, has, seeded), ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : [])];
     const kept = notHeldIn(recall, carry.flatMap((/** @type {any} */ it) => (Array.isArray(it?.content) ? it.content : []).map((/** @type {any} */ p) => String(p?.text ?? ""))).join("\n\n"));
     for (const id of kept.held) notes.push(`codex: what the ${id} block says came with the thread's ${seeded ? "seed" : "catch-up"} — not said again with its prompt`);
-    let promptText = withPromptBlocks(String(last.text || "Continue."), kept.blocks);
+    let promptText = String(last.text || "Continue.");
+    const beside = besidePrompt(update, kept.blocks);
     // The thread has the chat before this message once its history went in (or it was owed none), and the message once
     // it goes out (`told`): a turn stopped between told it only the first (the bug report's L21). History Codex refused
     // goes in the prompt, and with it.
     let inPrompt = false;
     if (opts.refreshAccount) await opts.refreshAccount(carry.length > 0);
     if (!worker) checkAccount();
-    else if (carry.length || refreshBriefing) await verifyWorker();
-    let instructions = opened ? opening : null;
-    // A real change travels with the input in case Codex compacts just before reading it.
-    // Repeat it only as a temporary developer item, never as a retained user message.
-    if (refreshBriefing) {
-      signal?.throwIfAborted();
-      const item = { type: "message", role: "developer", content: [{ type: "input_text", text: refreshBriefing.text }] };
-      try {
-        await proc.request("thread/inject_items", { threadId, items: [item] }, 0, signal);
-        instructions ??= [refreshBriefing];
-      } catch (/** @type {any} */ e) {
-        const declined = e?.code === -32601 || e?.code === -32602 || (e?.code === -32600 && /^items?\b/i.test(e.message));
-        if (signal?.aborted || !declined) throw e;
-        notes.push("codex: Codex declined the briefing refresh after compaction. Continuing with the thread's own history.");
-      }
-      delete conv.given.anew;
-      if (carry.length) {
-        if (worker) await verifyWorker();
-        else checkAccount();
-      }
-    }
+    else if (carry.length || beside) await verifyWorker();
     if (carry.length)
       try {
         await proc.request("thread/inject_items", { threadId, items: carry }, 0, signal);
@@ -2931,13 +2928,25 @@ export class CodexBridge extends TurnBridge {
         promptText = `${seeded ? (base ? COMPACTED_WORDS : EARLIER_WORDS) : "Meanwhile, this conversation continued with another assistant (you did not see these turns; continue from them, do not repeat them)"}:\n\n${text}\n\n---\nLatest user message:\n\n${promptText}`;
         notes.push(`codex: ${carried}, in the prompt (Codex refused them as history: ${String(e.message).slice(0, 120)})`);
       }
-    if (update) promptText = ahead(update.text, promptText);
+    // Filament's context for the prompt goes ahead of it as a developer item, never in the user's message: Codex keeps
+    // a thread's user messages whole through its compactions and lets go of the rest, so the thread holds it once.
+    let besideSaid = false;
+    if (beside)
+      try {
+        await proc.request("thread/inject_items", { threadId, items: [developerItem(beside)] }, 0, signal);
+        besideSaid = true;
+        if (update) said(conv.given, standing, update);
+      } catch (/** @type {any} */ e) {
+        if (signal?.aborted) throw e;
+        promptText = ahead(update?.text || "", withPromptBlocks(promptText, kept.blocks));
+        notes.push(`codex: Filament's context went in the prompt (Codex refused it as a developer item: ${String(e.message).slice(0, 120)})`);
+      }
     if (!inPrompt) {
       conv.seenUserTurns = history.filter(isUserTurn).length - tried;
       delete conv.fresh;
     }
-    const given = givenRecord({ opened: instructions, update, recall: kept.blocks, held: kept.held });
-    if (given && givenSays(given)) notes.push(givenNote("codex", given, "Codex's developer instructions"));
+    const given = givenRecord({ opened: opened ? opening : null, update, recall: kept.blocks, held: kept.held });
+    if (given && givenSays(given)) notes.push(givenNote("codex", given, "Codex's developer instructions", besideSaid ? "a developer item" : ""));
     const att = extractAttachments(format, body, { image: true, embeddedContext: false });
     appendNotes(notes, structured, att);
     const input = [
@@ -2987,6 +2996,24 @@ export class CodexBridge extends TurnBridge {
     const state = /** @type {import("../context.js").ContextState} */ (conv.given);
     /** Codex compacted the thread during this turn, after the turn's prompt (AC-R4). */
     let compactedHere = false;
+    const mcpWas = conv.mcpHeard;
+    let againSaid = false;
+    // What went beside the prompt, as the compacted thread lacks it, into the running turn: Codex reads it at its next
+    // step. None of it counts as said, so the next prompt says the standing context's part once more.
+    const sayAgain = () => {
+      if (againSaid) return;
+      againSaid = true;
+      const text = besideAgain(contextUpdate(state, standing), kept.blocks);
+      if (!text) return;
+      proc.request("thread/inject_items", { threadId, items: [developerItem(text)] }, 0, signal).then(
+        () => notes.push("codex: Codex compacted the thread before its model read Filament's context for this message: said again in the turn, for its next step"),
+        (/** @type {any} */ e) => {
+          if (signal?.aborted) return;
+          if (mcpNote) conv.mcpHeard = mcpWas;
+          notes.push(`codex: Codex compacted the thread before its model read Filament's context for this message, and refused it again (${String(e.message).slice(0, 120)})`);
+        },
+      );
+    };
     // A reroute can arrive after turn/start. Retain just the latest model with the fork, never the whole reader.
     const sideModel = { name: out.agentModel };
     const reader = createCodexReader({
@@ -2999,7 +3026,9 @@ export class CodexBridge extends TurnBridge {
       version: proc.version,
       onCompacted: () => {
         compactedHere = true;
-        codexCompacted(state, compactBriefing);
+        codexCompacted(state, conv);
+        // Before its model's first word: what went beside the prompt went with the rest of what Codex let go of.
+        if (besideSaid && !answered) sayAgain();
       },
     });
     const entry = { proc, reader, turn };
@@ -3134,12 +3163,9 @@ export class CodexBridge extends TurnBridge {
       conv.mode = mode;
       conv.effort = sel.effort || null;
       if (out.context) conv.context = out.context; // the last fill Codex reported, for /status and /compact
-      // What the prompt said is the thread's — unless Codex compacted after it, and its summary may have dropped it
-      // (AC-R4).
-      if (update) {
-        said(state, standing, update, compactedHere);
-        if (compactedHere && changedBriefing) state.said.briefing = changedBriefing;
-      }
+      // What the prompt itself said is the thread's — unless Codex compacted after it, and its summary may have dropped
+      // it (AC-R4). What went beside it was the thread's as it went in.
+      if (update && !besideSaid) said(state, standing, update, compactedHere);
       this.#save();
       return out;
     } catch (e) {
@@ -3148,7 +3174,6 @@ export class CodexBridge extends TurnBridge {
       const u = reader.usage();
       out.usage = u.usage;
       out.context = u.context;
-      if (answered && changedBriefing) state.said.briefing = changedBriefing;
       // The chat is idle from its turn's end, a failed turn's too (the bug report's H8): idle from before the turn, a
       // sweep would take the thread a "continue" goes on in.
       conv.lastUsed = Date.now();

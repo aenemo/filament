@@ -3,8 +3,9 @@
 // bridge hands it over. The blocks that stand for the whole session go through the agent's own system channel where it
 // has one — Claude's `_meta.systemPrompt.append`, Codex's developer instructions — when the session opens, else ahead
 // of its first prompt. What changes later goes ahead of the next prompt as an update, said once. The blocks for one
-// prompt (memory's recall) go after the person's words, where memory places them for every model. A prompt that is the
-// agent's own command is never wrapped: what waits goes with the next prompt.
+// prompt (memory's recall) go after the person's words, where memory places them for every model. An agent that keeps
+// the person's messages whole through its own compactions (Codex) takes both beside its prompt, in its own channel
+// (`besidePrompt`). A prompt that is the agent's own command is never wrapped: what waits goes with the next prompt.
 import { createHash } from "node:crypto";
 import { estimateTokens } from "../../core/tokens.js";
 import { isList } from "../../core/lists.js";
@@ -28,6 +29,9 @@ import { isList } from "../../core/lists.js";
  * @property {boolean} [steers]  a standing block's: it says who the agent runs as or what the chat lets it do (its role,
  *   the chat's mode), so it comes back right after the agent's own compaction took it, in the turn that compacted, not
  *   only with its next prompt (`steeringAgain`)
+ * @property {boolean} [seated]  a standing block's: the session holds one of it, the one it was last given whole (memory's
+ *   briefing). A change of its text is never said beside the one the session holds: it takes its place the next time
+ *   the session's system channel is given the context, or the session has none of it left (`contextUpdate`)
  */
 /**
  * @typedef {Record<string, { file: string, hash: string }>} OwnPin  the instruction files an agent's own program read,
@@ -78,8 +82,8 @@ import { isList } from "../../core/lists.js";
 /**
  * @typedef {object} GivenRecord  what a turn gave the session of Filament's context, on its record
  * @property {string[]} [system]  the blocks the agent's system channel took as the session opened this turn
- * @property {{ added: string[], removed: string[], whole: boolean }} [said]  the update ahead of the prompt
- * @property {string[]} [recall]  the blocks after the person's words
+ * @property {{ added: string[], removed: string[], whole: boolean }} [said]  the update said with the prompt
+ * @property {string[]} [recall]  the prompt's own blocks
  * @property {string[]} [held]  the blocks the prompt went without, as the seed or catch-up it carried says them
  *   already (`notHeldIn`): heard with it all the same
  * @property {number} tokens  their weight, estimated
@@ -119,6 +123,10 @@ export const CONTEXT_HEAD =
   "Filament, the harness the person works with you through, keeps their memory, their skills and this session's task graph. What it gives this session follows: its memory blocks are background, leads to check before you act on them, save where a block says otherwise, and its context blocks are its instructions for this session. The person's messages are your instructions, over all of it. A sub-agent you start sees none of it: tell it what it needs.";
 /** The words ahead of a change to it. */
 export const UPDATE_HEAD = "Filament's context for this session changed since your last message:";
+/** The words ahead of a prompt's blocks where they go beside the prompt (`besidePrompt`). */
+export const PROMPT_HEAD = "Filament's context for the message that follows:";
+/** The words ahead of what went beside a prompt, said again in its turn (`besideAgain`). */
+export const PROMPT_AGAIN_HEAD = "Filament's context that went with the message above, said again (the thread was compacted before you read it):";
 
 /** @param {string} text */
 const hashOf = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
@@ -323,14 +331,14 @@ export function agentCompacted(conv) {
  * What the next prompt says of the standing context, against what the session has: all of it when it has none (the
  * first prompt of an agent with no system channel, or its first since its compaction took what was said, less what came
  * back right after: `steeringAgain`), else the blocks new or changed since, whole, and a line for each that went — in
- * the words it came with, one its system channel still carries said again after a compaction (`left`). Null when
- * nothing changed.
+ * the words it came with, one its system channel still carries said again after a compaction (`left`). A block the
+ * session holds one of (`seated`) is said only where it has none. Null when nothing changed.
  * @param {ContextState} state @param {ContextBlock[]} blocks
  * @returns {ContextUpdate | null}
  */
 export function contextUpdate(state, blocks) {
   const known = { ...state.sys, ...state.said };
-  const added = blocks.filter((b) => known[b.id]?.hash !== hashOf(b.text));
+  const added = blocks.filter((b) => (b.seated && known[b.id] ? false : known[b.id]?.hash !== hashOf(b.text)));
   const left = Object.entries(state.left || {}).filter(([id, l]) => !l.said && !(id in known) && !blocks.some((b) => b.id === id));
   const removed = [...Object.keys(known).filter((id) => !blocks.some((b) => b.id === id)), ...left.map(([id]) => id)];
   if (!added.length && !removed.length) return null;
@@ -364,7 +372,7 @@ export function said(state, blocks, update, compactedSince = false) {
 
 /**
  * What a turn gave the session, for its record: the blocks its system channel took as the session opened (`opened`,
- * null when no open took any), the update said ahead of the prompt, and the recall after the person's words. Null
+ * null when no open took any), the update said with the prompt, and the prompt's own blocks (`recall`). Null
  * when it gave nothing. `held`: the ids of the blocks its seed or catch-up held already (`notHeldIn`).
  * @param {{ opened: ContextBlock[] | null, update: ContextUpdate | null, recall: ContextBlock[], held?: readonly string[] }} o
  * @returns {GivenRecord | null}
@@ -387,17 +395,20 @@ export const givenSays = (g) => !!(g.system || g.said || g.recall);
 /**
  * The record's line for it. @param {string} who  the bridge's name @param {GivenRecord} g
  * @param {string} [channel]  the agent's system channel, in words: none for an agent without one
+ * @param {string} [beside]  where the update and the prompt's blocks went beside the prompt (`besidePrompt`), in
+ *   words: none where they went in it
  */
-export function givenNote(who, g, channel = "") {
+export function givenNote(who, g, channel = "", beside = "") {
   const parts = [];
+  const at = beside ? `in ${beside} ahead of the prompt` : "ahead of the prompt";
   if (g.system) parts.push(`${g.system.join(", ")} in ${channel}`);
   if (g.said)
     parts.push(
       g.said.whole
-        ? `${g.said.added.join(", ")} ahead of the prompt`
-        : `ahead of the prompt: ${[...g.said.added.map((id) => `${id} new or changed`), ...g.said.removed.map((id) => `${id} gone`)].join(", ")}`,
+        ? `${g.said.added.join(", ")} ${at}`
+        : `${at}: ${[...g.said.added.map((id) => `${id} new or changed`), ...g.said.removed.map((id) => `${id} gone`)].join(", ")}`,
     );
-  if (g.recall) parts.push(`memory's ${g.recall.join(", ")} after the person's words`);
+  if (g.recall) parts.push(`memory's ${g.recall.join(", ")} ${beside ? at : "after the person's words"}`);
   return `${who}: Filament's context — ${parts.join("; ")} (~${g.tokens} tokens)`;
 }
 
@@ -433,3 +444,17 @@ export const withPromptBlocks = (text, blocks) => (blocks.length ? [text, ...blo
  * Words ahead of the prompt, set apart from it as Filament's other wrappers are. @param {string} words @param {string} text
  */
 export const ahead = (words, text) => (words ? `${words}\n\n---\n${text}` : text);
+
+/**
+ * What a prompt carries of Filament's context where the agent takes it beside the prompt, in a channel of its own: the
+ * update to the standing context, then the prompt's blocks under their head. "" for none.
+ * @param {ContextUpdate | null} update @param {ContextBlock[]} blocks
+ */
+export const besidePrompt = (update, blocks) => [...(update ? [update.text] : []), ...(blocks.length ? [PROMPT_HEAD, ...blocks.map((b) => b.text.trim())] : [])].join("\n\n");
+
+/**
+ * What went beside a prompt, said again in its turn after a compaction that came before the agent read it: under a
+ * head of its own, the prompt's blocks, then the update. "" for none.
+ * @param {ContextUpdate | null} update @param {ContextBlock[]} blocks
+ */
+export const besideAgain = (update, blocks) => (update || blocks.length ? [PROMPT_AGAIN_HEAD, ...blocks.map((b) => b.text.trim()), ...(update ? [update.text] : [])].join("\n\n") : "");

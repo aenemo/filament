@@ -24,7 +24,7 @@ import { disposeBackgroundShells, disposeSpills, startCommandShell, stopShell } 
 import { SHELL } from "../src/adapters/tools/shell.js";
 import { FAKE_ACP_AGENT, FIXTURES, anthropicReply, fakeUpstream, startApp, copyFakeAcp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
-import { hookedIn } from "./helpers/fake-calls.js";
+import { besideIn, hookedIn } from "./helpers/fake-calls.js";
 
 /** A command that runs until it is stopped. */
 const LONG = SHELL.kind === "cmd" ? `node -e "setInterval(()=>{},1000)"` : "sleep 120";
@@ -167,7 +167,8 @@ describe("each coding agent hears the loop's blocks, its own way in", () => {
   // (fails before: no — FabeleHelper's D of 11-10 held Claude's turn start to the loop's order; Codex's and Cursor's
   // CLI's first prompts are composed by the same code, held here)
   test("a turn's start: what is still open, then where it stands — Claude's, Cursor's CLI's and Codex's first prompt alike", async () => {
-    const firsts = { own: () => prompts("own").at(-1), cli: () => prompts("cli").at(-1), cx: () => codex("turn/start").at(-1) };
+    // Codex's: the prompt, then what Filament said beside it, which its blocks for the message go in.
+    const firsts = { own: () => prompts("own").at(-1), cli: () => prompts("cli").at(-1), cx: () => `${codex("turn/start").at(-1)}\n\n${besideIn(join(root, "cx.jsonl")).at(-1)}` };
     for (const [who, model] of /** @type {const} */ ([["own", "own/fake-a"], ["cli", "cli/fake-a"], ["cx", "cx/gpt-5.5"]])) {
       const id = await open(model);
       await say(id, "one");
@@ -249,7 +250,7 @@ describe("each coding agent hears the loop's blocks, its own way in", () => {
 
   // (fails before: yes — the owner's of 12-11: an orchestrator chosen after the agent's session opened was said ahead of
   // a prompt, and the agent's own compaction mid-turn took it until its next prompt)
-  test("its own compaction mid-turn takes the orchestrator chosen since its session opened: its words come back right after it, with what comes back — Claude's with its next hook, Codex's too", async () => {
+  test("its own compaction mid-turn takes the orchestrator chosen since its session opened: its words come back right after it, with what comes back, with Claude's next hook; Codex's thread opens again naming it, and the instructions it rebuilds keep it", async () => {
     const TAG = '<filament-context kind="orchestrator">';
     /** The whole of each prompt the fake Claude took, what Filament said ahead of the person's words with it. */
     const whole = () => lines(join(root, "own-prompts.jsonl")).map((p) => String(p.prompt ?? ""));
@@ -274,12 +275,17 @@ describe("each coding agent hears the loop's blocks, its own way in", () => {
     const cxSet = await shim.api(`/api/sessions/${encodeURIComponent(cx)}/settings`, { method: "PATCH", body: { patch: { model: { meta: "orchestrator" } } } });
     assert.equal(cxSet.status, 200, await cxSet.clone().text());
     await say(cx, "two");
+    assert.ok(String(besideIn(join(root, "cx.jsonl")).at(-1)).includes(TAG), "said beside the prompt once chosen");
+    const reopened = lines(join(root, "cx.jsonl")).filter((c) => c.method === "thread/resume").at(-1);
+    assert.ok(String(reopened?.params.developerInstructions).includes(TAG), "and named by the open Codex rebuilds its instructions from as it compacts");
+    plan(cx, LEXER);
     const cxFrom = cxHooked().length;
     tick();
     const cxEnd = await say(cx, "~steer ~compactfirst");
-    const cxBack = cxHooked().slice(cxFrom).filter((w) => w.includes(TAG));
+    const cxBack = cxHooked().slice(cxFrom).filter((w) => w.includes(JUST_NOW));
     assert.equal(cxBack.length, 1, cxBack.join("\n----\n"));
-    assert.ok(cxEnd.notes.some((n) => n.startsWith("acp: what comes back after Codex's compaction went with its next hook") && n.includes("the words that steer it")), cxEnd.notes.join("\n"));
+    assert.ok(!cxHooked().slice(cxFrom).some((w) => w.includes(TAG)), "its compaction took none of the orchestrator's words: they do not come back with the rest");
+    assert.ok(cxEnd.notes.includes("acp: what comes back after Codex's compaction went with its next hook, its task graph with it"), cxEnd.notes.join("\n"));
   });
 
   // (fails before: no — a tick is the tasks tool's own answer, which reaches every agent over Filament's MCP server)

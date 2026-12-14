@@ -508,6 +508,7 @@ describe("the Environment through real loop turns", () => {
         [
           ["ahead of the context, where it is said in full", payload.coder.head],
           ["ahead of a change to it", payload.coder.update],
+          ["ahead of what it says for one message, where that goes beside the prompt (Codex)", payload.coder.prompt],
           ["the MCP server's own words, as the agent connects", payload.coder.server],
           ["the task graph's words", payload.coder.graph],
           ["its part as a sub-agent", payload.coder.subagent],

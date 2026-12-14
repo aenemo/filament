@@ -14,6 +14,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FIXTURES, TEST_ENVIRONMENT, startApp, copyFakeAcp } from "./helpers/app.js";
+import { besideIn } from "./helpers/fake-calls.js";
 import { removeDirs } from "./helpers/wait.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { CODER_EDITS_TEXT } from "../src/app/agent-context.js";
@@ -105,8 +106,11 @@ describe("care with actions and the environment for an agent whose own program l
   const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   /** Codex's opens (thread/start, thread/resume), in order. */
   const codexOpens = () => lines(logs.codex).filter((c) => c.method === "thread/start" || c.method === "thread/resume");
-  /** What Codex was prompted with, a turn each. */
-  const codexPrompts = () => lines(logs.codex).filter((c) => c.method === "turn/start").map((c) => (c.params?.input || []).map((/** @type {any} */ i) => i.text || "").join(""));
+  /** What Codex was prompted with, a turn each: its prompt, then what Filament said beside it. */
+  const codexPrompts = () => {
+    const beside = besideIn(logs.codex);
+    return lines(logs.codex).filter((c) => c.method === "turn/start").map((c, n) => `${(c.params?.input || []).map((/** @type {any} */ i) => i.text || "").join("")}\n\n${beside[n] ?? ""}`);
+  };
   /** What reached an ACP fake's model: its system prompt where its session took one, and each prompt. @param {string} file */
   const acpSeen = (file) => lines(file).map((c) => String(c.text ?? c.system ?? ""));
   /** The block of a kind in a text, or null. @param {string} text @param {string} kind */

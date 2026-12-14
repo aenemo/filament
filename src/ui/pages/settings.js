@@ -440,7 +440,7 @@ export function prompts() {
       return sub("a coding agent — what Filament gives its session",
         h("div", { class: "prompt-body" },
           h("p", { class: "small" },
-            "Claude Code, Codex, Antigravity and Cursor answer a session over Filament's bridge on their own system prompt and their own tools. None of ①, ② or ③ is sent to one, and no edit on this page reaches one. Filament hands it a context instead: memory's briefing, the session's goal, the chat's skills, the task graph's words, its part when it works as a sub-agent, and an orchestrator's instructions while the chat runs on one. Those stand for the whole session: they go through the agent's own system channel as the session opens — Claude's appended system prompt, Codex's developer instructions — and ahead of its first prompt where the agent has no such channel. A block that changes or leaves later is said once, ahead of the next prompt. Memory's recall for one message goes after the person's words, as it does for every model. A turn's record names the blocks it gave."),
+            "Claude Code, Codex, Antigravity and Cursor answer a session over Filament's bridge on their own system prompt and their own tools. None of ①, ② or ③ is sent to one, and no edit on this page reaches one. Filament hands it a context instead: memory's briefing, the session's goal, the chat's skills, the task graph's words, its part when it works as a sub-agent, and an orchestrator's instructions while the chat runs on one. Those stand for the whole session: they go through the agent's own system channel as the session opens — Claude's appended system prompt, Codex's developer instructions — and ahead of its first prompt where the agent has no such channel. A block that changes or leaves later is said once, ahead of the next prompt — memory's briefing aside: a session holds one, and a newer one takes its place where its system channel is next given the context. Memory's recall for one message goes after the person's words, as it does for every model. Codex keeps the person's messages whole through its own compactions, so both go ahead of the prompt in a message of Filament's own there, never in theirs. A turn's record names the blocks it gave."),
           h("p", { class: "small" },
             "Its tools from Filament come over Filament's MCP server: memory's — ",
             h("code", {}, mem.names || "filament_memory_*"),
@@ -449,6 +449,7 @@ export function prompts() {
             h("code", {}, (t.hands || []).join(", ")), "."),
           sub("ahead of the context, where it is said in full", pre(c.head)),
           sub("ahead of a change to it", pre(c.update)),
+          sub("ahead of what it says for one message, where that goes beside the prompt (Codex)", pre(c.prompt)),
           sub("the MCP server's own words, as the agent connects", pre(c.server)),
           sub("the task graph's words", pre(c.graph)),
           sub("its part as a sub-agent", pre(c.subagent))));

@@ -45,7 +45,8 @@
 //   ~elicit-odd      the same, a form that asks nothing
 //   ~mcp-approve     an MCP server's tool, Codex asking first as it does: the item started, then a form that asks
 //                    nothing with the approval in its `_meta`; the tool runs on an accept, else fails as Codex says
-//   ~compact         Codex compacts its context
+//   ~compact         Codex compacts its context; with ~afterwords, after its first words, as between two model calls;
+//                    with ~twice, twice in a row
 //   ~rename          Codex names the thread
 //   ~limits          an update of the plan's windows, then words
 //   ~account-change  another account signs in (account/updated); words once Filament has read its windows
@@ -105,7 +106,7 @@
 // FAKE_CODEX_LOGIN=fail fails it, `wait` never ends it until `account/login/cancel`; `account/logout` clears it.
 // Run as `codex login` (`login` its first argument), it signs in in CODEX_HOME and exits 0. FAKE_CODEX_LIMITS_FAIL=1
 // refuses the plan's windows; FAKE_CODEX_START_FAIL=1 exits at its start, saying why on stderr; FAKE_CODEX_RESUME_FAIL=1 refuses thread/resume; FAKE_CODEX_INJECT_FAIL=1 refuses
-// thread/inject_items; FAKE_CODEX_OVERFLOW_SEEDED=1 fails a turn on a thread given history items as too long for
+// thread/inject_items (`running`: while a turn of the thread runs alone); FAKE_CODEX_OVERFLOW_SEEDED=1 fails a turn on a thread given history items as too long for
 // its window; FAKE_CODEX_READONLY=1 makes workspace-write read-only, as on an unset-up Windows, and `all` full access
 // too, as a managed machine's requirements would;
 // FAKE_CODEX_SLOW_START_MS: thread/start answers after this long, so a turn can be caught while its thread opens.
@@ -1272,9 +1273,12 @@ async function play(threadId, turnId, text) {
     return end(threadId, turnId, "completed");
   }
   if (script === "compact") {
-    await hook(threadId, turnId, "PreCompact", { trigger: "auto" });
-    whole(threadId, turnId, { type: "contextCompaction", id: "cmp_1" });
-    notify("thread/compacted", { threadId, turnId });
+    if (/~afterwords\b/.test(text)) await say(threadId, turnId, "Working on it…");
+    for (const id of /~twice\b/.test(text) ? ["cmp_1", "cmp_2"] : ["cmp_1"]) {
+      await hook(threadId, turnId, "PreCompact", { trigger: "auto" });
+      whole(threadId, turnId, { type: "contextCompaction", id });
+      notify("thread/compacted", { threadId, turnId });
+    }
     await say(threadId, turnId, "Compacted.");
     return end(threadId, turnId, "completed");
   }
@@ -1513,10 +1517,14 @@ async function handle(msg) {
       reply({ ...threadSpeed(p), thread: { id, cwd, forkedFromId: p.threadId, ...(confirmed ? { ephemeral: p.ephemeral === true } : {}) }, model: p.model || "gpt-6-astra", sandbox: sandboxOf(p.sandbox), approvalPolicy: p.approvalPolicy, cwd });
       return notify("thread/started", { thread: { id, cwd, parentThreadId: null, forkedFromId: p.threadId } });
     }
-    case "thread/inject_items":
-      if (env.FAKE_CODEX_INJECT_FAIL === "1") return refuse(-32602, "invalid items");
-      if (env.FAKE_CODEX_INJECT_FAIL === "items") return refuse(-32600, "items[0] is not a valid response item");
-      if (env.FAKE_CODEX_INJECT_FAIL === "thread") return refuse(-32600, "thread not found");
+    case "thread/inject_items": {
+      if (env.FAKE_CODEX_INJECT_FAIL === "1" || (env.FAKE_CODEX_INJECT_FAIL === "running" && running.has(p.threadId))) return refuse(-32602, "invalid items");
+      // Filament's context beside a prompt, a developer item that opens with its head, is none of the thread's history.
+      const texts = (/** @type {any[]} */ items) => items.flatMap((i) => (Array.isArray(i?.content) ? i.content : []).map((/** @type {any} */ c) => String(c?.text ?? ""))).filter(Boolean).join("\n\n");
+      const beside = (p.items || []).filter((/** @type {any} */ i) => i?.role === "developer" && /^Filament(?:,|'s context) /.test(texts([i])));
+      // `again`: said again in the turn, after a compaction that came before its model read it.
+      if (beside.length) seen("beside", p.threadId, { text: texts(beside), ...(/^Filament's context that went with the message above, said again /.test(texts(beside)) ? { again: true } : {}) });
+      if (beside.length === (p.items || []).length) return reply({});
       if (threads.has(p.threadId)) threads.get(p.threadId).injected = true;
       if (env.FAKE_CODEX_LOG_ACTIONS === "1") {
         const replies = (p.items || []).filter((/** @type {any} */ i) => i?.role === "assistant");
@@ -1524,9 +1532,10 @@ async function handle(msg) {
       }
       // What the thread is handed as its history, but the model's own past words: a seed's summary and what came back
       // after it, an archive's copy, a catch-up's turns.
-      seen("history", p.threadId, { text: (p.items || []).filter((/** @type {any} */ i) => i?.role !== "assistant").flatMap((/** @type {any} */ i) => (Array.isArray(i?.content) ? i.content : []).map((/** @type {any} */ c) => String(c?.text ?? ""))).filter(Boolean).join("\n\n") });
+      seen("history", p.threadId, { text: texts((p.items || []).filter((/** @type {any} */ i) => i?.role !== "assistant" && !beside.includes(i))) });
       await boundary("history");
       return reply({});
+    }
     case "thread/loaded/list":
       return reply({ data: [...threads.keys()], nextCursor: null });
     case "thread/archive":

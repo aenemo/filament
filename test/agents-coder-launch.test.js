@@ -31,6 +31,7 @@ import { tellLater, untoldOf } from "../src/adapters/tools/hands.js";
 import { createAgentCardStore } from "../src/services/agent-cards.js";
 import { askLine } from "../src/core/messages.js";
 import { FAKE_ACP_AGENT, FIXTURES, TEST_ENVIRONMENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
+import { besideIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
 
 const root = tmpdir();
@@ -1002,6 +1003,8 @@ describe("the tool through Codex and through Cursor's SDK", () => {
     const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "cx.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
     const heard = (/** @type {string} */ method) => lines(join(dir, "cx.jsonl")).filter((m) => m.method === method);
     const said = () => heard("turn/start").at(-1)?.params.input[0].text;
+    /** What Filament said beside the newest prompt. */
+    const beside = () => besideIn(join(dir, "cx.jsonl")).at(-1) ?? "";
     const run = async (/** @type {string} */ text) => {
       const h = handed(text);
       return { ...h, out: await bridge.run({ upstream: up, modelId: "gpt-6-astra", format: "anthropic", body: h.body, conversationId: "chat", onEvent: () => {}, mcpBase: MCP_BASE, context: h.context, toolsAt: h.toolsAt }) };
@@ -1040,7 +1043,7 @@ describe("the tool through Codex and through Cursor's SDK", () => {
       const url2 = resume.params.config["mcp_servers.filament"].url;
       assert.notEqual(url2, url);
       assert.ok(second.out.notes.some((/** @type {string} */ n) => n.endsWith("opened again: the task graph, memory's tools, what Filament's agent tool offers it, the project's Space, or the visuals' or the artifacts' switch, changed the tools it takes")), second.out.notes.join("\n"));
-      assert.equal(said(), `${UPDATE_HEAD}\n\n${launchWords({ asks: ASKS, held: true })}\n\n---\nask them too`, "a resumed thread may keep the instructions it started with: the change goes ahead too");
+      assert.deepEqual([said(), beside()], ["ask them too", `${UPDATE_HEAD}\n\n${launchWords({ asks: ASKS, held: true })}`], "a resumed thread keeps the instructions its model reads until it compacts: the change goes beside the prompt too");
       assert.deepEqual(tools.list(/** @type {any} */ (bridge.contextForMcpToken(url2.split("/").pop()))).find((t) => t.name === "agent")?.inputSchema.properties.subagent_type.enum, ["builder", "reviewer", "pm", "designer"]);
       assert.equal(bridge.contextForMcpToken(url.split("/").pop()), null, "the old address stands for nothing");
 
@@ -1049,7 +1052,7 @@ describe("the tool through Codex and through Cursor's SDK", () => {
       await run("nobody named");
       assert.equal(heard("thread/resume").length, 2);
       assert.ok(heard("thread/resume")[1].params.config?.["mcp_servers.filament"], "the tool stands: a launch runs on the agent's own model where nothing else names one");
-      assert.equal(said(), `${UPDATE_HEAD}\n\n${launchWords({ asks: [], held: true })}\n\n---\nnobody named`);
+      assert.deepEqual([said(), beside()], ["nobody named", `${UPDATE_HEAD}\n\n${launchWords({ asks: [], held: true })}`]);
       now.gone = true;
       const alone = await run("on my own");
       assert.equal(heard("thread/resume").length, 3);
@@ -1057,7 +1060,7 @@ describe("the tool through Codex and through Cursor's SDK", () => {
       assert.equal(heard("thread/resume")[2].params.config?.["features.multi_agent"], undefined, "and Codex's own sub-agents back on");
       assert.deepEqual([heard("thread/resume")[2].params.config?.["agents.enabled"], heard("thread/resume")[2].params.config?.["features.sleep_tool"]], [undefined, undefined], "and its sleep");
       assert.equal(alone.out.opensEnvelopes, false, "nor an envelope tool: a result would come whole (EN-D10)");
-      assert.equal(said(), `${UPDATE_HEAD}\n\n${PARALLEL_OFF_GONE}\n\n${LAUNCH_GONE}\n\n---\non my own`);
+      assert.deepEqual([said(), beside()], ["on my own", `${UPDATE_HEAD}\n\n${PARALLEL_OFF_GONE}\n\n${LAUNCH_GONE}`]);
     } finally {
       bridge.shutdown();
     }
