@@ -305,7 +305,7 @@ export function chipLabelOf(meta, backing, blank) {
  * @returns {{ el: HTMLElement, name: () => string, set: (name: string) => void, setModels: (models: any[]) => void, setFamilies: (families: any[]) => void, setNote: (note: string | null) => void, setLocked: (reason: string | null) => void, setRunning: (line: string | null) => void,
  *   setAccounts: (rows: AgentRow[]) => void, setMachines: (list: ReturnType<typeof machinesOf>) => void,
  *   setOrchestrators: (cards: any[], read?: boolean) => void, setCustom: (cards: any[]) => void, setMeta: (tag: string | null) => void, meta: () => string | null,
- *   openAccounts: () => void, open: (query?: string, o?: { onClose?: () => void }) => void, matches: (query: string) => boolean, family: () => any | null }}
+ *   openAccounts: (agent?: string, toast?: (msg: string) => void) => void, open: (query?: string, o?: { onClose?: () => void }) => void, matches: (query: string) => boolean, family: () => any | null }}
  */
 export function createModelSelect(cb = {}) {
   /** @type {any[]} */
@@ -779,8 +779,14 @@ export function createModelSelect(cb = {}) {
     setMeta(tag) { metaTag = tagOf(tag) || null; paint(); },
     /** The tag of the card the chat runs as, or null. */
     meta: () => metaTag,
-    openAccounts() {
+    openAccounts(agent, toast) {
       const context = accountContext();
+      if (agent && context?.account.agent !== agent) {
+        const group = accounts.filter((r) => r.agent === agent && r.priority);
+        if (group.length) accountOrderDialog(group, { toast });
+        else toast?.("This agent no longer has an account order here. Check Accounts & limits.");
+        return;
+      }
       if (context) context.show();
       else openMenu();
     },

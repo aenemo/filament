@@ -167,9 +167,9 @@ run inside the draft.
 - `/subagent <task>` (`model=`, `may=`, `start=ask|job|review|catchup`, `as=<tag>`…), `/subagent list|stop|apply <id>`;
   `/btw <question>` asks a read-only fork of this chat on the same model and effort. Its answer stays in Agents.
   If the fork is unavailable the draft comes back. The CLI uses `filament chat --chat <id> "/btw <question>"`.
-- After a limit interrupts work, check `filament chats recovery <id> --json`. Wait if busy. Review the last
-  turn, any continuation and the actual edits. A missing receipt cannot prove nothing ran. On request,
-  send only unfinished work with `filament chat --chat <id> "<remaining task>"`.
+- Check `filament chats recovery <id> --json` after a limit. Wait if busy. When `agent` is set, review
+  `filament agents order <agent>`. Check actual work even without a receipt. On request, send only what
+  remains with `filament chat --chat <id> "<remaining task>"`.
 - `/set <path> <value>`, `/unset <path>`, `/settings [all|prefix]`: this chat's own layer.
 - `/set model.meta <tag>`, `/unset model.meta` (skills **filament-orchestrators**, **filament-agents**); `/graph`,
   `/plan [words]`, `/workflow <words>`.

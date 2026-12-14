@@ -124,6 +124,29 @@ describe("the / panel and the box's picker", () => {
     doc.document.querySelector(".mp-row")?.dispatch("click");
   });
 
+  test("reviewing a paused Codex turn after changing agents opens only the Codex order", async (t) => {
+    const element = g.HTMLElement;
+    g.HTMLElement = doc.document.body.constructor;
+    t.after(() => { if (element) g.HTMLElement = element; else delete g.HTMLElement; });
+    const picker = createModelSelect({ accountChoice: () => ({
+      session: "s1", model: "claude/opus", automatic: "claude-code", save: async () => assert.fail("changed chat settings"),
+    }) });
+    picker.setAccounts(/** @type {any} */ ([["codex", "Codex"], ["claude-code", "Claude"]].map(([agent, label]) => ({
+      agent, agentName: label, upstream: agent, label, priority: { policy: { order: [agent] }, failover: true },
+    }))));
+    picker.setModels([{ id: "claude/opus", upstream: "claude-code" }]);
+    picker.set("claude/opus");
+    picker.openAccounts("codex");
+    await settle();
+    const sheet = doc.document.querySelector(".acl-sheet");
+    assert.ok(sheet);
+    assert.match(sheet.textContent, /Codex account order/);
+    assert.doesNotMatch(sheet.textContent, /Claude|This chat only/);
+    assert.equal(picker.name(), "claude/opus");
+    sheet.querySelector(".zc-dialog-x")?.dispatch("click");
+    await settle();
+  });
+
   test("the picker names the current, next and backup accounts and opens the order for this chat", async (t) => {
     const element = g.HTMLElement;
     g.HTMLElement = doc.document.body.constructor;

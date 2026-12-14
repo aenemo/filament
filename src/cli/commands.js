@@ -866,7 +866,7 @@ export const COMMANDS = [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
       "filament chats show <id>           check an active chat’s project, folder and move receipt",
-      "filament chats recovery <id>       check for an account interruption or continuation on the latest turn",
+      "filament chats recovery <id>       check the latest interruption or continuation and its original agent",
       "filament chats projects            list registered projects by id, name and folder",
       "filament chats stop <id> [--force] stops the turn that runs there, as its Stop does (--force: Force stop)",
       "filament chats archive <id>        hides it from the list, as Archive does: a thread's own folder put away, its branch kept",
@@ -897,12 +897,16 @@ export const COMMANDS = [
         const source = last?.accountRecoveryOf != null && !last.accountRecovery
           ? turns.find((t) => t.turnId === last.accountRecoveryOf) : last;
         const recovery = source?.accountRecovery || null;
+        const agent = recovery ? source.accountChoice?.agent ?? null : null;
         const busy = !!(await chatActivity(client, id));
-        if (json(r, { id, busy, turn: last?.n ?? null, source: recovery ? source.n : null, recovery })) return;
+        if (json(r, { id, busy, turn: last?.n ?? null, source: recovery ? source.n : null, agent, recovery })) return;
         if (busy) r.out("This chat is busy. Check again when it is idle.");
         if (!recovery) r.out("No account interruption recorded for the latest turn.");
         else if (recovery.state === "continued") r.out(`Continued on ${recovery.to} in turn ${recovery.turn}. Review the result before sending anything else.`);
-        else r.out(`Paused on ${recovery.from}. ${recovery.reason} Check the work before sending only what remains.`);
+        else {
+          r.out(`Paused on ${recovery.from}. ${recovery.reason} Check the work before sending only what remains.`);
+          if (agent && /^[a-z0-9_][\w.-]*$/i.test(agent)) r.out(`Review accounts with filament agents order ${agent}`);
+        }
         return;
       }
       if (sub === "show") {

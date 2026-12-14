@@ -7456,7 +7456,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const accountOf = (t) => {
       const { accountChoice: choice, accountRecovery, accountRecoveryOf } = t.meta || {};
       return {
-        ...(choice ? { accountChoice: { upstream: choice.upstream, billing: choice.billing,
+        ...(choice ? { accountChoice: { agent: choice.agent, upstream: choice.upstream, billing: choice.billing,
           ...(choice.from ? { from: choice.from, reason: choice.reason } : {}) } } : {}),
         ...(accountRecovery ? { accountRecovery } : {}),
         ...(accountRecoveryOf ? { accountRecoveryOf } : {}),

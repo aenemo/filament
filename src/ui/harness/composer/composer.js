@@ -1746,6 +1746,10 @@ export function createComposer(host, cb) {
     // A view-only device's page picks none of them: each writes the chat's settings; nor a stand-in's chat, which runs
     // none of them here.
     openModel() { if (!shut()) model.open(); },
+    openAccounts(agent) {
+      if (shut() || readOnly) return cb.onToast?.("Account settings are unavailable in this chat.");
+      model.openAccounts(agent, cb.onToast);
+    },
     cycleMode() { if (!shut()) mode.cycle(); },
     openEffort() { if (!shut()) effort.open(); },
     /**

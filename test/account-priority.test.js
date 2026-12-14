@@ -702,7 +702,7 @@ for (const interrupted of [false, true]) test("a successful early handoff stays 
   assert.ok(archive);
   assert.equal(archive.turnBodies(id).at(-1).meta.accountChoice.upstream, "codex-work");
   const choice = (await (await app.api(at + "/transcript?work=0")).json()).turns.at(-1).accountChoice;
-  assert.deepEqual(choice, { upstream: "codex-work", from: "codex-personal", billing: "plan", reason: "Plan limit reached." });
+  assert.deepEqual(choice, { agent: "codex", upstream: "codex-work", from: "codex-personal", billing: "plan", reason: "Plan limit reached." });
   if (!interrupted) {
     const row = archive.turnBodies(id).at(-1);
     archive.mergeTurnMeta(row.turnId, { facts: null });
@@ -1200,14 +1200,16 @@ describe("Automatic in the message box", { skip: chromeSkip }, () => {
   const { page, send, type } = chromePage("<body>Ready</body>", "document.body?.innerText === 'Ready'");
   const visible = (expr, what) => until(() => page(expr).catch(() => false), what);
 
-  for (const automatic of [false, true]) test("an interrupted tool call has no replay actions " + (automatic ? "after a handoff" : "while waiting for reset"), async (t) => {
+  for (const mode of ["manual", "paused", "continued"]) test("an interrupted tool call has no replay actions when " + mode, async (t) => {
+    const automatic = mode !== "manual";
+    const continued = mode === "continued";
     const { app, id, logs } = await chat(t, {
       order: priority, spent: automatic ? [] : [priority[0]], failover: true, backup: true, confirm: false,
     });
     await (await app.api("/api/models?all=1&refresh=1")).text();
     if (automatic) {
       const settings = await app.api("/api/sessions/" + id + "/settings", {
-        method: "PATCH", body: { patch: { model: { accountPriority: "codex", accountRecovery: true } } },
+        method: "PATCH", body: { patch: { model: { accountPriority: "codex", accountRecovery: continued } } },
       });
       assert.equal(settings.status, 200, await settings.text());
     }
@@ -1217,7 +1219,7 @@ describe("Automatic in the message box", { skip: chromeSkip }, () => {
     await page("document.querySelector('.composer-input').focus()");
     await type(automatic ? "~fail-read examine amber" : "~fail-tool examine amber");
     await page("document.querySelector('.composer-bar .send').click()");
-    const status = automatic ? "Continued on codex-work" : "Paused on codex-personal";
+    const status = continued ? "Continued on codex-work" : "Paused on codex-personal";
     for (const reload of [false, true]) {
       if (reload) {
         await page("window.beforeReload = true");
@@ -1227,7 +1229,16 @@ describe("Automatic in the message box", { skip: chromeSkip }, () => {
       if (!automatic) await visible("document.body.innerText.includes('Resume at')", "resume without replay");
       assert.equal(await page("!!document.querySelector('.f-retry,.a-retry')"), false);
       assert.doesNotMatch(await page("document.body.innerText"), /Retry|Switch to|Continue on/);
-      assert.deepEqual(promptCounts(logs), [1, automatic ? 1 : 0]);
+      const review = "document.querySelector('.a-foot .review-accounts')";
+      assert.equal(!!await page(review + "?.offsetWidth"), mode === "paused");
+      if (mode === "paused") {
+        await page(review + ".focus()");
+        await page(review + ".click()");
+        await visible("document.querySelector('.acl-sheet .acl-result')?.offsetWidth", "review the current accounts");
+        await page("document.querySelector('.acl-sheet .zc-dialog-x').click()");
+        await visible("document.activeElement === " + review, "focus back on the paused turn");
+      }
+      assert.deepEqual(promptCounts(logs), [1, continued ? 1 : 0]);
     }
   });
 

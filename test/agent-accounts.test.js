@@ -2200,6 +2200,9 @@ describe("the limit card (harness conversation/interaction.js)", () => {
     const accountRecovery = { state: "paused", from: "office", tools: 2, reason: "Check the files." };
     const paused = draw({ accountChoice, accountRecovery }).textContent;
     assert.match(paused, /Check the files.*new message/i);
+    assert.match(safe.textContent, /failed/);
+    assert.doesNotMatch(paused, /failed/);
+    assert.doesNotMatch(draw({ accountRecovery: { ...accountRecovery, state: "continued", to: "other", turn: 3 } }).textContent, /failed/);
     assert.match(paused, /confirmed 2 completed tool calls/i);
     assert.match(draw({ accountRecovery: { ...accountRecovery, tools: 1 } }).textContent, /confirmed 1 completed tool call\./i);
     assert.doesNotMatch(draw({ accountRecovery: { ...accountRecovery, tools: 0 } }).textContent, /confirmed 0/i);

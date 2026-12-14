@@ -1001,7 +1001,7 @@ function pausePointer(turn, words, onGo) {
  *   switchOptions?: (chat: any, ask: import("./interaction.js").Ask) => Promise<import("./interaction.js").SwitchOptions | null>,
  *   carryOptions?: (chat: any, ask: import("./interaction.js").Ask) => Promise<{ ways: import("./interaction.js").CarryChoice[] } | null>,
  *   writerPicker?: (onPick: (name: string) => void) => { el: HTMLElement, set: (name: string) => void } | null,
- *   accountRows?: () => import("../../lib/accounts.js").AgentRow[],
+ *   accountRows?: () => import("../../lib/accounts.js").AgentRow[], onReviewAccounts?: (chat: any, agent: string) => void,
  *   onContinue?: (chat: any, turn: any, upstream: string) => unknown, onContinueCancel?: (chat: any) => void, resumeAt?: (chat: any) => number | null,
  *   onResume?: (chat: any, at: number | null, turn: any) => void, onResetCredit?: (upstream: string) => Promise<string | null>,
  *   onSignIn?: (upstream: string, resend: () => void) => void,
@@ -2670,6 +2670,8 @@ export function createTimeline(host, cb) {
       onWatchRun: () => cb.onWatchRun(c),
       ...(cb.onExplain ? { onExplain: () => cb.onExplain?.(c, turn) } : {}),
       onReviewed: () => toGuidance(turn),
+      onReviewAccounts: cb.onReviewAccounts && turn.accountChoice?.agent && !c?.remote?.machine && !c?.pastTeam
+        ? () => cb.onReviewAccounts?.(c, turn.accountChoice.agent) : undefined,
       // A turn drawn as a card has no fold of its work to close.
       ...(view.get(turn)?.fold ? { onFold: () => foldTurn(turn), folded: () => foldLook(view.get(turn)) } : {}),
       // What it made, as its lay-out last read it (`paintMade`), and one picked from the Made chip's list.

@@ -3076,6 +3076,7 @@ const transcript = createTimeline(shell.convFrame, {
   onSteerBack: (turn, s, edit) => void takeBackSteer(turn, s, edit),
   // A turn its agent's plan stopped (HarnessV3-ACP AC3-6): the limit card's ways on.
   accountRows: () => state.accounts,
+  onReviewAccounts: (chat, agent) => { if (chat === sessionChat()) composer.openAccounts(agent); },
   // A thread's facts under its brief, which the header keeps current (`paintThreadHead`).
   briefFoot: () => headerModule.briefFoot,
   onContinue: (chat, turn, upstream) => continueOn(chat, turn, upstream),

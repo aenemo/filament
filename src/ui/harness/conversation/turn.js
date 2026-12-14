@@ -1134,7 +1134,7 @@ export function foldActLook(b, look) {
  * beside the actions and never among them, so it shows with no pointer on the turn (`reviewedChip`); so has a turn that
  * made artifacts or pictures its Made chip, before it (made-chip.js).
  * @param {any} turn
- * @param {{ onCopy: (e: MouseEvent) => void, onFork: () => void, onRetry: () => void, onWatchRun: () => void, onExplain?: () => void, onReviewed?: () => void, onFold?: () => void, folded?: () => FoldLook, made?: () => import("./made-chip.js").MadeItem[], onMade?: (item: import("./made-chip.js").MadeItem) => void }} cb
+ * @param {{ onCopy: (e: MouseEvent) => void, onFork: () => void, onRetry: () => void, onWatchRun: () => void, onExplain?: () => void, onReviewed?: () => void, onReviewAccounts?: () => void, onFold?: () => void, folded?: () => FoldLook, made?: () => import("./made-chip.js").MadeItem[], onMade?: (item: import("./made-chip.js").MadeItem) => void }} cb
  *   `onReviewed`: a guided Reviewed chip's press; `onFold`: Collapse's press, which closes the turn's work or opens it,
  *   said as `folded` says the folds stand now (`foldActLook`, which the timeline says again as they move); `made`: what
  *   the turn made now, and `onMade` one of them picked from the Made chip's list
@@ -1218,13 +1218,15 @@ export function footerEl(turn, cb, asked = false) {
     recovery ? h("span", { class: recovery.state === "continued" ? "a-flag" : "a-flag warn" },
       recovery.state === "continued" ? `Continued on ${recovery.to} in turn ${recovery.turn}.` :
         recovery.manual ? `Paused on ${recovery.from}. Review the work and continue with only what remains.` :
-        `Paused on ${recovery.from}.${progress} ${recovery.reason} Review the work, choose an account in the model picker and send a new message with what remains.`) : null,
+        `Paused on ${recovery.from}.${progress} ${recovery.reason} Check the work and send only what remains in a new message.`) : null,
+    choice && recovery?.state === "paused" && !recovery.manual && cb.onReviewAccounts
+      ? h("button", { class: "zc-btn zc-btn-v-outline zc-btn-s-sm review-accounts", type: "button", "data-key": "accounts", "data-writes": "", onclick: cb.onReviewAccounts }, "Review accounts…") : null,
     ...warn.filter((s) => !(failed && s.id === "errors")).map((s) => h("span", { class: `a-flag ${s.tone}`, title: s.title }, s.text)),
     // The cut words only while facts are absent — factsLine carries the cut as its own warning segment once the
     // facts exist (one warning, one place).
     stop && !turn.facts && /cut|incomplete|stopped/.test(stop)
       ? h("span", { class: "a-flag warn" }, /cut|incomplete/.test(stop) ? `✂ ${stop}` : stop) : null,
-    failed ? h("span", { class: `a-flag ${asked ? "ask" : "err"}`, title: asked ? "Nothing was sent yet: the card above says why" : turn.error || undefined }, asked || "failed") : null,
+    !recovery && failed ? h("span", { class: `a-flag ${asked ? "ask" : "err"}`, title: asked ? "Nothing was sent yet: the card above says why" : turn.error || undefined }, asked || "failed") : null,
     // Its question was left unanswered: the person went on with a coding agent instead — said once, here.
     turn.unanswered ? h("span", { class: "a-flag", title: `You went on with ${turn.unanswered.by || "a coding agent"} instead of answering it` }, "question left unanswered") : null,
     // The harness queue (Step 3 D14): a send that waits for a running turn, its Cancel, and — where the turn is a coding

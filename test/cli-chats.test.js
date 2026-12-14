@@ -98,18 +98,22 @@ describe("filament chats, against a running Filament", () => {
     const userMessage = { role: "user", content: "violet" };
     const first = archive.beginTurn(id, { userMessage });
     const paused = { state: "paused", from: "personal", tools: 1, reason: "Check the edits." };
-    archive.mergeTurnMeta(first.turnId, { accountRecovery: paused });
+    archive.mergeTurnMeta(first.turnId, { accountRecovery: paused, accountChoice: { agent: "codex", upstream: "personal", billing: "plan" } });
     assert.deepEqual((await receipt()).recovery, paused);
+    assert.equal((await receipt()).agent, "codex");
+    assert.match((await run(command)).text, /filament agents order codex/);
     assert.match((await run(command)).text, /Paused.*personal.*Check the edits/);
     const next = archive.beginTurn(id, { userMessage: { role: "user", content: "continue the violet task" }, by: "recovery" });
     archive.mergeTurnMeta(next.turnId, { accountRecoveryOf: first.turnId });
     archive.finishTurn(next.turnId, { finalMessage: { role: "assistant", content: "violet" } });
     archive.mergeTurnMeta(first.turnId, { accountRecovery: { ...paused, state: "continued", to: "work", turn: 2, reason: "" } });
     assert.equal((await receipt()).recovery.to, "work");
+    assert.equal((await receipt()).agent, "codex");
     assert.match((await run(command)).text, /Continued on work in turn 2/);
     assert.equal(archive.turnBodies(id).length, 2);
     archive.beginTurn(id, { userMessage });
     assert.equal((await receipt()).recovery, null);
+    assert.equal((await receipt()).agent, null);
     assert.equal((await run([...command, "again"])).code, EXIT.usage);
   });
 
