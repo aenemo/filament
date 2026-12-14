@@ -470,7 +470,10 @@ const thinkingLeftOut = (b, thinking) => thinking !== "all" && (b?.type === "thi
 /** Only use a reply's output count if the next request carries it whole. @param {any[]} reply @param {string} [thinking] */
 export const carriesReply = (reply, thinking = "all") => !reply.some(b => thinkingLeftOut(b, thinking));
 
-/** @typedef {{ upstream: string, model: string, prefix: string, reply: string, input: number, output: number }} ContextReceipt */
+/** Ignore counts whose units do not resemble the request's token estimate. @param {number | undefined} value */
+export const contextRatio = value => value != null && value >= 0.34 && value <= 3 ? value : 1;
+
+/** @typedef {{ upstream: string, model: string, prefix: string, reply: string, input: number, output: number, fixedTokens?: number, ratio?: number }} ContextReceipt */
 /** Compare the messages, ignoring archive metadata. @param {any[]} messages */
 export const messageDigest = messages => sha256(JSON.stringify(messages.map(m => [m.role, m.content])));
 

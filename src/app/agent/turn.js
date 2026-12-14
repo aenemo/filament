@@ -2416,6 +2416,7 @@ export function createAgentLoopTurn(deps) {
     // there (`media`) are the profile's as it stands: the line, the round's room and the fold weigh by them.
     const compact = {
       receipt: rec.view?.receipt,
+      ratio: rec.view?.contextRatio,
       get usable() {
         const window = profile.window;
         if (!window) return 0;
@@ -2574,7 +2575,7 @@ export function createAgentLoopTurn(deps) {
     const prior = !resume && !goingOn && compact.receipt ? countedHistory(messages.slice(0, -1), compact.receipt) : null;
     const openingMessages = goingOn ? [...messages, ...goingOn.work] : prior == null ? messages : messages.slice(-1);
     const startEstimate = compact.usable > 0
-      ? (prior ?? compact.fixed) + estimateBodyTokens({ messages: openingMessages }, "conversation", compact.factor, { thinking: compact.thinking, weights })
+      ? Math.round(((prior ?? compact.fixed) + estimateBodyTokens({ messages: openingMessages }, "conversation", compact.factor, { thinking: compact.thinking, weights })) * (prior == null ? compact.ratio || 1 : 1))
       : null;
     rec.context = {
       window: loopWindow || null,
@@ -3171,6 +3172,8 @@ export function createAgentLoopTurn(deps) {
             ...(!newest.prompt && t.contextTokens ? { estimated: true } : {}),
             ...(newest.prompt && newest.parent && out.status === "done" ? { receipt: {
               model: newest.profile.model, upstream: newest.parent.upstream, input: newest.prompt,
+              ...(rec.view?.fixedTokens ? { fixedTokens: rec.view.fixedTokens } : {}),
+              ...(t.contextRatio ? { ratio: t.contextRatio } : {}),
               output: carriesReply(newest.reply, newest.profile.wireThinking) ? newest.output : 0,
               prefix: messageDigest(newest.body.messages), reply: messageDigest([{ role: "assistant", content: newest.reply }]),
             } } : {}),

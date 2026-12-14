@@ -27,7 +27,7 @@ test("next-turn room uses a matching native receipt without reshaping the reques
   const input = { turns: [row], model: "agent/m", newUser: NEW, window: 100000, fixed: 500, settings: settingsFor({}), native: { model: "m", upstream: "local" } };
   const before = await compose(input);
   const messages = before.body.messages.slice(0, -2);
-  const receipt = { model: "m", upstream: "local", input: 87000, output: 90, prefix: messageDigest(messages), reply: messageDigest([row.final]) };
+  const receipt = { model: "m", upstream: "local", fixedTokens: input.fixed, input: 87000, output: 90, prefix: messageDigest(messages), reply: messageDigest([row.final]) };
   row.meta.facts = { context: { receipt } };
   const after = await compose(input);
   assert.equal(after.report.sentTokens + after.report.fixedTokens, 87090 + estimateBodyTokens({ messages: [NEW] }));
@@ -36,8 +36,26 @@ test("next-turn room uses a matching native receipt without reshaping the reques
   for (const native of [{ model: "m", upstream: "other" }, { model: "other", upstream: "local" }]) {
     assert.equal((await compose({ ...input, native })).report.sentTokens, before.report.sentTokens);
   }
+  const changed = { ...input, fixed: 3200 };
+  assert.equal((await compose(changed)).report.sentTokens, before.report.sentTokens, "a count for another system and tool budget cannot stand");
   row.user.content[0].text = "Different text";
   assert.equal((await compose(input)).report.overLine, false);
+});
+
+test("a rewrite weighs only thinking the wire carries and scales the estimate without shaping the body", async () => {
+  const row = turn(1);
+  row.work[0].content.unshift({ type: "thinking", thinking: "old ".repeat(12000) });
+  const input = { turns: [row], model: "agent/m", newUser: NEW, window: 100000, fixed: 500,
+    settings: settingsFor({ model: { thinking: { keepInHistory: true } } }) };
+  const original = await compose(input);
+  const native = { model: "m", upstream: "local", thinking: "signed" };
+  const wire = await compose({ ...input, native });
+  assert.deepEqual(wire.body, original.body);
+  assert.ok(wire.report.sentTokens < original.report.sentTokens - 5000);
+  row.meta.facts = { context: { receipt: { ...native, prefix: "before rewrite", input: 50000, ratio: 1.07 } } };
+  const scaled = await compose({ ...input, native });
+  assert.equal(scaled.report.sentTokens + scaled.report.fixedTokens, Math.round((wire.report.sentTokens + input.fixed) * 1.07));
+  assert.deepEqual(scaled.body, original.body);
 });
 
 test("shapePlan: the forms over positions; a compaction's fold mark wins; raw never pins", () => {

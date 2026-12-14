@@ -5,7 +5,7 @@
 // fork. One live turn per session; a second sender gets 409 and the steer mailbox.
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { billingForModel, isWorkerSpeed, workerSpeed, outputCeiling, findRoute, findUpstream, renderUpstreamModel, priceCardFor, upstreamSupports, oneMToAdd } from "../../core/routing.js";
+import { billingForModel, isWorkerSpeed, workerSpeed, outputCeiling, findRoute, findUpstream, renderUpstreamModel, priceCardFor, upstreamSupports, oneMToAdd, thinkingOnWire } from "../../core/routing.js";
 import { agentFollowsInTurn, agentFollowsNoneWhy, agentHoldsLineInTurn, agentKey, agentTitle } from "../../core/catalogues.js";
 import { isAgentUpstream } from "../../core/schema.js";
 import { nameIn, CARRY_WORDS } from "../../core/context-words.js";
@@ -1482,7 +1482,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const inner = parseAgentModel(model)?.model || model;
     const coding = !!agentSessionOf(cfg, inner);
     const route = !coding && findRoute(cfg, inner);
-    const native = route ? { model: inner, upstream: route.upstream } : null;
+    const native = route ? { model: inner, upstream: route.upstream, thinking: thinkingOnWire(cfg, inner) } : null;
     const goalTokens = weighGoal(chain, coding);
     // `answers`: the new message answers the loop's pause the newest turn ended on (compose.js `answers`).
     const args = { settings: eff, ...(seed || recallOf(cfg, model)), newUser, model, factor: calibFactorFor(cfg, calib), media, ...(maxTokens > 0 ? { maxTokens } : {}), stream, window, fixed, agentHolds, asks, ...(answers ? { answers: true } : {}) };

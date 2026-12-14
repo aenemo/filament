@@ -3427,6 +3427,7 @@
             },
             "held": 15,
             "receipt": {
+              "fixedTokens": "<n>",
               "input": 15,
               "model": "big-1",
               "output": 5,
@@ -3971,6 +3972,7 @@
             },
             "held": 15,
             "receipt": {
+              "fixedTokens": "<n>",
               "input": 15,
               "model": "big-1",
               "output": 5,
@@ -4187,6 +4189,7 @@
           "pointers": 0,
           "rawTurns": 1,
           "receipt": {
+            "fixedTokens": "<n>",
             "input": 15,
             "model": "big-1",
             "output": 5,
