@@ -144,7 +144,7 @@ test("the provider's count keeps a long turn and its earlier history below the l
   const out = await runAgentTurn(args({
     messages: [{ role: "user", content: "older" }, { role: "assistant", content: text(217000) }, { role: "user", content: "go" }],
     compact: {
-      window: 1000000, usable, fixed, factor, target: 400000, source: "operator",
+      window: 1000000, usable, fixed, factor, target: usable / 2, source: "operator",
       earlier: async () => ({ fromTurn: 1, toTurn: 1, method: "summary", note: "summarized", history: [{ role: "user", content: "older" }, { role: "assistant", content: "Summary." }] }),
       summarize: async () => ({ text: "Progress.", by: "m" }),
     },
@@ -172,7 +172,7 @@ test("the provider's count keeps a long turn and its earlier history below the l
 
 // (fails before: yes — the fold at the line waited for 2,000 tokens of growth: a turn whose folds landed just under its
 // line folded a round every round. The live drive of 2026-10-12, where the session's line and its target were the same)
-test("the fold at the line waits for the turn to grow by half the line where the line and the target leave less: a line set at the target folds twice in eight rounds, not every round", async () => {
+test("with little foldable work, clear older results at the line without paying for repeated summaries", async () => {
   const LINE = 20000;
   /** @type {any[]} */ const sized = [];
   // What a character of a message and of a tool's result weighs on the loop's own measure: one turn that only reads.
@@ -188,15 +188,42 @@ test("the fold at the line waits for the turn to grow by half the line where the
     messages: [{ role: "user", content: "x".repeat(chars(LINE * 0.7)) }],
     call: reading({ to: 8 }, bodies),
     runHand: async () => "z".repeat(chars(3000)),
-    compact: { ...base, usable: LINE, target: LINE, window: LINE * 10 },
+    compact: { ...base, usable: LINE, target: LINE / 2, window: LINE * 10 },
     onEvent: (e) => events.push(e),
   }));
   assert.equal(out.status, "done");
   const folds = events.filter((e) => e.type === "compaction" && e.toRound);
-  assert.equal(folds.length, 2, JSON.stringify(folds.map((f) => [f.fromRound, f.toRound, f.tokensBefore, f.tokensAfter])));
-  assert.ok(folds[0].tokensAfter < LINE, "the first landed under the line: nothing stood down on it");
-  assert.ok(folds[1].tokensBefore >= folds[0].tokensAfter + LINE / 2, `the second waited for half the line of growth: ${folds[0].tokensAfter} → ${folds[1].tokensBefore}`);
+  assert.ok(events.filter(e => e.type === "round-start").every(e => e.context < LINE), "no request over the line");
+  assert.equal(folds.length, 1);
+  assert.ok(folds[0].tokensAfter < LINE);
+  assert.ok(JSON.stringify(bodies.at(-1)).includes("[Old tool result content cleared]"));
+  assert.ok(JSON.stringify(bodies.at(-1).messages.at(-1)).includes("z".repeat(5000)), "the newest result stays whole");
   assert.equal(archived(out, { role: "user", content: "x".repeat(chars(LINE * 0.7)) }), null);
+});
+
+test("repeated summaries wait for half a line of work and restore at most a tenth of the line", async () => {
+  const usable = 20000;
+  const rooms = /** @type {number[]} */ ([]);
+  const folds = /** @type {any[]} */ ([]);
+  const out = await runAgentTurn(args({
+    call: reading({ to: 15 }, []),
+    runHand: async () => "z".repeat(14000),
+    compact: {
+      ...writer([]), usable, target: usable / 2, window: 200000,
+      reattach: ({ room }) => {
+        rooms.push(Number(room));
+        return { files: [], text: "", plan: false, graph: false };
+      },
+    },
+    onEvent: e => { if (e.type === "compaction" && e.toRound) folds.push(e); },
+  }));
+  assert.equal(out.status, "done");
+  assert.ok(folds.length >= 2);
+  assert.deepEqual(rooms, folds.map(() => usable / 10));
+  for (const [i, f] of folds.entries()) {
+    assert.ok(f.tokensAfter <= usable / 2);
+    if (i) assert.ok(f.tokensBefore >= folds[i - 1].tokensAfter + usable / 2);
+  }
 });
 
 // The loop's fold mid-turn: the head it leaves, the rounds it counts and their numbers (the bug report's L1, L2, L6).

@@ -252,7 +252,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * @property {{ receipt?: import("../../core/tokens.js").ContextReceipt, usable: number, window: number, target: number, source: "operator" | "agent" | "endpoint" | "builtin" | "session" | null, fixed: number, factor?: number | null, thinking?: "all" | "signed" | "none", media?: ((messages: any[]) => (block: any) => string | null) | null, self?: boolean, earlier?: ((o: EarlierAsk) => Promise<{ history: any[], fromTurn: number, toTurn: number, method: string, note: string } | { error: string }>) | null, summarize: (transcript: string, o: CompactAsk) => Promise<{ text: string, by: string, fork?: boolean }>, reattach?: ((o: { files: string[], plan: { text: string, status: string }[] | null, graph: string | null, room?: number | null, letters?: { id: string, from: string, subject: string, turn?: number }[], skills?: string[] | null }) => { text: string, files: { path: string, shown: boolean }[], plan: boolean, graph: boolean, open?: number }) | null } | null} [compact]
  *   the mid-turn compaction (§6.8): `usable` is the token budget the live conversation must fit
  *   (0 = window unknown, the machinery stands down), `target` where a fold aims to land
- *   (40% of the window, in tokens; 0 = window unknown), `window` the hard context window itself (0 = unknown)
+ *   (half the line, in tokens; 0 = window unknown), `window` the hard context window itself (0 = unknown)
  *   with the `source` the number came from, `fixed` the system prompt + tool schemas in tokens — constant for the
  *   whole turn, counted so the line measures what actually goes on the wire, `thinking` which of the conversation's
  *   thinking blocks the lane's upstream is sent (TG2-D81; "all" when unsaid), `summarize` is the summarizer (the session's compaction model, else the
@@ -1902,10 +1902,6 @@ async function loopTurn(a, ctl) {
   let firstWhole = Number(a.goesOn?.kept?.firstWhole) >= workFirst ? Number(a.goesOn?.kept?.firstWhole) : workFirst;
   /** This run folded: its head (`roundsHead`) opens the work, the model's line and the summary, and is no round — or the try's did. */
   let headed = a.goesOn?.kept?.headed === true;
-  /** Set when a fold at the line left the conversation at or past the line: folding again this turn can only repeat
-   * that (the history's bulk sits beneath the summary head, out of this turn's reach) — the next message's compaction
-   * takes the whole history instead of a summarizer call per round. The window's own fold is not stood down. */
-  let compactStoodDown = false;
   /** The earlier turns gave way in this turn, or were asked to (HarnessV4_Tasks C33): once a turn. */
   let earlierTried = false;
   /** They gave way: the turn's result says where its conversation starts now (`history`). */
@@ -1974,7 +1970,7 @@ async function loopTurn(a, ctl) {
     const summary = String(got?.text || "").trim();
     if (!summary && (aborted() || stopCut())) return "cut";
     if (!summary) return "empty";
-    const before = weighConvo(convo, compactArg, weights);
+    const before = measureConvo(compactArg);
     // What comes back after the summary (HarnessV3-AtHome AH-D9 b), read once the summary is written: the files the
     // folded rounds read, wrote or edited, newest first, then those an earlier fold's block brought back — less what
     // the kept rounds show — the turn's plan while it is live, unless a kept round shows it, and the task graph while it
@@ -2007,7 +2003,7 @@ async function loopTurn(a, ctl) {
       sealed: sealedNow.length ? sealedListText(sealedNow) : "",
     });
     const parts = backNow.blocks.find((b) => b.id === "back")?.back;
-    const back = parts && compactArg.reattach ? compactArg.reattach({ files: parts.files, plan: parts.plan, graph: parts.graph, room: whole ? Math.floor(freed / 2) : 0, letters: parts.letters, skills: parts.skills }) : null;
+    const back = parts && compactArg.reattach ? compactArg.reattach({ files: parts.files, plan: parts.plan, graph: parts.graph, room: whole ? Math.floor(Math.min(freed / 2, compactArg.usable > 0 ? compactArg.usable / 10 : Infinity)) : 0, letters: parts.letters, skills: parts.skills }) : null;
     const comesBack = [back?.text || "", backNow.blocks.find((b) => b.id === "sealed")?.text || ""].filter(Boolean).join("\n\n");
     // The summary stands for every round of the work up to `toRound`: an earlier fold's summary is in it.
     convo.splice(workFrom, upTo - workFrom, ...roundsHead(lead, comesBack || null));
@@ -2016,7 +2012,7 @@ async function loopTurn(a, ctl) {
     const unbound = unbindThinking(convo, workFrom);
     headed = true;
     firstWhole = toRound + 1;
-    const after = weighConvo(convo, compactArg, weights);
+    const after = measureConvo(compactArg);
     const shown = back ? back.files.filter((f) => f.shown).length : 0;
     notes.push(`agent: compacted rounds ${fromRound}–${toRound} of this turn ${door === "manual" ? "on the developer's request" : "at the compaction line"}${got.by ? `, summarized by ${got.by}` : ""}${shown ? `, ${shown} file${shown === 1 ? "" : "s"} brought back after it` : ""}${unbound ? `, ${unboundWords(unbound)} of the kept rounds left out` : ""} (${before.toLocaleString()} → ${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from the summary`);
     const attached = back?.text || sealedNow.length ? { shown, named: back ? back.files.length - shown : 0, plan: !!back?.plan, ...(back?.graph ? { graph: true } : {}), ...(back?.open ? { open: back.open } : {}), ...(sealedNow.length ? { envelopes: sealedNow.map((e) => e.n) } : {}) } : null;
@@ -2030,10 +2026,10 @@ async function loopTurn(a, ctl) {
    * compaction"), every round of it, in a summary its own model writes.
    * @param {any} c  the loop's compaction config @param {"line" | "overflow" | "manual"} door
    */
-  const foldWork = async (c, door) => {
+  const foldWork = async (c, door, keep = KEEP_ROUNDS) => {
     const held = standing();
-    let done = await compactWork(c?.self ? 0 : KEEP_ROUNDS, c, door);
-    if (done === "little" && !c?.self) done = await compactWork(1, c, door);
+    let done = await compactWork(c?.self ? 0 : keep, c, door);
+    if (done === "little" && !c?.self && keep > 1) done = await compactWork(1, c, door);
     if (done === "compacted" || done === "empty") tellAfterSummary();
     if (done === "compacted") standAgain(held);
     return done;
@@ -2063,20 +2059,34 @@ async function loopTurn(a, ctl) {
     }
     return held + (from === convo.length ? 0 : weighConvo(convo.slice(from), c, weights, convo));
   };
-  /**
-   * What a fold at the line would take now, on the line's scale: the rounds since this run's head, or since the work
-   * began, less those it keeps whole — the newest three, else the newest one, as `foldWork` keeps; none of a side
-   * agent's. 0 where it would keep them all.
-   * @param {any} c  the loop's compaction config
-   */
-  const foldable = (c) => {
+  /** Only rounds since the previous summary count towards the next one. @param {any} c */
+  const linePlan = (c, held) => {
     const from = headed ? workFrom + 2 : workFrom;
-    /** @type {number[]} */
     const opens = [];
     for (let i = from; i < convo.length; i++) if (convo[i]?.role === "assistant") opens.push(i);
-    const keep = c?.self ? 0 : opens.length > KEEP_ROUNDS ? KEEP_ROUNDS : 1;
-    if (!opens.length || opens.length <= keep) return 0;
-    return weighConvo(convo.slice(from, keep > 0 ? opens[opens.length - keep] : convo.length), c, weights, convo);
+    const foldable = (/** @type {number} */ keep) => {
+      if (opens.length <= keep) return 0;
+      const end = keep ? opens[opens.length - keep] : convo.length;
+      return Math.round(ratio * weighConvo(convo.slice(from, end), c, weights, convo));
+    };
+    const keep = c.self ? 0 : opens.length > KEEP_ROUNDS && held - foldable(KEEP_ROUNDS) <= c.target ? KEEP_ROUNDS : 1;
+    const weight = foldable(keep);
+    return { keep, weight, ready: weight > 0 && (!headed || weight >= c.target || held > c.window && c.window > 0) };
+  };
+
+  /** Clear older results only, preserving all calls and answers of the newest round. @param {any} c */
+  const clearOlder = (c) => {
+    const start = headed ? workFrom + 2 : workFrom;
+    let end = convo.length - 1;
+    while (end > start && convo[end]?.role !== "assistant") end--;
+    if (end <= start || c.self) return 0;
+    const older = convo.slice(start, end);
+    const { messages, cleared } = clearResults(older, { tools: "all", keepRecent: 0 });
+    if (!cleared || weighConvo(messages, c, weights, convo) >= weighConvo(older, c, weights, convo)) return 0;
+    convo.splice(start, older.length, ...messages);
+    toldHere.clear();
+    unbindThinking(convo, start + firstChange(older, messages));
+    return cleared;
   };
   /**
    * Whether the earlier turns are the bigger part of the conversation, and may give way now (HarnessV4_Tasks C33):
@@ -3582,31 +3592,7 @@ async function loopTurn(a, ctl) {
         emit({ type: "compaction", round, manual: true, result: done });
       }
     }
-    // The compaction line: measured before every round, so the request that goes out is the one that fits — and the
-    // measure counts the fixed furniture (system prompt + tool schemas) that rides every request, not just the
-    // conversation. Compaction is BEST-EFFORT up to the window: the estimate is the class-weighted local one, so
-    // a turn over the line with too little to compact (or still over after compacting) still goes out;
-    // the provider is the final judge of size, and a premature stop on an estimate would kill turns that fit.
-    // Past the window itself there is nothing left to try — the turn stops in words rather than upload a request
-    // the provider must refuse.
-    // A fold reaches this turn's rounds only: the earlier turns sit beneath it. So at the line the turn's first fold is
-    // asked for whenever it has rounds to fold, and a later one only once the rounds it would take — those since the
-    // last fold's head, less the newest kept whole — weigh the room a compaction is for: from where a fold aims to land
-    // (`target`, 40% of the window) up to the line, and half the line where a line set near or under the target leaves
-    // less. And a fold that leaves the conversation at or past the line stands the line down for the rest of the turn:
-    // what holds it there is the earlier turns, and the next message's compaction takes the whole history. Without
-    // both, a turn that begins just under its line on a long history folds one round every round: ten summarizer calls
-    // in thirteen rounds, each landing within a round's size of the line, in the live drive of 2026-10-12. The rule
-    // weighs what a fold would take, never how far the conversation grew since some compaction landed: the earlier
-    // turns giving way take none of the turn's rounds, and a turn whose first fold waited on growth from there ran on
-    // past its line. At the window itself a fold is asked for whatever the line's guards say: the alternative is the
-    // turn ending there. A turn that is running makes room by itself whatever `context.compaction.mode` says: that asks
-    // of a message, before it is sent (HarnessV4_Tasks C26).
-    // The bigger part gives way first (HarnessV4_Tasks C33): where the earlier turns weigh more than this turn's own
-    // steps, they are compacted by the hand's way — the session's own method, a sub-agent's own model over its earlier
-    // exchanges — once a turn, and never a question, before a fold is asked of the work the turn is doing. At a turn's
-    // first round it has no steps yet, so a follow-up that starts past its line makes its room there, before its call.
-    // Where that left the conversation past the line still, the turn's steps fold in the same round, by the rule above.
+    // A running turn makes room by itself. Ask before compacting applies before sending a new message.
     // A change of the chat's model or effort the person chose to take while the turn runs (turn.js `takeSwitch`), taken
     // here, between rounds, where no model call is out. The agent reads it with the newest results, where the turn has
     // steps of its own; before its first there was none at the old one to tell of. In another window, the line's
@@ -3632,7 +3618,6 @@ async function loopTurn(a, ctl) {
       if (took.kind === "model") {
         counted = null;
         ratio = 1;
-        compactStoodDown = false;
         overflowRetried = false;
         capNoted = false;
         // Another model, provider or window holds no cache of the conversation's: no level holds there but its marks' that
@@ -3664,40 +3649,43 @@ async function loopTurn(a, ctl) {
     const comp = a.compact ? { ...a.compact, ...(unbindOwed ? { thinking: /** @type {const} */ ("none") } : {}) } : null;
     // A switch the turn took runs against the window as it stands now: the turn's live event says it again (as at its start).
     if (comp && took) emit({ type: "window", window: comp.window || null, source: comp.source ?? null, usable: comp.usable || null, fixed: comp.fixed || 0 });
-    let convoTokens = comp && (comp.usable > 0 || comp.window > 0) ? measureConvo(comp) : 0;
-    let compactRan = false;
-    const room = comp ? Math.max(comp.usable - comp.target, Math.floor(comp.usable / 2)) : 0;
-    const lineAt = (/** @type {number} */ tokens) => ({
-      atLine: !!comp && comp.usable > 0 && !compactStoodDown && tokens >= comp.usable && (!headed || foldable(comp) >= room),
-      atWindow: !!comp && comp.window > 0 && tokens > comp.window,
-    });
-    let { atLine, atWindow } = lineAt(convoTokens);
-    if (comp && (atLine || atWindow) && earlierIsBigger(comp)) {
-      const made = await compactEarlier(comp, "line");
-      if (made === "cut") return endCut();
-      if (made === "compacted") {
-        compactRan = true;
-        convoTokens = measureConvo(comp);
-        ({ atLine, atWindow } = lineAt(convoTokens));
-      }
-    }
-    if (comp && convo.length > workFrom + 1 && (atLine || atWindow)) {
-      compactRan = true;
-      const second = await foldWork(comp, "line");
-      if (second === "cut") return endCut();
-      if (second === "compacted") {
-        const after = measureConvo(comp);
-        if (comp.usable > 0 && after >= comp.usable && !compactStoodDown) {
-          compactStoodDown = true;
-          notes.push(`agent: folding this turn's rounds left the conversation at ≈${after.toLocaleString()} tokens, still past the ${comp.usable.toLocaleString()}-token compaction line (the rest is the earlier turns', out of this turn's reach); standing down for the rest of this turn — the next message makes room in the whole session`);
-          emit({ type: "compaction", round, stoodDown: true });
+    const convoTokens = comp && (comp.usable > 0 || comp.window > 0) ? measureConvo(comp) : 0;
+    const over = (/** @type {number} */ n) => !!comp && ((comp.usable > 0 && n >= comp.usable) || (comp.window > 0 && n > comp.window));
+    const compactRan = over(convoTokens);
+    if (comp && compactRan) {
+      let plan = linePlan(comp, convoTokens);
+      let held = convoTokens;
+      if (earlierIsBigger(comp) || (!plan.ready && comp.earlier && !earlierTried && (a.resume ? workFrom > 0 : baseLen > 1))) {
+        const made = await compactEarlier(comp, "line");
+        if (made === "cut") return endCut();
+        if (made === "compacted") {
+          held = measureConvo(comp);
+          plan = linePlan(comp, held);
         }
       }
-      else if (second === "little") notes.push("agent: the conversation passed the estimated compaction line with too little to summarize; the request went out as it was");
-      else {
-        notes.push("agent: the conversation passed the estimated compaction line and the summarizer came back empty; the request went out as it was");
-        // Its start was said (`compacting`): its end is too, or the transcript's row would say it summarizes still.
-        emit({ type: "compaction", round, result: "empty" });
+      if (over(held) && plan.ready) {
+        const second = await foldWork(comp, "line", plan.keep);
+        if (second === "cut") return endCut();
+        if (second === "empty") {
+          notes.push("agent: the compaction summary came back empty");
+          emit({ type: "compaction", round, result: "empty" });
+        }
+        held = measureConvo(comp);
+      }
+      if (over(held)) {
+        const cleared = clearOlder(comp);
+        if (cleared) {
+          const after = measureConvo(comp);
+          emit({ type: "compaction", round, result: "cleared", cleared, tokensBefore: held, tokensAfter: after });
+          notes.push(`agent: cleared ${cleared} older tool result${cleared === 1 ? "" : "s"} at the compaction line, keeping the newest round`);
+          held = after;
+        }
+        if (over(held)) {
+          const fixed = (comp.fixed || 0) >= comp.usable ? "the system prompt and tools" :
+            baseLen > 1 ? "the earlier history, this message and the newest work" : "this message and the newest work";
+          notes.push(`agent: still at the ${comp.usable.toLocaleString()}-token compaction line after making what room was possible; ${fixed} must stay. Checking again next round.`);
+          emit({ type: "compaction", round, result: "held", reason: fixed, tokensAfter: held });
+        }
       }
     }
     // A switch to another model, or through another provider: every reply's thinking was the old model's, bound to it (a

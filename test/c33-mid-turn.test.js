@@ -244,11 +244,13 @@ test("a hand that throws is a way that failed, not a turn that failed", async ()
   assert.equal(events.find((e) => e.type === "compaction" && e.earlier)?.error, "the archive is closed");
 });
 
-test("with no hand (a sub-agent's launch, a request at the front door) the loop is as it was: the steps fold, the line stands down", async () => {
-  const { out, events } = await run({ usable: 12_000, reads: 5 });
+test("with no hand (a sub-agent's launch, a request at the front door) the loop is as it was: the steps fold and the line is checked again", async () => {
+  const { out, events } = await run({ usable: 12_000, reads: 5, more: { runHand: async () => "the file contents ".repeat(100) } });
   assert.equal(out.status, "done");
   assert.ok(!marks(events).some((m) => m.startsWith("earlier")));
-  assert.ok(marks(events).includes("down"), JSON.stringify(marks(events)));
+  assert.ok(marks(events).includes("fold"));
+  assert.ok(events.filter(e => e.type === "compaction" && e.result === "held").length >= 2);
+  assert.ok(events.some(e => e.type === "compaction" && e.result === "cleared"));
 });
 
 test("a turn that pauses after the earlier turns gave way remembers its new start", async () => {

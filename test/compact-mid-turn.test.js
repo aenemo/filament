@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, parseSse } from "./helpers/app.js";
 import { until, gate, removeDirs } from "./helpers/wait.js";
 import { createEventBus } from "../src/services/events.js";
+import { estimateBodyTokens } from "../src/core/tokens.js";
 import { createRunLog } from "../src/services/runs.js";
 
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
@@ -47,9 +48,6 @@ describe("the compact steer", () => {
 // fork its provider declines to write (the harness article audit of 12-10) is no summary: the transcript's takes over.
 for (const [warm, declines] of /** @type {const} */ ([[false, false], [true, false], [true, true]]))
 describe(`Compact during a running agent turn (${!warm ? "cold: the transcript" : declines ? "warm, its fork declined: the transcript" : "warm: the fork"})`, () => {
-  /** @param {any[]} blocks @param {string} [stop] */
-  const answer = (blocks, stop = "end_turn") =>
-    anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7, ...(warm ? { cache_read_input_tokens: 4, cache_creation_input_tokens: 2 } : {}) } });
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
   let up;
   /** @type {Awaited<ReturnType<typeof startApp>>} */
@@ -67,6 +65,9 @@ describe(`Compact during a running agent turn (${!warm ? "cold: the transcript" 
     for (const f of ["a", "b", "c"]) writeFileSync(join(root, `${f}.txt`), `MARKER-${f.toUpperCase()} ${"words ".repeat(800)}`);
     up = await fakeUpstream(async (call) => {
       const b = call.body || {};
+      /** @param {any[]} blocks @param {string} [stop] */
+      const answer = (blocks, stop = "end_turn") =>
+        anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: estimateBodyTokens(b, "request") - (warm ? 6 : 0), output_tokens: 7, ...(warm ? { cache_read_input_tokens: 4, cache_creation_input_tokens: 2 } : {}) } });
       // The summarizer: the session's writer (a transcript) or a fork of the loop's own conversation.
       const newest = lastText(b.messages?.at(-1));
       const fork = /^\[Filament: (this turn has reached the compaction line|the developer asked to compact this turn now)\./.test(newest);
@@ -149,7 +150,9 @@ describe(`Compact during a running agent turn (${!warm ? "cold: the transcript" 
     assert.equal(comp.toRound, 2);
     // (fails before: yes — the event said nothing of what came back, so the run's row could not say it)
     assert.deepEqual(comp.attached, { shown: 1, named: 1, plan: false });
-    assert.ok(comp.tokensBefore - comp.tokensAfter > 0.3 * comp.tokensBefore, `the Compact made room: ${comp.tokensBefore} → ${comp.tokensAfter}`);
+    const fixed = estimateBodyTokens({ system: rounds[2].system, tools: rounds[2].tools }, "request");
+    assert.equal(comp.tokensAfter, evts.find(e => e.type === "round-start" && e.round === 4).context);
+    assert.ok(comp.tokensBefore > fixed && comp.tokensBefore - comp.tokensAfter > 0.3 * (comp.tokensBefore - fixed), `the Compact made room over ${fixed}: ${comp.tokensBefore} → ${comp.tokensAfter}`);
     const rec = await shim.record(runId);
     assert.ok((rec.changes || []).some((c) => /compacted rounds 1–2 of this turn on the developer's request/.test(c)), JSON.stringify(rec.changes));
     // (fails before: yes — the fork was told "this turn has reached the compaction line"; HarnessV3-FixRound F1 item 9)

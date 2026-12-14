@@ -254,8 +254,8 @@ export function createParks({ stopLook, now = () => Date.now() }) {
  *  coding agent's harness turn says it too (app/acp-turn.js). */
 export const EMPTY_REPLY_LINE = "(Filament: the agent finished without saying anything)";
 const READER_MAX_FILES = 20;
-/** Where a fold in the middle of a turn aims to land, as a share of the window: the loop spaces its folds by it (loop.js). */
-const MID_TURN_LAND = 0.4;
+/** The landing and spacing for mid-turn folds, as a share of the compaction line. */
+const MID_TURN_LAND = 0.5;
 const READER_MAX_CHARS = 200_000;
 /**
  * The keys of its chat's meta a turn reads as it starts (`chainMeta`), each read alone: the meta grows with the chat
@@ -2417,7 +2417,7 @@ export function createAgentLoopTurn(deps) {
         return host ? sideLineOf(window, host.lineMost) : usableWindow(window, compSettingsNow()?.context?.compaction || {});
       },
       get target() {
-        return profile.window ? Math.floor(profile.window * MID_TURN_LAND) : 0;
+        return Math.floor(this.usable * MID_TURN_LAND);
       },
       get window() {
         return profile.window;
@@ -2517,8 +2517,7 @@ export function createAgentLoopTurn(deps) {
         }
       },
       // What comes back after a fold's summary (HarnessV3-AtHome AH-D9 b): read from this turn's folder, fenced to it
-      // whatever the mode, under the session's rules and redaction, within a tenth of the window the line measures
-      // by — or of the one assumed when none is known — and within the `room` the fold names: half of what it freed.
+      // whatever the mode, under the session's rules and redaction, within a tenth of the line — or of the one assumed when none is known — and within the `room` the fold names: half of what it freed.
       // A side agent's: no files — its own summary says what it read — its plan and graph alone. Last, what is still
       // open for this agent: a side agent's own commands; the main agent's every command, and its sub-agents. A team's
       // lead — the session's loop leading its team, never the main agent of a session with none — hears its workers of
@@ -2543,7 +2542,7 @@ export function createAgentLoopTurn(deps) {
           root,
           rules,
           redact,
-          window: profile.window || ASSUMED_WINDOW,
+          window: compact.usable || profile.window || ASSUMED_WINDOW,
           open: open.lines,
           dismiss: !!openFor,
           recall: false,

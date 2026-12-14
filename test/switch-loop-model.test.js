@@ -170,7 +170,7 @@ describe("the loop takes another model at a round's start", () => {
     const big = { type: "thinking", thinking: `weighing it ${"w ".repeat(10000)}`, signature: "sig-1" };
     /** @param {number} n */
     const answer = (n) => (n === 1 ? reply([big, toolUse("r1", "read", { path: "a.txt" })]) : reply([{ type: "text", text: "Done." }]));
-    const past = (/** @type {string[]} */ notes) => notes.some((n) => n.includes("passed the estimated compaction line"));
+    const past = (/** @type {string[]} */ notes) => notes.some((n) => n.includes("still at the 3,000-token compaction line"));
     const level = await turnSwitched("effort", "brain-model", answer, compact);
     assert.ok(past(level.out.notes), `the same model is sent its thinking, which passes the line: ${level.out.notes.join("\n")}`);
     const moved = await turnSwitched("model", "other-model", answer, compact);

@@ -863,7 +863,7 @@ describe("the agent loop", () => {
   // (fails before: yes — the next fold waited for 2,000 tokens of growth and nothing else: a turn begun just under its
   // line on a long history folded one round every round, each fold landing within a round of the line. Ten summarizer
   // calls in thirteen rounds in the live drive of 2026-10-12, 50 s each)
-  test("a turn that begins just under its line on a long history folds once at the line, not every round; a fold that lands past the line stands the line down; at the window a fold is still asked for", async () => {
+  test("recheck the line when the newest work must stay and clear older results before the next call", async () => {
     const setWindow = async (/** @type {number} */ contextTokens) => {
       const st = await (await shim.api("/api/state")).json();
       const upstreams = st.config.upstreams.map((u) => (u.id === "m" ? { ...u, pricing: { "brain-model": { input: 1, output: 1, contextTokens } } } : u));
@@ -912,45 +912,35 @@ describe("the agent loop", () => {
         const j = await r.json();
         assert.match(text(j.content), /done after the long notes/, JSON.stringify(j).slice(0, 400));
         const evts = await eventsOf(r.headers.get("x-filament-request-id"));
-        const fixed = Number(evts.find((e) => e.type === "window")?.fixed) || 0;
         return {
-          // Each fold with what the request weighed as it was asked for and as it landed: the prompt and tools counted.
-          folds: evts.filter((e) => e.type === "compaction" && e.toRound).map((e) => ({ before: e.tokensBefore + fixed, after: e.tokensAfter + fixed })),
-          marks: evts.filter((e) => e.type === "compaction").map((e) => (e.stoodDown ? "down" : e.toRound ? "fold" : "other")),
+          folds: evts.filter((e) => e.type === "compaction" && e.toRound).map((e) => ({ before: e.tokensBefore, after: e.tokensAfter })),
+          marks: evts.filter((e) => e.type === "compaction").map((e) => e.result || "fold"),
           summaries,
           last: Number(evts.filter((e) => e.type === "round-start").at(-1)?.context) || 0,
           changes: ((await shim.record(r.headers.get("x-filament-request-id"))).changes || []).join(" "),
         };
       };
-      // 79% of the window, four reads: the line (85%) is crossed after the second, the fold lands just under it, and
-      // the two reads after it grow the turn by far less than the room a compaction is for (the line less the
-      // 40% target, 27,000 tokens). The window is not reached.
       const under = await turn(0.79, 4);
       assert.equal(under.folds.length, 1, `one fold at the line, not one a round: ${JSON.stringify(under.folds)}`);
       assert.equal(under.summaries, 1, "one summarizer call in the turn");
       assert.ok(under.folds[0].before >= LINE && under.folds[0].after < LINE, JSON.stringify(under.folds));
-      assert.deepEqual(under.marks, ["fold"], "it landed under the line: nothing stood down");
-      assert.ok(under.last > LINE && under.last < WINDOW, `the turn went on whole past the line: ${under.last}`);
-      // 84.8% of the window: the one fold lands past the line still, and the line stands down, saying why.
+      assert.deepEqual(under.marks, ["fold", "cleared", "cleared"]);
+      assert.ok(under.last < LINE, String(under.last));
       const pinned = await turn(0.848, 3);
-      assert.deepEqual(pinned.marks, ["fold", "down"]);
+      assert.deepEqual(pinned.marks, ["held", "fold", "held", "cleared", "held"]);
       assert.ok(pinned.folds[0].after >= LINE, JSON.stringify(pinned.folds));
-      assert.match(pinned.changes, /folding this turn's rounds left the conversation at ≈[\d,]+ tokens, still past the 51,000-token compaction line \(the rest is the earlier turns', out of this turn's reach\); standing down for the rest of this turn — the next message makes room in the whole session/);
-      // (fails before: no — a guard for the rule above: with the line stood down, a turn that reached its window ended
-      // there unless a fold is still asked for at the window itself) The same start and eight reads, more than the
-      // window holds whole: after the line's fold each fold waits for the window, and the turn ends done.
+      assert.match(pinned.changes, /still at the 51,000-token compaction line.*newest work must stay.*Checking again next round/);
       const edge = await turn(0.848, 8);
-      assert.deepEqual(edge.marks.slice(0, 2), ["fold", "down"]);
-      const later = edge.folds.slice(1);
-      assert.ok(later.length >= 1, "a fold was asked for again, at the window");
-      assert.ok(later.every((f) => f.before > WINDOW), `each only once the request no longer fitted the window: ${JSON.stringify(later)}`);
-      assert.equal(edge.marks.filter((m) => m === "down").length, 1, "the line stood down once");
+      assert.equal(edge.summaries, 1);
+      assert.equal(edge.marks.filter(m => m === "cleared").length, 6);
+      assert.equal(edge.marks.filter(m => m === "held").length, 8);
+      assert.ok(edge.last >= LINE && edge.last < WINDOW);
     } finally {
       await setWindow(200000);
     }
   });
 
-  test("a compaction that saves almost nothing stands the machinery down for the rest of the turn", async () => {
+  test("when three recent rounds leave no room the loop keeps just one", async () => {
     // The window event and the record's context stamp ride the same turn: window, source, usable, fixed.
     const setWindow = async (contextTokens) => {
       const st = await (await shim.api("/api/state")).json();
@@ -964,22 +954,12 @@ describe("the agent loop", () => {
     brain = (call) => {
       if (sysOf(call.body).includes("compaction summaries")) {
         compactions++;
-        // A summary as heavy as the bulk it replaces: the fold saves nothing, and the spam guard must stand
-        // the machinery down instead of paying this summarizer call every remaining round.
         return reply([{ type: "text", text: "S".repeat(40000) }]);
       }
       round++;
       if (round <= 5) return noCount([toolUse(`t${round}`, "read", { path: "spam.txt" })], "tool_use");
       return reply([{ type: "text", text: "done after the guard" }], "end_turn");
     };
-    // Five reads of the spam overrun this window and the heavy summary still fits it beside the loop's furniture (its
-    // prompt, tools and Environment), which grew with the tools (HarnessV3-Tools): 35,000 left the summary ~240 short,
-    // and 37,000 ~220 short once the agent tool took its model fields (HarnessV4_Tasks E23); 38,000 ~250 short once the
-    // Space's tool rode in every project's chat from its first message (team_v2_plan TV2-D7); 39,000 until its drafts
-    // (HarnessV4_Space_Plan S5c); 39,500 until its repro (S7); 40,000, under 100 short, until the checklist's task and
-    // the tools' words of version 120; 40,500 until the shell tools' sentence on the filtered environment (version 123);
-    // 41,000 until the agent tools' attach (version 127); 41,500 until the agent tool's check and reason (the plan's p3,
-    // worker checks).
     const WINDOW = 42000;
     await setWindow(WINDOW);
     try {
@@ -988,9 +968,11 @@ describe("the agent loop", () => {
       const j = await r.json();
       assert.equal(j.stop_reason, "end_turn");
       assert.match(text(j.content), /done after the guard/);
-      assert.equal(compactions, 1, "the summarizer ran once, then the guard stood it down");
+      assert.equal(compactions, 1, "a single summary despite the large reply");
       const rec = await shim.record(r.headers.get("x-filament-request-id"));
-      assert.match((rec.changes || []).join(" "), /standing down for the rest of this turn/, "the stand-down is said in words");
+      const fold = (await eventsOf(r.headers.get("x-filament-request-id"))).find(e => e.type === "compaction" && e.toRound);
+      assert.equal(fold.toRound, 4);
+      assert.ok(fold.tokensBefore >= rec.context.usable && fold.tokensAfter < rec.context.usable);
       assert.ok(rec.context, "the parent record carries the context stamp");
       assert.equal(rec.context.window, WINDOW);
       assert.equal(rec.context.source, "operator", "the window came from its upstream's model card");
@@ -1002,7 +984,7 @@ describe("the agent loop", () => {
       assert.equal(win.window, WINDOW);
       assert.equal(win.source, "operator");
       assert.ok(win.fixed > 0, "the furniture's cost is named");
-      assert.equal(evts.filter((e) => e.type === "compacting").length, 1, "one compacting, then the guard");
+      assert.equal(evts.filter((e) => e.type === "compacting").length, 1, "one compacting");
     } finally {
       await setWindow(200000);
       rmSync(join(root, "spam.txt"), { force: true });
