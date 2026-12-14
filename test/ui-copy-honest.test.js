@@ -53,7 +53,9 @@ test("the live context figure is hedged on every surface: the ring's face, its h
   const live = { rec: null, usage: null, facts: null, liveOut: 0, estimate: 0, liveHeld: 40_000 };
   assert.equal(windowFace(view, { ...live, streaming: true }).text, "≈40%", "the face, while the turn streams");
   assert.equal(windowFace(view, { ...live, streaming: false }).text, "40%");
-  assert.match(src, /the loop's measure while the turn runs; the exact count lands when it ends/, "the title, with or without a window");
+  assert.match(src, /Filament estimates new material and uses the provider’s count for unchanged history when available\./);
+  assert.match(src, /!agent\(\) \? " — " \+ loopEstimate/, "the loop's title gives the estimate's basis");
+  assert.equal(src.match(/\$\{hedge\}/g)?.length, 2, "the title, with and without a window");
 });
 
 test("an edit chip counts its own round's change only — no numbers borrowed from another round", async () => {

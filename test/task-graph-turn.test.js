@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { startApp, anthropicReply } from "./helpers/app.js";
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { COMPACTION_SYSTEM } from "../src/app/sessions/compaction.js";
 import { IDLE_AT_END_MARK, WHERE_ROOM, applyTasks, idleAtEndLine, showText, whereText } from "../src/core/task-graph.js";
@@ -43,7 +44,7 @@ const graphAfter = (calls) =>
   }, null);
 
 describe("the task graph, end to end on a native session", () => {
-  /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
+  /** @type {Awaited<ReturnType<typeof countedUpstream>>} */
   let up;
   /** @type {Awaited<ReturnType<typeof startApp>>} */
   let shim;
@@ -61,7 +62,7 @@ describe("the task graph, end to end on a native session", () => {
   };
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-task-graph-turn-"));
-    up = await fakeUpstream(async (call) => brain(call));
+    up = await countedUpstream(async (call) => brain(call));
     shim = await startApp({ memory: true, keep: true, configure });
   });
   after(async () => {

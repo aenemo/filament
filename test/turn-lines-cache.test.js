@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { startApp, anthropicReply } from "./helpers/app.js";
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { removeDirs } from "./helpers/wait.js";
 import { putSaidBack, turnsOf } from "../src/app/agent/turn-said.js";
 import { pinHashOf } from "../src/core/fold.js";
@@ -73,7 +74,7 @@ describe("putting what a turn's start said back on its message", () => {
 // (fails before: yes — the cache audit's sa_95101a98: with memory's recall on the message, the next turn sent it with
 // memory's block and without where the agent stood, and wrote the turn before to the cache again)
 describe("with memory's recall on the messages, the lines a turn's start adds still ride them", () => {
-  /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
+  /** @type {Awaited<ReturnType<typeof countedUpstream>>} */
   let up;
   /** @type {Awaited<ReturnType<typeof startApp>>} */
   let shim;
@@ -84,7 +85,7 @@ describe("with memory's recall on the messages, the lines a turn's start adds st
   const answering = (/** @type {any} */ body) => (body?.messages?.at(-1)?.content || []).some?.((/** @type {any} */ x) => x?.type === "tool_result");
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-turn-lines-mem-"));
-    up = await fakeUpstream(async (c) => {
+    up = await countedUpstream(async (c) => {
       if (c.kind !== "anthropic") return undefined;
       const body = c.body || {};
       if (!(body.tools || []).length) return anthropicReply("A title", { model: "brain-model" });
@@ -131,7 +132,7 @@ describe("with memory's recall on the messages, the lines a turn's start adds st
 });
 
 describe("the lines a turn's start adds ride its message in every later turn", () => {
-  /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
+  /** @type {Awaited<ReturnType<typeof countedUpstream>>} */
   let up;
   /** @type {Awaited<ReturnType<typeof startApp>>} */
   let shim;
@@ -149,7 +150,7 @@ describe("the lines a turn's start adds ride its message in every later turn", (
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-turn-lines-"));
     writeFileSync(join(root, "notes.txt"), "one\n");
-    up = await fakeUpstream(async (c) => {
+    up = await countedUpstream(async (c) => {
       if (c.kind !== "anthropic") return undefined;
       const body = c.body || {};
       if (!(body.tools || []).length) return anthropicReply("A title", { model: "brain-model" });

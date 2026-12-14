@@ -9,12 +9,13 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { startApp, anthropicReply } from "./helpers/app.js";
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { removeDirs } from "./helpers/wait.js";
 import { instructionsChanged } from "../src/app/agent/instructions.js";
 
 describe("instruction files held until a compaction", () => {
-  /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
+  /** @type {Awaited<ReturnType<typeof countedUpstream>>} */
   let up;
   /** @type {Awaited<ReturnType<typeof startApp>>} */
   let shim;
@@ -29,7 +30,7 @@ describe("instruction files held until a compaction", () => {
     other = mkdtempSync(join(tmpdir(), "filament-instr-moved-"));
     ruled = mkdtempSync(join(tmpdir(), "filament-instr-rules-"));
     writeFileSync(join(root, "AGENTS.md"), "Rule one: answer in English.\n");
-    up = await fakeUpstream(async (c) => {
+    up = await countedUpstream(async (c) => {
       if (c.kind !== "anthropic") return undefined;
       if (!(c.body?.tools || []).length) return anthropicReply("A title", { model: "brain-model" });
       if (JSON.stringify(c.body.messages.at(-1)).includes("Fails now")) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "refused for the test" } } };
