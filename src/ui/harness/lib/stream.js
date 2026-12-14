@@ -96,6 +96,7 @@ export function createAnthropicAccumulator() {
         const under = saidUnder(j);
         reply.error = j.error?.message || "stream error";
         reply.failure = under.failure;
+        if (j.error?.accountRecovery?.state === "paused") reply.errorBody = j;
         reply.errorDetail = (under.detail || JSON.stringify(j, null, 2)).slice(0, 4000);
       }
     },

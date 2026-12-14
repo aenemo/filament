@@ -12,7 +12,7 @@ import { onCodeClick } from "../lib/markdown-actions.js";
 import { tailOpen } from "../lib/stream.js";
 import { paintFences } from "../lib/highlighter.js";
 import { renderDiagrams } from "../lib/diagrams.js";
-import { alignEvents, toldWords, switchedWords, alignOnto, letGoOfLog, fillCalls, subsApart, leaveCallsApart, shellExitWords, shouldFollow, websiteCardsFrom, fileChangePaths, SELECTION_LIMITS, shimLineOf, liveWords, cardBoxes, mergedCell, foldSplit, picturesApart, isPicture, recordsOnly, askedApart, cardAnchors, replyTextOf, compactionWords, compactionFacts, undoWords, endedStatus, turnRecord, steerWords, boxSteers, canTakeBack, roundCompactionWords, roundCompactingWords, turnPhaseWords, segmentsShown, splitNote, foldHeader, drawingStartsOver, pauseOf, settingsRowWords, askWaitWords, openTurnWords, lookWords, roundDrew, placeName, movedWords, copiedWords, steerFromWords, guideNoteWords, outsideGitWords, agentNoticeWords, ownCompacted, foldParts, wokeReplies, heardRounds, partSpans, partWords, foldSaysStopped, envelopeWords, envelopeOpenedWords, envelopeNoteWords, sentOnce } from "../lib/labels.js";
+import { alignEvents, toldWords, switchedWords, alignOnto, letGoOfLog, fillCalls, subsApart, leaveCallsApart, shellExitWords, shouldFollow, websiteCardsFrom, fileChangePaths, SELECTION_LIMITS, shimLineOf, liveWords, cardBoxes, mergedCell, foldSplit, picturesApart, isPicture, recordsOnly, askedApart, cardAnchors, replyTextOf, compactionWords, compactionFacts, undoWords, endedStatus, turnRecord, steerWords, boxSteers, canTakeBack, roundCompactionWords, roundCompactingWords, turnPhaseWords, segmentsShown, splitNote, foldHeader, drawingStartsOver, pauseOf, settingsRowWords, askWaitWords, openTurnWords, lookWords, roundDrew, placeName, movedWords, copiedWords, steerFromWords, guideNoteWords, outsideGitWords, agentNoticeWords, ownCompacted, foldParts, wokeReplies, heardRounds, partSpans, partWords, foldSaysStopped, envelopeWords, envelopeOpenedWords, envelopeNoteWords, sentOnce, canResumeLimit } from "../lib/labels.js";
 import { roundRows, askedRows, planCard, archivedRows, turnPictures, pictureStrip, keptRow, outputToEnd, revealCalls, foldCalls, subsShowing } from "./tools/render.js";
 import { forgetWaiting } from "../lib/diff-render.js";
 import { pictureThumb, pictureUrl } from "../lib/picture-view.js";
@@ -1003,7 +1003,7 @@ function pausePointer(turn, words, onGo) {
  *   writerPicker?: (onPick: (name: string) => void) => { el: HTMLElement, set: (name: string) => void } | null,
  *   accountRows?: () => import("../../lib/accounts.js").AgentRow[],
  *   onContinue?: (chat: any, turn: any, upstream: string) => unknown, onContinueCancel?: (chat: any) => void, resumeAt?: (chat: any) => number | null,
- *   onResume?: (chat: any, at: number | null) => void, onResetCredit?: (upstream: string) => Promise<string | null>,
+ *   onResume?: (chat: any, at: number | null, turn: any) => void, onResetCredit?: (upstream: string) => Promise<string | null>,
  *   onSignIn?: (upstream: string, resend: () => void) => void,
  *   onConnector?: (chat: any, target: {server: string, plugin?: string}) => void,
  *   onSendAsIs?: (chat: any, turn: any, carry?: string) => unknown, onNeverAsk?: (chat: any, turn: any, kind: import("./interaction.js").Ask["kind"], carry?: string) => unknown, onSkipWait?: (chat: any, turn: any) => void,
@@ -1180,6 +1180,11 @@ export function createTimeline(host, cb) {
     signInOf(turn)
       ? { ...signedOutBanner(turn.error, detail, (cb.accountRows?.() || []).find((x) => x.upstream === turn.facts.signIn.upstream)), failure: null }
       : { message: turn.error, detail, failure: turn.reply?.failure || turn.failure || null };
+  /** @param {any} c @param {any} turn @param {ReturnType<typeof bannerWords>} w @param {() => void} dismiss */
+  const errorShim = (c, turn, w, dismiss) => {
+    const onRetry = retryOf(c, turn);
+    return errorBanner(w.message, { detail: w.detail, failure: w.failure, onRetry, onSignIn: onRetry ? signInOf(turn) : undefined, onDismiss: dismiss, kept: (keptOf(turn).banner ??= {}) });
+  };
   /**
    * The limit card for a turn its agent's plan stopped (HarnessV3-ACP AC3-6), with the page's ways on.
    * @param {any} c @param {any} turn @param {string} detail @param {() => void} dismiss
@@ -1188,12 +1193,12 @@ export function createTimeline(host, cb) {
     message: turn.error,
     detail,
     rows: () => cb.accountRows?.() || [],
-    onContinue: cb.onContinue ? (upstream) => cb.onContinue?.(c, turn, upstream) : undefined,
+    onContinue: cb.onContinue && !sentOnce(turn) ? (upstream) => cb.onContinue?.(c, turn, upstream) : undefined,
     onCancel: cb.onContinueCancel ? () => cb.onContinueCancel?.(c) : undefined,
     resumeAt: () => cb.resumeAt?.(c) ?? null,
-    onResume: cb.onResume ? (at) => cb.onResume?.(c, at) : undefined,
+    onResume: cb.onResume ? (at) => cb.onResume?.(c, at, turn) : undefined,
     onResetCredit: cb.onResetCredit,
-    onRetry: () => cb.onRetry(c, turn),
+    onRetry: retryOf(c, turn),
     onDismiss: dismiss,
     // The way taken is the page's own turn's (`limitTaken`): the turn's next lay-out and the chat drawn again offer
     // none either; a reload offers them again.
@@ -2408,11 +2413,11 @@ export function createTimeline(host, cb) {
         asked = flagOf(turn, ask);
         const dismiss = dismissOf(turn, v);
         if (!turn.shimDismissed)
-          v.shim = turn.facts?.limit && !sentOnce(turn)
+          v.shim = turn.facts?.limit && canResumeLimit(turn)
             ? limitShim(c, turn, "", dismiss)
             : ask
               ? askShim(c, turn, ask, w.message, dismiss)
-              : errorBanner(w.message, { detail: w.detail, failure: w.failure, onRetry: retryOf(c, turn), onSignIn: signInOf(turn), onDismiss: dismiss, kept: (keptOf(turn).banner ??= {}) });
+              : errorShim(c, turn, w, dismiss);
       }
       v.foot = wentOn(turn) ? null : footerEl(turn, footActs(c, turn, texts), asked);
       if (turn.status !== "error") whenNear(v.root, () => attachTree(turn, c.chainId || turn.rec?.memory?.chain, turn.n ?? turn.rec?.memory?.turn));
@@ -3191,6 +3196,14 @@ export function createTimeline(host, cb) {
       const v = view.get(turn);
       if (v) dropRewind(turn, v);
       if (!v || !owned(turn) || (turn.status === "error" && !turn.accountRecovery) || !(v.foot || turn.status === "waiting")) return;
+      if (turn.accountRecovery && turn.status === "error" && v.shim && !turn.shimDismissed) {
+        limitCards.delete(turn);
+        const detail = turn.reply?.errorDetail || turn.errorDetail || "";
+        const dismiss = dismissOf(turn, v);
+        v.shim = over(v.shim, turn.facts?.limit && canResumeLimit(turn)
+          ? limitShim(chat, turn, detail, dismiss)
+          : errorShim(chat, turn, bannerWords(turn, detail), dismiss));
+      }
       v.foot = over(v.foot, footerEl(turn, footActs(chat, turn, replyTextOf(turn.blocks || []))));
       layout(turn, v);
     },
@@ -3807,11 +3820,11 @@ export function createTimeline(host, cb) {
         asked = flagOf(turn, ask);
         const dismiss = dismissOf(turn, v);
         if (!turn.shimDismissed)
-          v.shim = turn.facts?.limit && !sentOnce(turn)
+          v.shim = turn.facts?.limit && canResumeLimit(turn)
             ? limitShim(chat, turn, live.reply?.errorDetail || turn.reply?.errorDetail || "", dismiss)
             : ask
               ? askShim(chat, turn, ask, w.message, dismiss)
-              : errorBanner(w.message, { detail: w.detail, failure: w.failure, onRetry: retryOf(chat, turn), onSignIn: signInOf(turn), onDismiss: dismiss, kept: (keptOf(turn).banner ??= {}) });
+              : errorShim(chat, turn, w, dismiss);
       }
       v.foot = footerEl(turn, footActs(chat, turn, texts), asked);
       // The tree card needs the record (for the archive's turn number) — fetched just above — and the chain. The

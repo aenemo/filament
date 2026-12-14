@@ -151,7 +151,10 @@ describe("the card on its surfaces", () => {
       doc.restore();
     }
     const timeline = readFileSync("src/ui/harness/conversation/timeline.js", "utf8");
-    assert.equal(timeline.split("errorBanner(w.message, { detail: w.detail, failure: w.failure,").length - 1, 2, "the live turn's banner and a redrawn one's");
+    assert.match(timeline, /const onRetry = retryOf\(c, turn\);\s+return errorBanner\(w.message, \{ detail: w.detail, failure: w.failure, onRetry,/);
+    assert.match(timeline, /: errorShim\(c, turn, w, dismiss\)/, "redrawn");
+    assert.match(timeline, /: errorShim\(chat, turn, w, dismiss\)/, "live");
+    assert.match(timeline, /: errorShim\(chat, turn, bannerWords\(turn, detail\), dismiss\)/, "receipt after the error");
     assert.match(timeline, /: \{ message: turn\.error, detail, failure: turn\.reply\?\.failure \|\| turn\.failure \|\| null \};/);
     assert.match(timeline, /\? \{ \.\.\.signedOutBanner\([^\n]*\), failure: null \}/, "a signed-out turn's words are a person's: no parts of the agent's line");
     assert.match(timeline, /const w = bannerWords\(turn, turn\.errorDetail \|\| ""\);/, "a redrawn turn's fold: what its facts kept");

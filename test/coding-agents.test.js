@@ -1129,7 +1129,9 @@ describe("a turn its agent's login refused", () => {
       detail: "not signed in",
     });
     const src = readFileSync(new URL("../src/ui/harness/conversation/timeline.js", import.meta.url), "utf8");
-    assert.equal(src.split("errorBanner(w.message, { detail: w.detail,").length - 1, 2);
+    assert.match(src, /errorBanner\(w.message, \{ detail: w.detail, failure: w.failure, onRetry, onSignIn: onRetry \? signInOf\(turn\) : undefined/);
+    assert.match(src, /errorShim\(c, turn, w, dismiss\)/);
+    assert.match(src, /errorShim\(chat, turn, w, dismiss\)/);
   });
 
   // (fails before: yes — AC3's drive, run 3: the Northwind account's login expired mid-drive, Claude saying "OAuth

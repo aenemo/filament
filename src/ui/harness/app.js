@@ -100,7 +100,7 @@ import { copyText } from "./lib/clipboard.js";
 import { crashNoticeOf, addressWithoutCrash, CRASH_NOTICE_MS } from "./lib/crash-notice.js";
 import { standInWords, threadHeadOf } from "./lib/thread-head.js";
 import { threadsWaiting } from "./lib/thread-letters.js";
-import { branchWords, compactionWords, compactionFacts, firstMessageName, fromAgentsWords, threadsLinked, pauseOf, keptToast, againOf, agentQueuesWords, agentTakesWords, placeName, rowMoment, forkTreeWords, steerForkOf, STEER_FORK_USAGE, steerForkRefusal, turnRecord } from "./lib/labels.js";
+import { branchWords, compactionWords, compactionFacts, firstMessageName, fromAgentsWords, threadsLinked, pauseOf, keptToast, againOf, sentOnce, canResumeLimit, agentQueuesWords, agentTakesWords, placeName, rowMoment, forkTreeWords, steerForkOf, STEER_FORK_USAGE, steerForkRefusal, turnRecord } from "./lib/labels.js";
 import { moveSheet } from "./move-sheet.js";
 import { stopReached, runToForce, forceOutcome } from "./lib/stops.js";
 import { watchLive, LIVE_QUIET_MS } from "./lib/live-watch.js";
@@ -1974,7 +1974,7 @@ async function continueOn(chat, turn, upstream) {
   void sent.then((s) => {
     if (s !== false) return;
     moved();
-    if (held != null && held > Date.now() && !chat.resume && !turn.shimDismissed) armResume(chat, held);
+    if (held != null && held > Date.now() && !chat.resume && !turn.shimDismissed && !sentOnce(turn)) armResume(chat, held, turn);
     transcript.limitBack(turn);
   });
   return true;
@@ -2477,26 +2477,37 @@ const LONGEST_WAIT = 2_147_483_647;
  * countdown in this tab only; null lets it go — its card's Cancel, which stops what holds it too (`holdResume`). The
  * chat's limit cards say it as it stands, and once it fires the way it took (`resumeTook`): each offers none again —
  * given back where its "continue" is refused.
- * @param {any} chat @param {number | null} at
+ * @param {any} chat @param {number | null} at @param {any} [source]
  */
-function armResume(chat, at) {
+function armResume(chat, at, source = chat.resume?.source) {
   if (at != null && viewOnlyPage()) return void toast(VIEW_ONLY_REFUSED, "err");
   if (at == null && chat.resume?.held) chat.resume.stop?.();
   if (chat.resume) window.clearTimeout(chat.resume.timer);
   chat.resume = null;
   if (at != null) {
     const wait = at - Date.now() + 1000;
+    const pending = { at, source, timer: 0 };
     const fire = () => {
+      if (chat.resume !== pending) return;
+      if (wait > LONGEST_WAIT) return armResume(chat, at, source);
       chat.resume = null;
+      if (source) {
+        const turn = chat.turns.find((/** @type {any} */ t) => t === source ||
+          (source.requestId && t.requestId === source.requestId) || (source.turnId != null && t.turnId === source.turnId));
+        if (!turn?.facts?.limit || turn.limitTaken || !canResumeLimit(turn) ||
+            (turn.accountRecovery && (chat.live || turn !== chat.turns.at(-1)))) return transcript.paintResume(chat);
+      }
       const here = chatOf(state.currentId) === chat && !chat.live;
       const took = resumeTook(chat, here ? "“continue” went at the reset" : "“continue” goes once this chat's turn ends");
+      if (!took.length) return;
       if (!here) return queueNext(chat, ["continue"], "The plan is free again — “continue” goes out when this turn ends");
       void sendOrQueue("continue", { ours: true }).then((sent) => {
         if (sent === false) resumeTook(chat, null, took);
         else if (sent === "queue") resumeTook(chat, "“continue” waits in this chat's queue", took);
       });
     };
-    chat.resume = { at, timer: window.setTimeout(wait > LONGEST_WAIT ? () => armResume(chat, at) : fire, Math.max(0, Math.min(LONGEST_WAIT, wait))) };
+    pending.timer = window.setTimeout(fire, Math.max(0, Math.min(LONGEST_WAIT, wait)));
+    chat.resume = pending;
   }
   transcript.paintResume(chat);
 }
@@ -2507,7 +2518,7 @@ function armResume(chat, at) {
  * it took. @param {any} chat @param {string | null} said
  * @param {any[]} [took]  the turns it took: by default, the chat's limit cards' not yet taken
  */
-function resumeTook(chat, said, took = (chat.turns || []).filter((/** @type {any} */ t) => t.facts?.limit && !t.limitTaken)) {
+function resumeTook(chat, said, took = (chat.turns || []).filter((/** @type {any} */ t) => t.facts?.limit && !t.limitTaken && canResumeLimit(t))) {
   for (const t of took) if (!t.limitTaken || t.limitTaken.by === "resume") t.limitTaken = said ? { by: "resume", said } : undefined;
   transcript.paintResume(chat);
   return took;
@@ -2520,7 +2531,7 @@ function resumeTook(chat, said, took = (chat.turns || []).filter((/** @type {any
 function holdResume(chat, stop = () => {}) {
   if (!chat.resume) return;
   window.clearTimeout(chat.resume.timer);
-  chat.resume = { at: chat.resume.at, timer: 0, held: true, stop };
+  chat.resume = { ...chat.resume, timer: 0, held: true, stop };
 }
 
 /**
@@ -3070,7 +3081,7 @@ const transcript = createTimeline(shell.convFrame, {
   onContinue: (chat, turn, upstream) => continueOn(chat, turn, upstream),
   onContinueCancel: (chat) => stopContinue(chat),
   resumeAt: (chat) => chat.resume?.at ?? null,
-  onResume: (chat, at) => armResume(chat, at),
+  onResume: (chat, at, turn) => armResume(chat, at, turn),
   onResetCredit: (upstream) => useResetCredit(upstream),
   // A turn its agent's login refused (HarnessV3-ACP AC3-7): signed in on the sheet, the turn goes again from it.
   onSignIn: (upstream, resend) => signInTo(upstream, { label: "Send again", run: resend }),
@@ -6191,6 +6202,7 @@ function switchHeard(chat, msg) {
       (msg.sourceTurn != null && t.turnId === msg.sourceTurn) || (msg.sourceRequest && t.requestId === msg.sourceRequest));
     if (turn) {
       takeAccountReceipt(turn, msg);
+      if (chat.resume?.source === turn) armResume(chat, null);
       transcript.drawFoot(turn);
     }
     return;
@@ -8961,6 +8973,7 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
       if (!away) toast(waitingToast(holder));
     } else {
       turn.reply = r.reply;
+      if (r.reply.errorBody?.error?.accountRecovery) takeAccountReceipt(turn, r.reply.errorBody.error);
       // When a card stopped it, as the left bar's Now says how long it has waited for you (`askedChats`).
       if (stoppedToAsk(r.reply)) turn.askedAt = Date.now();
       turn.cardKind = r.cardKind || turn.cardKind || null;

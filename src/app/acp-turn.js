@@ -6611,9 +6611,16 @@ export function createAcpTurn(deps) {
         // failed with its closing words, which the next turn reads as its reply (`modelTurnsOf`) and a fresh agent
         // session's seed carries. One that did nothing drops out, and Retry sends it again; a hang-up is no failure of
         // the turn. A sub-agent's conversation is the registry's.
+        const limited = !aborted && chatTurn && failure?.kind === "limit";
+        const paused = {
+          state: "paused", from: upstream.id, at: Date.now(),
+          reason: "Filament could not save a complete record of the work.",
+        };
+        let accountRecovery = limited && (acted || col.text) ? paused : null;
         if (!aborted && chatTurn && run.agent && mem?.prep?.turn) {
           try {
             const own = run.agent.archive();
+            if (limited && own.work.length) accountRecovery = paused;
             if (own.work.length) {
               const closing = closingWords();
               if (memory.archive?.putMessages) await memory.archive.putMessages(own.work).catch(() => {});
@@ -6621,16 +6628,25 @@ export function createAcpTurn(deps) {
               memory.archive?.mergeTurnMeta?.(mem.prep.turn, { failed: { at: Date.now(), cause: String(failed), ...(closing ? { text: closing } : {}) } });
               followCompaction(own, mem.prep);
             }
-            if (!stoppedNow() && (own.work.length || acted || col.text) && accountRoute?.interrupt(e, () => run.agent?.recoveryWork())) {
-              const work = accountRoute.work;
-              memory.archive?.mergeTurnMeta?.(mem.prep.turn, { accountRecovery: {
-                state: "paused", from: upstream.id, at: Date.now(), tools: work?.completed.length || 0,
+            if (accountRecovery) {
+              const interruption = stoppedNow() ? null : accountRoute?.prepareInterruption(e, () => run.agent?.recoveryWork());
+              const work = interruption?.work;
+              const receipt = {
+                ...paused, ...(!accountRoute ? { manual: true } : {}), tools: work?.completed.length || 0,
                 commands: work?.commands || 0, files: work?.files.length || 0,
-                reason: work?.reason || "The plan limit interrupted work. Review progress before continuing.",
-              } });
+                reason: work?.reason || "A limit interrupted work. Review progress before continuing.",
+              };
+              if (memory.archive?.mergeTurnMeta?.(mem.prep.turn, { accountRecovery: receipt })?.accountRecovery) {
+                accountRecovery = receipt;
+                interruption?.commit();
+              }
             }
           } catch (/** @type {any} */ err) {
             log("warn", `${rec.id} the failed turn's work was not kept: ${err.message}`);
+            if (accountRecovery) {
+              try { memory.archive?.mergeTurnMeta?.(mem.prep.turn, { accountRecovery }); }
+              catch { log("warn", `${rec.id} the interruption could not be recorded`); }
+            }
           }
         }
         const status = unavailable ? 400 : 502;
@@ -6639,10 +6655,10 @@ export function createAcpTurn(deps) {
           sendJson(
             res,
             status,
-            detail ? { ...body, error: { ...body.error, detail } } : body,
+            detail || accountRecovery ? { ...body, error: { ...body.error, ...(detail ? { detail } : {}), ...(accountRecovery ? { accountRecovery } : {}) } } : body,
             unavailable || failure?.retryable === false ? { ...wire.extra, "x-should-retry": "false" } : wire.extra,
           );
-        } else wire.endWithError(failed, detail, null, unavailable);
+        } else wire.endWithError(failed, detail, null, unavailable, accountRecovery);
         // What the agent reported the turn spent before it failed stays on the record, as a finished turn's does: its
         // tokens and its figure, and the models that counted them (`factsOf`). A turn that failed after real model calls
         // is in the chat's spend, its /cost and its cache line — its newest model call the session's last request, as a

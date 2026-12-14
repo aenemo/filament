@@ -2917,6 +2917,10 @@ const wakeOf = (turn) =>
  */
 export const sentOnce = (turn) => !!turn.accountRecovery || !!turn.accountRecoveryOf || !!turn.opening || (!!turn.watched && !wakeOf(turn));
 
+/** @param {any} turn */
+export const canResumeLimit = (turn) => !sentOnce(turn) || (turn.accountRecovery?.manual === true &&
+  turn.accountRecovery.state === "paused" && !turn.accountRecoveryOf && !turn.opening && !turn.watched);
+
 /**
  * The whole message a way on sends again for a turn — Retry, Compact and send, Send as it is, Don't ask again, Switch
  * and send, Continue on: its words (`wordsAgain`) and what went with them. A turn this page sent keeps the composer's

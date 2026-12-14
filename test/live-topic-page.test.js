@@ -26,7 +26,7 @@ import { ownLast } from "../src/ui/harness/lib/agent-words.js";
 import * as history from "../src/ui/harness/conversation/history.js";
 import { attachmentBlock } from "../src/ui/harness/composer/attachments.js";
 import { awayBack, awayNext, queueAdd, queueState, queuedAnswer, queuedFiles, queuedOverrules, queuedText, queuedVia } from "../src/ui/harness/composer/queue.js";
-import { againOf, steerForkOf, steerForkRefusal, STEER_FORK_USAGE } from "../src/ui/harness/lib/labels.js";
+import { againOf, sentOnce, canResumeLimit, steerForkOf, steerForkRefusal, STEER_FORK_USAGE } from "../src/ui/harness/lib/labels.js";
 import { isClientView } from "../src/ui/harness/widgets/compaction.js";
 import { switchWay } from "../src/ui/lib/card-picks.js";
 import { stubDocument } from "./helpers/dom-stub.js";
@@ -1277,6 +1277,7 @@ describe("a message that waits for a running turn", () => {
       chatOf: (/** @type {string} */ id) => (id === "t1" ? chat : null),
       toast: (/** @type {string} */ w) => void toasts.push(w),
       modelOn: () => "claude2/opus",
+      sentOnce, canResumeLimit,
       againOf: (/** @type {any} */ t) => ({ text: t.userText || "", attachments: [] }),
       writeSessionSettings: (/** @type {any} */ _c, /** @type {any} */ _change, /** @type {any} */ o) => (writes.push(1), page.write(o)),
       sendAgain: (/** @type {any} */ _c, /** @type {any} */ _t, /** @type {any} */ o) => page.send(o),
@@ -1359,6 +1360,57 @@ describe("a message that waits for a running turn", () => {
     assert.deepEqual([p.chat.resume ?? null, !!p.chat.continuing], [null, false]);
     p.page.write = async () => true;
     assert.equal(await p.continueOn(p.chat, { userText: "go on" }, "claude2"), true, "the next Continue on goes");
+  });
+
+  for (const event of ["paused", "continued", "reloaded", "removed"]) {
+    test("a reset countdown cannot replay a turn whose work was " + event, () => {
+      const sent = [];
+      const p = resumePage({ sendOrQueue: async (text) => sent.push(text) });
+      const limit = { freeAt: Date.now() + 60_000 };
+      const other = { facts: { limit }, requestId: "old" };
+      const source = { facts: { limit }, requestId: "source" };
+      p.chat.turns = [other, source];
+      p.armResume(p.chat, limit.freeAt, source);
+      assert.ok(p.timers.length);
+      if (event === "removed") p.chat.turns.pop();
+      else {
+        if (event === "reloaded") p.chat.turns[1] = { ...source };
+        p.chat.turns[1].accountRecovery = { state: event === "continued" ? event : "paused" };
+      }
+      p.timers[0].f();
+      assert.deepEqual(sent, []);
+      assert.equal(p.chat.resume, null);
+      assert.ok(!("limitTaken" in other));
+    });
+  }
+
+  test("a manual limit can send one explicit continue at reset, never the original message", () => {
+    const sent = [];
+    const p = resumePage({ sendOrQueue: async (text) => sent.push(text) });
+    const limit = { freeAt: Date.now() + 60_000 };
+    const source = { facts: { limit }, userText: "make an edit", accountRecovery: { state: "paused", manual: true } };
+    assert.equal(againOf(source).once, true);
+    p.chat.turns = [source];
+    p.armResume(p.chat, limit.freeAt, source);
+    p.timers[0].f();
+    p.timers[0].f();
+    assert.deepEqual(sent, ["continue"]);
+  });
+
+  test("a valid countdown ignores an earlier recovered turn and a cancelled timer cannot supersede it", () => {
+    const sent = [];
+    const p = resumePage({ sendOrQueue: async (text) => sent.push(text) });
+    const limit = { freeAt: Date.now() + 60_000 };
+    const earlier = { facts: { limit }, accountRecoveryOf: 8 };
+    const source = { facts: { limit }, requestId: "ok" };
+    p.chat.turns = [earlier, source];
+    p.armResume(p.chat, limit.freeAt, source);
+    p.armResume(p.chat, limit.freeAt + 5, source);
+    p.timers[0].f();
+    assert.deepEqual(sent, []);
+    p.timers[1].f();
+    assert.deepEqual(sent, ["continue"]);
+    assert.ok(!("limitTaken" in earlier));
   });
 
   // (fails before: yes — the countdown's fire took no way: the chat's limit card stayed as it was, null, its ways live

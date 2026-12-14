@@ -16,6 +16,7 @@ import { defaultsOf, RULES } from "../src/core/schema.js";
 import { createAgentAccounts } from "../src/services/agent-accounts.js";
 import { goalBlockText, newGoal } from "../src/services/memory/goal.js";
 import { Sink } from "../src/memory-import.js";
+import { createAnthropicAccumulator } from "../src/ui/harness/lib/stream.js";
 import { alternativesOf } from "../src/ui/lib/accounts.js";
 import { FIXTURES, parseSse, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
@@ -111,7 +112,7 @@ async function chat(t, scenario) {
         const id = "codex-" + slug;
         const home = join(root, id);
         mkdirSync(home);
-        writeFileSync(join(home, "fake-auth.json"), JSON.stringify({ email: slug + "@example.com" }));
+        writeFileSync(join(home, "fake-auth.json"), JSON.stringify(i && scenario.metered ? { OPENAI_API_KEY: "fixture" } : { email: slug + "@example.com" }));
         const env = {
           FAKE_CODEX_SIGNED_OUT: "home",
           ...(scenario.blocked && i ? { CODEX_HOME: home } : {}),
@@ -179,6 +180,14 @@ for (const scenario of [
       if (scenario.serves) assert.equal(rec.failover.servedBy, "codex-work");
     } else assert.equal(rec.failover, undefined, "no backup was attempted, even one that failed before its prompt");
     if (!scenario.serves) assert.equal(rec.failure?.kind, "limit");
+    const partial = scenario.text === "~fail-tool" || scenario.text === "~fail-spent";
+    const receipt = parseSse(stream).find((f) => f.event === "error")?.data.error?.accountRecovery;
+    assert.equal(receipt?.state, partial ? "paused" : undefined);
+    if (partial) {
+      const tr = await (await app.api("/api/sessions/" + id + "/transcript?work=0")).json();
+      assert.deepEqual(tr.turns[0].accountRecovery, receipt);
+      assert.equal(receipt.manual, true);
+    }
     assert.deepEqual(events.filter((e) => e.type === "tool-end").map((e) => [e.id, e.ok]), scenario.text === "~fail-tool" ? [["cmd_before_limit", true]] : []);
     assert.equal(rec.acp.account.email, owner + "@example.com");
     const attempts = /** @type {any} */ (app.app).usage.records.filter((r) => r.parentRequest === request);
@@ -189,6 +198,40 @@ for (const scenario of [
     );
   });
 }
+
+for (const part of ["work", "receipt"]) test("a failed " + part + " save cannot restart an interrupted request", async (t) => {
+  const { app, id, logs } = await chat(t, { confirm: false, order: priority, backup: true, failover: true });
+  await (await app.api("/api/models?all=1&refresh=1")).text();
+  const a = app.app.memory.archive;
+  assert.ok(a);
+  let failed = false;
+  const save = a.mergeTurnMeta.bind(a);
+  if (part === "work") t.mock.method(a, "addWork", () => {
+    failed = true;
+    throw new Error("simulated write failure");
+  });
+  else t.mock.method(a, "mergeTurnMeta", (turn, patch) => {
+    if (!failed && patch?.accountRecovery) {
+      failed = true;
+      throw new Error("simulated receipt failure");
+    }
+    return save(turn, patch);
+  });
+  const response = await app.api("/api/sessions/" + id + "/turns", { method: "POST", body: {
+    content: "~fail-read check", stream: true, runEvents: true,
+    settingsPatch: { model: { accountPriority: "codex", accountRecovery: true } },
+  } });
+  const receipt = parseSse(await response.text()).find((f) => f.event === "error")?.data.error?.accountRecovery;
+  assert.equal(failed, true);
+  assert.equal(receipt?.state, "paused");
+  assert.match(receipt.reason, /could not save/i);
+  const row = await until(() => {
+    const first = a.turnBodies(id)[0];
+    return first?.meta?.settingsHash && first;
+  }, "failed turn archived");
+  assert.deepEqual(row.meta.accountRecovery, receipt);
+  assert.deepEqual(promptCounts(logs), [1, 0]);
+});
 
 const priority = ["codex-personal", "codex-work"];
 const promptCounts = (logs) => logs.map((path) => !existsSync(path) ? 0 : readFileSync(path, "utf8").trim().split("\n").filter((line) => JSON.parse(line).what === "prompt").length);
@@ -847,6 +890,9 @@ for (const scenario of [
   assert.ok(first.meta.failed);
   assert.ok(first.work.length);
   assert.ok(first.meta.accountRecovery, "the interruption must be recorded");
+  const acc = createAnthropicAccumulator();
+  for (const frame of parseSse(stream)) acc.push(frame.data);
+  assert.equal(acc.reply.errorBody?.error?.accountRecovery?.state, "paused", "even before the transcript or switch event arrives");
   if (scenario.pause) {
     if (scenario.noSeed) await until(() => /history/i.test(turns()[0].meta.accountRecovery.reason) || turns().length > 1, "the backup history decision");
     assert.equal(turns().length, 1);
@@ -1154,6 +1200,37 @@ describe("Automatic in the message box", { skip: chromeSkip }, () => {
   const { page, send, type } = chromePage("<body>Ready</body>", "document.body?.innerText === 'Ready'");
   const visible = (expr, what) => until(() => page(expr).catch(() => false), what);
 
+  for (const automatic of [false, true]) test("an interrupted tool call has no replay actions " + (automatic ? "after a handoff" : "while waiting for reset"), async (t) => {
+    const { app, id, logs } = await chat(t, {
+      order: priority, spent: automatic ? [] : [priority[0]], failover: true, backup: true, confirm: false,
+    });
+    await (await app.api("/api/models?all=1&refresh=1")).text();
+    if (automatic) {
+      const settings = await app.api("/api/sessions/" + id + "/settings", {
+        method: "PATCH", body: { patch: { model: { accountPriority: "codex", accountRecovery: true } } },
+      });
+      assert.equal(settings.status, 200, await settings.text());
+    }
+    await send("Page.navigate", { url: app.url + "/ui/harness.html#/task/" + id });
+    const model = automatic ? "Automatic" : "Astra";
+    await visible("document.querySelector('.model-chip')?.innerText.includes(" + JSON.stringify(model) + ")", "model ready");
+    await page("document.querySelector('.composer-input').focus()");
+    await type(automatic ? "~fail-read examine amber" : "~fail-tool examine amber");
+    await page("document.querySelector('.composer-bar .send').click()");
+    const status = automatic ? "Continued on codex-work" : "Paused on codex-personal";
+    for (const reload of [false, true]) {
+      if (reload) {
+        await page("window.beforeReload = true");
+        await send("Page.reload");
+      }
+      await visible("!window.beforeReload && document.body.innerText.includes(" + JSON.stringify(status) + ")", status);
+      if (!automatic) await visible("document.body.innerText.includes('Resume at')", "resume without replay");
+      assert.equal(await page("!!document.querySelector('.f-retry,.a-retry')"), false);
+      assert.doesNotMatch(await page("document.body.innerText"), /Retry|Switch to|Continue on/);
+      assert.deepEqual(promptCounts(logs), [1, automatic ? 1 : 0]);
+    }
+  });
+
   for (const away of [false, true]) test("an unavailable order keeps the draft and file " + (away ? "after switching chats" : "while typing"), async (t) => {
     const { app, id, logs, project } = await chat(t, { order: priority, spent: priority, failover: true, backup: true });
     const settings = await app.api("/api/sessions/" + id + "/settings", {
@@ -1219,6 +1296,50 @@ describe("Automatic in the message box", { skip: chromeSkip }, () => {
     assert.equal(await page("document.querySelectorAll('.att-name').length"), 0);
     assert.deepEqual(promptCounts(logs), [0, 0]);
   });
+});
+
+for (const how of ["revoked", "expired"]) test("a metered backup checks permission before its first prompt if approval is " + how, async (t) => {
+  const clock = Date.now;
+  let offset = 0;
+  if (how === "expired") t.mock.method(Date, "now", () => clock() + offset);
+  const { app, id, logs, gate, calls } = await chat(t, { order: priority, backup: true, failover: true, spent: [priority[0]], metered: true, holdBackup: true });
+  await (await app.api("/api/models?all=1&refresh=1")).text();
+  const pay = "/api/agent-accounts/" + priority[1] + "/payment";
+  const read = async () => (await (await app.api("/api/agent-accounts")).json()).agents.find((r) => r.upstream === priority[1]).priority.payment;
+  const send = () => app.api("/api/sessions/" + id + "/turns", { method: "POST", body: {
+    content: "start", stream: true, runEvents: true, settingsPatch: { model: { accountPriority: "codex" } },
+  } });
+  const denied = await send();
+  assert.equal(denied.status, 409);
+  assert.equal((await denied.json()).accountUnavailable, true);
+  assert.deepEqual(promptCounts(logs), [0, 0]);
+  const enable = async () => {
+    const { review } = await read();
+    const result = await app.api(pay, { method: "POST", body: { review, durationMs: 60_000, billing: "metered", uncapped: true } });
+    assert.equal(result.status, 200, await result.clone().text());
+  };
+  await enable();
+  const pending = send();
+  try {
+    await until(() => existsSync(calls) && readFileSync(calls, "utf8").includes('"thread/start"'), "the backup thread opens");
+    if (how === "expired") offset = 60_000;
+    else assert.equal((await app.api(pay, { method: "DELETE" })).status, 200);
+    assert.equal((await read()).until, null);
+  } finally {
+    writeFileSync(gate, "");
+  }
+  const paused = await pending;
+  assert.equal(paused.status, 400);
+  assert.match((await paused.json()).error.message, /approval is required/i);
+  assert.deepEqual(promptCounts(logs), [0, 0]);
+  await enable();
+  const done = await send();
+  const stream = await done.text();
+  assert.equal(done.status, 200, stream.slice(-500));
+  assert.match(stream, /event: message_stop/);
+  assert.deepEqual(promptCounts(logs), [0, 1]);
+  const transcript = await (await app.api("/api/sessions/" + id + "/transcript?work=0")).json();
+  assert.deepEqual(transcript.turns.map((turn) => [turn.n, turn.accountChoice?.upstream, turn.accountChoice?.billing]), [[1, priority[1], "metered"]]);
 });
 
 test("payment approval needs the current account review and explicit uncapped consent, and can be revoked", async (t) => {

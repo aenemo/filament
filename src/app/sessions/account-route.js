@@ -186,13 +186,18 @@ export function createAccountRoutes({ read, fresh, refresh, payments }) {
       },
       get interrupted() { return interrupted; },
       get work() { return work; },
-      interrupt(e, evidence) {
+      prepareInterruption(e, evidence) {
         const book = read();
         const active = book.account(picked.upstream);
-        if (!prompts || !sameIdentity(identity, active?.identity) || !quotaRefusal(e, active, place.sent, book.now)) return false;
-        interrupted = [...tried, { upstream: picked.upstream, identity }];
-        work = evidence();
-        return true;
+        if (!prompts || !sameIdentity(identity, active?.identity) || !quotaRefusal(e, active, place.sent, book.now)) return null;
+        const proof = evidence();
+        return {
+          work: proof,
+          commit() {
+            interrupted = [...tried, { upstream: picked.upstream, identity }];
+            work = proof;
+          },
+        };
       },
       async handOn(e) {
         if (prompts !== 1 || !migrate || !route.more || problem()) return false;

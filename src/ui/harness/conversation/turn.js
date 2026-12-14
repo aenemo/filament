@@ -1217,6 +1217,7 @@ export function footerEl(turn, cb, asked = false) {
     ].filter(Boolean).join(" · ")) : null,
     recovery ? h("span", { class: recovery.state === "continued" ? "a-flag" : "a-flag warn" },
       recovery.state === "continued" ? `Continued on ${recovery.to} in turn ${recovery.turn}.` :
+        recovery.manual ? `Paused on ${recovery.from}. Review the work and continue with only what remains.` :
         `Paused on ${recovery.from}.${progress} ${recovery.reason} Review the work, choose an account in the model picker and send a new message with what remains.`) : null,
     ...warn.filter((s) => !(failed && s.id === "errors")).map((s) => h("span", { class: `a-flag ${s.tone}`, title: s.title }, s.text)),
     // The cut words only while facts are absent — factsLine carries the cut as its own warning segment once the
