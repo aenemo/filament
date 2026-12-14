@@ -323,10 +323,10 @@ export function dedupeResults(messages, turnOf) {
 
 /**
  * Leave the newest `keepRecent` eligible results intact. At the line, clear only enough to fit.
- * Overflow uses the whole eligible set for its one retry.
- * @param {any[]} messages @param {{ keepRecent?: number, fits?: (messages: any[]) => boolean }} [o]
+ * Overflow also keeps every result from the newest round, including large parallel batches.
+ * @param {any[]} messages @param {{ keepRecent?: number, keepFrom?: number, fits?: (messages: any[]) => boolean }} [o]
  */
-export function clearResults(messages, { keepRecent = 5, fits } = {}) {
+export function clearResults(messages, { keepRecent = 5, keepFrom = messages.length, fits } = {}) {
   const names = toolNames(messages);
   /** @type {{ mi: number, bi: number }[]} */
   const eligible = [];
@@ -340,7 +340,7 @@ export function clearResults(messages, { keepRecent = 5, fits } = {}) {
       eligible.push({ mi, bi });
     });
   });
-  const clear = eligible.slice(0, Math.max(0, eligible.length - Math.max(0, keepRecent)));
+  const clear = eligible.slice(0, Math.max(0, eligible.length - Math.max(0, keepRecent))).filter(r => r.mi < keepFrom);
   if (!clear.length) return { messages, cleared: 0 };
   const take = (/** @type {number} */ n) => {
     const out = messages.slice();

@@ -2093,7 +2093,7 @@ async function loopTurn(a, ctl) {
     firstWhole = toRound + 1;
     const after = measureConvo(compactArg);
     const shown = back ? back.files.filter((f) => f.shown).length : 0;
-    notes.push(`agent: compacted rounds ${fromRound}–${toRound} of this turn ${door === "manual" ? "on the developer's request" : "at the compaction line"}${local ? `, folded without a model: ${local.reason}` : got.by ? `, summarized by ${got.by}` : ""}${shown ? `, ${shown} file${shown === 1 ? "" : "s"} brought back after it` : ""}${unbound ? `, ${unboundWords(unbound)} of the kept rounds left out` : ""} (${before.toLocaleString()} → ${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from the summary`);
+    notes.push(`agent: compacted rounds ${fromRound}–${toRound} of this turn ${door === "overflow" ? "after a size refusal" : door === "manual" ? "on the developer's request" : "at the compaction line"}${local ? `, folded without a model: ${local.reason}` : got.by ? `, summarized by ${got.by}` : ""}${shown ? `, ${shown} file${shown === 1 ? "" : "s"} brought back after it` : ""}${unbound ? `, ${unboundWords(unbound)} of the kept rounds left out` : ""} (${before.toLocaleString()} → ${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from the summary`);
     const attached = back?.text || sealedNow.length ? { shown, named: back ? back.files.length - shown : 0, plan: !!back?.plan, ...(back?.graph ? { graph: true } : {}), ...(back?.open ? { open: back.open } : {}), ...(sealedNow.length ? { envelopes: sealedNow.map((e) => e.n) } : {}) } : null;
     // The summary goes on the run's log too: a reader beside the turn starts from it (core/run-work.js `newestCompaction`).
     finish({ type: "compaction", round, fromRound, toRound, tokensBefore: before, tokensAfter: after, summary, ...(local ? { method: "fold", reason: local.reason, costUsd: 0 } : {}), ...(got.refusal ? { refusal: got.refusal } : {}), ...(fallback ? { fallback } : {}), ...(got.by ? { by: got.by } : {}), ...(got.fork ? { fork: true } : {}), ...(door === "manual" ? { manual: true } : {}), ...(attached ? { attached } : {}) });
@@ -2160,6 +2160,13 @@ async function loopTurn(a, ctl) {
     return { keep: ready(most) ? keep : null, earlier };
   };
 
+  const rememberCleared = (c, older, messages) => {
+    if (!c.keepRounds) return;
+    messages.forEach((m, i) => {
+      if (m !== older[i]) beforeClear.set(m, beforeClear.get(older[i]) || older[i]);
+    });
+  };
+
   /** Clear older results only, preserving all calls and answers of the newest round. @param {any} c */
   const clearOlder = (c) => {
     const start = headed ? workFrom + 2 : workFrom;
@@ -2177,9 +2184,7 @@ async function loopTurn(a, ctl) {
       },
     });
     if (!cleared) return 0;
-    if (c.keepRounds) messages.forEach((m, i) => {
-      if (m !== older[i]) beforeClear.set(m, beforeClear.get(older[i]) || older[i]);
-    });
+    rememberCleared(c, older, messages);
     convo.splice(start, older.length, ...messages);
     toldHere.clear();
     unbindThinking(convo, start + firstChange(older, messages));
@@ -2263,20 +2268,20 @@ async function loopTurn(a, ctl) {
     if (history === "compacted" || work === "compacted") standAgain(held);
     return history;
   };
-  /** What gives way ahead of the turn's own messages, in the record's words. @param {any} c  the loop's compaction config */
-  const foldWithoutWriter = async (c, held, started) => {
+  const foldWithoutWriter = async (c, held, started, overflow = false) => {
     const pastWindow = c.window > 0 && held > c.window;
-    const reason = roundsBlocked(c) ? "the writer declined the summary" :
+    const reason = overflow ? "the provider refused the request for size" : roundsBlocked(c) ? "the writer declined the summary" :
       failedAttempts >= 2 ? "the writer failed twice" : pastWindow ? "the next request would exceed the context window" : "";
     if (!reason) return "little";
     const before = standing();
-    const fold = (/** @type {number} */ keep) => compactWork(keep, c, "line", null, { reason, started });
-    const trial = pastWindow ? "little" : await fold(KEEP_ROUNDS);
+    const fold = (/** @type {number} */ keep) => compactWork(keep, c, overflow ? "overflow" : "line", null, { reason, started });
+    const trial = overflow || pastWindow ? "little" : await fold(KEEP_ROUNDS);
     const done = trial === "little" ? await fold(1) : trial;
     if (done === "compacted") standAgain(before);
     return done;
   };
 
+  /** What gives way ahead of the turn's own messages, in the record's words. @param {any} c  the loop's compaction config */
   const earlierWords = (c) => (c?.self ? "its earlier exchanges" : "the earlier turns");
   /**
    * What ended while a summary was written — a fold of the turn's rounds, or the earlier turns giving way — told now,
@@ -4111,24 +4116,33 @@ async function loopTurn(a, ctl) {
       if (a.compact && !overflowRetried && thinking === "" && text === "" && detectOverflow(failure)) {
         overflowRetried = true;
         // A side agent clears no results: it compacts by itself, all of its work in one summary.
-        const cleared = a.compact.self ? { cleared: 0, messages: convo } : clearResults(convo, { keepRecent: 5 });
+        const cleared = a.compact.self ? { cleared: 0, messages: convo } : clearResults(convo, {
+          keepRecent: 5, keepFrom: Math.max(workFrom, convo.findLastIndex(m => m.role === "assistant")),
+        });
         if (cleared.cleared) {
           const was = convo.slice();
+          rememberCleared(a.compact, was, cleared.messages);
           convo.splice(0, convo.length, ...cleared.messages);
           toldHere.clear();
           unbindThinking(convo, firstChange(was, convo));
         }
         // The provider rejected a request our estimate allowed. Check the new size after history
         // gives way so the one retry can keep this turn whole without paying for another summary.
-        const made = earlierIsBigger(a.compact) ? await makeRoom(a.compact, measureConvo(a.compact), "overflow", null, true) : "none";
+        const earlier = earlierIsBigger(a.compact);
+        const made = earlier ? await makeRoom(a.compact, measureConvo(a.compact), "overflow", null, true) : "none";
         if (made === "cut") return endCut();
         const under = made === "compacted" && a.compact.usable > 0 && measureConvo(a.compact) < a.compact.usable;
         const second = under ? "little" : await foldWork(a.compact, "overflow");
         if (second === "cut") return endCut();
+        const fallback = !under && second !== "compacted"
+          ? await foldWithoutWriter(a.compact, measureConvo(a.compact), earlier || second === "empty", true)
+          : "little";
+        if (fallback === "cut") return endCut();
         const landed = measureConvo(a.compact);
-        const folded = second === "compacted";
-        notes.push(`agent: round ${round} was refused for size (${failure.slice(0, 120)}) — retrying once${cleared.cleared ? `, after clearing ${cleared.cleared} old tool result${cleared.cleared === 1 ? "" : "s"}` : ""}${made === "compacted" ? `, after ${earlierWords(a.compact)} gave way` : ""}${folded ? " and summarizing the oldest rounds into one" : ""} (≈${landed.toLocaleString()} tokens estimated)`);
-        emit({ type: "compaction", round, why: "overflow-refusal", cleared: cleared.cleared, folded });
+        const local = fallback === "compacted";
+        const folded = second === "compacted" || local;
+        notes.push(`agent: round ${round} was refused for size (${failure.slice(0, 120)}) — retrying once${cleared.cleared ? `, after clearing ${cleared.cleared} old tool result${cleared.cleared === 1 ? "" : "s"}` : ""}${made === "compacted" ? `, after ${earlierWords(a.compact)} gave way` : ""}${local ? ", older rounds folded without a model" : folded ? " and summarizing the oldest rounds into one" : ""} (≈${landed.toLocaleString()} tokens estimated)`);
+        emit({ type: "compaction", round, why: "overflow-refusal", cleared: cleared.cleared, folded, ...(local ? { local } : {}) });
         const ended = await sendAgain();
         if (ended) return ended;
       }

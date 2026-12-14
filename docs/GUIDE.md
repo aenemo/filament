@@ -8985,6 +8985,8 @@ newest round stay intact. If that cannot get below the line, Filament folds olde
 writer declines or two attempts fail. It also tries this before stopping at the model's window. This fold costs
 nothing. It keeps the replies and a short line for each call. When the original rounds are saved, the fold
 includes a `filament_recall` pointer. If even the newest work cannot fit, the turn stops before sending.
+If a provider rejects a request for size, Filament tries to make room before its one retry. It can fold
+older rounds locally when no writer can summarize them.
 `filament chat` reports these changes on stderr so the reply stays usable on stdout.
 
 The composer holds small **instruments**, each a live figure that opens a popover with the details:

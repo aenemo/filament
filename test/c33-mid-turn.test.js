@@ -207,6 +207,7 @@ test("resuming covers the original request and finished tools, up to the call aw
 test("a local fold names its reason and keeps the figures on the row", () => {
   const e = { method: "fold", fromRound: 2, toRound: 16, reason: "the writer failed twice", tokensBefore: 127000, tokensAfter: 50000 };
   assert.match(roundCompactingWords(e), /Folding older rounds without a model/);
+  assert.match(roundCompactionWords({ why: "overflow-refusal", folded: true, local: true }), /folded without a model before the retry/);
   for (const show of [roundCompactionWords, compactionWords]) assert.match(show(e), /rounds 2–16 folded without a model: the writer failed twice · 127k → 50k/);
 });
 

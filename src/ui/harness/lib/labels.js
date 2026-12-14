@@ -2129,7 +2129,7 @@ export function roundCompactionWords(/** @type {any} */ e) {
   if ((e.result === "empty" || e.result === "refused") && e.error) return `⌁ No summary was written. ${e.error}`;
   if (e.stoodDown) return "⌁ Folding this turn's steps left the chat past its line: the earlier turns hold the rest. Compacting stands down for the rest of this turn — your next message makes room in the whole chat";
   // The loop's own compaction writes one summary of the older rounds: said as a summary, never a fold (U3, UX-4).
-  if (e.why === "overflow-refusal") return `⌁ The provider refused the request's size — ${Number(e.cleared) || 0} older result${Number(e.cleared) === 1 ? "" : "s"} cleared${e.folded ? " and older rounds summarized into one" : ""} before the retry`;
+  if (e.why === "overflow-refusal") return `⌁ The provider refused the request's size — ${Number(e.cleared) || 0} older result${Number(e.cleared) === 1 ? "" : "s"} cleared${e.local ? " and older rounds folded without a model" : e.folded ? " and older rounds summarized into one" : ""} before the retry`;
   if (e.manual && e.result === "little") return "⌁ Compact asked — this turn has too little finished work to summarize yet; nothing was summarized";
   if (e.manual && e.result === "empty") return "⌁ Compact asked — the summarizer came back empty, so nothing was summarized";
   if (e.result === "empty") return "⌁ Compacting at the line — the summarizer came back empty, so nothing was summarized and the turn went on as it was";

@@ -713,6 +713,57 @@ test("the overflow recovery after a fold folds whole rounds, the newest kept, be
 
 // (fails before: yes — the fold's rounds were read off the loop's counter, which at the overflow door had the refused
 // round already: a fold of round 1 said rounds 1–2)
+test("a size refusal leaves all the newest round's parallel reads whole", async () => {
+  let calls = 0;
+  const out = await runAgentTurn(args({
+    call: async () => {
+      if (++calls === 1) return reply([toolUse("old", "read", { path: "old" })]);
+      if (calls === 2) return reply(Array.from({ length: 7 }, (_, i) => toolUse("r" + i, "read", { path: "f" + i })));
+      if (calls === 3) return TOO_LONG;
+      return reply([{ type: "text", text: "done" }]);
+    },
+    compact: { ...writer([]), blockedWriter: () => true },
+    runHand: async () => sizedText(700),
+  }));
+  assert.equal(out.status, "done");
+  assert.equal(out.work.at(-1).content.filter(b => b.content === sizedText(700)).length, 7);
+});
+
+for (const blocked of [true, false]) test(`size refusal folds before the one retry when the writer is ${blocked ? "blocked" : "unavailable"}`, async () => {
+  const events = /** @type {any[]} */ ([]);
+  const saved = /** @type {string[]} */ ([]);
+  const bodies = /** @type {any[]} */ ([]);
+  const n = blocked ? 5 : 8;
+  let attempts = 0;
+  const out = await runAgentTurn(args({
+    call: async ({ body }) => {
+      const call = bodies.push(structuredClone(body));
+      if (call <= n) return reply([toolUse("r" + call, "read", { path: "f" + call })]);
+      return answered(body).length > 1 ? TOO_LONG : reply([{ type: "text", text: "done" }]);
+    },
+    runHand: async () => "original result " + sizedText(500),
+    compact: { ...writer([]), blockedWriter: () => blocked,
+      keepRounds: async text => { saved.push(text); return "87654321"; },
+      summarize: async () => { attempts++; throw new Error("no writer"); } },
+    onEvent: e => { if (e.type === "compaction") events.push(e); },
+  }));
+  assert.equal(out.status, "done");
+  assert.equal(attempts, blocked ? 0 : 1);
+  assert.equal(bodies.length, n + 2);
+  assert.deepEqual(answered(bodies.at(-1)), ["r" + n]);
+  assert.deepEqual(foldedRounds(events), [[1, n - 1]]);
+  assert.match(events.find(e => e.method === "fold").reason, /provider refused/);
+  const recovery = events.find(e => e.why === "overflow-refusal");
+  assert.equal(recovery.cleared, n - 5);
+  assert.equal(recovery.folded, true);
+  assert.equal(recovery.local, true);
+  assert.match(out.notes.join(" "), /retrying once.*folded without a model/);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].split("original result ").length - 1, n - 1);
+  assert.ok(!saved[0].includes(CLEARED_TEXT));
+  assert.equal(archived(out), null);
+});
+
 test("a fold at the overflow door names the rounds it took, not the one refused", async () => {
   /** @type {any[]} */ const bodies = [];
   /** @type {any[]} */ const events = [];

@@ -31,7 +31,7 @@ export function compactionWords(e) {
   if (e?.why === "overflow-refusal") {
     const how = [
       e.cleared ? `clearing ${e.cleared} old tool result${e.cleared === 1 ? "" : "s"}` : null,
-      e.folded ? "summarizing the oldest rounds into one" : null,
+      e.local ? "folding the oldest rounds without a model" : e.folded ? "summarizing the oldest rounds into one" : null,
     ].filter(Boolean);
     return `The provider refused a round for size — retried once${how.length ? ` after ${how.join(" and ")}` : ", with nothing to clear or summarize"}.`;
   }

@@ -117,6 +117,7 @@ describe("Step 4: the run card's, the live turn's and the window's words", () =>
     assert.equal(compactionWords({ type: "compaction", fromRound: 3, toRound: 7, tokensBefore: 180_000, tokensAfter: 22_000, fork: true }), "Compacted rounds 3–7 into a summary written from the warm cache (~180k → ~22k tok).");
     assert.match(compactionWords({ type: "compaction", stoodDown: true }), /standing down for the rest of this turn/);
     assert.equal(compactionWords({ type: "compaction", why: "overflow-refusal", cleared: 4, folded: true }), "The provider refused a round for size — retried once after clearing 4 old tool results and summarizing the oldest rounds into one.");
+    assert.match(compactionWords({ type: "compaction", why: "overflow-refusal", folded: true, local: true }), /folding the oldest rounds without a model/);
     assert.equal(compactionWords({ type: "compaction", why: "overflow-refusal" }), "The provider refused a round for size — retried once, with nothing to clear or summarize.");
     for (const e of [{ stoodDown: true }, { why: "overflow-refusal", cleared: 1 }, { fromRound: 1, toRound: 2, tokensBefore: 5000, tokensAfter: 1000 }])
       assert.equal(/undefined|NaN/.test(compactionWords(e)), false, JSON.stringify(e));
