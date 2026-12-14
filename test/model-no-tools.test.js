@@ -213,6 +213,9 @@ describe("Filament's own agent on a model that takes none", () => {
   // (fails before: yes — the turn carried every tool, and a provider that takes none refused it; and its tick's record
   // said only memory's tools were offered, beside the line that said none were)
   test("the turn goes with no tools field at all — memory's none either — its prompt says why, and the record says who said so (OC-24, OC-27)", async () => {
+    const draft = await (await shim.api("/api/sessions/draft-start", { method: "POST", body: { cwd: root, model: "agent/brain-none" } })).json();
+    assert.equal(draft.parts.find((/** @type {any} */ p) => p.id === "tools").tokens, 0);
+    assert.deepEqual([draft.tools.memory, draft.tools.recall], [0, false]);
     const { rec } = await turnOn("agent/brain-none");
     assert.ok(bodies.length >= 1);
     for (const b of bodies) assert.equal(b.tools, undefined, JSON.stringify(Object.keys(b)));

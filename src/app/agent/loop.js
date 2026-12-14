@@ -2083,7 +2083,7 @@ async function loopTurn(a, ctl) {
       held += output;
       from++;
     }
-    return held + (from === convo.length ? 0 : weighConvo(convo.slice(from), c, weights, convo));
+    return held + (from === convo.length ? 0 : Math.round(ratio * weighConvo(convo.slice(from), c, weights, convo)));
   };
   /** Only rounds since the previous summary count towards the next one. @param {any} c */
   const linePlan = (c, held) => {

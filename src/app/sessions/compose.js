@@ -20,7 +20,7 @@ export const DEFAULT_WINDOW = 200000;
 /**
  * @typedef {{ n: number, turnId: number, shape: string, compacted: boolean, tokens: number, stubs: number, fallback?: string, adapted?: "translated" | "folded" }} TurnReport
  * @typedef {{ form: string, results: string, version: number, turns: TurnReport[], historyTokens: number,
- *   sentTokens: number, fixedTokens: number, goalTokens?: number, earlierTokens: number, totalTurns: number, underSummary: number, foldedTurns: number, rawTurns: number,
+ *   sentTokens: number, fixedTokens: number, goalTokens?: number, briefingTokens?: number, earlierTokens: number, totalTurns: number, underSummary: number, foldedTurns: number, rawTurns: number,
  *   stubs: number, deduped: number, pointers: number, thinkingStripped: number, adapterVersion: number,
  *   factor: number | null, contextRatio?: number, receipt?: import("../../core/tokens.js").ContextReceipt,
  *   head: { fromTurn: number, toTurn: number, kind: string } | null,
@@ -87,7 +87,7 @@ const lettersSaid = (msgs, recall) =>
  *   window?: number | null,
  *   factor?: number | null, native?: { model: string, upstream: string, thinking?: "all" | "signed" | "none" } | null,
  *   media?: ((messages: any[]) => (block: any) => string | null) | null,
- *   fixed?: number, goalTokens?: (body: any, compactions: any[]) => number,
+ *   fixed?: number, briefingTokens?: number, goalTokens?: (body: any, compactions: any[]) => number,
  *   agentHolds?: boolean,
  *   asks?: boolean,
  *   weights?: import("../../core/tokens.js").BlockWeights | null,
@@ -239,7 +239,8 @@ export async function compose(args) {
   const history = assemble();
   const body = bodyOf(history);
   const goalTokens = args.goalTokens?.(body, args.compactions || []) || 0;
-  const estimatedFixed = (Number(args.fixed) > 0 ? Math.round(Number(args.fixed)) : 0) + goalTokens;
+  const briefingTokens = args.briefingTokens || 0;
+  const estimatedFixed = (Number(args.fixed) > 0 ? Math.round(Number(args.fixed)) : 0) + goalTokens + briefingTokens;
   const previous = turns.at(-1)?.meta?.facts?.context?.receipt;
   const lane = args.native && previous?.model === args.native.model && previous.upstream === args.native.upstream ? previous : null;
   const ratio = contextRatio(lane?.ratio);
@@ -248,7 +249,7 @@ export async function compose(args) {
   const fixed = counted == null ? estimatedFixed : Math.min(estimatedFixed, counted);
   // Count only what the wire carries. The original estimate still shapes the outgoing body.
   const wire = (/** @type {any} */ b) => estimateBodyTokens(b, "conversation", factor, { weights, thinking: args.native?.thinking, media: media ? media(b.messages) : null });
-  const sent = counted == null ? Math.max(0, Math.round((fixed + wire(body)) * ratio) - fixed) : counted - fixed + wire({ messages: [newUser] });
+  const sent = counted == null ? Math.max(0, Math.round((fixed + wire(body)) * ratio) - fixed) : counted - fixed + Math.round(ratio * wire({ messages: [newUser] }));
 
   /** @type {TurnReport[]} */
   const perTurn = inWindow.map((t, i) => {
@@ -331,6 +332,7 @@ export async function compose(args) {
   const report = {
     form, results, version: VIEW_VERSION, adapterVersion: ADAPTER_VERSION, turns: perTurn, historyTokens, sentTokens: sent, fixedTokens: fixed,
     ...(goalTokens ? { goalTokens } : {}),
+    ...(briefingTokens ? { briefingTokens } : {}),
     // History-scoped and history-comparable: sentTokens measures the whole outgoing body (summary head, the new
     // user message, system, tools), so diffing it against historyTokens understates the fold by the draft and
     // clamps to zero whenever the fold saved less than the draft weighed. This one is the shaped history alone.

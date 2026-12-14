@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { projectOf } from "../src/services/memory/brain.js";
 import { newGoal } from "../src/services/memory/goal.js";
 import { READ_ONLY_TEXT } from "../src/core/mode-words.js";
-import { estimateBodyTokens } from "../src/core/tokens.js";
+import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 import { startApp, fakeUpstream, anthropicReply, openaiReply } from "./helpers/app.js";
 
 for (const wireApi of ["chat-completions", "responses"]) test(`${wireApi} charges hidden reasoning without adding it to the next round or message`, async () => {
@@ -104,13 +104,17 @@ test("the next native request counts earlier memory, turn-start instructions, th
     assert.ok(JSON.stringify(sent.messages).includes("Related memory for this message"));
     assert.ok(JSON.stringify(sent.messages).includes("region from file"));
     assert.ok(JSON.stringify(sent.messages).includes(JSON.stringify(READ_ONLY_TEXT).slice(1, -1)));
+    const fixed = estimateTokens(sent.system.map((/** @type {any} */ b) => b.text).join("\n")) + estimateTokens(JSON.stringify(sent.tools, (k,v) => k === "cache_control" ? undefined : v));
+    const run = await (await shim.api("/api/runs/" + second.id + "/events?since=0&limit=100")).json();
+    const measured = run.events.find((/** @type {any} */ e) => e.type === "window").fixed;
+    assert.ok(Math.abs(measured - fixed) < 100, `system and tools measured ${measured}, sent ${fixed}`);
     const words = (/** @type {any[]} */ messages) => JSON.stringify(messages, (key, value) => key === "cache_control" ? undefined : value);
     for (const content of ["another message", "last message"]) {
       const rec = await send(content);
       assert.ok(rec.view.receipt);
       const messages = up.received.at(-1)?.body.messages;
       assert.equal(words(messages.slice(0, sent.messages.length)), words(sent.messages));
-      const draft = estimateBodyTokens({ messages: [{ role: "user", content: [{ type: "text", text: content }] }] }, "conversation", rec.view.factor);
+      const draft = Math.round((rec.view.contextRatio ?? 1) * estimateBodyTokens({ messages: [{ role: "user", content: [{ type: "text", text: content }] }] }, "conversation", rec.view.factor));
       assert.ok(rec.view.receipt.fixedTokens > rec.view.fixedTokens, "the composer reserves the goal alongside tools");
       assert.equal(rec.view.sentTokens + rec.view.receipt.fixedTokens, 69962 + 17 + draft);
       const { events } = await (await shim.api("/api/runs/" + rec.id + "/events?since=0&limit=100")).json();

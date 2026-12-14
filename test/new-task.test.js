@@ -13,7 +13,6 @@ import { draftEngine, startAnatomy } from "../src/app/sessions/draft-start.js";
 import { harnessRunsLoop } from "../src/app/engine.js";
 import { usableWindow } from "../src/app/sessions/compaction.js";
 import { estimateTokens } from "../src/core/tokens.js";
-import { recallToolDef } from "../src/app/memory-tools.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 
 const AGENTS = "Always run the tests before you say a change is done.\nNever push to main.\n".repeat(6);
@@ -78,12 +77,9 @@ describe("the board's answer: POST /api/sessions/draft-start", () => {
     assert.equal(d.instructions.files[0].chars, AGENTS.length);
     assert.deepEqual(d.instructions.missing, ["CLAUDE.md", "CLAUDE.local.md", ".claude/rules", ".filament/instructions.md"], "the defaults it looked for and did not find");
     assert.equal(d.instructions.sessionChars, "Answer in plain English.".length);
-    // The system prompt split three ways adds up to what the loop sends: with no memory tools on this app's turn, the
-    // prompt, the instructions, the skills and the tools are the loop's fixed part and the recall tool, which memory
-    // offers on every request of the chat.
+    // The fixed part includes recall even when only the archive is on.
     assert.deepEqual([d.tools.memory, d.tools.recall], [0, true]);
-    const extra = part.prompt + part.instructions + part.skills + part.tools - d.loopFixed;
-    assert.ok(Math.abs(extra - estimateTokens(JSON.stringify(recallToolDef("anthropic")))) <= 2, `${extra}: ${JSON.stringify(d.parts)}`);
+    assert.equal(part.prompt + part.instructions + part.skills + part.tools, d.loopFixed);
     assert.equal(part.memory, 0, "autopilot is off in this app: memory records the turns and adds nothing to the request");
     assert.deepEqual(d.skills.list.map((/** @type {any} */ s) => s.name), ["filament-skill", "deploy"], "Filament's own index, on beneath every layer, and the task's");
     assert.deepEqual(d.skills.triggered, []);

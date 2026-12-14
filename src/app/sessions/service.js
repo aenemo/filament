@@ -1484,6 +1484,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const route = !coding && findRoute(cfg, inner);
     const native = route ? { model: inner, upstream: route.upstream, thinking: thinkingOnWire(cfg, inner) } : null;
     const goalTokens = weighGoal(chain, coding);
+    const seat = chain.meta?.briefingSeat?.harness;
+    const briefingTokens = native && seat?.system && eff?.memory?.briefing !== false && !memory.chatLeftOut?.(chain.id)
+      ? estimateTokens(seat.text ?? chain.briefing ?? "") : 0;
     // `answers`: the new message answers the loop's pause the newest turn ended on (compose.js `answers`).
     const args = { settings: eff, ...(seed || recallOf(cfg, model)), newUser, model, factor: calibFactorFor(cfg, calib), media, ...(maxTokens > 0 ? { maxTokens } : {}), stream, window, fixed, agentHolds, asks, ...(answers ? { answers: true } : {}) };
     /** @param {any[]} turns @param {any[]} compactions @param {Formed | null} [carry] @param {import("./reattach.js").BroughtBack | null} [read] */
@@ -1491,7 +1494,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // The PDFs it carries read first: every composition weighs what is sent of them, and counts their pages.
       if (media) await readPdfs({ messages: [...turns.flatMap(rawMessages), newUser] });
       const block = handover?.((carry ?? seed)?.form ?? null, compactions, read) ?? null;
-      const c = await composeKept({ ...args, ...carry, turns, compactions, goalTokens, native: block || answers ? null : native, fixed: fixed + (block?.tokens || 0) });
+      const c = await composeKept({ ...args, ...carry, turns, compactions, goalTokens, briefingTokens, native: block || answers ? null : native, fixed: fixed + (block?.tokens || 0) });
       return { ...c, handover: block };
     };
     return {

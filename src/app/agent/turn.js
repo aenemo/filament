@@ -89,7 +89,7 @@ import { fitAnswer } from "../../core/result-fit.js";
 import { callServes, tellRoots, turnHandlers } from "./mcp-asks.js";
 import { DOOR_TOOL, MCP_DOOR, doorAnswer, doorIndex, doorLines, namesBack } from "../../core/mcp-door.js";
 import { requestToolLimits } from "../../core/tool-limits.js";
-import { MEMORY_TOOLS_MOST } from "../memory-tools.js";
+import { isMemoryTool, MEMORY_TOOLS_MOST } from "../memory-tools.js";
 import { shapeTools } from "../../core/tool-shape.js";
 import { MCP_RESOURCES, MCP_RESOURCES_TOOL, resourcesAnswer } from "./mcp-resources.js";
 import { SKILL_TOOL, SKILL_TOOL_NAME, calledNotes, loadSkills, skillAnswer, taggedSkills } from "./skills.js";
@@ -2319,13 +2319,15 @@ export function createAgentLoopTurn(deps) {
         note: `compaction: its earlier ${n === 1 ? "exchange" : `${n} exchanges`} summarized by ${profile.model}, itself, ${from}`,
       };
     };
+    // Memory appends these to each tick after the loop builds it. The briefing is already in fullSystem.
+    const memoryTools = wordsOnly ? [] : (body.tools || []).filter((/** @type {any} */ t) => isMemoryTool(t?.name || t?.function?.name));
     /**
      * What the turn's rounds are sent with and what it weighs its conversation by (agent/profile.js), as its start made
      * them: each round reads it as it stands (`runAgentTurn`'s `profile`), and so does all that weighs by the window.
      * It moves only at a round's start, where the loop takes a switch the person chose (`takeSwitch`) just before it reads
      * the profile, so a round's call and what weighs it never see two profiles.
      */
-    let profile = profileFor(cfg, { model, system: fullSystem, tools, maxTokens, thinking, window: windowOf, chatTtl });
+    let profile = profileFor(cfg, { model, system: fullSystem, tools, memoryTools, maxTokens, thinking, window: windowOf, chatTtl });
     /**
      * The profile the conversation the provider holds was sent with: the newest request's that came back whole, else
      * the turn's own. A fork of what was sent reads that one's cache.
@@ -2371,7 +2373,7 @@ export function createAgentLoopTurn(deps) {
       /** @type {{ max_tokens: number, thinking?: { type: string, budget_tokens: number } }} */
       const fit = { max_tokens: cap, ...(budget ? { thinking: { type: "enabled", budget_tokens: budget } } : {}) };
       lowerOutputTo(fit, cap);
-      return profileFor(cfgNow, { model: name, system, tools: profile.tools, maxTokens: cap, thinking: fit.thinking || null, window, chatTtl });
+      return profileFor(cfgNow, { model: name, system, tools: profile.tools, memoryTools, maxTokens: cap, thinking: fit.thinking || null, window, chatTtl });
     };
     /**
      * A change of the chat's model or effort the person chose to take while the turn runs (sessions/service.js
@@ -2405,7 +2407,7 @@ export function createAgentLoopTurn(deps) {
           const next =
             s.kind === "model"
               ? profileOn(cfgNow, name, s.to)
-              : profileFor(cfgNow, { model: name, system: profile.system, tools: profile.tools, maxTokens: profile.maxTokens, thinking: profile.thinking, window: sessionWindowFor(cfgNow, name, s.to.window), chatTtl });
+              : profileFor(cfgNow, { model: name, system: profile.system, tools: profile.tools, memoryTools, maxTokens: profile.maxTokens, thinking: profile.thinking, window: sessionWindowFor(cfgNow, name, s.to.window), chatTtl });
           // Taken once the server holds it as what the turn runs on: else it is handed again at the next step.
           if (!switching.switched(s.id)) return null;
           profile = next;
@@ -2579,7 +2581,7 @@ export function createAgentLoopTurn(deps) {
     const prior = compact.prior;
     const openingMessages = goingOn ? [...messages, ...goingOn.work] : prior == null ? messages : messages.slice(-1);
     const startEstimate = compact.usable > 0
-      ? Math.round(((prior ?? compact.fixed) + estimateBodyTokens({ messages: openingMessages }, "conversation", compact.factor, { thinking: compact.thinking, weights })) * (prior == null ? compact.ratio || 1 : 1))
+      ? (prior ?? 0) + Math.round(((prior == null ? compact.fixed : 0) + estimateBodyTokens({ messages: openingMessages }, "conversation", compact.factor, { thinking: compact.thinking, weights })) * (compact.ratio || 1))
       : null;
     rec.context = {
       window: loopWindow || null,
@@ -3181,7 +3183,7 @@ export function createAgentLoopTurn(deps) {
             ...(!newest.prompt && t.contextTokens ? { estimated: true } : {}),
             ...(base && newest.prompt && newest.parent && out.status === "done" ? { receipt: {
               model: newest.profile.model, upstream: newest.parent.upstream, input: newest.prompt,
-              fixedTokens: composed?.fixedTokens,
+              fixedTokens: (composed?.fixedTokens || 0) + (memState?.prep?.composition?.briefing || 0),
               ...(t.contextRatio ? { ratio: t.contextRatio } : {}),
               output: carriesReply(newest.reply, newest.profile.wireThinking) ? newest.output : 0,
               prefix: messageDigest([...base, ...newest.body.messages.slice(base.length)]), reply: messageDigest([{ role: "assistant", content: newest.reply }]),

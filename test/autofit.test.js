@@ -209,13 +209,8 @@ describe("/autofit — the manual fit", () => {
         cfg.routes = [{ match: "m-1", upstream: "m", upstreamModel: "{model}", enabled: true }];
       },
     });
-    // Turn one's reply is ~2,400 tokens: every turn fits the window beside it, and the fit's target is under it. The
-    // room was 4,200 until the loop's part passed 13,800 tokens with the envelope tool (HarnessV4_Envelopes_Plan EN2),
-    // 4,300 until it passed 14,350 with the Space's drafts (HarnessV4_Space_Plan S5c), 4,400 until it passed 15,100 with
-    // its repro (S7), 4,500 until it passed 15,500 with letters between an agent and its sub-agents (11-04), 4,600 until
-    // it passed 16,300 with the graph's steps, find and the plan's offer (the owner's plan mode of 11-06), 5,000 until
-    // it passed 18,333 with the shell tools' sentence on the filtered environment (version 123).
-    sized = await sizeAround(shim, { room: 5300, target: 1500 });
+    // Leave room for the fixed prompt and recall tool. The reply still exceeds the fit target.
+    sized = await sizeAround(shim, { room: 5600, target: 1500 });
   });
   after(async () => { await shim.stop(); await up.close(); });
 
@@ -423,7 +418,7 @@ describe("/autofit learns what it compacted", () => {
         cfg.memory.models = { summarizer: "m-1", curator: "off" };
       },
     });
-    sized = await sizeAround(shim, { room: 5300, target: 1500 });
+    sized = await sizeAround(shim, { room: 5600, target: 1500 });
   });
   after(async () => { await shim.stop(); await up.close(); });
 
@@ -525,7 +520,7 @@ describe("/autofit brings back the files its summary stands for", () => {
         cfg.routes = [{ match: "m-1", upstream: "m", upstreamModel: "{model}", enabled: true }];
       },
     });
-    sized = await sizeAround(shim, { room: 5300, target: 1500 });
+    sized = await sizeAround(shim, { room: 5600, target: 1500 });
   });
   after(async () => { await shim.stop(); await up.close(); });
 
@@ -567,7 +562,7 @@ describe("/autofit typed in the harness chat", () => {
       if (!summary && JSON.stringify(call.body?.messages || []).includes(HEAVY))
         return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 3100 tokens > 2500 maximum" } } };
       const last = [...(call.body?.messages || [])].reverse().find((m) => m.role === "user");
-      const text = summary ? "The user opened with turn one; the reply was long." : textOf(last).includes("turn one") ? HEAVY + "detail ".repeat(3200) : "light.";
+      const text = summary ? "The user opened with turn one; the reply was long." : textOf(last).includes("turn one") ? HEAVY + "detail ".repeat(3600) : "light.";
       return anthropicReply("", { model: call.body?.model || "m-1", stop: "end_turn", blocks: [{ type: "text", text }], usage: { input_tokens: 5, output_tokens: 3 } });
     });
     shim = await startApp({
@@ -578,10 +573,8 @@ describe("/autofit typed in the harness chat", () => {
         cfg.routes = [{ match: "m-1", upstream: "m", upstreamModel: "{model}", enabled: true }];
       },
     });
-    // Turn one's reply is ~4,800 tokens: turn one fits the window beside the loop's part, turn two (carrying that
-    // reply) does not, and the fit's target holds once turn one alone is a summary. The target is 1,000 since the loop's
-    // part passed ~17,000 tokens (prompt v111): at 1,500 the line, the part's 15% above it included, rose past turn two.
-    sized = await sizeAround(shim, { room: 5000, target: 1000 });
+    // Turn one's reply crosses the line beside the loop's tools, and a summary brings it back under.
+    sized = await sizeAround(shim, { room: 5600, target: 1000 });
   });
   after(async () => { await shim.stop(); await up.close(); });
 

@@ -62,11 +62,11 @@ export function levelOnOf(cfg, name) {
  * The profile of a turn on `model`, from what the turn's start made of it: its system prompt and tools, the reply's
  * room and thinking the request asked for, the window (`sessionWindowFor`'s answer) and the chat's cache lifetime.
  * @param {any} cfg
- * @param {{ model: string, system?: string, tools: readonly any[], maxTokens: number, thinking: { type: string, budget_tokens: number } | null,
+ * @param {{ model: string, system?: string, tools: readonly any[], memoryTools?: readonly any[], maxTokens: number, thinking: { type: string, budget_tokens: number } | null,
  *   window: { tokens: number | null, source: any }, chatTtl: string | null }} o
  * @returns {Readonly<TurnProfile>}
  */
-export function profileFor(cfg, { model, system, tools, maxTokens, thinking, window, chatTtl }) {
+export function profileFor(cfg, { model, system, tools, memoryTools = [], maxTokens, thinking, window, chatTtl }) {
   // The route found by the name as sent, Filament's words on it: the observation sites saw that name's rendered wire.
   const r = findRoute(cfg, model);
   const up = r && findUpstream(cfg, r.upstream);
@@ -81,7 +81,7 @@ export function profileFor(cfg, { model, system, tools, maxTokens, thinking, win
     levelOn: levelOnOf(cfg, model),
     window: window.tokens || 0,
     windowSource: window.source,
-    fixed: estimateTokens(String(system ?? "")) + estimateTokens(JSON.stringify(tools ?? [])),
+    fixed: estimateTokens(String(system ?? "")) + estimateTokens(JSON.stringify([...tools, ...memoryTools])),
     factor: up ? calibFactor(up.id, parseModelSuffix(wire, cfg.rules).base) : null,
     wireThinking: thinkingOnWire(cfg, model),
     media: mediaWeights(cfg, model),

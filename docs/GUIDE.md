@@ -8953,6 +8953,8 @@ a sub-agent, was told only that nothing was running, and stopped short; it now h
 
 Filament checks the compaction line before each round of its own loop. It starts with the provider's latest input
 count, including cache reads and writes, adds the reply the model will see again and estimates new material.
+The estimate includes the memory briefing and tool definitions. Reasoning omitted from the next request
+still counts toward usage.
 **≈** marks an estimate. A rewrite or a change of model or provider requires a fresh estimate until the next count.
 
 At the line, Filament aims for half the line. For example, at 400,000 tokens it aims for 200,000. It summarizes

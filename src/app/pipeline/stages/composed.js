@@ -15,7 +15,7 @@ export async function composed(ctx) {
     // Memory appends to user content arrays in place. Keep the archive form for the next count.
     ctx.composed = {
       messages: body.messages.map((/** @type {any} */ m) => m.role === "user" ? { ...m, content: Array.isArray(m.content) ? m.content.slice() : m.content } : m),
-      fixedTokens: report.receipt?.fixedTokens ?? report.fixedTokens,
+      fixedTokens: (report.receipt?.fixedTokens ?? report.fixedTokens) - (report.briefingTokens || 0),
     };
   }
   ctx.memory?.trace?.step("context composed", {
@@ -42,8 +42,8 @@ export const compactionStamp = (c) => ({ id: c.id ?? null, fromTurn: c.fromTurn,
  * @param {string} format
  */
 export function stampComposed(rec, c, body, format) {
-  // The composer reserves the Goal too. Memory reports its actual placements in a separate row.
-  const fixed = Number(c.fixedTokens) - (c.goalTokens || 0);
+  // Memory reports its actual goal and briefing in a separate row.
+  const fixed = Number(c.fixedTokens) - (c.goalTokens || 0) - (c.briefingTokens || 0);
   rec.view = {
     form: c.form || "plain",
     version: c.version ?? 1,

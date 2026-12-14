@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
+import { profileFor } from "../src/app/agent/profile.js";
+import { memoryToolDefs, recallToolDef } from "../src/app/memory-tools.js";
 import { CLEARED_TEXT, trajectoryProblem } from "../src/app/sessions/shapes.js";
 import { SummaryRefusal } from "../src/core/failure.js";
 import { roundsLead, ROUNDS_LINE } from "../src/app/sessions/compaction.js";
@@ -138,14 +140,23 @@ test("a receipt includes cache reads, writes and the reply, with only new result
 
 const sizedText = (/** @type {number} */ n) => "w".repeat(Math.ceil(n * 10000 / estimateTokens("w".repeat(10000))));
 
-test("a cut without text or calls reweighs the report delivered on its last tool result", async () => {
+for (const bias of [1, 1.07]) test(`a cut without text or calls reweighs the report delivered on its last tool result (bias ${bias})`, async () => {
   const calls = /** @type {any[]} */ ([]);
   const starts = /** @type {number[]} */ ([]);
-  const report = sizedText(20000);
+  const report = sizedText(bias === 1 ? 20000 : 120000);
   let due = false;
-  const fixed = 5000;
+  const memoryTools = [...memoryToolDefs("anthropic"), recallToolDef("anthropic")];
+  const tools = toolSetFor({ delegateRead: false });
+  const toolWeight = estimateTokens(JSON.stringify([...tools, ...memoryTools]));
+  const system = sizedText(25000 - toolWeight);
+  const profile = profileFor({ routes: [], upstreams: [], rules: {} }, {
+    model: "m", tools, memoryTools, system, maxTokens: 100, thinking: null, window: { tokens: 200000, source: "operator" }, chatTtl: null,
+  });
+  const actual = (/** @type {any[]} */ messages) => Math.round((estimateTokens(system) + toolWeight + estimateBodyTokens({ messages })) * bias);
   const out = await runAgentTurn(args({
-    compact: { usable: 35000, window: 40000, fixed, target: 15000, source: "operator", summarize: async () => ({ text: "", by: "" }) },
+    profile: () => profile,
+    messages: [{ role: "user", content: sizedText(5000) }],
+    compact: { usable: 170000, window: 200000, fixed: profile.fixed, target: 80000, source: "operator", summarize: async () => ({ text: "", by: "" }) },
     onEvent: e => { if (e.type === "round-start") starts.push(e.context); },
     inbox: /** @type {any} */ ({
       hold: () => null,
@@ -161,14 +172,16 @@ test("a cut without text or calls reweighs the report delivered on its last tool
       if (calls.length === 1) return reply([toolUse("r", "read", { path: "file" })]);
       if (calls.length === 3) return reply([{ type: "text", text: "Done." }]);
       due = true;
-      const usage = { input_tokens: fixed + estimateBodyTokens({ messages: body.messages }), output_tokens: 100 };
+      const usage = { input_tokens: actual(body.messages), output_tokens: 100 };
       return { ...reply([]), json: { content: [], stop_reason: "max_tokens", usage } };
     },
   }));
   assert.equal(out.status, "done", JSON.stringify(out.error));
   assert.equal(calls.length, 3);
   assert.ok(calls[2].at(-1).content.at(-1).text === report);
-  assert.equal(starts[2], fixed + estimateBodyTokens({ messages: calls[2] }));
+  const count = actual(calls[2]);
+  if (bias === 1) assert.equal(starts[2], count);
+  assert.ok(Math.abs(starts[2] - count) < count * 0.05, `after rewrite: ${starts[2]} estimated, ${count} counted`);
   assert.notEqual(calls[1].at(-1), calls[2].at(-1));
   assert.equal(calls[1].at(-1).content.length, 1);
 });

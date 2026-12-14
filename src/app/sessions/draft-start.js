@@ -8,6 +8,7 @@
 // calls a model or writes anything (NT-D11): it reads the instruction files, the skill folders and memory's counts.
 import { estimateTokens } from "../../core/tokens.js";
 import { parseModelSuffix } from "../../core/shaping.js";
+import { modelCapsFor } from "../../core/model-caps.js";
 import { sessionWindowFor } from "../../core/model-families.js";
 import { findRoute, findUpstream } from "../../core/routing.js";
 import { agentLaunchEnv, agentOwnAsk, agentOwnContext, agentOwnInstructions, agentOwnWakes, nativeCapable } from "../../core/catalogues.js";
@@ -122,10 +123,11 @@ export function startAnatomy({ cfg, eff, cwd, projectId, text = "", memory = nul
   const web = webDoc ? { fetch: webDoc.fetch === true, search: webDoc.search === true } : null;
   // The agent's browser, on the session's switch (HarnessV4_Browser_Plan BR-D5): its tool and its prompt's line.
   const browser = browserOffered(eff, off);
-  const sys = loop ? loopSystem({ cfg, doc: eff, root: cwd, readerModel, off: sendOff, web, mcp: [], environment, model: engine.model || "", window: windowTokens, graph: true, asks: asks.length > 0 && !off.includes("agent"), added: addedFoldersOf(cfg, eff?.loop?.addedFolders).folders, browser, skillSet: skillsBase, metaParallel }) : null;
+  const wordsOnly = loop && !!engine.model && modelCapsFor(cfg, engine.model)?.tools?.available === false;
+  const sys = loop ? loopSystem({ cfg, noTools: wordsOnly, doc: eff, root: cwd, readerModel, off: sendOff, web, mcp: [], environment, model: engine.model || "", window: windowTokens, graph: true, asks: asks.length > 0 && !off.includes("agent"), added: addedFoldersOf(cfg, eff?.loop?.addedFolders).folders, browser, skillSet: skillsBase, metaParallel }) : null;
   // The skill tool rides where the Library or the plugins on hold a skill, after the loop's own and its MCP tools, as
   // the turn sends it (B4; prompt version 54).
-  const own = loop
+  const own = loop && !wordsOnly
     ? [
         // A chat's own agent may come back to it later (agent/come-back.js).
         ...loopToolArgs({ delegateRead: !!readerModel, disabled: sendOff, web, graph: true, asks: off.includes("agent") ? [] : asks, places: off.includes("agent") ? [] : places, browser, comeBack: true }),
@@ -171,8 +173,8 @@ export function startAnatomy({ cfg, eff, cwd, projectId, text = "", memory = nul
     ? AGENT_REACHES.filter((n) => (n === "browser" ? browserOffered(eff, switchedOff(n) ? [n] : []) : !switchedOff(n) && (n !== SPACE || space)))
     : [];
   const adds = memIn && autopilot && memOn;
-  const memTools = adds && eff?.memory?.tools !== false && auto.tools !== false ? memoryToolDefs("anthropic") : [];
-  const recall = memReady && !agent ? [recallToolDef("anthropic")] : [];
+  const memTools = !wordsOnly && adds && eff?.memory?.tools !== false && auto.tools !== false ? memoryToolDefs("anthropic") : [];
+  const recall = !wordsOnly && memReady && !agent ? [recallToolDef("anthropic")] : [];
   const briefingUpTo = adds && eff?.memory?.briefing !== false ? Math.max(300, Number(auto.briefingTokens) || BRIEFING_TOKENS) : 0;
   const turnTokens = Number(eff?.memory?.turnTokens ?? auto.turnTokens ?? 300) || 0;
   // The first turn's per-turn recall, the brain's rule (`turnBudget`): memory's turn budget where the briefing recalls on
@@ -226,7 +228,7 @@ export function startAnatomy({ cfg, eff, cwd, projectId, text = "", memory = nul
     parts,
     // What the loop itself measures as its fixed part (its window event's `fixed`): the system prompt and its own
     // tools — the figure a test holds the board to on a real first turn.
-    loopFixed: sys ? systemTokens + estimateTokens(JSON.stringify(own)) : 0,
+    loopFixed: sys ? systemTokens + toolTokens : 0,
     // What the prompt's Environment tells the agent, in the board's few words (null when the loop sends none).
     environment: sys?.environment ? environmentSummary(environment) : null,
     // `theirs`: a coding agent's, the files its own program reads.
