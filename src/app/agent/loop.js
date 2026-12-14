@@ -261,7 +261,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  *   the session's own method, a sub-agent's follow-up its earlier exchanges by its own model; a sub-agent's launch has
  *   none), and `reattach` writes what comes back after a fold's summary (HarnessV3-AtHome AH-D9 b): the
  *   files, read from the loop's folder under the session's rules and redaction and within `room` tokens (half of what
- *   the fold freed), the plan, and the task graph while it has open tasks
+ *   the fold freed, up to a tenth of the line), the plan, and the task graph while it has open tasks
  * @property {(args: { body: any, turnUser?: number, reservedUpstream?: string | null, weights?: import("../../core/tokens.js").BlockWeights | null, onDelta?: ((d: { kind: "text" | "thinking" | "signature", text: string }) => void) | null, onCall?: ((c: { id: string, name: string, text: string }) => void) | null, signal?: AbortSignal | null, onQueue?: ((q: import("../../services/call-waits.js").QueueNews | null) => void) | null, onMemory?: ((c: import("../../services/call-waits.js").MemoryCall) => void) | null }) => Promise<{ ok: boolean, status: number, json: any, id: string | null, upstream?: string | null, sent?: string, retryAfter?: number | null, shouldRetry?: boolean | null, failedBefore?: import("../../core/failure.js").FailedOn[] }>} call
  *   one model call through Filament's own front door; a failure names its provider and what that provider asks of
  *   another try (internal-call.js), which the round's retries read (retry.js); `onQueue` hears the call wait for a
@@ -966,7 +966,7 @@ async function loopTurn(a, ctl) {
   // fold's fork sends the same blocks by the same names.
   const sending = everyNamed(weights);
   // Where the client's messages end and the turn's own work begins (a resumed turn remembers its own line).
-  // Both move together when the earlier turns give way in the middle of the turn (`compactEarlier`).
+  // Replacing the completed history moves both boundaries together.
   let baseLen = a.resume ? (a.resume.paused.baseLen ?? a.resume.paused.convo.length) : a.messages.length;
   let workFrom = a.resume ? (a.resume.paused.workFrom ?? baseLen) : baseLen;
   // A failed try's replies' thinking was bound to the earlier turns as the try sent them: where its send made room in
@@ -1954,7 +1954,7 @@ async function loopTurn(a, ctl) {
     const upTo = keepRecent > 0 ? opens[opens.length - keepRecent] : convo.length;
     const fromRound = firstWhole;
     const toRound = roundAfter(fromRound, opens.length - keepRecent - 1);
-    emit({ type: "compacting", round });
+    emit({ type: "compacting", round, ...(earlier ? { together: true } : {}) });
     // Its pre-compact hooks are told first, as Claude's PreCompact is: they block nothing.
     if (hooks?.preCompact) for (const o of await hooks.preCompact(door === "manual" ? "manual" : "auto", round)) noteHook(o);
     const said = saidWaits(`compacting rounds ${fromRound}–${toRound}`);
@@ -1965,7 +1965,7 @@ async function loopTurn(a, ctl) {
       const t = Date.now();
       if (t - wroteSaid < WROTE_EVERY_MS) return;
       wroteSaid = t;
-      emit({ type: "compacting", round, chars });
+      emit({ type: "compacting", round, chars, ...(earlier ? { together: true } : {}) });
     };
     const writing = Promise.resolve().then(() => compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote }))
       .catch(error => ({ error: String(error?.message || error) }));
@@ -2108,11 +2108,11 @@ async function loopTurn(a, ctl) {
     if (baseLen < 2) return false;
     return weighConvo(convo.slice(0, baseLen - 1), c, weights, convo) > weighConvo(convo.slice(workFrom), c, weights, convo);
   };
-  /** @param {any} c @param {"line" | "overflow"} door @param {number} before */
-  const writeEarlier = async (c, door, before) => {
+  /** @param {any} c @param {"line" | "overflow"} door @param {number} before @param {boolean} together */
+  const writeEarlier = async (c, door, before, together) => {
     earlierAttempts++;
     const of = c.self ? { exchanges: true } : {};
-    emit({ type: "compacting", round, earlier: true, ...of });
+    emit({ type: "compacting", round, earlier: true, ...of, ...(together ? { together } : {}) });
     if (hooks?.preCompact) for (const o of await hooks.preCompact("auto", round)) noteHook(o);
     const said = saidWaits(`${earlierWords(c)} giving way`);
     try {
@@ -2153,7 +2153,7 @@ async function loopTurn(a, ctl) {
     const unbound = unbindThinking(convo, 0);
     const after = measureConvo(c);
     notes.push(`agent: ${String(got.note || "compaction: the earlier turns gave way").replace(/^compaction: /, "")} — in the middle of this turn${together ? ", alongside its older rounds" : ", whose own steps stay whole"}${unbound ? `, ${unboundWords(unbound)} left out` : ""} (the request ≈${before.toLocaleString()} → ≈${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from there`);
-    emit({ type: "compaction", round, earlier: true, ...of, fromTurn: Number(got.fromTurn) || 0, toTurn: Number(got.toTurn) || 0, method: String(got.method || ""), tokensBefore: before, tokensAfter: after });
+    emit({ type: "compaction", round, earlier: true, ...of, ...(together ? { together } : {}), fromTurn: Number(got.fromTurn) || 0, toTurn: Number(got.toTurn) || 0, method: String(got.method || ""), tokensBefore: before, tokensAfter: after });
     return "compacted";
   };
 
@@ -2161,7 +2161,7 @@ async function loopTurn(a, ctl) {
    * @param {any} c @param {number} before @param {"line" | "overflow"} door @param {number | null} keep @param {boolean} earlier */
   const makeRoom = async (c, before, door, keep, earlier) => {
     const held = standing();
-    const writing = earlier ? writeEarlier(c, door, before) : null;
+    const writing = earlier ? writeEarlier(c, door, before, keep != null) : null;
     const work = keep == null ? "little" : await compactWork(keep, c, door, writing);
     if (work === "cut") return "cut";
     const history = writing ? applyEarlier(c, await writing, before, work === "compacted") : "none";

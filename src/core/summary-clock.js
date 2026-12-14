@@ -8,10 +8,14 @@
 export async function withSummaryClock(stop, write, idleMs = 90_000) {
   const idle = new AbortController();
   const signal = stop ? AbortSignal.any([stop, idle.signal]) : idle.signal;
-  const timer = setTimeout(() => idle.abort(new Error(`summary received no data for ${idleMs / 1000} seconds`)), idleMs);
+  const expire = () => idle.abort(new Error(`summary received no data for ${idleMs / 1000} seconds`));
+  let timer = setTimeout(expire, idleMs);
   try {
     signal.throwIfAborted();
-    const result = await write(signal, () => timer.refresh());
+    const result = await write(signal, () => {
+      clearTimeout(timer);
+      if (!signal.aborted) timer = setTimeout(expire, idleMs);
+    });
     signal.throwIfAborted();
     return result;
   } catch (error) {

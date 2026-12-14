@@ -1205,6 +1205,13 @@ export const COMMANDS = [
               if (text) open = !text.endsWith("\n");
             } else if (ev?.type === "tool-start") r.err(`  · ${ev.name || "a tool"}${ev.args ? ` ${String(ev.args).slice(0, 120)}` : ""}`);
             else if (ev?.type === "tool-end" && ev.ok === false) r.err(`  · ${toolLine(toolSummary(ev))}`);
+            else if (ev?.type === "compaction" && !ev.own) {
+              if (ev.result === "cleared") r.err(`  · Cleared ${ev.cleared} older tool result${ev.cleared === 1 ? "" : "s"}`);
+              else if (ev.result === "held") r.err(`  · Still at the compaction line because ${ev.reason || "the newest work"} must stay`);
+              else if (ev.error) r.err(`  · Could not compact ${ev.earlier ? "earlier turns" : "older rounds"}. ${ev.error}`);
+              else if (ev.earlier && ev.toTurn) r.err(`  · ${ev.method === "fold" ? "Folded" : "Summarized"} turns ${ev.fromTurn}–${ev.toTurn}`);
+              else if (ev.toRound) r.err(`  · Summarized rounds ${ev.fromRound}–${ev.toRound}`);
+            }
             // What the agent asks the person: the chat's own turn's ask ends its reply; a coding agent's, or a sub-agent's,
             // waits with no end of its own (the review of 9fc83b83a: the command printed nothing and never returned). At a
             // terminal each is asked here; else it is said, and left to the harness or the asks route.

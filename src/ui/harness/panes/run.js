@@ -5,7 +5,7 @@
 import { h, morphChildren } from "../../lib/dom.js";
 import { api, followRun, RUN_GONE } from "../lib/api.js";
 import { routeFor } from "../lib/router.js";
-import { earlierCompactionWords, outputCutWords, windowSourceWords } from "../lib/labels.js";
+import { earlierCompactionWords, roundCompactionWords, outputCutWords, windowSourceWords } from "../lib/labels.js";
 import { onceAFrame } from "../lib/once-a-frame.js";
 
 /** A token figure the spine's size: 82,000 → "~82k". @param {number} n */
@@ -25,8 +25,8 @@ export function compactionWords(e) {
     return `${who} compacted its own context${e.manual ? " on request" : ""}${figures} — what came before is a summary in its session now.`;
   }
   // The loop's own compaction writes one summary of the older rounds: said as a summary, never a fold (U3, UX-4).
+  if (e?.result === "empty" || e?.result === "held" || e?.result === "cleared") return roundCompactionWords(e).replace(/^⌁ /, "").replace(/([^.!?])$/, "$1.");
   if (e?.manual && e.result === "little") return "Compact asked — this turn has too little finished work to summarize yet; nothing was summarized.";
-  if (e?.manual && e.result === "empty") return "Compact asked — the summarizer came back empty, so nothing was summarized.";
   if (e?.earlier) return `${earlierCompactionWords(e)}.`;
   if (e?.stoodDown) return "Folding this turn's rounds left the conversation past its line (the earlier turns hold the rest) — standing down for the rest of this turn; the next message makes room in the whole session.";
   if (e?.why === "overflow-refusal") {
@@ -103,7 +103,7 @@ export function stationsFold() {
     } else if (e.type === "compacting" && e.chars == null) {
       // A coding agent's compaction before its first model call (round 0) stands at the first round's station. What
       // its summary has written so far (`chars`, every few seconds) is the same compaction moving: no row of its own.
-      round(e.round || current || 1).bodies.push({ kind: "folding", text: e.own ? `${e.by || "The agent"} is compacting its own context…` : e.earlier ? "Making room in the whole chat: the earlier turns give way first…" : "Compacting the oldest rounds into a summary to stay inside the window…" });
+      round(e.round || current || 1).bodies.push({ kind: "folding", text: e.own ? `${e.by || "The agent"} is compacting its own context…` : e.together ? "Making room in earlier turns and older rounds…" : e.earlier ? "Making room in earlier turns…" : "Compacting the oldest rounds into a summary to stay inside the window…" });
     } else if (e.type === "compaction") {
       // The window edge: what left the live context (the run log keeps every round), a stand-down, a refused round.
       // Only a fold counts in the metrics' compactions: not a Compact that folded nothing, or an agent's that failed.

@@ -855,7 +855,9 @@ export function contextWidget(ctx, io = {}) {
       drawIn(cap, kids([share ? `${tok(held)} of ${tok(window)}` : f.known ? "tokens held" : uncounted ? null : "in your draft"]));
       // How the figure is counted, as its title; what changes what to do stays a note below (V4-D212).
       const said = agent() ? agentNote(l, f) : null;
-      headEl.setAttribute("title", said ? said.how : l.streaming ? "An estimate while the turn runs — the loop's own measure of what it sends. The provider's exact count replaces it when the turn ends." : "");
+      headEl.setAttribute("title", said ? said.how : l.streaming || f.estimated
+        ? "Filament estimates new material and uses the provider’s count for unchanged history when available."
+        : f.known ? "The provider’s latest input count includes cache reads and writes." : "");
       // The fill: each part its share of the WINDOW, in its legend's color, so the empty track is the room left; with
       // nothing itemised, one fill in the tone's color is the held figure.
       bar.classList.toggle("hidden", !window);

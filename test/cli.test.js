@@ -693,6 +693,11 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
           const event = { type: "tool-end", name: "bash", ok: false, preview: "violet", ...part };
           res.write(`event: filament_run\ndata: ${JSON.stringify({ type: "filament_run", event })}\n\n`);
         }
+        for (const event of [
+          { type: "compaction", fromRound: 1, toRound: 4, summary: "violet" },
+          { type: "compaction", result: "empty", error: "max_tokens" },
+          { type: "compaction", result: "cleared", cleared: 3 },
+        ]) res.write(`event: filament_run\ndata: ${JSON.stringify({ type: "filament_run", event })}\n\n`);
         res.write('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Done"}}\n\n');
         res.end('event: message_stop\ndata: {"type":"message_stop"}\n\n');
       },
@@ -703,6 +708,7 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
       assert.equal(r.written, "Done\n");
       assert.match(r.err.join("\n"), /No matches.*exit 1[\s\S]*Results limited.*exit 1[\s\S]*Failed.*exit 2/);
       assert.doesNotMatch(r.err.join("\n"), /violet/);
+      assert.match(r.err.join("\n"), /Summarized rounds 1–4[\s\S]*max_tokens[\s\S]*Cleared 3 older tool results/);
     } finally {
       await f.close();
     }

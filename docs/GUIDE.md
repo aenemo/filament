@@ -8951,6 +8951,21 @@ a sub-agent, was told only that nothing was running, and stopped short; it now h
 
 ### The context window, compaction and the instruments
 
+Filament checks the compaction line before each round of its own loop. It starts with the provider's latest input
+count, including cache reads and writes, adds the reply the model will see again and estimates new material.
+**≈** marks an estimate. A rewrite or a change of model or provider requires a fresh estimate until the next count.
+
+At the line, Filament aims for half the line. For example, at 400,000 tokens it aims for 200,000. It summarizes
+older rounds, keeping the newest three or just one. When that alone would leave too much, earlier turns give way
+at the same time by the chat's chosen method. A warm cache lets the same model read both summaries' source material
+from the running turn. Files brought back take at most a tenth of the line and half of what the summary freed.
+
+If a summary writer sends no data for 90 seconds, Filament stops that call. A failed cache fork gets a second
+chance from the transcript. If no summary is available or too little has changed for another one, Filament clears
+older tool results when that frees room. The newest round stays intact. If the request still reaches the line,
+the transcript explains why and the loop checks again before the next round. The model's window is the hard limit.
+`filament chat` reports these changes on stderr so the reply stays usable on stdout.
+
 The composer holds small **instruments**, each a live figure that opens a popover with the details:
 
 - **Context** (the ring in the typing row) — how full the model's window is and with what (system and tools, memory,
@@ -9144,9 +9159,8 @@ a running one's point never moves, and Claude Code's or Codex's session is not o
 then writes the summary of all its work: nothing kept whole, no old results cleared, no files brought back, never the
 chat's writer or model. It goes on from that summary, told where it stands on the task graph. **Compact** on its card
 does the same at once. A message sent on to it after its report starts its next exchange. When that exchange reaches
-the point — at once, where its earlier exchanges already put it there, or as its work grows — the earlier exchanges
-give way first where they are the bigger part: its own model summarizes everything before the message, which follows
-the summary whole. The exchange's own work is summarized as above when it needs room again. Its later messages go on
+the point, its own model summarizes earlier exchanges too if the current work alone cannot free enough room.
+The message itself stays whole after the summary. Its later messages go on
 from that summary. Claude Code and Codex under a side agent are handed that point as their own auto-compact point, and
 make room by themselves. Cursor and the other coding agents take none: when a message would bring one past the point
 — what its context held as its last exchange ended (Filament's estimate where the agent says nothing, against a

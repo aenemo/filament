@@ -274,6 +274,13 @@ test("a turn that pauses after the earlier turns gave way remembers its new star
 });
 
 test("the page's words for it", () => {
+  assert.match(roundCompactingWords({ earlier: true, together: true }), /earlier turns and older rounds/);
+  const combined = roundCompactionWords({ earlier: true, together: true, fromTurn: 1, toTurn: 3, method: "summary" });
+  assert.match(combined, /older rounds/);
+  assert.doesNotMatch(combined, /kept whole/);
+  assert.match(roundCompactionWords({ result: "cleared", cleared: 2 }), /2 older tool results/);
+  assert.match(roundCompactionWords({ result: "held", reason: "the newest work" }), /the newest work/);
+  assert.match(roundCompactionWords({ result: "empty", error: "max_tokens" }), /max_tokens/);
   assert.equal(roundCompactingWords({ earlier: true }), "⌁ Making room in the whole chat: the earlier turns give way first, this turn's own steps stay whole…");
   assert.equal(
     roundCompactionWords({ earlier: true, fromTurn: 1, toTurn: 3, method: "summary", tokensBefore: 180_000, tokensAfter: 40_000 }),

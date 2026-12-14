@@ -215,6 +215,11 @@ run inside the draft.
   Under **How earlier turns are kept**, `context.compaction` sets **Your line** (`thresholdPercent`, 85%),
   **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).
   `context.results` controls tool outputs.
+- Filament checks its own loop before each round using the latest matching provider count, including cache
+  reads and writes. **≈** marks estimates. It aims for half the line, summarizing older rounds and making room
+  in completed turns together when needed. After 90 seconds of silence a cache fork gives way to the transcript
+  writer. If needed the loop clears older results, keeps the newest round and checks again. The transcript
+  and `filament chat` on stderr say what changed or why the request still reached the line.
 - Settings › Experimental defaults to Recommended. Enable **Ask before compacting** for the choice of same
   model, side model, instant fold or agent compaction, then **Compact and send** or **Not now**.
 - **Back after a break** (`context.compaction.resumeQuestion`) asks before a cold cache reads the chat again at
