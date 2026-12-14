@@ -45,7 +45,7 @@ import { RUN_CHECK, RUN_CHECK_OFF } from "./run-check.js";
 import { MCP_RESOURCES } from "./mcp-resources.js";
 import { BROWSER, actingSite, browserGate } from "./browser-tool.js";
 import { ERRORS_WAIT_MS, LSP, errorsCarded, errorsLedger, errorsOfDiagnostics } from "./lsp-tool.js";
-import { createBlockWeights, estimateBodyTokens, everyNamed, namedCopies } from "../../core/tokens.js";
+import { carriesReply, countedHistory, createBlockWeights, estimateBodyTokens, everyNamed, namedCopies } from "../../core/tokens.js";
 import { MediaResult, picturesIn } from "../../core/media.js";
 import { detectOverflow } from "../../core/autofit.js";
 import { earlierRounds, opensWithSummary, roundsHead, roundsLead, roundsSummaryOf } from "../sessions/compaction.js";
@@ -249,7 +249,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * @property {string} readerModel  the reader behind delegate_read, "" when it is not offered (parked with a pause)
  * @property {number} [maxTokens]  the per-call output ceiling, where `profile` is not given
  * @property {{ type: string, budget_tokens: number } | null} [thinking]  the request's thinking parameter (the composer's clamp of `model.thinking.budget`), on every round's call, where `profile` is not given
- * @property {{ usable: number, window: number, target: number, source: "operator" | "agent" | "endpoint" | "builtin" | "session" | null, fixed: number, factor?: number | null, thinking?: "all" | "signed" | "none", media?: ((messages: any[]) => (block: any) => string | null) | null, self?: boolean, earlier?: ((o: EarlierAsk) => Promise<{ history: any[], fromTurn: number, toTurn: number, method: string, note: string } | { error: string }>) | null, summarize: (transcript: string, o: CompactAsk) => Promise<{ text: string, by: string, fork?: boolean }>, reattach?: ((o: { files: string[], plan: { text: string, status: string }[] | null, graph: string | null, room?: number | null, letters?: { id: string, from: string, subject: string, turn?: number }[], skills?: string[] | null }) => { text: string, files: { path: string, shown: boolean }[], plan: boolean, graph: boolean, open?: number }) | null } | null} [compact]
+ * @property {{ receipt?: import("../../core/tokens.js").ContextReceipt, usable: number, window: number, target: number, source: "operator" | "agent" | "endpoint" | "builtin" | "session" | null, fixed: number, factor?: number | null, thinking?: "all" | "signed" | "none", media?: ((messages: any[]) => (block: any) => string | null) | null, self?: boolean, earlier?: ((o: EarlierAsk) => Promise<{ history: any[], fromTurn: number, toTurn: number, method: string, note: string } | { error: string }>) | null, summarize: (transcript: string, o: CompactAsk) => Promise<{ text: string, by: string, fork?: boolean }>, reattach?: ((o: { files: string[], plan: { text: string, status: string }[] | null, graph: string | null, room?: number | null, letters?: { id: string, from: string, subject: string, turn?: number }[], skills?: string[] | null }) => { text: string, files: { path: string, shown: boolean }[], plan: boolean, graph: boolean, open?: number }) | null } | null} [compact]
  *   the mid-turn compaction (§6.8): `usable` is the token budget the live conversation must fit
  *   (0 = window unknown, the machinery stands down), `target` where a fold aims to land
  *   (40% of the window, in tokens; 0 = window unknown), `window` the hard context window itself (0 = unknown)
@@ -2041,7 +2041,28 @@ async function loopTurn(a, ctl) {
   /** What a round's request will carry, on the lane's scale: the fixed furniture (system prompt + tool schemas,
    * constant all turn) plus the live conversation. One measure for the line, the recovery and the stamp — so
    * every judgment compares like with like. */
-  const measureConvo = (c) => (c?.fixed || 0) + weighConvo(convo, c, weights);
+  const estimateConvo = (c) => (c?.fixed || 0) + weighConvo(convo, c, weights);
+  /** @type {{ prefix: any[], input: number, output: number, reply: any[] } | null} */
+  let counted = null;
+  if (!a.resume && !a.goesOn && a.compact?.receipt) {
+    const prefix = convo.slice(0, -1);
+    const input = countedHistory(prefix, a.compact.receipt);
+    if (input != null) counted = { prefix, input, output: 0, reply: [] };
+  }
+  let ratio = 1;
+  /** The prefix is immutable while rounds are appended. A fold or recovery replaces messages. @param {any} c */
+  const measureConvo = (c) => {
+    if (!counted || !counted.prefix.every((m, i) => convo[i] === m))
+      return Math.round(estimateConvo(c) * ratio);
+    const { prefix, input, output, reply } = counted;
+    let from = prefix.length;
+    let held = input;
+    if (output && convo[from]?.role === "assistant" && convo[from].content === reply && carriesReply(reply, c?.thinking)) {
+      held += output;
+      from++;
+    }
+    return held + (from === convo.length ? 0 : weighConvo(convo.slice(from), c, weights, convo));
+  };
   /**
    * What a fold at the line would take now, on the line's scale: the rounds since this run's head, or since the work
    * began, less those it keeps whole — the newest three, else the newest one, as `foldWork` keeps; none of a side
@@ -3609,6 +3630,8 @@ async function loopTurn(a, ctl) {
       // The run's mark at the round, which names the model its rounds go to from here (services/runs.js `switched`).
       emit({ type: "switched", round: round + 1, kind: took.kind, changed: took.changed, model: took.model, words: moved });
       if (took.kind === "model") {
+        counted = null;
+        ratio = 1;
         compactStoodDown = false;
         overflowRetried = false;
         capNoted = false;
@@ -4064,6 +4087,15 @@ async function loopTurn(a, ctl) {
     const inTok = Number(u.input_tokens) || 0;
     const readTok = Number(u.cache_read_input_tokens) || 0;
     const wroteTok = Number(u.cache_creation_input_tokens) || 0;
+    const input = inTok + readTok + wroteTok;
+    const output = Number(u.output_tokens) || 0;
+    counted = Number.isFinite(input) && input > 0
+      ? { input, prefix: convo.slice(), output: Number.isFinite(output) && output > 0 ? output : 0, reply: j.content }
+      : null;
+    if (counted && comp) {
+      const density = input / estimateConvo(comp);
+      if (density >= 0.34 && density <= 3) ratio = density;
+    }
     // Round one's prompt is the request the client actually sent — its cache columns belong on the parent record
     // (the meter, the tray and traffic read the parent, and without these an agent turn reads as "no cache ever").
     // "Nothing captured yet", not "!firstIn": a fully-cached round one reports input_tokens 0 with cache_read > 0,

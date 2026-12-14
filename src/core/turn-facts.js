@@ -339,7 +339,7 @@ export function foldTurnFacts(prev, rec, { own = false, round = false } = {}) {
       // `own`: a coding agent's own share of its context, its prompt and tools, where the turn measured it (HarnessV4_Tasks C33).
       const ownShare = Number(rec.context?.own) > 0 ? Number(rec.context.own) : null;
       f.context = rec.context
-        ? { window: rec.context.window ?? null, usable: rec.context.usable ?? null, verdict: rec.context.verdict ?? null, source: rec.context.source ?? null, ...(lastHeld ? { held: lastHeld, ...(rec.context.last.estimated ? { estimated: true } : {}) } : {}), ...(point ? { point } : {}), ...(ownShare ? { own: ownShare } : {}) }
+        ? { window: rec.context.window ?? null, usable: rec.context.usable ?? null, verdict: rec.context.verdict ?? null, source: rec.context.source ?? null, ...(rec.context.last?.receipt ? { receipt: rec.context.last.receipt } : {}), ...(lastHeld ? { held: lastHeld, ...(rec.context.last.estimated ? { estimated: true } : {}) } : {}), ...(point ? { point } : {}), ...(ownShare ? { own: ownShare } : {}) }
         : null;
       const mem = rec.memory || null;
       const recalls = (base?.memory?.recalls || 0) + (Number(mem?.recalls) || 0);

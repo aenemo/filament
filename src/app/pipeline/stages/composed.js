@@ -41,6 +41,7 @@ export function stampComposed(rec, c, body, format) {
     version: c.version ?? 1,
     historyTokens: c.historyTokens ?? 0,
     sentTokens: c.sentTokens ?? 0,
+    ...(c.receipt ? { receipt: c.receipt } : {}),
     // What rides beside the history, the loop's prompt and tools, as the composer weighed it: the Context popover's
     // System & tools, the figure the Map and /autofit say (HarnessV3-Launch LD-D17). 0 is a session whose part Filament
     // does not weigh (a client's sends its own), left out so the popover keeps its own rule there.

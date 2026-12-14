@@ -43,7 +43,7 @@ import { callRoom, contextWindowForModel, findRoute, findUpstream, outputCeiling
 import { sessionWindowFor } from "../../core/model-families.js";
 import { levelOfName, modelCapsFor, readModelName, routeWires } from "../../core/model-caps.js";
 import { parseModelSuffix } from "../../core/shaping.js";
-import { estimateTokens, estimateBodyTokens, fittedMaxTokens, lowerOutputTo, THINKING_MIN } from "../../core/tokens.js";
+import { carriesReply, countedHistory, estimateTokens, estimateBodyTokens, fittedMaxTokens, lowerOutputTo, messageDigest, THINKING_MIN } from "../../core/tokens.js";
 import { MediaResult } from "../../core/media.js";
 import { readerNames } from "../../core/space.js";
 import { BROWSER, browserOffered } from "./browser-tool.js";
@@ -1852,7 +1852,7 @@ export function createAgentLoopTurn(deps) {
      * cache for this conversation, which Enhance forks. `prompt`: its own request's prompt as the provider counted it
      * (the reply's usage, its first round's: `heldOf`) — never its record's tokens, which add up every round of memory's
      * tools answered inside the call. `profile`: the one it was sent with (agent/profile.js), whose cache a fork reads.
-     * @type {{ body: any, reply: any[], sentAt: number, id: string | null, prompt: number | null, profile: import("./profile.js").TurnProfile, parent?: import("./subagents.js").CacheSnapshot["parent"] } | null}
+     * @type {{ body: any, reply: any[], sentAt: number, id: string | null, prompt: number | null, output: number, profile: import("./profile.js").TurnProfile, parent?: import("./subagents.js").CacheSnapshot["parent"] } | null}
      */
     let lastCall = null;
     /**
@@ -1909,7 +1909,7 @@ export function createAgentLoopTurn(deps) {
         const parent = !host && r.upstream && !r.notes?.length && memState?.prep?.turn && archiveOf?.newestCompactionId && connection === config()
           ? { turn: Number(memState.prep.turn), compaction: archiveOf.newestCompactionId(memState.prep.chain), upstream: r.upstream, effort: sentOn.effort ?? null, window: sentOn.window, settings: new WeakRef(connection) }
           : undefined;
-        lastCall = { body: { ...b, messages: b.messages.slice() }, reply: r.json.content, sentAt, id: r.id, prompt: heldOf(r.json.usage), profile: sentOn, parent };
+        lastCall = { body: { ...b, messages: b.messages.slice() }, reply: r.json.content, sentAt, id: r.id, prompt: heldOf(r.json.usage), output: Number(r.json.usage?.output_tokens) || 0, profile: sentOn, parent };
       }
       if (r.ok && !saidKept) keepSaid();
       // …and the agent has the changed files its first request named as they stand: their sightings move (`startTook`).
@@ -2410,6 +2410,7 @@ export function createAgentLoopTurn(deps) {
     // conversation's thinking blocks go on the wire (`thinking`, HarnessV3-TaskGraph-v2 TG2-D81) and what its media weigh
     // there (`media`) are the profile's as it stands: the line, the round's room and the fold weigh by them.
     const compact = {
+      receipt: rec.view?.receipt,
       get usable() {
         const window = profile.window;
         if (!window) return 0;
@@ -2559,8 +2560,11 @@ export function createAgentLoopTurn(deps) {
     // on the same scale the loop's line measures (furniture included). "unknown" is a first-class verdict: a
     // model with no known window is exactly what the surfaces must be able to say. A turn that goes on after its failed
     // try starts with the try's work after its message.
-    const startEstimate =
-      compact.usable > 0 ? compact.fixed + estimateBodyTokens({ messages: goingOn ? [...messages, ...goingOn.work] : messages }, "conversation", compact.factor, { thinking: compact.thinking, weights }) : null;
+    const prior = !resume && !goingOn && compact.receipt ? countedHistory(messages.slice(0, -1), compact.receipt) : null;
+    const openingMessages = goingOn ? [...messages, ...goingOn.work] : prior == null ? messages : messages.slice(-1);
+    const startEstimate = compact.usable > 0
+      ? (prior ?? compact.fixed) + estimateBodyTokens({ messages: openingMessages }, "conversation", compact.factor, { thinking: compact.thinking, weights })
+      : null;
     rec.context = {
       window: loopWindow || null,
       source: windowOf.source,
@@ -3145,13 +3149,19 @@ export function createAgentLoopTurn(deps) {
     // inside it, and a turn that ended on a remember or a recall read two or three times its real size (the owner's GLM
     // chat of 11-26: 1,578,775 for a request of ≈338,000).
     // (Read through its declared type: the calls assign it inside a closure, which the flow analysis does not follow.)
-    const newest = /** @type {{ body: any, prompt: number | null, profile: import("./profile.js").TurnProfile } | null} */ (lastCall);
+    const newest = /** @type {{ body: any, reply: any[], output: number, parent?: {upstream: string}, prompt: number | null, profile: import("./profile.js").TurnProfile } | null} */ (lastCall);
     if (newest) {
       try {
         rec.context = {
           ...(rec.context || {}),
           last: {
-            held: newest.prompt,
+            held: newest.prompt || t.contextTokens,
+            ...(!newest.prompt && t.contextTokens ? { estimated: true } : {}),
+            ...(newest.prompt && newest.parent && out.status === "done" ? { receipt: {
+              model: newest.profile.model, upstream: newest.parent.upstream, input: newest.prompt,
+              output: carriesReply(newest.reply, newest.profile.wireThinking) ? newest.output : 0,
+              prefix: messageDigest(newest.body.messages), reply: messageDigest([{ role: "assistant", content: newest.reply }]),
+            } } : {}),
             rounds: t.rounds,
             composition: composition(newest.body.messages, "anthropic", { system: newest.profile.system, tools: newest.profile.tools }),
           },

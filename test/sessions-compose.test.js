@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { shapePlan, renderTurn, statusResults, clearResults, trajectoryProblem, CLEARED_TEXT } from "../src/app/sessions/shapes.js";
 import { compose, COPY_WORDS } from "../src/app/sessions/compose.js";
-import { replyHeadroom } from "../src/core/tokens.js";
+import { estimateBodyTokens, messageDigest, replyHeadroom } from "../src/core/tokens.js";
 import { summaryLead, SUMMARY_ACK } from "../src/app/sessions/compaction.js";
 import { resolveSettings } from "../src/services/session-settings.js";
 
@@ -21,6 +21,24 @@ const turn = (n, { file = `f${n}.txt`, result = `contents of file ${n}`, tool = 
 });
 const NEW = { role: "user", content: [{ type: "text", text: "what did you find in the file you read in turn 1" }] };
 const settingsFor = (session) => resolveSettings({ session }).effective;
+
+test("next-turn room uses a matching native receipt without reshaping the request", async () => {
+  const row = turn(1);
+  const input = { turns: [row], model: "agent/m", newUser: NEW, window: 100000, fixed: 500, settings: settingsFor({}), native: { model: "m", upstream: "local" } };
+  const before = await compose(input);
+  const messages = before.body.messages.slice(0, -2);
+  const receipt = { model: "m", upstream: "local", input: 87000, output: 90, prefix: messageDigest(messages), reply: messageDigest([row.final]) };
+  row.meta.facts = { context: { receipt } };
+  const after = await compose(input);
+  assert.equal(after.report.sentTokens + after.report.fixedTokens, 87090 + estimateBodyTokens({ messages: [NEW] }));
+  assert.equal(after.report.overLine, true);
+  assert.deepEqual(after.body, before.body);
+  for (const native of [{ model: "m", upstream: "other" }, { model: "other", upstream: "local" }]) {
+    assert.equal((await compose({ ...input, native })).report.sentTokens, before.report.sentTokens);
+  }
+  row.user.content[0].text = "Different text";
+  assert.equal((await compose(input)).report.overLine, false);
+});
 
 test("shapePlan: the forms over positions; a compaction's fold mark wins; raw never pins", () => {
   assert.deepEqual(shapePlan(4, "plain"), ["raw", "raw", "raw", "raw"]);

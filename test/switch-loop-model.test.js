@@ -31,7 +31,7 @@ test("switchWords: another model, through another provider where it moved, anoth
 
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 const thought = (/** @type {string} */ sig) => ({ type: "thinking", thinking: `weighing it (${sig})`, signature: sig });
-const reply = (/** @type {any[]} */ content) => ({ ok: true, status: 200, json: { content, usage: { input_tokens: 10, output_tokens: 5 } }, id: null });
+const reply = (/** @type {any[]} */ content) => ({ ok: true, status: 200, json: { content, usage: { input_tokens: 0, output_tokens: 5 } }, id: null });
 const tooLong = () => ({ ok: false, status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 99999 tokens > 5000 maximum" } }, id: null });
 const sink = { blocks: 0, text() {}, thinking() {}, signThinking() {}, endBlock() { this.blocks += 1; }, count() { return this.blocks; } };
 const TOOLS = toolSetFor({ delegateRead: false });

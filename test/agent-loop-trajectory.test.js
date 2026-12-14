@@ -12,7 +12,7 @@ import { roundsLead, ROUNDS_LINE } from "../src/app/sessions/compaction.js";
 import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
-const reply = (content) => ({ ok: true, status: 200, json: { content, usage: { input_tokens: 10, output_tokens: 5 } }, id: null });
+const reply = (content) => ({ ok: true, status: 200, json: { content, usage: { input_tokens: 0, output_tokens: 5 } }, id: null });
 // The LoopSink contract in full: `count` feeds the round-start's blocksBefore for card placement.
 const sink = { blocks: 0, text() {}, thinking() {}, signThinking() {}, endBlock() { this.blocks += 1; }, count() { return this.blocks; } };
 
@@ -110,6 +110,29 @@ test("a pause: the parked reply is the last work message and the question is the
   assert.match(out.final[0].text, /May I run this command\? `npm test`/);
   // agent/turn.js drops the dangling reply from the archived work (it is parked with the pause), leaving user + final.
   assert.equal(trajectoryProblem({ turnId: 1, n: 1, user: { role: "user", content: "go" }, work: [], final: { role: "assistant", content: out.final }, meta: {} }), null);
+});
+
+test("a receipt includes cache reads, writes and the reply, with only new results estimated", async () => {
+  const starts = /** @type {any[]} */ ([]);
+  const calls = /** @type {any[]} */ ([]);
+  const out = await runAgentTurn(args({
+    maxTokens: 8000,
+    compact: { usable: 30000, window: 32000, fixed: 350, target: 15000, source: "operator", summarize: async () => ({ text: "", by: "" }) },
+    onEvent: e => { if (e.type === "round-start") starts.push(e); },
+    call: async ({ body }) => {
+      calls.push(structuredClone(body));
+      if (calls.length === 2) return { ...reply([]), json: { content: [{ type: "text", text: "Done." }], usage: { input_tokens: 27100, output_tokens: 5 } } };
+      const usage = { input_tokens: 100, cache_read_input_tokens: 25000, cache_creation_input_tokens: 1000, output_tokens: 50 };
+      return { ...reply([]), json: { content: [toolUse("r", "read", { path: "f" })], usage } };
+    },
+    runHand: async () => "small",
+  }));
+  assert.equal(out.status, "done");
+  assert.equal(starts.length, 2);
+  const extra = estimateBodyTokens({ messages: calls[1].messages.slice(-1) });
+  assert.equal(starts[1].context, 26150 + extra);
+  assert.equal(calls[1].max_tokens, 32000 - starts[1].context);
+  assert.equal(out.totals.contextTokens, 27100);
 });
 
 test("the provider's count keeps a long turn and its earlier history below the line", async () => {

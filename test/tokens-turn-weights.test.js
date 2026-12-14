@@ -23,6 +23,7 @@ const sysOf = (b) => (Array.isArray(b?.system) ? b.system.map((/** @type {any} *
 const lastText = (m) => (typeof m?.content === "string" ? m.content : (m?.content || []).filter((/** @type {any} */ c) => c?.type === "text").map((/** @type {any} */ c) => c.text).join("\n"));
 // Every reply says what it read, as a provider's does: the calibration weighs the request against it.
 const USAGE = { input_tokens: 30, output_tokens: 7, cache_read_input_tokens: 20, cache_creation_input_tokens: 10 };
+let measuringProvider = false;
 /** A reply as JSON. @param {any[]} blocks @param {string} [stop] @param {any} [usage] */
 const answer = (blocks, stop = "end_turn", usage = USAGE) => anthropicReply("", { model: "weigh-model", stop, blocks, usage });
 /**
@@ -64,7 +65,11 @@ before(async () => {
   up = await fakeUpstream(async (call) => {
     const b = call.body || {};
     // A reply to fresh-model reads what a fresh count of its request says, so the calibration learns 1 from each.
-    const usage = b.model === "fresh-model" ? { input_tokens: estimateBodyTokens(b, "request"), output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } : USAGE;
+    let prompt;
+    measuringProvider = true;
+    try { prompt = estimateBodyTokens(b, "request"); } finally { measuringProvider = false; }
+    const usage = b.model === "fresh-model" ? { input_tokens: prompt, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } :
+      { ...USAGE, input_tokens: prompt - USAGE.cache_read_input_tokens - USAGE.cache_creation_input_tokens };
     if (sysOf(b).includes("compaction summaries") || /^\[Filament: this turn has reached the compaction line\./.test(lastText(b.messages?.at(-1)))) {
       summaries.push(b);
       return answer([{ type: "text", text: "<summary>\nSUMMARY-OF-EARLIER-ROUNDS\n</summary>" }], "end_turn", usage);
@@ -129,7 +134,7 @@ const stringified = async (which, fn) => {
   let n = 0;
   JSON.stringify = /** @type {any} */ ((/** @type {any[]} */ ...a) => {
     const v = a[0];
-    if (v && typeof v === "object" && !Array.isArray(v) && which(v)) n++;
+    if (!measuringProvider && v && typeof v === "object" && !Array.isArray(v) && which(v)) n++;
     return was.apply(JSON, /** @type {any} */ (a));
   });
   try {

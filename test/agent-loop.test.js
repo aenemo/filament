@@ -1,6 +1,7 @@
 // WP-F: the D1 agent loop behind `agent/<model>`, against a real app, a fake upstream that plays the backing model
 // (and the cheap reader), and real hands in a temp folder. Budgets are events, permissions are modes, a pause waits
 // for the developer's next message, a message typed mid-turn lands at the round boundary.
+import { estimateBodyTokens } from "../src/core/tokens.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
@@ -33,6 +34,7 @@ const expectOk = async (r) => {
 };
 const reply = (blocks, stop = "end_turn", model = "brain-model") =>
   anthropicReply("", { model, stop, blocks, usage: { input_tokens: 30, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+const noCount = (blocks, stop) => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 0, output_tokens: 7 } });
 
 describe("the loop's knobs from the session document (HarnessV2 P3)", () => {
   test("loopConfig: the document over the global config in the config's names; null leaves the global; learned permissions off is whole", () => {
@@ -461,7 +463,7 @@ describe("the agent loop", () => {
       caps.push(Number(b.max_tokens) || 0);
       seen.push(JSON.stringify(b.messages));
       round++;
-      if (round <= 5) return reply([toolUse(`t${round}`, "read", { path: "big.txt" })], "tool_use");
+      if (round <= 5) return noCount([toolUse(`t${round}`, "read", { path: "big.txt" })], "tool_use");
       return reply([{ type: "text", text: "done after compaction" }], "end_turn");
     };
     await setWindow(19000);
@@ -517,8 +519,8 @@ describe("the agent loop", () => {
       }
       seen.push(b.messages);
       round++;
-      if (round === 1) return reply([toolUse("t1a", "read", { path: "small.txt" }), toolUse("t1b", "read", { path: "big.txt" })], "tool_use");
-      if (round <= 5) return reply([toolUse(`t${round}`, "read", { path: "big.txt" })], "tool_use");
+      if (round === 1) return noCount([toolUse("t1a", "read", { path: "small.txt" }), toolUse("t1b", "read", { path: "big.txt" })], "tool_use");
+      if (round <= 5) return noCount([toolUse(`t${round}`, "read", { path: "big.txt" })], "tool_use");
       return reply([{ type: "text", text: "done after the folds" }], "end_turn");
     };
     // The window of the fold test above: every second read of big.txt crosses the line, and each fold keeps the newest
@@ -590,7 +592,7 @@ describe("the agent loop", () => {
         if (sysOf(b).includes("compaction summaries")) return reply([{ type: "text", text: "SUMMARY: the notes were read one by one; nothing in them asks for anything." }], "end_turn");
         seen.push(b.messages);
         round++;
-        if (round <= 10) return reply([toolUse(`n${round}`, "read", { path: `note${round}.txt` })], "tool_use");
+        if (round <= 10) return noCount([toolUse(`n${round}`, "read", { path: `note${round}.txt` })], "tool_use");
         return reply([{ type: "text", text: "done after the notes" }], "end_turn");
       };
       const r = await ask({ messages: [{ role: "user", content: `${filler}\nNow read note1.txt to note10.txt, one at a time.` }] });
@@ -626,10 +628,8 @@ describe("the agent loop", () => {
       const upstreams = st.config.upstreams.map((u) => (u.id === "m" ? { ...u, pricing: { "brain-model": { input: 1, output: 1, contextTokens } } } : u));
       await expectOk(await shim.api("/api/config", { method: "PUT", body: { ...st.config, upstreams } }));
     };
-    // Every reply read and wrote the provider's cache: the loop's newest request is warm when the line is crossed. The
-    // counts stay under the token calibration's 40-token floor, so these replies teach the estimator nothing that
-    // would scale the next tests' figures.
-    const cached = (blocks, stop) => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7, cache_read_input_tokens: 4, cache_creation_input_tokens: 2 } });
+    // Report the full prompt with the cached portion split out.
+    const cached = (body, blocks, stop) => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: estimateBodyTokens(body, "request") - 6, output_tokens: 7, cache_read_input_tokens: 4, cache_creation_input_tokens: 2 } });
     for (let i = 1; i <= 16; i++) writeFileSync(join(root, `big${i}.txt`), `MARKER-START ${"z".repeat(20000)}`);
     let round = 0;
     /** @type {{ kind: "round" | "fork" | "transcript", body: any }[]} */
@@ -643,12 +643,12 @@ describe("the agent loop", () => {
       }
       if (lastText(b.messages.at(-1)).includes("this turn has reached the compaction line")) {
         calls.push({ kind: "fork", body: b });
-        return cached([{ type: "text", text: "FORK-SUMMARY: the big files were read one by one; nothing new in them." }], "end_turn");
+        return cached(b, [{ type: "text", text: "FORK-SUMMARY: the big files were read one by one; nothing new in them." }], "end_turn");
       }
       calls.push({ kind: "round", body: b });
       round++;
-      if (round <= 16) return cached([toolUse(`t${round}`, "read", { path: `big${round}.txt` })], "tool_use");
-      return cached([{ type: "text", text: "done after the fork" }], "end_turn");
+      if (round <= 16) return cached(b, [toolUse(`t${round}`, "read", { path: `big${round}.txt` })], "tool_use");
+      return cached(b, [{ type: "text", text: "done after the fork" }], "end_turn");
     };
     // An 80,000-token window: the line is at 68,000, and rounds of ≈5,000 tokens cross it with room left for a summary.
     await setWindow(80000);
@@ -712,7 +712,7 @@ describe("the agent loop", () => {
       await expectOk(await shim.api("/api/config", { method: "PUT", body: { ...st.config, upstreams } }));
     };
     // Warm replies whose counts stay under the calibration's floor (see the fork test above).
-    const cached = (blocks, stop) => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7, cache_read_input_tokens: 4, cache_creation_input_tokens: 2 } });
+    const cached = (body, blocks, stop) => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: estimateBodyTokens(body, "request") - 6, output_tokens: 7, cache_read_input_tokens: 4, cache_creation_input_tokens: 2 } });
     const lastText = (/** @type {any} */ m) => (Array.isArray(m?.content) ? m.content.filter((x) => x?.type === "text").map((x) => x.text).join("\n") : String(m?.content || ""));
     for (let i = 1; i <= 16; i++) writeFileSync(join(root, `big${i}.txt`), `MARKER-START ${"z".repeat(20000)}`);
     let round = 0;
@@ -730,12 +730,12 @@ describe("the agent loop", () => {
       if (lastText(b.messages.at(-1)).includes("this turn has reached the compaction line")) {
         kinds.push("fork");
         // Some words, then a tool call: the words are no summary — the model stopped to work, not to write it.
-        return cached([{ type: "text", text: "LET-ME-LOOK-FIRST" }, toolUse("f1", "read", { path: "big1.txt" })], "tool_use");
+        return cached(b, [{ type: "text", text: "LET-ME-LOOK-FIRST" }, toolUse("f1", "read", { path: "big1.txt" })], "tool_use");
       }
       kinds.push("round");
       round++;
-      if (round <= 16) return cached([toolUse(`t${round}`, "read", { path: `big${round}.txt` })], "tool_use");
-      return cached([{ type: "text", text: "done after the fallback" }], "end_turn");
+      if (round <= 16) return cached(b, [toolUse(`t${round}`, "read", { path: `big${round}.txt` })], "tool_use");
+      return cached(b, [{ type: "text", text: "done after the fallback" }], "end_turn");
     };
     await setWindow(80000);
     try {
@@ -904,7 +904,7 @@ describe("the agent loop", () => {
             return reply([{ type: "text", text: "SUMMARY: the long notes were read one by one." }], "end_turn");
           }
           round++;
-          if (round <= reads) return reply([toolUse(`l${round}`, "read", { path: `long${round}.txt` })], "tool_use");
+          if (round <= reads) return noCount([toolUse(`l${round}`, "read", { path: `long${round}.txt` })], "tool_use");
           return reply([{ type: "text", text: "done after the long notes" }], "end_turn");
         };
         const r = await ask({ messages: [{ role: "user", content: `${filler}\nNow read long1.txt to long${reads}.txt, one at a time.` }] });
@@ -969,7 +969,7 @@ describe("the agent loop", () => {
         return reply([{ type: "text", text: "S".repeat(40000) }]);
       }
       round++;
-      if (round <= 5) return reply([toolUse(`t${round}`, "read", { path: "spam.txt" })], "tool_use");
+      if (round <= 5) return noCount([toolUse(`t${round}`, "read", { path: "spam.txt" })], "tool_use");
       return reply([{ type: "text", text: "done after the guard" }], "end_turn");
     };
     // Five reads of the spam overrun this window and the heavy summary still fits it beside the loop's furniture (its
@@ -2682,7 +2682,7 @@ describe("the agent loop on a native session (HarnessV2 Phase 2)", () => {
       bodies.push(structuredClone(call.body.messages));
       thinkingParams.push(call.body.thinking ?? null);
       if (round === 1) return reply([{ type: "text", text: "Reading." }, toolUse("r1", "read", { path: "recall.txt" })], "tool_use");
-      if (round === 2) return reply([{ type: "text", text: "Read it." }]);
+      if (round === 2) return noCount([{ type: "text", text: "Read it." }], "end_turn");
       if (round === 3) return reply([toolUse("rc1", "filament_recall", { turn: 1 })], "tool_use");
       const res = lastResults(call.body.messages);
       assert.equal(res.length, 1); assert.equal(res[0].tool_use_id, "rc1");

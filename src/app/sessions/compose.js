@@ -8,7 +8,7 @@
 //
 // Determinism: the same turns, compactions and settings hash give identical bytes, so the provider's cached prefix
 // holds from one turn to the next (D8).
-import { createBlockWeights, DEFAULT_OUTPUT_TOKENS, estimateBodyTokens, replyHeadroom, THINKING_MIN } from "../../core/tokens.js";
+import { countedHistory, createBlockWeights, DEFAULT_OUTPUT_TOKENS, estimateBodyTokens, replyHeadroom, THINKING_MIN } from "../../core/tokens.js";
 import { renderTurn, callsOf, shapePlan, statusResults, pointerResults, lineResults, dedupeResults, rawMessages, compactedShapeOf, answeredPause, withoutNote, VIEW_VERSION } from "./shapes.js";
 import { ADAPTER_VERSION } from "../../core/turn-adapter.js";
 import { breather } from "../../core/breather.js";
@@ -22,7 +22,7 @@ export const DEFAULT_WINDOW = 200000;
  * @typedef {{ form: string, results: string, version: number, turns: TurnReport[], historyTokens: number,
  *   sentTokens: number, fixedTokens: number, goalTokens?: number, earlierTokens: number, totalTurns: number, underSummary: number, foldedTurns: number, rawTurns: number,
  *   stubs: number, deduped: number, pointers: number, thinkingStripped: number, adapterVersion: number,
- *   factor: number | null,
+ *   factor: number | null, receipt?: import("../../core/tokens.js").ContextReceipt,
  *   head: { fromTurn: number, toTurn: number, kind: string } | null,
  *   overLine: boolean, needsCompaction: boolean, thinking: number | null,
  *   window: number, usable: number, notes: string[] }} ComposeReport
@@ -85,7 +85,7 @@ const lettersSaid = (msgs, recall) =>
  *   newUser: any,
  *   model: string, maxTokens?: number, stream?: boolean, system?: any, tools?: any[],
  *   window?: number | null,
- *   factor?: number | null,
+ *   factor?: number | null, native?: { model: string, upstream: string } | null,
  *   media?: ((messages: any[]) => (block: any) => string | null) | null,
  *   fixed?: number, goalTokens?: (body: any, compactions: any[]) => number,
  *   agentHolds?: boolean,
@@ -239,8 +239,12 @@ export async function compose(args) {
   const history = assemble();
   const body = bodyOf(history);
   const goalTokens = args.goalTokens?.(body, args.compactions || []) || 0;
-  const fixed = (Number(args.fixed) > 0 ? Math.round(Number(args.fixed)) : 0) + goalTokens;
-  const sent = estBody(body);
+  const estimatedFixed = (Number(args.fixed) > 0 ? Math.round(Number(args.fixed)) : 0) + goalTokens;
+  const previous = inWindow.at(-1)?.meta?.facts?.context?.receipt;
+  const receipt = args.native && previous?.model === args.native.model && previous.upstream === args.native.upstream ? previous : null;
+  const counted = countedHistory(body.messages.slice(0, -1), receipt);
+  const fixed = counted == null ? estimatedFixed : Math.min(estimatedFixed, counted);
+  const sent = counted == null ? estBody(body) : counted - fixed + estBody({ messages: [newUser] });
 
   /** @type {TurnReport[]} */
   const perTurn = inWindow.map((t, i) => {
@@ -292,14 +296,16 @@ export async function compose(args) {
   // drifts a little against the provider's count; an exact-fit clamp would spend the turn's one refusal on that.
   const headroom = replyHeadroom(window);
   const room = window - whole;
+  // Preserve the existing request shape. The loop caps each actual round against the provider count.
+  const shapeRoom = counted == null ? room : window - estimatedFixed - estBody(body);
   if (agentHolds && (needsCompaction || room < THINKING_MIN))
     notes.push(`Filament's copy of the chat weighs ≈${whole.toLocaleString()} of the agent's ${window.toLocaleString()}-token window, ${room < THINKING_MIN ? `leaving under the ${THINKING_MIN.toLocaleString()}-token reply floor` : `past the ${usable.toLocaleString()}-token compaction line`}. ${COPY_WORDS}`);
   if (room < THINKING_MIN) {
     needsCompaction = true;
     sentNote(`the request leaves ${Math.max(0, room).toLocaleString()} tokens of the ${window.toLocaleString()}-token window — not even the ${THINKING_MIN.toLocaleString()}-token reply floor fits; compact before the next turn`);
-  } else if (maxTokens > room - headroom) {
+  } else if (maxTokens > shapeRoom - headroom) {
     const was = maxTokens;
-    maxTokens = Math.max(THINKING_MIN, Math.min(maxTokens, room - headroom));
+    maxTokens = Math.max(THINKING_MIN, Math.min(maxTokens, shapeRoom - headroom));
     body.max_tokens = maxTokens;
     sentNote(`max_tokens ${was.toLocaleString()} clamped to ${maxTokens.toLocaleString()} — the request is ${whole.toLocaleString()} of the ${window.toLocaleString()}-token window, ${headroom.toLocaleString()} held for what rides after the compose (memory's briefing, blocks and tools) and the estimate's own drift`);
     // The thinking budget must stay under the clamped max_tokens too, by the rule above.
@@ -327,7 +333,8 @@ export async function compose(args) {
     shapedTokens: estBody({ messages: history }),
     // The earlier turns as they go — the summary before them and the shaped history, never the system prompt, the tools
     // or the new message: what an instant fold is held to (`context.compaction.instantTokens`).
-    earlierTokens: estBody({ messages: [...headMsgs, ...history] }),
+    earlierTokens: counted == null ? estBody({ messages: [...headMsgs, ...history] }) : Math.max(0, counted - fixed),
+    ...(counted == null ? {} : { receipt }),
     totalTurns: turns.length, underSummary: turns.length - inWindow.length,
     // A turn a fold kept, its earlier rounds folded, counts among the folded.
     foldedTurns: count("fold") + count("rounds"), rawTurns: count("raw"),
