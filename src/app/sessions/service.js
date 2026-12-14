@@ -7931,7 +7931,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
             // a method was named for this once (the bug report's L30).
             ...(agentUp && method == null ? { orFold: true } : {}),
           };
-          r = await compactor.run({ ...ours, self: agentFailed ? null : room?.writer || null });
+          r = await compactor.run({ ...ours, self: agentFailed ? null : room?.writer || null, selfOnly: way === "self" });
           // A way named for this once is that way or none (the bug report's L29): a Self that failed says why.
           if (room?.writer && !transfer?.attempted && way !== "self" && !agentFailed && !r.ok && !r.refusal && r.status !== 409) {
             agentFailed = r.error;

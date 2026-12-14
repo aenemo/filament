@@ -618,8 +618,10 @@ describe("through the app", () => {
     await say(id, "two ~holds 5000");
     const asked = up.received.length;
     const compact = await shim.api(`/api/sessions/${encodeURIComponent(id)}/compact`, { method: "POST", body: {} });
-    assert.equal(compact.status, 502);
-    assert.match((await compact.json()).error, /declined the summary/);
+    assert.equal(compact.status, 200);
+    const result = await compact.json();
+    assert.equal(result.compaction.method, "fold");
+    assert.match(result.note, /declined the summary/);
     assert.equal(up.received.length, asked);
     assert.equal(forks("declines").length, 1);
 

@@ -60,13 +60,14 @@ before(async () => {
         agent("ag", {}, { pricing: { "fake-s": { input: 1, output: 1, contextTokens: 200000 } } }),
         agent("agf", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SUMMARY_FAIL: "1" }),
         agent("agx", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SUMMARY_FAIL: "1", FAKE_ACP_TRANSCRIPT_FAIL: "1" }),
+        agent("agd", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SUMMARY_REFUSE: "1" }),
         agent("agu", { FAKE_ACP_SUMMARY_FAIL: "1" }),
         agent("ags", { FAKE_ACP_SUMMARY_GATE: join(root, "summary-gate") }),
         agent("cl", { FAKE_ACP_CLAUDE: "1" }),
         { id: "cs", name: "cs", type: "cursor-sdk", apiKey: "ck-test", enabled: true, acp: { cwdDefault: projDir, hints: false }, pricing: { "composer-2.5": { input: 1, output: 1, contextTokens: 200000 } } },
         { id: "cx", name: "cx", type: "codex", acp: { home: root, command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(root, "cx-calls.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
       ];
-      cfg.routes = ["ag", "agf", "agx", "agu", "ags", "cl", "cs", "cx"].map((who) => ({ match: `${who}/*`, upstream: who, upstreamModel: "{1}", enabled: true }));
+      cfg.routes = ["ag", "agd", "agf", "agx", "agu", "ags", "cl", "cs", "cx"].map((who) => ({ match: `${who}/*`, upstream: who, upstreamModel: "{1}", enabled: true }));
       cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
     },
     overrides: { cursorSdkLoader: () => import(pathToFileURL(join(FIXTURES, "fake-cursor-sdk.mjs")).href) },
@@ -110,6 +111,23 @@ const marksOf = async (runId) => (await eventsOf(runId)).filter((/** @type {any}
 
 // (fails before: yes — the follow-up went on in the session that held 180,000 tokens: no summary was asked of it, and no
 // fresh session took it up; with that fixed, what the agent spent on its summary was in no op and no exchange's spend)
+test("a worker that declines its summary never reads the same transcript for another try", async () => {
+  const id = await newSession("agd/fake-a");
+  const sid = await launch(id, "look around ~holds 180000");
+  await ended(id, sid, 0);
+  forgetProfile("agd");
+  const was = prompts("agd").length;
+  await followUp(id, sid, "then the FOLLOW-UP");
+  const two = await ended(id, sid, 1);
+  assert.equal(two.exchanges[1].status, "done", JSON.stringify(two.exchanges[1]));
+  const sent = prompts("agd").slice(was);
+  assert.equal(sent.length, 2);
+  assert.ok(sent[0].prompt.startsWith(SELF_ASK));
+  assert.equal(sent[1].sessionId, sent[0].sessionId);
+  assert.match(sent[1].prompt, /FOLLOW-UP/);
+  assert.doesNotMatch(sent[1].prompt, LEAD);
+});
+
 test("a sub-agent past its line on an agent with no compaction of its own writes its own summary, and a fresh session takes it and the follow-up up", async () => {
   const id = await newSession("ag/fake-a");
   const sid = await launch(id, "look around ~holds 180000");

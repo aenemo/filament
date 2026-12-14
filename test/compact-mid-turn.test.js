@@ -46,8 +46,8 @@ describe("the compact steer", () => {
 // Cold, the session's writer summarizes the transcript; warm, the loop's own model forks its conversation from the
 // provider's cache — and that fork is told the developer asked, never that the turn "reached the compaction line". A
 // fork its provider declines to write (the harness article audit of 12-10) is no summary: the same request must not be sent again.
-for (const [warm, declines] of /** @type {const} */ ([[false, false], [true, false], [true, true], [false, true]]))
-describe(`Compact during a running agent turn (${(warm ? "warm fork" : "cold transcript") + (declines ? " declined" : "")})`, () => {
+for (const [warm, declines, side] of /** @type {const} */ ([[false, false, false], [true, false, false], [true, true, false], [false, true, false], [true, true, true], [false, true, true]]))
+describe(`Compact during a running agent turn (${(warm ? "warm fork" : "cold transcript") + (declines ? side ? " with a second writer" : " declined" : "")})`, () => {
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
   let up;
   /** @type {Awaited<ReturnType<typeof startApp>>} */
@@ -74,7 +74,8 @@ describe(`Compact during a running agent turn (${(warm ? "warm fork" : "cold tra
       if (sysOf(b).includes("compaction summaries") || fork) {
         summarized++;
         if (fork) forkAsks.push(newest);
-        if (declines) {
+        if (side) assert.equal(b.model, summarized === 1 ? "brain-model" : "brain-side");
+        if (declines && summarized === 1) {
           const response = answer([{ type: "text", text: "DECLINED-STUB" }], "refusal");
           return { ...response, json: { ...response.json, stop_details: { category: "reasoning_extraction" } } };
         }
@@ -94,6 +95,7 @@ describe(`Compact during a running agent turn (${(warm ? "warm fork" : "cold tra
       configure: (cfg) => {
         cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "brain-model": { input: 1, output: 1, contextTokens: 200000 } } }];
         cfg.routes = [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
+        if (side) cfg.memory.models = { summarizer: "brain-side" };
         cfg.agentLoop = { enabled: true, permissions: "edit", roots: [root], readerModel: "" };
       },
     });
@@ -122,7 +124,7 @@ describe(`Compact during a running agent turn (${(warm ? "warm fork" : "cold tra
     const raw = await body;
     const text = parseSse(raw).map((f) => f.data).filter((d) => d?.delta?.type === "text_delta").map((d) => d.delta.text).join("");
     assert.match(text, /Done\./, "the turn went on to its end");
-    assert.equal(summarized, 1, "a declined summary is never tried again from the transcript");
+    assert.equal(summarized, side ? 2 : 1, "a refusal can only go to a different writer");
     assert.equal(rounds.length, 4);
     for (const b of rounds) {
       assert.ok(b.messages[0].content.at(-1).cache_control, "the turn's message carries its own marker on every request");
@@ -133,7 +135,11 @@ describe(`Compact during a running agent turn (${(warm ? "warm fork" : "cold tra
     const evts = (await (await shim.api(`/api/runs/${encodeURIComponent(runId)}/events?since=0&limit=500`)).json()).events;
     const comp = evts.find((e) => e.type === "compaction");
     assert.ok(comp?.manual, JSON.stringify(comp));
-    if (declines) {
+    if (side) {
+      assert.equal(comp.by, "brain-side");
+      assert.equal(comp.refusal.model, "brain-model");
+      assert.ok(comp.refusal.cost > 0);
+    } else if (declines) {
       assert.equal(forkAsks.length, warm ? 1 : 0);
       assert.doesNotMatch(r4, /DECLINED-STUB|SUMMARY-OF-EARLIER-ROUNDS/);
       for (const marker of ["MARKER-A", "MARKER-B", "MARKER-C"]) assert.ok(r4.includes(marker));
@@ -178,7 +184,7 @@ describe(`Compact during a running agent turn (${(warm ? "warm fork" : "cold tra
     if (warm) {
       assert.match(forkAsks[0], /^\[Filament: the developer asked to compact this turn now\. /);
       assert.doesNotMatch(forkAsks[0], /compaction line/);
-      assert.ok((rec.changes || []).some((c) => /on the developer's request, summarized by brain-model, from its warm cache/.test(c)), JSON.stringify(rec.changes));
+      if (!side) assert.ok((rec.changes || []).some((c) => /on the developer's request, summarized by brain-model, from its warm cache/.test(c)), JSON.stringify(rec.changes));
     }
     // (fails before: yes — the fork's record read as the developer's sub-agent; HarnessV3-FixRound decision 27)
     const forks = (await (await shim.api("/api/requests?limit=50&source=compaction")).json()).requests;

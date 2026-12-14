@@ -63,7 +63,7 @@ import { sendJson, replyLocally } from "../pipeline/respond.js";
 import { readRules, rulesFrom } from "./rules.js";
 import { keptNow } from "./chat-always.js";
 import { sideLineMostNow, sideLineOf, summaryHead, summaryLead, usableWindow, summarize as summarizeTranscript, summaryOfReply } from "../sessions/compaction.js";
-import { chooseWriter, sameModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, transcriptSummary, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
+import { afterSummaryRefusal, chooseWriter, sameModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, summarizeExchanges, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
 import { reattachBlock } from "../sessions/reattach.js";
 import { createStillOpen } from "./still-open.js";
 import { forkLineOf, forkMessages, forkPays, forkTaskAt, forkWeight, opensForkTask } from "./subagents.js";
@@ -2297,28 +2297,28 @@ export function createAgentLoopTurn(deps) {
       const calls = blocks.some((/** @type {any} */ b) => b?.type === "tool_use") ? { ...last, content: blocks.filter((/** @type {any} */ b) => b?.type !== "text") } : null;
       const said = calls ? blocks.filter((/** @type {any} */ b) => b?.type === "text" && String(b.text ?? "").trim()) : [];
       const gone = calls ? [...ahead.slice(0, -1), ...(said.length ? [{ role: "assistant", content: said }] : [])] : ahead;
-      let text = "";
-      if (door === "line") {
+      const forkAt = host?.fork ? forkTaskAt(gone, Number(host.fork.opens) || 0) : -1;
+      const t = await summarizeExchanges(memory, cfg, memState?.sit?.settings, {
+        gone, inTurn: true, model: profile.model, window: compact.window, ceiling: outputCeiling(cfg, profile.model),
+        factor: compact.factor, grow: door === "line", start: Math.max(0, forkAt), isTask: forkAt >= 0 ? opensForkTask : null,
+        chainId: chainRef || null, signal,
+      }, async () => {
+        if (door !== "line") return null;
         const f = await forkRounds(gone, FORK_SUMMARY_INSTRUCTION, { signal, onWait, onQueue });
-        if (f && "text" in f) text = f.text;
-        if (!text && signal?.aborted) return { error: "stopped while its summary was written" };
+        if (f && "text" in f && f.text) return { text: f.text, from: "reading its own conversation" };
         if (f && "error" in f) log("warn", `${rec.id} a side agent's own compaction of its earlier exchanges failed (${f.error}); its model summarizes their transcript instead`);
-      }
-      let from = "reading its own conversation";
-      if (!text) {
-        // A fork's own task stands after the main agent's messages it carries; anything else's, first.
-        const forkAt = host?.fork ? forkTaskAt(gone, Number(host.fork.opens) || 0) : -1;
-        const t = await transcriptSummary(memory, { gone, inTurn: true, model: profile.model, window: compact.window, ceiling: outputCeiling(cfg, profile.model), factor: compact.factor, grow: door === "line", start: Math.max(0, forkAt), isTask: forkAt >= 0 ? opensForkTask : null, chainId: chainRef || null, signal });
-        if ("error" in t) return { error: t.error };
-        ({ text, from } = t);
-      }
+        return null;
+      });
+      if ("error" in t) return { error: t.error };
+      const { text, from } = t;
       const [head, ack] = summaryHead(summaryLead(1, n, text));
       return {
         history: [head, calls || ack],
         fromTurn: 1,
         toTurn: n,
         method: "summary",
-        note: `compaction: its earlier ${n === 1 ? "exchange" : `${n} exchanges`} summarized by ${profile.model}, itself, ${from}`,
+        ...(t.refusal ? { refusal: t.refusal, by: t.model } : {}),
+        note: `compaction: its earlier ${n === 1 ? "exchange" : `${n} exchanges`} summarized by ${t.model}${t.refusal ? "" : ", itself"}, ${from}`,
       };
     };
     /**
@@ -2469,56 +2469,61 @@ export function createAgentLoopTurn(deps) {
             return { text: "", by, fallback, error: String(e.message || e) };
           }
         };
-        if (host) {
-          if ((o?.door === "line" || o?.door === "manual") && Array.isArray(o.convo)) {
-            const forkedOn = sentProfile().model;
-            const f = await forkRounds(o.convo, roundsForkInstruction(0, o.door), { signal: o.signal, onWait: o.onWait, onQueue: o.onQueue, onWrote: o.onWrote, weights: o.weights, sending: o.sending });
-            if (f && "text" in f && f.text) return { text: f.text, by: `${forkedOn}, itself`, fork: true };
+        const first = async () => {
+          if (host) {
+            if ((o?.door === "line" || o?.door === "manual") && Array.isArray(o.convo)) {
+              const forkedOn = sentProfile().model;
+              const f = await forkRounds(o.convo, roundsForkInstruction(0, o.door), { signal: o.signal, onWait: o.onWait, onQueue: o.onQueue, onWrote: o.onWrote, weights: o.weights, sending: o.sending });
+              if (f && "text" in f && f.text) return { text: f.text, by: `${forkedOn}, itself`, fork: true };
+              if (o.signal?.aborted) return { text: "", by: "" };
+              if (f && "error" in f) fallback = f.error;
+            }
+            return fromTranscript(profile.model, `${profile.model}, itself`);
+          }
+          const tokens = estimateTokens(transcript);
+          const snap = cacheSnapshot();
+          const left = snap ? snap.sentAt + snap.ttlMs - Date.now() : 0;
+          const warm = snap?.cached === true && left > 0;
+          const cfgNow = config();
+          /** The writer the session's choice names, the session's own model being `sessionModel`. @param {string} sessionModel */
+          const writerFor = (sessionModel) =>
+            chooseWriter({
+              cfg: cfgNow,
+              doc: memState?.sit?.settings || null,
+              sessionModel,
+              cheapModel: String(/** @type {any} */ (memory)?.summarizerModel?.() || "").trim(),
+              cache: warm ? { state: "warm", leftMs: left, tokens: snap.tokens, model: snap.body.model } : null,
+              transcriptTokens: tokens,
+              outTokens: summaryEstimate(tokens, []),
+            });
+          // The developer's own Compact (door "manual", BUG-21) forks like the line: the conversation is not one the
+          // provider refused, and the warm cache reads every result whole.
+          const door = o?.door === "line" || o?.door === "manual" ? o.door : undefined;
+          const forks = !!door && Array.isArray(o.convo);
+          // The session's model is the one its rounds go to now; the cache, the one its newest request was sent on. After a
+          // switch to another model the turn took, the one whose cache is warm writes the fold of the rounds it ran by
+          // forking it (`forkRounds`), where the model the rounds go to now would read them all anew. A summary written from
+          // the transcript, a fork's fallback among them, is the model's the rounds go to now.
+          const sentOn = sentProfile().model;
+          const cached = forks && warm && sentOn !== profile.model ? writerFor(sentOn) : null;
+          const w = cached?.chosen?.fork ? cached : writerFor(profile.model);
+          if (!w.chosen) {
+            return { text: "", by: "", error: w.error || "no summary writer is available" };
+          }
+          if (w.chosen.fork && forks) {
+            const f = await forkRounds(o.convo, roundsForkInstruction(o.keep, door), { signal: o.signal, onWait: o.onWait, onQueue: o.onQueue, onWrote: o.onWrote, weights: o.weights, sending: o.sending });
+            if (f && "text" in f && f.text) return { text: f.text, by: `${sentOn}, from its warm cache`, fork: true };
+            // A stop or the hang-up ended the fork, or its wait to try again: nothing more is called.
             if (o.signal?.aborted) return { text: "", by: "" };
             if (f && "error" in f) fallback = f.error;
           }
-          return fromTranscript(profile.model, `${profile.model}, itself`);
-        }
-        const tokens = estimateTokens(transcript);
-        const snap = cacheSnapshot();
-        const left = snap ? snap.sentAt + snap.ttlMs - Date.now() : 0;
-        const warm = snap?.cached === true && left > 0;
-        const cfgNow = config();
-        /** The writer the session's choice names, the session's own model being `sessionModel`. @param {string} sessionModel */
-        const writerFor = (sessionModel) =>
-          chooseWriter({
-            cfg: cfgNow,
-            doc: memState?.sit?.settings || null,
-            sessionModel,
-            cheapModel: String(/** @type {any} */ (memory)?.summarizerModel?.() || "").trim(),
-            cache: warm ? { state: "warm", leftMs: left, tokens: snap.tokens, model: snap.body.model } : null,
-            transcriptTokens: tokens,
-            outTokens: summaryEstimate(tokens, []),
-          });
-        // The developer's own Compact (door "manual", BUG-21) forks like the line: the conversation is not one the
-        // provider refused, and the warm cache reads every result whole.
-        const door = o?.door === "line" || o?.door === "manual" ? o.door : undefined;
-        const forks = !!door && Array.isArray(o.convo);
-        // The session's model is the one its rounds go to now; the cache, the one its newest request was sent on. After a
-        // switch to another model the turn took, the one whose cache is warm writes the fold of the rounds it ran by
-        // forking it (`forkRounds`), where the model the rounds go to now would read them all anew. A summary written from
-        // the transcript, a fork's fallback among them, is the model's the rounds go to now.
-        const sentOn = sentProfile().model;
-        const cached = forks && warm && sentOn !== profile.model ? writerFor(sentOn) : null;
-        const w = cached?.chosen?.fork ? cached : writerFor(profile.model);
-        if (!w.chosen) {
-          return { text: "", by: "", error: w.error || "no summary writer is available" };
-        }
-        if (w.chosen.fork && forks) {
-          const f = await forkRounds(o.convo, roundsForkInstruction(o.keep, door), { signal: o.signal, onWait: o.onWait, onQueue: o.onQueue, onWrote: o.onWrote, weights: o.weights, sending: o.sending });
-          if (f && "text" in f && f.text) return { text: f.text, by: `${sentOn}, from its warm cache`, fork: true };
-          // A stop or the hang-up ended the fork, or its wait to try again: nothing more is called.
-          if (o.signal?.aborted) return { text: "", by: "" };
-          if (f && "error" in f) fallback = f.error;
-        }
-        const t = w === cached ? writerFor(profile.model) : w;
-        if (!t.chosen) return { text: "", by: "", fallback, error: t.error || "no transcript writer is available" };
-        return fromTranscript(t.chosen.model, t.chosen.model);
+          const t = w === cached ? writerFor(profile.model) : w;
+          if (!t.chosen) return { text: "", by: "", fallback, error: t.error || "no transcript writer is available" };
+          return fromTranscript(t.chosen.model, t.chosen.model);
+        };
+        return first().catch(e => afterSummaryRefusal(e, {
+          cfg: config(), doc: memState?.sit?.settings, memory, model: e?.refusal?.model || profile.model, signal: o.signal,
+        }, model => fromTranscript(model, model)));
       },
       // What comes back after a fold's summary (HarnessV3-AtHome AH-D9 b): read from this turn's folder, fenced to it
       // whatever the mode, under the session's rules and redaction, within a tenth of the line — or of the one assumed when none is known — and within the `room` the fold names: half of what it freed.
@@ -2686,7 +2691,7 @@ export function createAgentLoopTurn(deps) {
       if (!r.ok) return { error: `${got.tooLong ? `${got.tooLong} — ` : ""}${r.json?.error?.message || `HTTP ${r.status}`}${got.tries > 1 ? ` (after ${got.tries} tries)` : ""}` };
       // A summary its provider declined to write is none: what it streamed first must not stand in for the rounds.
       const declined = declinedOf(r.json);
-      if (declined) throw new SummaryRefusal(declined, r.id, r.id ? usage.byId.get(r.id)?.cost ?? null : null);
+      if (declined) throw new SummaryRefusal(declined, r.id, r.id ? usage.byId.get(r.id)?.cost ?? null : null, sentProfile().model);
       const content = Array.isArray(r.json?.content) ? r.json.content : [];
       if (content.some((/** @type {any} */ b) => b?.type === "tool_use")) return { error: "the fork called a tool instead of writing the summary" };
       const summary = summaryOfReply(content.filter((/** @type {any} */ b) => b?.type === "text").map((/** @type {any} */ b) => String(b.text || "")).join("\n"));

@@ -32,7 +32,7 @@ import { agentOwn, observeAgentStart, observeCountedModel } from "../services/to
 import { agentCause, classifyFailure, contextFull, limitNotice, saysPlanRefused, saysSignedOut, thrashWords } from "../adapters/agents/acp/failures.js";
 import { meteredWith, planStop } from "../core/agent-limits.js";
 import { isWall, saysBalanceGone, wallWords } from "../core/provider-cause.js";
-import { worded } from "../core/failure.js";
+import { SummaryRefusal, worded } from "../core/failure.js";
 import { houseAuth } from "../services/house.js";
 import { loopbackPost } from "../services/loopback.js";
 import { selfAddress } from "../services/config/store.js";
@@ -73,7 +73,7 @@ import { callsOf, countCalls, endedOf } from "../services/memory/outcomes.js";
 import { followedBody, joinTurns, ownTurnsOf } from "./agent-followon.js";
 import { followOwnCompaction } from "./sessions/agent-copy.js";
 import { switchedInTurnLine } from "./sessions/switch-question.js";
-import { transcriptSummary, ASSUMED_WINDOW, FORK_SUMMARY_INSTRUCTION } from "./sessions/compactor.js";
+import { summarizeExchanges, ASSUMED_WINDOW, FORK_SUMMARY_INSTRUCTION } from "./sessions/compactor.js";
 import { sideLineMostNow, sideLineOf, summaryLead, summaryOfReply } from "./sessions/compaction.js";
 import { LINE_HEADER, lineOf } from "../adapters/agents/compactions.js";
 import { claudeCompactWindow, relayHere } from "../adapters/agents/acp/toolset.js";
@@ -5937,32 +5937,41 @@ export function createAcpTurn(deps) {
       /** @type {string[]} */
       const why = [];
       const can = bridge.summarizes?.(where) || null;
-      if (!can || !bridge.summarize) why.push(`${agentName} holds no session of it to write the summary in`);
-      else
+      const model = String(body.model || "");
+      const t = await summarizeExchanges(memory, config(), mem?.sit?.settings, {
+        gone: messages.slice(0, -1), model, window: known || ASSUMED_WINDOW, ceiling: outputCeiling(config(), model),
+        grow: true, inTurn: true, chainId: chainRef || null, signal,
+      }, async () => {
+        if (!can || !bridge.summarize) {
+          why.push(`${agentName} holds no session of it to write the summary in`);
+          return null;
+        }
         try {
           const r = await bridge.summarize({ ...where, instruction: FORK_SUMMARY_INSTRUCTION, signal });
           summarySpent = r.usage;
-          text = summaryOfReply(r.text);
-          own = !!text;
-          if (own) how = `reading its own session${can === "fork" ? ", in a fork of it" : ""}`;
-          else why.push(`${agentName} wrote no summary in its session`);
+          const summary = summaryOfReply(r.text);
+          own = !!summary;
+          if (own) return { text: summary, from: `reading its own session${can === "fork" ? ", in a fork of it" : ""}` };
+          why.push(`${agentName} wrote no summary in its session`);
         } catch (/** @type {any} */ e) {
+          if (e instanceof SummaryRefusal) throw e;
           why.push(`${agentName} could not write it in its session: ${String(e?.message || e).slice(0, 200)}`);
           if (!signal.aborted) log("warn", `${rec.id} a side agent's own summary of its earlier exchanges failed (${e?.message || e}); its model summarizes their transcript instead`);
         }
+        return null;
+      }).catch(e => {
+        if (!(e instanceof SummaryRefusal)) throw e;
+        return { error: e.message, refusal: e.refusal };
+      });
       if (signal.aborted) return null;
-      if (!text) {
-        const model = String(body.model || "");
-        const t = await transcriptSummary(memory, { gone: messages.slice(0, -1), model, window: known || ASSUMED_WINDOW, ceiling: outputCeiling(config(), model), grow: true, chainId: chainRef || null, signal });
-        if (signal.aborted) return null;
-        if ("error" in t) why.push(t.error);
-        else {
-          text = t.text;
-          how = `${t.from}, in a session of its own (${why.join("; ")})`;
-        }
+      if ("error" in t) why.push(t.error);
+      else {
+        text = t.text;
+        how = own || t.refusal ? t.from : `${t.from}, in a session of its own (${why.join("; ")})`;
       }
+      const declined = t.refusal ? { refusal: t.refusal, ...(t.model ? { by: t.model } : {}) } : {};
       if (!text) {
-        tellRun({ type: "compaction", ...of, result: "none", error: why.join("; ") });
+        tellRun({ type: "compaction", ...of, ...declined, result: "none", error: why.join("; ") });
         (rec.priorChanges ||= []).push(`acp: ${past}, and ${them} could not give way (${why.join("; ")}): the message goes on in its session as it stands`);
         return null;
       }
@@ -5981,9 +5990,9 @@ export function createAcpTurn(deps) {
           detail: { chainId: chainRef || null, agentId: host.id, exchanges: n, chars: text.length, model: String(body.model || ""), how: can === "fork" ? "agent-fork" : "agent", inputTokens: u.input, outputTokens: u.output, cacheReadTokens: u.cacheRead, cacheWriteTokens: u.cacheWrite },
           ref: { requestId: rec.id },
         });
-      tellRun({ type: "compaction", ...of, fromTurn: 1, toTurn: n, method: "summary", tokensBefore: held.tokens, summary });
+      tellRun({ type: "compaction", ...of, ...declined, fromTurn: 1, toTurn: n, method: "summary", tokensBefore: held.tokens, summary });
       const cost = u ? `; writing it read ${(u.input + u.cacheRead + u.cacheWrite).toLocaleString()} tokens and wrote ${u.output.toLocaleString()}` : "";
-      (rec.priorChanges ||= []).push(`acp: ${past}: ${them} summarized by ${agentName}, itself, ${how} (≈${summary.toLocaleString()} tokens${cost}), and its session let go of — a fresh one takes the message up from that summary${notes.length ? ", after the notes its first message carried" : ""}`);
+      (rec.priorChanges ||= []).push(`acp: ${past}: ${them} summarized by ${t.refusal ? t.model : agentName + ", itself"}, ${how} (≈${summary.toLocaleString()} tokens${cost}), and its session let go of — a fresh one takes the message up from that summary${notes.length ? ", after the notes its first message carried" : ""}`);
       return { ...body, messages: start };
     };
     /**

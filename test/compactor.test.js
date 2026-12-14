@@ -805,12 +805,68 @@ test("an agent's summary that fails, comes back empty or is stopped writes nothi
 
 // (fails before: yes — a summary that failed at the line wrote nothing and the turn went out past its line, and one the
 // person tired of could only be stopped with the turn: the filament-agent plan's D6)
+for (const source of ["fork", "call", "live"]) {
+  test(`a refusal in a ${source} summary asks a different writer once and keeps the charge`, async () => {
+    const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });
+    const turns = turnsOf(3);
+    const requests = /** @type {string[]} */ ([]);
+    const decline = async () => {
+      requests.push("m");
+      throw new SummaryRefusal({ category: "declined", explanation: null }, "r1", 0.08);
+    };
+    const cache = { state: "warm", leftMs: 100_000, tokens: 3000, model: "m" };
+    const r = rig({
+      turns, summarizer: "other",
+      subagents: source === "fork" ? { cacheOf: () => cache, forkCall: decline } : null,
+      answer: async ({ model }) => {
+        if (model === "m") return decline();
+        requests.push(model);
+        return "FROM THE OTHER MODEL";
+      },
+    });
+    const out = await r.compactor.run({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000),
+      trigger: "line", method: "summary", fallback: true, ...(source === "live" ? { live: { cache, write: decline } } : {}) });
+    assert.deepEqual(requests, ["m", "other"]);
+    assert.deepEqual([out.ok, out.method, out.model], [true, "summary", "other"]);
+    assert.equal(r.rows.length, 1);
+    assert.equal(r.rows[0].summaryText, "FROM THE OTHER MODEL");
+    assert.equal(r.rows[0].detail.refusal.cost, 0.08);
+    assert.equal(r.rows[0].detail.refusal.model, "m");
+    assert.equal(r.calls.at(-1).inTurn === true, source === "live");
+  });
+}
+
+test("both writers decline once, with one local fold and a record of both requests", async () => {
+  const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });
+  const turns = turnsOf(3);
+  const r = rig({ turns, summarizer: "other", answer: async ({ model }) => {
+    throw new SummaryRefusal({ category: "declined" }, model, model === "m" ? 0.07 : 0.02);
+  } });
+  const out = await r.compactor.run({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000), trigger: "line", method: "summary" });
+  assert.deepEqual(r.calls.map((c) => c.model), ["m", "other"]);
+  assert.deepEqual([out.ok, out.method, r.rows.length], [true, "fold", 1]);
+  const { refusal } = r.rows[0].detail;
+  assert.deepEqual([refusal.requestId, refusal.cost, refusal.second.requestId, refusal.second.cost], ["m", 0.07, "other", 0.02]);
+});
+
+for (const [side, choice] of [["", null], ["agent/m", null], ["other", "session"]]) {
+  test(`a refusal folds locally with side ${side || "unset"} and writer ${choice || "automatic"}`, async () => {
+    const doc = settingsFor({ context: { compaction: { instantTokens: 0, writer: choice } } });
+    const turns = turnsOf(3);
+    const r = rig({ turns, summarizer: side, answer: async () => { throw new SummaryRefusal({ category: "declined" }, "r1", 0.07); } });
+    const out = await r.compactor.run({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000), trigger: "manual", method: "summary" });
+    assert.deepEqual(r.calls.map((c) => c.model), ["m"]);
+    assert.deepEqual([out.ok, out.method], [true, "fold"]);
+    assert.equal(r.rows[0].detail.refusal.cost, 0.07);
+  });
+}
+
 test("a turn's summary gives way to fold: one that fails, comes back empty or is let go; let go without the fallback, or with nothing to fold, nothing is written", async () => {
   const doc = settingsFor({});
   /** @param {(a: any) => Promise<string>} answer @param {any} [o] @param {any[]} [turns] */
   const runAt = async (answer, o = {}, turns = turnsOf(3)) => {
     const d = doc;
-    const r = rig({ turns, answer });
+    const r = rig({ turns, answer, summarizer: "" });
     const out = /** @type {any} */ (await r.compactor.run({ chain: CHAIN, doc: d, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(d, 20000), trigger: "line", method: "summary", ...o }));
     return { out, r, rows: r.rows.map((x) => [x.method, x.summaryText, x.fromTurn, x.toTurn]) };
   };
