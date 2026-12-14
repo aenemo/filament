@@ -8975,6 +8975,11 @@ The composer holds small **instruments**, each a live figure that opens a popove
   each other account of that agent, so your work and your personal sign-ins are both current. An account's **Check
   now** (its ↻ under Settings → Coding agents too) also asks the agent for its models again: a model released since
   shows in the picker, and the open chat's Context popover reads its window again, at once.
+- **Speed** — how fast the model writes, in tokens a second: one figure, the average over the chat's last minute of
+  writing, across its rounds and replies on one model, so it holds steady the way a game's frame rate does. Each
+  round's own count from its provider is the measure where there is one (thinking and tool calls included); the round
+  being written, and an agent that says no counts, are measured on the stream. A tool running, a wait, or a gap
+  longer than 4 s is not writing time. The pill is muted while the model isn't writing.
 - **Cache** (is the prompt cache warm, what it saved, what the next turn will read) and **Spend** (the session's
   dollars, turn by turn). Spend's **Prices** button opens the selected model's Pricing section over the chat. Where
   what the chat sends ahead of its history changed since its last turn — Filament updated, an MCP server connected, a

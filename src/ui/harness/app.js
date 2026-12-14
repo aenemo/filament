@@ -109,7 +109,7 @@ import { createRunDraw } from "./lib/run-draw.js";
 import { createReplayHold } from "./lib/replay-hold.js";
 import { createHeldSteers } from "./lib/held-steers.js";
 import { pictureUrl, SENT_TYPES } from "./lib/picture-view.js";
-import { createSpeedMeter, pausesWriting } from "./lib/speed.js";
+import { createSpeedMeter, createSpeedWindow, pausesWriting } from "./lib/speed.js";
 import { isScreen, libraryOf, newChatFolder, onScreen, onShare, parseRoute, routeFor } from "./lib/router.js";
 import { leaveHeld, leaving, routeMayApply } from "./lib/leave-guard.js";
 import { chatLinks, openChatThere, setThereWay } from "./lib/chat-open.js";
@@ -5726,8 +5726,8 @@ function meterHears(chat, live, e) {
     if (chatOf(state.currentId) === chat) composer.setCall(call);
     return;
   }
-  // A round's own count of what it wrote is the gauge's figure from then on: the words it streamed are measured first,
-  // so the count covers them and the next round's words start after it.
+  // A round's own count of what it wrote is the gauge's measure of it from then on: the words it streamed are measured
+  // first, so the count covers them and the next round's words start after it.
   if (e?.type === "round-written") {
     if (live.meterRaf) { cancelAnimationFrame(live.meterRaf); live.meterRaf = 0; }
     measureNow(chat, live);
@@ -5736,7 +5736,7 @@ function meterHears(chat, live, e) {
     return;
   }
   // The calls a round writes, as the model writes their input (a file's whole text, an edit): writing all the same, so
-  // the gauge counts it with the words and thinking (the owner's word of 10-27).
+  // the gauge measures it with the words (the owner's word of 10-27).
   if (e?.type === "round-writing") {
     (live.callChars ||= {})[String(e.round)] = Number(e.chars) || 0;
     measureReply(chat, live);
@@ -5755,7 +5755,7 @@ function meterHears(chat, live, e) {
     if (shown) composer.setRunWindow(live.window);
     return;
   }
-  if (pausesWriting(e)) live.speed?.pause();
+  if (pausesWriting(e)) live.speed?.pause(e.type === "round-start");
   if (e?.type === "round-start" && Number(e.context) > 0) live.meter = { tokens: Number(e.context), base: live.out || 0 };
   else if (e?.type === "held" && Number(e.tokens) > 0) live.meter = { tokens: Number(e.tokens), window: e.window ?? null, exact: e.exact !== false, base: live.out || 0 };
   else return;
@@ -5797,13 +5797,28 @@ function measureReply(chat, live) {
   });
 }
 
+/**
+ * The speed gauge of a chat's running reply: it averages over the writing the chat's replies did on the model that runs
+ * this one (lib/speed.js `createSpeedWindow`), so a new reply starts from the figure the last one left.
+ * @param {any} chat @param {any} live
+ */
+function speedOf(chat, live) {
+  const window = (chat.speedWindow ||= createSpeedWindow());
+  if (live.runKind) window.on(`${live.upstream || ""}/${live.model || ""}`);
+  return (live.speed ||= createSpeedMeter(window));
+}
+
 /** The streaming reply, measured now: its words and thinking, and the input of the calls its rounds wrote. @param {any} chat @param {any} live */
 function measureNow(chat, live) {
   const calls = Object.values(live.callChars || {}).reduce((/** @type {number} */ n, /** @type {any} */ c) => n + (Number(c) || 0), 0);
-  const chars = calls + (live.reply?.blocks || []).reduce((/** @type {number} */ n, /** @type {any} */ b) => n + (b.text || "").length, 0);
+  /** @param {boolean} thinking */
+  const said = (thinking) => (live.reply?.blocks || []).reduce((/** @type {number} */ n, /** @type {any} */ b) => n + ((b.type === "thinking") === thinking ? (b.text || "").length : 0), 0);
+  // The gauge measures speed on the words and the calls' input: the thinking a stream shows is a summary on most models.
+  const words = calls + said(false);
+  const chars = words + said(true);
   live.out = fmt.tokens(chars);
   const at = Date.now();
-  (live.speed ||= createSpeedMeter()).sample(at, chars);
+  speedOf(chat, live).sample(at, chars, words);
   // The model writing is the cache in use: the Cache instrument counts its life from the newest moment, to the second.
   if (chars !== (live.measuredChars ?? 0) && at - (Number(live.usedAt) || 0) >= 1000) live.usedAt = at;
   live.measuredChars = chars;
@@ -5816,17 +5831,17 @@ function measureNow(chat, live) {
 /** How often the speed gauge is drawn again while a reply runs (ms): often enough that its figure glides. */
 const SPEED_TICK_MS = 150;
 /**
- * The speed gauge shows the shown chat's (AH-S1): its running reply's, once that has written enough to say a figure,
- * else its last reply's average.
+ * The speed gauge shows the shown chat's (AH-S1): its running reply's figure, once the chat's writing says one, else
+ * the one its last reply left.
  * @param {any} chat
  */
 function paintSpeed(chat) {
   if (chatOf(state.currentId) !== chat) return;
   const live = chat.live;
   const now = live?.speed?.read(Date.now()) || null;
-  composer.setSpeed(now && (now.rate != null || now.average != null) ? now : chat.speed || null);
-  // While the reply runs the figure is drawn again on its own, so it glides between the stream's pieces instead of
-  // standing still and then snapping (the owner's word of 10-27); it stops with the turn, or when the chat goes.
+  composer.setSpeed(now && now.steady != null ? now : chat.speed || null);
+  // While the reply runs the figure is drawn again on its own, so it glides to each new measure instead of snapping
+  // (the owner's word of 10-27); it stops with the turn, or when the chat goes.
   if (live?.speed && !live.speedTick)
     live.speedTick = setTimeout(() => {
       live.speedTick = 0;
@@ -5835,8 +5850,8 @@ function paintSpeed(chat) {
 }
 
 /**
- * The reply ended: its speed settles to its average while it wrote, kept muted on the strip until the next reply
- * (AH-S1). Filament's own answer to a command was no model writing: the chat keeps the reply's before it.
+ * The reply ended: the chat's figure as it leaves it, kept muted on the strip until the next reply (AH-S1). Filament's
+ * own answer to a command was no model writing: the chat keeps the figure from before it.
  * @param {any} chat @param {any} live @param {boolean} model  a model wrote the reply
  */
 function settleSpeed(chat, live, model) {
@@ -10681,8 +10696,8 @@ async function boot() {
     sidebar.paintAges();
     if (!document.querySelector(".widget-pill.is-open")) widgets.paintLive();
   }, 5000);
-  // The speed gauge reads the stream while it pauses too (AH-S1): a reply that stops writing turns from its rate to
-  // its average without waiting for its next words.
+  // The speed gauge reads the stream while it pauses too (AH-S1): a reply that stops writing steps back without waiting
+  // for its next words.
   window.setInterval(() => {
     const c = chatOf(state.currentId);
     if (c?.live?.speed) paintSpeed(c);

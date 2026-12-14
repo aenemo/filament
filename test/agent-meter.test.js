@@ -13,7 +13,7 @@ import { createAgentRun } from "../src/app/agent-run.js";
 import { heldFigure, windowFacts, windowFace, contextSources, windowParts, factsAfterCompaction, factsOfFreshStart } from "../src/ui/harness/widgets/context.js";
 import { predictNextRead } from "../src/ui/harness/widgets/cache.js";
 import { WIDGETS } from "../src/ui/harness/widgets/registry.js";
-import { createSpeedMeter, speedNumber, speedWords, LEAST_MS, EASE_MS, PAUSE_MS, pausesWriting } from "../src/ui/harness/lib/speed.js";
+import { createSpeedMeter, createSpeedWindow, speedNumber, speedWords, LEAST_MS, EASE_MS, PAUSE_MS, SLICE_MS, STEADY_MS, pausesWriting } from "../src/ui/harness/lib/speed.js";
 import { fakeH, fakeDrawIn, textOf, buttonsOf } from "./helpers/fake-dom.js";
 
 /** @param {string} p */
@@ -277,28 +277,28 @@ describe("the meter in a coding agent's session (AC3-5)", () => {
 });
 
 describe("the speed gauge (AH-S1)", () => {
-  test("the rate over the last few seconds while the reply writes, its average over the time it wrote; a pause is no writing", () => {
+  test("the figure is the average over the writing so far, measured on the stream where no round says a count; a pause is no writing", () => {
     const m = createSpeedMeter();
     /** The figures, the eased one aside (its own test below). @param {number} now */
     const fig = (now) => { const { shown: _, ...r } = m.read(now); return r; };
     // 40 characters every 100 ms: 100 tokens a second.
     for (let t = 0; t <= 1000; t += 100) m.sample(t, 40 * (t / 100 + 1));
-    assert.deepEqual(fig(1000), { live: true, rate: 100, average: 100, tokens: 110, writingMs: 1000, settled: false });
-    // Twice as fast for the next three seconds: the rate is the window's, the last three seconds once they are all fast.
+    assert.deepEqual(fig(1000), { live: true, steady: 100, overMs: 1000, counted: false, average: 100, tokens: 110, writingMs: 1000, settled: false });
+    // (fails before: yes — the owner's of 12-14: the pill was the last three seconds' rate, 200 here, and jumped with each burst)
     for (let t = 1100; t <= 4000; t += 100) m.sample(t, 440 + 80 * ((t - 1000) / 100));
-    assert.deepEqual(fig(4000), { live: true, rate: 200, average: 175, tokens: 710, writingMs: 4000, settled: false });
-    // The stream stops: still writing for a pause's length — a provider's next burst may come — then not; the average stands.
-    assert.deepEqual([fig(4000 + PAUSE_MS).rate, fig(4001 + PAUSE_MS).rate, fig(4001 + PAUSE_MS).average], [200, null, 175]);
+    assert.deepEqual(fig(4000), { live: true, steady: 175, overMs: 4000, counted: false, average: 175, tokens: 710, writingMs: 4000, settled: false }, "twice as fast for three seconds moves the average, never takes its place");
+    // The stream stops: moving for a pause's length — a provider's next burst may come — then not; the figure stands.
+    assert.deepEqual([fig(4000 + PAUSE_MS).live, fig(4001 + PAUSE_MS).live, fig(4001 + PAUSE_MS).steady], [true, false, 175]);
     // A tool ran for five seconds: no writing time, and the words after it start a stretch of their own.
     m.sample(9000, 3240);
-    assert.deepEqual(fig(9000), { live: false, rate: null, average: 175, tokens: 810, writingMs: 4000, settled: false }, "one sample is no rate yet");
+    assert.deepEqual(fig(9000), { live: true, steady: 175, overMs: 4000, counted: false, average: 175, tokens: 810, writingMs: 4000, settled: false }, "one sample is no writing time yet");
     for (let t = 9100; t <= 9500; t += 100) m.sample(t, 3240 + 40 * ((t - 9000) / 100));
     const at = fig(9500);
-    assert.deepEqual([at.live, at.rate, Math.round(/** @type {number} */ (at.average)), at.tokens, at.writingMs], [true, 100, 167, 860, 4500]);
+    assert.deepEqual([at.live, Math.round(/** @type {number} */ (at.steady)), at.tokens, at.writingMs], [true, 167, 860, 4500]);
     m.sample(9600, 3440);
     assert.equal(fig(9600).writingMs, 4500, "a redraw of the same words is nothing new");
     const end = /** @type {any} */ (m.settle());
-    assert.deepEqual([end.live, end.rate, end.shown, end.settled], [false, null, end.average, true], "the reply ended: its average, shown whole");
+    assert.deepEqual([end.live, end.shown, end.settled], [false, end.steady, true], "the reply ended: its figure, shown whole");
   });
 
   // (fails before: yes — a gap past 1.5 s was a pause, so a provider's bursts some two seconds apart were never
@@ -308,13 +308,12 @@ describe("the speed gauge (AH-S1)", () => {
     // Z.AI's GLM, as measured: about 380 characters (95 tokens) at once, every 2.2 seconds.
     for (let i = 0; i < 5; i++) m.sample(i * 2200, 380 * (i + 1));
     const r = m.read(4 * 2200);
-    assert.deepEqual([r.live, Math.round(/** @type {number} */ (r.rate)), Math.round(/** @type {number} */ (r.average)), r.writingMs], [true, 43, 43, 4 * 2200]);
-    // (fails before: yes — the owner's report of 10-27: between bursts the gauge fell to the average, muted, and snapped back)
+    assert.deepEqual([r.live, Math.round(/** @type {number} */ (r.steady)), Math.round(/** @type {number} */ (r.average)), r.writingMs], [true, 43, 43, 4 * 2200]);
     const between = m.read(4 * 2200 + 1500);
-    assert.deepEqual([between.live, Math.round(/** @type {number} */ (between.rate)), Math.round(/** @type {number} */ (between.shown))], [true, 43, 43], "between bursts, the reply is still writing at its rate");
+    assert.deepEqual([between.live, Math.round(/** @type {number} */ (between.steady)), Math.round(/** @type {number} */ (between.shown))], [true, 43, 43], "between bursts, the reply is still writing, its figure unmoved");
     // The round's tools start: the time they take, and the next round's wait for its first word, are no writing.
     m.pause();
-    assert.deepEqual([m.read(9000).rate, Math.round(/** @type {number} */ (m.read(9000).average))], [null, 43]);
+    assert.deepEqual([m.read(9000).live, Math.round(/** @type {number} */ (m.read(9000).steady))], [false, 43]);
     m.sample(11000, 2300);
     assert.equal(m.read(11000).writingMs, 4 * 2200, "the words after it start a stretch of their own");
     m.sample(13200, 2680);
@@ -332,40 +331,126 @@ describe("the speed gauge (AH-S1)", () => {
 
   // (fails before: yes — the owner's report of 10-27: on an Anthropic key the gauge hardly moved while the turn ran, its
   // rounds thinking where the stream shows none of it and writing calls, never words; the meter had no round's count)
-  test("each round's own count is the figure as it comes: a round that streamed no words still moves the average", () => {
+  test("each round's own count is the measure from the first one on; the round still writing is measured on its stream, scaled to the counts", () => {
     const m = createSpeedMeter();
     // Round 1 streams 400 characters (about 100 tokens) over a second, then its count says it wrote 300 in 2 s.
     for (let t = 0; t <= 1000; t += 100) m.sample(t, 40 * (t / 100 + 1));
+    assert.deepEqual([m.read(1000).steady, m.read(1000).counted], [100, false], "the stream's, until a round says its count");
     m.wrote(300, 2000);
-    assert.deepEqual([m.read(1000).average, m.read(1000).tokens, m.read(1000).writingMs], [150, 300, 2000]);
+    assert.deepEqual([m.read(1000).steady, m.read(1000).counted, m.read(1000).tokens, m.read(1000).writingMs], [150, true, 300, 2000]);
     // Round 2 streams nothing at all (thinking, a call): its count alone moves the figure.
     m.pause();
+    m.pause(true);
     m.wrote(500, 2000);
-    assert.deepEqual([m.read(5000).rate, m.read(5000).average, m.read(5000).tokens, m.read(5000).writingMs], [null, 200, 800, 4000]);
-    // Round 3's words before their count are the estimate's, on top of the counted rounds.
+    assert.deepEqual([m.read(5000).live, m.read(5000).steady, m.read(5000).tokens, m.read(5000).writingMs], [false, 200, 800, 4000]);
+    // Round 3 streams 100 tokens a second. Round 1's count said half as much again as the stream measured of it (150 to
+    // 100), so this half second reads as 75 tokens beside the rounds' counts: the figure moves while the round writes.
+    // (fails before: yes — the owner's of 12-14: the stream's 100 took the pill from the rounds' 200 while it ran)
+    m.pause();
+    m.pause(true);
     for (let t = 6000; t <= 6500; t += 100) m.sample(t, 440 + 40 * ((t - 6000) / 100 + 1));
-    assert.deepEqual([m.read(6500).live, m.read(6500).average, m.read(6500).tokens], [true, 200, 860]);
-    // A count too short to time adds its tokens, not to the average.
+    assert.deepEqual([m.read(6500).live, m.read(6500).steady, m.read(6500).overMs, m.read(6500).tokens], [true, 875 / 4.5, 4500, 860]);
+    // Its own count lands, and is its measure from then on.
+    m.wrote(120, 500);
+    assert.deepEqual([m.read(6500).steady, m.read(6500).overMs, m.read(6500).tokens], [920 / 4.5, 4500, 920]);
+    // A count too short to time adds its tokens, not to the figure.
     m.wrote(60, null);
-    assert.deepEqual([m.read(7000).average, m.read(7000).tokens], [200, 860]);
-    assert.deepEqual(m.settle(), { live: false, rate: null, average: 200, shown: 200, tokens: 860, writingMs: 4000, settled: true });
+    assert.deepEqual([m.read(7000).steady, m.read(7000).tokens], [920 / 4.5, 980]);
+    assert.deepEqual(m.settle(), { live: false, steady: 920 / 4.5, overMs: 4500, counted: true, shown: 920 / 4.5, average: 920 / 4.5, tokens: 980, writingMs: 4500, settled: true });
+  });
+
+  test("the round still writing is scaled by the rounds both measured alone: none measured, the counts stand; a round cut short is no count's", () => {
+    // No counted round streamed anything to measure: the stream has nothing to be scaled by.
+    const bare = createSpeedMeter();
+    bare.wrote(400, 4000);
+    bare.pause(true);
+    for (let t = 0; t <= 1000; t += 100) bare.sample(t, 80 * (t / 100 + 1));
+    assert.deepEqual([bare.read(1000).steady, bare.read(1000).overMs, bare.read(1000).live], [100, 4000, true]);
+    // Nor one the stream measured for less than LEAST_MS: 1,000 tokens a second over a fifth of one is noise.
+    const brief = createSpeedMeter();
+    brief.sample(0, 100);
+    brief.sample(LEAST_MS - 50, 900);
+    brief.wrote(400, 4000);
+    brief.pause(true);
+    for (let t = 5000; t <= 6000; t += 100) brief.sample(t, 900 + 40 * ((t - 5000) / 100 + 1));
+    assert.deepEqual([brief.read(6000).steady, brief.read(6000).overMs], [100, 4000]);
+    // A round that streamed 100 tokens a second and was cut short, then one the stream measured at 200 and its count
+    // at 400: twice the stream, whatever the round before it streamed.
+    const cut = createSpeedMeter();
+    for (let t = 0; t <= 1000; t += 100) cut.sample(t, 40 * (t / 100 + 1));
+    cut.pause(true);
+    for (let t = 2000; t <= 3000; t += 100) cut.sample(t, 440 + 80 * ((t - 2000) / 100 + 1));
+    cut.wrote(400, 1000);
+    cut.pause(true);
+    for (let t = 4000; t <= 5000; t += 100) cut.sample(t, 1320 + 40 * ((t - 4000) / 100 + 1));
+    assert.deepEqual([cut.read(5000).steady, cut.read(5000).overMs], [300, 2000], "its second at 100 on the stream reads as 200, beside the count's 400");
+    // The reply stopped there: the round says no count, and the chat's figure is what its rounds counted.
+    assert.deepEqual([cut.settle()?.steady, cut.settle()?.overMs], [400, 1000]);
+  });
+
+  test("the stream's measure is kept in slices: inside one long stretch the figure is its newest minute's", () => {
+    const m = createSpeedMeter();
+    // A hundred seconds at 100 tokens a second, then a minute at 50, with no pause between.
+    for (let t = 0; t <= 100_000; t += 500) m.sample(t, 200 + 200 * (t / 500));
+    assert.deepEqual([m.read(100_000).steady, m.read(100_000).overMs], [100, STEADY_MS]);
+    for (let t = 100_500; t <= 160_000; t += 500) m.sample(t, 40_200 + 100 * ((t - 100_000) / 500));
+    const r = m.read(160_000);
+    assert.deepEqual([r.steady, r.overMs, r.average, r.writingMs], [50, STEADY_MS, 81.25, 160_000], "the reply's own average is over all it wrote");
+    assert.ok(SLICE_MS * 4 <= STEADY_MS, "several slices to a minute");
+  });
+
+  // (fails before: yes — the owner's of 12-14: a thinking summary's few characters every half second read as 10 tok/s)
+  test("the thinking a stream shows is written, never measured: a summary's pace says nothing of the model's", () => {
+    const m = createSpeedMeter();
+    // Three seconds of a thinking summary, 20 characters every 500 ms, then the words: 400 characters in a second.
+    for (let t = 0; t <= 3000; t += 500) m.sample(t, 20 * (t / 500 + 1), 0);
+    assert.deepEqual([m.read(3000).live, m.read(3000).steady, m.read(3000).tokens], [true, null, 35], "the stream moves, and no figure is said for it");
+    for (let t = 3100; t <= 4100; t += 100) m.sample(t, 140 + 40 * ((t - 3000) / 100), 40 * ((t - 3000) / 100));
+    assert.deepEqual([m.read(4100).steady, m.read(4100).writingMs, m.read(4100).tokens], [100, 1000, 145]);
+  });
+
+  // (fails before: yes — the owner's of 12-14: each reply's figure began anew, and the pill fell to the reply's average
+  // at every pause: "sometimes it is 200 tok/s sometimes it's 30")
+  test("the figure averages over the chat's last minute of writing, across its rounds and replies, for one model", () => {
+    const window = createSpeedWindow();
+    window.on("a/m-1");
+    const first = createSpeedMeter(window);
+    first.wrote(1000, 40_000);
+    first.wrote(4000, 40_000);
+    assert.deepEqual([first.read(0).steady, first.read(0).overMs, first.read(0).average], [75, STEADY_MS, 62.5], "the newest minute: the older round for the 20 s of it inside");
+    const left = /** @type {any} */ (first.settle());
+    // The next reply starts from the figure the last one left, and each of its rounds moves it a little.
+    const next = createSpeedMeter(window);
+    assert.deepEqual([next.read(0).steady, next.read(0).shown, next.read(0).average, next.read(0).tokens], [left.steady, left.steady, null, 0]);
+    next.wrote(600, 4000);
+    assert.equal(next.read(0).steady, (600 + 4000 + 1000 * (16 / 40)) / 60);
+    // Rounds past the minute are let go, whatever they wrote.
+    next.wrote(6000, 60_000);
+    assert.deepEqual([next.read(0).steady, next.read(0).overMs], [100, STEADY_MS]);
+    // Another model's writing says nothing of this one's.
+    window.on("a/m-2");
+    assert.deepEqual([next.read(0).steady, createSpeedMeter(window).settle()], [null, null]);
+    window.on("a/m-2");
+    next.wrote(500, 5000);
+    assert.equal(next.read(0).steady, 100, "the same model named again keeps what it wrote");
   });
 
   // (fails before: yes — the owner's report of 10-27: "it rarely updates … not like some jerky snapping numbers"; the
   // figure jumped to each new reading, and only when a piece of the stream came)
-  test("the figure shown eases toward the measure as time passes, never snapping; a reply's end shows its average whole", () => {
+  test("the figure shown eases toward the measure as time passes, never snapping; a reply's end shows it whole", () => {
     const m = createSpeedMeter();
-    for (let t = 0; t <= 1000; t += 100) m.sample(t, 40 * (t / 100 + 1));
+    m.wrote(400, 4000);
     assert.equal(m.read(1000).shown, 100, "the first figure is the measure itself");
-    // The model writes four times as fast for three seconds: the rate jumps, the figure follows it over time.
-    for (let t = 1100; t <= 4000; t += 100) m.sample(t, 440 + 160 * ((t - 1000) / 100));
+    // A round four times as fast: the measure steps, the figure follows it over time.
+    m.wrote(1600, 4000);
     const at = (/** @type {number} */ now) => /** @type {number} */ (m.read(now).shown);
-    const rate = /** @type {number} */ (m.read(4000).rate);
-    assert.equal(rate, 400);
-    const steps = [at(4000 + 100), at(4000 + 300), at(4000 + EASE_MS + 300), at(4000 + 5 * EASE_MS)];
-    assert.ok(steps.every((v, i) => v > 100 && v < rate && (i === 0 || v > steps[i - 1])), "climbing, never there at once: " + steps.join(", "));
-    assert.ok(rate - steps[3] < 10, "and close after a few eases: " + steps[3]);
-    assert.equal(at(4000 + 5 * EASE_MS), steps[3], "read again at the same moment, it holds");
+    const steady = /** @type {number} */ (m.read(1000).steady);
+    assert.equal(steady, 250);
+    const steps = [at(1000 + 100), at(1000 + 300), at(1000 + EASE_MS + 300), at(1000 + 5 * EASE_MS)];
+    assert.ok(steps.every((v, i) => v > 100 && v < steady && (i === 0 || v > steps[i - 1])), "climbing, never there at once: " + steps.join(", "));
+    assert.ok(steady - steps[3] < 10, "and close after a few eases: " + steps[3]);
+    assert.equal(at(1000 + 5 * EASE_MS), steps[3], "read again at the same moment, it holds");
+    assert.equal(m.settle()?.shown, 250);
   });
 
   test("too little writing says no figure; the number reads whole, to a tenth below ten", () => {
@@ -373,38 +458,37 @@ describe("the speed gauge (AH-S1)", () => {
     m.sample(0, 100);
     m.sample(LEAST_MS - 50, 200);
     const r = m.read(LEAST_MS - 50);
-    assert.deepEqual([r.rate, r.average, m.settle()], [null, null, null]);
+    assert.deepEqual([r.steady, r.average, m.settle()], [null, null, null]);
     assert.deepEqual([0.04, 3.14, 9.96, 10, 42.4, 120.6].map(speedNumber), ["0", "3.1", "10", "10", "42", "121"]);
     assert.equal(speedWords(42.4), "42 tok/s");
   });
 
-  test("the Speed pill: the rate while the model writes; between words this reply's average, muted; then the last reply's", () => {
+  test("the Speed pill: one figure, the average over the last minute of writing — while the model writes, between words and after the reply", () => {
     const state = /** @type {any} */ ({ live: { streaming: false, speed: null } });
     const spec = WIDGETS.speed(/** @type {any} */ ({ live: () => state.live }), { h: fakeH, drawIn: fakeDrawIn });
     assert.deepEqual([spec.visible?.(), spec.state(), spec.title?.()], [false, "", "Speed: no reply yet"], "nothing before a reply has streamed");
-    state.live = { streaming: true, speed: { live: true, rate: 52.3, average: 48.2, tokens: 300, writingMs: 2400, settled: false } };
-    assert.deepEqual([spec.visible?.(), spec.state(), spec.marks?.().still, spec.title?.()], [true, "52 tok/s", false, "Speed: 52 tok/s over the last few seconds — the model is writing"]);
+    const fig = { live: true, steady: 52.3, overMs: 23_000, counted: true, shown: 52.3, average: 48.2, tokens: 300, writingMs: 2400, settled: false };
+    state.live = { streaming: true, speed: fig };
+    assert.deepEqual([spec.visible?.(), spec.state(), spec.marks?.().still, spec.title?.()], [true, "52 tok/s", false, "Speed: 52 tok/s, the average over the last 23 s of writing — the model is writing"]);
     let text = textOf(spec.panel?.(fakeH, () => {}));
-    for (const bit of ["Speed", "Writing now", "52", "tok/s", "Over the last few seconds", "Written", "This reply so far", "300 tokens", "Average", "Over 2.4 s of writing", "48 tok/s", "a gap longer than 4 s isn't writing time"])
+    for (const bit of ["Speed", "Writing now", "52", "tok/s", "Average over the last 23 s of writing", "Written", "This reply so far", "300 tokens", "Its own average", "Over 2.4 s of writing", "48 tok/s", "Each round's own count as its provider gives it", "the round being written is measured on its stream until its count lands", "Averaged over the last minute of writing", "a gap longer than 4 s isn't writing time"])
       assert.ok(text.includes(bit), `${bit} — in ${text}`);
-    state.live = { streaming: true, speed: { ...state.live.speed, live: false, rate: null } };
-    assert.deepEqual([spec.state(), spec.marks?.().still, spec.title?.()], ["48 tok/s", true, "Speed: this reply's average so far, 48 tok/s — it isn't writing this moment"]);
+    // (fails before: yes — the owner's of 12-14: between words the pill fell from the stream's rate to the reply's average)
+    state.live = { streaming: true, speed: { ...fig, live: false } };
+    assert.deepEqual([spec.state(), spec.marks?.().still, spec.title?.()], ["52 tok/s", true, "Speed: 52 tok/s, the average over the last 23 s of writing — it isn't writing this moment"]);
     text = textOf(spec.panel?.(fakeH, () => {}));
-    for (const bit of ["This reply, between words", "Its average so far, while it wrote", "This reply so far"]) assert.ok(text.includes(bit), `${bit} — in ${text}`);
-    state.live = { streaming: false, speed: { ...state.live.speed, settled: true } };
-    assert.deepEqual([spec.state(), spec.marks?.().still, spec.title?.()], ["48 tok/s", true, "Speed: the last reply wrote 48 tok/s on average"]);
+    for (const bit of ["This reply, between words", "This reply so far"]) assert.ok(text.includes(bit), `${bit} — in ${text}`);
+    // The reply over: the figure it left, over a whole minute by now, here an agent's that says no count of its own.
+    state.live = { streaming: false, speed: { ...fig, live: false, overMs: STEADY_MS, counted: false, settled: true } };
+    assert.deepEqual([spec.state(), spec.marks?.().still, spec.title?.()], ["52 tok/s", true, "Speed: 52 tok/s, the average over the last minute of writing"]);
     text = textOf(spec.panel?.(fakeH, () => {}));
-    for (const bit of ["The last reply", "The reply's average, while it wrote"]) assert.ok(text.includes(bit), `${bit} — in ${text}`);
-    // A new reply streams before it has a figure of its own: the last reply's, said as the last reply's.
-    state.live = { streaming: true, speed: state.live.speed };
-    assert.equal(spec.title?.(), "Speed: the last reply wrote 48 tok/s on average");
-    // The eased figure is the one drawn while it writes.
-    state.live = { streaming: true, speed: { live: true, rate: 52.3, average: 48.2, shown: 50.6, tokens: 300, writingMs: 2400, settled: false } };
+    for (const bit of ["As the last reply left it", "Average over the last minute of writing", "The last reply", "Measured on the words and the calls the stream shows"]) assert.ok(text.includes(bit), `${bit} — in ${text}`);
+    // The eased figure is the one drawn.
+    state.live = { streaming: true, speed: { ...fig, shown: 50.6 } };
     assert.equal(spec.state(), "51 tok/s");
-    state.live = { streaming: false, speed: { ...state.live.speed, live: false, rate: null, shown: undefined, settled: true } };
-    // (fails before: no — a guard the mutation pass asked for: no figure kept a rate once its stream had ended)
-    state.live = { streaming: false, speed: { ...state.live.speed, rate: 52.3 } };
-    assert.deepEqual([spec.state(), spec.marks?.().still], ["48 tok/s", true], "the stream over, a rate still in hand is no writing");
+    // (fails before: no — a guard the mutation pass asked for: no figure kept writing once its stream had ended)
+    state.live = { streaming: false, speed: { ...fig, settled: true } };
+    assert.deepEqual([spec.state(), spec.marks?.().still], ["52 tok/s", true], "the stream over, a figure still marked live is no writing");
   });
 
   test("the page: each turn keeps its own figures; the meter and the gauge are the shown chat's; a command keeps the speed before it", () => {
@@ -421,8 +505,11 @@ describe("the speed gauge (AH-S1)", () => {
     // (fails before: yes — the owner's report of 10-27: the gauge stood still while an agent wrote a file — a call's input
     // never reached the page — and was drawn only when a piece of the stream came)
     assert.match(app, /if \(e\?\.type === "round-writing"\) \{\n\s+\(live\.callChars \|\|= \{\}\)\[String\(e\.round\)\] = Number\(e\.chars\) \|\| 0;\n\s+measureReply\(chat, live\);/);
-    assert.match(app, /const chars = calls \+ \(live\.reply\?\.blocks/, "the calls' input counts with the words and thinking");
+    assert.match(app, /const words = calls \+ said\(false\);\n\s+const chars = words \+ said\(true\);/, "the calls' input counts with the words; the thinking as written, never as speed");
+    assert.match(app, /speedOf\(chat, live\)\.sample\(at, chars, words\);/);
+    assert.match(app, /const window = \(chat\.speedWindow \|\|= createSpeedWindow\(\)\);\n\s+if \(live\.runKind\) window\.on\(`\$\{live\.upstream \|\| ""\}\/\$\{live\.model \|\| ""\}`\);\n\s+return \(live\.speed \|\|= createSpeedMeter\(window\)\);/, "the chat's writing on the model that runs the reply stands behind its figure");
     assert.match(app, /live\.speedTick = setTimeout\(\(\) => \{\n\s+live\.speedTick = 0;\n\s+if \(chat\.live === live\) paintSpeed\(chat\);\n\s+\}, SPEED_TICK_MS\);/, "drawn again on its own while the reply runs");
+    assert.match(app, /if \(pausesWriting\(e\)\) live\.speed\?\.pause\(e\.type === "round-start"\);/, "a round's start says so: what the stream measured of the round before it is no count's any more");
     assert.match(app, /settleSpeed\(chat, live, !turn\.command\);/);
     assert.match(app, /settleSpeed\(chat, live, !newestOnRecord\(chat\.turns\)\?\.command\);/);
     assert.match(app, /if \(chatOf\(state\.currentId\) !== chat\) return;\n {2}const live = chat\.live;\n {2}const now = live\?\.speed\?\.read\(Date\.now\(\)\) \|\| null;/, "only the shown chat's gauge is painted");

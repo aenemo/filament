@@ -358,9 +358,9 @@ describe("Step 4: the widget system", () => {
     // The speed waits for a reply to have streamed, not for the session (HarnessV3-AtHome AH-S1).
     const speed = /** @type {any} */ (host.widgets.meters.find((x) => x.spec.id === "speed"));
     assert.equal(speed.el.classList.contains("hidden"), true, "no reply has streamed: no speed");
-    w.state.live = { ...w.state.live, speed: { live: false, rate: null, average: 41.6, tokens: 900, writingMs: 5400, settled: true } };
+    w.state.live = { ...w.state.live, speed: { live: false, steady: 41.6, overMs: 5400, counted: true, shown: 41.6, average: 41.6, tokens: 900, writingMs: 5400, settled: true } };
     host.paint();
-    assert.equal(speed.el.classList.contains("hidden"), false, "the last reply's average");
+    assert.equal(speed.el.classList.contains("hidden"), false, "the figure the last reply left");
   });
 
   // (fails before: yes — the strip held the Task graph pill, whose switch wrote engine.taskGraph, Overview offered its

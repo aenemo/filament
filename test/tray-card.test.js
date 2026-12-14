@@ -100,7 +100,7 @@ describe("the tray's card", () => {
     assert.ok(t.includes("Today|$0.42 · 11.3K tokens · 12 requests"), t);
     buttonsOf(el).find((b) => b.attrs.class === "tc-day").dispatch("click");
     assert.deepEqual(acted, ["part today"]);
-    const busy = textOf(cardView(mk, view({ part: "now", data: data({ live: { active: [{ id: "t1", source: "anthropic", model: "claude-sonnet-5-5", liveTpsNow: 70 }] } }) }), acts));
+    const busy = textOf(cardView(mk, view({ part: "now", data: data({ live: { active: [{ id: "t1", source: "anthropic", model: "claude-sonnet-5-5", liveTpsNow: 190, liveTpsWriting: 70 }] } }) }), acts));
     assert.ok(busy.includes("Model calls now") && busy.includes("70 tok/s"), busy);
     assert.ok(!busy.includes("Nothing running"), "a call in flight is not nothing");
   });
@@ -111,12 +111,14 @@ describe("the tray's card", () => {
       { id: "c1", parentId: "t1", source: "anthropic", model: "claude-sonnet-5-5", liveTpsNow: 0, liveTpsWriting: 61 },
       { id: "s1", parentId: "t1", source: "subagent", model: "glm-5.3", now: { what: "model", model: "glm-5.3", forMs: 3000 } },
       { id: "s2", parentId: "t1", source: "subagent", model: "glm-5.3", now: { what: "model", model: "glm-5.3-flash", forMs: 1000 } },
-      { id: "c2", parentId: "s1", source: "zai", liveTpsNow: 88 },
+      { id: "c2", parentId: "s1", source: "zai", liveTpsNow: 240, liveTpsWriting: 88 },
     ];
     const rows = flightRows(mk, active);
     assert.equal(rows.length, 3, "the three turns; their calls are their speeds");
-    assert.deepEqual(rows.map((r) => textOf(r)), ["claude-sonnet-5-5|running bash npm test · 12 s|61 tok/s", "glm-5.3|thinking · 3 s|88 tok/s", "glm-5.3|calling glm-5.3-flash · 1 s|"], "its own model's call is its thinking, another's is named");
-    assert.match(rows[0].attrs.class, /tc-still/, "an average, not writing now");
+    // (fails before: yes — the owner's of 12-14: a call that writes showed its last second's rate, 240 here, which jumps)
+    assert.deepEqual(rows.map((r) => textOf(r)), ["claude-sonnet-5-5|running bash npm test · 12 s|61 tok/s", "glm-5.3|thinking · 3 s|88 tok/s", "glm-5.3|calling glm-5.3-flash · 1 s|"], "its own model's call is its thinking, another's is named; each its average while it wrote");
+    assert.match(rows[0].attrs.class, /tc-still/, "not writing now");
+    assert.doesNotMatch(rows[1].attrs.class, /tc-still/, "writing now");
     assert.match(rows[1].attrs.class, /tc-depth-1/);
     assert.equal(nowWords({ what: "waiting", why: "asks you", forMs: 65_000 }), "asks you · 1 min 5 s");
     assert.equal(nowWords(null), "");
