@@ -1,4 +1,5 @@
 // @ts-check
+import { projectOf } from "../src/services/memory/brain.js";
 // Antigravity's own file tools — write_file, edit_file, read_file — run asking nobody in every mode agy 1.5.15 has, so a
 // chat's switch never met them (t-agy-own-edits). Its hooks before a call do meet them: Filament gives each
 // conversation a folder of its own among its session's folders (ACP's `additionalDirectories`), whose
@@ -678,8 +679,16 @@ test("repository status reaches Antigravity only on the first PreInvocation at a
   const count = () => lines(seen).filter(e => e.what === "hook" && e.event === "PreInvocation" && e.text.includes("Where things stand")).length;
   await send("Read the project. " + "words ".repeat(2400));
   assert.equal(count(), 1);
+  const memory = /** @type {any} */ (shim.app.memory);
+  const rule = "Always collect the cerulean smoke test results before shipping.";
+  const scope = memory.scope({ role: "owner", project: projectOf({ cwdHint: cwd }).id });
+  await scope.remember(rule, { kind: "rule" });
+  await memory.brain.outbox.drain();
+  await send("What about the cerulean smoke test?");
   await send("Carry on.");
   assert.equal(count(), 1);
+  assert.equal(lines(seen).filter(e => e.what === "hook" && e.event === "PreInvocation" && e.text.includes(rule)).length, 1);
+  assert.ok(!JSON.stringify(lines(prompts)).includes(rule), "the rule travels only in the hook");
   const fold = await shim.post(path + "/compact", { method: "summary" });
   assert.equal(fold.status, 200, await fold.text());
   await send("Read the project again.");

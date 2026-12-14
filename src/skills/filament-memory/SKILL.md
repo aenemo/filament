@@ -13,6 +13,10 @@ description: Load it when the person asks what Filament remembers, why it did or
    short per-message block. Memories whose file is gone are held back. At compaction the native loop keeps the same
    briefing unless standing items or the dossier version changed. Git status goes with the first message at the start
    and after compaction. A coding agent holds one briefing until its instructions are replaced.
+   Other open chats in scope get new rules and claims once, about 300 tokens per turn beside recall.
+   Your rules come first. After compaction, changes missing from the agent's briefing come again.
+   This works in the native loop, Codex, Claude Code, Antigravity and Copilot. Other agents keep using
+   recall and briefing renewal. Sub-agents receive their own brief at launch.
 3. A memory is a lead, not the truth: check it against the files and git before acting on it.
 4. Remember only what a later session could not re-read: the person's rules, corrections and decisions with their
    reason, and pitfalls. Use their exact words (`quote`) only for what they said.

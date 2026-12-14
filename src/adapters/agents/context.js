@@ -30,6 +30,7 @@ import { isList } from "../../core/lists.js";
  *   the chat's mode), so it comes back right after the agent's own compaction took it, in the turn that compacted, not
  *   only with its next prompt (`steeringAgain`)
  * @property {string} [identity]  the standing memory in a seated briefing, independent of its rendering
+ * @property {string[]} [memoryIds]  the items the session receives with this briefing
  * @property {boolean} [seated]  a standing block's: the session holds one of it, the one it was last given whole (memory's
  *   briefing). A change of its text is never said beside the one the session holds: it takes its place the next time
  *   the session's system channel is given the context, or the session has none of it left (`contextUpdate`)
@@ -54,17 +55,19 @@ import { isList } from "../../core/lists.js";
  *   for its prompt alone
  * @property {ContextBlock[]} standing
  * @property {ContextBlock[]} prompt
+ * @property {{ ids: string[], changes: (prior: string[], held: string[]) => { text: string, said: string[], record: () => void }, hook?: (text: string, mark: () => void) => void }} [memory]
  * @property {ContextBlock[]} [seeded]  the blocks for its prompt where that prompt opens a new session from Filament's
  *   copy of the chat (the bridge's seed), in place of `prompt`: what is said to a session that goes on may be untrue of
  *   one that begins — that it compacted its context —, and the seed may say the rest already (`promptFor`)
  * @property {OwnReading} [own]  where the catalogue says what the agent's own program reads of the instruction files:
  *   the standing blocks of the chat's are written against what it read (`standingFor`)
  */
-/** @typedef {{ hash: string, gone: string, steers?: true }} Had */
+/** @typedef {{ hash: string, gone: string, steers?: true, memoryIds?: string[] }} Had */
 /**
  * @typedef {object} ContextState  what a session has of Filament's context, kept on its conversation
  * @property {Record<string, Had>} sys  what its system channel has carried since it opened
  * @property {Record<string, Had>} said  what was said ahead of its prompts since
+ * @property {string[]} [changes]  item ids said since the last compaction
  * @property {Record<string, Left>} [left]  the blocks its system channel carried that went since: the channel holds their
  *   words still, so their going is said again after each compaction of the agent's own (`compacted`)
  * @property {true} [anew]  the agent compacted its context since its prompt last said the context: what goes ahead of the
@@ -134,7 +137,7 @@ const hashOf = (text) => createHash("sha256").update(text).digest("hex").slice(0
 /** @param {ContextBlock} b */
 const blockHash = (b) => hashOf((b.seated && b.identity) || b.text);
 /** @param {ContextBlock} b @returns {Had} */
-export const contextFingerprint = (b) => ({ hash: blockHash(b), gone: String(b.gone || `No longer in force: ${b.id}.`), ...(b.steers ? { steers: /** @type {const} */ (true) } : {}) });
+export const contextFingerprint = (b) => ({ hash: blockHash(b), gone: String(b.gone || `No longer in force: ${b.id}.`), ...(b.steers ? { steers: /** @type {const} */ (true) } : {}), ...(b.memoryIds ? { memoryIds: b.memoryIds } : {}) });
 
 /** A session that has none of the context yet. @returns {ContextState} */
 export const contextState = () => ({ sys: {}, said: {} });
@@ -147,7 +150,7 @@ export function stateOf(v) {
   /** @param {any} m @returns {Record<string, Had>} */
   const map = (m) =>
     Object.fromEntries(
-      Object.entries(m && typeof m === "object" ? m : {}).filter(([, x]) => x && typeof x.hash === "string").map(([k, x]) => [k, { hash: x.hash, gone: String(x.gone || ""), ...(x.steers === true ? { steers: /** @type {const} */ (true) } : {}) }]),
+      Object.entries(m && typeof m === "object" ? m : {}).filter(([, x]) => x && typeof x.hash === "string").map(([k, x]) => [k, { hash: x.hash, gone: String(x.gone || ""), ...(x.steers === true ? { steers: /** @type {const} */ (true) } : {}), ...(Array.isArray(x.memoryIds) ? { memoryIds: x.memoryIds } : {}) }]),
     );
   /** @type {Record<string, Left>} */
   const left = Object.fromEntries(
@@ -155,7 +158,7 @@ export function stateOf(v) {
   );
   const own = v?.own && typeof v.own === "object" ? pinOf(v.own) : null;
   const again = Array.isArray(v?.again) ? v.again.filter((/** @type {unknown} */ m) => m === "load" || m === "compact") : [];
-  return { sys: map(v?.sys), said: map(v?.said), ...(Object.keys(left).length ? { left } : {}), ...(v?.anew === true ? { anew: /** @type {const} */ (true) } : {}), ...(own ? { own } : {}), ...(again.length ? { again } : {}) };
+  return { sys: map(v?.sys), said: map(v?.said), ...(Array.isArray(v?.changes) ? { changes: v.changes } : {}), ...(Object.keys(left).length ? { left } : {}), ...(v?.anew === true ? { anew: /** @type {const} */ (true) } : {}), ...(own ? { own } : {}), ...(again.length ? { again } : {}) };
 }
 
 /** A pin as it was kept, each file's name and hash. @param {any} v @returns {OwnPin} */
@@ -237,6 +240,7 @@ export const givenTools = (has) => (tool) =>
 export function standingFor(context, given, held = false, state = null) {
   const own = context?.own;
   let blocks = context?.standing || [];
+  if (context?.memory) blocks = blocks.map(b => b.seated ? { ...b, memoryIds: context.memory?.ids } : b);
   if (own && state?.own && pinKey(state.own) !== pinKey(own.used)) blocks = [...blocks.slice(0, own.at), ...own.blocks(state.own), ...blocks.slice(own.at + own.count)];
   return blocks.filter((b) => !b.tool || given(b.tool)).map((b) => (held && b.held ? { ...b, text: b.held } : b));
 }
@@ -282,8 +286,32 @@ export function openedWith(state, blocks) {
  */
 export function compacted(state) {
   state.said = {};
+  delete state.changes;
   state.anew = true;
   for (const l of Object.values(state.left || {})) l.said = false;
+}
+
+/**
+ * @param {AgentContext | null | undefined} context @param {ContextState} state
+ * @param {ContextBlock[]} standing @param {ContextUpdate | null} update
+ */
+export function memoryChanges(context, state, standing, update) {
+  const memory = context?.memory;
+  if (!memory) return null;
+  const briefing = standing.find(b => b.seated);
+  const given = briefing && (update?.added.includes(briefing.id) ? contextFingerprint(briefing) : state.said[briefing.id] || state.sys[briefing.id]);
+  const prior = state.changes;
+  const next = memory.changes(prior || [], given?.memoryIds || []);
+  const mark = () => {
+    if (state.changes !== prior) return;
+    state.changes = next.said;
+    next.record();
+  };
+  if (next.text && memory.hook) {
+    memory.hook(next.text, mark);
+    return null;
+  }
+  return { blocks: next.text ? [{ id: "changes", text: next.text }] : [], mark };
 }
 
 /**

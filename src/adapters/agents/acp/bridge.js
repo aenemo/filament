@@ -52,7 +52,7 @@ import { SWITCH_GONE, carryOnPrompt, roomWords } from "../../../core/relay-words
 import { createQueued } from "./queued.js";
 import { createOpenEnd } from "./open-end.js";
 import { LIST_WAIT_MS, leftRunning, leftRunningWords, startedSince } from "../left-running.js";
-import { ENVELOPES_TOOL, agentCompacted, commandNameOf, contextUpdate, givenNote, givenRecord, givenSays, givenTools, isAgentCommand, openedWith, ownRead, promptFor, readAgain, readingFor, said, standingFor, standingText, stateOf, steeringAgain } from "../context.js";
+import { ENVELOPES_TOOL, agentCompacted, commandNameOf, contextUpdate, givenNote, givenRecord, givenSays, givenTools, memoryChanges, isAgentCommand, openedWith, ownRead, promptFor, readAgain, readingFor, said, standingFor, standingText, stateOf, steeringAgain } from "../context.js";
 import { compactionOf, earlierTriesOf, lineOf, moveFor, owes, seenOf } from "../compactions.js";
 import { idleDropOp } from "../idle.js";
 import { widenFor } from "../../git/worktree.js";
@@ -6757,8 +6757,9 @@ export class AcpBridge extends TurnBridge {
     // person's words as the loop puts it, until a prompt that carries it goes out. Only a harness chat's session holds
     // the chat's servers, and only it is given Filament's context. Claude Code names their tools as the loop does.
     const mcpNote = context && conv.mcpHeard ? mcpChangeNote(conv.mcpHeard, conv.toolsMcpNames || [], [], agentKey(upstream) === "claude-code" ? LOOP_TOOLS_OF : () => "its tools") : null;
-    const recall = [...promptFor(context, has, seeded), ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : [])];
     const update = context ? contextUpdate(conv.given, standing) : null;
+    const changes = memoryChanges(context, conv.given, standing, update);
+    const recall = [...(changes?.blocks || []), ...promptFor(context, has, seeded), ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : [])];
     const commands = await this.#commandsFor({ proc, conv, upstream, words: last.text, was: commandsWas, offeredNow, signal, notes, onEvent });
     let { promptText, userTurns, command, steered, skipped, carried: carriedHistory, held: heldIds } = composePrompt({
       acp,
@@ -7587,6 +7588,7 @@ export class AcpBridge extends TurnBridge {
       if (out.title) conv.title = out.title;
       // What the prompt said is the session's — unless the agent compacted after it, and its summary may have dropped
       // it (AC-R4).
+      if (!command && !reader.compacted()) changes?.mark();
       if (update && !command) said(conv.given, standing, update, reader.compacted());
       if (steered && !reader.compacted()) conv.steerSaid = true;
       if (moded && !reader.compacted()) conv.modeSaid = moded.said;

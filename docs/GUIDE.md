@@ -3194,11 +3194,18 @@ each step. A request with tools of its own is never sent again: its tools are it
    back in the same place when a client sends the history again. Allow about 4,500 tokens for the briefing
    and 300 per message (half again after compaction or when the first message has no briefing, zero on
    tool-result requests). Recall skips items already visible in the briefing or earlier messages.
+   **New since the memory briefing** brings new rules, preferences and project claims to other open
+   chats on their next turn, including turns Filament starts. Changes shared across projects reach all
+   projects. The chat that saved an item already knows it. A sub-agent gets its own brief at launch.
+   Changes have a separate allowance of about 300 tokens per turn. Your rules come first, and remaining
+   items wait for later turns. A correction names the memory it replaces.
    A coding agent holds one briefing. A newer one takes its place when the session next receives its
    system instructions. Codex rebuilds those instructions at compaction from its latest thread opening.
-   Filament sends Git status to Codex in a developer message beside your prompt, to Claude Code and
-   Copilot with the prompt, and to Antigravity through its hook before the model call. Agents whose
-   compaction behavior remains unmeasured keep Git status in their briefing.
+   Filament sends Git status and memory changes to Codex in a developer message beside your prompt,
+   to Claude Code and Copilot with the prompt, and to Antigravity through its hook before the model call.
+   After compaction it repeats only changes missing from the briefing the agent holds. Copilot gets the
+   current briefing again. Agents whose compaction behavior remains unmeasured keep Git status in
+   their briefing and continue to rely on recall and briefing renewal for new memories.
    Codex keeps your messages through compaction. If it compacts before reading the developer message,
    Filament repeats that message during the same turn. An agent's own command (`/compact`) goes as you
    typed it. The request's record says what the session was given.

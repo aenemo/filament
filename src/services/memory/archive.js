@@ -745,6 +745,9 @@ export class Archive {
        */
       firstStandingAt: (projectId) =>
         Number(this.#q("SELECT MIN(created_at) AS at FROM items WHERE project_id IS ? AND status NOT IN ('dismissed', 'superseded')").get(projectId)?.at) || 0,
+      /** Recover a chat's cursor when its part of the feed has expired. @param {string} projectId @param {number} since */
+      changedIds: (projectId, since) =>
+        this.#q("SELECT id FROM items WHERE (project_id IS ? OR project_id IS NULL) AND updated_at >= ? ORDER BY id").all(projectId, since).map(r => Number(r.id)),
       /**
        * The claims a dossier rendered from claims may show (HarnessV3-Memory M4-7, M4-D11): a project's standing facts,
        * conventions, decisions, preferences, rules, procedures (M5-6) and threads filed after `since` that earned a
@@ -753,18 +756,19 @@ export class Archive {
        * them); `triggered` says it is a pitfall (it has a trigger, M5-D1). The most important first, at most `limit`,
        * so a render reads a bounded number of rows however much the project holds; filtered before the limit, so no
        * number of claims that did not earn a place crowds out one that did.
-       * @param {string} projectId @param {{ since?: number, limit?: number }} [o]
+       * @param {string} projectId @param {{ since?: number, limit?: number, ids?: number[] | null }} [o]
        */
-      dossierPool: (projectId, { since = 0, limit = 300 } = {}) =>
+      dossierPool: (projectId, { since = 0, limit = 300, ids = null } = {}) =>
         this.#q(
           `SELECT * FROM (SELECT *, (SELECT COUNT(*) FROM item_events e WHERE e.item_id = items.id AND e.action = 'evidence' AND e.undone_at IS NULL) AS evidence,
              (origin IN ('person', 'owner', 'correction', 'capture') OR status = 'confirmed') AS users,
              EXISTS (SELECT 1 FROM item_triggers t WHERE t.item_id = items.id) AS triggered
            FROM items WHERE project_id = ? AND status NOT IN ('dismissed', 'superseded') AND kind IN ('fact', 'convention', 'decision', 'preference', 'rule', 'procedure', 'thread') AND created_at > ?)
            WHERE NOT (users AND kind IN ('rule', 'preference', 'convention')) AND (kind = 'thread' OR users OR evidence > 0)
+           ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
            ORDER BY importance DESC, id DESC LIMIT ?`,
         )
-          .all(projectId, since, limit)
+          .all(projectId, since, ...(ids ? [JSON.stringify(ids)] : []), limit)
           .map(plain),
       /**
        * A project's standing procedures (M5-6), the most important first, at most `limit`: what a briefing with no task
@@ -1888,10 +1892,10 @@ export class Archive {
         cwd: cwd || p.cwd || undefined, from: undefined, alwaysRun: undefined, environment: undefined,
         instructionsRead: undefined, instructionsTold: undefined, hooksStarted: undefined, hooksSaid: undefined,
         mcpSeen: undefined, mcpWeight: undefined, agentPlugins: undefined,
-        briefingHead: undefined, briefingSeat: undefined, briefingTries: undefined, briefingIds: undefined, briefingListed: undefined, briefingIdentity: undefined,
+        briefingHead: undefined, briefingSeat: undefined, briefingTries: undefined, briefingIds: undefined, briefingListed: undefined, briefingIdentity: undefined, briefingChanges: undefined,
       });
       // The new project's briefing and suggestions replace the old ones. Keep explicit loads, tool results and the goal.
-      this.#q("DELETE FROM blocks WHERE chain_id = ? AND kind IN ('briefing', 'repo', 'turn', 'rule')").run(ch.id);
+      this.#q("DELETE FROM blocks WHERE chain_id = ? AND kind IN ('briefing', 'repo', 'changes', 'turn', 'rule')").run(ch.id);
       for (const r of was) {
         this.#q("UPDATE items SET project_id = ?, updated_at = ? WHERE id = ?").run(p.id, stamp, r.id);
         this.#itemEvent(Number(r.id), "moved", { by: "owner", reason: "its session was moved to another project", detail: { from: ch.project_id, to: p.id, session: ch.id } });

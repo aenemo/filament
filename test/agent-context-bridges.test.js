@@ -22,6 +22,7 @@ import { TurnBridge } from "../src/adapters/agents/turn-bridge.js";
 import { CONTEXT_HEAD, PROMPT_AGAIN_HEAD, PROMPT_HEAD, UPDATE_HEAD, standingText } from "../src/adapters/agents/context.js";
 import { COMPACTED_WORDS, COMPACTION_HEADER, LINE_HEADER } from "../src/adapters/agents/compactions.js";
 import { agentContext, CODER_GRAPH_TEXT } from "../src/app/agent-context.js";
+import { world } from "./fixtures/memory-world.mjs";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { createAgentTools } from "../src/app/agent-tools.js";
 import { createAgentTurns } from "../src/app/agent-inbox.js";
@@ -83,17 +84,35 @@ const programNamed = (root, name) => {
 
 /**
  * One turn's request as memory prepared it, and its context as the agent path lifts it (app/acp-turn.js).
- * @param {string} text @param {{ briefing?: string, goal?: string | null, graph?: boolean, history?: any[], repo?: string }} [o]
+ * @param {string} text @param {{ briefing?: string, goal?: string | null, graph?: boolean, history?: any[], repo?: string, prep?: any }} [o]
  */
-function prepared(text, { briefing = "B1", goal = null, graph = false, history = [], repo = "" } = {}) {
+function prepared(text, { briefing = "B1", goal = null, graph = false, history = [], repo = "", prep = null } = {}) {
+  if (prep) briefing = prep.briefingInForce;
   const body = {
     model: "m",
     max_tokens: 100,
     system: [...(briefing ? [block("briefing", briefing)] : []), ...(goal ? [block("goal", goal)] : [])].join("\n\n"),
     messages: [...history, { role: "user", content: [text, RECALL, repo && block("repo", repo)].filter(Boolean).join("\n\n") }],
   };
-  const context = agentContext({ format: "anthropic", body, graph });
+  const context = agentContext({ format: "anthropic", body, graph, briefingIdentity: prep?.briefingIdentity });
+  if (prep) context.memory = prep.agentMemory;
   return { body, context };
+}
+
+const newRule = "Always archive the blue receipts before launch.";
+/** @param {any} w @param {string} channel @param {(text: string, o: any) => Promise<any>} run */
+function changesChat(w, channel, run) {
+  const y = w.session("reader", { memoryChannel: channel });
+  return async (/** @type {string} */ text) => {
+    const { prep } = await y.send(text);
+    await run(text, { prep });
+    if (text === "first") await w.session("writer").remember(newRule, { kind: "rule" });
+    if (text === "~compact") {
+      if (channel === "renew") prep.agentMemory?.compacted?.();
+      else w.svc.archive.addCompaction(prep.chain, { fromTurn: 1, toTurn: prep.turnN, summaryText: "the archive", kind: "client", method: "summary" });
+    }
+    return prep;
+  };
 }
 /** The chat so far: each message, then its echo. @param {string[]} said */
 const echoed = (...said) => said.flatMap((t) => [{ role: "user", content: t }, { role: "assistant", content: `Echo: ${t}` }]);
@@ -141,12 +160,48 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
   });
   /** @param {any} up @param {string} text @param {any} [o] @param {boolean} [graph] */
   async function turn(up, text, o = {}, graph = false) {
-    const { body, context } = prepared(text, o);
+    const { body, context: preparedContext } = prepared(text, o);
+    const context = o.context || preparedContext;
     /** @type {any[]} */
     const events = [];
     const out = await bridge.run({ upstream: up, modelId: o.model || "fake-a", format: "anthropic", body, conversationId: o.chat || "chat", onEvent: (/** @type {any} */ ev) => events.push(ev), mcpBase: o.mcpBase || MCP_BASE, context, toolsAt: { chain: "ch_1", turn: "t_1", graph, ...(o.at || {}) }, ...(o.reseed ? { reseed: o.reseed } : {}) });
     return { out, events, context };
   }
+
+  test("Claude hears changed rules once per compaction while its opening instructions stand", () =>
+    world({}, async w => {
+      const up = upstream("claude-changes", { FAKE_ACP_CLAUDE: "1" });
+      const send = changesChat(w, "prompt", (text, o) => turn(up, text, o));
+      for (const text of ["first", "yes", "~compact", "next", "done"]) await send(text);
+      const prompts = lines(join(dir, "claude-changes-prompts.jsonl")).map(p => p.prompt);
+      assert.deepEqual(prompts.map(t => t.split(newRule).length - 1), [0, 1, 0, 1, 0]);
+      assert.ok(prompts[3].includes('<filament-memory kind="changes">'));
+    }));
+
+  test("a correction lost to compaction returns once while Claude still holds the retired rule", () =>
+    world({}, async w => {
+      const up = upstream("claude-errata", { FAKE_ACP_CLAUDE: "1" });
+      const x = w.session("writer"), y = w.session("reader", { memoryChannel: "prompt" });
+      await x.remember(newRule, { kind: "rule" });
+      const send = async (/** @type {string} */ text) => {
+        const { prep, r } = await y.send(text);
+        const context = agentContext({ format: "anthropic", body: r.body, graph: false, briefing: prep.briefingInForce, briefingIdentity: prep.briefingIdentity });
+        context.memory = prep.agentMemory;
+        await turn(up, text, { context });
+        return prep;
+      };
+      await send("hello");
+      const replacement = "Always archive the orange receipts before launch.";
+      await x.correct(replacement, { of: newRule });
+      await send("yes");
+      const prep = await send("~compact");
+      w.svc.archive.addCompaction(prep.chain, { fromTurn: 1, toTurn: 3, summaryText: "archive", kind: "client", method: "summary" });
+      await send("next");
+      await send("ok");
+      const sent = lines(join(dir, "claude-errata-prompts.jsonl")).map(p => p.prompt);
+      assert.deepEqual(sent.map(p => p.split("Memory correction:").length - 1), [0, 1, 0, 1, 0]);
+      assert.deepEqual(sent.map(p => p.split(replacement).length - 1), [0, 1, 0, 1, 0]);
+    }));
 
   test("Claude gets repository status with the prompt, outside its fixed system instructions", async () => {
     const up = upstream("claude-repo", { FAKE_ACP_CLAUDE: "1" });
@@ -558,6 +613,19 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
     await editedGoal((text, opts) => turn(up, text, opts), () => lines(join(dir, "goal-acp-prompts.jsonl")).at(-1).prompt);
   });
 
+  test("a bounded prompt history hears a rule once between compactions, then in each renewed briefing", () =>
+    world({}, async w => {
+      const up = upstream("bounded-changes");
+      const send = changesChat(w, "renew", (text, o) => turn(up, text, o));
+      for (const text of ["first", "yes", "~compact", "next", "~compact", "done"]) await send(text);
+      const prompts = lines(join(dir, "bounded-changes-prompts.jsonl")).map(p => p.prompt);
+      assert.deepEqual(prompts.map(t => t.split(newRule).length - 1), [0, 1, 0, 1, 0, 1]);
+      for (const i of [3, 5]) {
+        assert.ok(prompts[i].includes('<filament-memory kind="briefing">'));
+        assert.ok(!prompts[i].includes('<filament-memory kind="changes">'));
+      }
+    }));
+
   test("an agent with no system channel hears it whole ahead of its first prompt, once", async () => {
     const up = upstream("plain");
     const sent = () => lines(join(dir, "plain-prompts.jsonl")).map((p) => p.prompt);
@@ -662,6 +730,21 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
   const seeds = (id) => heard(id, "thread/inject_items").filter((m) => m.params.items.some((/** @type {any} */ i) => i.role !== "developer"));
   /** A prompt's recall, as it goes beside the prompt. */
   const BESIDE = `${PROMPT_HEAD}\n\n${RECALL}`;
+
+  test("Codex hears changes beside the prompt until compaction takes the resumed briefing", () =>
+    world({}, async w => {
+      const up = upstream("cx-changes");
+      const send = changesChat(w, "developer", (text, o) => turn(up, text, o));
+      const counts = [];
+      for (const text of ["first", "yes", "~compact", "next", "resumed", "~compact", "done"]) {
+        if (text === "resumed") bridge.letGo(up.id);
+        await send(text);
+        assert.equal(said(up.id), text);
+        counts.push(beside(up.id).split(newRule).length - 1);
+      }
+      assert.deepEqual(counts, [0, 1, 0, 1, 0, 0, 0]);
+      assert.ok(heard(up.id, "thread/resume").at(-1).params.developerInstructions.includes(newRule));
+    }));
 
   test("Codex gets repository status only in the developer item beside each opening prompt", async () => {
     const up = upstream("cx-repo");

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { world, servedAs, memoryLines } from "./fixtures/memory-world.mjs";
 import { asProcedure, isProcedureRefusal, procedureProblem, procedureSlot, procedureHead, stepsOf, PROCEDURE_CHARS, PROCEDURE_FORM } from "../src/services/memory/procedures.js";
-import { goalCover } from "../src/services/memory/brain.js";
+import { goalCover, liftMemoryBlocks } from "../src/services/memory/brain.js";
 import { memoryCommand } from "../src/app/commands/mem.js";
 import { executeMemoryTool, memoryToolDefs } from "../src/app/memory-tools.js";
 
@@ -236,18 +236,19 @@ test("a turn gives a procedure its room first, shows its first line however long
     await w.svc.brain.remember(checklist, { kind: "fact", projectId, by: "owner" });
     await w.svc.brain.remember(changelog, { kind: "fact", projectId, by: "owner" });
     await w.settle();
-    const block = (/** @type {any} */ r) => {
-      const last = r.body.messages.at(-1).content;
-      return memoryLines(typeof last === "string" ? last : JSON.stringify(last).replaceAll("\\n", "\n"));
-    };
+    const block = (/** @type {any} */ r) => liftMemoryBlocks(r.format, structuredClone(r.body)).newest;
     const sent = await a.send("cut a release now please");
-    const first = block(sent.r);
+    const linesOf = (/** @type {any} */ r, /** @type {string} */ kind) => memoryLines(block(r).filter(b => b.kind === kind).map(b => b.text).join("\n"));
+    const first = linesOf(sent.r, "turn");
     assert.ok(first[0]?.endsWith(release) && first[0].length + 345 > 1200, first.join("\n"));
     assert.ok(!first.some((l) => l.includes("The checklist for a cut release")), `the long fact does not fit after it: ${first.map((l) => l.length).join(", ")}`);
     assert.ok(first.some((l) => l.endsWith(changelog)), "the short one after it does");
+    const changes = linesOf(sent.r, "changes");
+    assert.ok(changes.some(l => l.includes("The checklist for a cut release")), "the new fact has room beside recall");
+    assert.ok(!changes.some(l => l.endsWith(changelog)), "the recalled fact is said once");
     // A session's second message (a third would read as a new topic, and be given twice the room).
     const c = w.session("c");
     await c.send("hello again");
-    const second = block((await c.send("rebuild the full-text search index from scratch after the schema change")).r);
+    const second = linesOf((await c.send("rebuild the full-text search index from scratch after the schema change")).r, "turn");
     assert.ok(second[0]?.endsWith(index) && second[0].length > 1200, `the first line shows, however long: ${second.join("\n")}`);
   }));

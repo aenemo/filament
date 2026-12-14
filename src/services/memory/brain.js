@@ -609,7 +609,7 @@ const STANDING_SLOT = "#standing";
 /** Where what stands that the nth copy of a message's words rode is kept, each copy its own. @param {string} h @param {number} nth */
 const standingSlot = (h, nth) => (nth > 1 ? `${h}${STANDING_SLOT}${nth}` : h + STANDING_SLOT);
 // The kinds of block kept in that slot.
-const STANDING_BLOCKS = new Set(["briefing", "repo", GOAL_BLOCK_KIND]);
+const STANDING_BLOCKS = new Set(["briefing", "repo", "changes", GOAL_BLOCK_KIND]);
 // Where a chain's briefing seat and goal pin are kept: for each window of the chain (a client's conversation, the
 // harness's), as each sends a history of its own and has compactions of its own (`newestCompactionId`).
 const windowOf = (/** @type {any} */ sit) => String(sit.window || "-");
@@ -1148,7 +1148,7 @@ export const idsInView = (placed) => {
   /** @type {Set<string>} */
   const out = new Set();
   for (const b of placed) {
-    const re = b.kind === "tool" ? RESULT_ID : b.kind === "turn" || b.kind === "rule" ? SHOWN_LINE : null;
+    const re = b.kind === "tool" ? RESULT_ID : b.kind === "turn" || b.kind === "rule" || b.kind === "changes" ? SHOWN_LINE : null;
     if (re) for (const m of String(b.text).matchAll(re)) out.add(m[1]);
     if (b.kind === "tool" && String(b.text).includes('"kind":"page"')) for (const m of String(b.text).matchAll(PAGE_CITES)) for (const id of m[1].split(", ")) out.add(id);
   }
@@ -1576,6 +1576,7 @@ export const EVIDENCE_HEAD = "Words from past sessions (quotes, not checked fact
 export const RELATED_HEAD = "Related memory for this message (Filament; claims from past sessions, not the source of truth — check each against the code and the system now before acting on it):";
 // How long a session that was shown a memory still hears that it was retired (M1-7).
 const ERRATA_DAYS = 14;
+const CHANGE_TOKENS = 300;
 // How a merge's status change gives its reason (M4-2): what the merged claim said holds in the survivor's words, so no
 // erratum is said of it, by the queue or by a brief.
 const MERGED = "merged: says the same as";
@@ -1726,7 +1727,7 @@ export const dateOf = (ts) => {
  * tick made it, whether memory is off for it, its goal, and its briefing's tries, the ids the briefing showed, each
  * window's seat and the compaction head the briefing was built on.
  */
-const PREPARE_META = Object.freeze(["environment", "internal", "muted", "goal", "goalPinned", "briefingTries", "briefingIds", "briefingListed", "briefingSeat", "briefingHead", "briefingIdentity"]);
+const PREPARE_META = Object.freeze(["environment", "internal", "muted", "goal", "goalPinned", "briefingTries", "briefingIds", "briefingListed", "briefingSeat", "briefingHead", "briefingIdentity", "briefingChanges"]);
 
 // ---------------------------------------------------------------------------------------------------
 // The brain
@@ -2941,6 +2942,7 @@ export class MemoryBrain {
      *   ids: string[], tools: boolean, cue: string | null, notes: string[], muted: boolean, ms: number, composition: { briefing: number, goal: number,
      *   goalPin?: number, goalNoteChars?: number, goalHistoryChars?: number },
      *   goalInForce: string | null, goalPlaced?: string, briefingInForce: string | null, briefingIdentity?: string, silent?: boolean, leftOut?: string, missed?: string, quiet?: boolean,
+     *   agentMemory?: { ids: string[], compacted?: () => void, changes: (prior: string[], held: string[]) => { text: string, said: string[], record: () => void } },
      *   launchTurn?: number | null, conversation?: string, loopTurn?: number | null, finder?: Finder, goal?: boolean, rules?: number, loaded?: string }}
      */
     const out = {
@@ -3485,6 +3487,8 @@ export class MemoryBrain {
         : undefined;
     // A briefing built on this message recalled on its words: its turn block has its own room (e2).
     const candidate = built && "value" in built ? built.value : null;
+    if (candidate && sit.memoryChannel === "renew" && meta.briefingChanges?.renew === windowOf(sit))
+      this.#changeMeta(chain.id, meta, "briefingChanges", (/** @type {any} */ now) => ({ ...now, renew: undefined }));
     const briefedNow = !!candidate?.text;
     if (candidate?.repo) tellRepo(candidate.repo);
     if (built && "letGo" in built) {
@@ -3553,6 +3557,35 @@ export class MemoryBrain {
     // still re-attaches (history stays byte-identical). So does a message with no word to look up by ("ok", "thanks"):
     // what the session was shown and is retired since reaches it on its next turn, whatever that turn says.
     const turnBlockOff = session ? !session.turnBlock : false;
+    const allowChanges = !goesOn && !briefingOff && !sit.legacyBriefing && !sit.headers?.["x-filament-subagent"] && chain.kind !== "subagent";
+    const briefingIds = [...(meta.briefingIds || []), ...(meta.briefingListed || [])];
+    const updated = allowChanges && atTail() ? this.#changedItems(sit, chain, meta) : [];
+    /** @type {string[]} */
+    const corrections = [];
+    if (sit.memoryChannel && allowChanges && atTail()) {
+      // The bridge knows which briefing the agent actually holds. Recall still ranks all matching items.
+      const openingIds = new Set(out.ids);
+      out.agentMemory = {
+        ids: briefingIds,
+        // A bounded prompt history needs today's briefing even when the agent gives us no summary.
+        compacted: sit.memoryChannel === "renew" ? () => {
+          this.#changeMeta(chain.id, meta, "briefingChanges", (/** @type {any} */ now) => ({ ...now, renew: windowOf(sit) }));
+        } : undefined,
+        changes: (prior, held) => {
+          const recalled = new Set(out.ids.filter(id => !openingIds.has(id)));
+          const missing = (meta.briefingChanges?.retired || []).filter((/** @type {string} */ ref) =>
+            held.includes(ref) && !prior.includes(ref) && !corrections.includes(ref));
+          const again = this.#retiredSince(chain.id, missing);
+          for (const e of again) if (e.nowRef) recalled.add(e.nowRef);
+          const changes = this.#changes(sit, chain, updated, prior, held, recalled);
+          const text = [...again.map(erratumLine), changes.text].filter(Boolean).join("\n");
+          const said = [...new Set([...changes.said, ...corrections, ...again.map(e => e.ref)])];
+          return { text: text && memoryBlock("changes", text), said, record: () => {
+            if (changes.text) this.#recordChanges(changes, chain.id, requestId, out);
+          } };
+        },
+      };
+    }
     const lookupBy = signals.keywords.length > 0;
     if (sit.newestIndex >= 0) {
       const hash = sit.scan
@@ -3567,12 +3600,6 @@ export class MemoryBrain {
       // time — a second-chance lookup there could attach content the original turn did not have, changing bytes
       // the provider already cached (P1.4 of the 2026-09-19 cache audit). Tool legs re-attach stored blocks only.
       const isTail = atTail();
-      /**
-       * The block with what this session was shown and is retired since (M1-7), or whose files moved (M3-3), said
-       * once at its top. The files of every anchored claim the session was ever shown are checked (`#checkShown`), more
-       * with each turn: their stats are taken ahead, off the event loop, and the checks read them.
-       * @param {string} block @returns {Promise<string>}
-       */
       const withErrata = async (block) => {
         if (typeof this.archive.anchors.rowsShownIn === "function" && typeof sit.fileCheck.warmAnchors === "function") {
           const shown = this.archive.anchors.rowsShownIn(chain.id);
@@ -3582,6 +3609,11 @@ export class MemoryBrain {
         }
         const { text: t, errata } = this.sayErrata(chain.id, { requestId, turnId: out.turn, check: sit.fileCheck });
         if (!errata.length) return block;
+        if (out.agentMemory) {
+          for (const e of errata) if (!e.anchor) corrections.push(e.ref);
+          if (corrections.length) this.#changeMeta(chain.id, meta, "briefingChanges", (/** @type {any} */ now) =>
+            ({ ...now, retired: [...new Set([...(now?.retired || []), ...corrections])] }));
+        }
         out.tokens += est(t);
         // What replaced each is added to this request as anything memory adds is: judged used by the reply (M7-D40).
         for (const e of errata) if (e.nowRef && !out.ids.includes(e.nowRef)) out.ids.push(e.nowRef);
@@ -3641,6 +3673,7 @@ export class MemoryBrain {
           sit,
           signals,
           budgetTokens: budget,
+          reserved: out.agentMemory ? new Set(updated.map(itemRef)) : null,
           excludeIds: new Set([...[...out.ids, ...(meta.briefingIds || [])].filter((id) => !listed.includes(id)), ...inView]),
           pool,
         };
@@ -3700,6 +3733,28 @@ export class MemoryBrain {
       // On a message the results of memory calls or a load rode already (a retry of the request they rode), a block made
       // now goes before them, where every later request puts the message's own block.
       if (text) applyUserBlock(sit.body, newestNow(), text, stored?.kind || "turn", laterBlock(hash, "own"));
+      if (updated.length && !sit.memoryChannel) {
+        const w = windowOf(sit);
+        const earlier = meta.briefingChanges.windows?.[w];
+        const head = this.#headOf(sit, chain);
+        const held = out.briefingIdentity === meta.briefingIdentity ? briefingIds : earlier?.held || [];
+        const prior = earlier?.head === head ? earlier.said : [];
+        const changes = this.#changes(sit, chain, updated, prior, held, new Set([...inView, ...out.ids]));
+        if (changes.text && applyUserBlock(sit.body, newestNow(), changes.text, "changes", laterBlock(hash, "standing"))) {
+          putBlock(hash, changes.text, "changes");
+          this.#recordChanges(changes, chain.id, requestId, out);
+        }
+        if (earlier?.head !== head || changes.said.length !== prior.length) {
+          const window = { head, held, said: changes.said };
+          this.#changeMeta(chain.id, meta, "briefingChanges", (/** @type {any} */ now) => ({ ...now, windows: { ...now?.windows, [w]: window } }));
+        }
+      }
+      /**
+       * The block with what this session was shown and is retired since (M1-7), or whose files moved (M3-3), said
+       * once at its top. The files of every anchored claim the session was ever shown are checked (`#checkShown`), more
+       * with each turn: their stats are taken ahead, off the event loop, and the checks read them.
+       * @param {string} block @returns {Promise<string>}
+       */
       if (!fresh && text) {
         notes.push("memory: this message's block re-attached (tool loop or retry)");
         tr?.step("turn block re-attached", {
@@ -4772,10 +4827,10 @@ export class MemoryBrain {
    * `SECTION_LINES` a section (`capped`: how many more), each under its section (`sectionOf`: a pitfall under Pitfalls,
    * M5-7). A fragment of code or markup filed before the learner's filter never shows, confirmed or not (HarnessV2
    * F11); a procedure and a pitfall are not taken for one. `pitfalls: false` leaves the pitfalls out (a brief's).
-   * @param {any} sit @param {{ since: number, skip: Set<number>, pitfalls?: boolean }} o @returns {{ rows: any[], capped: number }}
+   * @param {any} sit @param {{ since: number, skip: Set<number>, pitfalls?: boolean, ids?: number[] }} o @returns {{ rows: any[], capped: number }}
    */
-  #dossierClaims(sit, { since, skip, pitfalls = true }) {
-    const pool = this.archive.items.dossierPool(sit.project.id, { since });
+  #dossierClaims(sit, { since, skip, pitfalls = true, ids }) {
+    const pool = this.archive.items.dossierPool(sit.project.id, { since, ...(ids ? { ids, limit: ids.length } : {}) });
     const counts = this.archive.items.eventCounts(pool.map((it) => it.id));
     const use = this.dossierUse(pool, (it) => !!it.triggered);
     const now = this.now();
@@ -4802,8 +4857,87 @@ export class MemoryBrain {
     scored.sort((a, b) => b.score - a.score || b.id - a.id);
     /** @type {Record<string, number>} */
     const per = {};
-    const rows = scored.filter((x) => (per[x.r.section] = (per[x.r.section] || 0) + 1) <= SECTION_LINES).map((x) => x.r);
+    const rows = scored.filter((x) => ids || (per[x.r.section] = (per[x.r.section] || 0) + 1) <= SECTION_LINES).map((x) => x.r);
     return { rows, capped: scored.length - rows.length + unused };
+  }
+
+  /** @param {any} sit @param {any} chain @param {any} meta @returns {number[]} */
+  #changedItems(sit, chain, meta) {
+    const project = sit.project.id;
+    const { epoch, last, pruned } = this.archive.feed.position();
+    const saved = meta.briefingChanges;
+    const before = saved && saved.project === project && saved.epoch === epoch ? saved : null;
+    if (before && before.after === last) return before.ids;
+    // A correction files a new immutable id. Keep only ids in the chat, never a copy of the item's text.
+    const pending = new Set(/** @type {number[]} */ ([]));
+    let after = before?.after ?? last;
+    if (after < pruned || (!before && !chain.isNew && chain.started_at)) {
+      for (const id of this.archive.items.changedIds(project, before?.at ?? chain.started_at)) pending.add(id);
+      after = last;
+    }
+    while (after < last) {
+      const page = this.archive.feed.after({ after, project });
+      for (const r of page.rows) if (r.item_id && ["created", "moved", "status", "evidence", "deleted"].includes(r.action)) pending.add(r.item_id);
+      after = page.through;
+    }
+    const ids = new Set(/** @type {number[]} */ (before?.ids || []));
+    for (const id of pending) ids.delete(id);
+    for (const row of this.#changeRows(sit, chain, [...pending])) ids.add(Number(row.id.slice(1)));
+    const savedIds = [...ids];
+    this.#changeMeta(chain.id, meta, "briefingChanges", (/** @type {any} */ now) =>
+      now?.epoch === epoch && now.after >= after ? now : { ...now, project, epoch, after, at: this.now(), ids: savedIds });
+    return savedIds;
+  }
+
+  /** @param {any} sit @param {any} chain @param {number[]} pending */
+  #changeRows(sit, chain, pending) {
+    const project = sit.project.id;
+    const rules = [], other = [], claims = [], corrected = new Set();
+    for (const id of pending) {
+      const it = this.archive.items.get(id);
+      if (!it || it.chain_id === chain.id || isRetired(it.status) || (it.project_id != null && it.project_id !== project)) continue;
+      const rule = userBacked(it) && STANDING_KINDS.has(it.kind);
+      if (rule || (it.project_id == null && userBacked(it) && EVERYWHERE_KINDS.includes(it.kind))) {
+        const st = this.#standing(it, sit.fileCheck, sit.env);
+        if (!st.hold) (rule ? rules : other).push({ id: itemRef(id), kind: it.kind, text: it.text, when: dateOf(it.created_at), trust: trustOf(it), flags: st.flags });
+      } else if (it.project_id === project && project !== NO_PROJECT_ID) {
+        claims.push(id);
+        if (it.origin === "correction") corrected.add(itemRef(id));
+      }
+    }
+    if (claims.length) for (const row of this.#dossierClaims(sit, { since: 0, skip: new Set(), ids: claims }).rows)
+      (corrected.has(row.id) ? rules : other).push(row);
+    return [...rules, ...other];
+  }
+
+  /** @param {any} sit @param {any} chain @param {number[]} updated @param {string[]} prior @param {string[]} held @param {Set<string>} inView */
+  #changes(sit, chain, updated, prior, held, inView) {
+    const said = new Set(prior);
+    const excluded = new Set([...held, ...prior]);
+    const pending = updated.filter(id => !excluded.has(itemRef(id)));
+    for (const id of pending) if (inView.has(itemRef(id))) said.add(itemRef(id));
+    const rows = this.#changeRows(sit, chain, pending.filter(id => !said.has(itemRef(id))));
+    const lines = ["New since the memory briefing:"];
+    const pairs = [];
+    for (const r of rows) {
+      const line = memoryLine(r.kind === "procedure" ? { ...r, text: procedureHead(r.text) } : r, 260);
+      if (pairs.length && est([...lines, line].join("\n")) > CHANGE_TOKENS) break;
+      lines.push(line);
+      pairs.push([r.id, r.text]);
+      said.add(r.id);
+    }
+    return { text: pairs.length ? lines.join("\n") : "", pairs, said: [...said] };
+  }
+
+  /** @param {any} changes @param {string} chainId @param {string | null} requestId @param {any} out */
+  #recordChanges(changes, chainId, requestId, out) {
+    const ids = changes.pairs.map((/** @type {string[]} */ p) => p[0]);
+    const tokens = est(changes.text);
+    this.noteInjected(requestId, changes.pairs);
+    this.archive.injections.add({ requestId, chainId, turnId: out.turn, kind: "changes", ids, tokens });
+    out.ids.push(...ids);
+    out.tokens += tokens;
+    out.notes.push(`memory: ${ids.length} change${ids.length === 1 ? "" : "s"} since the briefing (~${tokens} tokens)`);
   }
   /**
    * The request's environment contradicting a claim's value (M3-4), or null. Contested is no status (M3-D4): the claim
@@ -5254,9 +5388,9 @@ export class MemoryBrain {
   /**
    * The turn's related memory, on the person's newest message, less what is in view (`excludeIds`). `pool`: the
    * request's asks of memory, which its recall shares (`retrieve`).
-   * @param {{ chain: any, sit: any, signals: any, budgetTokens: number, excludeIds: Set<string>, pool?: Map<string, Promise<Gathered>> | null }} o
+   * @param {{ chain: any, sit: any, signals: any, budgetTokens: number, excludeIds: Set<string>, reserved?: Set<string> | null, pool?: Map<string, Promise<Gathered>> | null }} o
    */
-  async buildTurnBlock({ chain, sit, signals, budgetTokens, excludeIds, pool = null }) {
+  async buildTurnBlock({ chain, sit, signals, budgetTokens, excludeIds, reserved = null, pool = null }) {
     const budget = budgetTokens * 4;
     const query = queryOf(sit.newest, { max: 16 });
     if (!query) return { text: "", ids: [], count: 0, tokens: 0 };
@@ -5297,6 +5431,7 @@ export class MemoryBrain {
     const shown = [];
     let used = 0;
     for (const it of procedureFirst(r.items)) {
+      if (reserved?.has(it.id)) continue;
       const quote = EVIDENCE_KINDS.has(it.kind);
       if (quote && quoted.length >= TURN_QUOTES) continue;
       const line = memoryLine(it, 300);
@@ -5466,11 +5601,11 @@ export class MemoryBrain {
    * What a session was shown in the last `ERRATA_DAYS` that is retired now (M7-D2), the most recently shown first, at
    * most `BRIEF_ERRATA`, as errata say them (`erratumLine`): read, never taken — the session's own queue stays its own.
    * One retired with no erratum (`quiet`: a merge, a thread expired, a finding lapsed) is not said.
-   * @param {string} chainId
+   * @param {string} chainId @param {string[] | null} [refs] retirements still in the agent's fixed briefing
    */
-  #retiredSince(chainId) {
+  #retiredSince(chainId, refs = null) {
     const out = [];
-    for (const ref of this.archive.injections.shownIn(chainId, this.now() - ERRATA_DAYS * 86400000)) {
+    for (const ref of refs ?? this.archive.injections.shownIn(chainId, this.now() - ERRATA_DAYS * 86400000)) {
       const named = this.resolveRef(ref);
       const it = named.type === "item" ? named.item : null;
       if (!it || !isRetired(it.status) || out.some((e) => e.ref === itemRef(it.id))) continue;
@@ -5478,7 +5613,7 @@ export class MemoryBrain {
       const last = this.archive.items.events(it.id).filter((e) => e.action === "status").at(-1);
       if (String(last?.reason || "").startsWith(MERGED) || last?.detail?.quiet) continue;
       out.push({ ref: itemRef(it.id), old: clip(it.text, 160), ...(now ? { nowRef: itemRef(now.id), now: clip(now.text, 200) } : {}), by: retiredBy(last?.by, last?.detail?.finder), at: it.invalid_at });
-      if (out.length >= BRIEF_ERRATA) break;
+      if (!refs && out.length >= BRIEF_ERRATA) break;
     }
     return out;
   }
@@ -5563,6 +5698,7 @@ export class MemoryBrain {
   #briefingRenews(sit, chain, meta) {
     const seat = meta.briefingSeat?.[windowOf(sit)];
     if (!seat || !chain.briefing) return false;
+    if (sit.memoryChannel === "renew" && meta.briefingChanges?.renew === windowOf(sit)) return true;
     const head = this.#headOf(sit, chain);
     return head > (Number(seat.head) || 0) && head > (Number(meta.briefingHead) || 0);
   }

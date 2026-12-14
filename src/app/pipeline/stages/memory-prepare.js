@@ -142,7 +142,10 @@ export async function memoryPrepare(ctx, { config, memory, destination, agentPro
   if (at && !ctx.flags.housekeeping) {
     const refused = refusedHere();
     if (refused) at.toolsRefused = refused;
-    if (memAgent) at.legacyBriefing = !memoryChannelFor(upstream, agentProfile?.(answers)?.agent?.version);
+    if (memAgent) {
+      at.memoryChannel = memoryChannelFor(upstream, agentProfile?.(answers)?.agent?.version);
+      at.legacyBriefing = !at.memoryChannel;
+    }
     const lock = pre?.lock || null;
     prep = await memory.prepare(at, {
       requestId: rec.id,

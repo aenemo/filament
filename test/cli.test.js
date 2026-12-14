@@ -596,6 +596,7 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
       assert.equal(show.code, EXIT.ok);
       assert.match(show.out.join(" "), /gone.*Work is signed out/);
       assert.match(show.out.join(" "), /standing memory.*Git status.*first message/);
+      assert.match(show.out.join(" "), /Other open chats.*300 tokens per turn beside recall.*Codex.*Copilot/);
       const wait = await run(f.dir, ["memory", "model", pick]);
       assert.equal(wait.code, EXIT.needsPerson);
       assert.match(wait.out.join(" "), /chat text.*Codex · Work.*quota.*--yes/i);

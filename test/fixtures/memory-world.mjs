@@ -97,9 +97,9 @@ export async function world({ engineRows = [], cwd = "C:\\evals", models = {}, c
      * A conversation: each send() is one user turn with the history so far (and any `headers` of its own, and the
      * `settings` document the request runs under); the reply is archived and judged. A `cwd` of null is a session that
      * names no folder (the "none" project).
-     * @param {string} id @param {{ cwd?: string | null }} [o]
+     * @param {string} id @param {{ cwd?: string | null, memoryChannel?: string }} [o]
      */
-    session(id, { cwd: where = cwd } = {}) {
+    session(id, { cwd: where = cwd, memoryChannel = "" } = {}) {
       const history = [];
       const system = where == null ? "You are Claude Code." : `You are Claude Code.\n<env>\nWorking directory: ${where}\nIs a git repo: yes\n</env>`;
       return {
@@ -112,6 +112,7 @@ export async function world({ engineRows = [], cwd = "C:\\evals", models = {}, c
             model: "claude-x",
           };
           const sit = svc.situate(r);
+          if (memoryChannel) sit.memoryChannel = memoryChannel;
           if (settings) sit.settings = settings;
           // A caller that reaches its own project's sessions alone (situate.js: `ctx.reads === false`).
           if (confined) sit.confined = true;

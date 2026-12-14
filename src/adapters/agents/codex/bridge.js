@@ -28,7 +28,7 @@ import { ADDS_HEADER, ADDS_NOTHING_LINE, conversationKey } from "../../../core/c
 import { agentLaunchEnv, agentTitle, catalogueSignIn, signInAdvice } from "../../../core/catalogues.js";
 import { accountRecord, codexCredits, codexIdentity, codexMain, codexResetCredits, codexWindows, mergeWindows, sameIdentity } from "../../../core/agent-limits.js";
 import { LiveTurn, TurnBridge, addressGiven, addressKept, askingPolicy, describeToolCall, isPolicy, mcpAddress, noteUnanswerable, policyRefused, preToolDecision } from "../turn-bridge.js";
-import { ENVELOPES_TOOL, ahead, besideAgain, besidePrompt, compacted, contextFingerprint, contextUpdate, givenNote, givenRecord, givenSays, givenTools, notHeldIn, openedWith, ownRead, promptFor, readingFor, said, standingFor, standingText, stateOf, steeringAgain, withPromptBlocks } from "../context.js";
+import { ENVELOPES_TOOL, ahead, besideAgain, besidePrompt, compacted, contextFingerprint, contextUpdate, givenNote, givenRecord, givenSays, givenTools, memoryChanges, notHeldIn, openedWith, ownRead, promptFor, readingFor, said, standingFor, standingText, stateOf, steeringAgain, withPromptBlocks } from "../context.js";
 import { fromCodexQuestion, fromElicitation, toCodexQuestion, toElicitation } from "../asks.js";
 import { ClientToolset } from "../client-bridge.js";
 import { determineCwd, extractAttachments, findSession } from "../acp/bridge.js";
@@ -2914,7 +2914,8 @@ export class CodexBridge extends TurnBridge {
     // prompt's blocks, until a prompt that carries it goes out. Only a harness chat's thread is given
     // Filament's context; Codex connects to the servers itself, so none is said as not answering.
     const mcpNote = context && conv.mcpHeard ? mcpChangeNote(conv.mcpHeard, conv.chatServers || [], [], () => "its tools") : null;
-    const recall = [...promptFor(context, has, seeded), ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : [])];
+    const changes = memoryChanges(context, conv.given, standing, update);
+    const recall = [...(changes?.blocks || []), ...promptFor(context, has, seeded), ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : [])];
     const kept = notHeldIn(recall, carry.flatMap((/** @type {any} */ it) => (Array.isArray(it?.content) ? it.content : []).map((/** @type {any} */ p) => String(p?.text ?? ""))).join("\n\n"));
     for (const id of kept.held) notes.push(`codex: what the ${id} block says came with the thread's ${seeded ? "seed" : "catch-up"} — not said again with its prompt`);
     let promptText = String(last.text || "Continue.");
@@ -2944,10 +2945,11 @@ export class CodexBridge extends TurnBridge {
       try {
         await proc.request("thread/inject_items", { threadId, items: [developerItem(beside)] }, 0, signal);
         besideSaid = true;
+        changes?.mark();
         if (update) said(conv.given, standing, update);
       } catch (/** @type {any} */ e) {
         if (signal?.aborted) throw e;
-        promptText = ahead(update?.text || "", withPromptBlocks(promptText, kept.blocks));
+        promptText = ahead(update?.text || "", withPromptBlocks(promptText, kept.blocks.filter(b => b.id !== "changes")));
         notes.push(`codex: Filament's context went in the prompt (Codex refused it as a developer item: ${String(e.message).slice(0, 120)})`);
       }
     if (!inPrompt) {
@@ -3174,6 +3176,7 @@ export class CodexBridge extends TurnBridge {
       if (out.context) conv.context = out.context; // the last fill Codex reported, for /status and /compact
       // What the prompt itself said is the thread's — unless Codex compacted after it, and its summary may have dropped
       // it (AC-R4). What went beside it was the thread's as it went in.
+      if (!beside && !compactedHere) changes?.mark();
       if (update && !besideSaid) said(state, standing, update, compactedHere);
       this.#save();
       return out;

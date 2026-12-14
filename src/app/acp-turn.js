@@ -870,7 +870,12 @@ export function createAcpTurn(deps) {
     });
     // Antigravity retains parts of the prompt across compaction. Its PreInvocation hook is transient.
     let repoAtInvocation = "";
-    if (memoryChannelFor(upstream, deps.agentProfile?.(upstream.id)?.agent?.version) === "hook") {
+    /** @type {{ text: string, mark: () => void } | null} */
+    let changesAtInvocation = null;
+    const channel = memoryChannelFor(upstream, deps.agentProfile?.(upstream.id)?.agent?.version);
+    if (!host && !ownCall && channel && mem?.prep?.agentMemory) context.memory = { ...mem.prep.agentMemory };
+    if (channel === "hook") {
+      if (context.memory) context.memory.hook = (text, mark) => { changesAtInvocation = { text, mark }; };
       repoAtInvocation = context.prompt.filter(b => b.id === "repo").map(b => b.text).join("\n\n");
       context.prompt = context.prompt.filter(b => b.id !== "repo");
     }
@@ -1075,7 +1080,7 @@ export function createAcpTurn(deps) {
     // the person's words: what goes with a prompt alone (memory's recall, its errata and quotes, made for those words; a
     // move's note) went with theirs, and on each later prompt it would be the same text again, a memory retired since
     // among it (the main agent's chat of 11-09). What stands for the session goes on as it does.
-    let laterContext = { ...context, prompt: [] };
+    let laterContext = { ...context, memory: undefined, prompt: [] };
     // `launch`: the offer as one word — a changed word is a changed tool, which a session takes as it opens.
     const launch = launchOffer ? launchKey(launchOffer) : "";
     const toolsTurn = (host ? mem?.prep?.launchTurn : mem?.prep?.turn) || null;
@@ -1975,10 +1980,19 @@ export function createAcpTurn(deps) {
         // (`reachedNow`), so what the prompt named is never said twice, and a prompt whose model call failed is said again.
         if (event === "PreInvocation") {
           const said = payload?.invocationNum === 0 ? null : await hookSaid("PostToolUse", {}, o);
-          if (!repoAtInvocation) return said ?? {};
-          const text = repoAtInvocation;
+          if (!repoAtInvocation && !changesAtInvocation) return said ?? {};
+          const repo = repoAtInvocation;
+          const changes = changesAtInvocation;
+          const text = [changes?.text, repo].filter(Boolean).join("\n\n");
           repoAtInvocation = "";
-          if (o?.sent) void o.sent.then(ok => { if (!ok) repoAtInvocation = text; });
+          changesAtInvocation = null;
+          void (o?.sent ?? Promise.resolve(true)).then(ok => {
+            if (ok) changes?.mark();
+            else {
+              repoAtInvocation = repo;
+              changesAtInvocation = changes;
+            }
+          });
           const more = said?.hookSpecificOutput?.additionalContext;
           return { hookSpecificOutput: { additionalContext: more ? text + "\n\n" + more : text } };
         }
@@ -5144,6 +5158,7 @@ export function createAcpTurn(deps) {
       if (id && compactions.has(id)) return;
       if (id) compactions.add(id);
       compactedTimes++;
+      if (!host && !ownCall && channel === "renew") mem?.prep?.agentMemory?.compacted?.();
       backPending = true;
       // The subfolders' notes it was told may be gone with its context: each is told again as its work reaches there.
       foldersTold.delete(folderKey());
