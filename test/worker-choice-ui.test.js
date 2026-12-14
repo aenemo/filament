@@ -36,7 +36,7 @@ const PAGE = `<!doctype html><html class="theme-zai-dark"><meta charset="utf-8">
       check: async r => { calls.push("check " + r.upstream); r.account = { signedOut: true }; paint(); },
       add(r) {
         calls.push("add " + r.upstream);
-        people.push({ type: "codex", upstream: "work", workerHistory: "separate", label: "Workers" });
+        people.push({ type: "codex", upstream: "work", workerHistory: "separate", workerFor: r.upstream, label: "Workers" });
         paint();
       },
       signIn(id) { calls.push("sign in " + id); },
@@ -75,7 +75,7 @@ describe("worker history in Chrome", { skip: chromeSkip }, () => {
   test("closing sign-in leaves the separate profile available and starting twice runs one worker", async () => {
     await page("reset(); act(); act();");
     assert.deepEqual(await page("calls"), ["add personal", "sign in work"]);
-    await page("people[1].account = signed; paint()");
+    await page("people[1].account = signed; people[1].workerReady = true; paint()");
     assert.equal(await page("$('.is-primary').textContent"), "Start Reviewer");
     assert.equal(await page("calls.length"), 2);
     assert.match(await page("$('.worker-note').textContent"), /Workers.*work\/gpt-6/);
@@ -109,8 +109,23 @@ describe("worker history in Chrome", { skip: chromeSkip }, () => {
     assert.deepEqual(await page("Array.from($('.worker-card select').options, o => o.value)"), ["reader"]);
   });
 
+  test("a separate account with the right name is never chosen as the private default by its name", async () => {
+    await page("reset(); people.push({ type: 'codex', upstream: 'work', workerHistory: 'separate', label: 'Workers', account: signed }); paint()");
+    assert.equal(await page("$('.is-primary').textContent"), "Set up private workers…");
+    await page("choose('other')");
+    assert.deepEqual(await page("Array.from($('.worker-card select').options, o => o.value)"), ["work/gpt-6", "reader"]);
+  });
+
+  test("a linked worker signed into a different account cannot be the private default", async () => {
+    await page("reset(); act(); people[1].account = signed; people[1].workerReady = false; paint()");
+    assert.equal(await page("$('.is-primary').textContent"), "Sign in to Workers");
+    assert.match(await page("$('.worker-note').textContent"), /same Codex account/);
+    await page("people[1].workerReady = true; paint()");
+    assert.equal(await page("$('.is-primary').textContent"), "Start Reviewer");
+  });
+
   test("a separate profile with no models can refresh and sign in from the card", async () => {
-    await page("reset(); act(); people[1].upstream = 'new'; people[1].account = signed; paint(); act()");
+    await page("reset(); act(); people[1].upstream = 'new'; people[1].account = signed; people[1].workerReady = true; paint(); act()");
     assert.deepEqual(await page("calls"), ["add personal", "check new"]);
     assert.equal(await page("$('.is-primary').textContent"), "Sign in to Workers");
     await page("act()");
@@ -118,7 +133,7 @@ describe("worker history in Chrome", { skip: chromeSkip }, () => {
   });
 
   test("newer messages are disclosed and an expired login can be fixed without another launch", async () => {
-    await page("reset(); act(); newer = true; people[1].account = signed; paint()");
+    await page("reset(); act(); newer = true; people[1].account = signed; people[1].workerReady = true; paint()");
     assert.match(await page("$('.worker-note').textContent"), /newer messages/);
     await page("refuse = true; act()");
     assert.match(await page("toasts.at(-1)"), /Sign in again/);
@@ -128,8 +143,8 @@ describe("worker history in Chrome", { skip: chromeSkip }, () => {
 
   test("a late preview cannot replace a new choice or let a shared profile run as private", async () => {
     await page("reset(); delay = true; choose('other'); delay = false; choose('private'); resume()");
-    assert.equal(await page("$('.is-primary').textContent"), "Add Codex account…");
-    await page("act(); bad = true; people[1].account = signed; paint()");
+    assert.equal(await page("$('.is-primary').textContent"), "Set up private workers…");
+    await page("act(); bad = true; people[1].account = signed; people[1].workerReady = true; paint()");
     assert.equal(await page("$('.is-primary').textContent"), "Check again");
     assert.match(await page("$('.worker-note').textContent"), /account changed/i);
     await page("bad = false; choose('other');");

@@ -316,7 +316,7 @@ describe("Settings → Coding agents", () => {
   test("worker history states in Settings explain the account scope and recovery", () => {
     const codex = { upstream: "cx", agent: "codex", agentName: "Codex", type: "codex" };
     for (const [workerHistory, label] of /** @type {const} */ ([
-      ["blocked", /Blocked.*Add account/], ["separate", /Separate.*Recents/], ["shared", /Shared.*every chat/],
+      ["blocked", /Private by default.*Set up private workers.*personal Recents.*More/], ["separate", /Separate.*Recents/], ["shared", /Shared.*every chat/],
     ])) {
       const p = settings([acct({ ...codex, workerHistory }, SIGNED_IN)]);
       assert.match(textOf(rowOf(p.body, "cx")), label);

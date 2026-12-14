@@ -144,11 +144,10 @@ Refresh models in **Settings › Coding agents** if unavailable.
 
 ## Codex worker history
 
-- `filament agents` shows **Blocked** is the default on shared profiles. **Shared** allows workers in
-  Codex Recents. **Separate** saves resumable workers elsewhere.
-- **Add account** or `filament agents account add codex Workers`, then `filament agents sign-in codex --account Workers`.
-  In the chat's **Agents** tab, pick a model from the new account under **Agents run on**.
-  Launch and per-card choices win. Plain plan tasks use the chat model. Lists skip blocked profiles.
+- In `filament agents`, **Blocked** is the default for personal history. **Shared** allows workers in Recents.
+- **Set up private workers…** or `filament agents account workers codex private --account Default`.
+  Sign in once more with the same account as directed. New workers use the linked **Separate** profile.
+  For a manual **Add account**, in the chat's **Agents** tab, pick a model from the new account under **Agents run on**.
   Never copy sign-ins or replay a failed resume.
 - Only on explicit request, confirm **Share worker history…** or run `filament agents account workers codex share --account Default`.
   **Block shared worker history** or `filament agents account workers codex block --account Default` stops sharing.

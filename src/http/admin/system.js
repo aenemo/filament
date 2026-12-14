@@ -150,6 +150,7 @@ export function systemRoutes(a) {
           return sendJson(r.res, 200, { version: VERSION, platform: process.platform, system: theirFacts(), machine: machine?.get() ?? null, viewer: "remote", device: { id: r.who.device.id, name: r.who.device.name, scope: r.who.scope }, takes: [...AGENT_TAKES] });
         return sendJson(r.res, 200, {
           version: VERSION,
+          ...(a.agentUpdates?.upgradedPast?.("0.9.94") ? { codexWorkerUpgrade: true } : {}),
           uptimeMs: Date.now() - startedAt,
           dataDir,
           // The system Filament runs on, in Node's names (win32, darwin, linux): a folder opens in its file manager, which

@@ -30,9 +30,9 @@ const ASK = { origin: /** @type {const} */ ("owner"), chainId: "c1", prompt: "wh
  *   tells its caller (internal-call.js `onAsked`) — none told for a model it does not name. `rules`: Filament's
  *   effort suffixes, each model taking its level as a setting on its name, as model-choice.js `effortOf` reads one: a
  *   name that spells a level keeps it where none is asked, and the level asked rides on its name.
- * @param {{ rules?: any, models: (string | { model: string, effort?: string })[], pool?: any[], slots?: any[], script?: Record<string, "out" | "busy" | "hold" | "stop" | "gave">, calls?: Record<string, Record<string, any>[]>, byCard?: Record<string, any[]>, may?: string, coders?: boolean, chat?: { model: string }, brief?: string | ((task: string) => string) | null, leftOut?: (chainId: string, model: string) => string | null, store?: ReturnType<typeof threadStore>, main?: Record<string, unknown> | null, efforts?: boolean, hosts?: boolean, asked?: Record<string, { provider: string, model: string }> }} o
+ * @param {{ privateReports?: string[], rules?: any, models: (string | { model: string, effort?: string })[], pool?: any[], slots?: any[], script?: Record<string, "out" | "busy" | "hold" | "stop" | "gave">, calls?: Record<string, Record<string, any>[]>, byCard?: Record<string, any[]>, may?: string, coders?: boolean, chat?: { model: string }, brief?: string | ((task: string) => string) | null, leftOut?: (chainId: string, model: string) => string | null, store?: ReturnType<typeof threadStore>, main?: Record<string, unknown> | null, efforts?: boolean, hosts?: boolean, asked?: Record<string, { provider: string, model: string }> }} o
  */
-function scripted({ rules = null, models, pool = [{ model: "m-sub", seats: 4 }], slots = [], script = {}, calls = {}, byCard = undefined, may = undefined, coders = false, chat = { model: "m" }, brief = null, leftOut = undefined, store = undefined, main = null, efforts = false, hosts = false, asked = {} }) {
+function scripted({ privateReports, rules = null, models, pool = [{ model: "m-sub", seats: 4 }], slots = [], script = {}, calls = {}, byCard = undefined, may = undefined, coders = false, chat = { model: "m" }, brief = null, leftOut = undefined, store = undefined, main = null, efforts = false, hosts = false, asked = {} }) {
   const cards = createAgentCardStore({ dataDir: null });
   cards.create({ ...SECURITY, models, ...(may ? { may } : {}) });
   /** @type {any[]} */
@@ -66,6 +66,11 @@ function scripted({ rules = null, models, pool = [{ model: "m-sub", seats: 4 }],
       view: async () => ({ text: "", turns: 0 }),
       brief: async (o) => (brief ? { text: typeof brief === "function" ? brief(o.task) : brief, count: 1 } : null),
       ...(leftOut ? { leftOut } : {}),
+      ...(privateReports ? {
+        privateWorker: () => "codex-workers/m",
+        workerProfile: () => ({ upstream: "u", account: "Workers", key: () => "worker", current: () => true, history: async () => "separate", check: async () => {} }),
+        reported: (/** @type {{sentModel: string}} */ result) => { privateReports.push(result.sentModel); },
+      } : {}),
       ...(store ? { saveThread: store.saveThread, loadThreads: store.loadThreads } : {}),
       modelProblem: (name) => (name.startsWith("bad") ? "no route matches it" : null),
       modelFacts: (name) => (name.startsWith("bad") ? { problem: "no route matches it", limit: null } : { problem: null, limit: null, at: { upstream: "u", model: name, name: "Zai Cloud" }, seen: null }),
@@ -419,6 +424,22 @@ describe("a run its provider failed goes on to its card's next model", () => {
     assert.deepEqual([arrival?.model, arrival?.status, sa?.model], ["m-3", "done", "m-3"], "its answer says the model it gave it on");
     assert.deepEqual(sa?.exchanges[0].moved?.map((m) => [m.model, m.runId]), [["m-out", "run-1"], ["m-busy", "run-2"]], "the exchange keeps each failed run");
     assert.equal(sa?.exchanges[0].runId, "run-3", "its run is the one that answered");
+  });
+
+  test("a private worker respects Memory exclusions on the requested account as well as its destination", async () => {
+    for (const excluded of [true, false]) {
+      const privateReports = /** @type {string[]} */ ([]);
+      const { registry, posts, bodies } = scripted({
+        models: ["codex/m"], pool: [{ model: "codex/m", seats: 1 }], coders: true, privateReports, brief: "private memory",
+        leftOut: (_, model) => excluded && model === "codex/m" ? "Excluded" : null,
+      });
+      const r = /** @type {any} */ (registry.launch({ origin: "agent", chainId: "c1", prompt: "Read the file", worker: "reviewer" }));
+      assert.ok(r.ok, r.error);
+      await r.done;
+      assert.deepEqual(posts, ["codex-workers/m"]);
+      assert.equal(JSON.stringify(bodies).includes("private memory"), !excluded);
+      assert.deepEqual(privateReports, excluded ? [] : ["codex-workers/m"]);
+    }
   });
 
   // (fails before: yes — the review of 149af7f76: the brief was written once, for the model the run started on, and the

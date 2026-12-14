@@ -2000,9 +2000,28 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   const subagentModelProblem = (name, wire) => subagentProblem(launchChecks(), name, wire);
   /** @param {string} name */
   const memoryTargetOf = (name, profiles = bridge.profiles.all()) => memoryTarget(launchChecks(), name, profiles);
-  /** Storage rules for a worker do not apply to a chat or a linked thread. @param {string} name */
-  const workerProblem = (name) => {
+  /** A new worker can use only the profile set up for this account, on the same Codex model. @param {string} name */
+  const privateWorker = (name) => {
     const cfg = config.get();
+    const linked = cfg.upstreams.filter((/** @type {any} */ u) => u.type === "codex" && u.acp?.workerFor);
+    if (!linked.length) return null;
+    const from = agentTurnModel(cfg, name);
+    if (!from || from.resume) return null;
+    const source = findUpstream(cfg, from.upstream);
+    if (source?.type !== "codex" || source.enabled === false || source.acp?.account || source.acp?.shareWorkerHistory) return null;
+    const choices = linked.filter((/** @type {any} */ u) => u.acp.workerFor === source.id);
+    const to = choices.length === 1 && choices[0];
+    if (!to || !to.acp.account || to.enabled === false || to.acp.shareWorkerHistory || codexBridge.workerProblem(to)) return null;
+    if (!logins.workerReady(to)) return null;
+    const target = `${to.id}/${from.model}${from.mode ? "@" + from.mode : ""}`;
+    const sent = agentTurnModel(cfg, target);
+    return sent && sent.upstream === to.id && sent.model === from.model && sent.mode === from.mode && !sent.resume ? target : null;
+  };
+  /** Only a new worker may switch profiles. @param {string} name @param {boolean} [existing] */
+  const workerProblem = (name, existing = false) => {
+    const cfg = config.get();
+    const target = !existing && privateWorker(name);
+    if (target) return subagentModelProblem(target);
     const id = agentSessionOf(cfg, name);
     const up = id && findUpstream(cfg, id);
     return up ? destinationFor(up)?.agent?.workerProblem?.(up) ?? null : null;
@@ -2736,6 +2755,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
       memory.observe({ type: "subagent.report", chain: chainId, turn: memory.archive?.turnOfRequest(chainId, launchedBy) ?? null, id: agentId, agentType, model, sentModel, task, report, calls }),
     modelProblem: subagentModelProblem,
     workerProblem,
+    privateWorker,
     workerProfile(name) {
       const cfg = config.get();
       const id = agentSessionOf(cfg, name);

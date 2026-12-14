@@ -28,7 +28,7 @@ import { join } from "node:path";
 import { KNOWN_AGENTS, TESTED_ASSET, TESTED_MAX_BYTES } from "../core/catalogues.js";
 import { isHttps } from "../core/https-only.js";
 import { cut } from "../core/text.js";
-import { newerVersion } from "../core/util.js";
+import { newerVersion, versionFrom } from "../core/util.js";
 import { newestRelease } from "../adapters/agents/npm-versions.js";
 import { ownTested, readTested, testedHash, testedInstallable } from "../adapters/agents/tested.js";
 import { CHECKED, STEP_WORDS } from "../adapters/agents/vet/check.js";
@@ -1073,6 +1073,9 @@ export function createAgentUpdates({ dir, config, destinationFor, installs, regi
   return {
     kept,
     of,
+    /** A release boundary crossed at this startup. Older update records predate the version field.
+     * @param {string} version */
+    upgradedPast: (version) => releaseStart && versionFrom(filament, version) && (left.filament == null || newerVersion(version, left.filament)),
     /**
      * Whether Filament looks for updates by itself, whether its environment keeps the switch from turning that on, and
      * whether a look also takes a release past the tested one (Settings › Coding agents' second switch).

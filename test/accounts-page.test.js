@@ -37,6 +37,43 @@ const row = (o = {}) => ({
   ways: [{ id: "web", name: "On the web", description: "" }], signsOut: true, signingIn: null, lastSignIn: null, ...o,
 });
 
+test("private history setup is offered once on upgrade, only for a local signed-in Codex user", async () => {
+  const personal = row({ type: "codex", upstream: "codex", workerHistory: "shared", account: acct() });
+  const worker = row({ type: "codex", upstream: "cw", added: true, workerFor: "codex", workerHistory: "separate" });
+  const actions = /** @type {string[]} */ ([]);
+  let accept = false;
+  const acts = accountActs(/** @type {any} */ ({
+    keeper: { keep() {} }, paint() {}, toast: assert.fail, signIn: (/** @type {string} */ id) => actions.push("login " + id),
+  }), {
+    confirm: async (o) => { actions.push("prompt"); assert.match(String(o.description), /personal.*Recents/i); return accept; },
+    api: async (url, o) => {
+      actions.push(url);
+      if (url === "/config/fields") {
+        assert.equal(o.body.set["ui.welcome.codexWorkersSeen"], true);
+        return { changes: ["ui.welcome.codexWorkersSeen"] };
+      }
+      assert.deepEqual(o.body, { from: "codex", workers: true });
+      return { agent: worker };
+    },
+  });
+  const local = { config: { ui: { welcome: { codexWorkersSeen: false } } }, viewer: "local", codexWorkerUpgrade: true };
+  await acts.workerUpgrade({ ...local, codexWorkerUpgrade: false }, [personal]);
+  await acts.workerUpgrade({ ...local, config: { ui: { welcome: { codexWorkersSeen: true } } } }, [personal]);
+  await acts.workerUpgrade({ ...local, viewer: "remote" }, [personal]);
+  assert.equal(actions.length, 0);
+  for (const rows of [[], [row()], [{ ...personal, off: true }], [{ ...personal, account: null }], [personal, worker]]) {
+    await acts.workerUpgrade(local, rows);
+    assert.ok(!actions.includes("prompt"));
+    actions.length = 0;
+  }
+  await acts.workerUpgrade(local, [personal]);
+  assert.deepEqual(actions, ["/config/fields", "prompt"], "declining never changes sharing or starts a login");
+  actions.length = 0;
+  accept = true;
+  await acts.workerUpgrade(local, [{ ...personal, workerHistory: "blocked" }]);
+  assert.deepEqual(actions, ["/config/fields", "prompt", "/agent-accounts", "login cw"]);
+});
+
 // (fails before: yes — a worker could write personal history with no confirmation)
 test("the Codex account menu asks before enabling shared worker history and can block it again", async () => {
   const calls = /** @type {any[]} */ ([]);

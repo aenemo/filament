@@ -254,6 +254,8 @@ export function renderAgents(body, cb, io = {}) {
               a?.at ? m("span", { class: "cag-age" }, `Updated ${ago(a.at, t)}`) : null)
           : null,
         shared.historyLine(r, "cag-quiet", true),
+        !gone && !r.off && !r.added && r.workerHistory === "blocked" && !keeper.rows().some((a) => a.workerFor === r.upstream)
+          ? btn("secondary", "Set up private workers…", () => void shared.privateWorkers(r), { disabled: held }) : null,
         fixed ? m("div", { class: "cag-held" }, fixed) : null,
         fromKey ? m("div", { class: "cag-quiet cag-key" }, fromKey) : null,
         untried ? m("div", { class: "cag-held" }, "Key kept; its next turn tries it.") : null,

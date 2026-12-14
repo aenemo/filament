@@ -892,13 +892,14 @@ export function openWelcome(o, io = {}) {
                   },
                 });
           const name = e.name || e.id;
-          const privateHelp = r.state === "signed-in" && accountOf(e, rows)?.workerHistory === "blocked";
+          const base = accountOf(e, rows);
+          const privateHelp = r.state === "signed-in" && base?.workerHistory === "blocked" && !rows.some((p) => p.workerFor === base.upstream);
           return m("div", { class: `wel-row wel-${r.state}`, "data-agent": e.id },
             m("span", { class: "wel-row-name" }, markTile(m, { mark: e.mark, name }), name),
             m("span", { class: "wel-row-state" }, r.words), btn,
             privateHelp ? m("div", { class: "wel-workers" },
               m("span", { html: glyph("lock"), "aria-hidden": "true" }),
-              "Workers stay out of your personal Recents. You can decide at launch. ",
+              "Sign in once more to keep workers out of your personal Recents. ",
               m("button", { type: "button", class: "wel-link", onclick: () => leaveFor("agents") }, "Set up a worker profile")) : null);
         }
       };

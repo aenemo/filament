@@ -14,7 +14,7 @@ import { runCli } from "../src/cli/main.js";
 import { runSpace } from "../src/cli/space-tools.js";
 import { routineFields } from "../src/core/routines.js";
 import { FAKE_ACP_AGENT, FIXTURES, fakeUpstream, startApp } from "./helpers/app.js";
-import { removeDirs } from "./helpers/wait.js";
+import { removeDirs, until } from "./helpers/wait.js";
 
 describe("filament agents account and filament space, against a running Filament", () => {
   /** @type {string} */
@@ -142,6 +142,56 @@ describe("filament agents account and filament space, against a running Filament
     assert.equal((await account("codex")).workerHistory, "blocked");
     assert.equal((await account("codex-workers")).workerHistory, "separate");
     assert.equal((await run(["agents", "account", "workers", "claude-code", "share"])).code, EXIT.usage);
+  });
+
+  test("private Codex setup is repeatable and routes new workers without a history decision", async () => {
+    const cmd = ["agents", "account", "workers", "codex", "private", "--account", "Default"];
+    const made = await run(cmd);
+    assert.equal(made.code, 0, made.text);
+    const list = async () => (await (await shim.api("/api/agent-accounts")).json()).agents;
+    const profiles = async () => (await list()).filter((/** @type {any} */ r) => r.workerFor === "codex");
+    const [profile] = await profiles();
+    assert.ok(profile?.added && profile.workerHistory === "separate");
+    assert.match(made.text, /sign-in codex/);
+    assert.equal((await run(cmd)).code, 0);
+    assert.deepEqual((await profiles()).map((/** @type {any} */ r) => r.upstream), [profile.upstream]);
+    assert.equal((await account("codex")).workerHistory, "blocked");
+    const check = await shim.api("/api/agent-accounts/" + profile.upstream + "/check", { method: "POST" });
+    assert.equal(check.status, 200, await check.clone().text());
+    const chat = await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "brain-model", preset: "plain" } });
+    const { id } = await chat.json();
+    const path = "/api/sessions/" + id + "/subagents";
+    const ask = () => shim.api(path, { method: "POST", body: {
+      workerChoices: true, worker: "reviewer", prompt: "Read the build file", model: "codex/gpt-6-astra", deliver: false,
+    } });
+    const first = await ask();
+    assert.equal(first.status, 200, await first.clone().text());
+    const sid = (await first.json()).subagent.id;
+    const finished = async (/** @type {string} */ worker, /** @type {number} */ n, /** @type {string} */ expected) => {
+      const sa = await until(async () => {
+        const rows = (await (await shim.api(path)).json()).subagents;
+        const row = rows.find((/** @type {any} */ r) => r.id === worker);
+        return row && row.exchanges.length === n && row.status !== "running" ? row : null;
+      }, "private worker result");
+      assert.equal(sa.status, "done", sa.exchanges.at(-1).error);
+      const req = await (await shim.api("/api/requests/" + sa.exchanges.at(-1).runId)).json();
+      assert.equal((req.request || req).upstream, expected);
+    };
+    await finished(sid, 1, profile.upstream);
+    assert.equal((await run(["agents", "account", "workers", "codex", "share", "--account", "Default"])).code, 0);
+    const again = await shim.api(path + "/" + sid + "/follow-up", { method: "POST", body: { prompt: "Check the same file again" } });
+    assert.equal(again.status, 200, await again.clone().text());
+    await finished(sid, 2, profile.upstream);
+    const personal = (await (await ask()).json()).subagent.id;
+    await finished(personal, 1, "codex");
+    assert.equal((await run(cmd)).code, 0);
+    assert.equal((await account("codex")).workerHistory, "blocked");
+    const refused = await shim.api(path + "/" + personal + "/follow-up", { method: "POST", body: { prompt: "Check again" } });
+    assert.equal(refused.status, 400, "personal history cannot be resumed through the linked worker account");
+    assert.match(await refused.text(), /Shared Codex history/);
+    assert.equal((await run(["agents", "account", "off", "codex", "--account", profile.label])).code, 0);
+    assert.equal((await ask()).status, 202, "an unavailable profile does not fall back to personal history");
+    assert.equal((await run(cmd)).code !== 0, true, "setup does not re-enable a disabled profile");
   });
 
   // (fails before: yes — an account beside an agent's Default was Settings › Coding agents' alone)

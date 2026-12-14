@@ -14,7 +14,7 @@ import { pickable, priceLine } from "../lib/families.js";
 function routes(worker, rows, families) {
   const accounts = new Map(rows.map((r) => [r.upstream, r]));
   const origin = accounts.get(worker.upstream);
-  const privateRows = rows.filter((r) => r.type === "codex" && r.here !== false && !r.off && r.workerHistory === "separate");
+  const privateRows = rows.filter((r) => r.type === "codex" && r.here !== false && !r.off && r.workerHistory === "separate" && r.workerFor === worker.upstream);
   const models = pickable(families).flatMap((f) => {
     const row = accounts.get(f.upstream);
     if (f.noTools || f.onMachine || row?.off || row?.workerHistory === "blocked") return [];
@@ -25,10 +25,10 @@ function routes(worker, rows, families) {
       upstream: f.upstream, price: priceLine(f),
     }));
   });
-  const privateModels = models.filter((m) => m.history === "separate");
+  const privateModels = models.filter((m) => privateRows.some((r) => r.upstream === m.upstream && r.workerReady));
   const same = privateModels.find((m) => m.id.slice(m.id.indexOf("/") + 1) === worker.model.slice(worker.model.indexOf("/") + 1));
   if (same) privateModels.unshift(...privateModels.splice(privateModels.indexOf(same), 1));
-  const other = models.filter((m) => m.id !== worker.model && m.history !== "separate");
+  const other = models.filter((m) => m.id !== worker.model && !privateModels.includes(m));
   return { origin, privateRows, privateModels, other };
 }
 
@@ -180,7 +180,7 @@ function workerCard(initial, io, reopen, folded) {
     if (removed || !expanded) return;
     const { origin, privateRows, privateModels, other } = routes(worker, io.accounts(), io.families());
     const shared = origin?.workerHistory === "shared";
-    const profile = privateRows.find((r) => accountState(r) !== "in");
+    const profile = privateRows.find((r) => !r.workerReady || accountState(r) !== "in");
     const pending = worker.state !== "waiting" || busy;
     cancel.disabled = busy;
     const focused = options.contains(document.activeElement);
@@ -206,7 +206,7 @@ function workerCard(initial, io, reopen, folded) {
       return box;
     };
     options.replaceChildren(
-      option("private", "Keep workers private", "Save follow-ups in a separate Codex profile, outside your personal Recents."),
+      option("private", "Keep workers private", "Sign in once with the same account. New workers use a separate Codex profile outside your personal Recents."),
       option("share", worker.account === "Codex" ? "Use this Codex profile" : "Use " + worker.account + " in Codex", shared ? "Workers appear in this profile’s Recents." : "Sharing applies to this account across chats. You’ll confirm it separately."),
       option("other", "Use another model", "Only for this worker. Your chat model stays the same."));
     if (focused && !pending) (selectFocused && options.querySelector("select") || options.querySelector("input:checked"))?.focus();
@@ -223,7 +223,7 @@ function workerCard(initial, io, reopen, folded) {
     } else if (pick) void preview(pick, ticket);
     else if (mode === "other") action("No other model available", null);
     else if (profile) {
-      note.textContent = "Sign in to " + profile.label + ", then return here to review the worker.";
+      note.textContent = "Sign in to " + profile.label + " with the same Codex account, then return here to review the worker.";
       action(profile.signingIn ? "Resume sign-in" : "Sign in to " + profile.label, () => io.signIn(profile.upstream));
     } else if (privateRows.length) {
       note.textContent = "No worker model is available on the separate profile yet.";
@@ -232,7 +232,7 @@ function workerCard(initial, io, reopen, folded) {
         await io.check(privateRows[0]);
         if (ticket === generation) draw();
       });
-    } else if (origin) action("Add Codex account…", () => io.add(origin));
+    } else if (origin) action("Set up private workers…", () => io.add(origin));
     else action("Account unavailable", null);
   }
 
@@ -241,7 +241,7 @@ function workerCard(initial, io, reopen, folded) {
     /** @param {Worker} next @param {boolean} visible */
     update(next, visible) {
       worker = next;
-      const stamp = JSON.stringify([worker.state, io.accounts().map((r) => [r.upstream, r.label, r.off, r.workerHistory, r.here, accountState(r)])]);
+      const stamp = JSON.stringify([worker.state, io.accounts().map((r) => [r.upstream, r.label, r.off, r.workerHistory, r.workerFor, r.workerReady, r.here, accountState(r)])]);
       summary.textContent = role + " · " + worker.description + " · " + (worker.state === "paused" ? "Paused" : "Review account");
       if (stamp === key && visible === expanded && lastFamilies === io.families()) return;
       key = stamp;

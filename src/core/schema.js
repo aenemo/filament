@@ -702,8 +702,9 @@ export const ACP = group(
       "boolean",
       false,
       "Allow Codex workers to appear in this account's personal history.",
-      "Workers need saved threads for follow-ups. Filament blocks shared history by default. For separate history, add an account in Settings → Coding agents and sign in. Pick its model in the chat's Agents tab under Agents run on. Launch and per-card choices take priority. Plain chat plan tasks use the chat model. Turning this on allows workers in your personal Codex Recents. Changing it leaves existing history alone.",
+      "Private by default. In Settings → Coding agents, sign in once for Codex workers. Sharing allows new workers in your personal Codex Recents. Existing threads stay where they started.",
     ),
+    workerFor: p("string", "", "The Codex account whose workers use this separate profile.", "Set by private worker setup. Only new workers use this link. Ordinary chats keep their own profile."),
     accountOff: p(
       "boolean",
       false,
@@ -1966,6 +1967,7 @@ export const CONFIG_SCHEMA = group("Filament configuration.", {
       "Empty: each browser's message box starts on the model it used last. A model named: every new chat starts on it while the picker offers it, on every device and from `filament chat` alike; a chat's own picker still changes it for that chat.",
     ),
     welcome: group("The welcome tour has eleven steps. The Coding agents page comes before API keys (optional).", {
+      codexWorkersSeen: p("boolean", false, "The Codex worker sign-in notice has been shown.", "Only existing installations upgrading to 0.9.94 or later need this notice. Private worker setup stays available in Coding agents."),
       seen: p(
         "boolean",
         false,

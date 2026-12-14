@@ -63,12 +63,18 @@ export function accountActs(cb, io = {}) {
   /** @param {AgentRow} r @param {string} cls @param {boolean} [explain] */
   const historyLine = (r, cls, explain = false) => {
     if (!r.workerHistory) return null;
+    const profile = r.workerHistory === "blocked" && keeper.rows().find((a) => a.workerFor === r.upstream);
+    if (profile) {
+      const status = profile.off ? "Turn this profile on to use it." : profile.workerReady && profile.workerHistory === "separate" && accountState(profile) === "in"
+        ? "New workers use this profile automatically." : "Sign in with the same Codex account to finish setup.";
+      return m("div", { class: cls, title: status }, `Worker history · Private (${profile.label})${explain ? ". " + status : ""}`);
+    }
     const hint = {
-      blocked: "Use Add account for a separate profile, or choose Share worker history in More.",
+      blocked: "Set up private workers to keep them out of personal Recents. To allow sharing, open More.",
       separate: "Workers stay out of your personal Codex Recents.",
       shared: "Workers can appear in Recents for every chat on this account. Choose Block shared worker history in More to stop sharing.",
     }[r.workerHistory];
-    return m("div", { class: cls, title: hint }, "Worker history · " + cap(r.workerHistory) + (explain ? ". " + hint : ""));
+    return m("div", { class: cls, title: hint }, "Worker history · " + (r.workerHistory === "blocked" ? "Private by default" : cap(r.workerHistory)) + (explain ? ". " + hint : ""));
   };
 
   /** An act on an account, its buttons waiting while it runs. @param {AgentRow} r @param {() => Promise<void>} act */
@@ -135,6 +141,41 @@ export function accountActs(cb, io = {}) {
       actions: [{ label: "Cancel", variant: "outline", onClick: () => d.close() }, { label: x.confirm, onClick: () => void go() }],
     });
     input.focus();
+  };
+
+  /** @param {AgentRow} base */
+  const privateWorkers = async (base) => {
+    if (busy.has(base.upstream)) return;
+    await holding(base, async () => {
+      try {
+        const { agent } = await call("/agent-accounts", { method: "POST", body: { from: base.upstream, workers: true } });
+        if (agent?.workerFor !== base.upstream || agent.workerHistory !== "separate")
+          throw new Error("Check the separate worker profile in Coding agents.");
+        keeper.keep(agent);
+        if (!agent.workerReady || accountState(agent) !== "in") cb.signIn(agent.upstream);
+        else toast(`New Codex workers use ${agent.label}.`);
+      } catch (e) {
+        toast(`Couldn't set up private workers: ${errText(e)}`, "err");
+      }
+    });
+  };
+
+  /** @param {any} start @param {AgentRow[]} rows */
+  const workerUpgrade = async (start, rows) => {
+    if (!start?.codexWorkerUpgrade || start.viewer !== "local" || start.device || start.config?.ui?.welcome?.codexWorkersSeen !== false) return;
+    const base = rows.find((r) => r.type === "codex" && !r.added && r.here !== false && accountState(r) === "in" &&
+      (r.workerHistory === "blocked" || r.workerHistory === "shared") && !rows.some((p) => p.workerFor === r.upstream));
+    if (!base) return;
+    // Only the first window to record the notice opens it.
+    const saved = await call("/config/fields", { method: "PATCH", body: { set: { "ui.welcome.codexWorkersSeen": true } } });
+    if (!saved.changes?.length) return;
+    const share = base.workerHistory === "shared";
+    if (await ask({
+      title: "Keep Codex workers out of Recents",
+      description: "Filament can now keep new worker threads out of your personal Codex Recents. Sign in once more with the same account for a separate worker profile. Your chats, current sign-in and existing history stay as they are. " +
+        (share ? "Setup turns off sharing for new workers. " : "") + "You can change this in Settings → Coding agents → Codex.",
+      confirmLabel: "Set up private workers",
+    })) await privateWorkers(base);
   };
 
   /** A new account of the agent `base` runs: named, then signed in at once. @param {AgentRow} base */
@@ -242,9 +283,11 @@ export function accountActs(cb, io = {}) {
       r.added ? { label: "Rename…", onClick: () => rename(r) } : null,
       r.workerHistory === "blocked" ? { label: "Share worker history…", desc: "Allow workers in Codex Recents", onClick: () => workerHistory(r) } : null,
       r.workerHistory === "shared" ? { label: "Block shared worker history", desc: "Stop new worker turns here. Keep saved threads.", onClick: () => workerHistory(r) } : null,
+      !gone && !r.off && !r.added && (r.workerHistory === "blocked" || r.workerHistory === "shared")
+        ? { label: "Set up private workers…", desc: "Keep new workers out of Codex Recents", onClick: () => privateWorkers(r) } : null,
       r.added ? { label: "Remove…", variant: "destructive", onClick: () => void remove(r) } : null,
     ].filter(Boolean);
   };
 
-  return { busy, menusOn, openMenu, word, add, rename, remove, signOut, resetCredit, check, workerHistory, historyLine, items };
+  return { busy, menusOn, openMenu, word, add, rename, remove, signOut, resetCredit, check, workerHistory, privateWorkers, workerUpgrade, historyLine, items };
 }

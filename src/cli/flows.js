@@ -278,7 +278,7 @@ export async function accountOf(client, word, { account = "", term = null, signI
  */
 export async function runAccount(client, r) {
   const [what = "", word = "", ...words] = r.words;
-  const usage = "usage: filament agents account add <id> <name> | account rename <id> --account <name> <new name> | account on|off|remove <id> --account <name> | account workers codex share|block --account <name>";
+  const usage = "usage: filament agents account add <id> <name> | account rename <id> --account <name> <new name> | account on|off|remove <id> --account <name> | account workers codex private|share|block --account <name>";
   if (!["add", "rename", "on", "off", "remove", "workers"].includes(what) || !word) throw new CliError(usage, EXIT.usage);
   const account = accountFlag(r.flags);
   const enc = encodeURIComponent;
@@ -306,9 +306,16 @@ export async function runAccount(client, r) {
   const row = await accountOf(client, word, { account, term: r.term });
   const called = `${row.name}`;
   if (what === "workers") {
-    if (words.length !== 1 || !["share", "block"].includes(words[0]) || row.type !== "codex") throw new CliError(usage, EXIT.usage);
+    if (words.length !== 1 || !["private", "share", "block"].includes(words[0]) || row.type !== "codex") throw new CliError(usage, EXIT.usage);
     if (row.workerHistory === "separate") return [`${called} already keeps worker threads in its separate Codex profile.`];
     if (!row.workerHistory) throw new CliError("Update Filament on this machine to choose Codex worker history.", EXIT.usage);
+    if (words[0] === "private") {
+      const { agent } = await client.post("/agent-accounts", { from: row.upstream, workers: true });
+      if (agent?.workerFor !== row.upstream || agent.workerHistory !== "separate")
+        throw new CliError("Check the private worker profile in Settings → Coding agents.", EXIT.usage);
+      return [agent.workerReady ? `New workers for ${called} use ${agent.name}.` :
+        `To finish private setup, sign in with the same account using filament agents sign-in codex --account ${agent.upstream}`];
+    }
     const shareWorkerHistory = words[0] === "share";
     await client.patch(`/agent-accounts/${enc(row.upstream)}`, { shareWorkerHistory });
     return [shareWorkerHistory ? `Workers on ${called} can appear in Codex Recents.` : `Shared worker history is blocked on ${called}. Existing threads are unchanged.`];
@@ -345,6 +352,7 @@ export function signedInOf(entry, rows) {
   const accounts = own.map((r) => ({
     id: String(r.upstream), label: accountLabel(r), off: r.off === true, signedIn: signedInWords(r),
     ...(r.workerHistory ? { workerHistory: r.workerHistory } : {}),
+    ...(r.workerFor ? { workerFor: r.workerFor } : {}),
   }));
   const signedIn = accounts.filter((a) => !a.off && a.signedIn).map((a) => (many ? `${a.label} (${a.signedIn})` : a.signedIn)).join(", ");
   const apart = many ? accounts.filter((a) => a.off || !a.signedIn).map((a) => `${a.label} ${a.off ? "off" : "not signed in"}`) : [];

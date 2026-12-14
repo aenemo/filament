@@ -612,10 +612,9 @@ export const COMMANDS = [
       "                              for sign-in, check and sign-out; check alone reads each that is on",
       "filament agents account add <id> <name>   another account beside the agent's Default (a folder of its own where the",
       "                              agent keeps its login in one; a name no other account has), then: agents sign-in <id> --account <name>",
-      "filament agents account workers codex share|block --account Default   allow or block workers in personal Recents.",
-      "                              Sharing is blocked by default. For separate history, add a Codex account, sign in and",
-      "                              pick its model in the chat's Agents tab under Agents run on. A launch or per-card",
-      "                              choice takes priority. Plain chat plan tasks use the chat model.",
+      "filament agents account workers codex private|share|block --account Default   set up private workers or change sharing in personal Recents.",
+      "                              Private is the default. Sign in once more to keep new workers on a separate profile.",
+      "                              Sharing is optional. Existing workers stay on their original profiles.",
       "filament agents account rename <id> --account <name> <new name>; account on|off <id> --account <name> (off keeps",
       "                              its sign-in, and runs nothing on it); account remove <id> --account <name> (asks;",
       "                              --yes asks nothing). The Default keeps its name and stays: agents off <id> turns it off",
@@ -654,7 +653,7 @@ export const COMMANDS = [
           r.out(`\n${x.name}'s accounts — --account <name> picks one for sign-in, check and sign-out:\n${table(x.accounts.map((a) => [`  ${a.label}`, a.off ? "off — Filament does not use it" : a.signedIn || "not signed in"]))}`);
         for (const x of here) {
           const workers = x.accounts.filter((a) => a.workerHistory);
-          if (workers.length) r.out(`${x.name} worker history · ${workers.map((a) => `${a.label} (${a.workerHistory})`).join(", ")}`);
+          if (workers.length) r.out(`${x.name} worker history · ${workers.map((a) => `${a.label} (${a.workerHistory}${a.workerFor ? " for " + a.workerFor : ""})`).join(", ")}`);
         }
         if (missing.length) r.out(`\nNot installed here: ${missing.join(", ")} — filament agents install <id>.`);
         return;

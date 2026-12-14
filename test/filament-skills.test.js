@@ -257,6 +257,7 @@ test("the account skills distinguish a preview, a paid start and a continuation"
 // (fails before: yes — no guidance on saving a worker separately from personal Codex history)
 test("worker and memory skills explain Codex history, consent and remote support", () => {
   const coding = skillOf("filament-coding-agents").body;
+  assert.match(coding, /agents account workers codex private --account Default/);
   assert.match(coding, /agents account workers codex share --account Default/);
   assert.match(coding, /agents account workers codex block --account Default/);
   assert.match(coding, /Share worker history/);

@@ -83,6 +83,8 @@
  *   says: boolean | null, login: string | null, account: AccountView | null, label: string, added: boolean,
  *   home: string | null, style: "folder" | "key" | null, oneAccount: string | null, ways: Way[], signsOut: boolean,
  *   workerHistory?: "blocked" | "shared" | "separate",
+ *   workerFor?: string,
+ *   workerReady?: boolean,
  *   keyKept?: boolean, signingIn: SignIn | null, lastSignIn: SignInEnd | null }} AgentRow
  */
 /**

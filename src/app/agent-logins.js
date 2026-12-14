@@ -17,11 +17,12 @@
 // only while someone is (the owner's of 10-30). Where nothing says who, someone signed in is kept as that, and a sign-in
 // or a sign-out that ended well is the word where nothing else can tell (the owner's of 11-11: Antigravity's row read
 // as not signed in after each sign-in that worked).
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { CURSOR_SDK_OFF, KNOWN_AGENTS, accountId, accountStyle, agentKey, agentName, agentTitle, commandLine, cursorSdkHeld, lineVars, signInLine } from "../core/catalogues.js";
-import { CANNOT_TELL, notSignedIn } from "../core/agent-limits.js";
+import { CANNOT_TELL, notSignedIn, sameIdentity } from "../core/agent-limits.js";
 import { placeAgentRoute, withoutUpstreams } from "../core/routing.js";
 import { accountIsOff, isAgentUpstream } from "../core/schema.js";
 import { providerForBaseUrl, providersOfKeyVar } from "../core/providers.js";
@@ -149,6 +150,12 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
   const upstreamOf = (id) => (config.get().upstreams || []).find((/** @type {any} */ u) => u.id === id && isAgentUpstream(u)) || null;
   /** The bridge that runs an upstream's agent. @param {any} u @returns {import("../core/ports.js").AgentBridge} */
   const bridgeOf = (u) => destinationFor(u).agent;
+  /** @param {any} u */
+  const workerReady = (u) => {
+    const seen = accounts.view(u.id);
+    const owner = accounts.view(u.acp.workerFor)?.identity;
+    return !!seen?.identity && !seen.signedOut && (!owner || sameIdentity(owner, seen.identity));
+  };
   /**
    * Cursor's SDK while its Experimental switch is off, refused in the switch's words before anything reaches Cursor
    * (catalogues.js `cursorSdkHeld`; the bug hunt of 5d57bbe8a: a sign-in, an account added and a sign-out reached it).
@@ -269,10 +276,10 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
    * the second reads of x81f and x89: a copy started signed in as its source). An agent turned off takes none — Connect turns it on
    * first —, and no account takes the name another of its agent's has, its source's included, nor Default. Every check
    * is made on the configuration as it stands after the ways are read, so a rename or a removal meanwhile counts.
-   * @param {{ from: string, name: string }} o
+   * @param {{ from: string, name: string, workers?: boolean }} o
    * @returns {Promise<any>}  the new upstream
    */
-  async function add({ from, name }) {
+  async function add({ from, name, workers = false }) {
     const first = upstreamOf(String(from || ""));
     if (!first) throw failure(404, "no such coding agent");
     mustRun(first);
@@ -283,6 +290,27 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
     const why = oneAccount(base);
     if (why) throw failure(400, why);
     if (base.enabled === false && !accountIsOff(base)) throw Object.assign(failure(409, `${agentName(base)} is off: Connect turns it on, then add an account`), { off: true });
+    if (workers) {
+      if (!bridgeOf(base).workerHistory || accountStyle(base) !== "folder" || base.acp?.account || base.enabled === false)
+        throw failure(400, "Choose an active Default Codex account to set up private workers.");
+      const all = config.get().upstreams;
+      const linked = all.filter((/** @type {any} */ u) => isAgentUpstream(u) && agentKey(u) === agentKey(base) && u.acp?.workerFor === base.id);
+      if (linked.length > 1) throw failure(409, "Check the duplicate worker profiles in Coding agents.");
+      const [existing] = linked;
+      if (existing) {
+        if (existing.enabled === false) throw failure(409, "The private worker profile is off. Turn it on in Coding agents first.");
+        if (!existing.acp.account || existing.acp.shareWorkerHistory || await bridgeOf(existing).workerHistory?.(existing) !== "separate" || !isDeepStrictEqual(config.get().upstreams, all))
+          throw failure(409, "Check the separate Codex worker profile in Coding agents.");
+        if (base.acp?.shareWorkerHistory) setWorkerHistory(base.id, false);
+        return existing;
+      }
+      // A label, a renamed account's id or an old folder alone never designates a worker login.
+      for (let n = 1; ; n++) {
+        name = n === 1 ? "Workers" : `Workers ${n}`;
+        const id = accountId(base, slugOf(name));
+        if (!all.some((/** @type {any} */ u) => u.id === id || (isAgentUpstream(u) && agentKey(u) === agentKey(base) && u.acp?.account?.toLowerCase() === name.toLowerCase())) && !existsSync(join(root, id))) break;
+      }
+    }
     const label = labelOf(base, name);
     const slug = slugOf(label);
     if (!slug) throw failure(400, "name the account with a letter or a number in it");
@@ -307,6 +335,12 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
     // Made from an account turned off (the Default set aside): the new one is on, with no mark of being turned off.
     delete copy.acp.accountOff;
     delete copy.acp.shareWorkerHistory;
+    delete copy.acp.workerFor;
+    if (workers) {
+      copy.acp.workerFor = base.id;
+      const source = next.upstreams.find((/** @type {any} */ u) => u.id === base.id);
+      if (source.acp) delete source.acp.shareWorkerHistory;
+    }
     delete copy.acp.turnedOff;
     if (home) copy.acp.home = home;
     next.upstreams.push(copy);
@@ -315,8 +349,18 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
     const own = (next.routes || []).find((/** @type {any} */ rt) => rt.upstream === base.id && rt.enabled !== false && rt.listed !== false);
     const route = { fallbacks: [], discoverPrefixes: [], rules: {}, format: "auto", upstreamModel: "{1}", ...structuredClone(own || {}), match: `${id}/*`, upstream: id, enabled: true, listed: true };
     const moved = placeAgentRoute((next.routes ||= []), id, id, route);
-    if (home) mkdirSync(home, { recursive: true });
-    changeConfig(config, next);
+    if (workers) {
+      mkdirSync(root, { recursive: true });
+      mkdirSync(home);
+    } else if (home) mkdirSync(home, { recursive: true });
+    try {
+      changeConfig(config, next);
+    } catch (error) {
+      if (workers && !upstreamOf(id)) {
+        try { rmdirSync(home); } catch { /* Keep anything written meanwhile. */ }
+      }
+      throw error;
+    }
     if (moved) log("info", `route ${moved.moved} moved above ${moved.above}, which was catching its names`);
     adoptModels(base.id, id);
     log("info", `accounts: ${copy.name} added (${id}${home ? `, its folder ${home}` : ""})`);
@@ -960,6 +1004,7 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
       added: !!u.acp?.account,
       home: homeOf(u) || null,
       workerHistory: await bridgeOf(u).workerHistory?.(u),
+      ...(u.acp?.workerFor ? { workerFor: u.acp.workerFor, workerReady: workerReady(u) } : {}),
       style: accountStyle(u),
       oneAccount: oneAccount(u),
       ways: ways.map(offered),
@@ -979,5 +1024,5 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
     }
   }
 
-  return { add, rename, remove, setOff, setWorkerHistory, signIn, cancelSignIn, signOut, state, stopAll, refresh, check, turnSaid, endOf, keyWays };
+  return { add, rename, remove, setOff, setWorkerHistory, workerReady, signIn, cancelSignIn, signOut, state, stopAll, refresh, check, turnSaid, endOf, keyWays };
 }

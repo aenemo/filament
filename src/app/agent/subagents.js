@@ -406,7 +406,8 @@ const sinceBlock = (v, r, w) =>
  *   what an exchange that ended done found, for memory to read off the request path (HarnessV3-Memory M7-D17)
  * @property {(model: string, wire?: string) => string | null} modelProblem  why a name cannot run a sub-agent, null when it can
  * @property {(model: string) => import("./worker-choice.js").WorkerProfile | null} [workerProfile]
- * @property {(model: string) => string | null} [workerProblem]  a refusal specific to workers on this account
+ * @property {(model: string) => string | null} [privateWorker]  the designated Codex worker profile for a new launch
+ * @property {(model: string, existing?: boolean) => string | null} [workerProblem]  a refusal specific to workers on this account
  * @property {(model: string) => import("../../core/pool.js").ModelFacts & { at?: { upstream: string, model: string, name?: string } | null, seen?: { cap: number, from: "headers" | "429", liftsAt?: number } | null }} [modelFacts]
  *   that, and how many agents the model's provider takes at once (what a 429 of its taught — never its rate-limit
  *   headers, a minute's requests: health.learnedCeiling): what a row of the session's pool lends (HarnessV4_Tasks E15 step 8); `at`, the source its name lands on
@@ -1717,9 +1718,9 @@ const newId = () => `sa_${randomBytes(4).toString("hex")}`;
 /**
  * The model a sub-agent's calls go out on, as sent: a coding agent's by its name, the loop's as `agent/<model>` — its
  * wire name where the effort it runs at changes the name (`kimi/kimi-k3-high`). Memory settings that exclude it leave its
- * brief and its report out too (memory's `subagentLeftOut`). @param {{ engine?: string | null, wire?: string | null, model: string }} sa
+ * brief and its report out too (memory's `subagentLeftOut`). @param {{ engine?: string | null, wire?: string | null, model: string, reservation?: import("./worker-choice.js").WorkerReservation }} sa
  */
-const sentModel = (sa) => (sa.engine === "acp" ? sa.wire || sa.model : `agent/${sa.wire || sa.model}`);
+const sentModel = (sa) => (sa.engine === "acp" ? sa.reservation?.pin.privateModel || sa.wire || sa.model : `agent/${sa.wire || sa.model}`);
 /**
  * A picture a helper drew, from its run's `visual` event or a kept thread's record (HarnessV4_Visuals_Plan VS-D50):
  * its id, title, size and where it is kept. Null for anything that names no picture.
@@ -4857,7 +4858,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     if (handedView) parts.push({ kind: "changes", count: handedView.files, text: changesBlock(handedView) });
     // Another machine's agents' chat runs with memory off while it runs fenced (no Full control, as it stands), and so
     // does each sub-agent of it, restored after a restart too.
-    if (sa.memory && ctx && ctx.agentsFenced?.(sa.chainId) !== true) {
+    if (sa.memory && ctx && ctx.agentsFenced?.(sa.chainId) !== true && !privateExcluded(sa)) {
       try {
         const projectId = ctx.session(sa.chainId)?.projectId || null;
         const tools = handsIn(sa.may === "read" ? "read-only" : sa.mode || permissionMode(settingsOf(sa.chainId).doc?.loop?.permissions));
@@ -4869,6 +4870,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     }
     return parts;
   };
+  /** The worker account inherits the original model's Memory exclusions. @param {Subagent} sa */
+  const privateExcluded = (sa) => sa.reservation?.pin.privateModel && ctx?.leftOut?.(sa.chainId, sa.model);
   /**
    * A sub-agent's messages as the model its calls go out on reads them: as composed, except where that is not the model
    * its brief was written for — a card's next model its run went on to (`movesOn`) — and Memory settings leave the
@@ -4879,7 +4882,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
   const forModel = (sa, messages) => {
     // The brief its conversation opens with: the one whose words are kept (`afresh` takes an earlier one's away).
     const brief = sa.opening?.find((b) => b.kind === "brief" && b.text);
-    if (!brief || (brief.model ?? sentModel(sa)) === sentModel(sa) || !ctx?.leftOut?.(sa.chainId, sentModel(sa))) return messages;
+    if (!brief || (brief.model ?? sentModel(sa)) === sentModel(sa) || !(privateExcluded(sa) || ctx?.leftOut?.(sa.chainId, sentModel(sa)))) return messages;
     const text = brief.text;
     /** @param {any} b */
     const without = (b) => (b?.type !== "text" || typeof b.text !== "string" || !b.text.includes(text) ? [b] : b.text === text ? [] : [{ ...b, text: b.text.split(`${text}\n\n`).join("") }]);
@@ -4896,7 +4899,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    */
   const standingNotes = (sa) => {
     const brief = sa.opening?.find((b) => b.kind === "brief" && b.text);
-    const briefed = !!brief && ((brief.model ?? sentModel(sa)) === sentModel(sa) || !ctx?.leftOut?.(sa.chainId, sentModel(sa)));
+    const briefed = !!brief && ((brief.model ?? sentModel(sa)) === sentModel(sa) || !(privateExcluded(sa) || ctx?.leftOut?.(sa.chainId, sentModel(sa))));
     const note = sa.work ? workNoteOf(sa, { copy: sa.may === "copy", task: !!sa.task }) : null;
     return [...(briefed ? [brief.text] : []), ...(note ? [note] : []), ...twinNoted(sa), ...grantsNoted(sa)];
   };
@@ -5524,11 +5527,6 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       /** @type {any} */
       let thrown = null;
       try {
-        const { reservation } = sa;
-        if (reservation && sa.exchanges.length > 1 && reservation.pin.profile) {
-          await ctx?.workerProfile?.(sa.model)?.check();
-          reservation.verify();
-        }
         messages = await compose(abort.signal);
         run.messages = messages;
         // The request names the session's folder — its project, which memory keys on — even when the run works in a
@@ -5558,6 +5556,9 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
             const sent = forModel(sa, messages);
             const body = sa.engine === "acp" ? { model: sentModel(sa), messages: sent } : { model: sentModel(sa), messages: sent, ...(sa.thinking ? { thinking: sa.thinking } : {}) };
             if (!abort.signal.aborted) {
+              const { reservation } = sa;
+              if (reservation?.pin.profile && (reservation.pin.privateModel || sa.exchanges.length > 1))
+                await ctx?.workerProfile?.(reservation.pin.privateModel || sa.model)?.check();
               reservation?.verify();
               r = await post({ body, headers, ...(reservation && sa.engine === "acp" ? { reservedUpstream: reservation.upstream } : {}), signal: abort.signal, onDelta: () => {}, onAsked: (of) => callsGo(sa, of) });
             }
@@ -5687,7 +5688,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       // does a report whose check Filament saw fail (TG2-D45): what it says it did is what the check refutes.
       const found = o.taskReport ? o.taskReport.did : o.report;
       // Nor a fork's verdict on the person's message, which is Filament's to read and nobody's finding.
-      if (o.ok && !failed && !sa.asked && !sa.weighs && String(found || "").trim() && ctx?.reported)
+      if (o.ok && !failed && !sa.asked && !sa.weighs && String(found || "").trim() && ctx?.reported && !privateExcluded(sa))
         try {
           ctx.reported({ chainId: sa.chainId, launchedBy: parent?.live.runId || (sa.task ? sa.requestId : null), agentId: sa.id, agentType: sa.card.tag, model: sa.model, sentModel: sentModel(sa), task: quoted, report: found, calls: callLog(fin?.convo) });
         } catch (/** @type {any} */ e) {
@@ -6018,6 +6019,11 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     });
   /** @param {string} m @param {string} [wire] */
   const workerProblem = (m, wire) => ctx?.modelProblem(m, wire) || ctx?.workerProblem?.(wire || m) || null;
+  /** @param {Subagent} sa */
+  const existingProblem = (sa) => {
+    const target = sa.reservation?.pin.privateModel;
+    return ctx?.modelProblem(target || sa.model, target ? undefined : sa.wire || undefined) || ctx?.workerProblem?.(target || sa.wire || sa.model, true) || null;
+  };
   /**
    * A model's facts as a seat reads them, with its slots across Filament (team_v2_plan TV2-D8).
    * @param {string} m @param {boolean} checkWorkers @returns {import("../../core/pool.js").ModelFacts}
@@ -6128,6 +6134,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     // Its turn gone on after a pause, or gone, takes what the next try says (`goingOnUnder`).
     if (run.parent?.live.closed) run.parent = goingOnUnder(sa.chainId, run.parent)?.parent ?? null;
     const next = row.model;
+    const name = runName(next, row.ran);
+    const reservation = privateReservation(sa.chainId, name.wire || name.model);
     const at = sa.exchanges.length - 1;
     const said = providerOf(sa, /** @type {any} */ ({ ok: false, failure: fin.failure, stoppedBy: null }));
     const why = said ? said.cause : String(fin.error || "its provider failed");
@@ -6136,7 +6144,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     m.failed.push({ model: sa.model, why, exchange: at });
     log("info", `sub-agent ${sa.id}: ${sa.model} failed (${why}); it goes on to its list's next model, ${next}`);
     m.effort = wanted;
-    Object.assign(sa, runName(next, ran));
+    Object.assign(sa, name);
+    sa.reservation = reservation;
     sa.codexSpeed = m.speeds?.[next];
     sa.effort = ran ? { level: ran.level, wanted, levels: ran.levels, spelled: ran.spelled } : null;
     sa.slot = slotNow(next)?.key ?? null;
@@ -6179,7 +6188,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       if (!sa || sa.status !== "running") waiters.delete(id);
       else {
         // Revoking worker history can remove the last seat while a box waits. No slot can clear that refusal.
-        const refusal = ctx?.workerProblem?.(sa.wire || sa.model);
+        const refusal = ctx?.workerProblem?.(sa.reservation?.pin.privateModel || sa.wire || sa.model, true);
         if (refusal || hasRoom(sa)) go(refusal);
       }
     }
@@ -6519,13 +6528,24 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     return {
       upstream: pin.upstream, pin,
       verify() {
-        const at = ctx?.modelFacts?.(name)?.at;
+        const target = pin.privateModel || name;
+        const at = ctx?.modelFacts?.(target)?.at;
         if (!at || at.upstream !== pin.upstream || at.model !== pin.model ||
-            (pin.profile !== null && ctx?.workerProfile?.(name)?.key() !== pin.profile) ||
+            (pin.profile !== null && ctx?.workerProfile?.(target)?.key() !== pin.profile) ||
             (pin.inherited && ctx?.session(chainId)?.model !== name))
           throw new Error("The worker model or account changed. Request this worker again.");
       },
     };
+  }
+
+  /** Keep the requested pool seat, but pin the separate account for every exchange. @param {string} chainId @param {string} name */
+  function privateReservation(chainId, name) {
+    const target = ctx?.privateWorker?.(name);
+    if (!target) return;
+    const profile = ctx?.workerProfile?.(target);
+    const at = ctx?.modelFacts?.(target)?.at;
+    if (!profile || !at || profile.upstream !== at.upstream) throw new Error("The private worker profile changed. Request this worker again.");
+    return reserveWorker(chainId, name, { upstream: at.upstream, model: at.model, profile: profile.key(), inherited: false, privateModel: target });
   }
 
   /**
@@ -6801,7 +6821,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const waits = spec.waits === true && (!!task || spec.origin === "flow") && !unseated && !forkBody;
     const inList = unseated ? null : listIn(chainId, list, null, ownRows);
     const seats = inList ? seatsOfList(chainId, main, inList) : [];
-    const alias = (/** @type {string} */ m) => blocked?.has(m) ? "This worker would share Codex history." : null;
+    const alias = (/** @type {string} */ m) => blocked && (blocked.has(m) || blocked.has(ctx?.privateWorker?.(m) || m)) ? "This worker would share Codex history." : null;
     if (blocked?.size) for (const seat of seats) seat.problem ||= alias(seat.model);
     /** @param {string} error @param {string[]} models */
     const refused = (error, models) => {
@@ -6972,7 +6992,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const chosen = workspaceKind({ may: level, inFolder, setting: worktreeSet && setting !== "folder" ? "worktree" : setting, engine, checked: runsCommands, hooks: fileHooks, localMcp });
     const ownTree = chosen.kind === "patch" || chosen.kind === "worktree";
     // Only asked whether it would go: every refusal above said, nothing made or taken.
-    if (spec.dry === true) return { ok: true, id: "", done: new Promise(() => {}), tree: Promise.resolve(ownTree), dry: { model, ownTree } };
+    const reservation = spec.reservation || privateReservation(chainId, ran?.wire || model);
+    if (spec.dry === true) return { ok: true, id: "", done: new Promise(() => {}), tree: Promise.resolve(ownTree), dry: { model: reservation?.pin.privateModel || model, ownTree } };
     /** @type {Subagent} */
     const sa = {
       id: newId(),
@@ -7052,7 +7073,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       folderBacks: 0,
       run: null,
     };
-    if (spec.reservation) sa.reservation = spec.reservation;
+    if (reservation) sa.reservation = reservation;
     subs.set(sa.id, sa);
     // A launch is its sub-agent's first exchange.
     if (developer && spec.inform) enqueue(chainId, { text: informText(sa, prompt), from: sa.id, description: sa.description, kind: "notice", exchange: 0, spends: [], wrote: false });
@@ -7431,7 +7452,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     // One whose model cannot run now — its provider cannot serve this account, above all (HarnessV3-TaskGraph-v2
     // TG2-D54) — is refused at once, with why and what to do instead: its first round would fail there.
     // One on another machine runs on that machine's models, and takes no seat here.
-    const cannot = by === "self" || sa.remote ? null : workerProblem(sa.model, sa.wire || undefined);
+    const cannot = by === "self" || sa.remote ? null : existingProblem(sa);
     if (cannot) {
       const again = againWords(sa);
       return { ok: false, error: `sub-agent ${sa.id} runs on ${sa.model}, and ${cannot}. ${again.charAt(0).toUpperCase()}${again.slice(1)}, or follow it up once it can run.` };
@@ -7511,7 +7532,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     if (sa.status === "running") return "it is still working";
     const gone = convoGone(sa);
     if (gone) return gone;
-    const problem = workerProblem(sa.model, sa.wire || undefined);
+    const problem = existingProblem(sa);
     return problem ? `it ran on ${sa.model}, which cannot run an agent now (${problem})` : null;
   }
 

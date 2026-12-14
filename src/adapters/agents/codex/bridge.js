@@ -177,7 +177,7 @@ const heldSaid = (config) => {
   const tools = Object.values(CODEX_HELD_FOR).filter((h) => holdsWhole(h.config, config) && !kinds.some((k) => CODEX_HOLDS[k] === h.config)).flatMap((h) => h.tools);
   return [...kinds.map((k) => HELD_WORDS[k]), ...tools].join(", ") || "nothing";
 };
-const workerHistoryProblem = "Shared Codex history is blocked by default. In Settings › Coding agents, use Add account for separate history or Share worker history to allow workers in Recents.";
+const workerHistoryProblem = "Shared Codex history is blocked by default. In Settings › Coding agents › Codex, choose Set up private workers for new workers or Share worker history to allow workers in Recents.";
 /** @param {Record<string, unknown>} env */
 const codexHome = (env) => {
   const key = process.platform === "win32" ? Object.keys(env).findLast((k) => k.toUpperCase() === "CODEX_HOME") : "CODEX_HOME";

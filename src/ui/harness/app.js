@@ -3972,7 +3972,7 @@ const decisions = createDecisions({
 composer.asks.append(decisions.el);
 const workerAccounts = accountActs({ keeper: accountKeeper, signIn: signInTo, useResetCredit, toast, paint: paintWorkers });
 const workerDock = createWorkerDock({
-  accounts: accountKeeper.rows, families: () => state.families, add: workerAccounts.add, signIn: signInTo,
+  accounts: accountKeeper.rows, families: () => state.families, add: workerAccounts.privateWorkers, signIn: signInTo,
   share: workerAccounts.workerHistory, check: workerAccounts.check, refresh: () => subagentStore.refresh(), call: api, toast, focus: () => composer.box.focus(),
 });
 composer.asks.append(workerDock.el);
@@ -10538,6 +10538,7 @@ async function boot() {
     // where the data folder names one.
     pickStart();
     letGoOwnNewChatModel();
+    return st;
   };
   /**
    * /api/state read again after a read that failed, a second and then twice as long each time to half a minute, until
@@ -10653,6 +10654,12 @@ async function boot() {
       modelsRead,
       api("/coding-agents").then((l) => (l?.entries || []).filter((/** @type {any} */ e) => e.state === "connected").length, () => null),
     ]).then(([chats, models, connected]) => { if (tourOpensItself({ toured, chats, models, connected })) openTour(); });
+    tourAsked = tourAsked.then(async () => {
+      if (document.querySelector(".zc-sheet-overlay")) return;
+      const start = await stateReady;
+      if (start?.codexWorkerUpgrade && start.config?.ui?.welcome?.codexWorkersSeen === false && start.viewer === "local")
+        await workerAccounts.workerUpgrade(start, accountsRead ? accountKeeper.rows() : (await api("/agent-accounts")).agents);
+    });
   }
   // The first-run tips: on a full page that may write, never a pane's own window — read once the tour has opened or
   // not, so no tip flashes by before it. A tip waits while the tour, or any sheet, covers its control: the Start

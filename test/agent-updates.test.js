@@ -1406,6 +1406,21 @@ describe("the version this Filament was tested with", () => {
     assert.deepEqual(s.moves.map((x) => x.version), ["0.99.0"]);
   });
 
+  test("the private worker notice is for upgrades across 0.9.94, including skipped releases", () => {
+    const fresh = setup({ newest: false });
+    fresh.make("0.9.94");
+    assert.equal(fresh.updates.upgradedPast("0.9.94"), false);
+    for (const [from, to, expected] of /** @type {const} */ ([
+      ["0.9.92", "0.9.93", false], ["0.9.93", "0.9.94", true], ["0.9.91", "0.10.0", true],
+      ["0.9.94", "0.9.94", false], ["0.9.94", "0.10.0", false], ["0.10.0", "0.9.94", false],
+    ])) {
+      const t = setup({ newest: false });
+      writeFileSync(join(t.dir, "updates.json"), JSON.stringify({ filament: from, agents: {} }));
+      t.make(to);
+      assert.equal(t.updates.upgradedPast("0.9.94"), expected, from + " to " + to);
+    }
+  });
+
   test("what makes a release's first start: an updates.json another Filament wrote, or one written before it named any; none at all is none, and the switch off holds only the person's own Update", async () => {
     // (fails before: yes — as above)
     /** @param {ReturnType<typeof setup>} x */

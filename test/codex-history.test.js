@@ -381,14 +381,14 @@ test("Codex workers require a separate profile or explicit consent to use person
     body: { max_tokens: 100, model: "cx/gpt-6-astra", messages: [{ role: "user", content: "one" }] },
   };
   try {
-    await assert.rejects(b.run(at), /Add account.*history/i);
+    await assert.rejects(b.run(at), /Set up private workers.*Share worker history/i);
     assert.equal(sent("thread/start").length, 0);
     assert.deepEqual(records(), []);
     const shared = { ...upstream, acp: { ...upstream.acp, shareWorkerHistory: true } };
     const w = await b.run({ ...at, upstream: shared });
     assert.deepEqual(records().map((x) => x.id), [w.sessionId]);
     assert.deepEqual((await b.listSessions(shared)).sessions, []);
-    await assert.rejects(b.run(at), /Add account.*history/i);
+    await assert.rejects(b.run(at), /Set up private workers.*Share worker history/i);
     assert.equal(sent("turn/start").length, 1);
     assert.equal(b.peekByRequest(at)?.sessionId, w.sessionId);
   } finally {
