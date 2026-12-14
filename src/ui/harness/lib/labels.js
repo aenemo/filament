@@ -2138,6 +2138,7 @@ export function roundCompactionWords(/** @type {any} */ e) {
   const span = from && to ? (from === to ? `round ${to}` : `rounds ${from}–${to}`) : "the older rounds";
   const figures = Number(e.tokensBefore) > 0 && Number(e.tokensAfter) > 0 ? ` · ${fmt.k(Number(e.tokensBefore))} → ${fmt.k(Number(e.tokensAfter))}` : "";
   const back = backWords(e.attached);
+  if (e.method === "fold") return `⌁ ${span} folded without a model: ${e.reason}${figures}${back ? ` · ${back}` : ""}`;
   return `⌁ ${e.manual ? "Compacted on your request" : "Compacted at the line"}: ${span} summarized into one, the newest kept whole${figures}${back ? ` · ${back}` : ""}`;
 }
 
@@ -2147,9 +2148,10 @@ export function roundCompactionWords(/** @type {any} */ e) {
  * written so far, in tokens, where it streams it (`chars`, HarnessV4_Tasks U3-5; an estimate, said as one).
  * `earlier`: the session's earlier turns give way instead (HarnessV4_Tasks C33) — a sub-agent's earlier exchanges
  * (`exchanges`), to a summary its own model writes, which a fresh session of it goes on from (`fresh`).
- * @param {{ own?: boolean, by?: string, chars?: number, earlier?: boolean, exchanges?: boolean, fresh?: boolean, together?: boolean }} e
+ * @param {{ own?: boolean, by?: string, chars?: number, method?: string, earlier?: boolean, exchanges?: boolean, fresh?: boolean, together?: boolean }} e
  */
 export function roundCompactingWords(e) {
+  if (e.method === "fold" && !e.earlier) return "⌁ Folding older rounds without a model…";
   if (e.together) return `⌁ Making room in earlier turns and older rounds of this turn…${Number(e.chars) > 0 ? ` ≈${fmt.n(fmt.tokens(e.chars))} tokens written so far` : ""}`;
   if (e.earlier && e.exchanges && e.fresh) return "⌁ Making room in its conversation: it summarizes its earlier exchanges itself, for a fresh session to go on from…";
   if (e.earlier && e.exchanges) return "⌁ Making room in its conversation: its earlier exchanges give way first, summarized by itself; this exchange's own steps stay whole…";

@@ -1230,6 +1230,7 @@ export const COMMANDS = [
               else if (ev.result === "held") r.err(`  · Still at the compaction line because ${ev.reason || "the newest work"} must stay`);
               else if (ev.error) r.err(`  · Could not compact ${ev.earlier ? "earlier turns" : "older rounds"}. ${ev.error}`);
               else if (ev.earlier && ev.toTurn) r.err(`  · ${ev.method === "fold" ? "Folded" : "Summarized"} turns ${ev.fromTurn}–${ev.toTurn}${ev.together ? ` and ${ev.method === "fold" ? "summarized " : ""}rounds ${ev.fromRound}–${ev.toRound}` : ""}${ev.refusal && ev.earlierBy ? ` by ${ev.earlierBy}` : ""}`);
+              else if (ev.toRound && ev.method === "fold") r.err(`  · Rounds ${ev.fromRound}–${ev.toRound} folded without a model: ${ev.reason}`);
               else if (ev.toRound) r.err(`  · Summarized rounds ${ev.fromRound}–${ev.toRound}${ev.refusal && ev.by ? ` by ${ev.by}` : ""}`);
               if (!ev.error && ev.refusal) r.err(`  · ${ev.refusal.message}`);
               if (ev.roundsRefusal) r.err(`  · ${ev.roundsBy} summarized the older rounds. ${ev.roundsRefusal.message}`);

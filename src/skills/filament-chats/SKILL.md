@@ -216,6 +216,7 @@ run inside the draft.
   **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).
   `context.results` controls tool outputs.
 - History and rounds can shrink together. The newest round stays. `filament chat` reports charges.
+- If writers decline or fail twice, a free local fold can keep the turn going. Use its `filament_recall` pointer for details.
 - After a refusal, a different side model may write unless **Same model** was chosen. Check
   `filament chats context <id>`. Append `retry` to reset (**Try the same model again**).
 - Settings › Experimental › **Ask before compacting** offers writers and local folds.

@@ -8980,8 +8980,10 @@ decision without starting a compaction.
 
 If no summary is available or too little has changed for another one, Filament clears only enough older results
 from repeatable tools to get below the line, oldest first. Your answers, agent reports, letters, skills and the
-newest round stay intact. If clearing cannot get below the line, Filament leaves the results alone, says so once
-and checks again before the next round. The model's window is the hard limit.
+newest round stay intact. If that cannot get below the line, Filament folds older rounds locally once the last
+writer declines or two attempts fail. It also tries this before stopping at the model's window. This fold costs
+nothing. It keeps the replies and a short line for each call. When the original rounds are saved, the fold
+includes a `filament_recall` pointer. If even the newest work cannot fit, the turn stops before sending.
 `filament chat` reports these changes on stderr so the reply stays usable on stdout.
 
 The composer holds small **instruments**, each a live figure that opens a popover with the details:

@@ -2735,6 +2735,42 @@ describe("the agent loop on a native session (HarnessV2 Phase 2)", () => {
     assert.match(row.text, /the recall note: use spaces/);
   });
 
+  test("a local fold saves the original write for filament_recall during the same turn", async () => {
+    const { config } = await (await shim.api("/api/state")).json();
+    const upstreams = config.upstreams.map(u => u.id === "m" ? { ...u, pricing: { "brain-model": { input: 1, output: 1, contextTokens: 64000 } } } : u);
+    const put = body => shim.api("/api/config", { method: "PUT", body });
+    const content = "ORIGINAL-WRITE-" + "x".repeat(18000);
+    let writes = 0, refused = 0, recalled = "";
+    brain = ({ body }) => {
+      if (sysOf(body).includes("compaction summaries") || text(body.messages.at(-1).content).includes("this turn has reached the compaction line")) {
+        refused++;
+        return reply([], "refusal");
+      }
+      const result = lastResults(body.messages).find(b => b.tool_use_id === "rc");
+      if (result) {
+        recalled = result.content;
+        return reply([{ type: "text", text: "Done." }]);
+      }
+      const head = body.messages.flatMap(m => Array.isArray(m.content) ? m.content : []).find(b => b.text?.includes("No model wrote this fold"));
+      const ref = head?.text.match(/filament_recall\(\{ result: "(r:[0-9a-f]{8})"/)?.[1];
+      if (ref) return noCount([toolUse("rc", "filament_recall", { result: ref })], "tool_use");
+      if (++writes > 24) return reply([{ type: "text", text: "No pointer." }]);
+      return noCount([toolUse("w" + writes, "write", { path: "fold" + writes + ".txt", content })], "tool_use");
+    };
+    await expectOk(await put({ ...config, upstreams }));
+    try {
+      const id = await create();
+      const r = await turn(id, "write the files then check the original");
+      assert.equal(text(r.json.content), "Done.");
+      assert.equal(refused, 1);
+      assert.match(recalled.slice(0, 500), /fold1\.txt/);
+      assert.ok(recalled.includes(content));
+      assert.match(recalled, /"tool_use_id":"w1"/);
+    } finally {
+      await expectOk(await put(config));
+    }
+  });
+
   test("P4: loop.resultCapChars — a long tool result reaches the model as its head plus a pointer, is archived whole, and filament_recall({ result }) brings it back", async () => {
     const long = `${"line of the long file\n".repeat(120)}THE LAST LINE`;
     writeFileSync(join(root, "long.txt"), long);

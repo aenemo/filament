@@ -13,6 +13,7 @@ import { SummaryRefusal } from "../src/core/failure.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
 import { trajectoryProblem } from "../src/app/sessions/shapes.js";
 import { roundCompactionWords, roundCompactingWords } from "../src/ui/harness/lib/labels.js";
+import { compactionWords } from "../src/ui/harness/panes/run.js";
 import { metaContextText } from "../src/core/meta-words.js";
 import { READ_ONLY_TEXT } from "../src/core/mode-words.js";
 
@@ -201,6 +202,12 @@ test("resuming covers the original request and finished tools, up to the call aw
   assert.equal(requests[0].liveUser, null);
   assert.deepEqual(bodies[0].messages.slice(0, 3), [...COMPOSED, parked]);
   assert.equal(bodies[0].messages[3].content[0].content, "yes");
+});
+
+test("a local fold names its reason and keeps the figures on the row", () => {
+  const e = { method: "fold", fromRound: 2, toRound: 16, reason: "the writer failed twice", tokensBefore: 127000, tokensAfter: 50000 };
+  assert.match(roundCompactingWords(e), /Folding older rounds without a model/);
+  for (const show of [roundCompactionWords, compactionWords]) assert.match(show(e), /rounds 2–16 folded without a model: the writer failed twice · 127k → 50k/);
 });
 
 for (const decline of ["earlier", "rounds"]) test(`one combined step keeps the ${decline} refusal beside the successful summary`, async () => {

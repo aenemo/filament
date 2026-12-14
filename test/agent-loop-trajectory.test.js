@@ -288,6 +288,149 @@ test("a clear that cannot bring the request under the line changes nothing and r
   assert.ok(!JSON.stringify(bodies).includes(CLEARED_TEXT));
 });
 
+for (const [window, usable, size] of [[128000, 108800, 2600], [1000000, 400000, 10000]]) {
+  for (const outage of ["declined", "unavailable", "recovers"]) {
+    test(`large writes finish below the ${usable} line plus one retry interval when the writer ${outage}`, async () => {
+      const fixed = 40000, chunk = sizedText(size);
+      const counts = /** @type {number[]} */ ([]);
+      const events = /** @type {any[]} */ ([]);
+      const saved = /** @type {string[]} */ ([]);
+      const hooks = /** @type {number[]} */ ([]);
+      const none = async () => [];
+      let tries = 0;
+      const out = await runAgentTurn(args({
+        hooks: {
+          pre: none, post: none, turnEnd: none, sessionStart: none, promptSubmit: none, subagentEnd: none, readBackBeforeDone: false,
+          preCompact: async (_door, r) => { hooks.push(r); return []; },
+        },
+        compact: {
+          window, usable, fixed, target: usable / 2, source: "operator",
+          keepRounds: async text => { saved.push(text); return String(saved.length).padStart(8, "0"); },
+          summarize: async () => {
+            tries++;
+            if (outage === "declined") throw new SummaryRefusal({ category: "declined" }, "r");
+            if (outage === "unavailable" || tries <= 2) throw new Error("writer unavailable");
+            return { text: "Progress.", by: "m" };
+          },
+        },
+        call: async ({ body }) => {
+          const input = fixed + estimateBodyTokens(body);
+          const n = counts.push(input);
+          const blocks = n > 100 ? [{ type: "text", text: "Done." }] : [
+            { type: "text", text: "Writing file " + n + "." },
+            toolUse("w" + n, "write", { path: "file" + n, content: chunk }),
+          ];
+          const r = reply(blocks);
+          r.json.usage = { input_tokens: input, output_tokens: estimateBodyTokens({ messages: [{ role: "assistant", content: blocks }] }) };
+          return r;
+        },
+        runHand: async () => "written",
+        onEvent: e => { if (e.type === "compaction") events.push(e); },
+      }));
+      const peak = Math.max(...counts);
+      assert.equal(out.status, "done", JSON.stringify({ peak, tries, calls: counts.length }));
+      assert.equal(counts.length, 101);
+      assert.ok(peak <= usable * 1.1 + counts[1] - counts[0], String(peak));
+      assert.equal(archived(out), null);
+      const local = events.filter(e => e.method === "fold");
+      assert.ok(local.length >= (outage === "recovers" ? 1 : 2));
+      assert.equal(saved.length, local.length);
+      let failed = 0;
+      for (const e of events) {
+        if (e.result === "empty") failed++;
+        if (e.method !== "fold") continue;
+        if (outage !== "declined") assert.equal(failed, 2);
+        failed = 0;
+        assert.equal(e.by, undefined);
+        assert.equal(hooks.filter(r => r === e.round).length, 1);
+        assert.equal(e.costUsd, 0);
+        assert.match(e.reason, outage === "declined" ? /declined/ : /twice/);
+        assert.equal(e.toRound, e.round - 3);
+        assert.match(e.summary, /No model wrote/);
+        assert.match(e.summary, /filament_recall.*r:00000001/);
+        assert.match(e.summary, /write.*file1.*written/);
+        assert.equal(e.summary.split("Writing file 1.").length, 2);
+        assert.ok(!e.summary.includes(chunk));
+        assert.ok(e.tokensAfter < e.tokensBefore);
+      }
+      assert.ok(saved[0].includes(chunk));
+      assert.ok(!saved[0].includes('file' + (local[0].toRound + 1) + '"'));
+      if (outage === "declined") assert.equal(tries, 1);
+      if (outage === "recovers") assert.ok(events.some(e => e.by === "m" && e.round > local[0].round));
+    });
+  }
+}
+
+test("a local fold keeps cleared results for recall and leaves private thinking out", async () => {
+  const saved = /** @type {string[]} */ ([]);
+  const events = /** @type {any[]} */ ([]);
+  let calls = 0;
+  const out = await runAgentTurn(args({
+    call: async () => {
+      const n = ++calls;
+      if (n > 15) return reply([{ type: "text", text: "Done." }]);
+      if (n > 4) return reply([toolUse("w" + n, "write", { path: "out", content: sizedText(1800) })]);
+      return reply([{ type: "thinking", thinking: "HIDDEN", signature: "SIGNED" }, toolUse("r" + n, "read", { path: "old" })]);
+    },
+    runHand: async name => name === "read" ? "original read " + sizedText(3000) : "written",
+    compact: { ...writer([]), usable: 20000, window: 23000, target: 10000, fixed: 9500,
+      keepRounds: async text => { saved.push(text); return "12345678"; },
+      summarize: async () => { throw new SummaryRefusal({ category: "declined" }, "r"); } },
+    onEvent: e => { if (e.type === "compaction") events.push(e); },
+  }));
+  assert.equal(out.status, "done");
+  assert.ok(events.some(e => e.result === "cleared"));
+  assert.equal(events.filter(e => e.method === "fold").length, saved.length);
+  assert.match(saved[0], /original read/);
+  assert.ok(!saved[0].includes(CLEARED_TEXT));
+  assert.doesNotMatch(saved[0], /HIDDEN|SIGNED/);
+});
+
+test("a hard window folds older work even when clearing every old read cannot reach the line", async () => {
+  const events = /** @type {any[]} */ ([]);
+  const out = await runAgentTurn(args({
+    call: reading({ to: 6 }, []),
+    runHand: async () => sizedText(1400),
+    compact: { ...writer([]), usable: 20000, window: 23000, target: 10000, fixed: 18800,
+      summarize: async () => { throw new SummaryRefusal({ category: "declined" }, "r"); } },
+    onEvent: e => { if (e.type === "compaction" && e.method === "fold") events.push(e); },
+  }));
+  assert.equal(out.status, "done");
+  assert.ok(events.length > 0);
+  assert.equal(new Set(events.map(e => e.round)).size, events.length);
+  assert.deepEqual(answered({ messages: out.work }), ["r6"]);
+  assert.doesNotMatch(events[0].summary, /filament_recall/);
+});
+
+test("the window takes priority over a writer retry and a failed save leaves no false pointer", async () => {
+  let calls = 0, attempts = 0;
+  const events = /** @type {any[]} */ ([]);
+  const out = await runAgentTurn(args({
+    call: async () => reply(++calls > 2 ? [{ type: "text", text: "Done." }] : [toolUse("w" + calls, "write", { path: "f", content: sizedText(7000) })]),
+    compact: { ...writer([]), usable: 20000, window: 23000, target: 10000, fixed: 10000,
+      keepRounds: async () => { throw new Error("store unavailable"); },
+      summarize: async () => { attempts++; throw new Error("writer unavailable"); } },
+    onEvent: e => { if (e.type === "compaction" && e.method === "fold") events.push(e); },
+  }));
+  assert.equal(out.status, "done");
+  assert.equal(attempts, 1);
+  assert.equal(events.length, 1);
+  assert.match(events[0].reason, /window/);
+  assert.doesNotMatch(events[0].summary, /filament_recall/);
+  assert.deepEqual(answered({ messages: out.work }), ["w2"]);
+});
+
+test("a newest round larger than the window still stops before another request", async () => {
+  let calls = 0;
+  const out = await runAgentTurn(args({
+    call: async () => reply([toolUse("w" + ++calls, "write", { path: "f", content: sizedText(25000) })]),
+    compact: { ...writer([]), usable: 20000, window: 23000, target: 10000, fixed: 1000 },
+  }));
+  assert.equal(out.status, "stopped");
+  assert.match(out.final[0].text, /23,000-token context window and compaction cannot make the request fit/);
+  assert.equal(calls, 1);
+});
+
 test("a failing writer waits for a tenth of the line in new work", async () => {
   const attempts = /** @type {number[]} */ ([]);
   let calls = 0;

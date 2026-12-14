@@ -246,21 +246,13 @@ function callsOf(m, format) {
 }
 
 // ---- the fold ---------------------------------------------------------------------------------------------------
-// A completed turn → two messages: the user's message (text only) and one assistant message carrying the model's text
-// and one stub per tool call, in the order they happened. No tool blocks remain, so the folded turn is valid in every
-// wire format without any pairing bookkeeping. `P.calls: "tally"` leaves the stubs out for one line that counts them
-// (`callTally`), ahead of the model's text, and keeps what the turn's sub-agents reported where it fell (`reportOf`);
-// `P.turn`, the turn's number where the caller knows it, lets that line name the recall that brings the rest back.
-// `P.part`: the group is a turn's earlier rounds alone, its newest kept whole after it (app/sessions/shapes.js `roundsOf`).
-export function foldGroup(messages, group, format, P) {
-  const { from, to } = group;
+// The loop folds unfinished rounds too. Only a completed turn has a leading user message.
+export function foldLines(messages, from, to, format, P) {
   const results = collectResults(messages, from, to, format);
-  const first = messages[from];
-  const userText = blockText(first?.content);
   const lines = [];
   const tally = P.calls === "tally" ? callTally() : null;
   let stubs = 0;
-  for (let i = from + 1; i < to; i++) {
+  for (let i = from; i < to; i++) {
     const m = messages[i];
     if (m?.role === "assistant") {
       if (Array.isArray(m.content))
@@ -283,6 +275,20 @@ export function foldGroup(messages, group, format, P) {
       for (const b of m.content) if (b?.type === "text" && String(b.text ?? "").trim()) lines.push(String(b.text).trim());
     }
   }
+  return { lines, stubs, tally };
+}
+
+// A completed turn → two messages: the user's message (text only) and one assistant message carrying the model's text
+// and one stub per tool call, in the order they happened. No tool blocks remain, so the folded turn is valid in every
+// wire format without any pairing bookkeeping. `P.calls: "tally"` leaves the stubs out for one line that counts them
+// (`callTally`), ahead of the model's text, and keeps what the turn's sub-agents reported where it fell (`reportOf`);
+// `P.turn`, the turn's number where the caller knows it, lets that line name the recall that brings the rest back.
+// `P.part`: the group is a turn's earlier rounds alone, its newest kept whole after it (app/sessions/shapes.js `roundsOf`).
+export function foldGroup(messages, group, format, P) {
+  const { from, to } = group;
+  const { lines, stubs, tally } = foldLines(messages, from + 1, to, format, P);
+  const first = messages[from];
+  const userText = blockText(first?.content);
   const userMsg =
     format === "anthropic"
       ? {

@@ -50,7 +50,8 @@ import { MediaResult, picturesIn } from "../../core/media.js";
 import { detectOverflow } from "../../core/autofit.js";
 import { earlierRounds, opensWithSummary, roundsHead, roundsLead, roundsSummaryOf } from "../sessions/compaction.js";
 import { blockFiles, filesWorked, foldedLetters, livePlan, loadedSkills, planIn, touchedFiles, unshown } from "../sessions/reattach.js";
-import { clearResults } from "../sessions/shapes.js";
+import { clearResults, stripThinking } from "../sessions/shapes.js";
+import { foldLines } from "../../core/fold.js";
 import { KEEP_ROUNDS } from "../../services/session-settings.js";
 import { ruleFor, describeRule, denialText, asItRuns, asksFirst } from "./rules.js";
 import { declinedWords, objectedWords } from "../../core/refusal-words.js";
@@ -249,7 +250,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * @property {string} readerModel  the reader behind delegate_read, "" when it is not offered (parked with a pause)
  * @property {number} [maxTokens]  the per-call output ceiling, where `profile` is not given
  * @property {{ type: string, budget_tokens: number } | null} [thinking]  the request's thinking parameter (the composer's clamp of `model.thinking.budget`), on every round's call, where `profile` is not given
- * @property {{ ratio?: number, prior?: number | null, usable: number, window: number, target: number, source: "operator" | "agent" | "endpoint" | "builtin" | "session" | null, fixed: number, factor?: number | null, thinking?: "all" | "signed" | "none", media?: ((messages: any[]) => (block: any) => string | null) | null, self?: boolean, blockedWriter?: (() => boolean) | null, earlier?: ((o: EarlierAsk) => Promise<{ history: any[], fromTurn: number, toTurn: number, method: string, note: string } | { error: string }>) | null, summarize: (transcript: string, o: CompactAsk) => Promise<{ text: string, by: string, fork?: boolean, fallback?: string, error?: string }>, reattach?: ((o: { files: string[], plan: { text: string, status: string }[] | null, graph: string | null, room?: number | null, letters?: { id: string, from: string, subject: string, turn?: number }[], skills?: string[] | null }) => { text: string, files: { path: string, shown: boolean }[], plan: boolean, graph: boolean, open?: number }) | null } | null} [compact]
+ * @property {{ ratio?: number, prior?: number | null, usable: number, window: number, target: number, source: "operator" | "agent" | "endpoint" | "builtin" | "session" | null, fixed: number, factor?: number | null, thinking?: "all" | "signed" | "none", media?: ((messages: any[]) => (block: any) => string | null) | null, self?: boolean, keepRounds?: ((text: string) => Promise<string>) | null, blockedWriter?: (() => boolean) | null, earlier?: ((o: EarlierAsk) => Promise<{ history: any[], fromTurn: number, toTurn: number, method: string, note: string } | { error: string }>) | null, summarize: (transcript: string, o: CompactAsk) => Promise<{ text: string, by: string, fork?: boolean, fallback?: string, error?: string }>, reattach?: ((o: { files: string[], plan: { text: string, status: string }[] | null, graph: string | null, room?: number | null, letters?: { id: string, from: string, subject: string, turn?: number }[], skills?: string[] | null }) => { text: string, files: { path: string, shown: boolean }[], plan: boolean, graph: boolean, open?: number }) | null } | null} [compact]
  *   the mid-turn compaction (§6.8): `usable` is the token budget the live conversation must fit
  *   (0 = window unknown, the machinery stands down), `target` where a fold aims to land
  *   (half the line, in tokens; 0 = window unknown), `window` the hard context window itself (0 = unknown)
@@ -1907,6 +1908,32 @@ async function loopTurn(a, ctl) {
   let refusedRounds = false;
   const roundsBlocked = (/** @type {any} */ c) => c?.blockedWriter?.() ?? refusedRounds;
   let failedWeight = 0;
+  let failedAttempts = 0;
+  // A later fold can still archive the full results cleared from this request.
+  const beforeClear = new WeakMap();
+  const localRounds = async (c, upTo, from, to, keep, started) => {
+    const prior = headed ? roundsSummaryOf(convo[workFrom + 1]?.content?.[0]?.text) : null;
+    const work = convo.slice(headed ? workFrom + 2 : workFrom, upTo).map(m => beforeClear.get(m) || m);
+    const { lines } = foldLines(work, 0, work.length, "anthropic", { stubChars: 160 });
+    const render = (/** @type {string} */ ref) => {
+      const recall = ref ? ` filament_recall({ result: "r:${ref}" }) brings back rounds ${from} to ${to} in full.` : "";
+      return [prior, `[No model wrote this fold.${recall}]`, ...lines].filter(Boolean).join("\n");
+    };
+    // Reserve space for a pointer, but only archive a fold that makes room.
+    const trial = roundsHead(roundsLead(workFirst, to, render(c.keepRounds ? "00000000" : "")));
+    const saving = weighConvo(convo.slice(workFrom, upTo), c, weights, convo) - weighConvo(trial, c, weights);
+    if (saving <= 0 || (keep > 1 && measureConvo(c) - Math.floor(ratio * saving) > c.target)) return null;
+    if (!started) await beginCompaction("line", { method: "fold" });
+    let ref = "";
+    if (c.keepRounds) {
+      try {
+        ref = await c.keepRounds(JSON.stringify(stripThinking(work).messages));
+      } catch {
+        notes.push("agent: the original rounds could not be stored for recall");
+      }
+    }
+    return render(ref);
+  };
   let lineHeld = false;
   /** They gave way: the turn's result says where its conversation starts now (`history`). */
   let gaveWay = false;
@@ -1955,13 +1982,14 @@ async function loopTurn(a, ctl) {
    * @param {"line" | "overflow" | "manual"} [door] who asked: the compaction line, the overflow recovery, or the developer
    *   (a `compact` steer — the harness's Compact during a running turn, BUG-21)
    * @param {{ writing: Promise<any>, event?: any } | null} [earlier] the other writer reading this same conversation
+   * @param {{ reason: string, started: boolean } | null} [local] fold without a writer
    * @returns {Promise<"compacted" | "little" | "empty" | "cut" | "blocked">}
    */
-  const compactWork = async (keepRecent, compactArg, door = "line", earlier = null) => {
+  const compactWork = async (keepRecent, compactArg, door = "line", earlier = null, local = null) => {
     // The rounds are the replies after this run's head: its line stands for rounds folded already (the bug report's
     // L1). They are numbered from the work's first round, not read off the loop's counter, which runs a round ahead at
     // the overflow door, and the first is no round 1 in a resumed turn's work (L2).
-    if (roundsBlocked(compactArg)) {
+    if (!local && roundsBlocked(compactArg)) {
       if (door === "manual") emit({ type: "compaction", round, manual: true, result: "refused", error: "This model declined a summary in this chat. Choose Try the same model again in Context to reset it." });
       return "blocked";
     }
@@ -1978,7 +2006,7 @@ async function loopTurn(a, ctl) {
       if (earlier) earlier.event = e;
       else emit(e);
     };
-    if (!earlier) await beginCompaction(door);
+    if (!earlier && !local) await beginCompaction(door);
     const said = saidWaits(`compacting rounds ${fromRound}–${toRound}`);
     // What the writer has written so far rides the run as the start's own words did, every few seconds: the row says
     // the summary moves (as a coding agent's own compaction says it, agent-run.js).
@@ -1989,10 +2017,13 @@ async function loopTurn(a, ctl) {
       wroteSaid = t;
       emit({ type: "compacting", round, chars, ...(earlier ? { together: true } : {}) });
     };
-    const writing = Promise.resolve().then(() => compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote }))
+    const draft = local ? await localRounds(compactArg, upTo, fromRound, toRound, keepRecent, local.started) : null;
+    if (local && draft == null) return "little";
+    const writing = local ? { text: draft }
+      : Promise.resolve().then(() => compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote }))
       .catch(error => ({ error: String(error?.message || error), ...(error instanceof SummaryRefusal ? { refusal: error.refusal } : {}) }));
     const [got] = await Promise.all([writing, earlier?.writing]);
-    if (earlier && (aborted() || stopCut())) return "cut";
+    if ((earlier || local) && (aborted() || stopCut())) return "cut";
     const summary = String(got?.text || "").trim();
     if (!summary && (aborted() || stopCut())) return "cut";
     const fallback = String(got?.fallback || "").slice(0, 300);
@@ -2000,12 +2031,13 @@ async function loopTurn(a, ctl) {
     if (!summary) {
       const error = String(got?.error || "the writer returned no summary").slice(0, 300);
       notes.push(`agent: no summary of rounds ${fromRound} to ${toRound} (${error})`);
+      failedAttempts++;
       failedWeight = workWeight();
       if (got?.refusal) refusedRounds = true;
       finish({ type: "compaction", round, ...(got?.refusal ? { result: "refused", refusal: got.refusal } : { result: "empty" }), error, ...(fallback ? { fallback } : {}), ...(door === "manual" ? { manual: true } : {}) });
       return "empty";
     }
-    refusedRounds = false;
+    if (!local) refusedRounds = false;
     const before = measureConvo(compactArg);
     // What comes back after the summary (HarnessV3-AtHome AH-D9 b), read once the summary is written: the files the
     // folded rounds read, wrote or edited, newest first, then those an earlier fold's block brought back — less what
@@ -2028,6 +2060,8 @@ async function loopTurn(a, ctl) {
     // ran past its line for the rest of its rounds. A file past that room is named, to be read again if it is needed.
     const freed = Math.max(0, weighConvo(folded, compactArg, weights, convo) - weighConvo(roundsHead(lead, null), compactArg, weights));
     if (!freed && door === "line") {
+      if (local) return "little";
+      failedAttempts++;
       failedWeight = workWeight();
       const error = "the summary would not shorten the request";
       notes.push(`agent: kept rounds ${fromRound} to ${toRound} (${error})`);
@@ -2035,6 +2069,7 @@ async function loopTurn(a, ctl) {
       return "empty";
     }
     failedWeight = 0;
+    failedAttempts = 0;
     const whole = door !== "overflow";
     // The envelopes still sealed (HarnessV4_Envelopes_Plan EN-D6): a line each after the summary, whatever the door —
     // the fold may have taken the lines the agent was given.
@@ -2058,10 +2093,10 @@ async function loopTurn(a, ctl) {
     firstWhole = toRound + 1;
     const after = measureConvo(compactArg);
     const shown = back ? back.files.filter((f) => f.shown).length : 0;
-    notes.push(`agent: compacted rounds ${fromRound}–${toRound} of this turn ${door === "manual" ? "on the developer's request" : "at the compaction line"}${got.by ? `, summarized by ${got.by}` : ""}${shown ? `, ${shown} file${shown === 1 ? "" : "s"} brought back after it` : ""}${unbound ? `, ${unboundWords(unbound)} of the kept rounds left out` : ""} (${before.toLocaleString()} → ${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from the summary`);
+    notes.push(`agent: compacted rounds ${fromRound}–${toRound} of this turn ${door === "manual" ? "on the developer's request" : "at the compaction line"}${local ? `, folded without a model: ${local.reason}` : got.by ? `, summarized by ${got.by}` : ""}${shown ? `, ${shown} file${shown === 1 ? "" : "s"} brought back after it` : ""}${unbound ? `, ${unboundWords(unbound)} of the kept rounds left out` : ""} (${before.toLocaleString()} → ${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from the summary`);
     const attached = back?.text || sealedNow.length ? { shown, named: back ? back.files.length - shown : 0, plan: !!back?.plan, ...(back?.graph ? { graph: true } : {}), ...(back?.open ? { open: back.open } : {}), ...(sealedNow.length ? { envelopes: sealedNow.map((e) => e.n) } : {}) } : null;
     // The summary goes on the run's log too: a reader beside the turn starts from it (core/run-work.js `newestCompaction`).
-    finish({ type: "compaction", round, fromRound, toRound, tokensBefore: before, tokensAfter: after, summary, ...(got.refusal ? { refusal: got.refusal } : {}), ...(fallback ? { fallback } : {}), ...(got.by ? { by: got.by } : {}), ...(got.fork ? { fork: true } : {}), ...(door === "manual" ? { manual: true } : {}), ...(attached ? { attached } : {}) });
+    finish({ type: "compaction", round, fromRound, toRound, tokensBefore: before, tokensAfter: after, summary, ...(local ? { method: "fold", reason: local.reason, costUsd: 0 } : {}), ...(got.refusal ? { refusal: got.refusal } : {}), ...(fallback ? { fallback } : {}), ...(got.by ? { by: got.by } : {}), ...(got.fork ? { fork: true } : {}), ...(door === "manual" ? { manual: true } : {}), ...(attached ? { attached } : {}) });
     return "compacted";
   };
   /**
@@ -2113,7 +2148,7 @@ async function loopTurn(a, ctl) {
       return Math.round(ratio * weighConvo(convo.slice(from, end), c, weights, convo));
     };
     const pastWindow = c.window > 0 && held > c.window;
-    const ready = (/** @type {number} */ w) => !roundsBlocked(c) && w > 0 && (pastWindow || w - failedWeight >= c.usable / 10);
+    const ready = (/** @type {number} */ w) => failedAttempts < 2 && !roundsBlocked(c) && w > 0 && (pastWindow || w - failedWeight >= c.usable / 10);
     let keep = c.self ? 0 : 1;
     const most = foldable(keep);
     const earlier = canGiveWay(c) && (!ready(most) || held - most > c.target);
@@ -2142,6 +2177,9 @@ async function loopTurn(a, ctl) {
       },
     });
     if (!cleared) return 0;
+    if (c.keepRounds) messages.forEach((m, i) => {
+      if (m !== older[i]) beforeClear.set(m, beforeClear.get(older[i]) || older[i]);
+    });
     convo.splice(start, older.length, ...messages);
     toldHere.clear();
     unbindThinking(convo, start + firstChange(older, messages));
@@ -2226,6 +2264,19 @@ async function loopTurn(a, ctl) {
     return history;
   };
   /** What gives way ahead of the turn's own messages, in the record's words. @param {any} c  the loop's compaction config */
+  const foldWithoutWriter = async (c, held, started) => {
+    const pastWindow = c.window > 0 && held > c.window;
+    const reason = roundsBlocked(c) ? "the writer declined the summary" :
+      failedAttempts >= 2 ? "the writer failed twice" : pastWindow ? "the next request would exceed the context window" : "";
+    if (!reason) return "little";
+    const before = standing();
+    const fold = (/** @type {number} */ keep) => compactWork(keep, c, "line", null, { reason, started });
+    const trial = pastWindow ? "little" : await fold(KEEP_ROUNDS);
+    const done = trial === "little" ? await fold(1) : trial;
+    if (done === "compacted") standAgain(before);
+    return done;
+  };
+
   const earlierWords = (c) => (c?.self ? "its earlier exchanges" : "the earlier turns");
   /**
    * What ended while a summary was written — a fold of the turn's rounds, or the earlier turns giving way — told now,
@@ -3700,7 +3751,11 @@ async function loopTurn(a, ctl) {
     }
     // What this round is sent with, as the turn's profile stands now: a switch the turn took reaches this round whole,
     // its line weighed by it below.
-    if (took?.changed.includes("model")) refusedRounds = false;
+    if (took?.changed.includes("model")) {
+      refusedRounds = false;
+      failedWeight = 0;
+      failedAttempts = 0;
+    }
     takeProfile();
     // The line as it stands this round, read once: the session's document is resolved for each reading of it. The
     // thinking a switch to another model leaves goes on no wire: the line weighs the conversation as that model is sent it.
@@ -3723,6 +3778,11 @@ async function loopTurn(a, ctl) {
           emit({ type: "compaction", round, result: "cleared", cleared, tokensBefore: held, tokensAfter: after });
           notes.push(`agent: cleared ${cleared} older tool result${cleared === 1 ? "" : "s"} at the compaction line, keeping the newest round`);
           held = after;
+        }
+        if (over(held)) {
+          const folded = await foldWithoutWriter(comp, held, plan.keep != null || plan.earlier);
+          if (folded === "cut") return endCut();
+          if (folded === "compacted") held = measureConvo(comp);
         }
         if (over(held) && !lineHeld) {
           const fixed = (comp.fixed || 0) >= comp.usable ? "the system prompt and tools" :

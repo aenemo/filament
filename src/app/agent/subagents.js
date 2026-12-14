@@ -1817,6 +1817,7 @@ const STOP_ALONE = Object.freeze(["prompt", "subagent_type", "saved_agent", ...M
 const compactionHow = (e) =>
   e.why === "overflow-refusal"
     ? "after its provider refused a round for size"
+    : e.method === "fold" && !e.earlier ? `folded without a model: ${e.reason}`
     : [e.manual ? "on the developer's request" : "", e.by ? `summarized by ${e.by}` : ""].filter(Boolean).join(", ") || "at its compaction line";
 /** @param {any} json */
 const textOf = (json) => (Array.isArray(json?.content) ? json.content.filter((b) => b?.type === "text").map((b) => String(b.text || "")).join("\n").trim() : "");

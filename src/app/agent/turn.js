@@ -2458,6 +2458,7 @@ export function createAgentLoopTurn(deps) {
       // refusal); no rounds kept whole, no results cleared, no files brought back, never the session's writer, model
       // or method. The task graph and the envelopes still sealed are said after it, as for any agent.
       self: !!host,
+      keepRounds: resultsOf && resultsKey ? (/** @type {string} */ text) => resultsOf.put(resultsKey, text) : null,
       blockedWriter: host || !sessionChain ? null : () => {
         const refused = decisions.forModel(profile.model);
         if (!refused) return false;
