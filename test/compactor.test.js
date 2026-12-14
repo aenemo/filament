@@ -854,6 +854,13 @@ test("the resolved upstream model identifies a writer through prefixes, aliases 
     assert.equal(sideAfterRefusal(cfg, {}, { summarizerModel: () => name }, model), "");
   }
   assert.ok(!sameModel(cfg, "alias", "alias-other"));
+  const warm = { state: "warm", leftMs: 10000, tokens: 20000, model: "alias" };
+  const pick = (sessionModel, model) => chooseWriter({
+    cfg, doc: settingsFor({ context: { compaction: { model } } }), sessionModel, cache: warm, transcriptTokens: 20000, outTokens: 500,
+  });
+  assert.equal(pick("alias", "alias").chosen.fork, true);
+  assert.equal(pick("anthropic/" + model, "anthropic/" + model).chosen.fork, false, "the other route does not own this cache");
+  assert.equal(pick("alias", "anthropic/" + model).chosen.fork, false, "a side writer on another route uses its own account");
 });
 
 for (const choice of ["model", "named", "agent"]) test("a side writer that declines first stays out of the next compaction: " + choice, async () => {

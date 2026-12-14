@@ -63,7 +63,7 @@ import { sendJson, replyLocally } from "../pipeline/respond.js";
 import { readRules, rulesFrom } from "./rules.js";
 import { keptNow } from "./chat-always.js";
 import { sideLineMostNow, sideLineOf, summaryHead, summaryLead, usableWindow, summarize as summarizeTranscript, summaryOfReply } from "../sessions/compaction.js";
-import { afterSummaryRefusal, summaryMemory, chooseWriter, sameModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, summarizeExchanges, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
+import { afterSummaryRefusal, summaryMemory, chooseWriter, sameRouteModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, summarizeExchanges, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
 import { reattachBlock } from "../sessions/reattach.js";
 import { createStillOpen } from "./still-open.js";
 import { forkLineOf, forkMessages, forkPays, forkTaskAt, forkWeight, opensForkTask } from "./subagents.js";
@@ -871,7 +871,7 @@ export function createAgentLoopTurn(deps) {
     const pausedOn = resume?.paused.model || "";
     const pausedThrough = resume?.paused.upstream ?? null;
     const goesThrough = findRoute(cfg, model)?.upstream ?? null;
-    const sameBase = !!pausedOn && sameModel(cfg, pausedOn, model);
+    const sameBase = !!pausedOn && sameRouteModel(cfg, pausedOn, model);
     if (resume && pausedOn && !(sameBase && pausedThrough === goesThrough)) {
       const convo = resume.paused.convo.slice();
       const left = unbindThinking(convo, 0);

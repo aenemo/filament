@@ -61,7 +61,7 @@ import { projectFolderOf, repositoryFolderOf } from "../../services/project-fold
 import { compose, DEFAULT_WINDOW } from "./compose.js";
 import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, copyTurns, copyWindow, earlierOf, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownWriter, sessionsWentOn, summaryTranscript, usableWindow } from "./compaction.js";
 import { ownCompactionRow } from "./agent-copy.js";
-import { ASSUMED_WINDOW, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, sameModel } from "./compactor.js";
+import { ASSUMED_WINDOW, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, sameRouteModel } from "./compactor.js";
 import { afterSummaryCandidates, backAfterSummary, handoverFor } from "./reattach.js";
 import { createBlockWeights, estimateTokens, keepNamed, tailWithinTokens, THINKING_MIN } from "../../core/tokens.js";
 import { cacheSaid } from "../../core/cache-facts.js";
@@ -1603,12 +1603,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // A turn of Filament's loop says its upstream is the loop's own (`agent-loop`, agent/turn.js): its requests went by
     // the model's route. Read as anything else, no loop chat ever had a cache to ask about.
     const via = facts?.upstream === "agent-loop" ? r?.upstream : facts?.upstream;
-    if (!facts || !r || via !== r.upstream || !(sameModel(cfg, facts.model, wire) || sameModel(cfg, facts.model, model))) return null;
+    if (!facts || !r || via !== r.upstream || !(sameRouteModel(cfg, facts.model, wire) || sameRouteModel(cfg, facts.model, model))) return null;
     const kept = subagents?.cacheOf(chain.id) || null;
-    const live = kept && kept.state !== "none" && sameModel(cfg, kept.model, model) ? kept : null;
+    const live = kept && kept.state !== "none" && sameRouteModel(cfg, kept.model, model) ? kept : null;
     // That model's own calls where the turn lists the models its rounds ran on (core/turn-facts.js): a turn that took
     // another model while it ran left the cache of each its own, and a sub-agent's calls are none of it.
-    const own = Array.isArray(facts.models) ? facts.models.find((/** @type {any} */ m) => sameModel(cfg, m?.model, wire) || sameModel(cfg, m?.model, model)) : null;
+    const own = Array.isArray(facts.models) ? facts.models.find((/** @type {any} */ m) => sameRouteModel(cfg, m?.model, wire) || sameRouteModel(cfg, m?.model, model)) : null;
     const t = own || facts.tokens || {};
     if (!cacheSaid(t) && live?.state !== "warm" && live?.state !== "cold") return null;
     return cacheClock({
@@ -1638,7 +1638,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (!turns.some((t) => t.n > (head ? Number(head.to_turn) : 0))) return null;
     const last = turns.findLast((t) => !t.meta?.own) || turns.at(-1);
     const name = String(last?.model || "").trim();
-    if (!name || sameModel(cfg, name, to)) return null;
+    if (!name || sameRouteModel(cfg, name, to)) return null;
     const inner = parseAgentModel(name)?.model || name;
     // Nor where it just ran out (the owner's of 12-07): its cache reads warm still, and its call would fail.
     if (walled?.(inner)) return null;
@@ -1696,7 +1696,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const by = String(compactor.writerFor({ doc: onceDoc(settings.effective, once), sessionModel: toInner, cache: null, transcriptTokens: 0, outTokens: 0 }).side?.model || "").trim();
     if (!by) return null;
     const last = String((turns.findLast((t) => !t.meta?.own) || turns.at(-1))?.model || "").trim();
-    if (!pick && (sameModel(cfg, by, to) || sameModel(cfg, by, toInner) || (last && (sameModel(cfg, by, last) || sameModel(cfg, by, parseAgentModel(last)?.model || last))))) return null;
+    if (!pick && (sameRouteModel(cfg, by, to) || sameRouteModel(cfg, by, toInner) || (last && (sameRouteModel(cfg, by, last) || sameRouteModel(cfg, by, parseAgentModel(last)?.model || last))))) return null;
     if (writerProblem(cfg, by)) return null;
     if (!(await handoffShrinks(chain, cfg, settings, all, turns, compactions, to, once))) return null;
     return { way: "side", by, cache: null };
@@ -1788,7 +1788,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const toRoute = lastUp ? findRoute(cfg, model) : null;
     const sentAs = toRoute ? renderUpstreamModel(toRoute.upstreamModel, model, toRoute.captures || []) || model : null;
     const windowName = agentUp ? placeOfName(cfg, model)?.sent || model : "";
-    return { lastUp, lastModel, fromUp, account, sentAs, windowName, sameModel: account && !!lastModel && !!sentAs && sameModel(cfg, lastModel, sentAs) };
+    return { lastUp, lastModel, fromUp, account, sentAs, windowName, sameModel: account && !!lastModel && !!sentAs && sameRouteModel(cfg, lastModel, sentAs) };
   };
   /**
    * The question a switch into a coding agent asks (HarnessV4_Tasks A7; switch-question.js `SwitchQuestion`), of the
@@ -1850,7 +1850,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       loop: true,
       fromAgent,
       // The model answered an earlier turn of the chat: what it cached of it then may still be warm.
-      answeredBefore: turns.some((t) => t.n < row.n && !!t.model && sameModel(cfg, String(t.model), model)),
+      answeredBefore: turns.some((t) => t.n < row.n && !!t.model && sameRouteModel(cfg, String(t.model), model)),
       compacted: !!compactionHead(compactions),
       suggested: fits ? "send" : "handoff",
       session,
@@ -2577,7 +2577,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const nr = sent ? findRoute(cfg, next) || findRoute(cfg, sent) : r;
     const nup = runs ? (nr ? findUpstream(cfg, nr.upstream) : null) : up;
     const wire = nr ? renderUpstreamModel(nr.upstreamModel, next, nr.captures || []) || next : null;
-    const same = last?.upstream && nr ? { at: Number(last.at) || 0, is: last.upstream === nr.upstream && ((!!nup && isAgentUpstream(nup)) || sameModel(cfg, last.model, wire) || sameModel(cfg, last.model, next)) } : null;
+    const same = last?.upstream && nr ? { at: Number(last.at) || 0, is: last.upstream === nr.upstream && ((!!nup && isAgentUpstream(nup)) || sameRouteModel(cfg, last.model, wire) || sameRouteModel(cfg, last.model, next)) } : null;
     return { ttl: chose || routeCacheTtl(cfg, inner), from: chose ? "chat" : "rules", settable: !!chain.meta?.native && !!up && !isAgentUpstream(up) && format === "anthropic" && marks, ...(same ? { same } : {}), ...(up && isAgentUpstream(up) ? { atMost: AGENT_CACHE_MS } : {}) };
   }
 
@@ -4091,7 +4091,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const goingOn =
         !agentUp && !answering && !typedCommand && !resuming && Number.isInteger(input?.continues) && !!newest && newest.n === input.continues && !newest.finished && newest.meta?.failed?.alone === true && newest.workCount > 0 && !newest.meta?.running && viewed.at(-1)?.turnId === newest.turnId &&
         textOfMessage(newest.user).trim().endsWith(textOfMessage({ content }).trim()) && !newest.meta?.answers && !newest.meta?.resumes &&
-        !!newest.meta?.engine && typeof newest.meta?.facts?.agentSession !== "boolean" && !(triedOn && isAgentUpstream(triedOn)) && !!newest.model && sameModel(cfg, String(newest.model), model) && adaptForCompose([newest], eff, chain, [], { loop: true })[0] === newest &&
+        !!newest.meta?.engine && typeof newest.meta?.facts?.agentSession !== "boolean" && !(triedOn && isAgentUpstream(triedOn)) && !!newest.model && sameRouteModel(cfg, String(newest.model), model) && adaptForCompose([newest], eff, chain, [], { loop: true })[0] === newest &&
         !conversationProblem([newest.user, ...(newest.work || [])], "user") &&
         !newest.meta?.compacted && !compactions.some((k) => Number(k.to_turn) >= newest.n) && !rewindOf(chain)?.note &&
         // Not one its provider refused: sent again as it ran, the same work is refused again. Its message goes anew,
@@ -4246,7 +4246,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const nowRoute = lastRow ? findRoute(cfg, inner) : null;
       const nowWire = nowRoute ? renderUpstreamModel(nowRoute.upstreamModel, inner, nowRoute.captures || []) || inner : null;
       const lastWire = String(lastRow?.meta?.facts?.model || "") || null;
-      const fromModel = !!lastRow && !fromAgent && !!lastRow.model && !sameModel(cfg, String(lastRow.model), model) && !(lastWire && nowWire && sameModel(cfg, lastWire, nowWire));
+      const fromModel = !!lastRow && !fromAgent && !!lastRow.model && !sameRouteModel(cfg, String(lastRow.model), model) && !(lastWire && nowWire && sameRouteModel(cfg, lastWire, nowWire));
       // A rejected first turn or a fresh start after manual compaction does not
       // by itself move the conversation to a new destination.
       if (!send.transfer && (owedMove || switchedIn || lost || lostTo || spent || fromAgent || fromModel)) {
@@ -6309,11 +6309,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         const warm = kept?.state === "warm" ? kept : null;
         const sentOn = String(so.facts.model || "");
         const sizes = { transcriptTokens: Number(held), outTokens: summaryEstimate(Number(held), []) };
-        const cached = warm && sentOn && !sameModel(cfg, sentOn, inner) ? compactor.writerFor({ doc: eff, sessionModel: sentOn, cache: { state: "warm", leftMs: warm.leftMs, tokens: warm.tokens, model: warm.model }, ...sizes }) : null;
+        const cached = warm && sentOn && !sameRouteModel(cfg, sentOn, inner) ? compactor.writerFor({ doc: eff, sessionModel: sentOn, cache: { state: "warm", leftMs: warm.leftMs, tokens: warm.tokens, model: warm.model }, ...sizes }) : null;
         const w = cached?.chosen?.fork ? cached : compactor.writerFor({ doc: eff, sessionModel: inner, cache: null, ...sizes });
         const by = w.chosen?.model || null;
         if (by && warm && w === cached) writer = { way: /** @type {const} */ ("summary"), by, cache: { state: /** @type {const} */ ("warm"), idleMs: Math.max(0, warm.ttlMs - warm.leftMs), ttlMs: warm.ttlMs, leftMs: warm.leftMs } };
-        else if (by) writer = { way: sameModel(cfg, by, inner) ? /** @type {const} */ ("summary") : /** @type {const} */ ("side"), by, cache: null };
+        else if (by) writer = { way: sameRouteModel(cfg, by, inner) ? /** @type {const} */ ("summary") : /** @type {const} */ ("side"), by, cache: null };
       }
       return { ...base, fits, writer };
     }

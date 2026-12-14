@@ -117,6 +117,13 @@ export function compactionSettingsOf(doc) {
   };
 }
 
+// Cache ownership, pricing and handoffs depend on the route. A refusal follows the upstream model across routes.
+/** @param {any} cfg @param {string | null | undefined} a @param {string | null | undefined} b */
+export const sameRouteModel = (cfg, a, b) => {
+  const base = (/** @type {string} */ m) => parseModelSuffix(String(m).replace(/^agent\//, ""), cfg?.rules).base.toLowerCase();
+  return !!a && !!b && base(a) === base(b);
+};
+
 /** @param {any} cfg @param {string} model */
 const writerBase = (cfg, model) => {
   const name = String(model || "").replace(/^agent\//, "");
@@ -445,7 +452,7 @@ export function chooseWriter({ cfg, doc, sessionModel, refused = null, cheapMode
   const onAgent = !!sessionModel && !!agentSessionOf(cfg, sessionModel);
   const cheapModel = named || String(summarizer || "").trim();
   const byAgent = !!cheapModel && !!codingAgentOf(cfg, cheapModel);
-  const forkable = !onAgent && !!sessionModel && cache?.state === "warm" && sameModel(cfg, cache.model, sessionModel);
+  const forkable = !onAgent && !!sessionModel && cache?.state === "warm" && sameRouteModel(cfg, cache.model, sessionModel);
   const output = outTokens;
   const session = sessionModel && !onAgent
     ? {
@@ -463,7 +470,7 @@ export function chooseWriter({ cfg, doc, sessionModel, refused = null, cheapMode
   const asSession = (why) => (session ? { model: session.model, fork: session.fork, why, cost: session.cost, listCost: session.listCost } : null);
   /** A named model as the writer (it forks too when it is the session's own). @param {string} model @param {string} why @returns {Writer} */
   const asModel = (model, why) =>
-    session && sameModel(cfg, model, session.model)
+    session && sameRouteModel(cfg, model, session.model)
       ? { model, fork: session.fork, why, cost: session.cost, listCost: session.listCost }
       : { model, fork: false, why, ...pricedOf(cfg, model, { input: transcriptTokens, output }), ...(codingAgentOf(cfg, model) ? { agent: /** @type {const} */ (true) } : {}) };
   /** @type {Writer | null} */
@@ -612,7 +619,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       return s && s.tps > 0 ? Math.round(calls * s.ttftMs + (written / s.tps) * 1000) : null;
     };
     /** Whether a writer is the side model: any model but the session's own. @param {{ model: string } | null} w */
-    const isSide = (w) => !!w && !(writers.session && sameModel(cfg, w.model, writers.session.model));
+    const isSide = (w) => !!w && !(writers.session && sameRouteModel(cfg, w.model, writers.session.model));
     /**
      * How a writer reads the turns (the owner's rules of 10-31; `writeSummary` reads them so): a fork reads the warm
      * conversation itself; any other writer reads the turns whole where they fit one call of its window, else with
@@ -665,7 +672,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       const ww = writerWindow(cfg, model);
       return { window: ww.tokens, windowSource: ww.source };
     };
-    const side = writers.side ? { model: writers.side.model, fork: !!writers.session?.fork && sameModel(cfg, writers.side.model, writers.session.model), ...(writers.side.agent ? { agent: /** @type {const} */ (true) } : {}) } : null;
+    const side = writers.side ? { model: writers.side.model, fork: !!writers.session?.fork && sameRouteModel(cfg, writers.side.model, writers.session.model), ...(writers.side.agent ? { agent: /** @type {const} */ (true) } : {}) } : null;
     const bySession = writers.session ? { ...summaryBy(writers.session, null), window: win } : null;
     const bySide = side ? { ...summaryBy(side, null), ...windowOf(side.model) } : null;
     const summary = summaryBy(writers.chosen, writers.error);
