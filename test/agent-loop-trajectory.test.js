@@ -332,8 +332,15 @@ test("the provider's count keeps a long turn and its earlier history below the l
   const counts = /** @type {number[]} */ ([]);
   const folds = /** @type {any[]} */ ([]);
   const writing = new Set();
+  const begins = /** @type {any[]} */ ([]);
+  const hooks = /** @type {number[]} */ ([]);
+  const none = async () => [];
   let simultaneous = false;
   const out = await runAgentTurn(args({
+    hooks: {
+      pre: none, post: none, turnEnd: none, sessionStart: none, promptSubmit: none, subagentEnd: none, readBackBeforeDone: false,
+      preCompact: async (_door, r) => { hooks.push(r); return []; },
+    },
     messages: [{ role: "user", content: "older" }, { role: "assistant", content: text(217000) }, { role: "user", content: "go" }],
     compact: {
       window: 1000000, usable, fixed, factor, target: usable / 2, source: "operator",
@@ -360,13 +367,19 @@ test("the provider's count keeps a long turn and its earlier history below the l
     onEvent: (e) => {
       if (e.type === "round-start") starts.push(e.context);
       if (e.type === "compaction") folds.push(e);
+      if (e.type === "compacting" && e.chars == null) begins.push(e);
     },
   }));
   assert.equal(out.status, "done");
   assert.equal(counts.length, 81);
   assert.ok(Math.max(...counts) < usable, "largest provider request: " + Math.max(...counts));
   assert.ok(folds.some(f => f.earlier) && folds.some(f => f.toRound));
-  assert.equal(folds[0].round, folds[1].round);
+  assert.ok(folds[0].earlier && folds[0].toRound && folds[0].together);
+  assert.equal(folds.filter(e => e.round === folds[0].round).length, 1);
+  assert.equal(begins.filter(e => e.together).length, 1);
+  assert.deepEqual(hooks, folds.map(e => e.round));
+  assert.deepEqual(begins.map(e => e.round), hooks);
+  assert.equal(folds[0].tokensAfter, starts[folds[0].round]);
   assert.equal(simultaneous, true);
   assert.equal(folds.filter(f => f.earlier).length, 1);
   assert.equal(folds.find(f => f.toRound).toRound, folds[0].round - 3, "three recent rounds fit when earlier turns give way too");

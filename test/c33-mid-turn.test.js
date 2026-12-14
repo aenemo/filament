@@ -203,6 +203,33 @@ test("resuming covers the original request and finished tools, up to the call aw
   assert.equal(bodies[0].messages[3].content[0].content, "yes");
 });
 
+for (const decline of ["earlier", "rounds"]) test(`one combined step keeps the ${decline} refusal beside the successful summary`, async () => {
+  const refused = new SummaryRefusal({ category: "declined" }, "writer", 0.09);
+  const work = [1, 2, 3].flatMap(n => [
+    { role: "assistant", content: [toolUse("r" + n, "read", { path: "f" })] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "r" + n, content: "detail ".repeat(900) }] },
+  ]);
+  const { out, events } = await run({
+    usable: 12000, reads: 0, more: { goesOn: { work, round: 3 } },
+    earlier: async () => decline === "earlier" ? { error: refused.message, refusal: refused.refusal }
+      : { history: COMPOSED, fromTurn: 1, toTurn: 3, method: "summary", note: "summarized" },
+    summarize: async () => {
+      if (decline === "rounds") throw refused;
+      return { text: "Progress.", by: "m" };
+    },
+  });
+  assert.equal(out.status, "done");
+  assert.equal(events.filter(e => e.type === "compacting" && e.together).length, 1);
+  const steps = events.filter(e => e.type === "compaction" && !e.result);
+  assert.equal(steps.length, 1);
+  const [step] = steps;
+  assert.equal(!!step.earlier, decline === "rounds");
+  assert.equal(!!step.otherFailure.earlier, decline === "earlier");
+  assert.equal(step.otherFailure.refusal.cost, 0.09);
+  assert.ok(step.tokensBefore > step.tokensAfter);
+  assert.match(roundCompactionWords(step), /provider declined the summary/);
+});
+
 test("a refusal ends automatic attempts for those rounds and earlier turns, even while the line stays crossed", async () => {
   let earlier = 0, rounds = 0;
   const refused = new SummaryRefusal({ category: "reasoning_extraction" }, "declined", 0.09);
@@ -286,6 +313,21 @@ test("a hand that throws is a way that failed, not a turn that failed", async ()
   assert.deepEqual(events.filter(e => e.type === "compaction" && e.earlier).map(e => e.round), [0, 1]);
 });
 
+test("a rejected advisory PreCompact hook leaves the history writer available", async () => {
+  const none = async () => [];
+  const { out, events } = await run({
+    usable: 12000, reads: 0,
+    earlier: async () => ({ history: COMPOSED, fromTurn: 1, toTurn: 3, method: "summary", note: "summarized" }),
+    more: { hooks: {
+      pre: none, post: none, turnEnd: none, sessionStart: none, promptSubmit: none, subagentEnd: none, readBackBeforeDone: false,
+      preCompact: async () => { throw new Error("hook unavailable"); },
+    } },
+  });
+  assert.equal(out.status, "done");
+  assert.deepEqual(marks(events), ["earlier"]);
+  assert.equal(out.notes.filter(s => s.includes("hook unavailable")).length, 1);
+});
+
 test("with no hand (a sub-agent's launch, a request at the front door) the loop is as it was: the steps fold and the line is checked again", async () => {
   const { out, events } = await run({ usable: 12_000, reads: 5, more: { runHand: async () => "the file contents ".repeat(100) } });
   assert.equal(out.status, "done");
@@ -330,7 +372,7 @@ test("the page's words for it", () => {
   assert.match(roundCompactionWords({ earlier: true, fromTurn: 2, toTurn: 2, method: "fold" }), /^⌁ Room made in the whole chat: turn 2 folded, /);
   assert.equal(
     roundCompactionWords({ earlier: true, result: "none", error: "no model to summarize with" }),
-    "⌁ The earlier turns could not give way (no model to summarize with): this turn's own steps are summarized instead, where they can be",
+    "⌁ The earlier turns could not give way (no model to summarize with)",
   );
   // A sub-agent's thread: what gave way is its earlier exchanges, to its own summary.
   // (fails before: yes — its thread said "Room made in the whole chat: turns 1–2 summarized")
@@ -342,6 +384,6 @@ test("the page's words for it", () => {
   assert.match(roundCompactionWords({ earlier: true, exchanges: true, fromTurn: 1, toTurn: 1, method: "summary" }), /^⌁ Room made in its conversation: its earlier exchange summarized by itself, /);
   assert.equal(
     roundCompactionWords({ earlier: true, exchanges: true, result: "none", error: "m-1 wrote no summary of them" }),
-    "⌁ Its earlier exchanges could not give way (m-1 wrote no summary of them): this exchange's own steps are summarized instead, where they can be",
+    "⌁ Its earlier exchanges could not give way (m-1 wrote no summary of them)",
   );
 });

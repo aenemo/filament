@@ -1932,6 +1932,15 @@ async function loopTurn(a, ctl) {
    *  such cut in the very next round ends the turn; a round between them starts the count again.
    *  @type {{ round: number, cut: ReturnType<typeof cutReply> } | null} */
   let idleCut = null;
+  /** Both writers wait on one advisory hook. @param {string} door @param {Record<string, unknown>} [details] */
+  const beginCompaction = async (door, details = {}) => {
+    emit({ type: "compacting", round, ...details });
+    try {
+      if (hooks?.preCompact) for (const o of await hooks.preCompact(door === "manual" ? "manual" : "auto", round)) noteHook(o);
+    } catch (/** @type {any} */ e) {
+      notes.push(`agent: pre-compact hook failed (${String(e?.message || e).slice(0, 300)})`);
+    }
+  };
   /**
    * Compact the turn's oldest work rounds into one summary block — the composer's line compaction,
    * applied mid-turn — leaving the last `keepRecent` rounds raw. One deliberate prefix rewrite: the provider's
@@ -1944,7 +1953,7 @@ async function loopTurn(a, ctl) {
    * @param {number} keepRecent @param {any} compactArg the loop's compaction config
    * @param {"line" | "overflow" | "manual"} [door] who asked: the compaction line, the overflow recovery, or the developer
    *   (a `compact` steer — the harness's Compact during a running turn, BUG-21)
-   * @param {Promise<any> | null} [earlier] the other writer reading this same conversation
+   * @param {{ writing: Promise<any>, event?: any } | null} [earlier] the other writer reading this same conversation
    * @returns {Promise<"compacted" | "little" | "empty" | "cut">}
    */
   const compactWork = async (keepRecent, compactArg, door = "line", earlier = null) => {
@@ -1959,9 +1968,11 @@ async function loopTurn(a, ctl) {
     const workWeight = () => Math.round(ratio * weighConvo(convo.slice(headed ? workFrom + 2 : workFrom, upTo), compactArg, weights, convo));
     const fromRound = firstWhole;
     const toRound = roundAfter(fromRound, opens.length - keepRecent - 1);
-    emit({ type: "compacting", round, ...(earlier ? { together: true } : {}) });
-    // Its pre-compact hooks are told first, as Claude's PreCompact is: they block nothing.
-    if (hooks?.preCompact) for (const o of await hooks.preCompact(door === "manual" ? "manual" : "auto", round)) noteHook(o);
+    const finish = (/** @type {any} */ e) => {
+      if (earlier) earlier.event = e;
+      else emit(e);
+    };
+    if (!earlier) await beginCompaction(door);
     const said = saidWaits(`compacting rounds ${fromRound}–${toRound}`);
     // What the writer has written so far rides the run as the start's own words did, every few seconds: the row says
     // the summary moves (as a coding agent's own compaction says it, agent-run.js).
@@ -1974,7 +1985,7 @@ async function loopTurn(a, ctl) {
     };
     const writing = Promise.resolve().then(() => compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote }))
       .catch(error => ({ error: String(error?.message || error), ...(error instanceof SummaryRefusal ? { refusal: error.refusal } : {}) }));
-    const [got] = await Promise.all([writing, earlier]);
+    const [got] = await Promise.all([writing, earlier?.writing]);
     if (earlier && (aborted() || stopCut())) return "cut";
     const summary = String(got?.text || "").trim();
     if (!summary && (aborted() || stopCut())) return "cut";
@@ -1985,7 +1996,7 @@ async function loopTurn(a, ctl) {
       notes.push(`agent: no summary of rounds ${fromRound} to ${toRound} (${error})`);
       failedWeight = workWeight();
       if (got?.refusal) refusedRounds = true;
-      emit({ type: "compaction", round, ...(got?.refusal ? { result: "refused", refusal: got.refusal } : { result: "empty" }), error, ...(fallback ? { fallback } : {}), ...(door === "manual" ? { manual: true } : {}) });
+      finish({ type: "compaction", round, ...(got?.refusal ? { result: "refused", refusal: got.refusal } : { result: "empty" }), error, ...(fallback ? { fallback } : {}), ...(door === "manual" ? { manual: true } : {}) });
       return "empty";
     }
     refusedRounds = false;
@@ -2014,7 +2025,7 @@ async function loopTurn(a, ctl) {
       failedWeight = workWeight();
       const error = "the summary would not shorten the request";
       notes.push(`agent: kept rounds ${fromRound} to ${toRound} (${error})`);
-      emit({ type: "compaction", round, result: "empty", error });
+      finish({ type: "compaction", round, result: "empty", error });
       return "empty";
     }
     failedWeight = 0;
@@ -2044,7 +2055,7 @@ async function loopTurn(a, ctl) {
     notes.push(`agent: compacted rounds ${fromRound}–${toRound} of this turn ${door === "manual" ? "on the developer's request" : "at the compaction line"}${got.by ? `, summarized by ${got.by}` : ""}${shown ? `, ${shown} file${shown === 1 ? "" : "s"} brought back after it` : ""}${unbound ? `, ${unboundWords(unbound)} of the kept rounds left out` : ""} (${before.toLocaleString()} → ${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from the summary`);
     const attached = back?.text || sealedNow.length ? { shown, named: back ? back.files.length - shown : 0, plan: !!back?.plan, ...(back?.graph ? { graph: true } : {}), ...(back?.open ? { open: back.open } : {}), ...(sealedNow.length ? { envelopes: sealedNow.map((e) => e.n) } : {}) } : null;
     // The summary goes on the run's log too: a reader beside the turn starts from it (core/run-work.js `newestCompaction`).
-    emit({ type: "compaction", round, fromRound, toRound, tokensBefore: before, tokensAfter: after, summary, ...(fallback ? { fallback } : {}), ...(got.by ? { by: got.by } : {}), ...(got.fork ? { fork: true } : {}), ...(door === "manual" ? { manual: true } : {}), ...(attached ? { attached } : {}) });
+    finish({ type: "compaction", round, fromRound, toRound, tokensBefore: before, tokensAfter: after, summary, ...(fallback ? { fallback } : {}), ...(got.by ? { by: got.by } : {}), ...(got.fork ? { fork: true } : {}), ...(door === "manual" ? { manual: true } : {}), ...(attached ? { attached } : {}) });
     return "compacted";
   };
   /**
@@ -2139,12 +2150,8 @@ async function loopTurn(a, ctl) {
     if (baseLen < 2) return false;
     return weighConvo(convo.slice(0, baseLen - 1), c, weights, convo) > weighConvo(convo.slice(workFrom), c, weights, convo);
   };
-  /** @param {any} c @param {"line" | "overflow"} door @param {number} before @param {boolean} together */
-  const writeEarlier = async (c, door, before, together) => {
-    earlierAttempts++;
-    const of = c.self ? { exchanges: true } : {};
-    emit({ type: "compacting", round, earlier: true, ...of, ...(together ? { together } : {}) });
-    if (hooks?.preCompact) for (const o of await hooks.preCompact("auto", round)) noteHook(o);
+  /** @param {any} c @param {"line" | "overflow"} door @param {number} before */
+  const writeEarlier = async (c, door, before) => {
     const said = saidWaits(`${earlierWords(c)} giving way`);
     try {
       const boundary = a.resume ? workFrom : baseLen - 1;
@@ -2153,9 +2160,10 @@ async function loopTurn(a, ctl) {
       return { error: String(e?.message || e), ...(e instanceof SummaryRefusal ? { refusal: e.refusal } : {}) };
     }
   };
-  /** @param {any} c @param {any} got @param {number} before @param {boolean} together */
-  const applyEarlier = (c, got, before, together) => {
+  /** @param {any} c @param {any} got @param {number} before @param {any} [work] */
+  const applyEarlier = (c, got, before, work) => {
     const of = c.self ? { exchanges: true } : {};
+    const together = !!work?.toRound;
     if (aborted() || stopCut()) return "cut";
     // A turn that goes on after a pause takes everything ahead of the reply that asked (`ahead`): the earlier turns
     // and the paused half gave way together.
@@ -2164,7 +2172,9 @@ async function loopTurn(a, ctl) {
       const why = String(got?.error || (got && !got.error && a.resume ? "the hand gave no start for a turn that answers a pause" : "nothing came back")).slice(0, 300);
       if (got?.covered || got?.refusal) earlierAttempts = 2;
       notes.push(`agent: ${earlierWords(c)} could not give way (${why})`);
-      emit({ type: "compaction", round, earlier: true, ...of, result: "none", error: why, ...(got?.refusal ? { refusal: got.refusal } : {}) });
+      const failure = { earlier: true, ...of, result: "none", error: why, ...(got?.refusal ? { refusal: got.refusal } : {}) };
+      if (work) emit({ ...work, otherFailure: failure });
+      else emit({ type: "compaction", round, ...failure });
       return "none";
     }
     if (a.resume) {
@@ -2185,7 +2195,8 @@ async function loopTurn(a, ctl) {
     const unbound = unbindThinking(convo, 0);
     const after = measureConvo(c);
     notes.push(`agent: ${String(got.note || "compaction: the earlier turns gave way").replace(/^compaction: /, "")} — in the middle of this turn${together ? ", alongside its older rounds" : ", whose own steps stay whole"}${unbound ? `, ${unboundWords(unbound)} left out` : ""} (the request ≈${before.toLocaleString()} → ≈${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from there`);
-    emit({ type: "compaction", round, earlier: true, ...of, ...(got.refusal ? { refusal: got.refusal } : {}), ...(together ? { together } : {}), fromTurn: Number(got.fromTurn) || 0, toTurn: Number(got.toTurn) || 0, method: String(got.method || ""), tokensBefore: before, tokensAfter: after });
+    const rounds = together ? { ...work, together } : work ? { otherFailure: work } : {};
+    emit({ type: "compaction", round, earlier: true, ...of, ...rounds, ...(got.refusal ? { refusal: got.refusal } : {}), fromTurn: Number(got.fromTurn) || 0, toTurn: Number(got.toTurn) || 0, method: String(got.method || ""), tokensBefore: before, tokensAfter: after });
     return "compacted";
   };
 
@@ -2193,12 +2204,17 @@ async function loopTurn(a, ctl) {
    * @param {any} c @param {number} before @param {"line" | "overflow"} door @param {number | null} keep @param {boolean} earlier */
   const makeRoom = async (c, before, door, keep, earlier) => {
     const held = standing();
-    const writing = earlier ? writeEarlier(c, door, before, keep != null) : null;
-    const work = keep == null ? "little" : await compactWork(keep, c, door, writing);
+    if (earlier) {
+      earlierAttempts++;
+      await beginCompaction(door, { earlier: true, ...(c.self ? { exchanges: true } : {}), ...(keep != null ? { together: true } : {}) });
+    }
+    /** @type {{ writing: Promise<any>, event?: any } | null} */
+    const step = earlier ? { writing: writeEarlier(c, door, before) } : null;
+    const work = keep == null ? "little" : await compactWork(keep, c, door, step);
     if (work === "cut") return "cut";
-    const history = writing ? applyEarlier(c, await writing, before, work === "compacted") : "none";
+    const history = step ? applyEarlier(c, await step.writing, before, step.event) : "none";
     if (history === "cut") return "cut";
-    if (writing || work !== "little") tellAfterSummary();
+    if (step || work !== "little") tellAfterSummary();
     if (history === "compacted" || work === "compacted") standAgain(held);
     return history;
   };
@@ -4035,8 +4051,8 @@ async function loopTurn(a, ctl) {
           toldHere.clear();
           unbindThinking(convo, firstChange(was, convo));
         }
-        // The same order as at the line (HarnessV4_Tasks C33): the earlier turns first where they are the bigger
-        // part; the steps fold too unless that brought the conversation back under its line.
+        // The provider rejected a request our estimate allowed. Check the new size after history
+        // gives way so the one retry can keep this turn whole without paying for another summary.
         const made = earlierIsBigger(a.compact) ? await makeRoom(a.compact, measureConvo(a.compact), "overflow", null, true) : "none";
         if (made === "cut") return endCut();
         const under = made === "compacted" && a.compact.usable > 0 && measureConvo(a.compact) < a.compact.usable;

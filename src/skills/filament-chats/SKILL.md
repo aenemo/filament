@@ -217,7 +217,7 @@ run inside the draft.
   `context.results` controls tool outputs.
 - Each round uses provider counts plus estimates (≈) for additions. The estimate includes memory and tools
   and excludes reasoning the next request omits. History and rounds can shrink together
-  to half the line. Idle limits start at 90s and exclude queue and retry waits. Refusals stop retries and record
+  to half the line. One row reports the combined change and any writer failure. Idle limits start at 90s and exclude queue and retry waits. Refusals stop retries and record
   any charge. The newest round stays. See the transcript or `filament chat` stderr.
 - Settings › Experimental › **Ask before compacting** offers same model, side model, instant fold or
   agent compaction, then **Compact and send** or **Not now**.

@@ -2066,7 +2066,7 @@ export function earlierCompactionWords(e) {
   const figures = Number(e.tokensBefore) > 0 && Number(e.tokensAfter) > 0 ? ` · ${fmt.k(Number(e.tokensBefore))} → ${fmt.k(Number(e.tokensAfter))}` : "";
   if (e.exchanges) {
     if (e.result && e.fresh) return `Its earlier exchanges could not give way${why}: it goes on in its session as it stands`;
-    if (e.result) return `Its earlier exchanges could not give way${why}: this exchange's own steps are summarized instead, where they can be`;
+    if (e.result) return `Its earlier exchanges could not give way${why}`;
     const span = from && to ? (from === to ? "its earlier exchange" : `its ${to - from + 1} earlier exchanges`) : "its earlier exchanges";
     if (e.fresh) {
       const size = Number(e.summary) > 0 ? ` · ${Number(e.tokensBefore) > 0 ? `${fmt.k(Number(e.tokensBefore))} → ` : ""}a ${fmt.k(Number(e.summary))}-token summary` : "";
@@ -2075,7 +2075,7 @@ export function earlierCompactionWords(e) {
     if (e.together) return `It summarized ${span} and the work so far${figures}`;
     return `Room made in its conversation: ${span} summarized by itself, this exchange's own steps kept whole${figures}`;
   }
-  if (e.result) return `The earlier turns could not give way${why}: this turn's own steps are summarized instead, where they can be`;
+  if (e.result) return `The earlier turns could not give way${why}`;
   const span = from && to ? (from === to ? `turn ${to}` : `turns ${from}–${to}`) : "the earlier turns";
   const how = e.method === "fold" ? "folded" : "summarized";
   if (e.refusal) return `Filament folded ${span} because ${e.refusal.message}${e.together ? ". It summarized the older rounds of this turn" : ""}${figures}`;
@@ -2093,6 +2093,11 @@ export function earlierCompactionWords(e) {
  * @returns {string}
  */
 export function roundCompactionWords(/** @type {any} */ e) {
+  if (e.otherFailure) {
+    const { otherFailure, ...primary } = e;
+    const part = otherFailure.exchanges ? "Earlier exchanges" : otherFailure.earlier ? "Earlier turns" : "Older rounds";
+    return `${roundCompactionWords(primary)}. ${part} could not be compacted (${otherFailure.error})`;
+  }
   if (e.own) {
     const who = e.by || "The agent";
     if (e.result === "failed") return `⌁ ${who} could not compact its context${e.error ? `: ${e.error}` : ""}`;
