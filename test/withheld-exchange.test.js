@@ -10,7 +10,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeExchange, restoreMessages, anchorsOf } from "../src/core/withheld.js";
-import { createWithheldStore } from "../src/services/memory/withheld-store.js";
+import { createWithheldStore, withheldStoreFor } from "../src/services/memory/withheld-store.js";
+import { withheld } from "../src/app/pipeline/stages/withheld.js";
 import { sseToJson } from "../src/core/wire/sse.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 
@@ -27,6 +28,21 @@ const lookupOf = (/** @type {any} */ d, /** @type {any[]} */ pre, rounds = 1) =>
   new Map(anchors.filter((a) => d.anchors.includes(a)).map((a) => [a, { shape: { ...d.shape, rounds }, prefix: pre }]));
 const user = (text) => ({ role: "user", content: text });
 const bashResult = { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_bash1", content: "file.txt" }] };
+
+test("restoring memory before a turn moves the cache marker with the same user message", async () => {
+  let n = 0;
+  const archive = { putMessage: () => ({ hash: String(++n) }), putWithheld() {}, getWithheld: () => [] };
+  const store = withheldStoreFor(archive);
+  assert.ok(store?.put({ format: "anthropic", prefix, head: [thinkA], final: [thinkB, bash], rounds: 1 }));
+  const merged = { role: "assistant", content: [thinkA, thinkB, bash] };
+  for (const index of [0, 2, 4]) {
+    const messages = [user("check"), merged, bashResult, { role: "assistant", content: "ok" }, user("check")];
+    const ctx = /** @type {any} */ ({ format: "anthropic", req: {}, house: true, body: { messages }, headers: { "x-filament-cache-turn": String(index) } });
+    await withheld(ctx, /** @type {any} */ ({ memory: { archive }, log: assert.fail }));
+    assert.equal(ctx.body.messages.length, 7);
+    assert.equal(ctx.body.messages[Number(ctx.headers["x-filament-cache-turn"])], messages[index]);
+  }
+});
 
 describe("the withheld exchange, pure", () => {
   test("anthropic: the merged message becomes the model's true sequence, and only that message changes", () => {

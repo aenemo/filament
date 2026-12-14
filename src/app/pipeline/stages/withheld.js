@@ -23,6 +23,14 @@ export async function withheld(ctx, { memory, log }) {
   try {
     const r = restoreMessages(format, body.messages, (anchors) => store.lookup(anchors));
     if (r.restored) {
+      // Restoring an assistant exchange leaves the marked user message intact at a new index.
+      const marker = ctx.house && ctx.headers["x-filament-cache-turn"];
+      if (marker && /^\d+$/.test(marker)) {
+        const user = body.messages[Number(marker)];
+        const moved = user?.role === "user" ? r.messages.indexOf(user) : -1;
+        if (moved >= 0) ctx.headers["x-filament-cache-turn"] = String(moved);
+        else delete ctx.headers["x-filament-cache-turn"];
+      }
       body.messages = r.messages;
       if (rec)
         (rec.priorChanges ||= []).push(
