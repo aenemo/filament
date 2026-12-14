@@ -332,6 +332,8 @@ export function createModelSelect(cb = {}) {
   let accounts = [];
   /** @type {(() => void) | null} */
   let refreshMenu = null;
+  /** @type {ReturnType<typeof accountOrderDialog>} */
+  let refreshOrder;
   /** The machines whose models this Filament keeps (`machinesOf`): each has its tab, listed or not yet. @type {ReturnType<typeof machinesOf>} */
   let machines = [];
   const tileBox = h("span", { class: "model-chip-tile" });
@@ -683,7 +685,11 @@ export function createModelSelect(cb = {}) {
       accountFoot.classList.add("mp-foot");
       const focused = accountFoot.contains(document.activeElement);
       const button = h("button", { class: "mp-foot-btn mp-account", type: "button", "data-writes": "",
-        onclick: () => { d.close(); chip.focus(); accountOrderDialog(group, { choice, preview }); } },
+        onclick: () => {
+          d.close();
+          chip.focus();
+          refreshOrder = accountOrderDialog(group, { choice, preview, onClose: () => { refreshOrder = undefined; } });
+        } },
         choice.automatic ? "Automatic…" : `Manual · ${account.label}…`);
       accountFoot.replaceChildren(accountNote, button);
       if (focused) button.focus();
@@ -742,7 +748,7 @@ export function createModelSelect(cb = {}) {
      *  chip's title and over the picker's foot as it opens; none with null. The chip itself names the setting. */
     setRunning(line) { running = line || null; paint(); },
     /** @param {AgentRow[]} rows */
-    setAccounts(rows) { accounts = Array.isArray(rows) ? rows : []; paint(); refreshMenu?.(); },
+    setAccounts(rows) { accounts = Array.isArray(rows) ? rows : []; paint(); refreshMenu?.(); refreshOrder?.(accounts); },
     /** The machines whose models this Filament keeps (`machinesOf`): a tab for each, before its listing has a model too (the next open draws them). @param {ReturnType<typeof machinesOf>} list */
     setMachines(list) { machines = Array.isArray(list) ? list : []; },
     /** Orchestrator presets (`meta: true` cards) shown under the Orchestrators tab when `includeOrchestrators` is true. @param {any[]} list */

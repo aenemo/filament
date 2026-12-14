@@ -3786,8 +3786,10 @@ restart, choose one manually. An automatic switch stops if a fresh session canno
 or a returning session cannot catch up on missed turns.
 
 **Paid use needs separate approval.** A metered account or a plan with extra usage or credits can incur
-charges. Choose **Allow paid use…** only if you accept uncapped charges on that account for all chats using
-the order. Approval ends after an hour, at restart or when revoked. **Revoke** blocks new paid starts.
+charges. In the model picker’s account sheet or **Accounts & limits**, choose **Allow paid use…**
+only if you accept uncapped charges on that account for all chats using the order. Check the account
+and choose 15 minutes or one hour. Approval expires at the time shown or when Filament restarts.
+**Revoke** blocks new paid starts.
 Work already sent may still cost money. **Block automatic paid use for this order** prevents any paid
 starts and clears approvals for the order. A saved spending ceiling, including zero, keeps the block
 on because the agent cannot guarantee a cap. Removing the block leaves paid use subject to approval.

@@ -86,12 +86,12 @@ export function createAccountPayments({ config, accounts, now = Date.now }) {
     // These are the agent's own readings. Keep its balance in its own units,
     // separate from both the monthly figures and Filament's cost estimates.
     view(id) {
-      const { up, account, grant, billing, reason } = read(id);
+      const { up, account, grant, billing, reason, t } = read(id);
       // A confirmation opened for one sign-in cannot approve a later login of the same billing type.
       if (!reason && !grant && !reviews.has(id)) reviews.set(id, { id: randomUUID(), up, identity: account?.identity, billing });
       const { extra, credits, extraReading, creditReading } = account || {};
       return {
-        billing, until: grant?.until ?? null, busy: active.has(id),
+        billing, until: grant?.until ?? null, remainingMs: grant ? grant.until - t : null, busy: active.has(id),
         review: reason || grant ? null : reviews.get(id)?.id ?? null, reason,
         credits: credits && creditReading ? {
           source: creditReading.source, at: creditReading.at, has: credits.has, unlimited: credits.unlimited, balance: credits.balance,

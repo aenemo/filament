@@ -1,7 +1,8 @@
 // @ts-check
 import { h } from "../../lib/dom.js";
-import { accountState, fullestOf, maskEmail, percentWords, whenWords, whoOf, windowName } from "../../lib/accounts.js";
+import { accountState, fullestOf, maskEmail, paymentExpiry, percentWords, whenWords, whoOf, windowName } from "../../lib/accounts.js";
 import { api } from "./api.js";
+import { changePaidUse } from "./paid-use.js";
 import { ICONS } from "./icons.js";
 import { routeFor } from "./router.js";
 import { dialog } from "./ui.js";
@@ -28,24 +29,25 @@ export function accountSummary(group, result) {
   ].filter(Boolean).join("   ");
 }
 
-/** @param {AgentRow} row @param {number} now */
-function details(row, now) {
+/** @param {AgentRow} row @param {number} now @param {boolean} showApproval */
+function details(row, now, showApproval) {
   const identity = whoOf(row);
   const state = accountState(row);
   if (state !== "in") return { off: "Off", signing: "Signing in", out: "Signed out", unknown: "Sign-in unverified" }[state];
   const payment = row.priority?.payment;
   const plan = fullestOf(row.account);
   const billing = payment?.billing;
+  const until = paymentExpiry(payment, now);
   return [identity?.organization || (identity?.email && maskEmail(identity.email)),
     billing === "plan" ? "Included plan" : billing === "metered" ? "Metered API" : billing === "extra" ? "Extra usage" : "Billing unverified",
-    payment?.until && payment.until > now ? `Approved until ${whenWords(payment.until, now)}` : payment?.review ? "Needs approval" : "",
+    showApproval && (until && until > now ? `Approved until ${whenWords(until, now)}` : payment?.review ? "Needs approval" : ""),
     plan && plan.usedPercent != null && `${percentWords(plan)} of ${windowName(plan)} used`,
     plan?.resetsAt && plan.resetsAt > now && `resets ${whenWords(plan.resetsAt, now)}`,
   ].filter(Boolean).join(" · ");
 }
 
 /** @param {AgentRow[]} group @param {{ h?: typeof h, api?: typeof api, dialog?: typeof dialog,
- * toast?: (msg: string) => void, clock?: () => number, choice?: AccountChoice, preview?: Promise<any> }} [io] */
+ * toast?: (msg: string) => void, clock?: () => number, choice?: AccountChoice, preview?: Promise<any>, onClose?: () => void }} [io] */
 export function accountOrderDialog(group, io = {}) {
   const m = io.h || h;
   const call = io.api || api;
@@ -61,6 +63,8 @@ export function accountOrderDialog(group, io = {}) {
   const status = m("div", { class: "acl-quiet acl-announcement", role: "status", "aria-atomic": "true" });
   const error = m("p", { class: "cag-error", role: "alert" });
   const result = m("div", { class: "acl-result", role: "status" });
+  const paid = m("div", { class: "acl-paid" });
+  const clock = io.clock || Date.now;
   let saving = false;
   let closed = false;
   let generation = 0;
@@ -115,10 +119,51 @@ export function accountOrderDialog(group, io = {}) {
   const editor = m("fieldset", { class: "acl-editor" });
   const recheck = button("Check again", () => { if (!saving) void preview(); });
   const saveOrder = button("Save order", () => void save());
+  let lastPayment = "";
+  function drawPayment() {
+    if (!choice) return false;
+    const now = clock();
+    const canApprove = !dirty();
+    const rows = (was?.order || []).flatMap((id) => {
+      const row = group.find((r) => r.upstream === id);
+      const p = row?.priority?.payment;
+      if (!row || !p) return [];
+      const until = paymentExpiry(p, now);
+      const active = !!until && until > now;
+      return active || (p.review && canApprove) ? [{ row, p, active, until }] : [];
+    });
+    const key = JSON.stringify(rows.map(({ row, p }) => [row.upstream, row.label, p.billing, p.until, p.review]));
+    if (key === lastPayment) return false;
+    lastPayment = key;
+    const focused = paid.contains(document.activeElement) ? document.activeElement?.getAttribute("data-account") : null;
+    /** @type {HTMLElement | undefined} */
+    let target;
+    paid.replaceChildren(...rows.map(({ row, p, active, until }) => {
+      const act = button(active ? "Revoke" : "Allow paid use…", () => void submit(async () => {
+        const changed = await changePaidUse(row, active, io);
+        if (!changed || closed) return;
+        status.replaceChildren(active ? changed.note : `${row.label} · Payment approval updated.`);
+        group = group.map((r) => r.upstream === row.upstream && r.priority && r.priority.payment.until === p.until && r.priority.payment.review === p.review
+          ? { ...r, priority: { ...r.priority, payment: changed.payment } } : r);
+        if (drawPayment()) void preview();
+      }));
+      act.classList.add("acl-paid-action");
+      act.setAttribute("aria-label", `${act.textContent} · ${row.label}`);
+      act.setAttribute("data-account", row.upstream);
+      act.setAttribute("data-writes", "");
+      if (focused === row.upstream) target = act;
+      const note = active ? `Approved until ${whenWords(Number(until), now)}` : p.billing === "extra" ? "Extra usage" : "Metered API";
+      return m("div", { class: "acl-save-order" }, m("span", {}, `${row.label} · ${note}`), act);
+    }));
+    if (focused) (target || recheck).focus();
+    return true;
+  }
+
   function update() {
     describeBlock();
     if (!choice) return;
     saveOrder.toggleAttribute("disabled", !dirty());
+    drawPayment();
     void preview();
   }
   for (const el of [back, stop, block]) el.addEventListener("change", update);
@@ -195,7 +240,7 @@ export function accountOrderDialog(group, io = {}) {
         } },
         grip, m("div", { class: "acl-who" },
           m("div", { class: "acl-name" }, selected ? `${i + 1}. ${name}` : name),
-          m("div", { class: "acl-quiet" }, row ? details(row, (io.clock || Date.now)()) : "Unavailable")),
+          m("div", { class: "acl-quiet" }, row ? details(row, clock(), !choice) : "Unavailable")),
         m("div", { class: "acl-row-actions" }, selected ? arrow(-1) : null, selected ? arrow(1) : null, include));
     }));
     controls.get(focus)?.focus();
@@ -205,7 +250,8 @@ export function accountOrderDialog(group, io = {}) {
     if (saving) return;
     saving = true;
     editor.setAttribute("disabled", "");
-    recheck.setAttribute("disabled", "");
+    paid.setAttribute("aria-disabled", "true");
+    recheck.setAttribute("aria-disabled", "true");
     recovery.disabled = true;
     error.replaceChildren();
     try {
@@ -216,7 +262,8 @@ export function accountOrderDialog(group, io = {}) {
     } finally {
       saving = false;
       editor.removeAttribute("disabled");
-      recheck.removeAttribute("disabled");
+      paid.removeAttribute("aria-disabled");
+      recheck.removeAttribute("aria-disabled");
       recovery.disabled = false;
     }
   }
@@ -274,12 +321,12 @@ export function accountOrderDialog(group, io = {}) {
       if (lifted) { cancelLift(); return false; }
       return true;
     },
-    onClose: () => { closed = true; },
+    onClose: () => { closed = true; io.onClose?.(); },
     body: m("div", { class: "acl-order" },
       choice ? m("section", { class: "acl-preview" },
         m("div", { class: "acl-save-order" }, m("strong", {}, active ? "Automatic" : `Manual · ${first.label}`),
           recheck),
-        m("p", { class: "acl-quiet" }, `${choice.model} · Same model and effort on Automatic`), result) : null,
+        m("p", { class: "acl-quiet" }, `${choice.model} · Same model and effort on Automatic`), result, paid) : null,
       prerequisites, editor,
       choice ? m("div", { class: "acl-chat-rule" },
         m("strong", {}, "This chat only"),
@@ -300,5 +347,12 @@ export function accountOrderDialog(group, io = {}) {
   draw();
   describeBlock();
   saveOrder.toggleAttribute("disabled", true);
-  if (choice) void preview(io.preview);
+  if (!choice) return;
+  drawPayment();
+  void preview(io.preview);
+  return (/** @type {AgentRow[]} */ rows) => {
+    if (closed) return;
+    group = rows.filter((r) => r.agent === agent && r.priority);
+    if (drawPayment()) void preview();
+  };
 }

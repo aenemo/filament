@@ -114,7 +114,7 @@ const groups = () => {
 
 /**
  * The page on the fake DOM. Every call of the routes, of Check now, of the sheets and of Now is recorded.
- * @param {{ rows?: any[], entries?: any[], viewOnly?: boolean, now?: () => any, approve?: boolean, failure?: string }} [o]
+ * @param {{ rows?: any[], entries?: any[], viewOnly?: boolean, now?: () => any, failure?: string }} [o]
  */
 function open(o = {}) {
   let list = o.rows ?? rows();
@@ -136,8 +136,6 @@ function open(o = {}) {
   const menus = [];
   /** @type {any[]} */
   const writes = [];
-  /** @type {any[]} */
-  const asks = [];
   const acts = fakeH("span");
   const body = fakeH("div");
   const page = renderAccounts(/** @type {any} */ (body), {
@@ -158,17 +156,18 @@ function open(o = {}) {
       calls.push([x?.method || "GET", path]);
       if (x?.body) writes.push(x.body);
       if (o.failure) throw new Error(o.failure);
+      if (path.endsWith("/payment")) return { payment: { until: x.method === "POST" ? T + x.body.durationMs : null } };
       return {};
     },
-    confirm: async (q) => { asks.push(q); return !!o.approve; },
-    dialog: /** @type {any} */ ((/** @type {any} */ d) => { dialogs.push(d); return { close() {} }; }),
+    confirm: async () => false,
+    dialog: /** @type {any} */ ((/** @type {any} */ d) => { dialogs.push(d); return { close() { d.onClose?.(); } }; }),
     menu: /** @type {any} */ ((/** @type {any[]} */ items) => void menus.push(items)),
     every: (fn, ms) => {
       ticks.push([fn, ms]);
       return () => {};
     },
   });
-  return { body, acts, page, calls, writes, asks, checks, opened, signIns, installs, dialogs, menus, ticks };
+  return { body, acts, page, calls, writes, checks, opened, signIns, installs, dialogs, menus, ticks };
 }
 
 /** A card by its account. @param {any} body @param {string} upstream */
@@ -682,16 +681,23 @@ test("account order edits stay local through refresh, keep the previous policy a
 });
 
 test("automatic paid use shows separate balances, requires a decision and expires, and can be revoked", async () => {
-  for (const approve of [false, true]) {
-    const { body, calls, asks, writes } = open({ rows: ordered(), approve });
+  for (const duration of [0, H / 4, H]) {
+    const { body, calls, dialogs, writes } = open({ rows: ordered() });
     assert.match(textOf(body), /37 credits/);
     assert.match(textOf(body), /\$4\.70 of \$10\.00 spent this month/);
     buttonsOf(body).find((b) => textOf(b) === "Allow paid use…")?.dispatch("click");
     await settle();
-    assert.match(asks[0]?.description, /Work.*without a spending cap/);
-    assert.match(asks[0]?.description, /one hour/);
-    assert.deepEqual(calls, approve ? [["POST", "/agent-accounts/claude-code-work/payment"]] : []);
-    assert.deepEqual(writes, approve ? [{ billing: "extra", review: "current", durationMs: H, uncapped: true }] : []);
+    const review = dialogs[0];
+    assert.match(review?.description, /Work.*claude-code-work[\s\S]*without a spending cap/);
+    assert.match(review.description, /all chats.*restart/i);
+    assert.deepEqual(review.actions.map((/** @type {any} */ a) => a.label), ["Cancel", "Allow 15 minutes", "Allow one hour"]);
+    assert.deepEqual(calls, []);
+    const pick = review.actions[duration === H ? 2 : duration ? 1 : 0];
+    pick.onClick();
+    pick.onClick();
+    await settle();
+    assert.deepEqual(calls, duration ? [["POST", "/agent-accounts/claude-code-work/payment"]] : []);
+    assert.deepEqual(writes, duration ? [{ billing: "extra", review: "current", durationMs: duration, uncapped: true }] : []);
   }
   const { body, calls } = open({ rows: ordered(T + H) });
   buttonsOf(body).find((b) => textOf(b) === "Revoke")?.dispatch("click");

@@ -50,6 +50,7 @@ The [architecture](../ARCHITECTURE.md) explains the layers; each row below says 
 
 | File | What it is |
 | ---- | ---------- |
+| `ui/harness/lib/paid-use.js` | Confirm timed paid use or revoke it for one account across chats. |
 | `ui/harness/lib/account-order.js` | Shared account order, reordering controls and chat preview for the model picker and Accounts & limits. |
 | `ui/harness/lib/account-acts.js` | What can be done with a coding agent's account, one set for Settings › Coding agents and Library › Accounts & limits, `accountActs`: its route asked (`word`: Turn off and on, Cancel a sign-in, Sign out), Check now, a reset credit, an account added (named, then signed in), renamed or removed, its ⋯ menu (`items`); `busy` while an act runs, `menusOn` holding the page while a menu is open. |
 | `ui/harness/lib/agent-cards.js` | Saved agents on the page (HarnessV4_Tasks E15): an agent kept as a card — its tag, name, what it is good for, how it thinks, what it may do, its model, what it sees — in the words every surface says it (the `@` panel, the line over the composer, the chat's card, Settings › Agents): `seesWords`, `mayFact`, `modelFact`; a draft's leading tags (`leadingTags`, `addressed`); whom the main agent may ask (`mayAskWords`); `STARTS_WORDS`; `createAgentCardList`, kept by `agents-changed`. |

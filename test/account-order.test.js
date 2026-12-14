@@ -680,7 +680,10 @@ test("reserve at most one automatic paid start and recheck permission at the las
   const expiring = payments.reserve(id, "metered");
   assert.ok(expiring);
   assert.ok(expiring.current());
-  advance(50_000);
+  advance(49_000);
+  assert.equal(payments.view(id).remainingMs, 1_000);
+  advance(1_000);
+  assert.equal(payments.view(id).until, null);
   assert.equal(expiring.current(), false);
   expiring.release();
 });

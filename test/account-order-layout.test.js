@@ -29,6 +29,57 @@ const PAGE = `<!doctype html><html data-motion="off"><meta charset="utf-8">
     upstream, agent: "codex", agentName: "Codex", label: upstream.padEnd(40, "W"),
     priority: { policy: { order: ["home", "work"] }, failover: true, askHandoff: true },
   }));
+  window.paid = async () => {
+    const preview = window.fetch;
+    const writes = [];
+    const until = Date.now() - 900_000;
+    const paymentRows = (active) => rows.map((r) => ({
+      ...r, account: { identity: { email: "work@example.com" }, windows: [] },
+      priority: { ...r.priority, payment: r.upstream === "work"
+        ? { billing: "metered", review: active ? null : "work-review", until: active ? until : null, remainingMs: active ? 900_000 : null }
+        : { billing: "plan" } },
+    }));
+    window.fetch = (url, o) => {
+      if (!String(url).endsWith("/agent-accounts/work/payment")) return preview(url, o);
+      writes.push([o.method, o.body ? JSON.parse(o.body) : null]);
+      return Promise.resolve(Response.json({ payment: paymentRows(o.method === "POST")[1].priority.payment }));
+    };
+    const tick = () => new Promise(requestAnimationFrame);
+    const action = () => document.querySelector(".acl-paid-action");
+    picker.setAccounts(paymentRows(false));
+    picker.open();
+    document.querySelector(".mp-account").click();
+    await tick();
+    if (!action()) return { missing: true };
+    action().focus();
+    action().click();
+    const confirm = document.querySelector(".acl-consent");
+    const fits = confirm.scrollWidth <= confirm.clientWidth + 1 && confirm.getBoundingClientRect().bottom <= innerHeight;
+    confirm.querySelector(".zc-dialog-foot button").click();
+    await tick();
+    const cancelled = writes.length === 0 && document.activeElement === action();
+    action().click();
+    const before = Date.now();
+    document.querySelectorAll(".acl-consent .zc-dialog-foot button")[1].click();
+    await tick();
+    const localExpiry = [before, Date.now()].map(t => new Date(t + 900_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+    const active = action().textContent === "Revoke" && document.querySelector(".acl-sheet").textContent.includes("Approved until")
+      && localExpiry.some(time => action().parentElement.textContent.includes(time));
+    picker.setAccounts(paymentRows(true));
+    picker.setAccounts(paymentRows(false));
+    await tick();
+    const expired = action().textContent === "Allow paid use…" && !document.querySelector(".acl-sheet").textContent.includes("Approved until");
+    picker.setAccounts(paymentRows(true));
+    await tick();
+    document.querySelector(".acl-return").click();
+    action().focus();
+    action().click();
+    await tick();
+    const restored = document.activeElement?.textContent === "Check again";
+    document.querySelector(".zc-dialog-x").click();
+    window.fetch = preview;
+    return { fits, cancelled, active, expired, restored, writes };
+  };
   window.measure = async (theme, active) => {
     automatic = active ? "codex" : null;
     const frame = () => new Promise(requestAnimationFrame);
@@ -55,6 +106,13 @@ const PAGE = `<!doctype html><html data-motion="off"><meta charset="utf-8">
 
 describe("account order layout", { skip: chromeSkip }, () => {
   const { page, send } = chromePage(PAGE, "typeof window.measure === 'function'");
+  test("payment in the picker requires a decision and follows expiry while open", async () => {
+    await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 680, deviceScaleFactor: 1, mobile: false });
+    assert.deepEqual(await page("paid()"), {
+      fits: true, cancelled: true, active: true, expired: true, restored: true,
+      writes: [["POST", { billing: "metered", review: "work-review", durationMs: 900_000, uncapped: true }], ["DELETE", null]],
+    });
+  });
   for (const [width, theme] of [[390, "light"], [540, "dark"]]) {
     test(`long account names fit in the open picker and the order at ${width}px`, async () => {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });

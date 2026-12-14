@@ -19,10 +19,11 @@
 import { h, morphChildren } from "../../lib/dom.js";
 import { whenPageShown } from "../lib/page-shown.js";
 import {
-  accountState, checkWords, coveredWords, extraWords, fullestOf, glanceOf, hasRoom, maskEmail, notYetWords, othersOf,
+  accountState, checkWords, coveredWords, extraWords, fullestOf, glanceOf, hasRoom, maskEmail, notYetWords, othersOf, paymentExpiry,
   percentWords, planTag, reachedWords, readsAs, signedInUnnamed, spentWords, toneOf, untilWords, whenWords, whoOf, windowName,
 } from "../../lib/accounts.js";
 import { accountActs } from "../lib/account-acts.js";
+import { changePaidUse } from "../lib/paid-use.js";
 import { accountOrderDialog } from "../lib/account-order.js";
 import { api } from "../lib/api.js";
 import { ICONS } from "../lib/icons.js";
@@ -327,23 +328,11 @@ export function renderAccounts(body, cb, io = {}) {
     return id?.organization || (id?.email ? maskEmail(id.email) : signedInUnnamed(r.account) ? "Signed in" : "");
   };
 
-
   /** @param {AgentRow} row @param {boolean} revoke */
   const payment = async (row, revoke) => {
-    const p = row.priority?.payment;
-    if (!p || (!revoke && !p.review)) return;
-    const name = [row.agentName, row.label, row.upstream, whoWords(row)].filter(Boolean).join(" · ");
-    const kind = p.billing === "metered" ? "metered API calls" : "extra usage, including charges after any credits run out";
-    if (!revoke && !await (io.confirm || confirmDialog)({
-      title: "Allow automatic paid use?",
-      description: `${name} can bill ${kind} without a spending cap. This applies to all chats using this order for one hour or until Filament restarts. Revoking stops new paid starts. Work already sent may still cost money.`,
-      confirmLabel: "Allow for one hour",
-    })) return;
     try {
-      await call(`/agent-accounts/${encodeURIComponent(row.upstream)}/payment`, revoke ? { method: "DELETE" } : {
-        method: "POST", body: { billing: p.billing, review: p.review, durationMs: 3_600_000, uncapped: true },
-      });
-      toast(revoke ? "Payment approval revoked." : "Paid use approved for one hour.");
+      const result = await changePaidUse(row, revoke, { ...io, clock });
+      if (result) toast(result.note);
     } catch (/** @type {any} */ e) {
       toast(String(e?.message || e), "err");
     }
@@ -353,7 +342,8 @@ export function renderAccounts(body, cb, io = {}) {
   const billingRow = (row, t) => {
     const p = row.priority?.payment;
     if (!p) return null;
-    const { credits, extra, until } = p;
+    const { credits, extra } = p;
+    const until = paymentExpiry(p, t);
     const active = !!until && until > t;
     const balance = credits?.unlimited ? "Unlimited credits" : credits?.balance != null ? `${credits.balance} credits` : credits?.has ? "Credits available" : "";
     const kind = p.billing === "plan" ? "Included plan" : p.billing === "metered" ? "Metered API" : p.billing === "extra" ? "Extra usage" : "Billing unverified";

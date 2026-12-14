@@ -61,7 +61,7 @@
  */
 /**
  * @typedef {{ order: string[], returnToPrimary?: boolean, onPaymentDenied?: "stop" | "skip", blockPaid?: boolean, monthlyLimitCents?: number }} AccountOrder
- * @typedef {{ billing: "plan" | "extra" | "metered" | null, until: number | null, busy: boolean,
+ * @typedef {{ billing: "plan" | "extra" | "metered" | null, until: number | null, remainingMs?: number | null, busy: boolean,
  *   reason: string | null, review: string | null,
  *   credits: { source: string, at: number, has: boolean, unlimited: boolean, balance: string | null } | null,
  *   extra: (ExtraView & { source: string, at: number }) | null }} PaymentView
@@ -102,6 +102,15 @@ const DAY = 86_400_000;
 /** The longest a timer waits (2^31 − 1 ms, about 24.8 days): a reset further off is read toward in steps. */
 const LONGEST_WAIT = 2_147_483_647;
 
+// Anchor the host's remaining time once per reading, even if this device's clock differs.
+const localExpiries = new WeakMap();
+/** @param {PaymentView | undefined} pay @param {number} now @returns {number | null} */
+export function paymentExpiry(pay, now) {
+  if (!pay?.until || pay.remainingMs == null) return pay?.until ?? null;
+  if (!localExpiries.has(pay)) localExpiries.set(pay, now + pay.remainingMs);
+  return localExpiries.get(pay);
+}
+
 /**
  * Follow the agents' accounts off the events fan-out a page holds already (the harness's `onBus`, the console's
  * `onEvents`): read on each (re)connect, on each change the server announces, on a save of the configuration (an
@@ -120,9 +129,10 @@ export function followAccounts(subscribe, { read, onSaid }) {
   const wake = (rows) => {
     clearTimeout(timer);
     const now = Date.now();
-    const next = Math.min(...rows.flatMap((r) => [
-      r.priority?.payment.until, ...(r.account?.windows || []).map((w) => w.resetsAt),
-    ].map((at) => at != null && at > now ? at : Infinity)));
+    const next = Math.min(...rows.flatMap((r) => {
+      const expiry = paymentExpiry(r.priority?.payment, now);
+      return [expiry, ...(r.account?.windows || []).map((w) => w.resetsAt)].map((at) => at != null && at > now ? at : Infinity);
+    }));
     timer = Number.isFinite(next) ? setTimeout(pull, Math.min(LONGEST_WAIT, next - now + 1000)) : undefined;
   };
   const pull = () => {

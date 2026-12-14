@@ -1009,11 +1009,11 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     const policy = { order: ["home", "office"], returnToPrimary: true, onPaymentDenied: "stop" };
     const priority = { policy, failover: true, askHandoff: true };
     const calls = /** @type {any[]} */ ([]);
-    const until = Date.now() + 120000;
+    const until = Date.now() - 120000;
     const f = await fakeFilament({
       "GET /agent-accounts": () => ({ agents: [
         { agent: "codex", upstream: "home", priority: { ...priority, payment: { billing: "plan" } } },
-        { agent: "codex", upstream: "office", priority: { ...priority, payment: { billing: "metered", until, review: "private-handle" } } },
+        { agent: "codex", upstream: "office", priority: { ...priority, payment: { billing: "metered", until, remainingMs: 120000, review: "private-handle" } } },
       ] }),
       "POST /account-priorities/codex/preview": (body) => {
         calls.push(body);

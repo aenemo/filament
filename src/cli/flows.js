@@ -433,7 +433,7 @@ export function limitsOf(rows, now = Date.now()) {
         const item = rows.find((x) => x?.upstream === upstream);
         const payment = item?.priority?.payment;
         return { upstream, off: !item || !!item.off, billing: payment?.billing || null,
-          until: payment?.until > now ? payment.until : null, busy: !!payment?.busy };
+          until: (payment?.remainingMs ?? payment?.until - now) > 0 ? payment.until : null, busy: !!payment?.busy };
       }),
     });
   }

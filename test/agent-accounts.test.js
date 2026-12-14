@@ -927,6 +927,11 @@ describe("the words every page says an account in (ui/lib/accounts.js)", () => {
     assert.equal(pending.length, 0);
     t.mock.timers.tick(1);
     assert.equal(pending.length, 1, "a payment approval expires even if no plan window resets");
+    await answer([{ upstream: "cx", priority: { payment: { until: NOW - 5_000, remainingMs: 4_000 } } }]);
+    t.mock.timers.tick(4_999);
+    assert.equal(pending.length, 0);
+    t.mock.timers.tick(1);
+    assert.equal(pending.length, 1, "the host clock determines expiry even when the display clock is fast");
     await answer([]);
     stop();
     send({ type: "accounts", upstream: "claude" });
