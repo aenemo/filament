@@ -2011,11 +2011,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * The writer of a summary that stands for part of a history — /autofit's cut, a fork's brief: the compactor's choice
    * under the document, weighed by the transcript it will read. Never a fork of the warm cache, which holds the whole
    * window, not the part. Refuses when nothing can write one.
-   * @param {any} eff @param {string} inner the session's model @param {(string | null)[]} transcript the transcript's parts
+   * @param {string} chainId @param {any} eff @param {string} inner the session's model @param {(string | null)[]} transcript the transcript's parts
    */
-  const summaryWriter = (eff, inner, transcript) => {
+  const summaryWriter = (chainId, eff, inner, transcript) => {
     const tokens = estimateTokens(transcript.filter(Boolean).join("\n\n"));
-    const w = compactor.writerFor({ doc: eff, sessionModel: inner, cache: null, transcriptTokens: tokens, outTokens: summaryEstimate(tokens, []) });
+    const w = compactor.writerFor({ chainId, doc: eff, sessionModel: inner, cache: null, transcriptTokens: tokens, outTokens: summaryEstimate(tokens, []) });
     if (!w.chosen) throw refusal(400, w.error || "no model to summarize with: set model.name or context.compaction.model");
     return { ...w.chosen, fork: false };
   };
@@ -8656,7 +8656,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const listTo = (/** @type {number} */ to) => past.filter((t) => Number(t.n) <= to).map((t) => byN.get(Number(t.n))).filter(Boolean);
     // A coding agent's copy of the chat is summarized from its turns' folds (compaction.js `readTurn`).
     const folded = !!agentSessionOf(config.get(), inner);
-    const writer = summaryWriter(eff, inner, [summaryTranscript(lead, listTo(upTo), folded)]);
+    const writer = summaryWriter(chain.id, eff, inner, [summaryTranscript(lead, listTo(upTo), folded)]);
     /** How the newest summary was written (one call, or the slice pass's slices), for the row's detail. */
     let how = "call";
     /** @type {ReturnType<typeof compactionJob> | null} */
@@ -8664,7 +8664,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     /** @type {ReturnType<typeof compactionStop> | null} */
     let stopper = null;
     const summarizeTo = async (/** @type {number} */ to) => {
-      const w = await compactor.writeSummary({ chain, list: listTo(to), lead, whole: false, writer, folded, signal: stopper?.signal ?? null, job: progress?.job ?? null, onStep: progress?.onStep ?? null });
+      const w = await compactor.writeSummary({ chain, sessionModel: inner, list: listTo(to), lead, whole: false, writer, folded, signal: stopper?.signal ?? null, job: progress?.job ?? null, onStep: progress?.onStep ?? null });
       if (!w.text) throw refusal(502, "the compaction model returned an empty summary; nothing was written");
       how = w.how;
       return w.text;
@@ -9367,8 +9367,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       else {
         const lead = head ? earlierOf(head) : null;
         const folded = !!agentSessionOf(config.get(), inner);
-        const writer = summaryWriter(eff, inner, [summaryTranscript(lead, inWindow, folded)]);
-        const { text, how } = await compactor.writeSummary({ chain, list: inWindow, lead, whole: false, writer, folded });
+        const writer = summaryWriter(chain.id, eff, inner, [summaryTranscript(lead, inWindow, folded)]);
+        const { text, how } = await compactor.writeSummary({ chain, sessionModel: inner, list: inWindow, lead, whole: false, writer, folded });
         if (!text) throw refusal(502, "the summary model returned nothing; the fork was not made");
         brief = { text, model: writer.model, how };
       }

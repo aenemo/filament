@@ -8973,8 +8973,9 @@ During a turn, Filament stops a silent writer after 90 seconds or twice its usua
 whichever is longer. Waiting for a slot or retry doesn't count. A failed cache fork can get a second
 chance from the transcript. If the provider declines a summary, Filament discards any partial reply and
 records the reason and any known charge. It tries a different side model once when available, unless you
-chose **Same model**. It can still fold locally. This chat skips the model that declined until you change
-models or choose **Try the same model again** in Context. Changing effort keeps the decision in place.
+chose **Same model**. It can still fold locally. The chat skips each writer that declined, including side models
+and other names for the same model. Switching the session model clears the previous session model's refusal.
+Changing effort keeps it. In Context, **Try the same model again** or **Try these models again** clears all refusals.
 Run `filament chats context <id>` to check the next writer and estimated cost. Append `retry` to reset the
 decision without starting a compaction.
 

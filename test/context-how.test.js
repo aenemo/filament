@@ -200,6 +200,16 @@ test("a row's ▾ opens the instrument's own list under it, one at a time; a pic
   assert.equal(pick(again.el, "method").attrs["aria-expanded"], "false", "its ▾ closes it");
 });
 
+test("the Context card shows all declined writers and resets them together", async () => {
+  const writers = { ...PLAN.writers, refused: { model: "house-cheap", others: ["second-side"] }, chosen: null };
+  const w = world({ preview: { compaction: { ...PLAN, writers }, compactions: [], forms: SWEEP, current: {} } });
+  await settle();
+  assert.match(textOf(w.s.el), /house-cheap, second-side declined a summary in this chat/);
+  assert.match(textOf(rowOf(w.s.el, "writer")), /Local fold/);
+  button(w.s.el, "Try these models again").dispatch("click");
+  assert.deepEqual(w.did, ["reset writer"]);
+});
+
 test("a declined writer names its replacement and offers one explicit reset", async () => {
   const writers = { ...PLAN.writers, refused: { model: "old-model" }, chosen: { model: "house-cheap" } };
   const w = world({ preview: { compaction: { ...PLAN, writers }, compactions: [], forms: SWEEP, current: {} } });

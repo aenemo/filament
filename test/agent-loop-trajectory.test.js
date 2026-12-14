@@ -361,6 +361,19 @@ for (const [window, usable, size] of [[128000, 108800, 2600], [1000000, 400000, 
   }
 }
 
+test("an unblocked chat cannot override a refusal in the running turn", async () => {
+  let calls = 0, attempts = 0, folds = 0;
+  const out = await runAgentTurn(args({
+    call: async () => reply(++calls > 120 ? [{ type: "text", text: "done" }] : [toolUse("w" + calls, "write", { path: "a", content: sizedText(900) })]),
+    compact: { ...writer([]), usable: 20000, window: 25000, target: 10000, fixed: 1000, blockedWriter: () => false,
+      summarize: async () => { attempts++; throw new SummaryRefusal({ category: "declined" }, "r"); } },
+    onEvent: e => { if (e.type === "compaction" && e.method === "fold") folds++; },
+  }));
+  assert.equal(out.status, "done");
+  assert.equal(attempts, 1);
+  assert.ok(folds > 2);
+});
+
 test("a local fold keeps cleared results for recall and leaves private thinking out", async () => {
   const saved = /** @type {string[]} */ ([]);
   const events = /** @type {any[]} */ ([]);

@@ -24,7 +24,9 @@ import { transferFits } from "../../core/card-picks.js";
 import { estimateBodyTokens, estimateTokens, fittedMaxTokens, replyHeadroom, THINKING_MIN } from "../../core/tokens.js";
 import { textOfMessage } from "../../core/messages.js";
 import { billingForModel, contextWindowWithSourceFor, outputCeiling, priceCardFor } from "../../core/routing.js";
-import { parseModelSuffix } from "../../core/shaping.js";
+import { bareModel, parseModelSuffix } from "../../core/shaping.js";
+import { parseVariant } from "../../core/model-families.js";
+import { levelOnOf } from "../agent/profile.js";
 import { sliceRoom, normalizeTrimPolicy } from "../../core/trim.js";
 import { COMPACTION_AGENT_WAYS, COMPACTION_METHODS, COMPACTION_WRITERS, INSTANT_TOKENS, SHAPE_RANK } from "../../services/session-settings.js";
 import { summaryIdleMs } from "../../core/summary-clock.js";
@@ -115,10 +117,22 @@ export function compactionSettingsOf(doc) {
   };
 }
 
-/** Two model names for the same model, the suffixes aside. @param {any} cfg @param {string | null | undefined} a @param {string | null | undefined} b */
-export const sameModel = (cfg, a, b) => {
-  const base = (/** @type {string} */ m) => parseModelSuffix(String(m || "").replace(/^agent\//, ""), cfg?.rules).base.toLowerCase();
-  return !!a && !!b && base(a) === base(b);
+/** @param {any} cfg @param {string} model */
+const writerBase = (cfg, model) => {
+  const name = String(model || "").replace(/^agent\//, "");
+  const resolved = levelOnOf(cfg || {}, name) || bareModel(parseModelSuffix(name, cfg?.rules).base);
+  return parseVariant(resolved).base.toLowerCase();
+};
+
+/** @param {any} cfg @param {string | null | undefined} a @param {string | null | undefined} b */
+export const sameModel = (cfg, a, b) => !!a && !!b && writerBase(cfg, a) === writerBase(cfg, b);
+
+/** @typedef {{ model: string, base: string, session: boolean, at: number, category: string | null }} DeclinedWriter */
+/** @param {any} cfg @param {DeclinedWriter[] | null} writers @param {string | null | undefined} model */
+const declined = (cfg, writers, model) => {
+  if (!model || !writers?.length) return null;
+  const base = writerBase(cfg, model);
+  return writers.find(w => w.base === base) || null;
 };
 
 /**
@@ -127,28 +141,42 @@ export const sameModel = (cfg, a, b) => {
  * @param {any} archive @param {any} cfg @param {string | null} id @param {() => number} [now]
  */
 export function summaryMemory(archive, cfg, id, now = Date.now) {
-  const stored = () => id ? archive?.metaOf?.(id, ["summaryRefused"])?.summaryRefused : null;
-  const reset = () => { if (id && stored()) archive.mergeMeta(id, { summaryRefused: undefined }); };
+  /** @returns {DeclinedWriter[]} */
+  const all = () => {
+    const was = id ? archive?.metaOf?.(id, ["summaryRefused"])?.summaryRefused : null;
+    if (Array.isArray(was)) return was;
+    if (!was?.model) return [];
+    // Older chats stored the session writer plus an optional second name.
+    return [was.model, was.second].filter(Boolean).map((model, i) => ({
+      model, base: writerBase(cfg, model), session: !i, at: was.at, category: i ? null : was.category,
+    }));
+  };
+  const save = (/** @type {DeclinedWriter[]} */ entries) => {
+    if (id) archive?.mergeMeta?.(id, { summaryRefused: entries.length ? entries : undefined });
+  };
   return {
-    reset,
+    all,
+    reset() { if (all().length) save([]); },
     forModel(/** @type {string} */ model) {
-      const was = stored();
-      return was && sameModel(cfg, model, was.model) ? was : null;
+      return declined(cfg, all(), model);
     },
     onModel(/** @type {string} */ model) {
-      const was = stored();
-      if (was && model && !sameModel(cfg, model, was.model)) reset();
+      const was = all();
+      if (!was.length || !model) return;
+      const base = writerBase(cfg, model);
+      const kept = was.filter(w => !w.session || w.base === base);
+      if (kept.length !== was.length) save(kept);
     },
     remember(/** @type {string} */ model, /** @type {SummaryRefusal["refusal"]} */ refusal) {
       if (!id || !refusal.model) return;
-      if (!sameModel(cfg, model, refusal.model)) {
-        // The side writer can decline on a later attempt, after the session model already declined.
-        const was = stored();
-        if (was && sameModel(cfg, model, was.model)) archive.mergeMeta(id, { summaryRefused: { ...was, second: refusal.model } });
-        return;
+      const entries = all().slice();
+      const session = writerBase(cfg, model);
+      for (const r of [refusal, refusal.second]) {
+        if (!r?.model) continue;
+        const base = writerBase(cfg, r.model);
+        if (!entries.some(w => w.base === base)) entries.push({ model: r.model, base, session: session === base, category: r.category, at: now() });
       }
-      const second = refusal.second?.model;
-      archive?.mergeMeta?.(id, { summaryRefused: { model, category: refusal.category, at: now(), ...(second ? { second } : {}) } });
+      save(entries);
     },
   };
 }
@@ -157,11 +185,11 @@ export function summaryMemory(archive, cfg, id, now = Date.now) {
  * Only a different side model may take over after a refusal. The original refusal stays on the
  * result even when the second writer fails, so neither call disappears from the bill.
  * @param {any} error
- * @param {{cfg: any, doc: any, memory: any, model: string, signal?: AbortSignal | null, pinned?: boolean,
+ * @param {{cfg: any, doc: any, memory: any, model: string, signal?: AbortSignal | null, pinned?: boolean, declinedWriters?: DeclinedWriter[],
  *   costOfRequest?: (id: string) => number | null}} o
  * @param {(model: string) => Promise<any>} read
  */
-export async function afterSummaryRefusal(error, { cfg, doc, memory, model, signal, pinned, costOfRequest }, read) {
+export async function afterSummaryRefusal(error, { cfg, doc, memory, model, signal, pinned, costOfRequest, declinedWriters }, read) {
   if (!(error instanceof SummaryRefusal) || signal?.aborted) throw error;
   const refused = error.refusal;
   refused.model = model;
@@ -170,7 +198,7 @@ export async function afterSummaryRefusal(error, { cfg, doc, memory, model, sign
     `${r.model} declined the summary${r.category ? ` (${r.category})` : ""}${r.cost != null ? `, billed $${Number(r.cost.toFixed(6))}` : ""}`;
   refused.message = `${words(refused)}. Nothing is wrong with the chat.`;
   error.message = refused.message;
-  const side = sideAfterRefusal(cfg, doc, memory, model);
+  const side = sideAfterRefusal(cfg, doc, memory, model, declinedWriters);
   if (pinned || !side) throw error;
   try {
     const result = await read(side);
@@ -190,11 +218,11 @@ export async function afterSummaryRefusal(error, { cfg, doc, memory, model, sign
   }
 }
 
-/** @param {any} cfg @param {any} doc @param {any} memory @param {string} model */
-export function sideAfterRefusal(cfg, doc, memory, model) {
+/** @param {any} cfg @param {any} doc @param {any} memory @param {string} model @param {DeclinedWriter[]} [writers] */
+export function sideAfterRefusal(cfg, doc, memory, model, writers = []) {
   if (compactionSettingsOf(doc).writer === "session") return "";
   const side = String(compactionModelOf(doc, "") || "").trim() || String(memory?.summarizerModel?.() || "").trim();
-  return sameModel(cfg, side, model) ? "" : side;
+  return sameModel(cfg, side, model) || declined(cfg, writers, side) ? "" : side;
 }
 
 /** A model's window and where the number came from; `assumed` when nobody states one. @param {any} cfg @param {string} model */
@@ -405,7 +433,7 @@ function marked(turns, marks) {
  * with its own prompt on top (`agent` on the writer says so). A session on a coding agent is summarised by the model
  * named, else memory's, whatever the writer choice — its warm session is the agent's own to summarise (HarnessV3-ACP
  * AC5-2), and its agent stands in for no model nobody named.
- * @param {{ cfg: any, doc: any, sessionModel: string, refused?: any, cheapModel?: string | null, cache: CacheState, transcriptTokens: number, outTokens: number }} o
+ * @param {{ cfg: any, doc: any, sessionModel: string, refused?: DeclinedWriter[] | null, cheapModel?: string | null, cache: CacheState, transcriptTokens: number, outTokens: number }} o
  * @returns {{ chosen: Writer | null, session: { model: string, fork: boolean } & Priced | null,
  *   side: { model: string, agent?: true } & Priced | null, error?: string }}
  */
@@ -445,10 +473,10 @@ export function chooseWriter({ cfg, doc, sessionModel, refused = null, cheapMode
   else if (choice === null) chosen = named ? asModel(named, "context.compaction.model") : asSession("the session's model");
   else if (choice === "session") chosen = asSession("the session's model (writer: session)");
   else chosen = side ? asModel(side.model, `${sideWhy} (writer: model)`) : null;
-  if (refused && sameModel(cfg, refused.model, sessionModel)) {
-    const why = `${refused.model} declined a summary in this chat`;
-    const other = side && !sameModel(cfg, refused.model, side.model) && !sameModel(cfg, refused.second, side.model);
-    chosen = choice !== "session" && side && other ? asModel(side.model, why) : null;
+  const blocked = declined(cfg, refused, chosen?.model);
+  if (blocked) {
+    const why = `${blocked.model} declined a summary in this chat`;
+    chosen = choice !== "session" && side && !declined(cfg, refused, side.model) ? asModel(side.model, why) : null;
     return { chosen, session, side, ...(chosen ? {} : { error: why }) };
   }
   const none = onAgent
@@ -493,9 +521,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
 
   /**
    * Who writes this session's summary (`chooseWriter` under the app's config and the model set for memory).
-   * @param {{ doc: any, sessionModel: string, refused?: any, cache: CacheState, transcriptTokens: number, outTokens: number }} o
+   * @param {{ doc: any, sessionModel: string, chainId?: string, refused?: DeclinedWriter[] | null, cache: CacheState, transcriptTokens: number, outTokens: number }} o
    */
-  const writerFor = (o) => chooseWriter({ cfg: config.get(), cheapModel: String(memory?.summarizerModel?.() || "").trim(), ...o });
+  const writerFor = ({ chainId, ...o }) => chooseWriter({
+    cfg: config.get(), cheapModel: String(memory?.summarizerModel?.() || "").trim(),
+    ...o, refused: o.refused ?? (chainId ? decisions(chainId).all() : null),
+  });
 
   /**
    * Every way weighed, nothing called and nothing written: what the next request would weigh after each, what each
@@ -564,8 +595,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     // would really run: the transcript call.
     const forkRequest = cache ? (Number(cache.tokens) || 0) + (!live && last?.final ? estimateTokens(textOfMessage(last.final)) : 0) + FORK_INSTRUCTION_TOKENS : 0;
     const forkRoom = cache?.state === "warm" ? fittedMaxTokens({ window: win, request: forkRequest, cap: outputCeiling(cfg, cache.model || sessionModel), floor: FORK_MIN_TOKENS, thinking: Number(cache.thinking) || 0 }) : null;
-    const refused = decisions(chain.id).forModel(sessionModel);
-    const writers = writerFor({ doc, sessionModel, refused, cache: forkRoom != null ? cache : null, transcriptTokens: wholeTokens, outTokens: summaryOut });
+    const refusals = decisions(chain.id).all();
+    const writers = writerFor({ doc, sessionModel, refused: refusals, cache: forkRoom != null ? cache : null, transcriptTokens: wholeTokens, outTokens: summaryOut });
     /**
      * About how long `calls` of a model take, one after another, writing `written` tokens between them: by how long
      * its calls of that kind have taken in the request log, whole (HarnessV4_Tasks C33: a writer that thinks first took
@@ -638,13 +669,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const bySession = writers.session ? { ...summaryBy(writers.session, null), window: win } : null;
     const bySide = side ? { ...summaryBy(side, null), ...windowOf(side.model) } : null;
     const summary = summaryBy(writers.chosen, writers.error);
-    if (refused) {
-      const why = `${refused.model} declined a summary in this chat`;
-      if (bySession) Object.assign(bySession, { possible: false, why });
-      if (bySide && (sameModel(cfg, refused.model, side?.model) || sameModel(cfg, refused.second, side?.model))) {
-        Object.assign(bySide, { possible: false, why: `${side?.model} declined a summary in this chat` });
-      }
-    }
+    const sessionDeclined = declined(cfg, refusals, sessionModel);
+    const sideDeclined = declined(cfg, refusals, side?.model);
+    if (sessionDeclined && bySession) Object.assign(bySession, { possible: false, why: `${sessionDeclined.model} declined a summary in this chat` });
+    if (sideDeclined && bySide) Object.assign(bySide, { possible: false, why: `${sideDeclined.model} declined a summary in this chat` });
+    const first = sessionDeclined || sideDeclined || refusals[0];
+    const refused = first && { ...first, others: refusals.filter(w => w !== first).map(w => w.model) };
     const recommended = refused && !writers.chosen ? null : bySession?.possible && bySession.fork ? "session" : bySide?.possible ? "model" : bySession?.possible ? "session" : null;
 
     const methods = {
@@ -726,7 +756,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    *   folded?: boolean, job?: string | null, onStep?: StepSink | null, transfer?: boolean, live?: LiveSummary | null, inTurn?: boolean }} o
    * @returns {Promise<{ text: string, how: "fork" | "call" | "slices", model: string, calls?: number, folded?: true }>}
    */
-  async function writeSummary({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null, transfer = false, live = null, inTurn = !!live }) {
+  async function callWriter({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null, transfer = false, live = null, inTurn = !!live }) {
     const cfg = config.get();
     if (writer.fork && whole && live) {
       onStep?.({ message: `a fork of the running turn writes the earlier turns' summary (${writer.model})` });
@@ -895,13 +925,13 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       onStep = (s) => report?.({ ...s, message: `${start.message} ${s.message}` });
     }
     const began = now();
-    const readWith = (/** @type {Writer} */ by) => writeSummary({ chain, list, lead: work.lead, whole: true, writer: by, window: p.window, signal: writing, folded: work.folded, job, onStep, transfer: !!transfer, live, inTurn });
+    const readWith = (/** @type {Writer} */ by) => callWriter({ chain, list, lead: work.lead, whole: true, writer: by, window: p.window, signal: writing, folded: work.folded, job, onStep, transfer: !!transfer, live, inTurn });
     try {
       if (self) onStep?.({ message: `${self.model} writes the summary of its own session` });
       const first = self ? selfSummary(self, writing) : readWith(/** @type {Writer} */ (writer));
       w = await first.catch(e => afterSummaryRefusal(e, {
         cfg: config.get(), doc, memory, model: self?.model || /** @type {Writer} */ (writer).model,
-        signal: writing, pinned: selfOnly || !!transfer, costOfRequest,
+        signal: writing, pinned: selfOnly || !!transfer, costOfRequest, declinedWriters: decisions(chain.id).all(),
       }, model => readWith({ model, fork: false, why: "after refusal", cost: null, listCost: null })));
       if (w.refusal) {
         failedCall.refusal = w.refusal;
@@ -1091,6 +1121,17 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     return memory?.compacted ? memory.compacted(chain.id, { door }) : null;
   }
 
+  /** Partial histories (autofit and fork briefs) bypass run(), which records full compaction refusals.
+   * @param {Parameters<typeof callWriter>[0] & {sessionModel?: string}} o */
+  async function writeSummary(o) {
+    try {
+      return await callWriter(o);
+    } catch (e) {
+      if (!o.whole && o.sessionModel && e instanceof SummaryRefusal)
+        decisions(o.chain.id).remember(o.sessionModel, { ...e.refusal, model: o.writer.model });
+      throw e;
+    }
+  }
   const resetWriter = (/** @type {string} */ id) => decisions(id).reset();
   const onModel = (/** @type {string} */ id, /** @type {string} */ model) => decisions(id).onModel(model);
   const refusedBy = (/** @type {string} */ id, /** @type {string} */ model) => decisions(id).forModel(model);

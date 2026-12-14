@@ -9,6 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SummaryRefusal } from "../src/core/failure.js";
+import { sameModel, sideAfterRefusal, summaryMemory } from "../src/app/sessions/compactor.js";
 import { createCompactor, chooseWriter, cheaperOf, pricedOf, compactionSettingsOf, summaryEstimate, filler, SUMMARY_ESTIMATE_PAST, writerWindow, roundsForkInstruction, ASSUMED_WINDOW, FORK_SUMMARY_INSTRUCTION, FORK_MIN_TOKENS, FORK_INSTRUCTION_TOKENS } from "../src/app/sessions/compactor.js";
 import { compose } from "../src/app/sessions/compose.js";
 import { DEFAULT_OUTPUT_TOKENS, fittedMaxTokens, replyHeadroom } from "../src/core/tokens.js";
@@ -841,6 +842,71 @@ for (const source of ["fork", "call", "live"]) {
   });
 }
 
+test("the resolved upstream model identifies a writer through prefixes, aliases and variants", () => {
+  const cfg = { rules: {}, upstreams: [{ id: "a" }, { id: "b" }], routes: [
+    { match: "alias", upstream: "b", upstreamModel: "claude-opus-5-5" },
+    { match: "anthropic/*", upstream: "a", upstreamModel: "{1}" },
+    { match: "alias-other", upstream: "a", upstreamModel: "claude-opus-5-6" },
+  ] };
+  const model = "claude-opus-5-5";
+  for (const name of ["anthropic/" + model, "agent/alias", model + "-thinking", model + "-high"]) {
+    assert.ok(sameModel(cfg, name, model), name);
+    assert.equal(sideAfterRefusal(cfg, {}, { summarizerModel: () => name }, model), "");
+  }
+  assert.ok(!sameModel(cfg, "alias", "alias-other"));
+});
+
+for (const choice of ["model", "named", "agent"]) test("a side writer that declines first stays out of the next compaction: " + choice, async () => {
+  const turns = turnsOf(3);
+  const doc = settingsFor({ context: { compaction: { instantTokens: 0, ...(choice === "model" ? { writer: "model" } : { model: "other" }) } } });
+  const r = rig({ turns, agent: choice === "agent", summarizer: "other", answer: async () => {
+    throw new SummaryRefusal({ category: "declined" }, "r1");
+  } });
+  const opts = { chain: CHAIN, doc, turns, compactions: [], sessionModel: choice === "agent" ? "claude/sonnet" : "m", window: 20000, measure: measureFor(doc, 20000) };
+  const ask = () => r.compactor.run({ ...opts, trigger: "line", method: "summary" });
+  assert.equal((await ask()).method, "fold");
+  turns.push(turnsOf(4)[3]);
+  const next = await ask();
+  assert.deepEqual(r.calls.map(c => c.model), ["other"]);
+  assert.equal(next.method, "fold");
+  const plan = await r.compactor.plan(opts);
+  assert.equal(plan.writers.refused.model, "other");
+  assert.equal(plan.writers.chosen, null);
+  assert.equal(plan.writers.side.possible, false);
+  assert.equal(r.compactor.refusedBy(CHAIN.id, "other").model, "other");
+  if (choice !== "agent") assert.equal(plan.writers.session.possible, true);
+  r.compactor.resetWriter(CHAIN.id);
+  assert.equal(r.meta.summaryRefused, undefined);
+  assert.equal((await r.compactor.plan(opts)).writers.chosen.model, "other");
+});
+
+test("older refusal records still block both writers and a session switch leaves side refusals alone", () => {
+  const cfg = { routes: [{ match: "alias", upstream: "api", upstreamModel: "m" }], upstreams: [] };
+  const meta = { summaryRefused: { model: "m", category: "declined", at: 1, second: "other" } };
+  const saved = summaryMemory({ metaOf: () => meta, mergeMeta: (_, patch) => Object.assign(meta, patch) }, cfg, "c1");
+  saved.onModel("alias");
+  assert.equal(saved.forModel("alias").model, "m");
+  assert.equal(saved.forModel("other").model, "other");
+  saved.onModel("new");
+  assert.equal(saved.forModel("m"), null);
+  saved.remember("new", { model: "third", category: "declined" });
+  assert.deepEqual(saved.all().map(w => w.model), ["other", "third"]);
+  assert.equal(sideAfterRefusal(cfg, {}, { summarizerModel: () => "other" }, "new", saved.all()), "");
+  saved.reset();
+  assert.deepEqual(saved.all(), []);
+});
+
+test("a partial history summary shares declined writers with the chat", async () => {
+  const turns = turnsOf(3);
+  const doc = settingsFor({ context: { compaction: { writer: "model" } } });
+  const r = rig({ turns, summarizer: "other", answer: async () => { throw new SummaryRefusal({ category: "declined" }, "part"); } });
+  const pick = () => r.compactor.writerFor({ chainId: CHAIN.id, sessionModel: "m", doc, cache: null, transcriptTokens: 5000, outTokens: 600 });
+  await assert.rejects(r.compactor.writeSummary({ chain: CHAIN, sessionModel: "m", list: turns, lead: null, whole: false, writer: pick().chosen }), SummaryRefusal);
+  assert.equal(pick().chosen, null);
+  const plan = await r.compactor.plan({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000) });
+  assert.equal(plan.writers.side.possible, false);
+});
+
 test("after a refusal, later plans and summaries use the other writer until reset or a different model", async () => {
   const turns = turnsOf(3);
   const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });
@@ -854,7 +920,7 @@ test("after a refusal, later plans and summaries use the other writer until rese
   const ask = () => r.compactor.run({ ...opts, trigger: "manual", method: "summary" });
   await ask();
   assert.deepEqual(requests, ["m", "other"]);
-  assert.deepEqual(r.meta.summaryRefused, { model: "m", category: "declined", at: 1000 });
+  assert.deepEqual(r.meta.summaryRefused, [{ model: "m", base: "m", session: true, category: "declined", at: 1000 }]);
   const plan = await r.compactor.plan(opts);
   assert.equal(plan.recommended, "model");
   assert.equal(plan.writers.chosen.model, "other");
@@ -892,7 +958,7 @@ test("a side writer that declines on a later compaction stays out until reset", 
   const next = await ask();
   assert.deepEqual(requests, ["m", "other", "other"]);
   assert.equal(next.method, "fold", JSON.stringify(next));
-  assert.equal(r.meta.summaryRefused.second, "other");
+  assert.deepEqual(r.meta.summaryRefused.map(w => w.model), ["m", "other"]);
   assert.equal((await r.compactor.plan(opts)).writers.chosen, null);
   r.compactor.resetWriter(CHAIN.id);
   assert.equal((await r.compactor.plan(opts)).writers.chosen.model, "m");

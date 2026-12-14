@@ -1906,7 +1906,7 @@ async function loopTurn(a, ctl) {
   /** Retry a failed history writer once. An already covered prefix cannot change this turn. */
   let earlierAttempts = 0;
   let refusedRounds = false;
-  const roundsBlocked = (/** @type {any} */ c) => c?.blockedWriter?.() ?? refusedRounds;
+  const roundsBlocked = (/** @type {any} */ c) => refusedRounds || !!c?.blockedWriter?.();
   let failedWeight = 0;
   let failedAttempts = 0;
   // A later fold can still archive the full results cleared from this request.

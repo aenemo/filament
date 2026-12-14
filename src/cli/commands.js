@@ -905,7 +905,7 @@ export const COMMANDS = [
         if (!plan) return r.out("The coding agent manages this chat's context.");
         const w = plan.writers;
         const price = plan.methods?.summary?.cost;
-        if (w?.refused) r.out(`${w.refused.model} declined a summary in this chat. Try the same model again with filament chats context ${id} retry`);
+        if (w?.refused) r.out(`${[w.refused.model, ...(w.refused.others || [])].join(", ")} declined a summary in this chat. Reset with filament chats context ${id} retry`);
         r.out(w?.chosen ? `Next summary by ${w.chosen.model}${price != null ? ` (about $${price.toFixed(4)})` : ""}` : "Local fold when possible.");
         return;
       }

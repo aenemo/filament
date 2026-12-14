@@ -217,8 +217,8 @@ run inside the draft.
   `context.results` controls tool outputs.
 - History and rounds can shrink together. The newest round stays. `filament chat` reports charges.
 - If writers decline or fail twice, a free local fold can keep the turn going. Use its `filament_recall` pointer for details.
-- After a refusal, a different side model may write unless **Same model** was chosen. Check
-  `filament chats context <id>`. Append `retry` to reset (**Try the same model again**).
+- A different side model may write unless **Same model** was chosen. `filament chats context <id>` lists
+  writers that declined. Append `retry` to reset all (**Try the same model again**).
 - Settings › Experimental › **Ask before compacting** offers writers and local folds.
 - **Back after a break** (`context.compaction.resumeQuestion`) asks before a cold cache reads the chat again at
   full price. *Send as it is* skips compaction.

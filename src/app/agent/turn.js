@@ -63,7 +63,7 @@ import { sendJson, replyLocally } from "../pipeline/respond.js";
 import { readRules, rulesFrom } from "./rules.js";
 import { keptNow } from "./chat-always.js";
 import { sideLineMostNow, sideLineOf, summaryHead, summaryLead, usableWindow, summarize as summarizeTranscript, summaryOfReply } from "../sessions/compaction.js";
-import { afterSummaryRefusal, summaryMemory, sideAfterRefusal, chooseWriter, sameModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, summarizeExchanges, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
+import { afterSummaryRefusal, summaryMemory, chooseWriter, sameModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, summarizeExchanges, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
 import { reattachBlock } from "../sessions/reattach.js";
 import { createStillOpen } from "./still-open.js";
 import { forkLineOf, forkMessages, forkPays, forkTaskAt, forkWeight, opensForkTask } from "./subagents.js";
@@ -2460,10 +2460,11 @@ export function createAgentLoopTurn(deps) {
       self: !!host,
       keepRounds: resultsOf && resultsKey ? (/** @type {string} */ text) => resultsOf.put(resultsKey, text) : null,
       blockedWriter: host || !sessionChain ? null : () => {
-        const refused = decisions.forModel(profile.model);
-        if (!refused) return false;
-        const side = sideAfterRefusal(config(), compSettingsNow(), memory, profile.model);
-        return !side || sameModel(cfg, side, refused.second);
+        const refused = decisions.all();
+        return refused.length > 0 && !chooseWriter({
+          cfg: config(), doc: compSettingsNow(), sessionModel: profile.model, refused,
+          cheapModel: memory?.summarizerModel?.(), cache: null, transcriptTokens: 0, outTokens: 0,
+        }).chosen;
       },
       summarize: async (/** @type {string} */ transcript, /** @type {import("./loop.js").CompactAsk} */ o) => {
         let fallback = "";
@@ -2499,7 +2500,7 @@ export function createAgentLoopTurn(deps) {
               cfg: cfgNow,
               doc: compSettingsNow(),
               sessionModel,
-              refused: decisions.forModel(sessionModel),
+              refused: decisions.all(),
               cheapModel: String(/** @type {any} */ (memory)?.summarizerModel?.() || "").trim(),
               cache: warm ? { state: "warm", leftMs: left, tokens: snap.tokens, model: snap.body.model } : null,
               transcriptTokens: tokens,
@@ -2532,7 +2533,7 @@ export function createAgentLoopTurn(deps) {
         };
         try {
           const result = await first().catch(e => afterSummaryRefusal(e, {
-            cfg: config(), doc: memState?.sit?.settings, memory, model: e?.refusal?.model || profile.model, signal: o.signal,
+            cfg: config(), doc: memState?.sit?.settings, memory, model: e?.refusal?.model || profile.model, signal: o.signal, declinedWriters: decisions.all(),
           }, model => fromTranscript(model, model)));
           if (result.refusal) decisions.remember(profile.model, result.refusal);
           return result;
