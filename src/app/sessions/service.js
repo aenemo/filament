@@ -1220,6 +1220,16 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     return tokens ? Math.min(window || tokens, tokens) : window;
   };
   const historyDisabled = (acp, held) => held ? acp?.catchUp === false : acp?.seedHistory === false;
+  const lastAccountTurn = (turns, upstream) =>
+    Number(turns.findLast((t) => !t.meta?.own && !t.meta?.refused && t.meta?.facts?.upstream === upstream)?.n) || 0;
+  const backupThrough = ({ held, acp, firstMessage, turns, tried, compactions, upstream, window, compaction }) => {
+    if (held == null || (!firstMessage && historyDisabled(acp, held))) return null;
+    if (!held) return 0;
+    const through = lastAccountTurn(turns, upstream);
+    if (!through || tried.some((t) => t.meta?.rewound && t.n > through && t.meta?.facts?.upstream === upstream)) return null;
+    const spent = agentSpent({ turns, tried, compactions, upstream, window, compaction });
+    return spent && !spent.tried ? null : through;
+  };
   const requireAccountHistory = (acp, held) => {
     if (historyDisabled(acp, held))
       throw refusal(409, held ? "Catch-up is off for this account. Choose an account that can receive the missing history." :
@@ -1250,20 +1260,40 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         return current.hash === settings.hash && current.layers.session?.model?.accountPriority === settings.layers.session?.model?.accountPriority;
       },
     });
-    const upstream = choice.route?.upstream;
-    if (chain && upstream && origin && upstream !== accountOfTurn(origin)) {
+    const canCarry = (upstream, destination, backup) => {
+      if (!chain || (!backup && (!origin || upstream === accountOfTurn(origin)))) return true;
       const acp = findUpstream(cfg, upstream)?.acp;
-      if (acp?.catchUp === false || acp?.seedHistory === false) {
+      if (backup || acp?.catchUp === false || acp?.seedHistory === false) {
         const compactions = compactionsOf(chain.id);
         const ref = { chainId: chain.id, cwd: cwdOf(chain), upstream, base: basesOf(compactions, turns).of(upstream) };
+        const held = agentSelf?.holds(ref);
         const configured = sessionWindowFor(cfg, name, eff.model?.window).tokens || null;
-        const window = accountWindow(cfg, eff, choice.route?.model || name, configured);
-        const spent = agentSpent({ turns, tried: all, compactions, upstream, window, compaction: eff.context?.compaction });
+        const window = accountWindow(cfg, eff, destination || name, configured);
+        const history = { turns, tried: all, compactions, upstream, window, compaction: eff.context?.compaction };
+        if (backup) {
+          const size = Math.min(window || DEFAULT_WINDOW, namedWindow(turns, upstream, held ? "" : placeOfName(cfg, name)?.sent || name) || Infinity);
+          return backupThrough({ ...history, window: size, held, acp, firstMessage: !turns.length && !compactions.length }) != null;
+        }
+        const spent = held && agentSpent(history);
         const rewound = all.some((t) => t.meta?.rewound && t.n > (turns.at(-1)?.n || 0) && t.meta?.facts?.upstream === upstream);
-        requireAccountHistory(acp, !rewound && !(spent && !spent.tried) && agentSelf?.holds(ref) === true);
+        requireAccountHistory(acp, !rewound && !(spent && !spent.tried) && held === true);
       }
-    }
-    return { active, model: name, rows: choice.selection?.rows || [], chosen: choice.selection?.chosen || null, error: choice.error };
+      return true;
+    };
+    const chosen = choice.selection?.chosen || null;
+    if (chosen) canCarry(chosen.upstream, chosen.model, false);
+    const after = choice.route?.previewBackup();
+    const next = after?.chosen;
+    const backup = next && canCarry(next.upstream, next.model, true) ? next.upstream : null;
+    const rows = (choice.selection?.rows || []).map((row) => {
+      if (row.reason || row.upstream === chosen?.upstream) return row;
+      const reason = next?.upstream === row.upstream && !backup ? "This account cannot receive the chat history." :
+        after?.rows.find((r) => r.upstream === row.upstream)?.reason;
+      return reason ? { ...row, reason } : row;
+    });
+    const pinned = chain && !active ? placeOfName(cfg, name)?.route.upstream ?? null : null;
+    const current = accountOfTurn(origin) || pinned;
+    return { active, current, pinned, model: name, rows, chosen, backup, error: choice.error };
   }
 
   /**
@@ -4373,7 +4403,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           : owedFrom;
       // The newest turn a side ran of the chat (`up`, the loop's "agent-loop"): not a coding agent's own, which reports
       // back to a session that missed the turns before it, nor one refused, whose session went.
-      const ranTo = (/** @type {string} */ up) => Number(seen.findLast((t) => !t.meta?.own && !t.meta?.refused && t.meta?.facts?.upstream === up)?.n) || 0;
+      const ranTo = (/** @type {string} */ up) => lastAccountTurn(seen, up);
       const transfer = movedFrom && (!agentUp || seeds) ? transferBlock(chain, eff, {
         source: () => turnsNow, from: movedFrom, window: lineWindow || window || DEFAULT_WINDOW,
         recall: agentUp ? agentReach : !wordsOnly, after: loopFrom ? ranTo("agent-loop") : 0,
@@ -5031,13 +5061,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           const limit = sessionWindowFor(cfg, name, eff.model?.window).tokens;
           const size = Math.min(lineWindow || DEFAULT_WINDOW, limit || DEFAULT_WINDOW,
             namedWindow(viewed, upstream, held ? "" : dest.windowName) || Infinity);
-          if (!firstMessage && historyDisabled(findUpstream(cfg, upstream)?.acp, held)) return null;
-          const through = held ? ranTo(upstream) : 0;
-          if (held) {
-            if (!through || all.some((t) => t.meta?.rewound && t.n > through && t.meta?.facts?.upstream === upstream)) return null;
-            const spent = agentSpent({ turns: seen, tried: all, compactions, upstream, window: size, compaction: eff.context?.compaction });
-            if (spent && !spent.tried) return null;
-          }
+          const through = backupThrough({
+            held, acp: findUpstream(cfg, upstream)?.acp, firstMessage, turns: seen, tried: all,
+            compactions, upstream, window: size, compaction: eff.context?.compaction,
+          });
+          if (through == null) return null;
           const reach = agentTakesMcp?.(upstream) !== false;
           if (reach !== agentReach) return null;
           const copy = await measuredCompose(chain, eff, {

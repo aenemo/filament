@@ -118,6 +118,10 @@ export function createAccountRoutes({ read, fresh, refresh, payments }) {
     const route = {
       get upstream() { return picked.upstream; },
       get model() { return picked.model; },
+      previewBackup() {
+        const after = [...tried, { upstream: picked.upstream, identity }];
+        return accountChoices({ ...request, tried: after }, read());
+      },
       get more() { return !!migrate && tried.length + 1 < available.size; },
       get transfer() { return transfer; },
       /** @param {PrepareTransfer} prepare */

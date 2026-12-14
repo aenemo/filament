@@ -666,7 +666,10 @@ export const COMMANDS = [
         if (json(r, p)) return;
         const mode = kind === "model" ? "Preview" : p.active ? "Automatic" : "Manual";
         r.out(`${mode} · ${p.model} · ${p.chosen ? "Automatic would use " + p.chosen.upstream : p.error || "No eligible account"}`);
-        for (const row of p.rows || []) r.out([row.upstream, row.billing, row.reason || "eligible"].filter(Boolean).join(" · "));
+        if (p.current) r.out(`Current account · ${p.current}`);
+        if (p.pinned && p.pinned !== p.current) r.out(`Pinned for the next manual turn · ${p.pinned}`);
+        if (p.backup) r.out(`Next eligible backup now · ${p.backup}`);
+        for (const row of p.rows || []) r.out([row.upstream, row.billing, row.reason || "eligible", row.stop && "Stops here"].filter(Boolean).join(" · "));
         return;
       }
       if (sub === "limits") {

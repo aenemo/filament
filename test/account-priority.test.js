@@ -207,6 +207,10 @@ for (const scenario of [
     const models = await (await app.api("/api/models?all=1&refresh=1")).json();
     for (const up of priority) assert.ok(models.families.some((f) => f.id === up + "/gpt-6-astra"), up);
     const at = "/api/sessions/" + id;
+    const preview = await (await app.api("/api/account-priorities/codex/preview", { method: "POST", body: { session: id } })).json();
+    assert.equal(preview.chosen?.upstream ?? null, !scenario.owner ? null : scenario.counts[0] ? priority[0] : priority[1]);
+    if (!scenario.owner) assert.equal(preview.backup, null);
+    assert.deepEqual(promptCounts(logs), [0, 0]);
     const response = await app.api(at + "/turns", { method: "POST", body: {
       content: scenario.text || "start", stream: true, runEvents: true, settingsPatch: { model: { accountPriority: "codex" } },
     } });
@@ -768,7 +772,11 @@ for (const held of [false, true]) test("automatic selection before dispatch resp
   assert.deepEqual(promptCounts(logs), [1, held ? 1 : 0]);
 });
 
-for (const catchUp of [true, false]) test("a backup that already holds this chat " + (catchUp ? "receives only the turns it missed" : "cannot take over with catch-up off"), async (t) => {
+for (const { label, catchUp = true, rewind = false } of [
+  { label: "receives only the turns it missed" },
+  { label: "cannot take over with catch-up off", catchUp: false },
+  { label: "is unavailable after its last turn is rewound", rewind: true },
+]) test("a backup that already holds this chat " + label, async (t) => {
   const { app, id, logs } = await chat(t, { order: priority, backup: true, failover: true, confirm: false, failure: "marked", catchUp });
   await (await app.api("/api/models?all=1&refresh=1")).text();
   const send = (content, model) => app.api("/api/sessions/" + id + "/turns", { method: "POST", body: {
@@ -779,14 +787,23 @@ for (const catchUp of [true, false]) test("a backup that already holds this chat
   const second = await send("missed saffron", { name: "codex-personal/gpt-6-astra" });
   assert.equal(second.status, 200, await second.text());
   assert.deepEqual(promptCounts(logs), [1, 1]);
+  if (rewind) {
+    const archive = app.app.memory.archive;
+    assert.ok(archive);
+    archive.mergeTurnMeta(archive.turnBodies(id)[0].turnId, { rewound: true });
+  }
+  const available = catchUp && !rewind;
+  const preview = await app.api("/api/account-priorities/codex/preview", { method: "POST", body: { session: id } });
+  assert.equal(preview.status, 200);
+  assert.equal((await preview.json()).backup, available ? priority[1] : null);
   const third = await send("~quota-here continue violet", { accountPriority: "codex" });
   const stream = await third.text();
   assert.equal(third.status, 200, stream.slice(-400));
-  assert.deepEqual(promptCounts(logs), catchUp ? [2, 2] : [2, 1], stream.slice(-400));
+  assert.deepEqual(promptCounts(logs), available ? [2, 2] : [2, 1], stream.slice(-400));
   const seen = readFileSync(logs[1], "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const prompts = seen.filter((row) => row.what === "prompt");
   const history = seen.filter((row) => row.what === "history");
-  if (!catchUp) {
+  if (!available) {
     assert.match(stream, /usage limit/);
     assert.equal(history.length, 0);
     return;
@@ -881,6 +898,9 @@ test("early account handoff holds history when the backup cannot receive it", as
   } });
   const first = await send("remember saffron");
   assert.equal(first.status, 200, await first.text());
+  const view = await app.api("/api/account-priorities/codex/preview", { method: "POST", body: { session: id } });
+  assert.equal(view.status, 200);
+  assert.equal((await view.json()).backup, null);
   const refusal = await send("~quota-here continue");
   assert.match((await refusal.text()).slice(-1000), /usage limit/);
   assert.deepEqual(promptCounts(logs), [2, 0]);
@@ -1024,6 +1044,34 @@ test("a partial answer without tool evidence pauses even with recovery on", asyn
   assert.deepEqual(promptCounts(logs), [1, 0]);
 });
 
+test("preview excludes an alias from backups and distinguishes the last account from a manual pick", async (t) => {
+  const { app, id, logs } = await chat(t, { order: [...priority].reverse(), backup: true, failover: true });
+  await (await app.api("/api/models?all=1&refresh=1")).text();
+  const preview = async () => (await app.api("/api/account-priorities/codex/preview", { method: "POST", body: { session: id } })).json();
+  const accounts = app.app.accounts;
+  const work = accounts.view(priority[1])?.identity;
+  assert.ok(work);
+  accounts.report(priority[0], { source: "account/rateLimits/read", identity: work,
+    windows: [{ id: "session", kind: "session", label: "Five hours", windowMins: 300, usedPercent: 5, status: "allowed", resetsAt: Date.now() + 300_000 }],
+    credits: { has: false, unlimited: false, balance: null } });
+  const alias = await preview();
+  assert.equal(alias.chosen?.upstream, priority[1]);
+  assert.equal(alias.backup, null);
+  assert.match(alias.rows.find((r) => r.upstream === priority[0]).reason, /different plan/);
+  const at = "/api/sessions/" + id;
+  const turn = await app.api(at + "/turns", { method: "POST", body: {
+    content: "start", stream: true, runEvents: true, settingsPatch: { model: { accountPriority: "codex" } },
+  } });
+  assert.equal(turn.status, 200, await turn.text());
+  const manual = await app.api(at + "/settings", { method: "PATCH", body: { unset: ["model.accountPriority"] } });
+  assert.equal(manual.status, 200, await manual.text());
+  const result = await preview();
+  assert.equal(result.active, false);
+  assert.equal(result.current, priority[1]);
+  assert.equal(result.pinned, priority[0]);
+  assert.deepEqual(promptCounts(logs), [0, 1]);
+});
+
 test("account order can be previewed, updated and disabled without changing any chat or authorizing payments", async (t) => {
   const { app, id, logs } = await chat(t, { order: priority, backup: true, failover: true, confirm: false });
   await (await app.api("/api/models?all=1&refresh=1")).text();
@@ -1046,6 +1094,8 @@ test("account order can be previewed, updated and disabled without changing any 
   const current = await preview();
   assert.equal(current.chosen?.upstream, priority[0], JSON.stringify(current));
   assert.equal(current.active, false);
+  assert.equal(current.current, priority[0]);
+  assert.equal(current.backup, priority[1]);
   assert.equal((await app.api(path + "/preview", { method: "POST", body: { session: id, model: "codex-work/gpt-6-astra" } })).status, 409);
   const held = await app.api(path + "/preview", { method: "POST", body: { model: "codex-personal/gpt-6-astra#held" } });
   assert.equal(held.status, 200);
@@ -1053,9 +1103,14 @@ test("account order can be previewed, updated and disabled without changing any 
   assert.equal((await put(saved, { order: ["missing"] })).status, 400);
   assert.equal((await put(saved, next)).status, 200);
   assert.equal((await put(saved, null)).status, 409);
+  const stale = await app.api(path + "/preview", { method: "POST", body: { session: id, was: saved } });
+  assert.equal(stale.status, 409);
+  assert.match(await stale.text(), /order changed/i);
   const checked = await preview();
   assert.deepEqual(checked.rows.map((r) => r.upstream), next.order);
   assert.equal(checked.chosen.upstream, priority[1]);
+  assert.equal(checked.current, priority[0]);
+  assert.equal(checked.backup, priority[0]);
   assert.doesNotMatch(JSON.stringify(checked), /example\.com|CODEX_HOME|fake-auth/);
   assert.deepEqual((await accounts()).find((r) => r.upstream === priority[0]).priority.policy, next);
   assert.equal((await put(next, null)).status, 200);

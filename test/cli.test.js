@@ -988,7 +988,8 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
       "POST /account-priorities/codex/preview": (body) => {
         calls.push(body);
         const chosen = { upstream: "office", billing: "metered" };
-        return { model: "codex/test", active: false, rows: [{ upstream: "home", reason: "Plan spent" }, chosen], chosen };
+        return { model: "codex/test", active: false, current: "home", backup: "second",
+          rows: [{ upstream: "home", reason: "Plan spent" }, chosen, { upstream: "second", billing: "plan" }], chosen };
       },
     });
     try {
@@ -1001,6 +1002,7 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
       const preview = await run(f.dir, ["agents", "preview", "codex", "chat", "session-1"]);
       assert.equal(preview.code, EXIT.ok, preview.err.join("\n"));
       assert.match(preview.out.join("\n"), /manual[\s\S]*would use office[\s\S]*Plan spent/i);
+      assert.match(preview.out.join("\n"), /Current account · home[\s\S]*Next eligible backup now · second/);
       const json = await run(f.dir, ["agents", "preview", "codex", "model", "codex/test", "--json"]);
       assert.equal(JSON.parse(json.out.join("")).chosen.upstream, "office");
       assert.equal((await run(f.dir, ["agents", "preview", "codex", "chat"])).code, EXIT.usage);

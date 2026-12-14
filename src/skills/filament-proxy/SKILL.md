@@ -111,7 +111,10 @@ A coding agent's account is under Settings › Coding agents instead, and every 
 - Read `filament agents limits --json` for saved orders and billing. Use
   `filament agents preview codex chat <id>` to check the chat or
   `filament agents preview codex model <model>` for a model. This may refresh readings. It sends no
-  message and reserves nothing. Check **Backups** if only the original account can run.
+  message and reserves nothing. Report the current account, the next choice, any eligible backup
+  and why others were skipped. Check **Backups** if only the original account can run.
+  With permission use `filament set model.accountPriority codex --chat <id>` or
+  `filament set model.accountPriority --unset --chat <id>` for manual. Preview again to verify.
 - A move can share chat history with the destination. **Ask before a handoff** requires confirmation.
   If a background turn would switch accounts, it stops. Confirm the change in the chat to proceed.
   If Filament cannot identify the previous account after a restart, choose one manually. Automatic

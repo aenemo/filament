@@ -3813,7 +3813,8 @@ blocks. These commands leave global Backups and pinned chats alone.
 
 Use `filament agents limits --json` for orders and billing. For example, `filament agents preview codex
 chat <id>` checks a local chat’s model and tuning. `filament agents preview codex model <model>` checks
-a model alone. Both can refresh readings. Neither sends a message or reserves an account. The next turn
+a model alone. Chat previews show the current account when known, what Automatic would pick, and any
+eligible backup. Both previews can refresh readings. Neither sends a message or reserves an account. The next turn
 checks again. While the desktop app is running, enable Automatic and continuation there.
 
 **A project's Space** is where the project's chats and you plan together: who works where, on what, and what

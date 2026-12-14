@@ -455,13 +455,20 @@ export function upstreamRoutes(a) {
       "POST",
       "/account-priorities/:agent/preview",
       async (r) => {
-        const { model, effort, codexSpeed, session } = (await r.json()) || {};
+        const body = (await r.json()) || {};
+        const { model, effort, codexSpeed, session } = body;
         const automatic = r.params.agent;
+        const order = () => config.get().sessions?.accountPriorities?.[automatic] ?? null;
+        const held = order();
+        if (Object.hasOwn(body, "was") && !isDeepStrictEqual(body.was, held))
+          return sendJson(r.res, 409, { error: "The account order changed. Reopen it before previewing." });
         if ((!model && !session) || (model != null && typeof model !== "string") || (effort != null && typeof effort !== "string") ||
             (codexSpeed != null && typeof codexSpeed !== "string") || (session != null && typeof session !== "string"))
           return sendJson(r.res, 400, { error: "Choose a chat or model for the account preview." });
         try {
           const result = await a.sessions.previewAccount(automatic, { session, model, effort, codexSpeed });
+          if (!isDeepStrictEqual(held, order()))
+            return sendJson(r.res, 409, { error: "The account order changed. Reopen it before previewing." });
           return sendJson(r.res, 200, result);
         } catch (/** @type {any} */ e) {
           return sendJson(r.res, e.status || 500, { error: e.message });
