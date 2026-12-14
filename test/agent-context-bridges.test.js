@@ -82,7 +82,7 @@ function prepared(text, { briefing = "B1", goal = null, graph = false, history =
   const body = {
     model: "m",
     max_tokens: 100,
-    system: [block("briefing", briefing), ...(goal ? [block("goal", goal)] : [])].join("\n\n"),
+    system: [...(briefing ? [block("briefing", briefing)] : []), ...(goal ? [block("goal", goal)] : [])].join("\n\n"),
     messages: [...history, { role: "user", content: `${text}\n\n${RECALL}` }],
   };
   const context = agentContext({ format: "anthropic", body, graph });
@@ -640,6 +640,110 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
   /** The text of the newest turn/start. @param {string} id */
   const said = (id) => heard(id, "turn/start").at(-1)?.params.input[0].text;
 
+  const updates = (id) => heard(id, "thread/inject_items").flatMap(m => m.params.items);
+  const injected = (text) => ({ type: "message", role: "developer", content: [{ type: "input_text", text: block("briefing", text) }] });
+
+  test("background turns after repeated Codex compactions never retain another briefing as user history", async () => {
+    const up = upstream("cx-notices");
+    const briefing = "revised memory ".repeat(800).trim();
+    await turn(up, "first");
+    await turn(up, "~compact", { briefing });
+    assert.ok(said(up.id).includes(block("briefing", briefing)), "a new briefing survives a pre-turn compaction");
+    for (let i = 0; i < 4; i++) {
+      const text = "[Filament: a background command has ended] " + i;
+      const { out } = await turn(up, text, { briefing });
+      assert.deepEqual(out.given.system, ["briefing"]);
+      assert.equal(said(up.id), text + "\n\n" + RECALL);
+      assert.deepEqual(updates(up.id), Array(i + 1).fill(injected(briefing)));
+      await turn(up, "~compact", { briefing });
+      assert.equal(updates(up.id).length, i + 1);
+    }
+    await turn(up, "new", { briefing: "B3", goal: "Finish this" });
+    assert.equal(said(up.id), UPDATE_HEAD + "\n\n" + block("briefing", "B3") + "\n\n" + block("goal", "Finish this") + "\n\n---\nnew\n\n" + RECALL);
+    await turn(up, "same", { briefing: "B3", goal: "Finish this" });
+    assert.equal(said(up.id), "same\n\n" + RECALL);
+    assert.equal(updates(up.id).length, 4);
+    await turn(up, "another chat", { chat: "separate", briefing: "B3" });
+    assert.equal(updates(up.id).length, 4);
+    assert.equal(heard(up.id, "thread/start").length, 2);
+  });
+
+  test("a Codex restart uses the resumed instructions only after the next compaction", async () => {
+    const up = upstream("cx-compact-resume");
+    await turn(up, "first");
+    await turn(up, "~compact", { briefing: "B2" });
+    bridge.letGo(up.id);
+    const { out } = await turn(up, "resume", { briefing: "B2" });
+    assert.deepEqual(out.given.system, ["briefing"]);
+    assert.equal(heard(up.id, "thread/resume").length, 1);
+    assert.deepEqual(updates(up.id), [injected("B2")]);
+    assert.equal(said(up.id), "resume\n\n" + RECALL);
+    await turn(up, "~compact", { briefing: "B2" });
+    await turn(up, "after", { briefing: "B2" });
+    assert.equal(updates(up.id).length, 1);
+    assert.equal(said(up.id), "after\n\n" + RECALL);
+  });
+
+  test("Codex restores the current briefing on manual compaction and honors removal", async () => {
+    const up = upstream("cx-compact-briefing");
+    await turn(up, "hello");
+    await turn(up, "new", { briefing: "B2" });
+    await bridge.compactOwn({ upstream: up, conversationId: "chat", base: 0, keep: "", fork: false, record: () => 5 });
+    await turn(up, "after", { briefing: "B2" });
+    assert.deepEqual(updates(up.id), [injected("B2")]);
+    assert.equal(said(up.id), "after\n\n" + RECALL);
+    await turn(up, "forget", { briefing: "" });
+    assert.match(said(up.id), /Memory's briefing no longer stands/);
+    await turn(up, "~compact", { briefing: "" });
+    await turn(up, "still off", { briefing: "" });
+    assert.match(said(up.id), /Memory's briefing no longer stands/);
+    assert.equal(updates(up.id).length, 1);
+    await turn(up, "restore");
+    assert.ok(said(up.id).includes(block("briefing", "B1")));
+  });
+
+  test("Codex can decline a temporary refresh without blocking the chat or appending a duplicate", async () => {
+    const up = upstream("cx-no-briefing", { FAKE_CODEX_INJECT_FAIL: "1" });
+    await turn(up, "first");
+    await turn(up, "~compact", { briefing: "B2" });
+    const { out } = await turn(up, "second", { briefing: "B2" });
+    assert.ok(out.notes.some(n => n.includes("declined the briefing refresh")));
+    assert.equal(out.given.system, undefined);
+    assert.equal(said(up.id), "second\n\n" + RECALL);
+    await turn(up, "again", { briefing: "B2" });
+    assert.equal(said(up.id), "again\n\n" + RECALL);
+    assert.deepEqual(updates(up.id), [injected("B2")]);
+    await turn(up, "new", { briefing: "B3" });
+    assert.ok(said(up.id).includes(block("briefing", "B3")));
+  });
+
+  test("Codex invalid request distinguishes a rejected item from a lost thread", async () => {
+    for (const reason of ["items", "thread"]) {
+      const up = upstream("cx-declines-" + reason, { FAKE_CODEX_INJECT_FAIL: reason });
+      await turn(up, "first");
+      await turn(up, "~compact", { briefing: "B2" });
+      const send = turn(up, "second", { briefing: "B2" });
+      if (reason === "items") {
+        await send;
+        assert.equal(said(up.id), "second\n\n" + RECALL);
+      } else {
+        await assert.rejects(send, /thread not found/);
+        assert.equal(heard(up.id, "turn/start").length, 2);
+      }
+    }
+  });
+
+  test("a failed turn only keeps a new briefing if Codex already acted on the prompt", async () => {
+    const up = upstream("cx-failed-briefing");
+    await turn(up, "first");
+    await assert.rejects(turn(up, "~fail", { briefing: "B2" }), /limit/i);
+    await turn(up, "retry", { briefing: "B2" });
+    assert.ok(said(up.id).includes(block("briefing", "B2")));
+    await assert.rejects(turn(up, "~fail-spent", { briefing: "B3" }), /limit/i);
+    await turn(up, "continue", { briefing: "B3" });
+    assert.equal(said(up.id), "continue\n\n" + RECALL);
+  });
+
   test("Codex carries the edited Goal intact across compaction", async () => {
     const up = upstream("goal-cx");
     await editedGoal((text, opts) => turn(up, text, opts), () => said("goal-cx"));
@@ -675,7 +779,10 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
 
     await turn(up, "~compact", { briefing: "B2", graph: true }, true);
     await turn(up, "go on", { briefing: "B2", graph: true }, true);
-    assert.match(said("cx"), /^Filament's context for this session changed since your last message:\n\n<filament-memory kind="briefing">\nB2\n[\s\S]*<filament-context kind="tasks">[\s\S]*\n---\ngo on/, "said again after Codex compacted");
+    assert.match(said("cx"), /^Filament's context for this session changed since your last message:\n\n<filament-context kind="tasks">[\s\S]*\n---\ngo on/);
+    assert.deepEqual(updates("cx"), [], "compaction restores the resumed thread's briefing");
+    await turn(up, "back", { briefing: "B1", graph: true }, true);
+    assert.ok(said("cx").includes(block("briefing", "B1")));
   });
 
   // (fails before: yes — s4-standing, SS-29 and SS-02: a Codex thread never heard that its chat runs in Read-only mode, nor

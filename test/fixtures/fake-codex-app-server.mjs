@@ -1515,6 +1515,8 @@ async function handle(msg) {
     }
     case "thread/inject_items":
       if (env.FAKE_CODEX_INJECT_FAIL === "1") return refuse(-32602, "invalid items");
+      if (env.FAKE_CODEX_INJECT_FAIL === "items") return refuse(-32600, "items[0] is not a valid response item");
+      if (env.FAKE_CODEX_INJECT_FAIL === "thread") return refuse(-32600, "thread not found");
       if (threads.has(p.threadId)) threads.get(p.threadId).injected = true;
       if (env.FAKE_CODEX_LOG_ACTIONS === "1") {
         const replies = (p.items || []).filter((/** @type {any} */ i) => i?.role === "assistant");

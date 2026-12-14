@@ -123,7 +123,7 @@ export const UPDATE_HEAD = "Filament's context for this session changed since yo
 /** @param {string} text */
 const hashOf = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 /** @param {ContextBlock} b @returns {Had} */
-const had = (b) => ({ hash: hashOf(b.text), gone: String(b.gone || `No longer in force: ${b.id}.`), ...(b.steers ? { steers: /** @type {const} */ (true) } : {}) });
+export const contextFingerprint = (b) => ({ hash: hashOf(b.text), gone: String(b.gone || `No longer in force: ${b.id}.`), ...(b.steers ? { steers: /** @type {const} */ (true) } : {}) });
 
 /** A session that has none of the context yet. @returns {ContextState} */
 export const contextState = () => ({ sys: {}, said: {} });
@@ -257,7 +257,7 @@ export const standingText = (blocks) => (blocks.length ? [CONTEXT_HEAD, ...block
  * @param {ContextState} state @param {ContextBlock[]} blocks
  */
 export function openedWith(state, blocks) {
-  state.sys = Object.fromEntries(blocks.map((b) => [b.id, had(b)]));
+  state.sys = Object.fromEntries(blocks.map((b) => [b.id, contextFingerprint(b)]));
   state.said = {};
   delete state.left;
   delete state.anew;
@@ -297,7 +297,7 @@ export function steeringAgain(state, blocks, update = null) {
   return {
     text: [...back.map((b) => b.text.trim()), ...gone.map(([, l]) => l.gone), ...leaving.map((id) => state.sys[id].gone)].join("\n\n"),
     mark: () => {
-      for (const b of back) state.said[b.id] = had(b);
+      for (const b of back) state.said[b.id] = contextFingerprint(b);
       for (const [, l] of gone) l.said = true;
       for (const id of leaving) (state.left ||= {})[id] = { gone: state.sys[id].gone, said: true, steers: true };
     },
@@ -359,7 +359,7 @@ export function said(state, blocks, update, compactedSince = false) {
   }
   if (compactedSince) return;
   delete state.anew;
-  for (const b of blocks) if (update.added.includes(b.id)) state.said[b.id] = had(b);
+  for (const b of blocks) if (update.added.includes(b.id)) state.said[b.id] = contextFingerprint(b);
 }
 
 /**
