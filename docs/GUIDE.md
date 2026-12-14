@@ -3786,8 +3786,10 @@ or a returning session cannot catch up on missed turns.
 **Paid use needs separate approval.** A metered account or a plan with extra usage or credits can incur
 charges. Choose **Allow paid use…** only if you accept uncapped charges on that account for all chats using
 the order. Approval ends after an hour, at restart or when revoked. **Revoke** blocks new paid starts.
-Work already sent may still cost money. Any monthly ceiling, including zero, blocks automatic paid use
-because the agent cannot guarantee a cap. You can have Filament stop at an unapproved account or skip it.
+Work already sent may still cost money. **Block automatic paid use for this order** prevents any paid
+starts and clears approvals for the order. A saved spending ceiling, including zero, keeps the block
+on because the agent cannot guarantee a cap. Removing the block leaves paid use subject to approval.
+Choose whether an unapproved account stops the search or is skipped for the whole order.
 
 **Same as the main agent** uses the account that answered, including after a switch. A local worker can
 inherit that account only while Filament can confirm the same sign-in and an eligible plan. Paid approval
@@ -3801,6 +3803,13 @@ available. After work has begun, the optional continuation checkbox allows one n
 account if Filament can verify what finished and transfer the history safely. The original turn shows
 where work continued or why it paused. Check edits and tool results before sending a new message that
 describes only what remains.
+
+Run `filament agents order codex` to see the connection IDs and order. Preview a change with
+`filament agents order codex set codex-work codex`, listing every connection you want included.
+Replace `set …` with `return on|off`, `denied stop|skip`, `paid block|review`, or `disable` to change one
+setting or remove the order. Review the effect across chats on Automatic, then repeat with `--yes`.
+A desktop confirmation may still be needed in **Library › Accounts & limits**. Reordering keeps saved
+blocks. These commands leave global Backups and pinned chats alone.
 
 Use `filament agents limits --json` for orders and billing. For example, `filament agents preview codex
 chat <id>` checks a local chat’s model and tuning. `filament agents preview codex model <model>` checks

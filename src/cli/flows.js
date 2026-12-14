@@ -427,6 +427,7 @@ export function limitsOf(rows, now = Date.now()) {
     priorities.push({
       agent: row.agent, order: policy.order, failover, askHandoff,
       returnToPrimary: !!policy.returnToPrimary, onPaymentDenied: policy.onPaymentDenied || "skip",
+      paidBlocked: policy.blockPaid === true || policy.monthlyLimitCents != null,
       monthlyLimitCents: policy.monthlyLimitCents ?? null,
       accounts: policy.order.map((upstream) => {
         const item = rows.find((x) => x?.upstream === upstream);

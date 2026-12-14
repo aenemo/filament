@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { accountStyle, agentKey } from "../core/catalogues.js";
-import { automaticBilling, billingCurrent, ceilingProblem, currentReading } from "../core/account-priority.js";
+import { automaticBilling, billingCurrent, currentReading, paidUseBlock } from "../core/account-priority.js";
 import { findUpstream } from "../core/routing.js";
 import { isAgentUpstream } from "../core/schema.js";
 
@@ -24,7 +24,7 @@ export function createAccountPayments({ config, accounts, now = Date.now }) {
     const t = now();
     const reason = !Array.isArray(order?.order) || !order.order.includes(id) ? "Outside the approved order."
       : billing !== "metered" && billing !== "extra" ? "No automatic payment is available for this account."
-      : ceilingProblem(order);
+      : paidUseBlock(order);
     const changed = (entry) => reason || entry.billing !== billing || !isDeepStrictEqual(entry.up, up) ||
       !isDeepStrictEqual(entry.identity, account?.identity);
     const grant = grants.get(id);

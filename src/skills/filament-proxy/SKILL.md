@@ -102,6 +102,12 @@ A coding agent's account is under Settings › Coding agents instead, and every 
 - In **Library › Accounts & limits**, the person uses **Set order** for one coding agent. The first
   connection is primary. Each local chat opts in through the model picker. Choose **Use manual** to leave
   the order. The order never authorizes a different model, effort, Codex Speed or worker profile.
+- Run `filament agents order codex --json` for the connections and saved order. Substitute the agent ID.
+  Preview `filament agents order codex set <first-id> <next-id>` with the complete list. Other changes
+  use `return on|off`, `denied stop|skip`, `paid block|review` or `disable` in place of `set …`.
+  Explain that the order applies to all chats on Automatic for that agent. Pinned chats stay pinned.
+  After explicit approval, repeat with `--yes` and verify the saved order. If the desktop needs the
+  person's confirmation, relay the review instructions. Never change global Backups to fix one order.
 - Read `filament agents limits --json` for saved orders and billing. Use
   `filament agents preview codex chat <id>` to check the chat or
   `filament agents preview codex model <model>` for a model. This may refresh readings. It sends no
@@ -114,7 +120,8 @@ A coding agent's account is under Settings › Coding agents instead, and every 
   A reset time, a generic rate limit or an outage alone cannot trigger a plan handoff.
 - Unknown billing blocks automatic use. Extra usage (including credits) and metered accounts need
   separate approval from the person. Approval is uncapped, covers all chats using the order and expires
-  within an hour or at restart. Any monthly ceiling blocks automatic paid starts. Never assume consent.
+  within an hour or at restart. Any legacy ceiling blocks automatic paid starts. `paid review` removes
+  that block but grants no payment approval. Never assume consent.
 - **Same as the main agent** requires the same eligible plan and sign-in that answered. Refresh stale
   readings in **Accounts & limits**. After restart, a new chat turn must confirm the account. Workers
   cannot inherit paid approval. Respect explicit worker choices and the paired machine’s own settings.

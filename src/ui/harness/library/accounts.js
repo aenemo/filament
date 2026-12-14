@@ -336,9 +336,8 @@ export function renderAccounts(body, cb, io = {}) {
     const stop = /** @type {HTMLInputElement} */ (m("input", { type: "checkbox", class: "acl-stop" }));
     back.checked = !!was?.returnToPrimary;
     stop.checked = was?.onPaymentDenied === "stop";
-    const ceiling = /** @type {HTMLInputElement} */ (m("input", {
-      type: "text", inputmode: "numeric", class: "zc-input acl-ceiling", value: String(was?.monthlyLimitCents ?? ""), placeholder: "No ceiling",
-    }));
+    const block = /** @type {HTMLInputElement} */ (m("input", { type: "checkbox", class: "acl-block-paid" }));
+    block.checked = was?.blockPaid === true || was?.monthlyLimitCents != null;
     const draw = () => {
       const names = [...order, ...group.map((r) => r.upstream).filter((id) => !order.includes(id))];
       list.replaceChildren(...names.map((id, i) => {
@@ -368,12 +367,9 @@ export function renderAccounts(body, cb, io = {}) {
     const save = async (disable = false) => {
       if (saving) return;
       if (!disable && !order.length) return error.replaceChildren("Include at least one account.");
-      const raw = ceiling.value.trim();
-      if (!disable && raw && (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))))
-        return error.replaceChildren("Enter a whole number of US cents, zero or more.");
       const policy = disable ? null : {
         order: [...order], returnToPrimary: back.checked, onPaymentDenied: stop.checked ? "stop" : "skip",
-        ...(raw ? { monthlyLimitCents: Number(raw) } : {}),
+        ...(block.checked && was?.monthlyLimitCents != null ? { monthlyLimitCents: was.monthlyLimitCents } : { blockPaid: block.checked }),
       };
       saving = true;
       try {
@@ -393,8 +389,9 @@ export function renderAccounts(body, cb, io = {}) {
       body: m("div", { class: "cag-ask acl-order" }, list,
         m("label", {}, back, " Return to primary when a new reading confirms plan time is available"),
         m("label", {}, stop, " Stop instead of skipping an account without payment approval"),
-        m("label", {}, "Monthly ceiling in US cents (optional)", ceiling),
-        m("p", { class: "acl-quiet" }, "Any ceiling blocks automatic paid use because the agent cannot guarantee a cap. Leaving it blank still requires separate approval."),
+        m("label", {}, block, " Block automatic paid use for this order"),
+        m("p", { class: "acl-quiet" }, (was?.monthlyLimitCents != null ? "Your previous spending limit blocks all automatic paid use. " : "") +
+          "Turning this off still requires separate approval for each paying account. There is no guaranteed spending cap."),
         error),
       actions: [
         { label: "Cancel", variant: "outline", onClick: () => d.close() },

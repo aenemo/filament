@@ -131,8 +131,8 @@ name and stays: `agents off <id>` turns it off.
   `--account <name>`. A chat's account switch follows its model switch rules (see **filament-chats**).
 - **Library › Accounts & limits** shows usage, pace, resets and spending chats. It refreshes after ten
   minutes on open or via **Check all** or ↻. The sidebar shows availability (*3/4*), red at zero.
-- **Set order**, then choose **Automatic** in the local chat’s model picker. Manual picks clear it.
-  Only the person can approve paid use. For limits and safe continuation load **filament-proxy**.
+- **Set order** or `filament agents order <id>`, then choose **Automatic** in a chat. Manual picks clear it.
+  Only the person can approve charges. For order edits and limits load **filament-proxy**.
 
 ## Codex speed
 

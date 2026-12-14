@@ -431,11 +431,17 @@ export function upstreamRoutes(a) {
           return sendJson(r.res, 404, { error: "No such coding agent with separate accounts." });
         const held = cfg.sessions?.accountPriorities?.[agent] ?? null;
         if (!isDeepStrictEqual(body?.was, held)) return sendJson(r.res, 409, { error: "The account order changed. Open it again before saving." });
-        if (body.policy === undefined) return sendJson(r.res, 400, { error: "Give an account order or null to disable it." });
+        if (body.policy !== null && !Array.isArray(body.policy?.order))
+          return sendJson(r.res, 400, { error: "Give an account order or null to disable it." });
         const next = structuredClone(cfg);
         const orders = next.sessions.accountPriorities ??= {};
         if (body.policy === null) delete orders[agent];
-        else orders[agent] = body.policy;
+        else {
+          const policy = { ...held, ...body.policy };
+          if (Object.hasOwn(body.policy, "blockPaid") && !Object.hasOwn(body.policy, "monthlyLimitCents")) delete policy.monthlyLimitCents;
+          if (Object.hasOwn(body.policy, "monthlyLimitCents") && !Object.hasOwn(body.policy, "blockPaid")) delete policy.blockPaid;
+          orders[agent] = policy;
+        }
         try {
           changeConfig(config, next);
         } catch (/** @type {any} */ e) {

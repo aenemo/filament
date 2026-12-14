@@ -590,6 +590,25 @@ const ordered = (until = 0) => rows().slice(0, 2).map((r, i) => ({
   },
 }));
 
+test("a legacy spending setting stays blocked until the person changes it", async () => {
+  for (const monthlyLimitCents of [0, 12000]) {
+    const rows = ordered();
+    const policy = { order: rows[0].priority.policy.order, monthlyLimitCents };
+    rows[0].priority.policy = policy;
+    const { body, dialogs, writes } = open({ rows });
+    buttonsOf(body).find((b) => textOf(b) === "Edit order")?.dispatch("click");
+    const d = dialogs[0];
+    const block = one(d.body, "acl-block-paid");
+    assert.ok(block?.checked);
+    assert.doesNotMatch(textOf(d.body), /US cents/);
+    buttonsOf(d.body).find((b) => b.attrs["aria-label"] === "Move Work up")?.dispatch("click");
+    d.actions.find((/** @type {any} */ a) => a.label === "Save order").onClick();
+    await settle();
+    assert.deepEqual(writes[0].policy, { order: [...policy.order].reverse(), monthlyLimitCents,
+      returnToPrimary: false, onPaymentDenied: "skip" });
+  }
+});
+
 test("account order edits stay local through refresh, keep the previous policy and never approve payment", async () => {
   const list = ordered();
   const { body, dialogs, calls, writes, page } = open({ rows: list });
@@ -603,20 +622,19 @@ test("account order edits stay local through refresh, keep the previous policy a
   move.dispatch("click");
   one(d.body, "acl-return").checked = true;
   one(d.body, "acl-stop").checked = true;
-  const limit = one(d.body, "acl-ceiling");
-  limit.value = "0.5";
+  const block = one(d.body, "acl-block-paid");
+  assert.equal(block.checked, false);
+  block.checked = true;
+  assert.match(textOf(d.body), /separate approval.*no guaranteed spending cap/);
   const save = d.actions.find((/** @type {any} */ a) => a.label === "Save order");
-  save.onClick();
-  assert.match(textOf(d.body), /whole number/);
   assert.deepEqual(calls, []);
   list[0].label = "Personal";
   page.paint();
-  limit.value = "0";
   save.onClick();
   await settle();
   assert.deepEqual(calls, [["PUT", "/account-priorities/claude-code"]]);
   assert.deepEqual(writes, [{ was: { order: ["claude-code", "claude-code-work"] },
-    policy: { order: ["claude-code-work", "claude-code"], returnToPrimary: true, onPaymentDenied: "stop", monthlyLimitCents: 0 } }]);
+    policy: { order: ["claude-code-work", "claude-code"], returnToPrimary: true, onPaymentDenied: "stop", blockPaid: true } }]);
   assert.deepEqual(list[0].priority.policy.order, ["claude-code", "claude-code-work"]);
   const disabled = open({ rows: list });
   buttonsOf(disabled.body).find((b) => textOf(b) === "Edit order")?.dispatch("click");

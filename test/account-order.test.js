@@ -493,7 +493,7 @@ test("Claude extra usage can cover a manual model choice without authorizing an 
 test("saving the payment fallback or a monthly ceiling never authorizes payment", () => {
   const cfg = config();
   const policy = cfg.sessions.accountPriorities.codex;
-  for (const field of [{ onPaymentDenied: null }, { onPaymentDenied: "allow" }, { pay: true }, { approved: true },
+  for (const field of [{ onPaymentDenied: null }, { onPaymentDenied: "allow" }, { blockPaid: "false" }, { blockPaid: null }, { pay: true }, { approved: true },
     ...[-1, null, false, 1.1, "10", Number.MAX_SAFE_INTEGER + 1].map((monthlyLimitCents) => ({ monthlyLimitCents }))]) {
     cfg.sessions.accountPriorities.codex = { ...policy, ...field };
     assert.ok(validateConfig(cfg).errors.some((e) => e.includes("accountPriorities")), JSON.stringify(field));
@@ -521,6 +521,45 @@ function paidSetup() {
   const choose = () => accountChoices(ask, read());
   return { ...s, id, signIn, payments, restart, changed: () => { for (const fn of listeners) fn(s.cfg); }, read, grant, choose };
 }
+
+test("blocking paid starts invalidates approval and leaves included plans available", () => {
+  const { id, payments, grant, choose, changed, cfg, restart } = paidSetup();
+  const policy = cfg.sessions.accountPriorities.codex;
+  assert.ok(payments.approve(id, grant));
+  const slot = payments.reserve(id, grant.billing);
+  assert.ok(slot);
+  assert.ok(slot.current());
+  policy.blockPaid = true;
+  changed();
+  assert.deepEqual(validateConfig(cfg).errors, []);
+  assert.equal(slot.current(), false);
+  slot.release();
+  assert.equal(payments.view(id).until, null);
+  assert.equal(payments.view(id).review, null);
+  const { reason } = payments.view(id);
+  assert.ok(reason);
+  assert.match(reason, /paid use is blocked/i);
+  assert.equal(choose()?.chosen?.upstream, "codex");
+  assert.equal(restart().approve(id, grant), false);
+  policy.blockPaid = false;
+  changed();
+  assert.equal(payments.reserve(id, "metered"), null);
+  assert.ok(payments.view(id).review);
+  assert.equal(choose()?.chosen?.upstream, "codex");
+});
+
+test("a saved block survives config reload and cannot conflict with a legacy ceiling", () => {
+  for (const blockPaid of [true, false]) {
+    const cfg = config();
+    const policy = cfg.sessions.accountPriorities.codex;
+    policy.blockPaid = blockPaid;
+    assert.deepEqual(validateConfig(cfg).errors, []);
+    const after = normalizeConfig(JSON.parse(JSON.stringify(sparseConfig(cfg))));
+    assert.deepEqual(after.sessions.accountPriorities.codex, policy);
+    policy.monthlyLimitCents = 0;
+    assert.ok(validateConfig(cfg).errors.some((e) => e.includes("accountPriorities")));
+  }
+});
 
 test("an open payment decision can refresh the same sign-in but cannot follow a different one", () => {
   const { id, payments, advance, signIn } = paidSetup();
@@ -878,6 +917,26 @@ test("the automatic account reservation belongs to this prompt and cannot surviv
     route.release();
     assert.equal(payments.view(id).busy, false);
   }
+});
+
+test("blocking paid use mid-turn stops follow-ups even if the block is then lifted", async () => {
+  const { read, payments, grant, id, cfg, changed } = paidSetup();
+  assert.ok(payments.approve(id, grant));
+  const prepare = createAccountRoutes({ read, payments, fresh: async () => {}, refresh: async () => {} });
+  const { route } = await prepare({ ...ask, current: () => true, wire: model });
+  assert.ok(route);
+  assert.equal(route.begin(id, model), null);
+  const send = () => route.beforePrompt(read().account(id)?.identity);
+  send();
+  cfg.sessions.accountPriorities.codex.blockPaid = true;
+  changed();
+  assert.throws(send, { code: "ACCOUNT_CHANGED" });
+  cfg.sessions.accountPriorities.codex.blockPaid = false;
+  changed();
+  assert.throws(send, { code: "ACCOUNT_CHANGED" });
+  route.release();
+  assert.equal(payments.view(id).busy, false);
+  assert.equal(payments.view(id).until, null);
 });
 
 test("an inherited worker needs a confirmed plan on this host and a current reading", async () => {

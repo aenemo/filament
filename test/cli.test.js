@@ -905,8 +905,76 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     }
   });
 
-  // (fails before: yes — the command line said nothing of a plan's windows: `agents limits` was no command, and the
-  // Library's Accounts & limits row was the one place that said how many accounts can run; the owner's rule of 12-02)
+  test("agents order reviews local account changes without clearing paid blocks or granting payment", async () => {
+    const old = { order: ["home", "office"], monthlyLimitCents: 0, onPaymentDenied: "stop" };
+    let policy = old;
+    const writes = /** @type {any[]} */ ([]);
+    const f = await fakeFilament({
+      "GET /agent-accounts": () => ({ agents: ["home", "office", "retired"].map((upstream) => ({
+        agent: "codex", upstream, off: upstream !== "home", priority: { policy, failover: false, askHandoff: true, payment: { review: "private-handle" } },
+      })) }),
+      "PUT /account-priorities/codex": (body) => {
+        writes.push(body);
+        policy = body.policy;
+        return { agent: "codex", policy };
+      },
+    });
+    try {
+      /** @param {...string} args */
+      const order = (...args) => run(f.dir, ["agents", "order", "codex", ...args, "--json"]);
+      const current = await order();
+      assert.equal(current.code, EXIT.ok, current.err.join("\n"));
+      assert.equal(JSON.parse(current.out[0]).paidBlocked, true);
+      assert.doesNotMatch(current.out[0], /private-handle/);
+      const limits = await run(f.dir, ["agents", "limits", "--json"]);
+      assert.equal(JSON.parse(limits.out[0]).priorities[0].paidBlocked, true);
+      const review = await order("set", "office", "home");
+      assert.equal(review.code, EXIT.needsPerson);
+      assert.equal(JSON.parse(review.out[0]).needsPerson, true);
+      for (const invalid of [["set", "home", "home"], ["set", "unknown"], ["set", "retired"], ["paid", "allow"], ["set"], ["disable", "office"]])
+        assert.notEqual((await order(...invalid, "--yes")).code, EXIT.ok);
+      assert.equal(writes.length, 0);
+      const next = { ...old, order: ["office", "home"] };
+      assert.equal((await order("set", ...next.order, "--yes")).code, EXIT.ok);
+      assert.deepEqual(writes[0], { was: old, policy: next });
+      assert.equal((await order("paid", "review", "--yes")).code, EXIT.ok);
+      const changed = { order: next.order, onPaymentDenied: "stop", blockPaid: false };
+      assert.deepEqual(writes[1], { was: next, policy: changed });
+      assert.equal((await order("paid", "block", "--yes")).code, EXIT.ok);
+      assert.equal((await order("denied", "skip", "--yes")).code, EXIT.ok);
+      assert.equal((await order("return", "on", "--yes")).code, EXIT.ok);
+      assert.deepEqual(writes[4].policy, { ...changed, blockPaid: true, onPaymentDenied: "skip", returnToPrimary: true });
+      assert.equal((await order("disable", "--yes")).code, EXIT.ok);
+      assert.equal(writes[5].policy, null);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("agents order respects a desktop decision and never retries a stale order", async () => {
+    for (const status of [403, 409]) {
+      const f = await fakeFilament({
+        "GET /agent-accounts": () => ({ agents: [{ agent: "codex", upstream: "work", priority: { policy: null } }] }),
+        "PUT /account-priorities/codex": (body, res) => {
+          res.statusCode = status;
+          return { error: "Check your order.", press: status === 403 };
+        },
+      });
+      try {
+        const result = await run(f.dir, ["agents", "order", "codex", "set", "work", "--yes", "--json"]);
+        if (status === 403) {
+          assert.equal(result.code, EXIT.needsPerson);
+          const review = JSON.parse(result.out[0]);
+          assert.equal(review.applied, false);
+          assert.match(review.review, /Accounts & limits/);
+        } else assert.notEqual(result.code, EXIT.ok);
+        assert.equal(f.came.filter((c) => c.method === "PUT").length, 1);
+      } finally {
+        await f.close();
+      }
+    }
+  });
+
   test("agents limits and preview show the route, including payment status, without exposing the approval handle", async () => {
     const policy = { order: ["home", "office"], returnToPrimary: true, onPaymentDenied: "stop" };
     const priority = { policy, failover: true, askHandoff: true };

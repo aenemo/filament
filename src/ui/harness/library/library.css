@@ -677,7 +677,6 @@
 .acl-orders .acl-qr, .acl-order .acl-qr { flex-wrap: wrap; gap: 6px; }
 :is(.acl-orders, .acl-order) .acl-who { min-width: min(125px, 100%); overflow-wrap: anywhere; }
 .acl-order label { font-size: var(--text-ui-sm); }
-.acl-order .acl-ceiling { display: block; margin-top: 5px; width: 100%; }
 
 .acl-side { display: flex; flex-direction: column; gap: 12px; }
 .acl-box { padding: 12px 14px; border: 1px solid var(--aq-hairline); border-radius: 12px; background: var(--aq-card); }

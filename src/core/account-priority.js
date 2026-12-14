@@ -12,12 +12,14 @@ import { bounds, planStop } from "./agent-limits.js";
 const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 function priorityProblem(cfg, agent, policy) {
-  if (!record(policy) || !Array.isArray(policy.order) || !policy.order.length || Object.keys(policy).some((key) => !["order", "onPaymentDenied", "monthlyLimitCents", "returnToPrimary"].includes(key)))
+  if (!record(policy) || !Array.isArray(policy.order) || !policy.order.length || Object.keys(policy).some((key) => !["order", "onPaymentDenied", "blockPaid", "monthlyLimitCents", "returnToPrimary"].includes(key)))
     return "give an order with at least one connection ID";
   if (Object.hasOwn(policy, "returnToPrimary") && typeof policy.returnToPrimary !== "boolean")
     return "choose whether to return to the primary account after a reset";
   if (Object.hasOwn(policy, "onPaymentDenied") && !["stop", "skip"].includes(policy.onPaymentDenied))
     return "choose stop or skip for an account without payment approval";
+  if (Object.hasOwn(policy, "blockPaid") && (typeof policy.blockPaid !== "boolean" || Object.hasOwn(policy, "monthlyLimitCents")))
+    return "set blockPaid to true or false and remove the legacy monthlyLimitCents setting";
   if (Object.hasOwn(policy, "monthlyLimitCents") && (!Number.isSafeInteger(policy.monthlyLimitCents) || policy.monthlyLimitCents < 0))
     return "give the monthly ceiling as a non-negative whole number of US cents";
   const type = agent === "cursor" ? "cursor-sdk" : KNOWN_AGENTS.find((a) => a.id === agent)?.type || "acp";
@@ -61,10 +63,9 @@ export function accountPriorityErrors(cfg) {
  */
 
 // Expand only an agent's plain catalogue prefix. A custom route supplies its own closed list.
-function onRoute(cfg, place, base, id) {
+function onRoute(place, base, id) {
   const { route, sent } = place;
   if (id === route.upstream) return true;
-  if (cfg.rules?.resilience?.failover !== true) return false;
   const known = KNOWN_AGENTS.find((a) => a.id === route.upstream);
   const prefix = known?.prefix ?? route.upstream;
   if (route.match === `${prefix}/*` && prefixRouteOf({ routes: [route] }, route.upstream)) return true;
@@ -120,10 +121,12 @@ export function automaticBilling(account) {
     (extra?.enabled !== false && !extra?.off && (extra?.status === "allowed" || extra?.status === "warning")) ? "extra" : "plan";
 }
 
-/** No coding agent offers a maximum for every call it can make in one turn.
- * @param {any} policy */
-export const ceilingProblem = (policy) => Object.hasOwn(policy, "monthlyLimitCents")
-  ? "This agent cannot guarantee a monthly spending ceiling. Automatic paid use is blocked." : null;
+/** @param {any} policy */
+export function paidUseBlock(policy) {
+  if (Object.hasOwn(policy, "monthlyLimitCents"))
+    return "A saved spending ceiling blocks automatic paid use. This agent cannot guarantee a cap.";
+  return policy.blockPaid === true ? "Automatic paid use is blocked for this account order." : null;
+}
 
 const loginOf = (identity) => String(identity?.email || "").trim().toLowerCase();
 // A paid extension on one connection cannot restore included usage on an alias.
@@ -159,7 +162,7 @@ function statusProblem(request, book, sent, row, policy) {
   }
   const billing = row.billing = automaticBilling(account);
   if (billing !== "plan") {
-    const denied = !billing ? "Unknown billing for this account." : ceilingProblem(policy) ||
+    const denied = !billing ? "Unknown billing for this account." : paidUseBlock(policy) ||
       (book.payments ? book.payments.problem(upstream, billing) : "Separate payment approval is required.");
     if (denied) {
       if (policy.onPaymentDenied === "stop") row.stop = true;
@@ -227,7 +230,8 @@ export function accountChoices(request, book) {
     rows.push(row);
     const up = findUpstream(cfg, id);
     if (!up) row.reason = "This account is switched off.";
-    else if (up.type !== origin.type || !onRoute(cfg, place, base, id)) row.reason = "This route does not allow that account.";
+    else if (id !== origin.id && cfg.rules?.resilience?.failover !== true) row.reason = "Backups are off for this machine.";
+    else if (up.type !== origin.type || !onRoute(place, base, id)) row.reason = "This route does not allow that account.";
     else {
       const dest = offered(book, id, place.sent);
       if (!dest) row.reason = "This account does not offer the same model.";

@@ -1065,6 +1065,34 @@ test("account order can be previewed, updated and disabled without changing any 
   assert.equal(app.app.memory.archive?.turnBodies(id).length, 0);
 });
 
+test("reordering preserves a legacy block and never changes the chat or global backups", async (t) => {
+  const { app, id, logs } = await chat(t, { order: priority, backup: true, failover: false });
+  const path = "/api/account-priorities/codex";
+  const put = async (was, policy) => {
+    const result = await app.api(path, { method: "PUT", body: { was, policy } });
+    assert.equal(result.status, 200, await result.clone().text());
+    return (await result.json()).policy;
+  };
+  const old = { order: priority, returnToPrimary: true, onPaymentDenied: "stop", monthlyLimitCents: 0 };
+  assert.deepEqual(await put({ order: priority }, old), old);
+  const order = [...priority].reverse();
+  const current = await put(old, { order });
+  assert.deepEqual(current, { ...old, order });
+  const unblocked = await put(current, { order, blockPaid: false });
+  assert.deepEqual(unblocked, { order, onPaymentDenied: "stop", returnToPrimary: true, blockPaid: false });
+  const blocked = await put(unblocked, { order, blockPaid: true });
+  assert.equal((await put(blocked, { order: priority })).blockPaid, true);
+  const rows = (await (await app.api("/api/agent-accounts")).json()).agents;
+  assert.ok(rows.length);
+  for (const row of rows) {
+    assert.equal(row.priority.failover, false);
+    assert.equal(row.priority.payment.until, null);
+  }
+  const preview = await (await app.api(path + "/preview", { method: "POST", body: { session: id } })).json();
+  assert.equal(preview.active, false);
+  assert.deepEqual(promptCounts(logs), [0, 0]);
+});
+
 test("payment approval needs the current account review and explicit uncapped consent, and can be revoked", async (t) => {
   const { app, logs } = await chat(t, { order: priority, backup: true, failover: true });
   await (await app.api("/api/models?all=1&refresh=1")).text();

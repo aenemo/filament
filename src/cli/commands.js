@@ -9,6 +9,7 @@ import { CliError, EXIT, connect, whereFilament } from "./client.js";
 import { connectRemote, connectTo, disconnect, machineOf, readRemotes, remoteNamed, shownRemote } from "./remotes.js";
 import { askChoice, askLine, askYes, readAll } from "./ask.js";
 import { accountFlag, accountLabel, accountOf, accountWord, accountsNamed, addKey, flagValue, limitsOf, named, openPage, runAccount, signIn, signedInOf, signedInWords, tryKey } from "./flows.js";
+import { accountOrder } from "./account-order.js";
 import { learningModels, learningWords, modelWords, setLearningModel } from "./memory.js";
 import { runSetup } from "./setup.js";
 import { runService, startUnit, underSystemd } from "./service.js";
@@ -577,7 +578,7 @@ export const COMMANDS = [
   },
   {
     name: "agents",
-    usage: "agents [list | limits | preview <id> chat <chat> | preview <id> model <model> | detect | install <id> | connect <id> | off <id> | sign-in <id> | check <id> | sign-out <id> | account add|rename|on|off|remove|workers <id>]",
+    usage: "agents [list | limits | order <id> | preview <id> chat <chat> | preview <id> model <model> | detect | install <id> | connect <id> | off <id> | sign-in <id> | check <id> | sign-out <id> | account add|rename|on|off|remove|workers <id>]",
     summary: "Your coding agents (Claude Code, Codex…): find them, install, connect, sign in, and their accounts",
     more: [
       "filament agents               the coding agents on this computer: who each is signed in as, the version it runs",
@@ -587,6 +588,10 @@ export const COMMANDS = [
       "filament agents limits        every account on and its plan: its fullest window, spent and until when, signed",
       "                              out, not installed here; and how many can run a turn now (Library › Accounts & limits)",
       "                              Saved orders include billing and approval expiry. Edit in Library › Accounts & limits.",
+      "filament agents order <id>    inspect one coding agent’s order and the available connection IDs",
+      "                              set <id1> <id2> …, paid block|review, denied stop|skip, return on|off or disable",
+      "                              Preview first, then add --yes. All chats using this order are affected. Paid use",
+      "                              still requires a separate decision. Pinned chats keep their account.",
       "filament agents preview <id> chat <chat>    preview the account order with this local chat’s model and tuning",
       "filament agents preview <id> model <model>  preview for a model, e.g. codex model codex/gpt-6-astra",
       "                              May refresh plan readings. Sends no prompt. The next turn checks again.",
@@ -651,6 +656,7 @@ export const COMMANDS = [
         if (missing.length) r.out(`\nNot installed here: ${missing.join(", ")} — filament agents install <id>.`);
         return;
       }
+      if (sub === "order") return accountOrder(ctx, r.words.slice(1));
       if (sub === "preview") {
         const [, agent, kind, value] = r.words;
         if (r.words.length !== 4 || !agent || !value || !["chat", "model"].includes(kind))
@@ -668,7 +674,7 @@ export const COMMANDS = [
         if (json(r, l)) return;
         for (const p of l.priorities || []) {
           r.out(`${p.agent} · ${p.order.join(" → ")} · backups ${p.failover ? "on" : "off"} · ${p.askHandoff ? "ask before handoff" : "automatic handoff when safe"}`);
-          if (p.monthlyLimitCents != null) r.out("A ceiling blocks automatic paid use.");
+          if (p.paidBlocked) r.out("Automatic paid use is blocked for this order.");
           for (const a of p.accounts) {
             const paid = a.until ? "approved until " + new Date(a.until).toISOString() : a.billing && a.billing !== "plan" ? "no payment approval" : "";
             r.out([a.upstream, a.off ? "off" : "", a.billing || "billing unverified", paid, a.busy ? "paid turn in progress" : ""].filter(Boolean).join(" · "));

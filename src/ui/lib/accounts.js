@@ -60,7 +60,7 @@
  *   at: number }} SignInEnd
  */
 /**
- * @typedef {{ order: string[], returnToPrimary?: boolean, onPaymentDenied?: "stop" | "skip", monthlyLimitCents?: number }} AccountOrder
+ * @typedef {{ order: string[], returnToPrimary?: boolean, onPaymentDenied?: "stop" | "skip", blockPaid?: boolean, monthlyLimitCents?: number }} AccountOrder
  * @typedef {{ billing: "plan" | "extra" | "metered" | null, until: number | null, busy: boolean,
  *   reason: string | null, review: string | null,
  *   credits: { source: string, at: number, has: boolean, unlimited: boolean, balance: string | null } | null,
