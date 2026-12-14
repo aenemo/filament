@@ -65,3 +65,18 @@ export function loopbackPost(url, { headers, body, signal = null }) {
     req.end(body);
   });
 }
+
+/** A response's body, read whole as it arrives. @param {Response} r @param {(() => void) | null} [received] */
+export async function readAll(r, received = null) {
+  if (!r.body) return "";
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let out = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (value?.length) received?.();
+    out += dec.decode(value, { stream: true });
+  }
+  return out + dec.decode();
+}

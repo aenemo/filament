@@ -144,6 +144,28 @@ test("a reply with a line past 64 MiB is the call's failure, in words: that line
   }
 });
 
+test("a summary that receives JSON tells its clock as the response arrives", async () => {
+  const door = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"ok":true}');
+    });
+  });
+  await new Promise(r => door.listen(0, "127.0.0.1", () => r(undefined)));
+  try {
+    const port = /** @type {import("node:net").AddressInfo} */ (door.address()).port;
+    let chunks = 0;
+    const r = await createInternalCall({ config: () => ({ server: { port } }), log: () => {} })({
+      body: { model: "x", messages: [] }, onDelta: () => {}, onBytes: () => { chunks++; },
+    });
+    assert.deepEqual(r.json, { ok: true });
+    assert.ok(chunks > 0);
+  } finally {
+    await new Promise(r => door.close(() => r(undefined)));
+  }
+});
+
 test("an error inside a 200 stream is still the call's failure, at the status its type stands for", async () => {
   const door = http.createServer((req, res) => {
     req.resume();

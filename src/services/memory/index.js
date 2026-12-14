@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { Archive, FEED_DAYS, SCHEMA_VERSION, textOfMessage, isRetired } from "./archive.js";
 import { messageKind } from "../../core/messages.js";
@@ -58,7 +58,7 @@ import {
 } from "./import.js";
 import { loadKey } from "../config/secrets.js";
 import { houseAuth, houseKey, isMachineryRequest } from "../house.js";
-import { loopbackPost } from "../loopback.js";
+import { loopbackPost, readAll } from "../loopback.js";
 import { STREAM_ERROR_STATUS, retryAfterSeconds, withRetries } from "../../core/retry.js";
 import { selfAddress } from "../config/store.js";
 import { MemoryTrace, withTrace, currentTrace } from "./trace.js";
@@ -84,7 +84,8 @@ import { sessionTruth } from "./truth.js";
 import { memoryHandle } from "./port.js";
 import { OUTCOME_DAYS, callsIn, didOf, outcomeTable } from "./outcomes.js";
 import { METRIC_DAYS } from "./metrics.js";
-import { withSummaryClock } from "../../core/summary-clock.js";
+import { callWaits } from "../call-waits.js";
+import { summaryIdleMs, withSummaryClock } from "../../core/summary-clock.js";
 import { createSseFold, droppedLines } from "../../core/wire/sse.js";
 import { callRoom, contextWindowForModel, findRoute, findUpstream } from "../../core/routing.js";
 import { estimateBodyTokens } from "../../core/tokens.js";
@@ -113,20 +114,6 @@ const BACKGROUND = new Set(["learn", "curate", "title"]);
 const RETRIED = new Set(["learn", "curate"]);
 /** The calls that go at memory's effort: its own, and the small jobs that run on its model (a chat's name, a goal's estimate). */
 const MEMORY_EFFORT_PURPOSES = new Set(["learn", "curate", "recall", "title", "estimate"]);
-/** A response's body, read whole as it arrives. @param {Response} r @param {(() => void) | null} [received] */
-async function readAll(r, received = null) {
-  if (!r.body) return "";
-  const reader = r.body.getReader();
-  const dec = new TextDecoder();
-  let out = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    if (value?.length) received?.();
-    out += dec.decode(value, { stream: true });
-  }
-  return out + dec.decode();
-}
 /**
  * A streamed answer folded as it arrives into the reply it streamed (core/wire/sse.js `createSseFold`), its text never
  * kept: a reply with a line past what Filament reads of one is the error that says so, `onOver` told.
@@ -332,7 +319,7 @@ export class MemoryService {
   #stopCut = false;
   /**
    * @param {{ getConfig: () => any, dataDir: string, log?: (level: string, msg: string) => void, selfBase?: () => string,
-   *   windowFor?: (model: string) => number | null, now?: () => number, sidecar?: any, records?: { byId: Map<string, any> } | null,
+   *   windowFor?: (model: string) => number | null, now?: () => number, sidecar?: any, records?: { byId: Map<string, any>, speedOf?: (model: string) => { ttftMs: number } | null } | null,
    *   home?: string, repoState?: ((folder: string) => any) | null, mayAsk?: (folder: string) => boolean,
    *   learningProblem?: (name: string) => string | null,
    *   agentCards?: { find: (tag: string) => any } | null, modelProblem?: ((model: string) => string | null | undefined) | null }} o
@@ -555,9 +542,7 @@ export class MemoryService {
     // The window memory's model cache knows, else the tables'.
     const cap = Number(maxTokens) > 0 ? Math.floor(Number(maxTokens)) : callRoom(this.getConfig(), mdl, estTokens(system) + estTokens(user), Number(this.windowFor?.(mdl)) || undefined);
     const request = { system, user, mdl, cap, purpose, chainId, parentRequest, jobId, signal, background, effort };
-    const { j, r } = inTurn && purpose === "compact"
-      ? await withSummaryClock(signal, (cut, received) => this.#ask({ ...request, signal: cut, received }))
-      : await this.#ask(request);
+    const { j, r } = await this.#ask({ ...request, timed: inTurn && purpose === "compact" });
     // A reply its provider declined is no answer: it fails as an error answer does, in the provider's words.
     const declined = declinedOf(j);
     if (declined && purpose === "compact") {
@@ -592,10 +577,10 @@ export class MemoryService {
    * where Node's fetch would end a wait past 300 s on its own. Background work names itself, so its slot comes after
    * the person's work.
    * @param {{ system: string, user: string, mdl: string, cap: number, purpose: string, chainId: string | null,
-   *   parentRequest: string | null, jobId: string | null, signal: AbortSignal | null, background: boolean, effort?: string | null, received?: (() => void) | null }} a
+   *   parentRequest: string | null, jobId: string | null, signal: AbortSignal | null, background: boolean, effort?: string | null, timed?: boolean }} a
    * @returns {Promise<{ j: any, r: Response }>}
    */
-  async #ask({ system, user, mdl, cap, purpose, chainId, parentRequest, jobId, signal, background, effort = null, received = null }) {
+  async #ask({ system, user, mdl, cap, purpose, chainId, parentRequest, jobId, signal, background, effort = null, timed = false }) {
     // `x-filament-memory-purpose` / `-for` tag the record as memory's own call (the dashboard shows these apart, per
     // session) — tags that count because the call presents the house key.
     // `signal`: the caller's own stop (a harness turn stopped while its compaction summary is written).
@@ -616,8 +601,10 @@ export class MemoryService {
       const problem = goalFitProblem(estimateBodyTokens(request, "request"), this.windowFor?.(mdl) || contextWindowForModel(cfg, mdl), mdl, "estimate");
       if (problem) throw Object.assign(new Error(problem), { code: "GOAL_ESTIMATE_SIZE" });
     }
-    const post = () => loopbackPost(`${this.selfBase()}/v1/messages`, {
-      signal,
+    const callId = timed ? randomUUID() : null;
+    /** @param {AbortSignal | null} active */
+    const post = (active) => loopbackPost(`${this.selfBase()}/v1/messages`, {
+      signal: active,
       headers: {
         "content-type": "application/json",
         "anthropic-version": "2023-06-01",
@@ -625,6 +612,7 @@ export class MemoryService {
         "user-agent": "filament-memory/0.1",
         "x-filament-memory": "off",
         "x-filament-memory-purpose": purpose,
+        ...(callId ? { "x-filament-call": callId } : {}),
         ...(background ? { "x-filament-background": "1" } : {}),
         ...(chainId ? { "x-filament-memory-for": String(chainId) } : {}),
         ...(parentRequest ? { "x-filament-parent-request": String(parentRequest) } : {}),
@@ -634,8 +622,9 @@ export class MemoryService {
       body,
     });
     /** One try, as `withRetries` reads it: its answer parsed, or its failure - an HTTP status, or an error inside its 200 stream - with the provider it reached and what its Retry-After and `x-should-retry` ask. */
-    const once = async () => {
-      const r = await post();
+    /** @param {AbortSignal | null} active @param {(() => void) | null} [received] */
+    const send = async (active, received = null) => {
+      const r = await post(active);
       const should = r.headers.get("x-should-retry");
       const told = { r, upstream: r.headers.get("x-filament-upstream") || null, retryAfter: retryAfterSeconds(r.headers), shouldRetry: should === "true" ? true : should === "false" ? false : null };
       if (!r.ok) {
@@ -664,6 +653,10 @@ export class MemoryService {
     // (core/retry.js): a learning run failed on one rate limit, and its session's turns waited for a boundary a finished
     // session never has. A call someone waits on (a recall's rewrite, a compaction's summary) fails at once: its caller
     // goes on.
+    const once = () => callId ? withSummaryClock(signal, async (active, received, waiting) => {
+      const release = callWaits.listen(callId, { queued: () => waiting(true), slot: () => waiting(false) });
+      try { return await send(active, received); } finally { release(); }
+    }, summaryIdleMs(this.records?.speedOf?.(mdl))) : send(signal);
     const tried = RETRIED.has(purpose)
       ? await withRetries(once, { signal, onWait: (w) => w && this.log("info", `memory: the ${purpose} call: ${w.words}`) })
       : /** @type {{ r: Awaited<ReturnType<typeof once>>, tooLong?: string }} */ ({ r: await once() });

@@ -4887,7 +4887,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           made = await compactor.run({
             chain, doc: eff, turns: adapted, compactions, sessionModel: inner, window, measure: composeWith.measure, trigger: "line", signal: live.cancel.signal, root: loopRootOf(chain),
             ...(operation ? transferWrite(chain, operation, "The request needs more room") : {}),
-            live: writer, skip, fallback: true, job: progress.job, onStep: progress.onStep,
+            live: writer, inTurn: true, skip, fallback: true, job: progress.job, onStep: progress.onStep,
           });
           progress.landed(made);
         } finally {

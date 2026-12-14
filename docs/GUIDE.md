@@ -8966,7 +8966,8 @@ another tenth before trying again. Past the model's window it tries with any old
 
 Filament asks for just the summary, with nine sections covering the request, key concepts, files and code,
 errors and fixes, problems solved, your messages and rules, pending tasks, current work and the next step.
-If the writer sends no data for 90 seconds, Filament stops that call. A failed cache fork can get a second
+During a turn, Filament stops a silent writer after 90 seconds or twice its usual time to first response,
+whichever is longer. Waiting for a slot or retry doesn't count. A failed cache fork can get a second
 chance from the transcript. If the provider declines a summary, Filament stops trying that summary, discards
 any partial reply and records the reason and any known charge. An automatic fold can still make room locally.
 

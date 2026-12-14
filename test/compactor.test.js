@@ -109,6 +109,17 @@ test("writeSummary forks the warm cache only when the summary stands for the who
   assert.equal(forks.length, 1);
 });
 
+test("before the turn's first round both the saved fork and the transcript fallback get an idle limit", async () => {
+  const forks = [];
+  const subagents = { forkCall: async (_id, _prompt, options) => { forks.push(options); return null; } };
+  const r = rig({ subagents, speedOf: () => ({ ttftMs: 62000, tps: 25, calls: 5 }) });
+  const writer = { model: "m", fork: true, why: "", cost: null };
+  const result = await r.compactor.writeSummary({ chain: CHAIN, list: turnsOf(2), lead: null, whole: true, writer, inTurn: true });
+  assert.equal(forks[0].idleMs, 124000);
+  assert.equal(result.how, "call");
+  assert.equal(r.calls[0].inTurn, true);
+});
+
 test("one transfer pass can write multiple slices", async () => {
   const turns = turnsOf(4, { finalBig: 3800 });
   const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });

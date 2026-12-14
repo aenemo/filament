@@ -10,7 +10,7 @@
 import { statSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { STOP_CUT_WHY, StopCut, cutByStop, runAgentTurn, unbindThinking, unboundWords } from "./loop.js";
-import { withSummaryClock } from "../../core/summary-clock.js";
+import { summaryIdleMs } from "../../core/summary-clock.js";
 import { withRetries } from "../../core/retry.js";
 import { QUIET_STEPS } from "../../core/quiet.js";
 import { ENVELOPE, FORK_REFUSALS, REPORT_NOT_YOURS, WEIGH_REFUSALS, cardOffTools, cardRefusals, isAllowCommand, keepsAgentsMachine, loopToolArgs, permissionMode, SUBAGENT_OFF, unansweredAs } from "./tools.js";
@@ -30,7 +30,7 @@ import { composition } from "../../core/fold.js";
 import { moveNote, toldPatch } from "../../core/move-note.js";
 import { mcpChangeNote } from "../../core/mcp-change.js";
 import { folderInstructions, instructionsBlock, instructionsChanged } from "./instructions.js";
-import { createInternalCall } from "../internal-call.js";
+import { createInternalCall, summaryAttempt } from "../internal-call.js";
 import { readPdfs } from "../pipeline/dispatch/pdfs.js";
 import { createAgentReply } from "../acp-wire.js";
 import { createRemoteCommands } from "./remote-commands.js";
@@ -2306,7 +2306,7 @@ export function createAgentLoopTurn(deps) {
       if (!text) {
         // A fork's own task stands after the main agent's messages it carries; anything else's, first.
         const forkAt = host?.fork ? forkTaskAt(gone, Number(host.fork.opens) || 0) : -1;
-        const t = await transcriptSummary(memory, { gone, model: profile.model, window: compact.window, ceiling: outputCeiling(cfg, profile.model), factor: compact.factor, grow: door === "line", start: Math.max(0, forkAt), isTask: forkAt >= 0 ? opensForkTask : null, chainId: chainRef || null, signal });
+        const t = await transcriptSummary(memory, { gone, inTurn: true, model: profile.model, window: compact.window, ceiling: outputCeiling(cfg, profile.model), factor: compact.factor, grow: door === "line", start: Math.max(0, forkAt), isTask: forkAt >= 0 ? opensForkTask : null, chainId: chainRef || null, signal });
         if ("error" in t) return { error: t.error };
         ({ text, from } = t);
       }
@@ -2667,7 +2667,7 @@ export function createAgentLoopTurn(deps) {
       /** @type {{ r: import("../internal-call.js").InternalCallResult, tries: number, tooLong?: string }} */
       let got;
       try {
-        got = await withSummaryClock(cutBy, (active, onBytes) => withRetries(() => {
+        got = await withRetries(() => {
           let wrote = 0;
           /** @param {{ kind: string, text: string }} d */
           const onDelta = (d) => {
@@ -2675,8 +2675,8 @@ export function createAgentLoopTurn(deps) {
             wrote += d.text.length;
             onWrote?.(wrote);
           };
-          return internalCall({ body: { ...forkBaseOf(sent), max_tokens: maxOut, messages }, weights: sending, headers: { ...forkHeaders, ...turnMarker(), "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: active, onBytes, onDelta, onQueue, onAsked });
-        }, { signal: active, onWait }));
+          return summaryAttempt(internalCall, { body: { ...forkBaseOf(sent), max_tokens: maxOut, messages }, weights: sending, headers: { ...forkHeaders, ...turnMarker(), "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: cutBy, onDelta, onQueue, onAsked }, summaryIdleMs(usage.speedOf?.(sent.model)));
+        }, { signal: cutBy, onWait });
       } catch (/** @type {any} */ e) {
         return { error: e.message };
       }

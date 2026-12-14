@@ -10,13 +10,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SummaryRefusal } from "../src/core/failure.js";
+import { mockTimers } from "./helpers/clock.js";
+import { callWaits } from "../src/services/call-waits.js";
 import { MemoryService } from "../src/memory-service.js";
 import { defaultsOf, RULES } from "../src/core/schema.js";
 import { DEFAULT_OUTPUT_TOKENS, estimateTokens, replyHeadroom } from "../src/core/tokens.js";
 
 /**
  * A front door that answers every call with `answer(body)`, and a memory service pointed at it.
- * @param {(b: any) => any} answer @param {{ windowFor?: (m: string) => number }} [o]
+ * @param {(b: any, id: string) => any} answer @param {{ windowFor?: (m: string) => number }} [o]
  */
 async function door(answer, { windowFor = () => 0 } = {}) {
   /** @type {any[]} */
@@ -28,7 +30,7 @@ async function door(answer, { windowFor = () => 0 } = {}) {
       const b = JSON.parse(body);
       seen.push(b);
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(answer(b)));
+      res.end(JSON.stringify(answer(b, String(req.headers["x-filament-call"] || ""))));
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", () => r(null)));
@@ -104,6 +106,26 @@ test("includeUsage: the call's billed usage; a count the route did not report st
 
 // (fails before: yes — the harness article audit of 12-10: a call its provider declined came back as an empty answer,
 // so a summary "came back empty" with no word of why)
+test("the transcript writer waits for a slot without using up its time to answer", async t => {
+  mockTimers(t.mock.timers, { apis: ["setTimeout"] });
+  let seen = false;
+  const d = await door((_body, id) => {
+    seen = !!id;
+    callWaits.queued(id, /** @type {any} */ ({ words: "full" }));
+    t.mock.timers.tick(120000);
+    callWaits.slot(id);
+    t.mock.timers.tick(80000);
+    return said("Wrote the summary.");
+  });
+  try {
+    const text = await d.svc.callModel({ system: "s", user: "u", model: "roomy-model", purpose: "compact", inTurn: true });
+    assert.ok(seen);
+    assert.equal(text, "Wrote the summary.");
+  } finally {
+    d.close();
+  }
+});
+
 test("a call its provider declines fails in the provider's words, never as an empty answer", async () => {
   const d = await door(() => ({ ...said("Not this"), stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber", explanation: "No." } }));
   try {

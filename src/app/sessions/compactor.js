@@ -27,6 +27,7 @@ import { billingForModel, contextWindowWithSourceFor, outputCeiling, priceCardFo
 import { parseModelSuffix } from "../../core/shaping.js";
 import { sliceRoom, normalizeTrimPolicy } from "../../core/trim.js";
 import { COMPACTION_AGENT_WAYS, COMPACTION_METHODS, COMPACTION_WRITERS, INSTANT_TOKENS, SHAPE_RANK } from "../../services/session-settings.js";
+import { summaryIdleMs } from "../../core/summary-clock.js";
 import { HISTORY_SHAPE } from "../../core/summary.js";
 import { SummaryRefusal } from "../../core/failure.js";
 import { compactionModelOf, compactionHead, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
@@ -230,10 +231,10 @@ export function summaryCallRoom({ window, ceiling, policy = {}, past = [] }) {
  * names. → the summary, and how its transcript was read in a note's words (`from`); or why none was written.
  * @param {any} memory
  * @param {{ gone: any[], model: string, window: number | null, ceiling: number, factor?: number | null, grow: boolean, start?: number,
- *   isTask?: ((text: string) => boolean) | null, chainId?: string | null, signal?: AbortSignal | null }} o
+ *   isTask?: ((text: string) => boolean) | null, inTurn?: boolean, chainId?: string | null, signal?: AbortSignal | null }} o
  * @returns {Promise<{ text: string, from: string } | { error: string }>}
  */
-export async function transcriptSummary(memory, { gone, model, window, ceiling, factor = null, grow, start = 0, isTask = null, chainId = null, signal = null }) {
+export async function transcriptSummary(memory, { gone, model, window, ceiling, factor = null, grow, start = 0, isTask = null, inTurn = false, chainId = null, signal = null }) {
   /** What one call over `transcript` weighs (compaction.js `summarize`, `summaryRequest`), asking for no thinking. @param {string} transcript */
   const weigh = (transcript) => estimateBodyTokens(summaryRequest(transcript), "conversation", factor);
   /** @type {ReturnType<typeof transcriptWithin>} */
@@ -246,7 +247,7 @@ export async function transcriptSummary(memory, { gone, model, window, ceiling, 
     reading = transcriptWithin(gone, limit, { start, grow, isTask });
     if (!reading) return { error: `their start and their earlier summaries alone do not fit one call of ${model} in its ${Number(window).toLocaleString()}-token window` };
     const room = window ? fittedMaxTokens({ window, request: weigh(reading.text), cap: ceiling, floor: 1 }) : null;
-    text = await summarize(memory, { transcript: reading.text, model, chainId, signal, maxTokens: room });
+    text = await summarize(memory, { transcript: reading.text, model, chainId, signal, inTurn, maxTokens: room });
   } catch (/** @type {any} */ e) {
     if (e instanceof SummaryRefusal) throw e;
     return { error: `${model} could not summarize them: ${e.message}` };
@@ -608,10 +609,10 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    * (compaction.js `readTurn`) from the start. `job` names the compaction each call is part of, and `onStep` hears where it is (§5.1
    * item 3).
    * @param {{ chain: any, list: any[], lead: string | null, whole: boolean, writer: Writer, window?: number | null, signal?: AbortSignal | null,
-   *   folded?: boolean, job?: string | null, onStep?: StepSink | null, transfer?: boolean, live?: LiveSummary | null }} o
+   *   folded?: boolean, job?: string | null, onStep?: StepSink | null, transfer?: boolean, live?: LiveSummary | null, inTurn?: boolean }} o
    * @returns {Promise<{ text: string, how: "fork" | "call" | "slices", model: string, calls?: number, folded?: true }>}
    */
-  async function writeSummary({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null, transfer = false, live = null }) {
+  async function writeSummary({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null, transfer = false, live = null, inTurn = !!live }) {
     const cfg = config.get();
     if (writer.fork && whole && live) {
       onStep?.({ message: `a fork of the running turn writes the earlier turns' summary (${writer.model})` });
@@ -624,7 +625,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       onStep?.({ message: `a fork of the session's own request writes the summary (${writer.model})` });
       const f = await subagents.forkCall(chain.id, FORK_SUMMARY_INSTRUCTION, {
         model: writer.model, signal, endsWith: last?.final ? textOfMessage(last.final) : null,
-        window: Number(window) || 0, minTokens: FORK_MIN_TOKENS, stream: true, textOnly: true, forkFor: "compaction", retry: !transfer, job,
+        window: Number(window) || 0, minTokens: FORK_MIN_TOKENS, stream: true, textOnly: true, forkFor: "compaction", retry: !transfer, job, ...(inTurn ? { idleMs: summaryIdleMs(speedOf?.(writer.model)) } : {}),
       });
       const text = f?.ok ? summaryOfReply(f.text) : "";
       if (text) return { text, how: "fork", model: writer.model };
@@ -649,11 +650,11 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       const messages = [...(lead ? summaryHead(lead) : []), ...list.flatMap((t) => readMessages(t, reads))];
       // The calls the pass expects to make, as the plan counted them: its progress says them of this total.
       const planned = Math.ceil(tokens / room.budget);
-      const r = await memory.sliceSummarize({ chainId: chain.id, messages, model: writer.model, windowTokens: room.window, signal, jobId: job, ...(live ? { inTurn: true } : {}), onProgress: (p) => onStep?.({ message: p.message, percent: p.percent, planned }) });
+      const r = await memory.sliceSummarize({ chainId: chain.id, messages, model: writer.model, windowTokens: room.window, signal, jobId: job, ...(inTurn ? { inTurn } : {}), onProgress: (p) => onStep?.({ message: p.message, percent: p.percent, planned }) });
       return { text: String(r.text || "").trim(), how: "slices", model: writer.model, calls: r.calls, ...as };
     }
     onStep?.({ message: `${writer.model} writes the summary in one call${folds ? ", from the turns with their tool calls folded" : ""}` });
-    return { text: await summarize(memory, { transcript: transcriptOf(pieces), model: writer.model, chainId: chain.id, signal, jobId: job, inTurn: !!live }), how: "call", model: writer.model, ...as };
+    return { text: await summarize(memory, { transcript: transcriptOf(pieces), model: writer.model, chainId: chain.id, signal, jobId: job, inTurn }), how: "call", model: writer.model, ...as };
   }
 
   /**
@@ -682,14 +683,14 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    * summary whose writer fails, falls silent or is let go gives way to fold, and without it one let go writes nothing
    * (the filament-agent plan's D6). `job` and `onStep` go to the summary's writer: its calls carry the job's id, and
    * it says its steps (HarnessV3-FailurePoints §5.1 item 3).
-   * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, held?: number | null, live?: LiveSummary | null, orFold?: boolean,
+   * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, held?: number | null, live?: LiveSummary | null, inTurn?: boolean, orFold?: boolean,
    *   trigger: "line" | "manual" | "resume", method?: string | null, signal?: AbortSignal | null, fallback?: boolean, skip?: AbortSignal | null,
    *   transfer?: ((model: string, self: boolean) => string | { message: string }) | null, guard?: (() => string | null) | null, root?: string | null, self?: SelfWriter | null, job?: string | null, onStep?: StepSink | null }} o
    * @returns {Promise<{ ok: true, method: Method, kind: string, id: number, fromTurn: number, toTurn: number, chars: number, before: number, after: number, model: string | null, how: string, note: string, learning: Learning | null, refusal?: SummaryRefusal["refusal"] }
    *   | { ok: false, method: Method | null, status: number, error: string, refusal?: SummaryRefusal["refusal"], covered?: true }>} `covered`: a fold asked where every turn is
    *   folded already
    */
-  async function run({ chain, doc, turns, compactions, sessionModel, window, measure, trigger, method = null, signal = null, fallback = false, skip = null, guard = null, transfer = null, root = null, held = null, live = null, orFold = false, self = null, job = null, onStep = null }) {
+  async function run({ chain, doc, turns, compactions, sessionModel, window, measure, trigger, method = null, signal = null, fallback = false, skip = null, guard = null, transfer = null, root = null, held = null, live = null, inTurn = !!live, orFold = false, self = null, job = null, onStep = null }) {
     // What the folder holds, read while the summary is written: the block after it says it.
     const reading = stillOpen?.refresh?.(chain.id) ?? null;
     const { plan: p, work } = await weigh({ chain, doc, turns, compactions, sessionModel, window, measure, root, held, live });
@@ -784,7 +785,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       if (self) onStep?.({ message: `${self.model} writes the summary of its own session` });
       w = self
         ? await selfSummary(self, writing)
-        : await writeSummary({ chain, list, lead: work.lead, whole: true, writer: /** @type {Writer} */ (writer), window: p.window, signal: writing, folded: work.folded, job, onStep, transfer: !!transfer, live });
+        : await writeSummary({ chain, list, lead: work.lead, whole: true, writer: /** @type {Writer} */ (writer), window: p.window, signal: writing, folded: work.folded, job, onStep, transfer: !!transfer, live, inTurn });
     } catch (/** @type {any} */ e) {
       if (signal?.aborted) return { ok: false, method: m, status: 409, error: "stopped before anything was written" };
       if (skip?.aborted) return letGo();

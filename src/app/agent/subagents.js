@@ -40,7 +40,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { createInternalCall } from "../internal-call.js";
+import { createInternalCall, summaryAttempt } from "../internal-call.js";
 import { CHAIN_HEADER } from "../../core/conversation.js";
 import { redactSecrets } from "../../core/redact.js";
 import { clip, cut, durationWords, keptWords, listed } from "../../core/text.js";
@@ -9220,13 +9220,13 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * for (`compaction`): Traffic lists it under that source rather than as the developer's sub-agent. `retry`: a
    * provider busy for a moment is tried again, as the loop's rounds are (HarnessV3-AtHome AH-F4), each wait logged and
    * `signal` ending it — the compactor's fork asks it; Enhance, a click the developer waits on, is tried once. `job`
-   * names the compaction the fork is part of, for its progress (HarnessV3-FailurePoints §5.1 item 3). The call has no
-   * clock (§4 A): `signal` ends it.
+   * names the compaction the fork is part of, for its progress (HarnessV3-FailurePoints §5.1 item 3). Only an
+   * in-turn compaction sets an idle limit per attempt.
    * @param {string} chainId @param {string} instruction
-   * @param {{ model?: string | null, signal?: AbortSignal | null, endsWith?: string | null, window?: number, minTokens?: number, stream?: boolean, textOnly?: boolean, forkFor?: "compaction" | null, retry?: boolean, job?: string | null, question?: CacheSnapshot | null, images?: import("../../core/media.js").SteerImage[] }} [o]
+   * @param {{ model?: string | null, signal?: AbortSignal | null, endsWith?: string | null, window?: number, minTokens?: number, stream?: boolean, textOnly?: boolean, forkFor?: "compaction" | null, retry?: boolean, idleMs?: number, job?: string | null, question?: CacheSnapshot | null, images?: import("../../core/media.js").SteerImage[] }} [o]
    * @returns {Promise<{ ok: true, text: string, usage: TokenUsage | null, requestId: string | null } | { ok: false, error: string } | null>}
    */
-  const forkCall = async (chainId, instruction, { model = null, signal = null, endsWith = null, window = 0, minTokens = 0, stream = false, textOnly = false, forkFor = null, retry = false, job = null, question = null, images = [] } = {}) => {
+  const forkCall = async (chainId, instruction, { model = null, signal = null, endsWith = null, window = 0, minTokens = 0, stream = false, textOnly = false, forkFor = null, retry = false, idleMs = 0, job = null, question = null, images = [] } = {}) => {
     const live = liveTurnOf(chainId);
     const liveSnap = question ? null : live?.cache?.() || null;
     const snap = liveSnap || chains.get(chainId)?.warm || null;
@@ -9260,7 +9260,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         () => {
           sentAt = now();
           const headers = { ...source.headers, ...(question ? { "x-filament-fork": "btw" } : forkFor ? { "x-filament-fork": forkFor } : {}), ...(job ? { "x-filament-job": job } : {}) };
-          return post({ body, headers, signal, ...(question ? { reservedUpstream: question.parent?.upstream, forkSettings: question.parent?.settings } : {}), ...(stream ? { onDelta: () => {} } : {}) });
+          const request = { body, headers, signal, ...(question ? { reservedUpstream: question.parent?.upstream, forkSettings: question.parent?.settings } : {}), ...(stream ? { onDelta: () => {} } : {}) };
+          return idleMs > 0 ? summaryAttempt(post, request, idleMs) : post(request);
         },
         { tries: retry ? RETRY_TRIES : 1, signal, onWait: (w) => (w ? log("info", `subagents: the ${forkFor ? `${forkFor} ` : ""}fork of ${chainId}: ${w.words}`) : undefined) },
       );

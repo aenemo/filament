@@ -17,7 +17,8 @@ import { createSseDataReader, lineDroppedWords } from "../core/wire/sse.js";
 import { createAnthropicFold } from "../core/wire/anthropic-fold.js";
 import { callWaits } from "../services/call-waits.js";
 import { houseAuth } from "../services/house.js";
-import { loopbackPost } from "../services/loopback.js";
+import { withSummaryClock } from "../core/summary-clock.js";
+import { loopbackPost, readAll } from "../services/loopback.js";
 import { STREAM_ERROR_STATUS, retryAfterSeconds } from "../core/retry.js";
 import { selfAddress } from "../services/config/store.js";
 import { mediaWithin, sizeWords } from "./pipeline/dispatch/pdfs.js";
@@ -141,8 +142,10 @@ export function createInternalCall({ config, log, selfBase = () => selfAddress(c
       const told = { upstream, retryAfter: retryAfterSeconds(r.headers), shouldRetry: should === "true" ? true : should === "false" ? false : null, ...(sent ? { sent } : {}), ...(within.notes.length ? { notes: within.notes } : {}), ...(failedBefore.length ? { failedBefore: failedBefore.slice() } : {}) };
       // A reply that is not SSE (an upstream that answered JSON, an error) is read as JSON, so a loop never depends on
       // streaming to finish.
-      if (!onDelta || !String(r.headers.get("content-type") || "").includes("text/event-stream") || !r.body)
-        return { ok: r.ok, status: r.status, json: await r.json().catch(() => null), id, ...told };
+      if (!onDelta || !String(r.headers.get("content-type") || "").includes("text/event-stream") || !r.body) {
+        const reply = onBytes ? readAll(r, onBytes).then(text => JSON.parse(text)) : r.json();
+        return { ok: r.ok, status: r.status, json: await reply.catch(() => null), id, ...told };
+      }
       // The reply is folded as its events come, each parsed once: a sub-agent's call streams its whole run, and keeping
       // the stream's text to parse again at the end was a second copy and a second parse of all of it.
       const fold = createAnthropicFold();
@@ -205,4 +208,13 @@ export function createInternalCall({ config, log, selfBase = () => selfAddress(c
       unlisten();
     }
   };
+}
+
+/** One attempt owns its clock. Retry waits live outside it.
+ * @param {(args: InternalCallArgs) => Promise<InternalCallResult>} post @param {InternalCallArgs} args @param {number} idleMs */
+export function summaryAttempt(post, args, idleMs) {
+  return withSummaryClock(args.signal || null, (signal, onBytes, waiting) => post({
+    ...args, signal, onBytes,
+    onQueue: news => { waiting(!!news); args.onQueue?.(news); },
+  }), idleMs);
 }
