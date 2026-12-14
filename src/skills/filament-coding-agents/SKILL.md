@@ -39,11 +39,10 @@ Filament runs coding agents such as Claude Code and Codex. Use the `filament` co
   2.0) or **No, drop the plan**.
 - Context: Claude Code and Codex report how full it is after every step; Grok Build / Cursor reports exact tokens per
   model at each turn's end and each model's window, and the meter counts its fill.
-- Grok Build / Cursor's plan (2.0 or later) shows in Library › Accounts & limits: its weekly (or monthly) window and
-  reset, its pay-as-you-go spend and the plan's name, from grok's own `grok usage --json`, run with the account's
-  variables (an added account's `GROK_HOME` reads its own) after a turn once due and at **Check now**; each run starts
-  and stops Grok's background service itself. Nobody signed in, a team's limits, an xAI API key or endpoint of your
-  own, and a 1.x are said on the card in the place of the windows and the spend.
+- **Library › Accounts & limits** shows Grok Build / Cursor 2.0+ weekly or monthly usage and reset,
+  pay-as-you-go spend and plan. When due after a turn or at **Check now**, `grok usage --json` uses
+  that account’s `GROK_HOME` and starts and stops Grok’s service. The card explains missing meters
+  for signed-out, team-managed, xAI key, custom endpoint or 1.x accounts.
 - A subscription (Claude Pro/Max, ChatGPT Plus/Pro/Team) works only through its own agent: sign the agent in and use
   `claude-code/…` or `codex/…`. A pay-per-token API key goes on a provider instead (skill **filament-proxy**).
 - Effort: Claude Code's effort option, Codex's `-<effort>` suffix (`codex/<model>-high`), Grok Build's session option
@@ -134,6 +133,8 @@ name and stays: `agents off <id>` turns it off.
   minutes on open or via **Check all** or ↻. The sidebar shows availability (*3/4*), red at zero.
 - **Set order** or `filament agents order <id>`, then choose **Automatic** in a chat. Manual picks clear it.
   Only the person can approve charges. For order edits and limits load **filament-proxy**.
+  After work hits a limit, check `filament chats recovery <id> --json`. Wait while busy, verify the
+  result of any continuation, then ask only for work still outstanding. Never replay the original request.
 
 ## Codex speed
 

@@ -860,12 +860,13 @@ export const COMMANDS = [
   },
   {
     name: "chats",
-    usage: "chats [archived] | chats search <words> | chats show <id> | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
+    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
     summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename or detach it",
     more: [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
       "filament chats show <id>           check an active chat’s project, folder and move receipt",
+      "filament chats recovery <id>       check for an account interruption or continuation on the latest turn",
       "filament chats projects            list registered projects by id, name and folder",
       "filament chats stop <id> [--force] stops the turn that runs there, as its Stop does (--force: Force stop)",
       "filament chats archive <id>        hides it from the list, as Archive does: a thread's own folder put away, its branch kept",
@@ -888,6 +889,22 @@ export const COMMANDS = [
       const { client } = await ready(r);
       const [sub = "", id, ...rest] = r.words;
       if (sub === "workers") return chatWorkers(r, client, need(id, WORKER_USAGE));
+      if (sub === "recovery") {
+        if (rest.length) throw new CliError("usage: filament chats recovery <id>", EXIT.usage);
+        await chatRow(client, need(id, "chats recovery <id>"));
+        const { turns } = await client.get(`/sessions/${encodeURIComponent(id)}/transcript?limit=2&work=0`);
+        const last = turns.at(-1);
+        const source = last?.accountRecoveryOf != null && !last.accountRecovery
+          ? turns.find((t) => t.turnId === last.accountRecoveryOf) : last;
+        const recovery = source?.accountRecovery || null;
+        const busy = !!(await chatActivity(client, id));
+        if (json(r, { id, busy, turn: last?.n ?? null, source: recovery ? source.n : null, recovery })) return;
+        if (busy) r.out("This chat is busy. Check again when it is idle.");
+        if (!recovery) r.out("No account interruption recorded for the latest turn.");
+        else if (recovery.state === "continued") r.out(`Continued on ${recovery.to} in turn ${recovery.turn}. Review the result before sending anything else.`);
+        else r.out(`Paused on ${recovery.from}. ${recovery.reason} Check the work before sending only what remains.`);
+        return;
+      }
       if (sub === "show") {
         if (rest.length) throw new CliError("usage: filament chats show <id>", EXIT.usage);
         const { row, project, outsideId } = await chatRow(client, need(id, "chats show <id>"));
@@ -1101,6 +1118,7 @@ export const COMMANDS = [
       let open = false;
       /** @type {string | null} */
       let failed = null;
+      let interrupted = false;
       /** What the agent asks the person, where its turn waits for them and no one is at a terminal here. @type {string | null} */
       let asked = null;
       /** The asks answered here, each once. @type {Set<string>} */
@@ -1185,7 +1203,10 @@ export const COMMANDS = [
                     broke ??= e;
                     stop.abort();
                   });
-            } else if (type === "error") failed = String(d?.error?.message || "the turn failed");
+            } else if (type === "error") {
+              failed = String(d?.error?.message || "the turn failed");
+              interrupted = !!d?.error?.accountRecovery;
+            }
             // The reply is whole: a run that waits on a question stays open — the CLI does not.
             else if (type === "message_stop") setTimeout(() => stop.abort(), 300).unref?.();
           }, { signal: stop.signal, idleMs: r.quietMs ?? QUIET_MS })
@@ -1214,7 +1235,8 @@ export const COMMANDS = [
       }
       if (said && open) r.write("\n");
       if (r.signal?.aborted) throw new CliError(`Stopped watching: the turn goes on in Filament (chat ${id}).`, EXIT.interrupted);
-      r.err(`(chat ${id} — filament chat --chat ${id} <message> goes on with it)`);
+      if (interrupted) r.err(`Work started. Check filament chats recovery ${id} before sending anything else. Do not repeat the original request.`);
+      else r.err(`(chat ${id} — filament chat --chat ${id} <message> goes on with it)`);
       if (asked) {
         // Named by its id, and the route that answers it: a script, or an agent that ran the command, answers it there.
         const list = (await waiting()) || [];

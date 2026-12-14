@@ -662,6 +662,25 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     }
   });
 
+  test("an account interruption points to the receipt before another message", async () => {
+    const f = await fakeFilament({
+      "POST /sessions/c1/turns": (_b, res) => {
+        const error = { message: "Plan limit", accountRecovery: { state: "paused", from: "work" } };
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(`event: error\ndata: ${JSON.stringify({ type: "error", error })}\n\n`);
+      },
+    });
+    try {
+      const r = await run(f.dir, ["chat", "--chat", "c1", "edit"]);
+      assert.equal(r.code, EXIT.failed);
+      assert.match(r.err.join("\n"), /filament chats recovery c1/);
+      assert.doesNotMatch(r.err.join("\n"), /goes on with it/);
+      assert.equal(f.came.filter((c) => c.path.endsWith("/turns")).length, 1);
+    } finally {
+      await f.close();
+    }
+  });
+
   // (fails before: yes — the sv-live hunt's: a stream that dropped mid-reply ended the command in the network's bare words,
   // "terminated", and never said the turn goes on there)
   test("chat: a stream that drops mid-reply says the turn goes on in Filament, and how to go on with it", async () => {

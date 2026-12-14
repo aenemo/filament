@@ -84,6 +84,35 @@ describe("filament chats, against a running Filament", () => {
   /** A chat's line of the list. @param {string} said @param {string} id */
   const lineOf = (said, id) => said.split("\n").find((l) => l.startsWith(`${id} `)) || "";
 
+  test("account recovery lookup follows a continuation without printing messages or starting work", async () => {
+    const { id } = chat("Recovery");
+    const command = ["chats", "recovery", id];
+    const receipt = async () => {
+      const result = await run([...command, "--json"]);
+      assert.equal(result.code, EXIT.ok, result.text);
+      assert.doesNotMatch(result.text, /violet/);
+      return JSON.parse(result.out.join("\n"));
+    };
+    assert.equal((await receipt()).recovery, null);
+    const archive = /** @type {any} */ (shim.app).memory.archive;
+    const userMessage = { role: "user", content: "violet" };
+    const first = archive.beginTurn(id, { userMessage });
+    const paused = { state: "paused", from: "personal", tools: 1, reason: "Check the edits." };
+    archive.mergeTurnMeta(first.turnId, { accountRecovery: paused });
+    assert.deepEqual((await receipt()).recovery, paused);
+    assert.match((await run(command)).text, /Paused.*personal.*Check the edits/);
+    const next = archive.beginTurn(id, { userMessage: { role: "user", content: "continue the violet task" }, by: "recovery" });
+    archive.mergeTurnMeta(next.turnId, { accountRecoveryOf: first.turnId });
+    archive.finishTurn(next.turnId, { finalMessage: { role: "assistant", content: "violet" } });
+    archive.mergeTurnMeta(first.turnId, { accountRecovery: { ...paused, state: "continued", to: "work", turn: 2, reason: "" } });
+    assert.equal((await receipt()).recovery.to, "work");
+    assert.match((await run(command)).text, /Continued on work in turn 2/);
+    assert.equal(archive.turnBodies(id).length, 2);
+    archive.beginTurn(id, { userMessage });
+    assert.equal((await receipt()).recovery, null);
+    assert.equal((await run([...command, "again"])).code, EXIT.usage);
+  });
+
   test("chats search passes complete phrases to the same search as Ctrl+K", async () => {
     const named = chat("Command & control");
     const body = chat("Session with a matching turn");

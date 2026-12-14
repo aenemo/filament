@@ -136,8 +136,9 @@ A coding agent's account is under Settings › Coding agents instead, and every 
   readings in **Accounts & limits**. After restart, a new chat turn must confirm the account. Workers
   cannot inherit paid approval. Respect explicit worker choices and the paired machine’s own settings.
 - **Switch to** can repeat the message. After work, the optional `model.accountRecovery` permits one
-  new turn after a confirmed plan limit if Filament can verify the work. Check the original turn’s
-  status first. If paused, review effects and send only the remaining task in a new message.
+  new turn after a confirmed plan limit if Filament can verify the work. Check the latest turn with
+  `filament chats recovery <id> --json`. Wait while busy. Review any continuation and the actual edits.
+  If paused, send only the remaining task in a new message with the person’s approval.
 
 ## When a provider fails
 

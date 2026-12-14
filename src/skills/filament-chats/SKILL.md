@@ -22,14 +22,12 @@ transcript and the chat's settings.
 
 ## The left bar
 
-- **New chat** at the top. **Now**: **Needs you** (asks, cards, errors, failed agents), **Working** (each running chat,
-  its round, its agents), **Done** (the newest three, **Earlier**, **Clear**). Alt+N opens the first that needs you.
-  Rows only open things: nothing in the bar answers or sends. A row wears its maker's mark on a tile in the maker's
-  colour; each agent at work for the chat has its own small turning mark on a line under it. A chat and its threads
-  are one group: its threads one step in under its row, the group under the highest of them, counted once; those
-  finished and seen fold into one line after the rest (*12 finished*), which a press opens and folds. Now's head
-  folds it (kept across reloads): folded, it says how many need you and every chat stays in its project with its mark.
-  With nothing running or waiting it is one line ("Nothing running · 2 finished today").
+- **New chat** is at the top. **Now** groups **Needs you** (asks, cards, errors, failed agents), **Working**
+  (running chats, rounds and agents) and **Done** (latest three, **Earlier**, **Clear**). Alt+N opens the
+  first needing you. Rows only open items. Each shows its maker's mark and colour, with spinning marks
+  for active agents. Chats and indented threads count once at their highest priority. Click *12 finished*
+  to expand seen threads. Collapse **Now** to a count that survives reloads. Chats keep their project
+  marks. When idle it reads “Nothing running · 2 finished today”.
 - **Pinned**, then **Projects** (the **+** adds one; the filter groups by project or time: *Now on top*, *Show
   archived*, *Rounds and agents*). A chat's row leads with the mark of the maker whose model answered it (no known
   model: the chat glyph; a maker with no mark: its first letter in a frame; a Claude model: Claude's spark), each in
@@ -169,6 +167,9 @@ run inside the draft.
 - `/subagent <task>` (`model=`, `may=`, `start=ask|job|review|catchup`, `as=<tag>`…), `/subagent list|stop|apply <id>`;
   `/btw <question>` asks a read-only fork of this chat on the same model and effort. Its answer stays in Agents.
   If the fork is unavailable the draft comes back. The CLI uses `filament chat --chat <id> "/btw <question>"`.
+- After a limit interrupts work, check `filament chats recovery <id> --json`. Wait if busy. Review the last
+  turn, any continuation and the actual edits. A missing receipt cannot prove nothing ran. On request,
+  send only unfinished work with `filament chat --chat <id> "<remaining task>"`.
 - `/set <path> <value>`, `/unset <path>`, `/settings [all|prefix]`: this chat's own layer.
 - `/set model.meta <tag>`, `/unset model.meta` (skills **filament-orchestrators**, **filament-agents**); `/graph`,
   `/plan [words]`, `/workflow <words>`.
