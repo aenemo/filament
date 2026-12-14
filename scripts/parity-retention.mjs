@@ -1,4 +1,42 @@
 // @ts-check
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { versionOrder } from "../src/core/parity/traits.js";
+
+// Prefer an item the agent discards. A bounded prompt history needs a new seat at each compaction.
+export function memoryChannel(traits) {
+  const seen = traits["compaction.channels"]?.value;
+  const drops = item => !!item?.before?.length && item.after?.length === 0;
+  if (drops(seen?.developer)) return "developer";
+  if (drops(seen?.prompt)) return "prompt";
+  if (drops(seen?.hook)) return "hook";
+  if (seen?.prompt?.whole && traits["compaction.promptEnds"]?.value) return "renew";
+  return null;
+}
+
+export const CHANNELS = new URL("../src/core/memory-channels-probed.js", import.meta.url);
+
+export function channelSource() {
+  const dir = new URL("../test/fixtures/agent-traits/", import.meta.url);
+  const table = {};
+  for (const name of readdirSync(dir).filter(n => n.endsWith(".json")).sort()) {
+    const { agent, version, traits } = JSON.parse(readFileSync(new URL(name, dir), "utf8"));
+    const channel = memoryChannel(traits);
+    if (channel) (table[agent] ||= []).push({ version, channel });
+  }
+  for (const rows of Object.values(table)) rows.sort((a, b) => versionOrder(a.version, b.version));
+  return `// @ts-check
+// From the compaction captures in test/fixtures/agent-traits via node scripts/parity-retention.mjs --write.
+/** @type {Readonly<Record<string, readonly { version: string, channel: "developer" | "prompt" | "hook" | "renew" }[]>>} */
+export const MEMORY_CHANNELS = Object.freeze(${JSON.stringify(table, null, 2)});
+`;
+}
+
+export function writeChannels() {
+  writeFileSync(CHANNELS, channelSource());
+}
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes("--write")) writeChannels();
+
 // Distinct from the synthetic summary and the next prompt. No part of a captured request is kept.
 export const marks = Object.freeze({
   system: "PROBE-SEAT-81B4", prompt: "PROBE-REQUEST-23C7", developer: "PROBE-BESIDE-A741",

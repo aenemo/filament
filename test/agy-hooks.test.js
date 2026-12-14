@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { createServer } from "node:http";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { FIXTURES, anthropicReply, copyFakeAcp, fakeUpstream, parseSse, startApp } from "./helpers/app.js";
 import { removeDirs, scaledMs, until } from "./helpers/wait.js";
@@ -646,6 +646,45 @@ describe("Antigravity's hooks folder as its session opens again", () => {
       }
     });
   }
+});
+
+test("repository status reaches Antigravity only on the first PreInvocation at a head", async t => {
+  const root = mkdtempSync(join(tmpdir(), "filament-agy-repo-"));
+  const cwd = join(root, "project");
+  const seen = join(root, "seen.jsonl"), prompts = join(root, "prompts.jsonl"), calls = join(root, "calls.jsonl");
+  mkdirSync(cwd);
+  const git = (/** @type {string[]} */ args) => execFileSync("git", args, { cwd, windowsHide: true });
+  git(["init", "-q", "-b", "main"]);
+  git(["-c", "user.name=Test", "-c", "user.email=test", "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-qm", "example"]);
+  const writer = await fakeUpstream(() => anthropicReply("Summary of the project."));
+  const shim = await startApp({ memory: true, configure: cfg => {
+    cfg.memory.autopilot = { enabled: true };
+    const env = { FAKE_ACP_AGY: "1", FAKE_ACP_AGY_VERSION: "1.5.29", FAKE_ACP_AGY_STEER: "1", FAKE_ACP_AGY_HOOKS: "1",
+      FAKE_ACP_SESSION_CAPS: "additionalDirectories,close,list,resume", FAKE_ACP_LOG: prompts, FAKE_ACP_SEEN: seen, FAKE_ACP_CALLS: calls };
+    cfg.upstreams = [{ id: "agycli", name: "Antigravity", type: "acp", acp: { command: programNamed(root, "agy"), args: [], env, cwdDefault: cwd, permissions: "allow-all", hints: false } }];
+    cfg.upstreams.push({ id: "writer", name: "writer", type: "anthropic", baseUrl: writer.url, apiKey: "s", enabled: true });
+    cfg.routes = [{ match: "agycli/*", upstream: "agycli", upstreamModel: "{1}", enabled: true }];
+    cfg.routes.push({ match: "m-1", upstream: "writer", upstreamModel: "{model}", enabled: true });
+    cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
+  } });
+  t.after(async () => { await shim.stop(); await writer.close(); await removeDirs(root); });
+  const chat = await shim.post("/api/sessions", { cwd, model: "agycli/gemini-3.8-flash-high", settings: { context: { compaction: { model: "m-1" } } } });
+  assert.equal(chat.status, 200, await chat.clone().text());
+  const path = "/api/sessions/" + (await chat.json()).id;
+  const send = async (/** @type {string} */ content) => {
+    const res = await shim.post(path + "/turns", { content, stream: false });
+    assert.equal(res.status, 200, await res.text());
+  };
+  const count = () => lines(seen).filter(e => e.what === "hook" && e.event === "PreInvocation" && e.text.includes("Where things stand")).length;
+  await send("Read the project. " + "words ".repeat(2400));
+  assert.equal(count(), 1);
+  await send("Carry on.");
+  assert.equal(count(), 1);
+  const fold = await shim.post(path + "/compact", { method: "summary" });
+  assert.equal(fold.status, 200, await fold.text());
+  await send("Read the project again.");
+  assert.equal(count(), 2);
+  for (const file of [prompts, calls]) assert.ok(!JSON.stringify(lines(file)).includes("Where things stand"));
 });
 
 // Antigravity's hooks before its model calls and as its turn would end carry Filament's words (t-agy-turn-hooks), as

@@ -368,10 +368,10 @@ function goneOf(kind) {
  *   ownArtifacts?: { tool: string, shownIn: string } | null,
  *   care?: boolean, environment?: string | null, date?: string | null,
  *   own?: Omit<import("../adapters/agents/context.js").OwnReading, "at" | "count"> | null,
- *   briefing?: string | null, goal?: string | null, hooksSaid?: string }} o
+ *   briefing?: string | null, briefingIdentity?: string | null, goal?: string | null, hooksSaid?: string }} o
  * @returns {AgentContext}
  */
-export function agentContext({ format, body, graph, trailer = false, edits = false, role = null, roleGone = null, launch = null, parallel = false, moved = null, servers = null, skills = null, instructions = null, own = null, work = null, ask = null, asks = false, wakes = null, ownArtifacts = null, care = false, environment = null, date = null, briefing = null, goal = null, hooksSaid = "" }) {
+export function agentContext({ format, body, graph, trailer = false, edits = false, role = null, roleGone = null, launch = null, parallel = false, moved = null, servers = null, skills = null, instructions = null, own = null, work = null, ask = null, asks = false, wakes = null, ownArtifacts = null, care = false, environment = null, date = null, briefing = null, briefingIdentity = null, goal = null, hooksSaid = "" }) {
   const lifted = liftMemoryBlocks(format, body);
   /** @type {[string, string][]} */
   const inForce = [];
@@ -389,7 +389,7 @@ export function agentContext({ format, body, graph, trailer = false, edits = fal
     ...(work === "main" && asks && !ask ? [askBlock()] : []),
     ...(work && ownArtifacts ? [ownArtifactsBlock(ownArtifacts)] : []),
     ...(work && care ? [careBlock(work)] : []),
-    ...system.map((b) => ({ id: b.kind, text: memoryBlock(b.kind, b.text), gone: goneOf(b.kind), ...(b.kind === GOAL_BLOCK_KIND ? { steers: true } : {}), ...(b.kind === BRIEFING_BLOCK_KIND ? { seated: true } : {}) })),
+    ...system.map((b) => ({ id: b.kind, text: memoryBlock(b.kind, b.text), gone: goneOf(b.kind), ...(b.kind === GOAL_BLOCK_KIND ? { steers: true } : {}), ...(b.kind === BRIEFING_BLOCK_KIND ? { seated: true, ...(briefingIdentity ? { identity: briefingIdentity } : {}) } : {}) })),
   ];
   if (graph) standing.push({ id: GRAPH_TOOL, text: `<filament-context kind="tasks">\n${CODER_GRAPH_TEXT}\n</filament-context>`, gone: GRAPH_GONE, tool: GRAPH_TOOL });
   if (graph && parallel && launch) standing.push({ id: PARALLEL_BLOCK, text: `<filament-context kind="parallel">\n${CODER_PARALLEL_TEXT}\n</filament-context>`, gone: PARALLEL_GONE, tool: GRAPH_TOOL });

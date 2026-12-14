@@ -1,4 +1,6 @@
 // @ts-check
+import { recordAt } from "./parity/traits.js";
+import { MEMORY_CHANNELS } from "./memory-channels-probed.js";
 // What Filament knows about its destinations before asking them, as data. The coding agents it can drive (over ACP, or
 // Codex over its app-server): how each is started, its modes and their aliases, how to log in and install it, the guide
 // text the dashboard shows, and the upstream and route a fresh install seeds for it. Settings → Coding agents offers
@@ -950,6 +952,12 @@ function currentAgent(u) {
   const cmd = programName(u);
   if (known) return !(known.formerPrograms || []).some((n) => n.toLowerCase() === cmd) ? known : null;
   return (u?.type || "acp") === "acp" ? PROBED_AGENTS.find((p) => p.program === cmd) || null : null;
+}
+
+/** The newest measured channel at this version. @param {any} upstream @param {string} [version] */
+export function memoryChannelFor(upstream, version) {
+  const agent = currentAgent(upstream);
+  return agent ? recordAt(MEMORY_CHANNELS[agent.id] || [], version)?.channel ?? null : null;
 }
 /**
  * What an account with a folder of its own starts with beside the folder's variable (`folderEnv`); none for any other.

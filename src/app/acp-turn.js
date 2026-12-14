@@ -61,7 +61,7 @@ import { browserOffered } from "./agent/browser-tool.js";
 import { spaceProjectOf } from "./agent/space.js";
 import { SKILL_TOOL_NAME, agentSkillFolders, loadSkills, skillsForAgent } from "./agent/skills.js";
 import { folderInstructions, instructionsBlock, ownPin, ownReads } from "./agent/instructions.js";
-import { agentFollowsInTurn, agentKey, agentLaunchEnv, agentOwnArtifacts, agentOwnAsk, agentOwnContext, agentOwnEditTrims, agentOwnInstructions, agentOwnWakes, agentServedAsk, ownArtifactIn } from "../core/catalogues.js";
+import { agentFollowsInTurn, agentKey, agentLaunchEnv, memoryChannelFor, agentOwnArtifacts, agentOwnAsk, agentOwnContext, agentOwnEditTrims, agentOwnInstructions, agentOwnWakes, agentServedAsk, ownArtifactIn } from "../core/catalogues.js";
 import { coderEnvironmentText, createEnvironmentKeeper } from "./agent/environment.js";
 import { dateToSay } from "../core/date-words.js";
 import { agentEnv, serverEnvOf } from "../adapters/agents/agent-process.js";
@@ -863,10 +863,17 @@ export function createAcpTurn(deps) {
       servers: mem?.sit?.composed && !ownCall && !fenced && !(host?.card?.toolsOff || []).includes("mcp") && Array.isArray(mem?.sit?.settings?.plugins?.mcp) ? mem.sit.settings.plugins.mcp : null,
       skills: agentSkills,
       briefing: mem?.prep?.briefingInForce ?? null,
+      briefingIdentity: mem?.prep?.briefingIdentity,
       goal: mem?.prep?.goalInForce ?? null,
       // What the plugins' session-start hooks said at the chat's start (k8, SS-24): the chat's agent's, as the loop's.
       hooksSaid: !host && !ownCall && mem?.sit?.composed && memChain ? startSaidOf(mem.sit.settings, memory.archive?.metaOf?.(memChain, ["hooksSaid"])?.hooksSaid) : "",
     });
+    // Antigravity retains parts of the prompt across compaction. Its PreInvocation hook is transient.
+    let repoAtInvocation = "";
+    if (memoryChannelFor(upstream, deps.agentProfile?.(upstream.id)?.agent?.version) === "hook") {
+      repoAtInvocation = context.prompt.filter(b => b.id === "repo").map(b => b.text).join("\n\n");
+      context.prompt = context.prompt.filter(b => b.id !== "repo");
+    }
     // The envelopes still sealed (HarnessV4_Envelopes_Plan case 12, EN-D6): the turn's first prompt carries a line each
     // after the developer's words — none opened for it — where its session was given the envelope tool; its later
     // prompts go without, as what they carry opens them or says them.
@@ -1966,7 +1973,15 @@ export function createAcpTurn(deps) {
         // that prompt was just written, with all Filament had for it, before its model read it: it carries nothing —
         // what came since goes with the next hook — and marks nothing read, which its first word or call does
         // (`reachedNow`), so what the prompt named is never said twice, and a prompt whose model call failed is said again.
-        if (event === "PreInvocation") return payload?.invocationNum === 0 ? {} : ((await hookSaid("PostToolUse", {}, o)) ?? {});
+        if (event === "PreInvocation") {
+          const said = payload?.invocationNum === 0 ? null : await hookSaid("PostToolUse", {}, o);
+          if (!repoAtInvocation) return said ?? {};
+          const text = repoAtInvocation;
+          repoAtInvocation = "";
+          if (o?.sent) void o.sent.then(ok => { if (!ok) repoAtInvocation = text; });
+          const more = said?.hookSpecificOutput?.additionalContext;
+          return { hookSpecificOutput: { additionalContext: more ? text + "\n\n" + more : text } };
+        }
         // Before it compacts its context, the person's pre-compact hooks run (k8), as the loop runs them before it folds
         // its work: told, never a block — it compacts once they ran, its summary asked what every summary of Filament's
         // is, which the door says over this answer (http/agent-hooks.js `carryOn`, k7).

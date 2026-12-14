@@ -856,6 +856,7 @@ export const COMMANDS = [
       const models = (await client.get("/memory/models")).models || {};
       if (json(r, { enabled: !!st.enabled, engine: st.engine?.state || null, learnsWith: st.enabled && models.now || null, from: models.from || null, summarizer: models.summarizer || null, whyNone: models.whyNone || null })) return;
       r.out(st.enabled ? `Memory is on${st.engine?.state ? ` (its engine: ${st.engine.state})` : ""}. ${learningWords(models)}` : learningWords({ ...models, enabled: false }));
+      if (st.enabled) r.out("The native loop keeps its briefing across compaction when standing memory is unchanged. Git status accompanies the first message at the start and after compaction.");
     },
   },
   {

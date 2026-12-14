@@ -29,6 +29,7 @@ import { isList } from "../../core/lists.js";
  * @property {boolean} [steers]  a standing block's: it says who the agent runs as or what the chat lets it do (its role,
  *   the chat's mode), so it comes back right after the agent's own compaction took it, in the turn that compacted, not
  *   only with its next prompt (`steeringAgain`)
+ * @property {string} [identity]  the standing memory in a seated briefing, independent of its rendering
  * @property {boolean} [seated]  a standing block's: the session holds one of it, the one it was last given whole (memory's
  *   briefing). A change of its text is never said beside the one the session holds: it takes its place the next time
  *   the session's system channel is given the context, or the session has none of it left (`contextUpdate`)
@@ -130,8 +131,10 @@ export const PROMPT_AGAIN_HEAD = "Filament's context that went with the message 
 
 /** @param {string} text */
 const hashOf = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+/** @param {ContextBlock} b */
+const blockHash = (b) => hashOf((b.seated && b.identity) || b.text);
 /** @param {ContextBlock} b @returns {Had} */
-export const contextFingerprint = (b) => ({ hash: hashOf(b.text), gone: String(b.gone || `No longer in force: ${b.id}.`), ...(b.steers ? { steers: /** @type {const} */ (true) } : {}) });
+export const contextFingerprint = (b) => ({ hash: blockHash(b), gone: String(b.gone || `No longer in force: ${b.id}.`), ...(b.steers ? { steers: /** @type {const} */ (true) } : {}) });
 
 /** A session that has none of the context yet. @returns {ContextState} */
 export const contextState = () => ({ sys: {}, said: {} });
@@ -298,7 +301,7 @@ export function compacted(state) {
 export function steeringAgain(state, blocks, update = null) {
   if (!state.anew) return null;
   const known = { ...state.sys, ...state.said };
-  const back = blocks.filter((b) => b.steers && known[b.id]?.hash !== hashOf(b.text));
+  const back = blocks.filter((b) => b.steers && known[b.id]?.hash !== blockHash(b));
   const gone = Object.entries(state.left || {}).filter(([id, l]) => l.steers && !l.said && !(id in known) && !blocks.some((b) => b.id === id));
   const leaving = (update?.removed || []).filter((id) => state.sys[id]?.steers && !state.left?.[id]?.said);
   if (!back.length && !gone.length && !leaving.length) return null;
@@ -338,7 +341,7 @@ export function agentCompacted(conv) {
  */
 export function contextUpdate(state, blocks) {
   const known = { ...state.sys, ...state.said };
-  const added = blocks.filter((b) => (b.seated && known[b.id] ? false : known[b.id]?.hash !== hashOf(b.text)));
+  const added = blocks.filter((b) => (b.seated && known[b.id] ? false : known[b.id]?.hash !== blockHash(b)));
   const left = Object.entries(state.left || {}).filter(([id, l]) => !l.said && !(id in known) && !blocks.some((b) => b.id === id));
   const removed = [...Object.keys(known).filter((id) => !blocks.some((b) => b.id === id)), ...left.map(([id]) => id)];
   if (!added.length && !removed.length) return null;

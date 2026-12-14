@@ -1888,10 +1888,10 @@ export class Archive {
         cwd: cwd || p.cwd || undefined, from: undefined, alwaysRun: undefined, environment: undefined,
         instructionsRead: undefined, instructionsTold: undefined, hooksStarted: undefined, hooksSaid: undefined,
         mcpSeen: undefined, mcpWeight: undefined, agentPlugins: undefined,
-        briefingHead: undefined, briefingSeat: undefined, briefingTries: undefined, briefingIds: undefined, briefingListed: undefined,
+        briefingHead: undefined, briefingSeat: undefined, briefingTries: undefined, briefingIds: undefined, briefingListed: undefined, briefingIdentity: undefined,
       });
       // The new project's briefing and suggestions replace the old ones. Keep explicit loads, tool results and the goal.
-      this.#q("DELETE FROM blocks WHERE chain_id = ? AND kind IN ('briefing', 'turn', 'rule')").run(ch.id);
+      this.#q("DELETE FROM blocks WHERE chain_id = ? AND kind IN ('briefing', 'repo', 'turn', 'rule')").run(ch.id);
       for (const r of was) {
         this.#q("UPDATE items SET project_id = ?, updated_at = ? WHERE id = ?").run(p.id, stamp, r.id);
         this.#itemEvent(Number(r.id), "moved", { by: "owner", reason: "its session was moved to another project", detail: { from: ch.project_id, to: p.id, session: ch.id } });
@@ -1964,6 +1964,7 @@ export class Archive {
         noLearn: srcMeta.noLearn,
         namedApart: srcMeta.namedApart || firstApart || undefined,
         briefingIds: srcMeta.briefingIds,
+        briefingIdentity: srcMeta.briefingIdentity,
         briefingListed: srcMeta.briefingListed,
         briefingTries: srcMeta.briefingTries,
         learnedThrough: learnedThrough || undefined,

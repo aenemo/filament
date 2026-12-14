@@ -472,13 +472,13 @@ test("the new project supplies its permissions, tools, hook and instruction file
   });
   const stale = {
     hooksStarted: true, hooksSaid: ["old hook"], instructionsRead: { root: old }, instructionsTold: { head: 1 },
-    briefingSeat: { main: {} }, briefingHead: 1, briefingIds: ["1"], briefingListed: ["2"], briefingTries: 1,
+    briefingSeat: { main: {} }, briefingHead: 1, briefingIds: ["1"], briefingListed: ["2"], briefingTries: 1, briefingIdentity: "old",
     environment: { root: old }, mcpSeen: ["old"], mcpWeight: [{ key: "old" }], agentPlugins: { agent: "old" },
     alwaysRun: [{ folder: old }], from: { space: "there" },
   };
   a.mergeMeta(id, { ...stale, pinned: true });
   a.setBriefing(id, "personal briefing");
-  for (const kind of ["turn", "rule", "briefing", "tool", "load", "goal"]) a.setBlock(id, kind, kind, 1, kind);
+  for (const kind of ["turn", "rule", "briefing", "repo", "tool", "load", "goal"]) a.setBlock(id, kind, kind, 1, kind);
   const preview = await move({ project, preview: true });
   assert.ok(preview.reset.includes("loop.rules") && preview.reset.includes("plugins.mcp"));
   assert.doesNotMatch(JSON.stringify(preview), /old-tool|old-hook|old-check|personal briefing/);

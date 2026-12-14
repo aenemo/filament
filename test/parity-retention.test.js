@@ -1,7 +1,27 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { marks, retention, retainedPrompts } from "../scripts/parity-retention.mjs";
+import { readFileSync } from "node:fs";
+import { CHANNELS, channelSource, marks, memoryChannel, retention, retainedPrompts } from "../scripts/parity-retention.mjs";
+import { memoryChannelFor } from "../src/core/catalogues.js";
+
+test("a measured memory channel follows the agent, version and observed retention", () => {
+  assert.equal(readFileSync(CHANNELS, "utf8"), channelSource());
+  const acp = command => ({ type: "acp", acp: { command } });
+  assert.equal(memoryChannelFor({ type: "codex" }), "developer");
+  assert.equal(memoryChannelFor(acp("claude-agent-acp")), "prompt");
+  assert.equal(memoryChannelFor(acp("agy"), "1.5.29"), "hook");
+  assert.equal(memoryChannelFor(acp("copilot")), "renew");
+  assert.equal(memoryChannelFor(acp("agy"), "1.5.28"), null);
+  for (const command of ["qoder", "grok", "glm-acp-agent", "unknown"]) assert.equal(memoryChannelFor(acp(command)), null);
+  assert.equal(memoryChannelFor({ type: "cursor-sdk" }), null);
+  const dropped = { before: ["user"], after: [] };
+  const kept = { before: ["user"], after: ["user"], whole: true };
+  const withHook = prompt => memoryChannel({ "compaction.channels": { value: { prompt, hook: dropped } } });
+  assert.equal(withHook(dropped), "prompt");
+  assert.equal(withHook(kept), "hook");
+  assert.equal(memoryChannel({ "compaction.channels": { value: { prompt: kept } } }), null);
+});
 
 const prompt = (text) => ({ role: "user", content: text });
 const request = (...input) => ({ input });

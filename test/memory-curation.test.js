@@ -566,7 +566,13 @@ test("a briefing renewed at a compaction is judged as the first was: a later rep
     const showings = () => w.svc.archive.db.prepare("SELECT j.used AS used FROM injection_ids j JOIN injections i ON i.id = j.injection_id WHERE i.kind = 'briefing' AND i.chain_id = ? AND j.memory_id = ? ORDER BY i.id").all(first.prep.chain, `i${x}`).map((/** @type {any} */ r) => r.used);
     assert.deepEqual(showings(), [1], "the first briefing's showing, credited");
     w.svc.archive.addCompaction(first.prep.chain, { fromTurn: 1, toTurn: 2, summaryText: "the upload test and the exports", kind: "client", method: "summary" });
+    const reused = await s.send("keep reviewing the upload test", { reply: echo });
+    assert.equal(reused.prep.briefingIdentity, first.prep.briefingIdentity);
+    assert.deepEqual(showings(), [1], "an unchanged briefing has only its original showing");
+    await w.session("new-rule").remember("Always check the export tests before shipping.", { kind: "rule" });
+    w.svc.archive.addCompaction(first.prep.chain, { fromTurn: 1, toTurn: 3, summaryText: "the upload test and the exports", kind: "client", method: "summary" });
     const renewed = await s.send("back to the upload test", { reply: "Opening it again." });
+    assert.notEqual(renewed.prep.briefingIdentity, first.prep.briefingIdentity);
     assert.ok(renewed.prep.notes.some((/** @type {string} */ n) => n.startsWith("memory: briefing renewed")), renewed.prep.notes.join("\n"));
     assert.deepEqual(showings(), [1, 0], "its first reply did not use it");
     await s.send("and the exports, once more?", { reply: echo });

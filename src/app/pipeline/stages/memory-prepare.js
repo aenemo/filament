@@ -12,6 +12,7 @@
 import { errorBody } from "../../../core/wire/errors.js";
 import { sendFailure } from "../respond.js";
 import { findUpstream } from "../../../core/routing.js";
+import { memoryChannelFor } from "../../../core/catalogues.js";
 import { capsAt } from "../../../core/model-caps.js";
 import { attachMemoryTools, attachRecallTool, carriesOwnTools, toolsAsSent, toolsRefusalKey } from "../../memory-tools.js";
 import { upstreamModelOf } from "../../plan.js";
@@ -36,7 +37,7 @@ function bookedProject(prep, rec, usage) {
 }
 
 /** @type {import("../context.js").Stage} */
-export async function memoryPrepare(ctx, { config, memory, destination, usage, toolsRefused, finish }) {
+export async function memoryPrepare(ctx, { config, memory, destination, agentProfile, usage, toolsRefused, finish }) {
   const { format, body, pre, rec, candidates, route, requested } = ctx;
   const { sit, kept, trace } = ctx.memory;
   // Who answers: the route's first, or the coding agent a turn of its own goes to (dispatch's `ownCycle`), whatever
@@ -44,7 +45,8 @@ export async function memoryPrepare(ctx, { config, memory, destination, usage, t
   // off is how a chat's turns go to its model without the loop, the loop being always on (the owner's of 11-09).
   const first = candidates.find((c) => findUpstream(config(), c.upstream)) || candidates[0];
   const answers = (pre?.api === "session" && pre.ownCycle?.upstream) || first?.upstream;
-  const memAgent = !!destination(findUpstream(config(), answers))?.agent;
+  const upstream = findUpstream(config(), answers);
+  const memAgent = !!destination(upstream)?.agent;
   ctx.flags.memAgent = memAgent;
   let prep = null;
   // What memory prepares: the request memory situated, or the session turn of a chat Memory settings leave out
@@ -140,6 +142,7 @@ export async function memoryPrepare(ctx, { config, memory, destination, usage, t
   if (at && !ctx.flags.housekeeping) {
     const refused = refusedHere();
     if (refused) at.toolsRefused = refused;
+    if (memAgent) at.legacyBriefing = !memoryChannelFor(upstream, agentProfile?.(answers)?.agent?.version);
     const lock = pre?.lock || null;
     prep = await memory.prepare(at, {
       requestId: rec.id,

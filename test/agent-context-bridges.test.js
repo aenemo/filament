@@ -83,14 +83,14 @@ const programNamed = (root, name) => {
 
 /**
  * One turn's request as memory prepared it, and its context as the agent path lifts it (app/acp-turn.js).
- * @param {string} text @param {{ briefing?: string, goal?: string | null, graph?: boolean, history?: any[] }} [o]
+ * @param {string} text @param {{ briefing?: string, goal?: string | null, graph?: boolean, history?: any[], repo?: string }} [o]
  */
-function prepared(text, { briefing = "B1", goal = null, graph = false, history = [] } = {}) {
+function prepared(text, { briefing = "B1", goal = null, graph = false, history = [], repo = "" } = {}) {
   const body = {
     model: "m",
     max_tokens: 100,
     system: [...(briefing ? [block("briefing", briefing)] : []), ...(goal ? [block("goal", goal)] : [])].join("\n\n"),
-    messages: [...history, { role: "user", content: `${text}\n\n${RECALL}` }],
+    messages: [...history, { role: "user", content: [text, RECALL, repo && block("repo", repo)].filter(Boolean).join("\n\n") }],
   };
   const context = agentContext({ format: "anthropic", body, graph });
   return { body, context };
@@ -147,6 +147,16 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
     const out = await bridge.run({ upstream: up, modelId: o.model || "fake-a", format: "anthropic", body, conversationId: o.chat || "chat", onEvent: (/** @type {any} */ ev) => events.push(ev), mcpBase: o.mcpBase || MCP_BASE, context, toolsAt: { chain: "ch_1", turn: "t_1", graph, ...(o.at || {}) }, ...(o.reseed ? { reseed: o.reseed } : {}) });
     return { out, events, context };
   }
+
+  test("Claude gets repository status with the prompt, outside its fixed system instructions", async () => {
+    const up = upstream("claude-repo", { FAKE_ACP_CLAUDE: "1" });
+    await turn(up, "first", { repo: "git-first" });
+    await turn(up, "~compact");
+    await turn(up, "next", { repo: "git-next" });
+    for (const open of lines(join(dir, "claude-repo-calls.jsonl"))) assert.doesNotMatch(open.system || "", /git-first|git-next/);
+    const prompts = lines(join(dir, "claude-repo-prompts.jsonl")).map(p => p.prompt);
+    assert.deepEqual(prompts, [`first\n\n${RECALL}\n\n${block("repo", "git-first")}`, `~compact\n\n${RECALL}`, `next\n\n${RECALL}\n\n${block("repo", "git-next")}`]);
+  });
 
   test("Claude's system prompt carries it as each session opens; a change goes ahead of the next prompt; the graph's switch reopens the session", async () => {
     const up = upstream("claudeish", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" });
@@ -652,6 +662,17 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
   const seeds = (id) => heard(id, "thread/inject_items").filter((m) => m.params.items.some((/** @type {any} */ i) => i.role !== "developer"));
   /** A prompt's recall, as it goes beside the prompt. */
   const BESIDE = `${PROMPT_HEAD}\n\n${RECALL}`;
+
+  test("Codex gets repository status only in the developer item beside each opening prompt", async () => {
+    const up = upstream("cx-repo");
+    for (const text of ["first", "~compact", "next"]) {
+      const repo = text === "~compact" ? "" : "git-" + text;
+      await turn(up, text, { repo });
+      assert.equal(said(up.id), text);
+      assert.equal(beside(up.id), repo ? BESIDE + "\n\n" + block("repo", repo) : BESIDE);
+    }
+    assert.doesNotMatch(heard(up.id, "thread/start")[0].params.developerInstructions, /git-first/);
+  });
 
   // (fails before: yes — the owner's of 12-14: each briefing memory renewed as a thread compacted went ahead of a prompt,
   // in the user's message, and Codex keeps a thread's user messages whole through its compactions: a thread of 133 held

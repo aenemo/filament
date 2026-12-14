@@ -48,17 +48,31 @@ const world = (name) => {
   // Learned once, unconfirmed: recall finds it for a task that names its words; the dossier never shows it.
   archive.items.add({ projectId: pid, kind: "fact", text: "The flaky archive test passes once the lint cache is cleared first.", importance: 0.7 });
   /**
-   * @param {{ briefingTokens?: number, newest?: string, repoState?: any, cwd?: string, store?: any }} [o]  the signals are read from `newest`
+   * @param {{ briefingTokens?: number, newest?: string, repoState?: any, cwd?: string, store?: any, legacyBriefing?: boolean }} [o]  the signals are read from `newest`
    */
-  const brief = ({ briefingTokens = 1200, newest = "hello", repoState = null, cwd = HOME, store = undefined } = {}) =>
+  const brief = ({ briefingTokens = 1200, newest = "hello", repoState = null, cwd = HOME, store = undefined, legacyBriefing = false } = {}) =>
     new MemoryBrain({ archive, getConfig: () => ({ enabled: true, autopilot: { briefingTokens } }), repoState, store }).buildBriefing({
       chain: archive.getChain(me.id),
-      sit: { project: { id: pid, name: "app", cwd }, newest, key: `${name}-k0` },
+      sit: { legacyBriefing, project: { id: pid, name: "app", cwd }, newest, key: `${name}-k0` },
       signals: signalsOf(newest),
     });
   return { archive, me, pid, release: `i${release.id}`, brief };
 };
 const LEARNED = "The flaky archive test passes once the lint cache is cleared first.";
+
+test("the dossier version changes the standing identity even with the same cited items", async () => {
+  const w = world("versions");
+  const add = () => w.archive.dossiers.add({
+    projectId: w.pid, sections: [{ title: "Releases", lines: [{ text: "Prepare the release.", cites: [w.release] }] }],
+    cites: [Number(w.release.slice(1))], basis: "test",
+  });
+  add();
+  const first = await w.brief();
+  add();
+  const next = await w.brief();
+  assert.deepEqual(first.ids, next.ids);
+  assert.notEqual(first.identity, next.identity);
+});
 
 /** The lines of a block, from its head to the next blank-free head. @param {string} text @param {string} head */
 const block = (text, head) => {
@@ -164,18 +178,26 @@ test("where the repository stands and its newest commit come from git, read as t
   const out = await w.brief({ briefingTokens: 4500, repoState: async (/** @type {string} */ folder) => (asked.push(folder), STANDING) });
   assert.deepEqual(asked, [HOME]);
   // (fails before: yes — the owner's of 12-02: the head never said when git was read) Read on the day the briefing was built.
-  const here = block(out.text, `Where things stand (git, read on ${dateOf(Date.now())}; ask git for the state now):`);
+  assert.doesNotMatch(out.text, /Where things stand/);
+  const here = block(out.repo, `Where things stand (git, read on ${dateOf(Date.now())}; ask git for the state now):`);
   assert.deepEqual(here, [
     "- This folder: C:\\w\\app-hello (a worktree of C:\\w\\app), on hello @ c8a4b7b — merged into main; main has 1 more; main @ 621a8a4; clean",
     "- Other worktrees (git worktree list): on main: app; merged into main: app-perf (2 uncommitted)",
     "- Newest commit on main: 2026-10-29 621a8a4 A Space's first screen says what it is for (git log main for the rest)",
   ]);
   // (fails before: yes — the base's newest commits were a block of their own, which the client's own git status repeats)
-  assert.ok(!out.text.includes("Recent commits"), out.text);
-  assert.ok(out.sources.split("+").includes("git"), out.sources);
+  assert.ok(!out.repo.includes("Recent commits"), out.repo);
+  assert.ok(!out.sources.split("+").includes("git"), out.sources);
   // A reader that fails leaves the blocks out, and the rest stands.
   const failed = await w.brief({ briefingTokens: 4500, repoState: async () => { throw new Error("git is not installed"); } });
   assert.ok(!failed.text.includes("Where things stand"), failed.text);
+  assert.equal(failed.repo, "");
+  assert.equal(out.identity, failed.identity);
+  const legacy = await w.brief({ briefingTokens: 4500, repoState: async () => STANDING, legacyBriefing: true });
+  assert.match(legacy.text, /Where things stand/);
+  assert.equal(legacy.repo, "");
+  assert.ok(!legacy.identity);
+  assert.ok(legacy.sources.split("+").includes("git"));
   assert.ok(failed.text.includes("Recent sessions in this project:"), failed.text);
 });
 

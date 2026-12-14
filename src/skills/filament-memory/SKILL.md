@@ -10,9 +10,9 @@ description: Load it when the person asks what Filament remembers, why it did or
 1. Every conversation is archived word for word (encrypted, `archive.db`); memory learns claims from it with its own
    model at boundaries (a compaction, 30 minutes idle, or on request).
 2. Each request gets a **briefing** (the person's rules first, then facts, the project's items, past sessions) and a
-   short per-message block; memories whose file is gone are held back. The briefing is built anew at each compaction,
-   on what the chat is about then; its "Where things stand" says the day git was read. A coding agent's session holds
-   one briefing: a newer one takes its place where its system prompt is next given, never beside it.
+   short per-message block. Memories whose file is gone are held back. At compaction the native loop keeps the same
+   briefing unless standing items or the dossier version changed. Git status goes with the first message at the start
+   and after compaction. A coding agent holds one briefing until its instructions are replaced.
 3. A memory is a lead, not the truth: check it against the files and git before acting on it.
 4. Remember only what a later session could not re-read: the person's rules, corrections and decisions with their
    reason, and pitfalls. Use their exact words (`quote`) only for what they said.

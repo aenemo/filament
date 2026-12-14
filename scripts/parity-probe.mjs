@@ -52,7 +52,7 @@ import { WORK_SCRATCH, insideOf, scratchDir } from "../test/helpers/scratch.js";
 import { loadKey, openConfig } from "../src/services/config/secrets.js";
 import { appDataDir } from "../src/services/config/store.js";
 import { TABLE_FILE, writeToolLimits } from "./tool-limits.mjs";
-import { marks as channelMarks, retention, retainedPrompts } from "./parity-retention.mjs";
+import { marks as channelMarks, retention, retainedPrompts, writeChannels } from "./parity-retention.mjs";
 import { BINARY_KINDS, DESCRIPTION_MARKS, LONG_RESULT_CHARS, dataOf, NAME_LENGTHS, ODD_NAMES, RESULT_MARKS, SCHEMA_KEYWORDS, SCHEMA_TOOL_INPUT, bulkTools, descriptionMark, keywordsIn, keywordsInType, limitTools, longName, marksIn, resultMark, tailName } from "./parity-probe-limits.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -7632,6 +7632,7 @@ async function main() {
     const whole = { ...record, ...(partial ? { partial: true } : {}), model: kept?.model || model, probedAt: kept?.probedAt || today, traits: { ...(kept?.traits || previous?.traits || {}), ...record.traits } };
     writeFileSync(file, JSON.stringify(withoutPlaces(whole, places), null, 2) + "\n");
     say(`kept in ${file}`);
+    if (channels) writeChannels();
     // The tool limits Filament ships are the records': written again from them as one is kept.
     if (writeToolLimits()) say(`the tool limits Filament ships written again from the records: ${TABLE_FILE}`);
   }

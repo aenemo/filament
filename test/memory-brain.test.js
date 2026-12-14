@@ -717,7 +717,72 @@ test("a first message: its briefing's recall and the turn's related memory searc
   });
 });
 
-test("briefing: a compaction renews it on the person's message its head first goes out with — recall on what the chat is about now — and it stands byte for byte until the next", async () => {
+test("briefing: git rides only the opening message at each head, unchanged standing memory keeps its bytes and showing", async () => {
+  await world({}, async (w) => {
+    const { brain, archive } = w.svc;
+    const chat = w.session("git-head");
+    let head = "abcdef1";
+    let reads = 0;
+    brain.repoState = async (place) => {
+      reads++;
+      return { place, head, branch: "main", onBase: true, worktrees: [], own: [], commits: [], uncommitted: { files: 0, added: 0, removed: 0 } };
+    };
+    const first = await chat.send("hello");
+    const chain = first.prep.chain;
+    const system = first.r.body.system;
+    const tip = (r) => JSON.stringify(r.r.body.messages.at(-1));
+    const fold = (toTurn) => archive.addCompaction(chain, { fromTurn: 1, toTurn, summaryText: "earlier work", kind: "client", method: "summary" });
+    assert.doesNotMatch(system, /Where things stand|abcdef1/);
+    assert.match(tip(first), /abcdef1/);
+    const repoKeys = Object.entries(archive.blocksFor(chain)).filter(([, block]) => block.kind === "repo").map(([key]) => key);
+    assert.equal(repoKeys.length, 1);
+    assert.match(repoKeys[0], /#standing$/);
+    head = "abcdef2";
+    const second = await chat.send("thanks");
+    assert.equal(second.r.body.system, system);
+    assert.doesNotMatch(tip(second), /abcdef/);
+    assert.equal(second.r.body.messages[0].content, first.r.body.messages[0].content);
+    assert.equal(reads, 1);
+    fold(2);
+    const same = await chat.send("hello again");
+    assert.ok(first.prep.briefingIdentity);
+    assert.equal(same.prep.briefingIdentity, first.prep.briefingIdentity);
+    assert.equal(same.r.body.system, system);
+    assert.match(tip(same), /abcdef2/);
+    assert.equal(archive.injections.forRequest(same.requestId).some(i => i.kind === "briefing"), false);
+    assert.equal(same.prep.briefing, 0);
+    const next = await chat.send("keep going");
+    assert.doesNotMatch(tip(next), /abcdef/);
+    assert.equal(reads, 2);
+    await w.session("rules").remember("Always check the lexer before shipping the library.", { kind: "rule" });
+    fold(4);
+    const changed = await chat.send("hello");
+    assert.notEqual(changed.prep.briefingIdentity, same.prep.briefingIdentity);
+    assert.match(changed.r.body.system, /Always check the lexer/);
+    assert.equal(archive.injections.forRequest(changed.requestId).filter(i => i.kind === "briefing").length, 1);
+    assert.equal((await chat.send("one more")).r.body.system, changed.r.body.system);
+  });
+});
+
+test("briefing: an old system prompt keeps its embedded git text until its next head", async () => {
+  await world({}, async (w) => {
+    const chat = w.session("old-git");
+    const { archive } = w.svc;
+    const { prep } = await chat.send("hello");
+    const old = prep.briefingInForce + "\nWhere things stand (git, read on 2026-10-01):\n- Old branch";
+    archive.setBriefing(prep.chain, old);
+    archive.mergeMeta(prep.chain, { briefingIdentity: undefined });
+    const warm = await chat.send("what branch are we on?");
+    assert.equal(warm.prep.briefingInForce, old);
+    assert.ok(warm.r.body.system.includes(old));
+    archive.addCompaction(prep.chain, { fromTurn: 1, toTurn: 2, summaryText: "earlier work", kind: "client", method: "summary" });
+    const fresh = await chat.send("what was the last change?");
+    assert.doesNotMatch(fresh.r.body.system, /Old branch/);
+    assert.ok(archive.metaOf(prep.chain, ["briefingIdentity"]).briefingIdentity);
+  });
+});
+
+test("briefing: a change in the topic alone keeps the original situation across a compaction", async () => {
   await world({}, async (w) => {
     const svc = w.svc;
     const UA = { "user-agent": "claude-cli/2.1.258 (external, cli)" };
@@ -748,8 +813,9 @@ test("briefing: a compaction renews it on the person's message its head first go
     svc.archive.addCompaction(t1.prep.chain, { fromTurn: 1, toTurn: 2, summaryText: "the quota bars are fixed", kind: "client", method: "summary" });
     const t3 = await ask([u("the quota bars are fixed"), a, u("now set up SignPath code signing for the Windows build")]);
     const renewed = /<filament-memory kind="briefing">\n([\s\S]*?)\n<\/filament-memory>/.exec(t3.body.system)?.[1] || "";
-    assert.ok(renewed.includes(signing) && !renewed.includes(quota), `recalled on the message the compaction's head went out with: ${renewed}`);
-    assert.ok(t3.prep.notes.some((/** @type {string} */ n) => n.startsWith("memory: briefing renewed after the chat's compaction")), t3.prep.notes.join("\n"));
+    assert.equal(t3.body.system, t1.body.system);
+    assert.ok(renewed.includes(quota) && !renewed.includes(signing));
+    assert.equal(t3.prep.briefing, 0);
     assert.equal(t3.prep.briefingInForce, renewed);
     const t4 = await ask([u("the quota bars are fixed"), a, u("now set up SignPath code signing for the Windows build"), a, u("and Antigravity's quota bars again?")]);
     assert.equal(t4.body.system, t3.body.system, "byte for byte until the next compaction");
@@ -767,7 +833,7 @@ test("briefing: a loop's tick that first goes out on a compaction renews it on i
     let empty = false;
     svc.brain.buildBriefing = async (/** @type {any} */ o) => {
       about.push(o.words ?? o.sit.newest);
-      return empty ? { text: "", count: 0, tokens: 0, sources: "", pairs: [], ids: [], listed: [] } : { text: `briefing ${about.length}`, count: 1, tokens: 3, sources: "test", pairs: [], ids: [], listed: [] };
+      return empty ? { text: "", count: 0, tokens: 0, sources: "", pairs: [], ids: [], listed: [] } : { text: `briefing ${about.length}`, repo: `repo ${about.length}`, count: 1, tokens: 3, sources: "test", pairs: [], ids: [], listed: [] };
     };
     let k = 0;
     /** @param {any[]} messages @param {Record<string, string>} [headers] */
@@ -796,6 +862,9 @@ test("briefing: a loop's tick that first goes out on a compaction renews it on i
     const leg = [u("look at the parser"), { role: "assistant", content: [{ type: "tool_use", id: "r1", name: "Read", input: { file_path: "src/parse.js" } }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "r1", content: "export function parse() {}" }] }];
     const tick = await ask(leg, { ...harness, "x-filament-memory": "tools", "x-filament-agent-of": h1.requestId });
     assert.ok(tick.body.system.endsWith(block("briefing 2")), tick.body.system);
+    assert.match(JSON.stringify(tick.body.messages.at(-1)), /repo 2/);
+    const replay = await ask(leg, { ...harness, "x-filament-memory": "tools", "x-filament-agent-of": h1.requestId });
+    assert.deepEqual(replay.body, tick.body, "the repo note returns on the same tool result");
     assert.equal(about.at(-1), "look at the parser", "on the person's words its turn works on");
     const h2 = await ask([u("look at the parser"), a, u("go on")], harness);
     assert.equal(h2.body.system, tick.body.system, "the harness's next message: as the tick went out");

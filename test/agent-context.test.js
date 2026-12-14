@@ -17,6 +17,7 @@ import { agentOwnAsk, agentOwnContext, agentOwnEditTrims, agentOwnWakes } from "
 import { coderEnvironmentText, environmentText } from "../src/app/agent/environment.js";
 import {
   CONTEXT_HEAD,
+  contextFingerprint,
   OWN_EDITS_TOOL,
   PROMPT_AGAIN_HEAD,
   PROMPT_HEAD,
@@ -242,6 +243,20 @@ describe("memory's blocks, lifted out of an agent's request (AC4-2)", () => {
     again?.mark();
     assert.equal(steeringAgain(state, standing), null);
     assert.ok(!contextUpdate(state, standing)?.text.includes("Never publish"));
+  });
+
+  test("a briefing compares standing memory alone and keeps repository details on the message", () => {
+    const read = (/** @type {string} */ briefing, /** @type {string | null} */ briefingIdentity) => {
+      const body = { messages: [{ role: "user", content: "hello\n\n" + block("repo", "branch tip") }] };
+      const ctx = agentContext({ format: "anthropic", body, graph: false, briefing, briefingIdentity });
+      assert.deepEqual(ctx.prompt, [{ id: "repo", text: block("repo", "branch tip") }]);
+      assert.deepEqual(ctx.standing.map(b => b.id), ["briefing"]);
+      assert.equal(body.messages[0].content, "hello");
+      return contextFingerprint(ctx.standing[0]).hash;
+    };
+    assert.equal(read("situation one", "A"), read("situation two", "A"));
+    assert.notEqual(read("same words", "A"), read("same words", "B"));
+    assert.notEqual(read("legacy one", null), read("legacy two", null));
   });
 
   test("the goal in force stands in place of the goal memory's blocks carry: the system prompt's pin and a change said on the message", () => {
