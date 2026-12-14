@@ -564,6 +564,32 @@ describe("Side: the view", () => {
     const chat = /** @type {any} */ ({ id: "chat-1", chainId: "c1", turns: [] });
     return { io, view, chat, ...s, el: view.el };
   }
+  test("a worker brief stays editable until Agents follows the open chat", async () => {
+    let chain = "";
+    const { io, view, chat, el } = viewOf({ chainId: () => chain });
+    view.paint(chat);
+    const box = write(el, "Review the build file");
+    const disabled = () => ["sd-send", "sd-enhance"].map((name) => "disabled" in one(el, name).attrs);
+    for (chain of ["", "c2"]) {
+      view.paint(chat);
+      assert.deepEqual(disabled(), [true, true]);
+      assert.equal(box.readOnly, false);
+      io.calls.length = 0;
+      box.dispatch("keydown", { key: "Enter" });
+      one(el, "sd-enhance").dispatch("click");
+      await settled();
+      assert.deepEqual(io.calls, []);
+    }
+    chain = chat.chainId;
+    view.paint(chat);
+    assert.deepEqual(disabled(), [false, false]);
+    assert.equal(box.value, "Review the build file");
+    io.calls.length = 0;
+    box.dispatch("keydown", { key: "Enter" });
+    await settled();
+    assert.deepEqual(io.calls.map(([action, body]) => [action, body.prompt]), [["launch", "Review the build file"]]);
+  });
+
   for (const change of ["cancel", "started", "edit", "file"]) test("Agents keeps the right draft after a held worker " + change, async () => {
     let launches = 0;
     const waiting = [{ id: "wc_1", chainId: "c1", state: "waiting", description: "Inspect", account: "Personal" }];

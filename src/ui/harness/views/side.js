@@ -648,17 +648,20 @@ export function createSideView(io, o = {}) {
     ui?.task.focus?.();
   };
   // ---- the new thread ---------------------------------------------------------------------------------------------------
+  const followsChat = () => !!chat?.chainId && chat.chainId === io.chainId();
   const syncBox = () => {
     const st = stateOf(chat);
     const c = resolved(st);
     const empty = !String(ui.task.value || "").trim();
     const stop = c ? lineStop(c, io.facts()) : "";
-    ui.send.toggleAttribute("disabled", empty || launching || enhancing || !c || !!stop);
-    ui.send.setAttribute("title", "Send (Enter)");
-    ui.enhance.toggleAttribute("disabled", empty || launching || enhancing);
+    const ready = followsChat();
+    const disabled = !ready || empty || launching || enhancing;
+    ui.send.toggleAttribute("disabled", disabled || !c || !!stop);
+    ui.send.setAttribute("title", ready ? "Send (Enter)" : "Opening chat…");
+    ui.enhance.toggleAttribute("disabled", disabled);
     ui.enhance.classList.toggle("busy", enhancing);
     ui.enhanceWord.replaceChildren(enhancing ? "Enhancing" : "Enhance");
-    ui.enhance.setAttribute("title", enhanceWords(io.cache()));
+    ui.enhance.setAttribute("title", ready ? enhanceWords(io.cache()) : "Opening chat…");
     ui.task.readOnly = enhancing || launching;
   };
 
@@ -809,7 +812,7 @@ export function createSideView(io, o = {}) {
     const mine = chat;
     const text = String(ui.task.value || "").trim();
     const c = resolved(st);
-    if (!text || enhancing || !c) return;
+    if (!text || launching || enhancing || !c || !followsChat()) return;
     enhancing = true;
     syncBox();
     try {
@@ -901,7 +904,7 @@ export function createSideView(io, o = {}) {
     const mine = chat;
     const text = String(ui.task.value || "").trim();
     const c = resolved(st);
-    if (!text || launching || enhancing || !c) return;
+    if (!text || launching || enhancing || !c || !followsChat()) return;
     if (lineStop(c, io.facts())) {
       pressed = true;
       return paintNotes();
