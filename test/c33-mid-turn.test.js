@@ -9,6 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { runAgentTurn } from "../src/app/agent/loop.js";
+import { SummaryRefusal } from "../src/core/failure.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
 import { trajectoryProblem } from "../src/app/sessions/shapes.js";
 import { roundCompactionWords, roundCompactingWords } from "../src/ui/harness/lib/labels.js";
@@ -176,6 +177,22 @@ test("the hand is given the messages ahead of the turn's own and the door that a
   // Without a hand, nothing gave way and the result names no start.
   const { out: plain } = await run({ usable: 12_000, reads: 5 });
   assert.equal(plain.history, undefined);
+});
+
+test("a refusal ends automatic attempts for those rounds and earlier turns, even while the line stays crossed", async () => {
+  let earlier = 0, rounds = 0;
+  const refused = new SummaryRefusal({ category: "reasoning_extraction" }, "declined", 0.09);
+  const { events, bodies, out } = await run({
+    usable: 800, reads: 8,
+    earlier: async () => { earlier++; throw refused; },
+    summarize: async () => { rounds++; throw refused; },
+  });
+  assert.equal(out.status, "done");
+  assert.deepEqual([earlier, rounds, bodies.length], [1, 1, 9]);
+  const failed = events.filter(e => e.type === "compaction" && e.refusal);
+  assert.deepEqual(failed.map(e => e.refusal.cost), [0.09, 0.09]);
+  for (const e of failed) assert.match(roundCompactionWords(e), /provider declined the summary/);
+  assert.match(roundCompactionWords({ earlier: true, method: "fold", refusal: refused.refusal }), /folded .* because the provider declined the summary/);
 });
 
 test("a stop while the hand writes its summary: the hand hears it, the turn ends stopped, nothing gave way and no call went out", async () => {

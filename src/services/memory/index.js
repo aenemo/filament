@@ -89,7 +89,7 @@ import { createSseFold, droppedLines } from "../../core/wire/sse.js";
 import { callRoom, contextWindowForModel, findRoute, findUpstream } from "../../core/routing.js";
 import { estimateBodyTokens } from "../../core/tokens.js";
 import { goalFitProblem } from "./goal.js";
-import { declinedOf, declinedSaid } from "../../core/failure.js";
+import { declinedOf, declinedSaid, SummaryRefusal } from "../../core/failure.js";
 import { turnModelName } from "../../core/model-caps.js";
 import { agentKey } from "../../core/catalogues.js";
 import { isAgentUpstream } from "../../core/schema.js";
@@ -560,6 +560,10 @@ export class MemoryService {
       : await this.#ask(request);
     // A reply its provider declined is no answer: it fails as an error answer does, in the provider's words.
     const declined = declinedOf(j);
+    if (declined && purpose === "compact") {
+      const id = r.headers.get("x-filament-request-id");
+      throw new SummaryRefusal(declined, id, id ? this.records?.byId.get(id)?.cost ?? null : null);
+    }
     if (declined) throw new Error(`${mdl}: ${declinedSaid(declined)}`);
     if (purpose === "estimate" && j.stop_reason && j.stop_reason !== "end_turn")
       throw new Error(`The estimate was cut short (${j.stop_reason}). Write the slice yourself or retry with more room.`);

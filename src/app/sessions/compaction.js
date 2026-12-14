@@ -9,6 +9,8 @@ import { cut as cutWords } from "../../core/text.js";
 import { cutWeights, estimateTokens, joinedTokens, textWeight } from "../../core/tokens.js";
 import { SIDE_LINE_LEAST, SIDE_LINE_MOST } from "../../core/schema.js";
 import { rawMessages, renderTurn } from "./shapes.js";
+import { SUMMARY_SHAPE, summaryOfReply } from "../../core/summary.js";
+export { SUMMARY_SHAPE, SUMMARY_SHAPE as SUMMARY_KEEPS, summaryOfReply };
 
 /**
  * The longest a compaction summary is guessed to run when its writer is priced (compactor.js `summaryEstimate`). It
@@ -19,41 +21,6 @@ export const SUMMARY_ESTIMATE_CEILING = 20_000;
 /** The compaction model's brief, for every path that summarizes a conversation. */
 export const COMPACTION_SYSTEM =
   "You write compaction summaries for a coding assistant's conversation: a later model continues the work from your summary alone, so it must carry every fact, path, decision and open question the conversation established. No preamble, no commentary about summarizing.";
-
-/** What every summary keeps of the person's own words on how to work: each, word for word (CP-02). */
-const RULES_KEPT = "every rule, constraint, preference and correction the user gave on how to work, word for word: a later model keeps to them.";
-/** How every summary names the next step: with the person's newest request quoted (CP-03). */
-const REQUEST_KEPT = "with that request quoted word for word so the work does not drift from it";
-
-/**
- * What a compaction summary holds and how it is written (HarnessV3-AtHome AH-D9 a): the shape Claude Code's own
- * compaction keeps a long task alive with, in our words. Notes come first, in an `<analysis>` block the writer thinks
- * in and Filament drops (`summaryOfReply`); then the summary, under nine headings. Every summary of a conversation
- * Filament asks a model for carries it: the call over a transcript (`compactionPrompt`), and the forks of a session's
- * warm cache and of an agent turn's rounds (compactor.js). The slice pass (services/trim.js) has its own words.
- */
-export const SUMMARY_SHAPE = [
-  "First think in an <analysis> block: go through the conversation in order and note, part by part, what the user asked for and meant, what was done and how, the decisions taken, the files, functions and commands involved, the code that mattered, each error and its fix, and anything the user said about how the work should be done. Then check that nothing a later model will need is missing. These notes are yours alone: they are dropped, and only the summary is kept.",
-  "Then write the summary in a <summary> block, under these nine numbered headings, in this order:",
-  "1. Request and intent: everything the user asked for and what they meant by it, in detail.",
-  "2. Key concepts: the technologies, frameworks, conventions and ideas the work rests on.",
-  "3. Files and code: each file read, written or changed, why it matters and what changed in it, with the code a later model will need quoted.",
-  "4. Errors and fixes: each error met, how it was fixed, and what the user said about it.",
-  "5. Problem solving: what was worked out, and what is still being worked out.",
-  `6. The user's messages: every message the user wrote, tool results aside, each in a line or two and in order. They show how the request moved. Then ${RULES_KEPT}`,
-  "7. Pending tasks: what the user asked for that is not done yet.",
-  "8. Current work: exactly what was being done just before this point: the files, the code, the last step taken.",
-  `9. Next step: the step that follows directly from the current work, if the user's newest request calls for one, ${REQUEST_KEPT}. With nothing left to do, say so.`,
-  'Write plainly. A heading with nothing under it says "None."',
-].join("\n");
-
-/**
- * What Filament asks of a summary a coding agent writes by itself, in its own shape (k7): the two things every summary
- * of Filament's keeps word for word, which the agent's own shape does not ask for. Claude Code's own compaction hears
- * them as Filament's answer to its PreCompact hook (http/agent-hooks.js `PRE_COMPACT_ANSWER`), after any words the
- * person's Compact gave it.
- */
-export const SUMMARY_KEEPS = `Whatever else the summary holds, it keeps ${RULES_KEPT} Where the user's newest request calls for a next step, the summary names it ${REQUEST_KEPT}.`;
 
 /**
  * The prompt the compaction model receives over a transcript (HarnessV2 §6.8 step 2): the conversation in its own
@@ -66,36 +33,6 @@ export function compactionPrompt(transcript) {
 
 /** The request `summarize` sends over a transcript, as a body to weigh. @param {string} transcript */
 export const summaryRequest = (transcript) => ({ system: COMPACTION_SYSTEM, messages: [{ role: "user", content: compactionPrompt(transcript) }] });
-
-/**
- * The summary in a writer's reply (AH-D9 a): the `<summary>` block's text, with the `<analysis>` notes before it
- * dropped. A reply without the tags is the summary as it stands. Notes that never end (the reply ran out of room)
- * leave nothing, so the caller falls back as it does for an empty reply. A block opens only at the start of a line;
- * the notes end at the `</analysis>` the summary follows, and the summary at its last `</summary>`. So a summary that
- * quotes the tags (a session working on this code, say) is neither cut short nor emptied.
- * @param {string | null | undefined} text
- */
-export function summaryOfReply(text) {
-  let s = String(text || "");
-  const notes = s.search(/(?:^|\n)[ \t]*<analysis>/i);
-  if (notes >= 0) {
-    const rest = s.slice(notes);
-    const end = /<\/analysis>\s*(?=<summary>)/i.exec(rest) || /<\/analysis>/i.exec(rest);
-    s = `${s.slice(0, notes)}\n${end ? rest.slice(end.index + end[0].length) : ""}`;
-  }
-  const open = /(?:^|\n)[ \t]*<summary>/i.exec(s);
-  if (!open) return s.trim();
-  const body = s.slice(open.index + open[0].length);
-  const close = body.toLowerCase().lastIndexOf("</summary>");
-  return (close >= 0 ? body.slice(0, close) : body).trim();
-}
-
-/**
- * What a writer writes for a summary of `tokens`: the summary, and the notes before it, assumed as long as the
- * summary (AH-D9 a; the tour measures it). What a summary costs, and the least room a fork's reply needs, use this.
- * @param {number} tokens
- */
-export const writtenTokens = (tokens) => 2 * tokens;
 
 /**
  * Which model writes this session's compaction summaries (D2): the document's `context.compaction.model` when it

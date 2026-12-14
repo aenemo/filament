@@ -1572,7 +1572,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * @param {any} settings @param {any} eff
    */
   const lostFormOf = (settings, eff) => (settings.sources["context.carry"] !== "default" ? carryOf(eff) : "plain");
-  const compactor = createCompactor({ memory, config, ops, log, subagents, speedOf: (model) => records?.speedOf?.(model) || null, timeOf: (model, kind) => records?.callTimeOf?.(model, kind) || null, graphKept, graphWhere, stillOpen, skillsLoaded: (id) => skillsLoaded(id), now });
+  const compactor = createCompactor({ memory, config, ops, log, subagents, costOfRequest: (id) => records?.detail(id)?.cost ?? null, speedOf: (model) => records?.speedOf?.(model) || null, timeOf: (model, kind) => records?.callTimeOf?.(model, kind) || null, graphKept, graphWhere, stillOpen, skillsLoaded: (id) => skillsLoaded(id), now });
   /**
    * How a coding agent's session makes room now (HarnessV3-ACP AC5-3 to AC5-5): the session's way — `chosen`, for this
    * once — with the agent as the summary's writer where that way is Self (the agent writing Filament's summary of the
@@ -4895,7 +4895,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           live.skip = null;
           if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, null);
         }
-        if (!made.ok) return { error: made.error, covered: made.covered || !copyWindow(adapted, compactions).inWindow.length };
+        const failedCall = made.refusal ? { refusal: made.refusal } : {};
+      if (!made.ok) return { error: made.error, ...failedCall, covered: made.covered || !copyWindow(adapted, compactions).inWindow.length };
         compactions = compactionsOf(chain.id);
         // A turn that goes on after its failed try holds the try as its own work: the earlier turns give way, never it.
         adapted = adaptForCompose(historyOf(modelTurns(chain.id)), eff, chain, compactions, { loop: !agentUp });
@@ -4904,7 +4905,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         stamps.push(stamp);
         // The composition ends with the turn's own message, which the loop holds as it was sent.
         const ahead = answersLoop ? aheadOf(c) : null;
-        return { history: c.body.messages.slice(0, -1), ...(ahead ? { ahead } : {}), ...stamp, note: made.note };
+        return { history: c.body.messages.slice(0, -1), ...(ahead ? { ahead } : {}), ...stamp, note: made.note, ...failedCall };
       };
       // The model the chat moved to is handed what stands (the owner's of 11-08: a switch lost the plan, the skills loaded,
       // what was still open and the task graph's notes): into a coding agent from another engine — past its card — or

@@ -8,11 +8,12 @@ import fs, { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SummaryRefusal } from "../src/core/failure.js";
 import { createCompactor, chooseWriter, cheaperOf, pricedOf, compactionSettingsOf, summaryEstimate, filler, SUMMARY_ESTIMATE_PAST, writerWindow, roundsForkInstruction, ASSUMED_WINDOW, FORK_SUMMARY_INSTRUCTION, FORK_MIN_TOKENS, FORK_INSTRUCTION_TOKENS } from "../src/app/sessions/compactor.js";
 import { compose } from "../src/app/sessions/compose.js";
 import { DEFAULT_OUTPUT_TOKENS, fittedMaxTokens, replyHeadroom } from "../src/core/tokens.js";
 import { shapePlan, compactedShapeOf } from "../src/app/sessions/shapes.js";
-import { compactionHead, copyTurns, writtenTokens, SUMMARY_ESTIMATE_CEILING } from "../src/app/sessions/compaction.js";
+import { compactionHead, copyTurns, SUMMARY_ESTIMATE_CEILING } from "../src/app/sessions/compaction.js";
 import { resolveSettings, KNOBS } from "../src/services/session-settings.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { compactionWords } from "../src/ui/harness/lib/labels.js";
@@ -57,8 +58,8 @@ function rig({ turns = [], answer = async () => "THE SUMMARY", summarizer = "hou
       rows.push({ id, chainId, ...o });
       return { id, hash: o.summaryText == null ? null : "h" };
     },
-    compactTurns(chainId, { turnIds = [], shape = "fold", marks = null, kind, method, fromTurn, toTurn, window }) {
-      const { id } = this.addCompaction(chainId, { fromTurn, toTurn, summaryText: null, kind, window, method });
+    compactTurns(chainId, { turnIds = [], shape = "fold", marks = null, kind, method, fromTurn, toTurn, window, detail }) {
+      const { id } = this.addCompaction(chainId, { fromTurn, toTurn, summaryText: null, kind, window, method, detail });
       const list = marks || turnIds.map((/** @type {number} */ turnId) => ({ turnId, shape }));
       for (const m of list) for (const t of turns) if (t.turnId === m.turnId) t.meta = { ...(t.meta || {}), compacted: { shape: m.shape, id, at: 1, ...(m.cutAfter != null ? { cutAfter: m.cutAfter } : {}) } };
       return { id, marked: list.length };
@@ -271,21 +272,21 @@ test("plan, the preview's figures: the line and the settings, the summary's size
   assert.equal(p.methods.summary.listCost, p.methods.summary.cost);
   assert.deepEqual([p.methods.fold.cost, p.methods.fold.listCost], [0, 0], "a fold is free at any price");
   assert.deepEqual([p.writers.session.listCost, p.writers.side.listCost], [p.writers.session.cost, p.writers.side.cost]);
-  assert.equal(p.writers.side.cost, Math.round(((p.writers.side.transcriptTokens * 1 + writtenTokens(p.writers.side.summaryTokens) * 5) / 1e6) * 1e6) / 1e6, "the side model is priced as the transcript's plain input");
+  assert.equal(p.writers.side.cost, Math.round(((p.writers.side.transcriptTokens * 1 + p.writers.side.summaryTokens * 5) / 1e6) * 1e6) / 1e6, "the side model is priced as the transcript's plain input");
   // Warm with room: the same model can fork, and is priced as a cache read.
   assert.ok(p.writers.cache.forkRoom >= FORK_MIN_TOKENS, `room for a summary: ${p.writers.cache.forkRoom}`);
   assert.deepEqual([p.writers.session.fork, p.writers.session.reads], [true, "fork"]);
-  assert.equal(p.writers.session.cost, Math.round(((2000 * 0.5 + FORK_INSTRUCTION_TOKENS * 6.25 + writtenTokens(p.writers.session.summaryTokens) * 25) / 1e6) * 1e6) / 1e6, "the kept conversation read from the cache, the instruction written, the summary and its notes out");
+  assert.equal(p.writers.session.cost, Math.round(((2000 * 0.5 + FORK_INSTRUCTION_TOKENS * 6.25 + p.writers.session.summaryTokens * 25) / 1e6) * 1e6) / 1e6, "the kept conversation read from the cache, the instruction written, the summary out");
   assert.deepEqual([p.methods.fold.exact, p.methods.summary.exact], [true, false], "what is composed as it would be, and what is weighed with a stand-in (≈)");
   // Warm but full: the kept request leaves no summary's room under the window — no fork, priced as the transcript call.
   const full = await planWith(warm(19_000));
   assert.equal(full.writers.cache.state, "warm");
   assert.equal(full.writers.cache.forkRoom, null, "too full to fork");
   assert.deepEqual([full.writers.session.fork, full.writers.session.reads], [false, "whole"]);
-  // Room for a short summary, but not for the notes written before it (AH-D9 a): no fork. (fails before: yes — 2,048
-  // tokens of room was enough)
   const tight = await planWith(warm(2000 + p.writers.cache.forkRoom - 3000));
-  assert.equal(tight.writers.cache.forkRoom, null, "3,000 tokens of room: under a short summary and its notes");
+  assert.equal(tight.writers.cache.forkRoom, 3000, "room for the summary alone");
+  const short = await planWith(warm(2000 + p.writers.cache.forkRoom - 2047));
+  assert.equal(short.writers.cache.forkRoom, null, "below the minimum for a short summary");
   // Room under the window, but not above the kept thinking budget: the fork would have to change it and miss the cache.
   const thinking = await planWith({ cacheOf: () => ({ state: "warm", leftMs: 120_000, tokens: 2000, model: "m", thinking: 17_000 }), forkCall: async () => null });
   assert.equal(thinking.writers.cache.forkRoom, null);
@@ -805,6 +806,18 @@ test("a turn's summary gives way to fold: one that fails, comes back empty or is
   const down = async () => {
     throw new Error("the model is down");
   };
+  const refusal = { category: "reasoning_extraction", explanation: null };
+  const cache = { state: "warm", leftMs: 100_000, tokens: 3000, model: "m" };
+  let forks = 0;
+  const refused = await runAt(down, { fallback: true, live: { cache, write: async () => {
+    forks++;
+    throw new SummaryRefusal(refusal, "refused", 0.15);
+  } } });
+  assert.deepEqual([forks, refused.r.calls.length], [1, 0], "no second call for the same summary");
+  assert.equal(refused.out.method, "fold");
+  assert.match(refused.out.note, /provider declined the summary \(reasoning_extraction\)/);
+  assert.equal(refused.r.rows[0].detail.refusal.cost, 0.15);
+  assert.equal(refused.r.rows[0].detail.refusal.requestId, "refused");
   const failed = await runAt(down, { fallback: true });
   assert.deepEqual([failed.out.ok, failed.out.method, failed.out.how, failed.out.model], [true, "fold", "local", null]);
   assert.match(failed.out.note, /^compaction: turns 1–3 folded at the compaction line \(the compaction model \(m\) failed: the model is down, so folding made the room; it calls no model\) — /);
@@ -865,8 +878,8 @@ test("on a subscription plan (Providers P4) a writer pays $0, its list price sai
   };
   const pick = (/** @type {string} */ sessionModel, /** @type {string} */ cheapModel) => chooseWriter({ cfg, doc: settingsFor({ context: { compaction: { writer: "model" } } }), sessionModel, cheapModel, cache: null, transcriptTokens: 20_000, outTokens: 1200 });
   const w = pick("small", "big");
-  assert.deepEqual([w.chosen?.model, w.chosen?.cost, w.chosen?.listCost], ["big", 0, 0.16], "paid nothing; 20K in, and the 1.2K summary with its notes out, at the card beside it");
-  assert.deepEqual([pick("big", "cheap").side?.cost, pick("big", "cheap").side?.listCost], [0.0148, 0.0148], "metered: what is paid is the list price");
+  assert.deepEqual([w.chosen?.model, w.chosen?.cost, w.chosen?.listCost], ["big", 0, 0.13], "paid nothing; 20K in, and the 1.2K summary out, at the card beside it");
+  assert.deepEqual([pick("big", "cheap").side?.cost, pick("big", "cheap").side?.listCost], [0.0124, 0.0124], "metered: what is paid is the list price");
   assert.equal(pick("small", "bare").session?.cost, 0, "a plan model nobody prices still pays $0");
   assert.deepEqual(pricedOf(cfg, "small", { input: 1e6 }), { cost: 0, listCost: 1 });
   assert.deepEqual(pricedOf(cfg, "cheap", { input: 1e6 }), { cost: 0.5, listCost: 0.5 });

@@ -109,7 +109,7 @@ import { copiesRootOf } from "../../services/copies.js";
 import { noteBlocked, unreachedNotice } from "../mcp-reach.js";
 import { secretCall } from "../secret-asks.js";
 import { SECRET } from "./secret-tool.js";
-import { declinedOf, declinedSaid } from "../../core/failure.js";
+import { declinedOf, declinedSaid, SummaryRefusal } from "../../core/failure.js";
 
 /** @typedef {import("../deps.js").AppDeps} AppDeps */
 /** The loop's agent as the chat's MCP servers panel and page name it (s6 g-ui). */
@@ -2461,6 +2461,7 @@ export function createAgentLoopTurn(deps) {
             const text = await summarizeTranscript(memory, { transcript, model, chainId: chainRef || null, signal: o.signal, inTurn: true });
             return { text, by, fallback, error: text ? "" : "the transcript writer returned no summary" };
           } catch (/** @type {any} */ e) {
+            if (e instanceof SummaryRefusal) throw e;
             return { text: "", by, fallback, error: String(e.message || e) };
           }
         };
@@ -2677,7 +2678,7 @@ export function createAgentLoopTurn(deps) {
       if (!r.ok) return { error: `${got.tooLong ? `${got.tooLong} — ` : ""}${r.json?.error?.message || `HTTP ${r.status}`}${got.tries > 1 ? ` (after ${got.tries} tries)` : ""}` };
       // A summary its provider declined to write is none: what it streamed first must not stand in for the rounds.
       const declined = declinedOf(r.json);
-      if (declined) return { error: declinedSaid(declined) };
+      if (declined) throw new SummaryRefusal(declined, r.id, r.id ? usage.byId.get(r.id)?.cost ?? null : null);
       const content = Array.isArray(r.json?.content) ? r.json.content : [];
       if (content.some((/** @type {any} */ b) => b?.type === "tool_use")) return { error: "the fork called a tool instead of writing the summary" };
       const summary = summaryOfReply(content.filter((/** @type {any} */ b) => b?.type === "text").map((/** @type {any} */ b) => String(b.text || "")).join("\n"));

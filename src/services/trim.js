@@ -21,6 +21,8 @@ import {
   turnGroups,
   wordsInPieces,
 } from "../core/trim.js";
+import { summaryOfReply } from "../core/summary.js";
+import { SummaryRefusal } from "../core/failure.js";
 export * from "../core/trim.js";
 
 // ---- the slice pass ---------------------------------------------------------------------------------------
@@ -97,12 +99,12 @@ export async function sliceSummaries({ groups: given, rendered, tokens, policy: 
         percent: percentOf(groups, gi),
       });
       try {
-        const merged = String(
+        const merged = summaryOfReply(
           (await callModel({
             system: DIGEST_PROMPT,
             user: `${digest ? `PREVIOUS DIGEST:\n${digest}\n\n` : ""}SUMMARIES TO MERGE:\n${before}`,
           })) || "",
-        ).trim();
+        );
         // An empty digest is a failed one: replacing the carried summaries with it would drop them all.
         if (!merged) throw new Error("the digest came back empty");
         digest = merged;
@@ -114,6 +116,7 @@ export async function sliceSummaries({ groups: given, rendered, tokens, policy: 
           `the carried summaries passed ${digestCap.toLocaleString()} tokens and were merged into one rolling digest (${recompactions} time${recompactions === 1 ? "" : "s"}); that one call loses prompt-cache reuse, the prefix is append-only again afterwards`,
         );
       } catch (/** @type {any} */ e) {
+        if (e instanceof SummaryRefusal) throw e;
         // Never lose the pass because a digest call failed: keep the oldest summaries as a mechanical digest.
         digest = `${digest ? digest + "\n" : ""}${before.slice(0, Math.max(2000, digestCap * 4))}`;
         digestTokens = estTokens(digest);
@@ -207,7 +210,7 @@ export async function sliceSummaries({ groups: given, rendered, tokens, policy: 
           user: `${carriedPrefix(digest, slices)}EXCERPT (messages ${msgNo(pick.fromMsg)} to ${msgNo(pick.toMsg - 1)} of the conversation):\n\n${sliceText}`,
         });
         calls++;
-        summary = String(raw || "").trim();
+        summary = summaryOfReply(raw);
         // An empty reply is a failed slice, not a free one: count it and say so. (Kept inside the same try, so the
         // note itself must not throw — a ReferenceError here would be swallowed by the catch below and double-count.)
         if (!summary) {
@@ -245,6 +248,7 @@ export async function sliceSummaries({ groups: given, rendered, tokens, policy: 
           }
         }
       } catch (/** @type {any} */ e) {
+        if (e instanceof SummaryRefusal) throw e;
         calls++;
         summary = null;
         mechanical++;

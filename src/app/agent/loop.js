@@ -77,7 +77,7 @@ import { RETRY_TRIES, causeOf, withRetries } from "../../core/retry.js";
 import { isFinal } from "../../core/provider-cause.js";
 import { REPORT_ASK, REPORT_IN, idleAtEndLine, readReport, stepsRefused } from "../../core/task-graph.js";
 import { headChars } from "../../core/text.js";
-import { declinedOf, declinedSaid, failureLine, keptRounds, saidOf, worded } from "../../core/failure.js";
+import { declinedOf, declinedSaid, SummaryRefusal, failureLine, keptRounds, saidOf, worded } from "../../core/failure.js";
 import { changedSecond, driftChanged, driftKept, failedAgain, failingLine, listMoved, listStale, newDriftState, outsideLine, staleListLine } from "../../core/drift.js";
 import { PIN_STOPPED } from "../../core/web-pins.js";
 import { WATCHER, guideBlocks, isGuideBlock } from "../../core/watchers.js";
@@ -1904,6 +1904,7 @@ async function loopTurn(a, ctl) {
   let headed = a.goesOn?.kept?.headed === true;
   /** Retry a failed history writer once. An already covered prefix cannot change this turn. */
   let earlierAttempts = 0;
+  let refusedRounds = false;
   /** They gave way: the turn's result says where its conversation starts now (`history`). */
   let gaveWay = false;
   /** One overflow recovery per turn: a round the provider refused for size is cleared, compacted and retried once. */
@@ -1948,6 +1949,7 @@ async function loopTurn(a, ctl) {
     // The rounds are the replies after this run's head: its line stands for rounds folded already (the bug report's
     // L1). They are numbered from the work's first round, not read off the loop's counter, which runs a round ahead at
     // the overflow door, and the first is no round 1 in a resumed turn's work (L2).
+    if (refusedRounds && door !== "manual") return "empty";
     const opens = [];
     for (let i = headed ? workFrom + 2 : workFrom; i < convo.length; i++) if (convo[i]?.role === "assistant") opens.push(i);
     if (opens.length <= keepRecent || !opens.length) return "little";
@@ -1968,7 +1970,7 @@ async function loopTurn(a, ctl) {
       emit({ type: "compacting", round, chars, ...(earlier ? { together: true } : {}) });
     };
     const writing = Promise.resolve().then(() => compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote }))
-      .catch(error => ({ error: String(error?.message || error) }));
+      .catch(error => ({ error: String(error?.message || error), ...(error instanceof SummaryRefusal ? { refusal: error.refusal } : {}) }));
     const [got] = await Promise.all([writing, earlier]);
     if (earlier && (aborted() || stopCut())) return "cut";
     const summary = String(got?.text || "").trim();
@@ -1978,9 +1980,11 @@ async function loopTurn(a, ctl) {
     if (!summary) {
       const error = String(got?.error || "the writer returned no summary").slice(0, 300);
       notes.push(`agent: no summary of rounds ${fromRound} to ${toRound} (${error})`);
-      emit({ type: "compaction", round, result: "empty", error, ...(fallback ? { fallback } : {}), ...(door === "manual" ? { manual: true } : {}) });
+      if (got?.refusal) refusedRounds = true;
+      emit({ type: "compaction", round, ...(got?.refusal ? { result: "refused", refusal: got.refusal } : { result: "empty" }), error, ...(fallback ? { fallback } : {}), ...(door === "manual" ? { manual: true } : {}) });
       return "empty";
     }
+    refusedRounds = false;
     const before = measureConvo(compactArg);
     // What comes back after the summary (HarnessV3-AtHome AH-D9 b), read once the summary is written: the files the
     // folded rounds read, wrote or edited, newest first, then those an earlier fold's block brought back — less what
@@ -2118,7 +2122,7 @@ async function loopTurn(a, ctl) {
     try {
       return await c.earlier({ ahead: convo.slice(0, baseLen - 1), convo, weights, sending, held: before, door, signal: cut, onWait: said.retry, onQueue: said.queue });
     } catch (/** @type {any} */ e) {
-      return { error: String(e?.message || e) };
+      return { error: String(e?.message || e), ...(e instanceof SummaryRefusal ? { refusal: e.refusal } : {}) };
     }
   };
   /** @param {any} c @param {any} got @param {number} before @param {boolean} together */
@@ -2130,9 +2134,9 @@ async function loopTurn(a, ctl) {
     const start = a.resume ? got?.ahead : got?.history;
     if (!got || got.error || !Array.isArray(start)) {
       const why = String(got?.error || (got && !got.error && a.resume ? "the hand gave no start for a turn that answers a pause" : "nothing came back")).slice(0, 300);
-      if (got?.covered) earlierAttempts = 2;
+      if (got?.covered || got?.refusal) earlierAttempts = 2;
       notes.push(`agent: ${earlierWords(c)} could not give way (${why})`);
-      emit({ type: "compaction", round, earlier: true, ...of, result: "none", error: why });
+      emit({ type: "compaction", round, earlier: true, ...of, result: "none", error: why, ...(got?.refusal ? { refusal: got.refusal } : {}) });
       return "none";
     }
     if (a.resume) {
@@ -2153,7 +2157,7 @@ async function loopTurn(a, ctl) {
     const unbound = unbindThinking(convo, 0);
     const after = measureConvo(c);
     notes.push(`agent: ${String(got.note || "compaction: the earlier turns gave way").replace(/^compaction: /, "")} — in the middle of this turn${together ? ", alongside its older rounds" : ", whose own steps stay whole"}${unbound ? `, ${unboundWords(unbound)} left out` : ""} (the request ≈${before.toLocaleString()} → ≈${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from there`);
-    emit({ type: "compaction", round, earlier: true, ...of, ...(together ? { together } : {}), fromTurn: Number(got.fromTurn) || 0, toTurn: Number(got.toTurn) || 0, method: String(got.method || ""), tokensBefore: before, tokensAfter: after });
+    emit({ type: "compaction", round, earlier: true, ...of, ...(got.refusal ? { refusal: got.refusal } : {}), ...(together ? { together } : {}), fromTurn: Number(got.fromTurn) || 0, toTurn: Number(got.toTurn) || 0, method: String(got.method || ""), tokensBefore: before, tokensAfter: after });
     return "compacted";
   };
 
@@ -3645,6 +3649,7 @@ async function loopTurn(a, ctl) {
     }
     // What this round is sent with, as the turn's profile stands now: a switch the turn took reaches this round whole,
     // its line weighed by it below.
+    if (took) refusedRounds = false;
     takeProfile();
     // The line as it stands this round, read once: the session's document is resolved for each reading of it. The
     // thinking a switch to another model leaves goes on no wire: the line weighs the conversation as that model is sent it.

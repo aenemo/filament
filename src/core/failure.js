@@ -146,6 +146,15 @@ export const declinedOf = (reply) =>
     ? { category: typeof reply.stop_details?.category === "string" ? reply.stop_details.category : null, explanation: typeof reply.stop_details?.explanation === "string" ? reply.stop_details.explanation : null }
     : null;
 
+/** A refused summary must bypass every other writer of the same prompt. */
+export class SummaryRefusal extends Error {
+  /** @param {{ category: string | null }} declined @param {string | null} requestId @param {number | null} [cost] */
+  constructor({ category }, requestId, cost = null) {
+    super(`the provider declined the summary${category ? ` (${category})` : ""}`);
+    this.refusal = { category, requestId, cost, message: this.message };
+  }
+}
+
 /** A declined reply in words. @param {{ category: string | null, explanation: string | null }} d */
 export const declinedSaid = (d) => `the model's provider declined to answer${d.category ? ` (${d.category})` : ""}${d.explanation ? `: ${d.explanation}` : ""}`;
 

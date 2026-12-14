@@ -2057,7 +2057,7 @@ export function undoWords(b) {
  * earlier exchanges, which gave way to the summary its own model wrote, the exchange it is on kept whole — or, on a
  * coding agent with no compaction of its own (`fresh`), before its message went, a fresh session of it going on from
  * that summary: what its context held, and the summary's size (`summary`, in tokens).
- * @param {{ fromTurn?: number, toTurn?: number, method?: string, tokensBefore?: number, tokensAfter?: number, result?: string, error?: string, exchanges?: boolean, fresh?: boolean, summary?: number, together?: boolean }} e
+ * @param {{ refusal?: { message: string }, fromTurn?: number, toTurn?: number, method?: string, tokensBefore?: number, tokensAfter?: number, result?: string, error?: string, exchanges?: boolean, fresh?: boolean, summary?: number, together?: boolean }} e
  */
 export function earlierCompactionWords(e) {
   const why = e.error ? ` (${e.error})` : "";
@@ -2078,6 +2078,7 @@ export function earlierCompactionWords(e) {
   if (e.result) return `The earlier turns could not give way${why}: this turn's own steps are summarized instead, where they can be`;
   const span = from && to ? (from === to ? `turn ${to}` : `turns ${from}–${to}`) : "the earlier turns";
   const how = e.method === "fold" ? "folded" : "summarized";
+  if (e.refusal) return `Filament folded ${span} because ${e.refusal.message}${e.together ? ". It summarized the older rounds of this turn" : ""}${figures}`;
   if (e.together) return `Filament ${how} ${span} and summarized the older rounds of this turn${figures}`;
   return `Room made in the whole chat: ${span} ${how}, this turn's own steps kept whole${figures}`;
 }
@@ -2103,7 +2104,7 @@ export function roundCompactionWords(/** @type {any} */ e) {
   if (e.earlier) return `⌁ ${earlierCompactionWords(e)}`;
   if (e.result === "cleared") return `⌁ Cleared ${e.cleared} older tool result${e.cleared === 1 ? "" : "s"}. The newest round stays whole.`;
   if (e.result === "held") return `⌁ Still at the compaction line because ${e.reason || "the newest work"} must stay. Checking again next round.`;
-  if (e.result === "empty" && e.error) return `⌁ No summary was written. ${e.error}`;
+  if ((e.result === "empty" || e.result === "refused") && e.error) return `⌁ No summary was written. ${e.error}`;
   if (e.stoodDown) return "⌁ Folding this turn's steps left the chat past its line: the earlier turns hold the rest. Compacting stands down for the rest of this turn — your next message makes room in the whole chat";
   // The loop's own compaction writes one summary of the older rounds: said as a summary, never a fold (U3, UX-4).
   if (e.why === "overflow-refusal") return `⌁ The provider refused the request's size — ${Number(e.cleared) || 0} older result${Number(e.cleared) === 1 ? "" : "s"} cleared${e.folded ? " and older rounds summarized into one" : ""} before the retry`;

@@ -25,7 +25,7 @@ export function compactionWords(e) {
     return `${who} compacted its own context${e.manual ? " on request" : ""}${figures} — what came before is a summary in its session now.`;
   }
   // The loop's own compaction writes one summary of the older rounds: said as a summary, never a fold (U3, UX-4).
-  if (e?.result === "empty" || e?.result === "held" || e?.result === "cleared") return roundCompactionWords(e).replace(/^⌁ /, "").replace(/([^.!?])$/, "$1.");
+  if (e?.result === "empty" || e?.result === "refused" || e?.result === "held" || e?.result === "cleared") return roundCompactionWords(e).replace(/^⌁ /, "").replace(/([^.!?])$/, "$1.");
   if (e?.manual && e.result === "little") return "Compact asked — this turn has too little finished work to summarize yet; nothing was summarized.";
   if (e?.earlier) return `${earlierCompactionWords(e)}.`;
   if (e?.stoodDown) return "Folding this turn's rounds left the conversation past its line (the earlier turns hold the rest) — standing down for the rest of this turn; the next message makes room in the whole session.";

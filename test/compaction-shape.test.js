@@ -1,32 +1,32 @@
 // @ts-check
-// HarnessV3-AtHome AH-D9 (a), step 1: the summary's shape. Every summary Filament asks a model for (the call over a
-// transcript, the fork of a session's warm cache, the agent loop's fork of a turn's rounds) names the nine sections
-// Claude Code's own compaction keeps, in our words, and asks for an <analysis> block first. The notes are dropped and
-// only the summary is stored; they are written all the same, so a writer is priced for them.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { SUMMARY_SHAPE, COMPACTION_SYSTEM, compactionPrompt, summarize, summaryOfReply, writtenTokens, summaryLead, summaryLeadOf, roundsLead, roundsSummaryOf, earlierSummary, earlierOf, leadOf, ownLeadOf, messagesTranscript, summaryReading, transcriptWithin, SUMMARY_ACK, ROUNDS_LINE } from "../src/app/sessions/compaction.js";
+import { SUMMARY_KEEPS, SUMMARY_SHAPE, COMPACTION_SYSTEM, compactionPrompt, summarize, summaryOfReply, summaryLead, summaryLeadOf, roundsLead, roundsSummaryOf, earlierSummary, earlierOf, leadOf, ownLeadOf, messagesTranscript, summaryReading, transcriptWithin, SUMMARY_ACK, ROUNDS_LINE } from "../src/app/sessions/compaction.js";
 import { FORK_NOTE, forkMessages, forkTaskAt, opensForkTask } from "../src/app/agent/subagents.js";
-import { summaryCallRoom } from "../src/app/sessions/compactor.js";
+import { PRE_COMPACT_ANSWER } from "../src/http/agent-hooks.js";
+import { earlierForkInstruction, summaryCallRoom } from "../src/app/sessions/compactor.js";
 import { chooseWriter, roundsForkInstruction, FORK_SUMMARY_INSTRUCTION, FORK_INSTRUCTION_TOKENS } from "../src/app/sessions/compactor.js";
 import { cutWeights, estimateTokens, textWeight } from "../src/core/tokens.js";
-import { COMPACTION_PROMPT_RE } from "../src/core/trim.js";
+import { SummaryRefusal } from "../src/core/failure.js";
+import { summarizeInSlices } from "../src/services/trim.js";
+import { COMPACTION_PROMPT_RE, trimPrompt, DIGEST_PROMPT } from "../src/core/trim.js";
 
 const SECTIONS = ["Request and intent", "Key concepts", "Files and code", "Errors and fixes", "Problem solving", "The user's messages", "Pending tasks", "Current work", "Next step"];
 
 describe("AH-D9 step 1: the summary's shape", () => {
-  // (fails before: yes — there was no shape: the prompt asked in one sentence for what the user asked, what was done
-  // and what is open, and put the transcript after it)
-  test("the shape: notes in an analysis block first, then the summary under nine numbered headings, in order", () => {
+  test("every writer asks for a summary without asking for private reasoning", () => {
+    for (const prompt of [COMPACTION_SYSTEM, SUMMARY_KEEPS, PRE_COMPACT_ANSWER.reason, compactionPrompt("x"), FORK_SUMMARY_INSTRUCTION, earlierForkInstruction(4), roundsForkInstruction(2), roundsForkInstruction(1, "manual")]) {
+      assert.doesNotMatch(prompt, /<analysis>|<thinking>|<reasoning>|scratchpad|private notes|the analysis and/i);
+    }
+    for (const prompt of [trimPrompt(400), DIGEST_PROMPT, PRE_COMPACT_ANSWER.reason]) assert.ok(prompt.includes(SUMMARY_SHAPE));
     const at = (/** @type {string} */ s) => SUMMARY_SHAPE.indexOf(s);
-    assert.ok(at("<analysis>") >= 0 && at("<analysis>") < at("<summary>"), "the notes come before the summary");
+    assert.match(SUMMARY_SHAPE, /Return only one <summary> block/);
     let prev = at("<summary>");
     SECTIONS.forEach((name, i) => {
       const here = at(`\n${i + 1}. ${name}:`);
       assert.ok(here > prev, `section ${i + 1}, ${name}, after the one before it`);
       prev = here;
     });
-    assert.match(SUMMARY_SHAPE, /dropped, and only the summary is kept/, "the writer is told its notes are not kept");
     // The call over a transcript: the conversation first, in its own tags, and the shape after it.
     const p = compactionPrompt("## Turn 1\nUser: fix the login bug");
     assert.ok(p.includes("<conversation>\n## Turn 1\nUser: fix the login bug\n</conversation>"), p);
@@ -34,6 +34,21 @@ describe("AH-D9 step 1: the summary's shape", () => {
   });
 
   // (fails before: yes — there was no summaryOfReply: a reply was stored as it came)
+  test("a refused slice ends the pass, and a legacy writer's notes stay out of the joined summary", async () => {
+    const messages = [{ role: "user", content: "hello ".repeat(15000) }];
+    let calls = 0;
+    const refusal = new SummaryRefusal({ category: "reasoning_extraction" }, "refused", 0.04);
+    await assert.rejects(summarizeInSlices({ messages, windowTokens: 8000, callModel: async () => {
+      calls++;
+      throw refusal;
+    } }), refusal);
+    assert.equal(calls, 1);
+    const { text } = await summarizeInSlices({ messages, windowTokens: 8000,
+      callModel: async () => "<analysis>NOTES</analysis>\n<summary>" + "FACT ".repeat(300) + "</summary>" });
+    assert.match(text, /FACT/);
+    assert.doesNotMatch(text, /NOTES|<summary>/);
+  });
+
   test("summaryOfReply keeps the summary and drops the notes; a reply without tags is kept whole", () => {
     assert.equal(summaryOfReply("<analysis>\nnotes\n</analysis>\n\n<summary>\n1. Request and intent: X\n</summary>"), "1. Request and intent: X");
     assert.equal(summaryOfReply("A plain summary."), "A plain summary.", "no tags: the reply is the summary");
@@ -75,8 +90,8 @@ describe("AH-D9 step 1: the summary's shape", () => {
   // (fails before: yes — the fork and the rounds fork asked for "the summary text only" with no shape, and the fork's
   // instruction was weighed at a flat 300 tokens)
   test("the fork's and the rounds fork's instructions carry the shape; the fork's instruction weighs what it is", () => {
-    const tail = "Do not call any tool: answer with the analysis and the summary only.]";
-    for (const ins of [FORK_SUMMARY_INSTRUCTION, roundsForkInstruction(2), roundsForkInstruction(1, "manual")]) {
+    const tail = "Do not call tools. Return only the <summary> block.]";
+    for (const ins of [FORK_SUMMARY_INSTRUCTION, earlierForkInstruction(4), roundsForkInstruction(2), roundsForkInstruction(1, "manual")]) {
       assert.ok(ins.includes(SUMMARY_SHAPE), ins.slice(0, 80));
       assert.ok(ins.endsWith(tail), ins.slice(-120));
     }
@@ -91,18 +106,16 @@ describe("AH-D9 step 1: the summary's shape", () => {
     assert.doesNotMatch(roundsForkInstruction(2, "manual"), /compaction line/, "a manual Compact never reached the line");
   });
 
-  // (fails before: yes — a writer was priced for the summary alone, as if it wrote no notes)
-  test("a writer is priced for what it writes: the notes and the summary", () => {
+  test("a writer is priced for the summary alone", () => {
     const pricing = { big: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }, cheap: { input: 1, output: 10 } };
     const cfg = { rules: {}, routes: [{ match: "big", upstream: "u" }, { match: "cheap", upstream: "u" }], upstreams: [{ id: "u", type: "openai-compatible", baseUrl: "http://u", pricing }] };
     const doc = (/** @type {any} */ compaction) => ({ context: { compaction } });
-    assert.equal(writtenTokens(5000), 10_000, "the notes assumed as long as the summary");
     const named = chooseWriter({ cfg, doc: doc({ writer: "model", model: "cheap" }), sessionModel: "big", cache: null, transcriptTokens: 100_000, outTokens: 5000 }).chosen;
-    assert.equal(named?.cost, (100_000 * 1 + 10_000 * 10) / 1e6);
+    assert.equal(named?.cost, (100_000 * 1 + 5000 * 10) / 1e6);
     const warm = { state: /** @type {const} */ ("warm"), leftMs: 60_000, tokens: 100_000, model: "big" };
     const fork = chooseWriter({ cfg, doc: doc({ writer: "session" }), sessionModel: "big", cache: warm, transcriptTokens: 100_000, outTokens: 5000 }).chosen;
     assert.equal(fork?.fork, true);
-    assert.equal(fork?.cost, Math.round(((100_000 * 0.5 + FORK_INSTRUCTION_TOKENS * 6.25 + 10_000 * 25) / 1e6) * 1e6) / 1e6);
+    assert.equal(fork?.cost, Math.round(((100_000 * 0.5 + FORK_INSTRUCTION_TOKENS * 6.25 + 5000 * 25) / 1e6) * 1e6) / 1e6);
   });
 });
 
@@ -473,19 +486,19 @@ describe("transcriptWithin: a transcript one call holds", () => {
 });
 
 // The review of 11-03 (sa_94bd1300, round 5): the summary's call read the owner's share of the window whatever its
-// reply could hold — on a model that writes 8,192 tokens at most, a transcript of 70% of its window, whose notes alone
+// reply could hold — on a model that writes 8,192 tokens at most, a transcript of 70% of its window, whose summary
 // ran past what it could write; at a share of 95%, a reply's room of 3%.
 // (fails before: yes — there was no room for the reply but what the share left)
 test("one summary call's room: the reply's what a summary of that transcript needs, never more than the model writes; the request the rest, within the owner's share", () => {
   const wide = summaryCallRoom({ window: 200_000, ceiling: 128_000 });
-  assert.deepEqual(wide, { request: 138_500, reply: 2 * Math.round(138_500 * 0.06) }, "the share bounds it: 70% of the window less the summary's reserve");
+  assert.deepEqual(wide, { request: 138_500, reply: Math.round(138_500 * 0.06) }, "the share bounds it: 70% of the window less the summary's reserve");
   const short = summaryCallRoom({ window: 200_000, ceiling: 8_192 });
   assert.equal(short.reply, 8_192, "no more than the model writes");
-  assert.ok(short.request < 70_000 && 2 * Math.round(short.request * 0.06) <= 8_192 && 2 * Math.round((short.request + 1) * 0.06) > 8_192, `the longest transcript whose summary it can write: ${short.request}`);
+  assert.ok(short.request < 137_000 && Math.round(short.request * 0.06) <= 8_192 && Math.round((short.request + 1) * 0.06) > 8_192, `the longest transcript whose summary it can write: ${short.request}`);
   const greedy = summaryCallRoom({ window: 200_000, ceiling: 128_000, policy: { sliceBudgetFraction: 0.95 } });
-  assert.ok(greedy.request < 0.95 * 200_000 - 1_500 && greedy.request + greedy.reply + 4_000 <= 200_000 && greedy.reply >= 20_000, `the share only up to the summary's room: ${JSON.stringify(greedy)}`);
+  assert.ok(greedy.request < 0.95 * 200_000 - 1_500 && greedy.request + greedy.reply + 4_000 <= 200_000 && greedy.reply === Math.round(greedy.request * 0.06), `the share only up to the summary's room: ${JSON.stringify(greedy)}`);
   const carried = summaryCallRoom({ window: 200_000, ceiling: 128_000, past: ["s ".repeat(20_000)] });
-  assert.equal(carried.reply, 2 * estimateTokens("s ".repeat(20_000)), "an earlier summary it carries sets the summary's length, as a session's own do");
+  assert.equal(carried.reply, estimateTokens("s ".repeat(20_000)), "an earlier summary it carries sets the summary's length, as a session's own do");
   assert.equal(summaryCallRoom({ window: 1_000_000, ceiling: 128_000 }).request, 698_500, "no ceiling of one slice on one call");
 });
 

@@ -45,9 +45,9 @@ describe("the compact steer", () => {
 
 // Cold, the session's writer summarizes the transcript; warm, the loop's own model forks its conversation from the
 // provider's cache — and that fork is told the developer asked, never that the turn "reached the compaction line". A
-// fork its provider declines to write (the harness article audit of 12-10) is no summary: the transcript's takes over.
-for (const [warm, declines] of /** @type {const} */ ([[false, false], [true, false], [true, true]]))
-describe(`Compact during a running agent turn (${!warm ? "cold: the transcript" : declines ? "warm, its fork declined: the transcript" : "warm: the fork"})`, () => {
+// fork its provider declines to write (the harness article audit of 12-10) is no summary: the same request must not be sent again.
+for (const [warm, declines] of /** @type {const} */ ([[false, false], [true, false], [true, true], [false, true]]))
+describe(`Compact during a running agent turn (${(warm ? "warm fork" : "cold transcript") + (declines ? " declined" : "")})`, () => {
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
   let up;
   /** @type {Awaited<ReturnType<typeof startApp>>} */
@@ -74,7 +74,10 @@ describe(`Compact during a running agent turn (${!warm ? "cold: the transcript" 
       if (sysOf(b).includes("compaction summaries") || fork) {
         summarized++;
         if (fork) forkAsks.push(newest);
-        if (fork && declines) return answer([{ type: "text", text: "DECLINED-STUB" }], "refusal");
+        if (declines) {
+          const response = answer([{ type: "text", text: "DECLINED-STUB" }], "refusal");
+          return { ...response, json: { ...response.json, stop_details: { category: "reasoning_extraction" } } };
+        }
         return answer([{ type: "text", text: REPLY }]);
       }
       rounds.push(b);
@@ -119,8 +122,7 @@ describe(`Compact during a running agent turn (${!warm ? "cold: the transcript" 
     const raw = await body;
     const text = parseSse(raw).map((f) => f.data).filter((d) => d?.delta?.type === "text_delta").map((d) => d.delta.text).join("");
     assert.match(text, /Done\./, "the turn went on to its end");
-    // (fails before: yes, declined — the stub the fork wrote before its refusal was the summary)
-    assert.equal(summarized, declines ? 2 : 1, declines ? "the fork, declined, then the transcript's, when round 4 began" : "one summary, written when round 4 began");
+    assert.equal(summarized, 1, "a declined summary is never tried again from the transcript");
     assert.equal(rounds.length, 4);
     for (const b of rounds) {
       assert.ok(b.messages[0].content.at(-1).cache_control, "the turn's message carries its own marker on every request");
@@ -128,6 +130,20 @@ describe(`Compact during a running agent turn (${!warm ? "cold: the transcript" 
       assert.ok((JSON.stringify(b).match(/"cache_control"/g) || []).length <= 4);
     }
     const r4 = JSON.stringify(rounds[3].messages);
+    const evts = (await (await shim.api(`/api/runs/${encodeURIComponent(runId)}/events?since=0&limit=500`)).json()).events;
+    const comp = evts.find((e) => e.type === "compaction");
+    assert.ok(comp?.manual, JSON.stringify(comp));
+    if (declines) {
+      assert.equal(forkAsks.length, warm ? 1 : 0);
+      assert.doesNotMatch(r4, /DECLINED-STUB|SUMMARY-OF-EARLIER-ROUNDS/);
+      for (const marker of ["MARKER-A", "MARKER-B", "MARKER-C"]) assert.ok(r4.includes(marker));
+      assert.equal(comp.result, "refused");
+      assert.match(comp.error, /provider declined the summary \(reasoning_extraction\)/);
+      const billed = await shim.record(comp.refusal.requestId);
+      assert.ok(billed.cost > 0);
+      assert.equal(comp.refusal.cost, billed.cost);
+      return;
+    }
     assert.ok(r4.includes("SUMMARY-OF-EARLIER-ROUNDS"), "round 4 carries the summary");
     // (fails before: yes — the writer's notes and tags rode into round 4 with the summary)
     assert.ok(!r4.includes("NOTES-ON-ROUNDS") && !r4.includes("<summary>"), "and not the notes the writer thought in");
@@ -148,9 +164,6 @@ describe(`Compact during a running agent turn (${!warm ? "cold: the transcript" 
     assert.ok(!block.includes("MARKER-A"), "the older file is named, not read back");
     assert.ok(!block.includes("c.txt"), "round 3 shows c.txt itself");
     assert.ok(!rounds.some((b) => JSON.stringify(b.messages).includes('"kind":"compact"')), "the request never reached the model as a note");
-    const evts = (await (await shim.api(`/api/runs/${encodeURIComponent(runId)}/events?since=0&limit=500`)).json()).events;
-    const comp = evts.find((e) => e.type === "compaction");
-    assert.ok(comp?.manual, `a manual compaction on the run: ${JSON.stringify(comp)}`);
     assert.equal(comp.fromRound, 1);
     assert.equal(comp.toRound, 2);
     // (fails before: yes — the event said nothing of what came back, so the run's row could not say it)
@@ -165,7 +178,7 @@ describe(`Compact during a running agent turn (${!warm ? "cold: the transcript" 
     if (warm) {
       assert.match(forkAsks[0], /^\[Filament: the developer asked to compact this turn now\. /);
       assert.doesNotMatch(forkAsks[0], /compaction line/);
-      assert.ok((rec.changes || []).some((c) => (declines ? /on the developer's request, summarized by brain-model(?!, from its warm cache)/ : /on the developer's request, summarized by brain-model, from its warm cache/).test(c)), JSON.stringify(rec.changes));
+      assert.ok((rec.changes || []).some((c) => /on the developer's request, summarized by brain-model, from its warm cache/.test(c)), JSON.stringify(rec.changes));
     }
     // (fails before: yes — the fork's record read as the developer's sub-agent; HarnessV3-FixRound decision 27)
     const forks = (await (await shim.api("/api/requests?limit=50&source=compaction")).json()).requests;

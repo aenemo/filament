@@ -21,6 +21,7 @@
 // twice. The originals stay byte-exact in the archive forever: `@mem load <id> full` retrieves anything a summary
 // dropped, and the learner extracts durable items from the same turns.
 
+import { SUMMARY_SHAPE } from "./summary.js";
 import { isToolLeg, turnGroups } from "./turns.js";
 import { estimateTokens } from "./tokens.js";
 import { sha256 as sha } from "./hash.js";
@@ -37,7 +38,7 @@ export const COMPACTION_PROMPT_RE =
   /(create|write|produce|provide) (a |an )?(detailed |concise |comprehensive |thorough )?summary of (the|this|our) conversation|summar(ize|ise) (the|this|our) conversation (so far|above|history)|conversation summary for (continuation|compaction|context)|your task is to (create|write) a (detailed )?summary/i;
 
 // Bumped when the prompts change meaning: a cached slice summary written by an older prompt is not reused.
-export const PROMPT_VERSION = 1;
+export const PROMPT_VERSION = 2;
 
 export const TRIM_DEFAULTS = {
   sliceBudgetFraction: 0.7, // carried summaries + the next slice may use this share of the writer's window
@@ -279,20 +280,15 @@ export function isCompactionRequest(format, body) {
 const trimPrompt = (
   words,
 ) => `You compress one part of a long conversation between a user and a coding assistant, so the work can continue after that part is dropped from context.
-Write a dense factual summary of the EXCERPT, at most ${words} words:
-- what the user asked for, in their own terms
-- every decision made, with the reason when one was given
-- files, paths, functions, commands, model names, numbers, versions and test results that matter
-- what was done and what it produced; what failed and why; what was explicitly rejected
-- open threads, pending work, and anything said to come next
-Short bullet lines of plain text. No preamble, no restating these instructions, no speculation, no praise.
-Earlier summaries of the SAME conversation may precede the excerpt: do not repeat them, continue from them and note only what changed.
-Never write a secret, API key, token or password; if the excerpt contains one, say "a secret was redacted".`;
+Summarize only the EXCERPT in at most ${words} words. Earlier summaries may precede it. Include only what changed in this part.
+Never write a secret, API key, token or password. If the excerpt contains one, say "a secret was redacted".
 
-const DIGEST_PROMPT = `You merge several consecutive summaries of one conversation into a single rolling digest, so the older parts of a long session can be carried forward in a few hundred words.
-Keep: the user's goals, every decision and its reason, the state of each file or component touched, what failed and why, and what remains to be done.
-Drop: repetition, narration, anything already superseded by a later summary.
-At most 600 words, short bullet lines of plain text, no preamble. Never write a secret, API key or token.`;
+${SUMMARY_SHAPE}`;
+
+const DIGEST_PROMPT = `You merge consecutive summaries of one conversation into a single rolling digest.
+Use at most 600 words. Remove repetition and superseded details. Never write a secret, API key, token or password.
+
+${SUMMARY_SHAPE}`;
 
 const carriedPrefix = (digest, slices) => {
   const parts = [];

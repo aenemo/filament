@@ -27,7 +27,8 @@ import { billingForModel, contextWindowWithSourceFor, outputCeiling, priceCardFo
 import { parseModelSuffix } from "../../core/shaping.js";
 import { sliceRoom, normalizeTrimPolicy } from "../../core/trim.js";
 import { COMPACTION_AGENT_WAYS, COMPACTION_METHODS, COMPACTION_WRITERS, INSTANT_TOKENS, SHAPE_RANK } from "../../services/session-settings.js";
-import { compactionModelOf, compactionHead, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, writtenTokens, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
+import { SummaryRefusal } from "../../core/failure.js";
+import { compactionModelOf, compactionHead, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
 import { methodName } from "../../core/context-words.js";
 import { compactedShapeOf } from "./shapes.js";
 import { backAfterSummary } from "./reattach.js";
@@ -46,16 +47,16 @@ const KIND_BY_TRIGGER = Object.freeze({ line: "plain", manual: "manual", resume:
 /** What asked for a compaction, as its note says it. @param {"line" | "manual" | "resume"} trigger */
 const triggerWords = (trigger) => (trigger === "line" ? "at the compaction line" : trigger === "resume" ? "for the fresh session a restart's resume opens" : "on request");
 /**
- * The least room a fork's reply may have: a short summary of 2,048 tokens and the notes written before it; with less,
+ * The least room a fork's reply may have: a short summary of 2,048 tokens. With less,
  * the summary is written from the transcript instead.
  */
-export const FORK_MIN_TOKENS = writtenTokens(2048);
+export const FORK_MIN_TOKENS = 2048;
 
 /** The instruction a fork of the session's own warm request gets, as its newest user text: the summary's shape. */
-export const FORK_SUMMARY_INSTRUCTION = `[Filament: this conversation has reached its compaction line. Write its compaction summary now: a later model continues the work from your summary alone, in place of everything above — the summary an earlier compaction left at the start included.\n\n${SUMMARY_SHAPE}\n\nDo not call any tool: answer with the analysis and the summary only.]`;
+export const FORK_SUMMARY_INSTRUCTION = `[Filament: this conversation has reached its compaction line. Write its compaction summary now: a later model continues the work from your summary alone, in place of everything above — the summary an earlier compaction left at the start included.\n\n${SUMMARY_SHAPE}\n\nDo not call tools. Return only the <summary> block.]`;
 /** @param {number} messages */
 export const earlierForkInstruction = messages =>
-  `[Filament: summarize only the completed turns (the first ${messages} messages), including any previous summary. Leave out the current request and all its work. That work stays with the current turn.\n\n${SUMMARY_SHAPE}\n\nDo not call any tool: answer with the analysis and the summary only.]`;
+  `[Filament: summarize only the completed turns (the first ${messages} messages), including any previous summary. Leave out the current request and all its work. That work stays with the current turn.\n\n${SUMMARY_SHAPE}\n\nDo not call tools. Return only the <summary> block.]`;
 
 /** What a fork's summary costs beyond the cached conversation: the instruction itself, written once. */
 export const FORK_INSTRUCTION_TOKENS = estimateTokens(FORK_SUMMARY_INSTRUCTION);
@@ -75,7 +76,7 @@ export const ownInstruction = (words) => String(words || "").replace(/\s+/g, " "
  * @param {number} keep @param {"line" | "manual"} [door]
  */
 export const roundsForkInstruction = (keep, door = "line") =>
-  `[Filament: ${door === "manual" ? "the developer asked to compact this turn now" : "this turn has reached the compaction line"}. Write the summary that replaces this turn's work so far — everything after the user's newest message, a summary of earlier rounds included —${keep > 0 ? ` except your last ${keep} round${keep === 1 ? "" : "s"} of tool calls and their results, which stay as they are. A later model continues the work from your summary alone.` : " your newest tool calls and their results too: nothing of it stays but your summary. You continue the work from it, as from your brief."}\n\n${SUMMARY_SHAPE}\n\nDo not call any tool: answer with the analysis and the summary only.]`;
+  `[Filament: ${door === "manual" ? "the developer asked to compact this turn now" : "this turn has reached the compaction line"}. Write the summary that replaces this turn's work so far — everything after the user's newest message, a summary of earlier rounds included —${keep > 0 ? ` except your last ${keep} round${keep === 1 ? "" : "s"} of tool calls and their results, which stay as they are. A later model continues the work from your summary alone.` : " your newest tool calls and their results too: nothing of it stays but your summary. You continue the work from it, as from your brief."}\n\n${SUMMARY_SHAPE}\n\nDo not call tools. Return only the <summary> block.]`;
 
 /**
  * @typedef {"fold" | "summary"} Method
@@ -195,7 +196,7 @@ export function summaryEstimate(transcriptTokens, compactions) {
 
 /**
  * The room one call that summarizes a whole transcript is held to (turn.js `exchangesGiveWay`): its reply first — the
- * notes and the summary a transcript that size is guessed to need (`writtenTokens(summaryEstimate)`, the earlier
+ * summary a transcript that size is guessed to need (the earlier
  * summaries it carries setting the guess, as a session's own do), never more than the model can write (`ceiling`) —
  * and the request the rest of the window less the reply's headroom. The owner's share of the window one call may read
  * (`sliceBudgetFraction`, core/trim.js `sliceRoom`, without the slice pass's ceiling on one slice, which bounds slices
@@ -206,7 +207,7 @@ export function summaryEstimate(transcriptTokens, compactions) {
  */
 export function summaryCallRoom({ window, ceiling, policy = {}, past = [] }) {
   const compactions = past.map((text) => ({ text }));
-  const need = (/** @type {number} */ tokens) => writtenTokens(summaryEstimate(tokens, compactions));
+  const need = (/** @type {number} */ tokens) => summaryEstimate(tokens, compactions);
   const share = sliceRoom(window, { ...(policy || {}), maxSliceTokens: 0 }).budget;
   let request = Math.max(0, Math.min(share, window - replyHeadroom(window) - Math.min(ceiling, need(share))));
   if (need(request) > ceiling && need(0) <= ceiling) {
@@ -248,6 +249,7 @@ export async function transcriptSummary(memory, { gone, model, window, ceiling, 
     const room = window ? fittedMaxTokens({ window, request: weigh(reading.text), cap: ceiling, floor: 1 }) : null;
     text = await summarize(memory, { transcript: reading.text, model, chainId, signal, maxTokens: room });
   } catch (/** @type {any} */ e) {
+    if (e instanceof SummaryRefusal) throw e;
     return { error: `${model} could not summarize them: ${e.message}` };
   }
   if (!text) return { error: `${model} wrote no summary of them` };
@@ -298,7 +300,7 @@ function marked(turns, marks) {
  * (session) or the side model (model: a named `context.compaction.model`, else the model set for memory `cheapModel`) —
  * over the rule where none is chosen: a named compaction model, else the session's. Pure: the turn-start compactor and
  * the agent loop's fold at the line (turn.js) ask the same question with their own cache state. `outTokens` is the
- * summary's size; each writer is priced for the notes it writes before it too (`writtenTokens`), on a transcript of
+ * summary size on a transcript of
  * `transcriptTokens` — the compactor prices each writer again on what it would really read (`readingOf`).
  * A writer is a model Filament calls, or a coding agent's model the person named or gave memory (HarnessV4_Tasks C33):
  * the agent reads the transcript in a session of its own, opened for the one call and closed after it, on its plan and
@@ -318,7 +320,7 @@ export function chooseWriter({ cfg, doc, sessionModel, cheapModel: summarizer = 
   const cheapModel = named || String(summarizer || "").trim();
   const byAgent = !!cheapModel && !!codingAgentOf(cfg, cheapModel);
   const forkable = !onAgent && !!sessionModel && cache?.state === "warm" && sameModel(cfg, cache.model, sessionModel);
-  const output = writtenTokens(outTokens);
+  const output = outTokens;
   const session = sessionModel && !onAgent
     ? {
         model: sessionModel,
@@ -357,6 +359,7 @@ export function chooseWriter({ cfg, doc, sessionModel, cheapModel: summarizer = 
  * @param {{ memory: any, config: { get: () => any }, ops: { record: (kind: string, title: string, o?: any) => any },
  *   log: (level: string, msg: string) => void,
  *   subagents?: { forkCall: (chainId: string, instruction: string, o?: any) => Promise<any>, cacheOf: (chainId: string) => any } | null,
+ *   costOfRequest?: (id: string) => number | null,
  *   speedOf?: ((model: string) => { ttftMs: number, tps: number, calls: number } | null) | null,
  *   timeOf?: ((model: string, kind: "compact") => { ms: number, calls: number } | null) | null,
  *   graphKept?: ((chainId: string) => import("../../core/task-graph.js").Kept | null) | null,
@@ -378,7 +381,7 @@ export function chooseWriter({ cfg, doc, sessionModel, cheapModel: summarizer = 
  *   its head, the newest first (service.js): what its own compaction may take with it, owed to it with what is still
  *   open (`own`, agent/skills-back.js).
  */
-export function createCompactor({ memory, config, ops, log, subagents = null, speedOf = null, timeOf = null, graphKept = null, graphWhere = null, stillOpen = null, skillsLoaded = null, now = Date.now }) {
+export function createCompactor({ memory, config, ops, log, subagents = null, costOfRequest = () => null, speedOf = null, timeOf = null, graphKept = null, graphWhere = null, stillOpen = null, skillsLoaded = null, now = Date.now }) {
   const archive = () => memory?.archive;
   /** The skills each chat's coding agent is owed after its own compaction: what one asked of it outside a turn took, too. */
   const skillsBack = createSkillsBack({ archive });
@@ -489,7 +492,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
       const f = foldedTokens();
       return f <= room.budget ? { reads: /** @type {const} */ ("folded"), tokens: f, slices: 1, ...at } : { reads: /** @type {const} */ ("slices"), tokens: f, slices: Math.ceil(f / room.budget), ...at };
     };
-    const output = writtenTokens(summaryOut);
+    const output = summaryOut;
     /**
      * A summary by `w` as the plan says it — what it reads and how, what it costs and about how long it takes — or why
      * it cannot run (`error`). A side model's reading that is the instant fold says the fold's figures: no call.
@@ -683,8 +686,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
    * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, held?: number | null, live?: LiveSummary | null, orFold?: boolean,
    *   trigger: "line" | "manual" | "resume", method?: string | null, signal?: AbortSignal | null, fallback?: boolean, skip?: AbortSignal | null,
    *   transfer?: ((model: string, self: boolean) => string | { message: string }) | null, guard?: (() => string | null) | null, root?: string | null, self?: SelfWriter | null, job?: string | null, onStep?: StepSink | null }} o
-   * @returns {Promise<{ ok: true, method: Method, kind: string, id: number, fromTurn: number, toTurn: number, chars: number, before: number, after: number, model: string | null, how: string, note: string, learning: Learning | null }
-   *   | { ok: false, method: Method | null, status: number, error: string, covered?: true }>} `covered`: a fold asked where every turn is
+   * @returns {Promise<{ ok: true, method: Method, kind: string, id: number, fromTurn: number, toTurn: number, chars: number, before: number, after: number, model: string | null, how: string, note: string, learning: Learning | null, refusal?: SummaryRefusal["refusal"] }
+   *   | { ok: false, method: Method | null, status: number, error: string, refusal?: SummaryRefusal["refusal"], covered?: true }>} `covered`: a fold asked where every turn is
    *   folded already
    */
   async function run({ chain, doc, turns, compactions, sessionModel, window, measure, trigger, method = null, signal = null, fallback = false, skip = null, guard = null, transfer = null, root = null, held = null, live = null, orFold = false, self = null, job = null, onStep = null }) {
@@ -715,6 +718,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
     const why = folds ? ` (${asks}: no model to write with, and folding calls none)` : "";
     const words = triggerWords(trigger);
 
+    /** @type {{ refusal?: SummaryRefusal["refusal"] }} */
+    const failedCall = {};
     /** Fold, written here: no model is asked. `lwhy` ends the note's clause. @param {any} lest @param {string} lwhy */
     const landFold = async (lest, lwhy) => {
       const stop = blocked();
@@ -722,13 +727,13 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
       const list = work.lists.fold;
       const fromTurn = list[0].n, toTurn = list[list.length - 1].n;
       const marks = work.foldMarks.map((m) => ({ turnId: m.turn.turnId, shape: m.shape }));
-      const { id } = a.compactTurns(chain.id, { marks, kind, method: "fold", fromTurn, toTurn, window: "harness", detail: { before: p.now, after: lest.after, exact: !!lest.exact, model: null, how: "local" } });
+      const { id } = a.compactTurns(chain.id, { marks, kind, method: "fold", fromTurn, toTurn, window: "harness", detail: { before: p.now, after: lest.after, exact: !!lest.exact, model: null, how: "local", ...failedCall } });
       // A fold brings nothing back after it: the next turn's first message says what is open (the owner's of 11-09).
       stillOpen?.folded?.(chain.id);
       const learning = learns(chain, trigger);
       const note = `compaction: ${foldedWords(work.foldMarks)} folded ${words}${lwhy} — ≈${p.now.toLocaleString()} → ≈${lest.after.toLocaleString()} tokens${learningWords(learning)}`;
-      ops.record("compaction", `session ${chain.id}: turns ${fromTurn}–${toTurn} folded (fold, ${words})`, { sub: "fold", detail: { chainId: chain.id, fromTurn, toTurn, turns: list.length, before: p.now, after: lest.after, trigger, ...learningDetail(learning) }, ref: { chainId: chain.id } });
-      return { ok: /** @type {const} */ (true), method: /** @type {const} */ ("fold"), kind, id, fromTurn, toTurn, chars: 0, before: p.now, after: lest.after, model: null, how: "local", note, learning };
+      ops.record("compaction", `session ${chain.id}: turns ${fromTurn}–${toTurn} folded (fold, ${words})`, { sub: "fold", detail: { chainId: chain.id, fromTurn, toTurn, turns: list.length, before: p.now, after: lest.after, trigger, ...failedCall, ...learningDetail(learning) }, ref: { chainId: chain.id } });
+      return { ok: /** @type {const} */ (true), method: /** @type {const} */ ("fold"), kind, id, fromTurn, toTurn, chars: 0, before: p.now, after: lest.after, model: null, how: "local", note, learning, ...failedCall };
     };
     if (m === "fold") return landFold(est, why);
     // The destination's complete request was weighed with these local folds. Use
@@ -784,9 +789,13 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
     } catch (/** @type {any} */ e) {
       if (signal?.aborted) return { ok: false, method: m, status: 409, error: "stopped before anything was written" };
       if (skip?.aborted) return letGo();
+      if (e instanceof SummaryRefusal) {
+        const { requestId, cost } = e.refusal;
+        failedCall.refusal = { ...e.refusal, cost: cost ?? (requestId ? costOfRequest(requestId) : null) };
+      }
       const failed = `${who} failed: ${String(e.message || e).slice(0, 200)}`;
       log("warn", `sessions: ${chain.id} compaction of turns ${p.fromTurn}–${list[list.length - 1].n} failed: ${e.message}`);
-      return (fallback && (await foldInstead(` (${failed}, so folding made the room; it calls no model)`))) || { ok: false, method: m, status: 502, error: failed };
+      return (fallback && (await foldInstead(` (${failed}, so folding made the room; it calls no model)`))) || { ok: false, method: m, status: 502, error: failed, ...failedCall };
     }
     const head = work.head;
     const fromTurn = head ? Number(head.from_turn) || 1 : p.fromTurn;

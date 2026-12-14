@@ -2926,7 +2926,7 @@ computer too, where `server.loopbackTrust` is `token`: memory's tools, briefing,
   files were undone, or the chat moved to another model — Retry sends the message again after it. So it does after a
   reply the model itself declined (a refusal, `stop_reason: "refusal"`): the turn fails saying so, with the provider's
   reason where it gave one, Retry does not go on into the same refusal, and later turns leave the declined reply out;
-  Filament's own calls for memory and compaction say *declined* and fall back as they do on any failure. A message you type
+  Filament reports a declined memory or summary request. It never retries a declined summary automatically. A message you type
   yourself goes after the failed turn, with Filament's line on the failure between them; a coding agent's failed turn
   is sent again as its message, the agent holding its own session.
 - **The agent that launched it hears it in one line.** When a sub-agent's run ends on its provider, the agent that
@@ -8960,8 +8960,13 @@ older rounds, keeping the newest three or just one. When that alone would leave 
 at the same time by the chat's chosen method. A warm cache lets the same model read both summaries' source material
 from the running turn. Files brought back take at most a tenth of the line and half of what the summary freed.
 
-If a summary writer sends no data for 90 seconds, Filament stops that call. A failed cache fork gets a second
-chance from the transcript. If no summary is available or too little has changed for another one, Filament clears
+Filament asks for just the summary, with nine sections covering the request, key concepts, files and code,
+errors and fixes, problems solved, your messages and rules, pending tasks, current work and the next step.
+If the writer sends no data for 90 seconds, Filament stops that call. A failed cache fork can get a second
+chance from the transcript. If the provider declines a summary, Filament stops trying that summary, discards
+any partial reply and records the reason and any known charge. An automatic fold can still make room locally.
+
+If no summary is available or too little has changed for another one, Filament clears
 older tool results when that frees room. The newest round stays intact. If the request still reaches the line,
 the transcript explains why and the loop checks again before the next round. The model's window is the hard limit.
 `filament chat` reports these changes on stderr so the reply stays usable on stdout.

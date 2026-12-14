@@ -105,7 +105,7 @@ import { createWorkerChoices } from "./worker-choice.js";
 import { ONE_AT_A_TIME_WORDS, createHolds, heldWords } from "./held-launch.js";
 import { WORD_ABOUTS } from "../sessions/wake.js";
 import { listOf } from "../../core/lists.js";
-import { declinedOf, declinedSaid } from "../../core/failure.js";
+import { declinedOf, declinedSaid, SummaryRefusal } from "../../core/failure.js";
 
 /** A message's exchange, kept when it names one. @param {{ exchange?: number }} d */
 const exchangeOf = (d) => (Number.isInteger(d.exchange) ? { exchange: Number(d.exchange) } : {});
@@ -9273,11 +9273,11 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     // A read renews the provider's lifetime for the prefix: the last turn's request stays warm from the fork on —
     // unless a turn ran while the fork was out, and the session keeps that turn's newer request now.
     if (!question && !liveSnap && snap && usage?.cacheRead && chains.get(chainId)?.warm === snap) keepWarm(chainId, { ...snap, sentAt });
+    const declined = declinedOf(r.json);
+    if (declined && forkFor === "compaction") throw new SummaryRefusal(declined, r.id);
+    if (declined) return { ok: false, error: declinedSaid(declined) };
     if (textOnly && Array.isArray(r.json?.content) && r.json.content.some((/** @type {any} */ b) => b?.type === "tool_use"))
       return { ok: false, error: "the fork called a tool instead of answering" };
-    // A reply its provider declined is no answer: what it streamed first must not stand in for a summary.
-    const declined = declinedOf(r.json);
-    if (declined) return { ok: false, error: declinedSaid(declined) };
     return { ok: true, text: textOf(r.json), usage, requestId: r.id };
   };
 
