@@ -1650,6 +1650,8 @@ export function createAgentLoopTurn(deps) {
     const { overlay } = sys;
     if (overlay) (rec.changes ||= []).push("agent: the operator's system prompt overlay is in force (agentLoop.systemPrompt)");
     const fullSystem = forked ? forked.system : sys.text;
+    // Memory appends these to each tick after the loop builds it. The briefing is already in fullSystem.
+    const memoryTools = wordsOnly ? [] : (body.tools || []).filter((/** @type {any} */ t) => isMemoryTool(t?.name || t?.function?.name));
     // What the session's MCP servers add to every request — their tools and the prompt's sentence naming them: the
     // loop's furniture with them less without — kept on the session for `/autofit` (TL-D22), whose furniture
     // (`loopFixedOf`) counts it for the servers the session still has, each server's share in proportion to its
@@ -1658,7 +1660,7 @@ export function createAgentLoopTurn(deps) {
       const live = mcpServers.filter((s) => s.conn);
       // The skill tool is the skills', not a server's: it stays on the loop's side of the split.
       const loopOwn = skillOn ? [...own, SKILL_TOOL] : own;
-      const whole = estimateTokens(sys.text) - estimateTokens(sys.withoutMcp) + estimateTokens(JSON.stringify(tools)) - estimateTokens(JSON.stringify(loopOwn));
+      const whole = estimateTokens(sys.text) - estimateTokens(sys.withoutMcp) + estimateTokens(JSON.stringify([...tools, ...memoryTools])) - estimateTokens(JSON.stringify([...loopOwn, ...memoryTools]));
       // A server weighs the tools the request declares of it, and its line in the prompt where the door reaches some of
       // them; the door's own weight goes with those.
       const parts = live.map((s) => {
@@ -2319,8 +2321,6 @@ export function createAgentLoopTurn(deps) {
         note: `compaction: its earlier ${n === 1 ? "exchange" : `${n} exchanges`} summarized by ${profile.model}, itself, ${from}`,
       };
     };
-    // Memory appends these to each tick after the loop builds it. The briefing is already in fullSystem.
-    const memoryTools = wordsOnly ? [] : (body.tools || []).filter((/** @type {any} */ t) => isMemoryTool(t?.name || t?.function?.name));
     /**
      * What the turn's rounds are sent with and what it weighs its conversation by (agent/profile.js), as its start made
      * them: each round reads it as it stands (`runAgentTurn`'s `profile`), and so does all that weighs by the window.

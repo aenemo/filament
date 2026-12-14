@@ -176,7 +176,14 @@ describe("a fold of the loop's, read back in a later turn", () => {
     /** The first request of a turn sent on `model`. @param {string} model @param {string} content */
     const next = async (model, content) => {
       const before = rounds.length;
-      const r = await shim.api(`${path}/turns`, { method: "POST", body: { content, stream: false, settingsPatch: { model: { name: model } } } });
+      const body = { content, stream: false, settingsPatch: { model: { name: model } } };
+      const send = (sendAsIs = false) => shim.api(`${path}/turns`, { method: "POST", body: { ...body, sendAsIs } });
+      let r = await send();
+      if (model === "agent/brain-none") {
+        assert.equal(r.status, 409);
+        assert.equal((await r.json()).switchQuestion?.to.model, "brain-none");
+        r = await send(true);
+      }
       assert.equal(r.status, 200, await r.clone().text());
       return JSON.stringify(rounds[before].messages);
     };
