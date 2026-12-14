@@ -1905,6 +1905,7 @@ async function loopTurn(a, ctl) {
   /** Retry a failed history writer once. An already covered prefix cannot change this turn. */
   let earlierAttempts = 0;
   let refusedRounds = false;
+  let failedWeight = 0;
   /** They gave way: the turn's result says where its conversation starts now (`history`). */
   let gaveWay = false;
   /** One overflow recovery per turn: a round the provider refused for size is cleared, compacted and retried once. */
@@ -1954,6 +1955,7 @@ async function loopTurn(a, ctl) {
     for (let i = headed ? workFrom + 2 : workFrom; i < convo.length; i++) if (convo[i]?.role === "assistant") opens.push(i);
     if (opens.length <= keepRecent || !opens.length) return "little";
     const upTo = keepRecent > 0 ? opens[opens.length - keepRecent] : convo.length;
+    const workWeight = () => Math.round(ratio * weighConvo(convo.slice(headed ? workFrom + 2 : workFrom, upTo), compactArg, weights, convo));
     const fromRound = firstWhole;
     const toRound = roundAfter(fromRound, opens.length - keepRecent - 1);
     emit({ type: "compacting", round, ...(earlier ? { together: true } : {}) });
@@ -1980,6 +1982,7 @@ async function loopTurn(a, ctl) {
     if (!summary) {
       const error = String(got?.error || "the writer returned no summary").slice(0, 300);
       notes.push(`agent: no summary of rounds ${fromRound} to ${toRound} (${error})`);
+      failedWeight = workWeight();
       if (got?.refusal) refusedRounds = true;
       emit({ type: "compaction", round, ...(got?.refusal ? { result: "refused", refusal: got.refusal } : { result: "empty" }), error, ...(fallback ? { fallback } : {}), ...(door === "manual" ? { manual: true } : {}) });
       return "empty";
@@ -2006,6 +2009,14 @@ async function loopTurn(a, ctl) {
     // free nothing: 83,999 → 83,952 tokens in the live drive of 2026-10-11, after which the loop stood down and the turn
     // ran past its line for the rest of its rounds. A file past that room is named, to be read again if it is needed.
     const freed = Math.max(0, weighConvo(folded, compactArg, weights, convo) - weighConvo(roundsHead(lead, null), compactArg, weights));
+    if (!freed && door === "line") {
+      failedWeight = workWeight();
+      const error = "the summary would not shorten the request";
+      notes.push(`agent: kept rounds ${fromRound} to ${toRound} (${error})`);
+      emit({ type: "compaction", round, result: "empty", error });
+      return "empty";
+    }
+    failedWeight = 0;
     const whole = door !== "overflow";
     // The envelopes still sealed (HarnessV4_Envelopes_Plan EN-D6): a line each after the summary, whatever the door —
     // the fold may have taken the lines the agent was given.
@@ -2081,9 +2092,17 @@ async function loopTurn(a, ctl) {
       const end = keep ? opens[opens.length - keep] : convo.length;
       return Math.round(ratio * weighConvo(convo.slice(from, end), c, weights, convo));
     };
-    const keep = c.self ? 0 : opens.length > KEEP_ROUNDS && held - foldable(KEEP_ROUNDS) <= c.target ? KEEP_ROUNDS : 1;
-    const weight = foldable(keep);
-    return { keep, weight, ready: weight > 0 && (!headed || weight >= c.target || held > c.window && c.window > 0) };
+    const pastWindow = c.window > 0 && held > c.window;
+    const ready = (/** @type {number} */ w) => !refusedRounds && w > 0 && (pastWindow || w - failedWeight >= c.usable / 10);
+    let keep = c.self ? 0 : 1;
+    const most = foldable(keep);
+    const earlier = canGiveWay(c) && (!ready(most) || held - most > c.target);
+    if (!c.self && opens.length > KEEP_ROUNDS) {
+      const old = earlier ? Math.round(ratio * weighConvo(convo.slice(0, a.resume ? workFrom : baseLen - 1), c, weights, convo)) : 0;
+      const less = foldable(KEEP_ROUNDS);
+      if (ready(less) && held - old - less <= c.target) keep = KEEP_ROUNDS;
+    }
+    return { keep: ready(most) ? keep : null, earlier };
   };
 
   /** Clear older results only, preserving all calls and answers of the newest round. @param {any} c */
@@ -3658,8 +3677,7 @@ async function loopTurn(a, ctl) {
     const compactRan = over(convoTokens);
     if (comp && compactRan) {
       const plan = linePlan(comp, convoTokens);
-      const earlier = canGiveWay(comp) && (!plan.ready || convoTokens - plan.weight > comp.target);
-      const made = await makeRoom(comp, convoTokens, "line", plan.ready ? plan.keep : null, earlier);
+      const made = await makeRoom(comp, convoTokens, "line", plan.keep, plan.earlier);
       if (made === "cut") return endCut();
       let held = measureConvo(comp);
       if (over(held)) {

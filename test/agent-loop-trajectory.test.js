@@ -135,6 +135,107 @@ test("a receipt includes cache reads, writes and the reply, with only new result
   assert.equal(out.totals.contextTokens, 27100);
 });
 
+const sizedText = (/** @type {number} */ n) => "w".repeat(Math.ceil(n * 10000 / estimateTokens("w".repeat(10000))));
+
+for (const window of [128000, 200000, 1000000]) {
+  for (const scenario of ["together", "no hand", "unavailable", "recovers"]) {
+    test(`the ${window} window holds its line with memory and tools: ${scenario}`, async () => {
+      const usable = Math.floor(window * 0.85), fixed = 40000;
+      const failures = scenario === "unavailable" ? Infinity : scenario === "recovers" ? 3 : 0;
+      const old = sizedText(usable * (scenario === "no hand" ? 0.5 : Math.min(0.5, 0.76 - fixed / usable)));
+      const chunk = sizedText(usable * 0.024);
+      const starts = /** @type {number[]} */ ([]);
+      const attempts = /** @type {number[]} */ ([]);
+      const folds = /** @type {any[]} */ ([]);
+      let hands = 0;
+      const out = await runAgentTurn(args({
+        messages: [{ role: "user", content: "earlier" }, { role: "assistant", content: old },
+          { role: "user", content: "go\n<filament-memory kind=\"turn\">" + sizedText(1200) + "</filament-memory>" }],
+        compact: {
+          window, usable, fixed, target: usable / 2, source: "operator",
+          earlier: scenario === "no hand" ? null : async () => {
+            hands++;
+            return { fromTurn: 1, toTurn: 1, method: "summary", note: "summary", history: [{ role: "user", content: "old" }, { role: "assistant", content: "Done." }] };
+          },
+          summarize: async () => {
+            attempts.push(starts.length);
+            if (attempts.length <= failures) throw new Error("writer unavailable");
+            return { text: "Progress.", by: "m" };
+          },
+        },
+        call: async ({ body }) => {
+          const n = starts.length + 1;
+          const input = fixed + estimateBodyTokens(body);
+          starts.push(input);
+          const blocks = n > 100 ? [{ type: "text", text: "Done." }]
+            : scenario === "unavailable" ? [toolUse("r" + n, "read", { path: "a.txt" })]
+            : [toolUse("w" + n, "write", { path: "a.txt", content: chunk })];
+          const r = reply(blocks);
+          r.json.usage = { input_tokens: input, output_tokens: estimateBodyTokens({ messages: [{ role: "assistant", content: blocks }] }) };
+          return r;
+        },
+        runHand: async () => scenario === "unavailable" ? chunk : "written",
+        onEvent: (e) => { if (e.type === "compaction" && e.toRound) folds.push(e); },
+      }));
+      const growth = starts[1] - starts[0];
+      assert.equal(out.status, "done", JSON.stringify({ attempts, last: starts.at(-1) }));
+      assert.equal(hands, scenario === "no hand" ? 0 : 1);
+      assert.ok(attempts.length > 0 && attempts.length <= 1 + 100 * growth / (usable / 10), JSON.stringify(attempts));
+      if (scenario === "recovers") assert.ok(attempts.length >= 4);
+      if (scenario !== "unavailable") assert.ok(folds.length >= 2);
+      assert.ok(Math.max(...starts) <= window);
+      // During a writer outage, write inputs cannot be cleared. Each failed attempt can cost another tenth.
+      const normally = scenario === "recovers" ? starts.slice(attempts[3]) : starts;
+      const allowance = scenario === "no hand" ? usable / 10 : 0;
+      assert.ok(Math.max(...normally) <= usable + allowance + growth, JSON.stringify({ peak: Math.max(...normally), usable, growth, attempts }));
+      if (scenario === "recovers") {
+        for (let i = 1; i <= 3; i++) {
+          const peak = Math.max(...starts.slice(attempts[i - 1], attempts[i]));
+          assert.ok(peak <= Math.max(usable, starts[attempts[i - 1]]) + usable / 10 + growth);
+        }
+      }
+      for (const fold of folds) assert.ok(fold.tokensAfter < fold.tokensBefore);
+    });
+  }
+}
+
+test("a failing writer waits for a tenth of the line in new work", async () => {
+  const attempts = /** @type {number[]} */ ([]);
+  let calls = 0;
+  const out = await runAgentTurn(args({
+    call: async () => reply(++calls > 31 ? [{ type: "text", text: "done" }] : [toolUse("w" + calls, "write", { path: "a", content: sizedText(900) })]),
+    compact: { ...writer([]), usable: 20000, window: 100000, target: 10000, fixed: 9000,
+      summarize: async () => { attempts.push(calls); throw new Error("writer unavailable"); } },
+  }));
+  assert.equal(out.status, "done");
+  assert.ok(attempts.length > 1 && attempts.length <= 8, JSON.stringify(attempts));
+  for (let i = 1; i < attempts.length; i++) assert.ok(attempts[i] - attempts[i - 1] >= 3);
+});
+
+test("an oversized rounds summary does not replace the rounds or retry without growth", async () => {
+  let attempts = 0;
+  const out = await runAgentTurn(args({
+    call: reading({ to: 9 }, []),
+    runHand: async () => sizedText(900),
+    compact: { ...writer([]), usable: 20000, window: 40000, target: 10000, fixed: 14900,
+      summarize: async () => { attempts++; return { text: sizedText(14000), by: "m" }; } },
+  }));
+  assert.equal(out.status, "done");
+  assert.equal(attempts, 1);
+  assert.ok(!JSON.stringify(out.work).includes(ROUNDS_LINE));
+});
+
+test("the hard window allows a fold with less than a tenth available", async () => {
+  const asks = /** @type {any[]} */ ([]);
+  const out = await runAgentTurn(args({
+    call: reading({ to: 2 }, []),
+    runHand: async () => sizedText(680),
+    compact: { ...writer(asks), usable: 20000, window: 20100, target: 10000, fixed: 19000 },
+  }));
+  assert.equal(out.status, "done");
+  assert.equal(asks.length, 1);
+});
+
 test("the provider's count keeps a long turn and its earlier history below the line", async () => {
   const usable = 400000, fixed = 40000, factor = 0.8;
   const text = (/** @type {number} */ n) => "w".repeat(Math.ceil(n * 10000 / estimateTokens("w".repeat(10000))));
@@ -179,12 +280,13 @@ test("the provider's count keeps a long turn and its earlier history below the l
   assert.equal(folds[0].round, folds[1].round);
   assert.equal(simultaneous, true);
   assert.equal(folds.filter(f => f.earlier).length, 1);
+  assert.equal(folds.find(f => f.toRound).toRound, folds[0].round - 3, "three recent rounds fit when earlier turns give way too");
   assert.ok(counts[folds[0].round] <= usable / 2);
 });
 
 // (fails before: yes — the fold at the line waited for 2,000 tokens of growth: a turn whose folds landed just under its
 // line folded a round every round. The live drive of 2026-10-12, where the session's line and its target were the same)
-test("with little foldable work, clear older results at the line without paying for repeated summaries", async () => {
+test("a high floor still permits a fold when another tenth of the line can give way", async () => {
   const LINE = 20000;
   /** @type {any[]} */ const sized = [];
   // What a character of a message and of a tool's result weighs on the loop's own measure: one turn that only reads.
@@ -206,14 +308,14 @@ test("with little foldable work, clear older results at the line without paying 
   assert.equal(out.status, "done");
   const folds = events.filter((e) => e.type === "compaction" && e.toRound);
   assert.ok(events.filter(e => e.type === "round-start").every(e => e.context < LINE), "no request over the line");
-  assert.equal(folds.length, 1);
-  assert.ok(folds[0].tokensAfter < LINE);
-  assert.ok(JSON.stringify(bodies.at(-1)).includes("[Old tool result content cleared]"));
+  assert.equal(folds.length, 7);
+  assert.ok(folds.every(f => f.tokensAfter < LINE && f.tokensBefore - f.tokensAfter > LINE / 10));
+  assert.ok(!JSON.stringify(bodies.at(-1)).includes("[Old tool result content cleared]"));
   assert.ok(JSON.stringify(bodies.at(-1).messages.at(-1)).includes("z".repeat(5000)), "the newest result stays whole");
   assert.equal(archived(out, { role: "user", content: "x".repeat(chars(LINE * 0.7)) }), null);
 });
 
-test("repeated summaries wait for half a line of work and restore at most a tenth of the line", async () => {
+test("roomy folds still free half a line and restore at most a tenth of the line", async () => {
   const usable = 20000;
   const rooms = /** @type {number[]} */ ([]);
   const folds = /** @type {any[]} */ ([]);

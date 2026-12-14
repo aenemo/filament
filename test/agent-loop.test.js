@@ -924,18 +924,16 @@ describe("the agent loop", () => {
         };
       };
       const under = await turn(0.79, 4);
-      assert.equal(under.folds.length, 1, `one fold at the line, not one a round: ${JSON.stringify(under.folds)}`);
-      assert.equal(under.summaries, 1, "one summarizer call in the turn");
-      assert.ok(under.folds[0].before >= LINE && under.folds[0].after < LINE, JSON.stringify(under.folds));
-      assert.deepEqual(under.marks, ["fold", "cleared", "cleared"]);
+      assert.equal(under.summaries, 0, "one older read weighs less than a tenth of this line");
+      assert.deepEqual(under.marks, ["cleared", "cleared", "cleared"]);
       assert.ok(under.last < LINE, String(under.last));
       const pinned = await turn(0.848, 3);
-      assert.deepEqual(pinned.marks, ["held", "fold", "held", "cleared", "held"]);
-      assert.ok(pinned.folds[0].after >= LINE, JSON.stringify(pinned.folds));
+      assert.deepEqual(pinned.marks, ["held", "cleared", "held", "cleared", "held"]);
+      assert.equal(pinned.summaries, 0);
       assert.match(pinned.changes, /still at the 51,000-token compaction line.*newest work must stay.*Checking again next round/);
       const edge = await turn(0.848, 8);
-      assert.equal(edge.summaries, 1);
-      assert.equal(edge.marks.filter(m => m === "cleared").length, 6);
+      assert.equal(edge.summaries, 0);
+      assert.equal(edge.marks.filter(m => m === "cleared").length, 7);
       assert.equal(edge.marks.filter(m => m === "held").length, 8);
       assert.ok(edge.last >= LINE && edge.last < WINDOW);
     } finally {
