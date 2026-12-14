@@ -130,6 +130,9 @@ test("the hash changes with a live knob, not with display; identical documents h
   // chat drew a "Settings changed" row with no change after the update)
   const { "subagents.parallelize": _added, "model.meta": _addedMeta, ...before } = base.flat;
   assert.equal(settingsHash(before), base.hash, "knobs added at null move no hash");
+  const { "model.defaultCacheTtl": _ttl, ...beforeLifetime } = base.flat;
+  assert.equal(settingsHash(beforeLifetime), base.hash);
+  for (const ttl of ["5m", "1h"]) assert.notEqual(settingsHash({ ...base.flat, "model.defaultCacheTtl": ttl }), base.hash);
   // (fails before: yes — opening an existing chat made its inherited speed look like a settings change)
   const { "model.codexSpeed": _speed, ...withoutSpeed } = base.flat;
   assert.equal(settingsHash(withoutSpeed), base.hash);

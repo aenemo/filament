@@ -15,7 +15,7 @@
  *   plans: ProviderPlan[], prefix: string, blurb: string, keyless?: boolean, keyUrl?: string, docsUrl?: string,
  *   fields?: ProviderField[], hints?: Record<string, Record<string, any>>, otherKinds?: string, pickNone?: boolean,
  *   route?: { discoverPrefixes?: string[] }, keyVars?: string[], wireApi?: "responses",
- *   maxTokensField?: "max_completion_tokens"
+ *   maxTokensField?: "max_completion_tokens", hourCache?: boolean, messagesBases?: string[]
  * }} Provider
  *   `keyVars`: the variables the provider's own tools and SDKs read its key from, which a coding agent's key way may name
  *   (GLM Agent's `Z_AI_API_KEY`): the agent's sign-in offers the key Filament keeps for the provider in a pasted one's
@@ -174,6 +174,14 @@ export const PROVIDERS = deepFreeze([
   },
   {
     id: "anthropic", name: "Anthropic", type: "anthropic", prefix: "anthropic",
+    hourCache: true,
+    // Extra Messages endpoints for a configured upstream. The platform's own path matters here.
+    messagesBases: [
+      "https://aws-external-anthropic.{region}.api.aws",
+      "https://bedrock-runtime.{region}.amazonaws.com/anthropic",
+      "https://bedrock-mantle.{region}.api.aws/anthropic",
+      "https://{resource}.services.ai.azure.com/anthropic",
+    ],
     keyVars: ["ANTHROPIC_API_KEY"],
     blurb: "Claude with your own Anthropic API key. Its model list states each model's reasoning and thinking.",
     keyUrl: "https://platform.claude.com/settings/keys", docsUrl: "https://docs.claude.com",
@@ -317,7 +325,17 @@ export function catalogueOrigin(url) {
  */
 function ownEntryAt(type, baseUrl) {
   const at = originOf(baseUrl);
-  return at ? PROVIDERS.find((provider) => provider.type === type && provider.plans.some((plan) => rxOf(originOf(plan.baseUrl)).test(at))) || null : null;
+  if (!at) return null;
+  const base = norm(baseUrl).replace(/\/v1(?:\/messages)?$/, "");
+  return PROVIDERS.find(provider => provider.type === type && (
+    provider.plans.some(plan => rxOf(originOf(plan.baseUrl)).test(at)) ||
+    provider.messagesBases?.some(url => rxOf(url).test(base))
+  )) || null;
+}
+
+/** @param {string} type @param {string} baseUrl */
+export function autoHourCacheAt(type, baseUrl) {
+  return !!ownEntryAt(type, baseUrl)?.hourCache;
 }
 
 /**

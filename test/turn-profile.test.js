@@ -39,9 +39,9 @@ test("default cache lifetime follows the actual Anthropic provider, with a short
   const p = profileFor(cfg, { model: name, tools: [], maxTokens: 1, thinking: null, window: { tokens: 1, source: null }, chatTtl: null });
   assert.equal(p.cacheTtlMs, 3_600_000);
   const resolve = (/** @type {any} */ o = {}) => cacheLifetime(cfg, name, o);
-  for (const host of ["api.anthropic.com", "aws-external-anthropic.us-west-2.api.aws", "bedrock-runtime.us-west-2.amazonaws.com", "bedrock-mantle.us-east-1.api.aws", "us-east5-aiplatform.googleapis.com", "aiplatform.googleapis.com", "project.services.ai.azure.com"]) {
-    cfg.upstreams[0].baseUrl = "https://" + host;
-    assert.deepEqual(resolve(), { ttl: "1h", from: "default" }, host);
+  for (const base of ["api.anthropic.com", "aws-external-anthropic.us-west-2.api.aws", "bedrock-runtime.us-west-2.amazonaws.com/anthropic", "bedrock-mantle.us-east-1.api.aws/anthropic/v1", "project.services.ai.azure.com/anthropic/v1/messages"]) {
+    cfg.upstreams[0].baseUrl = "https://" + base;
+    assert.deepEqual(resolve(), { ttl: "1h", from: "default" }, base);
     assert.deepEqual(resolve({ worker: true }), { ttl: "5m", from: "worker" });
     assert.deepEqual(resolve({ worker: true, forkMs: 3600000 }), { ttl: "1h", from: "fork" });
   }
@@ -50,14 +50,19 @@ test("default cache lifetime follows the actual Anthropic provider, with a short
   assert.deepEqual(resolve({ warmMs: 300000, choice: "1h" }), { ttl: "1h", from: "chat" });
   assert.deepEqual(resolve({ warmMs: 300000, choice: "1h-after" }), { ttl: "5m", from: "warm", pending: "1h" });
   assert.deepEqual(resolve({ choice: "1h-after" }), { ttl: "1h", from: "chat" });
+  cfg.rules.cache.ttl = "1h";
+  assert.deepEqual(resolve({ defaultTtl: "5m" }), { ttl: "1h", from: "rules" });
+  assert.deepEqual(resolve({ worker: true }), { ttl: "1h", from: "rules" });
   cfg.upstreams[0].rules = { cache: { ttl: "5m" } };
+  assert.deepEqual(resolve({ worker: true }), { ttl: "5m", from: "rules" });
   assert.deepEqual(resolve(), { ttl: "5m", from: "rules" });
   assert.deepEqual(resolve({ warmMs: 3600000 }), { ttl: "1h", from: "warm" });
   Object.assign(cfg.routes[0], { rules: { cache: { ttl: "1h" } } });
   assert.deepEqual(resolve({ worker: true }), { ttl: "1h", from: "rules" });
   assert.equal(resolve({ worker: true, forkMs: 300000, choice: "1h" }).ttl, "5m");
   assert.equal(resolve({ choice: "5m" }).ttl, "5m");
-  for (const baseUrl of ["https://example.org/anthropic", "https://api.anthropic.com.example.org", "http://api.anthropic.com", "invalid"]) {
+  for (const baseUrl of ["https://example.org/anthropic", "https://api.anthropic.com.example.org", "http://api.anthropic.com", "invalid",
+    "https://us-east5-aiplatform.googleapis.com", "https://aiplatform.googleapis.com", "https://bedrock-runtime.us-west-2.amazonaws.com", "https://project.services.ai.azure.com/other"]) {
     const local = { ...CFG, upstreams: [{ ...CFG.upstreams[0], baseUrl, rules: {} }], routes: [{ ...CFG.routes[0], rules: {} }] };
     assert.equal(cacheLifetime(local, name).ttl, "5m", baseUrl);
     assert.equal(cacheLifetime(local, name, { choice: "1h" }).ttl, "1h");

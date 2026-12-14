@@ -1754,7 +1754,8 @@ export function createAgentLoopTurn(deps) {
     };
     const topic = `run:${rec.id}`;
     const onEvent = (evt) => {
-      if (evt.type === "compaction" && (evt.toRound || evt.toTurn)) warmCache = null;
+      // Folding only this turn's rounds keeps the cached prefix through its opening message.
+      if (evt.type === "compaction" && evt.toTurn) warmCache = null;
       if (evt.type === "round-cache" && lastCall) evt = { ...evt, ttlMs: lastCall.profile.cacheTtlMs };
       events.publish(topic, evt);
       if (host) registry?.relay(host.id, evt);

@@ -9,6 +9,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { trait, versionOrder, withoutPlaces } from "../src/core/parity/traits.js";
 import { TRAITS_DIR, recordsOf, traitsOf } from "./parity/records.js";
+import { ownTested } from "../src/adapters/agents/tested.js";
+
+test("the pinned Claude Code adapter has its own cache lifetime capture", () => {
+  const { version } = ownTested().agents["claude-code"];
+  const file = join(TRAITS_DIR, `claude-code@${version}.json`);
+  const capture = JSON.parse(readFileSync(file, "utf8")).traits["cache.lifetime"];
+  assert.ok(capture, "Run node scripts/parity-probe.mjs claude-code --only lifetime --offline --write");
+  const long = { option: "1h", markers: ["1h", "1h", "1h"] };
+  const short = { option: "5m", markers: [null, null, null] };
+  assert.deepEqual(capture.value, {
+    "1h": long, "5m": short, unset: { ...short, option: null }, chat: long, worker: short, job: short,
+  });
+});
 
 test("versions compare as numbers", () => {
   assert.ok(versionOrder("0.93.0", "0.110.0") < 0);

@@ -85,6 +85,10 @@ test("the page says a change in the same words: the row's name, then the value's
   assert.deepEqual(["ask", "auto", undefined].map((v) => settingChangeWords("context.compaction.mode", v)), ["When the chat is full: Ask me", "When the chat is full: Just do it", "When the chat is full: the default"]);
   assert.deepEqual([true, false].map((v) => settingChangeWords("context.compaction.resumeQuestion", v)), ["When the cache is cold: Ask me", "When the cache is cold: Just send"]);
   assert.equal(settingChangeWords("fork.transcript", "brief"), "Forks carry: One summary");
+  assert.deepEqual(["5m", "1h", "1h-after", null].map(v => settingChangeWords("model.cacheTtl", v)),
+    ["Cache lifetime: 5 min", "Cache lifetime: 1 hour", "Cache lifetime: 1 hour at next rewrite", "Cache lifetime: the default"]);
+  assert.deepEqual(["5m", "1h", null].map(v => settingChangeWords("model.defaultCacheTtl", v)),
+    ["Default cache lifetime: 5 min", "Default cache lifetime: 1 hour", "Default cache lifetime: the default"]);
   assert.equal(settingChangeWords("context.carry", "words"), "A fresh agent session carries: Words", "U3-7: in the carry's own names, not the view's");
   assert.equal(settingChangeWords("context.carry"), "A fresh agent session carries: the default");
   assert.deepEqual(

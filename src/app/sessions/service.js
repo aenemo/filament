@@ -5055,10 +5055,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // A change of the chat's model or effort made while the turn runs, which it follows at its next step where the
         // person said so (`switchHook`, the owner's of 12-05).
         ...(live.switching ? { switching: switchHook(chain, live, owedMove) } : {}),
-        // Filament's own loop: the name the newest turn the model reads ended on, at its level — the level the
-        // conversation was last sent at, which a change of level since is marked against (core/effort-marks.js).
         ...(!agentUp && cache?.state === "warm" && !compacted?.ok && !compactions.some(k => Number(k.created_at) > endedAtOf(lastTurn) && !ofCopyAlone(k))
           ? { warmCache: { ttlMs: cache.ttlMs, until: endedAtOf(lastTurn) + cache.idleMs + cache.leftMs } } : {}),
+        // Filament's own loop: the name the newest turn the model reads ended on, at its level — the level the
+        // conversation was last sent at, which a change of level since is marked against (core/effort-marks.js).
         ...(!agentUp && viewed.at(-1)?.model ? { lastEndedOn: String(viewed.at(-1)?.model) } : {}),
       };
       // A quota refusal before work may move this message only if the whole

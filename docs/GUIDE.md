@@ -9039,12 +9039,15 @@ The composer holds small **instruments**, each a live figure that opens a popove
 
 **Cache lifetime.** New chats on supported Anthropic services ask for one hour. Independent sub-agents
 ask for five minutes. A fork uses the lifetime of the request it copied. You can change the chat default
-with `filament set model.defaultCacheTtl 5m --defaults`. An upstream or route's explicit `rules.cache.ttl`
-takes precedence over those defaults. Other compatible providers keep their configured lifetime.
+with `filament set model.defaultCacheTtl 5m --defaults`. A route's `rules.cache.ttl` takes precedence over
+an upstream's rule. Either overrides a global `1h`, which applies to chats and independent sub-agents
+ahead of their defaults. Other compatible providers keep their configured lifetime.
 
-Open **Cache** to see the lifetime in use. A change to the default leaves a warm chat alone until expiry
-or compaction. If you choose **1 hour** while a five-minute cache is warm, **At next rewrite** waits for
-that point. **Now** applies to the next request, even during a turn. The card estimates how many tokens
+Open **Cache** to see the lifetime in use. A change to the default waits until the cache expires or
+Filament replaces earlier turns. Folding only the current turn's rounds keeps the existing lifetime.
+If you choose **1 hour** while a five-minute cache is warm, **At next rewrite** waits for the same point
+to avoid writing the cached history again. The system prompt and tools can still be written again.
+**Now** applies to the next request, even during a turn. The card estimates how many tokens
 will be written again and what that costs where the route has a price. One-hour writes cost twice the
 input rate and five-minute writes cost 1.25 times that rate. Reads cost the same on either setting.
 From the terminal use `filament set model.cacheTtl 1h-after --chat <id>` to wait, or use `1h` or `5m`

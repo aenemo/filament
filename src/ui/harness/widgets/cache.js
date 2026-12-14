@@ -265,7 +265,7 @@ export function cacheWidget(ctx, io = {}) {
     const w = warmth();
     const target = s.pending || s.ttl;
     if ((w.ttlMs >= HOUR_MS) === (target === "1h")) return "";
-    return s.pending && w.warm ? "1 hour after expiry or compaction" : (target === "1h" ? "1 hour" : "5 minutes") + " on the next request";
+    return s.pending && w.warm ? "1 hour when the cache expires or earlier turns are replaced" : (target === "1h" ? "1 hour" : "5 minutes") + " on the next request";
   };
   const headSub = () => {
     if (!said() && !ahead()) return ever() ? "No cache numbers for the newest request" : "No cache numbers";
@@ -443,7 +443,7 @@ export function cacheWidget(ctx, io = {}) {
     const tokens = (Number(last()?.cacheRead) || 0) + (Number(last()?.cacheWrite) || 0);
     const input = Number(ctx.view()?.settings?.price?.input);
     const price = input > 0 ? " for about " + usd(tokens * input * 2 / 1e6) : " at twice the input rate";
-    const sub = confirm ? "Waiting for expiry or compaction avoids an extra write."
+    const sub = confirm ? "Waiting avoids writing cached history again. The switch happens when the cache expires or earlier turns are replaced."
       : s.ttl === "1h" ? "Writes cost 2× the input price. Reads cost the same." : "Writes cost 1.25× the input price. Reads cost the same.";
     return group(m, row(m, {
       label: "Cache lifetime",

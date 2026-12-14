@@ -6,7 +6,7 @@ import { contextWindowFor, contextWindowWithSource, maxOutputFor, keepsThinkingI
 import { mergeRules, parseModelSuffix } from "./shaping.js";
 import { DEFAULT_OUTPUT_TOKENS, fittedMaxTokens } from "./tokens.js";
 import { thinksUnasked } from "./model-traits.js";
-import { autoMaxTokensFieldAt, autoWireApiAt } from "./providers.js";
+import { autoHourCacheAt, autoMaxTokensFieldAt, autoWireApiAt } from "./providers.js";
 
 /**
  * Whether an upstream is off: by its own switch, or as Cursor's SDK while Settings › Experimental's switch for it is
@@ -54,6 +54,9 @@ export const autoWireApi = (upstream) => autoWireApiAt(String(upstream?.type || 
  * @param {any} upstream @returns {"max_tokens" | "max_completion_tokens"}
  */
 export const autoMaxTokensField = (upstream) => autoMaxTokensFieldAt(String(upstream?.type || ""), upstream ? upstreamBaseUrl(upstream) : "");
+
+/** @param {any} upstream */
+export const autoHourCache = (upstream) => autoHourCacheAt(String(upstream?.type || ""), upstream ? upstreamBaseUrl(upstream) : "");
 
 /**
  * What the wire-API detection remembers one model by (server.js `wireApiDetected`): the upstream and the model name it

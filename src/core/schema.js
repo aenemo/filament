@@ -393,7 +393,7 @@ export const RULES = group(
         "enum",
         "5m",
         "Cache lifetime requested on markers the shim adds.",
-        "In Filament chats an explicit upstream or route rule overrides `model.defaultCacheTtl` (one hour on supported Anthropic services). A warm cache keeps its lifetime until expiry or compaction unless you change `model.cacheTtl`.",
+        "In Filament chats and independent sub-agents, route and upstream rules take priority over a global `1h`, then the chat or worker default. A warm cache keeps its lifetime until it expires or earlier turns are replaced unless you change `model.cacheTtl`.",
         { options: ["5m", "1h"] },
       ),
       minSystemChars: p(

@@ -180,11 +180,12 @@ test("the open Cache popover drawn again keeps its lifetime choice; a press on i
   hour.dispatch("click");
   assert.deepEqual(writes, [], "the timing choice comes before replacing a warm prefix");
   assert.match(body.textContent, /30,900 tokens.*\$0\.31/);
+  assert.match(body.textContent, /avoids writing cached history again/);
   button(body, "At next rewrite").dispatch("click");
   assert.deepEqual(writes, [{ patch: { model: { cacheTtl: "1h-after" } } }]);
   view.settings.cache = { ttl: "5m", from: "warm", settable: true, pending: "1h" };
   pill.paint();
-  assert.match(body.textContent, /Five-minute prompt cache.*1 hour after expiry or compaction/);
+  assert.match(body.textContent, /Five-minute prompt cache.*1 hour when the cache expires or earlier turns are replaced/);
   button(body, "Now").dispatch("click");
   assert.deepEqual(writes[1], { patch: { model: { cacheTtl: "1h" } } });
   view.settings.cache = { ttl: "1h", from: "chat", settable: true };

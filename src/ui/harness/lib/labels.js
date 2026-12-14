@@ -2478,7 +2478,12 @@ export function settingChangeWords(path, to, from) {
     case "model.codexSpeed": return reset ? "Codex speed follows your settings" : `Codex speed set to ${codexSpeedName(to)} from the next turn`;
     case "model.fast": return reset ? "Speed: the default" : to ? "Fast mode on" : "Fast mode off";
     // How long the provider keeps the chat's prompt cache, as the Cache widget says it (the owner's of 10-29).
-    case "model.cacheTtl": return reset ? "Cache lifetime: the route's" : `Cache lifetime: ${to === "1h" ? "1 hour" : "5 min"}`;
+    case "model.cacheTtl":
+    case "model.defaultCacheTtl": {
+      const name = path === "model.cacheTtl" ? "Cache lifetime" : "Default cache lifetime";
+      const value = reset ? "the default" : to === "1h-after" ? "1 hour at next rewrite" : to === "1h" ? "1 hour" : "5 min";
+      return `${name}: ${value}`;
+    }
     case "model.window": return reset ? "Context window: the model's standard" : `Context window: ${Number(to) >= 1e6 ? `${Math.round(Number(to) / 1e5) / 10}M` : `${Math.round(Number(to) / 1000)}K`}`;
     case "loop.permissions": return reset ? "Permissions: the default" : `Permissions: ${PERMISSION_WORDS[/** @type {keyof typeof PERMISSION_WORDS} */ (String(to))] || to}`;
     case "context.compaction.thresholdPercent": return reset ? "Compaction line: the default" : `Compaction line: ${to}%`;

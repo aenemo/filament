@@ -210,7 +210,7 @@ run inside the draft.
 
 ## Context and compaction
 
-- **Cache** shows hits and lifetime. Set `model.cacheTtl` to `1h-after` to wait for expiry or compaction.
+- **Cache** shows hits and lifetime. `model.cacheTtl=1h-after` waits for expiry or replacement of earlier turns.
 - Open the ring for this chat, Settings › Context for defaults. **Change…** sets the model’s window globally.
   Under **How earlier turns are kept**, `context.compaction` sets **Your line** (`thresholdPercent`, 85%),
   **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).

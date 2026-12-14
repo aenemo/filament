@@ -1392,7 +1392,7 @@ export const COMMANDS = [
       "filament set model.name <model> --defaults         the model new chats start on, on every device (ui.newChatModel)",
       "filament set model.effort --unset --chat <id>      back to what the layers below say",
       "filament set model.defaultCacheTtl 5m --defaults   shorten the one-hour default on supported Anthropic services",
-      "filament set model.cacheTtl 1h-after --chat <id>   switch at expiry or compaction without an extra cache write",
+      "filament set model.cacheTtl 1h-after --chat <id>   avoid rewriting warm history by waiting until the cache expires or earlier turns are replaced",
       "filament set model.cacheTtl 1h --chat <id>         next request, even mid-turn. A warm 5m prefix rewrites at 2x input",
       "filament set model.meta orchestrator --chat <id>   the chat runs as that orchestrator, or as a worker agent of yours",
       "                                                    or Filament's as a Custom agent (filament library agents lists",

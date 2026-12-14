@@ -36,6 +36,61 @@
       },
       "probe": "retention",
       "at": "2026-12-15"
+    },
+    "cache.lifetime": {
+      "value": {
+        "1h": {
+          "option": "1h",
+          "markers": [
+            "1h",
+            "1h",
+            "1h"
+          ]
+        },
+        "5m": {
+          "option": "5m",
+          "markers": [
+            null,
+            null,
+            null
+          ]
+        },
+        "unset": {
+          "option": null,
+          "markers": [
+            null,
+            null,
+            null
+          ]
+        },
+        "chat": {
+          "option": "1h",
+          "markers": [
+            "1h",
+            "1h",
+            "1h"
+          ]
+        },
+        "worker": {
+          "option": "5m",
+          "markers": [
+            null,
+            null,
+            null
+          ]
+        },
+        "job": {
+          "option": "5m",
+          "markers": [
+            null,
+            null,
+            null
+          ]
+        }
+      },
+      "probe": "lifetime",
+      "seen": "Direct options then planToolset for chat, worker and job. Null means the option or marker ttl was absent.",
+      "at": "2026-12-15"
     }
   },
   "partial": true

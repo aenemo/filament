@@ -1,6 +1,6 @@
 // @ts-check
 // Use the lifetime the last request reported. Where a coding agent gives no lifetime, allow up to an hour.
-import { findRoute, findUpstream, upstreamBaseUrl, upstreamSupports } from "../../core/routing.js";
+import { autoHourCache, findRoute, findUpstream } from "../../core/routing.js";
 import { mergeRules } from "../../core/shaping.js";
 import { CARRY_WORDS } from "../../core/context-words.js";
 
@@ -11,21 +11,6 @@ export const AGENT_CACHE_MS = 60 * 60_000;
 export function agentCacheClock(last, upstream, endedAt, now) {
   const ttl = last?.upstream === upstream && Number(last?.ttlMs) > 0 ? Number(last.ttlMs) : 0;
   return cacheClock({ endedAt, ttlMs: ttl || AGENT_CACHE_MS, now, cached: ttl ? true : null });
-}
-
-/** A compatible wire alone does not imply support for extended caching. @param {any} up */
-function supportsHour(up) {
-  if (!up || !upstreamSupports(up, "anthropic")) return false;
-  try {
-    const { protocol, hostname } = new URL(upstreamBaseUrl(up));
-    return protocol === "https:" && (hostname === "api.anthropic.com" ||
-      /^(?:aws-external-anthropic|bedrock-mantle)\.[\w-]+\.api\.aws$/.test(hostname) ||
-      /^bedrock-runtime\.[\w-]+\.amazonaws\.com$/.test(hostname) ||
-      /^(?:[\w-]+-)?aiplatform\.googleapis\.com$/.test(hostname) ||
-      /^[\w-]+\.services\.ai\.azure\.com$/.test(hostname));
-  } catch {
-    return false;
-  }
 }
 
 /** @param {any} cfg @param {string} model
@@ -41,8 +26,10 @@ export function cacheLifetime(cfg, model, { choice, defaultTtl, worker = false, 
   const up = r && findUpstream(cfg, r.upstream);
   const ttl = r?.rules?.cache?.ttl ?? up?.rules?.cache?.ttl;
   if (ttl === "5m" || ttl === "1h") return { ttl, from: "rules" };
+  // The global five minutes is the schema default. One hour can only be an explicit rule.
+  if (cfg?.rules?.cache?.ttl === "1h") return { ttl: "1h", from: "rules" };
   if (worker) return { ttl: "5m", from: "worker" };
-  if ((!r?.format || r.format === "auto" || r.format === "anthropic") && supportsHour(up))
+  if ((!r?.format || r.format === "auto" || r.format === "anthropic") && autoHourCache(up))
     return { ttl: defaultTtl === "5m" ? "5m" : "1h", from: "default" };
   return { ttl: routeCacheTtl(cfg, model), from: "rules" };
 }

@@ -20,6 +20,7 @@
 //   node scripts/parity-probe.mjs claude-code --only hooks    one probe (several: --only a,b)
 //   node scripts/parity-probe.mjs claude-code --write         keep them in test/fixtures/agent-traits/
 //   node scripts/parity-probe.mjs codex --only retention    just the local compaction probe, with its own profile
+//   node scripts/parity-probe.mjs claude-code --only lifetime --offline --write    cache markers with isolated profiles
 //   --home <folder>   the account's folder the agent signs in from (Filament's account folder for that upstream)
 //   node scripts/parity-probe.mjs --upstream glm-acp-agent    the agent Filament's configuration starts for that upstream,
 //                                 as it starts it (`agentOfUpstream`; --data <folder>: another data folder than the app's)
@@ -31,7 +32,8 @@ import { basename, delimiter, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AcpProcess } from "../src/adapters/agents/acp/process.js";
 import { removeTree } from "../src/adapters/tools/remove-tree.js";
-import { CLAUDE_HEADERS_VAR, CLAUDE_LIFT, CLAUDE_OFF, claudeCompactWindow, claudeHooks, httpMcpOf, relayServer } from "../src/adapters/agents/acp/toolset.js";
+import { CLAUDE_HEADERS_VAR, CLAUDE_LIFT, CLAUDE_OFF, claudeCompactWindow, claudeHooks, claudeSessionDefaults, httpMcpOf, planToolset, relayServer } from "../src/adapters/agents/acp/toolset.js";
+import { readProfile } from "../src/adapters/agents/acp/profile.js";
 import { AGY_HOOK_RELAY, writeAgyHooks } from "../src/adapters/agents/acp/agy-hooks.js";
 import { mcpCallOf } from "../src/adapters/agents/acp/updates.js";
 import { echoOf } from "../src/adapters/agents/acp/queued.js";
@@ -7457,6 +7459,54 @@ async function retentionProbe(id, { following = 0, largeTools = false, ends = fa
   }
 }
 
+async function lifetimeProbe() {
+  const agent = AGENTS["claude-code"];
+  const key = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+  const upstream = { id: "claude-code", name: "Claude Code", type: "acp", acp: { command: agent.command } };
+  const value = {};
+  let initResult, model = "unknown";
+  for (const which of ["1h", "5m", "unset", "chat", "worker", "job"]) {
+    const cwd = workFolder();
+    const home = workFolder({}, "filament-parity-lifetime-");
+    let stand, session;
+    try {
+      stand = await claudeStandIn(() => [{ type: "text", text: "OK" }]);
+      const opts = onClaudeStandIn(stand.base, home, { ...homeAt(home), ...NO_WAY_OUT });
+      const defaults = claudeSessionDefaults({ cwd, env: { ...process.env, ...opts.env } });
+      if (defaults.ownTtl) throw new Error("Claude Code cache overrides would affect this probe");
+      const direct = ["1h", "5m", "unset"].includes(which);
+      const meta = direct ? { claudeCode: { options: { env: which === "unset" ? {} : { [key]: which } } } }
+        : planToolset({
+          acp: upstream.acp, upstream, proc: { initResult }, profile: readProfile(initResult),
+          turn: { bridge: "prompts", sessionPurpose: which }, fullBridge: false, cwd,
+          mcpBase: null, memoryWanted: false, existingToken: null, notes: [], ...defaults,
+        }).sessionMeta._meta;
+      session = await open(agent, { cwd, ...opts, meta, promptMs: 45_000 });
+      if (initResult && initResult.agentInfo?.version !== session.init?.agentInfo?.version) throw new Error("Claude Code changed during the probe");
+      initResult = session.init;
+      model = session.model;
+      await session.prompt("Return OK.");
+      if (stand.requests.length !== 1) throw new Error(`Expected one main request for ${which}`);
+      const markers = [];
+      JSON.stringify(stand.requests[0], (name, data) => {
+        if (name === "cache_control" && data?.type === "ephemeral") markers.push(data.ttl ?? null);
+        return data;
+      });
+      if (!markers.length) throw new Error(`No cache markers for ${which}`);
+      value[which] = { option: meta?.claudeCode?.options?.env?.[key] ?? null, markers };
+    } finally {
+      try {
+        await session?.close();
+      } finally {
+        stand?.close();
+        drop(cwd);
+        drop(home);
+      }
+    }
+  }
+  return { version: String(initResult?.agentInfo?.version || "unknown"), model, value };
+}
+
 async function main() {
   const rest = process.argv.slice(2);
   /** An option's value, or null. @param {string} name */
@@ -7465,7 +7515,10 @@ async function main() {
   // the upstream's id; an agent no probes here are written for takes the generic ones.
   const only = rest.includes("--only") ? String(rest[rest.indexOf("--only") + 1] || "").split(",").filter(Boolean) : null;
   const channels = only?.includes("retention");
-  if (channels && (rest.includes("--upstream") || only?.length !== 1 || rest.includes("--home"))) throw new Error("Run --only retention alone with the installed agent");
+  const lifetime = only?.includes("lifetime");
+  const isolated = channels || lifetime;
+  if (isolated && (rest.includes("--upstream") || only?.length !== 1 || rest.includes("--home"))) throw new Error("Run this probe alone with the installed agent");
+  if (lifetime && rest[0] !== "claude-code") throw new Error("The lifetime probe needs claude-code");
   const upstream = option("--upstream");
   const id = upstream || rest[0];
   const agent = upstream ? agentOfUpstream(upstream, option("--data") || appDataDir()) : id ? AGENTS[id] : undefined;
@@ -7492,10 +7545,15 @@ async function main() {
   // initialize declares, which the conformance harness's stage declares as it plays the agent. With `--offline`, every
   // probe run on a stand-in, Antigravity's opens on one too (`agyOnStandIn`, a home of the probe's own): nothing of the
   // run lands in the person's own app data.
-  const stand = !channels && rest.includes("--offline") && agent.acpOnly ? await geminiStandIn("PROBE-DONE") : null;
+  const stand = !isolated && rest.includes("--offline") && agent.acpOnly ? await geminiStandIn("PROBE-DONE") : null;
   /** @type {string[]} */
   const standHomes = [];
-  if (channels) {
+  if (lifetime) {
+    const result = await lifetimeProbe();
+    version = result.version;
+    model = result.model;
+    traits["cache.lifetime"] = { value: result.value, probe: "lifetime", seen: "Direct options then planToolset for chat, worker and job. Null means the option or marker ttl was absent." };
+  } else if (channels) {
     const result = await retentionProbe(id);
     version = result.version;
     model = result.model;
@@ -7555,7 +7613,7 @@ async function main() {
   const places = machinePlaces();
   const record = withoutPlaces({ agent: id, version, model, probedAt: today, traits }, places);
   if (rest.includes("--write")) {
-    if (channels && !/^\d+(\.\d+)+$/.test(version)) throw new Error("Missing agent version");
+    if (isolated && !/^\d+(\.\d+)+$/.test(version)) throw new Error("Missing agent version");
     const dir = join(ROOT, "test", "fixtures", "agent-traits");
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${id}@${version}.json`);
@@ -7567,8 +7625,8 @@ async function main() {
       .sort((a, b) => versionOrder(/** @type {RegExpExecArray} */ (a)[2], /** @type {RegExpExecArray} */ (b)[2]))
       .pop();
     const kept = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
-    const previous = !kept && !channels && below ? JSON.parse(readFileSync(join(dir, below[0]), "utf8")) : null;
-    const partial = kept?.partial || (!kept && (channels || previous?.partial));
+    const previous = !kept && !isolated && below ? JSON.parse(readFileSync(join(dir, below[0]), "utf8")) : null;
+    const partial = kept?.partial || (!kept && (isolated || previous?.partial));
     // The record's day and model are its first probe's (a run of offline probes alone ran on no model of the agent's);
     // the traits probed since carry their own day. What it kept is written without this machine's folders too.
     const whole = { ...record, ...(partial ? { partial: true } : {}), model: kept?.model || model, probedAt: kept?.probedAt || today, traits: { ...(kept?.traits || previous?.traits || {}), ...record.traits } };

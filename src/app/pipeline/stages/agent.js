@@ -65,8 +65,8 @@ export const agent =
       unattended: ctx.pre?.api === "session" && ctx.pre.unattended === true,
       // A change of the chat's model or effort the person chose to take while the turn runs, read at each round's start.
       switching: ctx.pre?.api === "session" ? ctx.pre.switching ?? null : null,
-      // …and the name the chat's newest turn ended on, whose level the conversation was last sent at.
       warmCache: ctx.pre?.api === "session" ? ctx.pre.warmCache ?? null : null,
+      // The name the chat's newest turn ended on, whose level the conversation was last sent at.
       lastEndedOn: ctx.pre?.api === "session" ? ctx.pre.lastEndedOn ?? null : null,
     });
     return "replied";
