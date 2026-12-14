@@ -326,7 +326,44 @@ test("a clear that cannot bring the request under the line changes nothing and r
   assert.ok(!JSON.stringify(bodies).includes(CLEARED_TEXT));
 });
 
-for (const store of ["saved", "absent", "failed"]) test(`a declined writer cannot fill the window with previous folds of long replies (store ${store})`, async () => {
+for (const archive of [true, false]) test("a fold too small to buy one more round leaves the request intact" + (archive ? " with recall" : " without recall"), async () => {
+  const events = /** @type {any[]} */ ([]);
+  let calls = 0, saves = 0;
+  const out = await runAgentTurn(args({
+    compact: { ...writer([]), usable: 20000, window: 30000, target: 10000, fixed: 16600,
+      blockedWriter: () => true,
+      keepRounds: archive ? async () => { saves++; return "12345678"; } : null },
+    call: async () => reply(++calls > 2 ? [{ type: "text", text: "Done." }]
+      : [toolUse("w" + calls, "write", { path: "file", content: sizedText(calls === 1 ? 900 : 2600) })]),
+    onEvent: e => { if (e.type === "compaction") events.push(e); },
+  }));
+  assert.equal(out.status, "done");
+  assert.deepEqual(events.map(e => e.method || e.result), ["held"]);
+  assert.equal(saves, 0);
+  assert.deepEqual(answered({ messages: out.work }), ["w1", "w2"]);
+});
+
+test("a local fold counts what comes back with it before rewriting cached work", async () => {
+  const events = /** @type {any[]} */ ([]);
+  let calls = 0, attached = 0;
+  const out = await runAgentTurn(args({
+    compact: { ...writer([]), usable: 20000, window: 30000, target: 10000, fixed: 14000,
+      blockedWriter: () => true,
+      reattach: () => {
+        attached++;
+        return { text: sizedText(1600), files: [], plan: false, graph: false };
+      } },
+    call: async () => reply(++calls > 2 ? [{ type: "text", text: "Done." }]
+      : [toolUse("w" + calls, "write", { path: "file", content: sizedText(calls === 1 ? 3700 : 2600) })]),
+    onEvent: e => { if (e.type === "compaction" || e.type === "compacting") events.push(e); },
+  }));
+  assert.equal(out.status, "done");
+  assert.equal(attached, 1);
+  assert.deepEqual(events.map(e => e.method || e.result), ["held"]);
+  assert.deepEqual(answered({ messages: out.work }), ["w1", "w2"]);
+});
+
+for (const store of ["saved", "absent", "failed", "empty"]) test(`a declined writer cannot fill the window with previous folds of long replies (store ${store})`, async () => {
   const fixed = 40000, chunk = sizedText(2600);
   const counts = /** @type {number[]} */ ([]), saved = /** @type {string[]} */ ([]), folds = /** @type {any[]} */ ([]);
   let tries = 0;
@@ -334,6 +371,7 @@ for (const store of ["saved", "absent", "failed"]) test(`a declined writer canno
     compact: { window: 128000, usable: 108800, fixed, target: 54400, source: "operator",
       keepRounds: store === "absent" ? null : async text => {
         if (store === "failed") throw new Error("storage unavailable");
+        if (store === "empty") return "";
         saved.push(text);
         return String(saved.length).padStart(8, "0");
       },
@@ -341,6 +379,11 @@ for (const store of ["saved", "absent", "failed"]) test(`a declined writer canno
     call: async ({ body }) => {
       const n = counts.push(fixed + estimateBodyTokens(body));
       if (n > 1) assert.ok(answered(body).includes("r" + (n - 1)), "the last round is still whole");
+      if (store !== "saved") {
+        const sent = JSON.stringify(body.messages);
+        for (let i = 1; i < n; i++) assert.ok(sent.includes("Reading file " + i + ". " + chunk), `missing reply ${i} in request ${n}`);
+        assert.doesNotMatch(sent, /filament_recall/);
+      }
       const blocks = n > 160 ? [{ type: "text", text: "Done." }] : [
         { type: "text", text: "Reading file " + n + ". " + chunk },
         toolUse("r" + n, "read", { path: "file" + n }),
@@ -355,6 +398,7 @@ for (const store of ["saved", "absent", "failed"]) test(`a declined writer canno
   const peak = Math.max(...counts);
   if (store !== "saved") {
     assert.ok(folds.every(e => !e.saved && e.summary.includes(chunk)), "no shortened reply without a saved original");
+    assert.ok(folds.length <= 1 && folds.every(e => e.tokensBefore > 128000 && e.tokensAfter <= 128000));
     assert.equal(out.status, "stopped");
     assert.equal(tries, 1);
     assert.equal(JSON.stringify(out.work).split(chunk).length - 1, counts.length, "every reply remains in the turn");
@@ -376,6 +420,42 @@ for (const store of ["saved", "absent", "failed"]) test(`a declined writer canno
   assert.ok(saved.some(s => s.includes("filament_recall")), "a previous head was displaced");
   assert.ok(folds.every(e => e.saved));
   assert.ok(saved.every(s => s.includes(chunk)));
+});
+
+for (const store of ["absent", "failed", "empty", "saved"]) test(`a mixed turn can stub writes even when all its replies exceed the fold budget (store ${store})`, async () => {
+  const fixed = 40000, chunk = sizedText(2600);
+  const counts = /** @type {number[]} */ ([]), folds = /** @type {any[]} */ ([]);
+  const prose = (/** @type {number} */ n) => `reply-${n}-${chunk}-end`;
+  const out = await runAgentTurn(args({
+    compact: { window: 128000, usable: 108800, fixed, target: 54400, source: "operator",
+      keepRounds: store === "absent" ? null : async () => {
+        if (store === "failed") throw new Error("storage unavailable");
+        return store === "saved" ? "12345678" : "";
+      },
+      summarize: async () => { throw new SummaryRefusal({ category: "declined" }, "r"); } },
+    call: async ({ body }) => {
+      const n = counts.push(fixed + estimateBodyTokens(body));
+      if (store !== "saved") {
+        const sent = JSON.stringify(body.messages);
+        for (let i = 4; i < n; i += 4) assert.ok(sent.includes(prose(i)), `missing reply ${i} in request ${n}`);
+        assert.doesNotMatch(sent, /filament_recall/);
+      }
+      const blocks = n > 160 ? [{ type: "text", text: "Done." }] : n % 4
+        ? [toolUse("w" + n, "write", { path: "file", content: chunk })]
+        : [{ type: "text", text: prose(n) }, toolUse("r" + n, "read", { path: "file" })];
+      const r = reply(blocks);
+      r.json.usage = { input_tokens: counts[n - 1], output_tokens: estimateBodyTokens({ messages: [{ role: "assistant", content: blocks }] }) };
+      return r;
+    },
+    runHand: async () => "ok",
+    onEvent: e => { if (e.type === "compaction" && e.method === "fold") folds.push(e); },
+  }));
+  assert.ok(counts.length > 80, `stopped after ${counts.length} calls`);
+  assert.ok(folds.length && folds.every(e => e.saved === (store === "saved")));
+  for (const e of folds) assert.ok(e.tokensAfter + 2600 < 108800 || (e.tokensBefore > 128000 && e.tokensAfter <= 128000));
+  assert.equal(out.status, store === "saved" ? "done" : "stopped");
+  if (store === "saved") assert.equal(counts.length, 161);
+  else assert.match(out.final[0].text, /context window/);
 });
 
 for (const [window, usable, size] of [[128000, 108800, 2600], [1000000, 400000, 10000]]) {
@@ -499,9 +579,10 @@ test("a hard window folds older work even when clearing every old read cannot re
     onEvent: e => { if (e.type === "compaction" && e.method === "fold") events.push(e); },
   }));
   assert.equal(out.status, "done");
-  assert.ok(events.length > 0);
+  assert.deepEqual(foldedRounds(events), [[1, 2], [3, 4]]);
+  assert.ok(events.every(e => e.tokensBefore > 23000 && e.tokensAfter <= 23000));
   assert.equal(new Set(events.map(e => e.round)).size, events.length);
-  assert.deepEqual(answered({ messages: out.work }), ["r6"]);
+  assert.deepEqual(answered({ messages: out.work }), ["r5", "r6"]);
   assert.doesNotMatch(events[0].summary, /filament_recall/);
 });
 

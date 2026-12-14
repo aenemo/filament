@@ -98,7 +98,9 @@ describe("Step 4: the owners", () => {
     const loop = read("src/app/agent/loop.js");
     assert.ok(loop.includes("const lead = roundsLead(workFirst, toRound, summary);"), "the loop builds its head through the owners");
     // What came back, and since HarnessV4_Envelopes_Plan EN2 the envelopes still sealed after it (envelopes-loop.test.js).
-    assert.ok(loop.includes("convo.splice(workFrom, upTo - workFrom, ...roundsHead(lead, comesBack || null));"), "and puts it in whole: the lead, then what came back");
+    const head = loop.indexOf("const head = roundsHead(lead, comesBack || null);");
+    const checked = loop.indexOf("if (draft && !draft.fits(head))", head);
+    assert.ok(head >= 0 && checked > head && loop.indexOf("convo.splice(workFrom, upTo - workFrom, ...head);", checked) > checked, "the head checked with its attachments goes in whole");
     // Composed as a compaction's checkpoint (checkpoint.js): the block that came back, then the sealed list.
     assert.ok(loop.includes('const comesBack = [back?.text || "", backNow.blocks.find((b) => b.id === "sealed")?.text || ""].filter(Boolean).join("\\n\\n");'), "what came back is the reattached files, plan and graph, then the sealed list");
   });

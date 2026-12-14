@@ -1911,26 +1911,37 @@ async function loopTurn(a, ctl) {
   let failedAttempts = 0;
   // A later fold can still archive the full results cleared from this request.
   const beforeClear = new WeakMap();
-  const localRounds = async (c, upTo, from, to, keep, started) => {
+  const localRounds = async (c, upTo, from, to, latest, overflow) => {
     const prior = headed ? roundsSummaryOf(convo[workFrom + 1]?.content?.[0]?.text) : null;
     const work = convo.slice(headed ? workFrom + 2 : workFrom, upTo).map(m => beforeClear.get(m) || m);
+    const before = measureConvo(c);
+    const roundSize = Math.round(ratio * weighConvo(convo.slice(latest), c, weights, convo));
+    // A cache rewrite must buy another round below the line or rescue a request that would not fit.
+    const fits = (/** @type {any[]} */ head) => {
+      const next = [...convo.slice(0, workFrom), ...head, ...convo.slice(upTo)];
+      unbindThinking(next, workFrom);
+      const after = Math.round(ratio * estimateConvo(c, next));
+      if (after >= before || (c.window > 0 && after > c.window)) return false;
+      if (overflow || (c.window > 0 && before > c.window)) return true;
+      return after + roundSize < c.usable && (upTo === latest || after <= c.target);
+    };
     const plan = (/** @type {boolean} */ canSave) => {
       const { lines } = foldLines(work, 0, work.length, "anthropic", { stubChars: 160, canStub: canClearResult, proseSide: canSave ? 256 : 0 });
-      // Reserve the recall line, then keep whole entries from the newest back. A displaced head is saved with this cut.
-      const limit = Math.min(16000, Math.max(4096, Math.floor((c.usable || c.window) / 8)));
-      let room = limit - 128;
-      let first = lines.length;
-      while (first > 0 && (room -= estimateTokens(lines[first - 1]) + 1) >= 0) first--;
-      const moved = !!prior && (first > 0 || estimateTokens(prior) > room);
-      if (!canSave && (moved || first > 0)) return null;
+      // Only a saved fold can displace entries. Without recall, stubbing the calls alone may still make room.
+      let first = 0, moved = false;
+      if (canSave) {
+        let room = Math.min(16000, Math.max(4096, Math.floor((c.usable || c.window) / 8))) - 128;
+        first = lines.length;
+        while (first > 0 && (room -= estimateTokens(lines[first - 1]) + 1) >= 0) first--;
+        moved = !!prior && (first > 0 || estimateTokens(prior) > room);
+      }
       const render = (/** @type {string} */ ref) => {
         const recall = ref ? ` filament_recall({ result: "r:${ref}" }) brings back rounds ${from} to ${to} in full${moved ? " and the earlier fold" : ""}.` : "";
         return [moved ? null : prior, `[No model wrote this fold.${recall}]`, ...lines.slice(first)].filter(Boolean).join("\n");
       };
       // Reserve space for a pointer, but only archive a fold that makes room.
       const trial = roundsHead(roundsLead(workFirst, to, render(canSave ? "00000000" : "")));
-      const saving = weighConvo(convo.slice(workFrom, upTo), c, weights, convo) - weighConvo(trial, c, weights);
-      if (saving <= 0 || (keep > 1 && measureConvo(c) - Math.floor(ratio * saving) > c.target)) return null;
+      if (!fits(trial)) return null;
       return { moved, render };
     };
     let fold = plan(!!c.keepRounds);
@@ -1947,8 +1958,7 @@ async function loopTurn(a, ctl) {
       if (!ref) fold = plan(false);
       if (!fold) return null;
     }
-    if (!started) await beginCompaction("line", { method: "fold" });
-    return { text: fold.render(ref), saved: !!ref };
+    return { text: fold.render(ref), saved: !!ref, fits };
   };
   let lineHeld = false;
   /** They gave way: the turn's result says where its conversation starts now (`history`). */
@@ -2033,7 +2043,7 @@ async function loopTurn(a, ctl) {
       wroteSaid = t;
       emit({ type: "compacting", round, chars, ...(earlier ? { together: true } : {}) });
     };
-    const draft = local ? await localRounds(compactArg, upTo, fromRound, toRound, keepRecent, local.started) : null;
+    const draft = local ? await localRounds(compactArg, upTo, fromRound, toRound, opens[opens.length - 1], door === "overflow") : null;
     if (local && draft == null) return "little";
     const writing = local ? { text: draft?.text }
       : Promise.resolve().then(() => compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote }))
@@ -2084,8 +2094,6 @@ async function loopTurn(a, ctl) {
       finish({ type: "compaction", round, result: "empty", error });
       return "empty";
     }
-    failedWeight = 0;
-    failedAttempts = 0;
     const whole = door !== "overflow";
     // The envelopes still sealed (HarnessV4_Envelopes_Plan EN-D6): a line each after the summary, whatever the door —
     // the fold may have taken the lines the agent was given.
@@ -2101,7 +2109,15 @@ async function loopTurn(a, ctl) {
     const back = parts && compactArg.reattach ? compactArg.reattach({ files: parts.files, plan: parts.plan, graph: parts.graph, room: whole ? Math.floor(Math.min(freed / 2, compactArg.usable > 0 ? compactArg.usable / 10 : Infinity)) : 0, letters: parts.letters, skills: parts.skills }) : null;
     const comesBack = [back?.text || "", backNow.blocks.find((b) => b.id === "sealed")?.text || ""].filter(Boolean).join("\n\n");
     // The summary stands for every round of the work up to `toRound`: an earlier fold's summary is in it.
-    convo.splice(workFrom, upTo - workFrom, ...roundsHead(lead, comesBack || null));
+    const head = roundsHead(lead, comesBack || null);
+    if (draft && !draft.fits(head)) return "little";
+    if (local && !local.started) {
+      await beginCompaction(door, { method: "fold" });
+      if (aborted() || stopCut()) return "cut";
+    }
+    failedWeight = 0;
+    failedAttempts = 0;
+    convo.splice(workFrom, upTo - workFrom, ...head);
     toldHere.clear();
     // The kept rounds' thinking was bound to the rounds the summary took: it cannot go back (seen live 10-25).
     const unbound = unbindThinking(convo, workFrom);
