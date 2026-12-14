@@ -875,6 +875,29 @@ test("after a refusal, later plans and summaries use the other writer until rese
   assert.equal(r.meta.summaryRefused, undefined);
 });
 
+test("a side writer that declines on a later compaction stays out until reset", async () => {
+  const turns = turnsOf(3);
+  const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });
+  const requests = /** @type {string[]} */ ([]);
+  const r = rig({ turns, summarizer: "other", answer: async ({ model }) => {
+    requests.push(model);
+    if (requests.length === 2) return "WROTE";
+    throw new SummaryRefusal({ category: "declined" }, "r" + requests.length);
+  } });
+  const opts = { chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000) };
+  const ask = () => r.compactor.run({ ...opts, trigger: "line", method: "summary" });
+  assert.equal((await ask()).method, "summary");
+  assert.equal((await ask()).method, "fold");
+  turns.push(turnsOf(4)[3]);
+  const next = await ask();
+  assert.deepEqual(requests, ["m", "other", "other"]);
+  assert.equal(next.method, "fold", JSON.stringify(next));
+  assert.equal(r.meta.summaryRefused.second, "other");
+  assert.equal((await r.compactor.plan(opts)).writers.chosen, null);
+  r.compactor.resetWriter(CHAIN.id);
+  assert.equal((await r.compactor.plan(opts)).writers.chosen.model, "m");
+});
+
 test("both writers decline once, with one local fold and a record of both requests", async () => {
   const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });
   const turns = turnsOf(3);

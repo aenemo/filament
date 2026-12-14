@@ -140,7 +140,13 @@ export function summaryMemory(archive, cfg, id, now = Date.now) {
       if (was && model && !sameModel(cfg, model, was.model)) reset();
     },
     remember(/** @type {string} */ model, /** @type {SummaryRefusal["refusal"]} */ refusal) {
-      if (!id || !sameModel(cfg, model, refusal.model)) return;
+      if (!id || !refusal.model) return;
+      if (!sameModel(cfg, model, refusal.model)) {
+        // The side writer can decline on a later attempt, after the session model already declined.
+        const was = stored();
+        if (was && sameModel(cfg, model, was.model)) archive.mergeMeta(id, { summaryRefused: { ...was, second: refusal.model } });
+        return;
+      }
       const second = refusal.second?.model;
       archive?.mergeMeta?.(id, { summaryRefused: { model, category: refusal.category, at: now(), ...(second ? { second } : {}) } });
     },
