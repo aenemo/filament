@@ -8,7 +8,20 @@ import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { DEFAULT_OUTPUT_TOKENS } from "../src/core/tokens.js";
 import { openaiToAnthropicRequest, anthropicToOpenaiRequest, anthropicToOpenaiResponse, openaiToAnthropicResponse, createAnthropicToOpenaiStream, createOpenaiToAnthropicStream } from "../src/translate.js";
-import { sseToJson } from "../src/core/wire/sse.js";
+import { jsonToSse, sseToJson } from "../src/core/wire/sse.js";
+
+test("an OpenAI message or delta refusal wins over partial text and a normal finish", () => {
+  const json = { choices: [{ index: 0, message: { content: "partial", refusal: "declined" }, finish_reason: "stop" }], usage: { completion_tokens: 37 } };
+  assert.equal(openaiToAnthropicResponse(json).stop_reason, "refusal");
+  const stream = jsonToSse("openai", json);
+  assert.equal(sseToJson("openai", stream).choices[0].message.refusal, "declined");
+  const tr = createOpenaiToAnthropicStream({ model: "m" });
+  const result = sseToJson("anthropic", tr.push(stream) + tr.end());
+  assert.equal(result.stop_reason, "refusal");
+  assert.equal(result.stop_details.explanation, "declined");
+  assert.equal(result.usage.output_tokens, 37);
+  assert.equal(openaiToAnthropicResponse({ choices: [{ message: { refusal: null, content: "ok" }, finish_reason: "stop" }] }).stop_reason, "end_turn");
+});
 
 test("OpenAI request -> Anthropic: system, tools, tool loop, images, effort, max_tokens default", () => {
   const { body, notes } = openaiToAnthropicRequest({

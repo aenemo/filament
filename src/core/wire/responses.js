@@ -748,14 +748,12 @@ export function responseToChat(resp, { model, now = Date.now } = {}) {
     reasons = [],
     calls = [];
   for (const it of resp?.output || []) {
-    if (it.type === "message")
-      texts.push(
-        (it.content || [])
-          .filter((p) => p.type === "output_text")
-          .map((p) => p.text || "")
-          .join(""),
-      );
-    else if (it.type === "reasoning") {
+    if (it.type === "message") {
+      for (const part of it.content || []) {
+        if (part.type === "output_text") texts.push(part.text || "");
+        if (part.type === "refusal") msg.refusal = (msg.refusal || "") + (part.refusal || "");
+      }
+    } else if (it.type === "reasoning") {
       const s = (it.summary || []).map((p) => p.text || "").join("");
       const c = Array.isArray(it.content) ? it.content.map((p) => p.text || "").join("") : "";
       if (s || c) reasons.push(s || c);
@@ -770,11 +768,10 @@ export function responseToChat(resp, { model, now = Date.now } = {}) {
   if (text) msg.content = text;
   if (reasons.length) msg.reasoning_content = reasons.join("\n");
   if (calls.length) msg.tool_calls = calls;
-  const finish =
-    resp?.status === "incomplete"
-      ? resp.incomplete_details?.reason === "content_filter"
-        ? "content_filter"
-        : "length"
+  const finish = msg.refusal != null || (resp?.status === "incomplete" && resp.incomplete_details?.reason === "content_filter")
+    ? "content_filter"
+    : resp?.status === "incomplete"
+      ? "length"
       : calls.length
         ? "tool_calls"
         : "stop";
@@ -809,6 +806,7 @@ export function createResponsesToChatStream({ model, now = Date.now, onOver = ()
     finished = false,
     toolIndex = -1;
   const tools = new Map(); // function_call item id -> { index, argChars }
+  let refused = false;
   const chunk = (delta, finish = null, extra = {}) => {
     out += `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta, finish_reason: finish }], ...extra })}\n\n`;
   };
@@ -825,6 +823,11 @@ export function createResponsesToChatStream({ model, now = Date.now, onOver = ()
     state.error = message;
     out += `data: ${JSON.stringify({ error: { message, type: type || "server_error" } })}\n\ndata: [DONE]\n\n`;
   };
+  const refuse = (text, delta = false) => {
+    start();
+    if (text && (delta || !refused)) chunk({ refusal: text });
+    refused = true;
+  };
   const complete = (resp) => {
     if (finished) return;
     finished = true;
@@ -834,7 +837,9 @@ export function createResponsesToChatStream({ model, now = Date.now, onOver = ()
       finished = false;
       return fail(c.error.message, c.error.type);
     }
-    state.stopReason = c.choices[0].finish_reason;
+    const refusal = c.choices[0].message.refusal;
+    if (refusal != null) refuse(refusal);
+    state.stopReason = refused ? "content_filter" : c.choices[0].finish_reason;
     chunk({}, state.stopReason);
     if (c.usage) usageFromOpenAI(c.usage, state.usage);
     out += `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [], usage: c.usage || {} })}\n\ndata: [DONE]\n\n`;
@@ -853,6 +858,15 @@ export function createResponsesToChatStream({ model, now = Date.now, onOver = ()
         if (e.response?.id) id = `chatcmpl-${e.response.id}`;
         if (e.response?.model) model = e.response.model;
         start();
+        break;
+      case "response.refusal.delta":
+        refuse(e.delta, true);
+        break;
+      case "response.refusal.done":
+        refuse(e.refusal);
+        break;
+      case "response.content_part.done":
+        if (e.part?.type === "refusal") refuse(e.part.refusal);
         break;
       case "response.output_text.delta":
         start();
@@ -899,6 +913,9 @@ export function createResponsesToChatStream({ model, now = Date.now, onOver = ()
         break;
       }
       case "response.output_item.done":
+        if (e.item?.type === "message") {
+          for (const part of e.item.content || []) if (part.type === "refusal") refuse(part.refusal);
+        }
         if (e.item?.type === "function_call" && !tools.has(e.item.id)) {
           start();
           toolIndex++;

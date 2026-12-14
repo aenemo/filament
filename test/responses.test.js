@@ -230,6 +230,28 @@ test("POST /v1/responses streaming: reasoning summary, text and a function call 
 
 // ---- the outbound direction: Filament talking to a server that only offers /v1/responses ----
 import { chatToResponsesRequest, responseToChat, createResponsesToChatStream } from "../src/responses.js";
+import { sseToJson } from "../src/core/wire/sse.js";
+
+test("Responses refusal parts and streamed refusals survive an otherwise completed reply", () => {
+  const part = { type: "refusal", refusal: "declined" };
+  const response = { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "partial" }, part] }], usage: { output_tokens: 38 } };
+  const c = responseToChat(response).choices[0];
+  assert.equal(c.message.refusal, "declined");
+  assert.equal(c.finish_reason, "content_filter");
+  for (const frames of [
+    [{ type: "response.completed", response }],
+    [{ type: "response.output_item.done", item: response.output[0] }, { type: "response.completed", response: { ...response, output: [] } }],
+    [{ type: "response.content_part.done", part }, { type: "response.completed", response: { ...response, output: [] } }],
+    [{ type: "response.refusal.delta", delta: "dec" }, { type: "response.refusal.delta", delta: "lined" },
+      { type: "response.refusal.done", refusal: "declined" }, { type: "response.completed", response: { ...response, output: [] } }],
+  ]) {
+    const tr = createResponsesToChatStream({ model: "m" });
+    const out = sseToJson("openai", tr.push(frames.map(x => `data: ${JSON.stringify(x)}\n\n`).join("")) + tr.end());
+    assert.equal(out.choices[0].message.refusal, "declined");
+    assert.equal(out.choices[0].finish_reason, "content_filter");
+    assert.equal(out.usage.completion_tokens, 38);
+  }
+});
 
 test("chatToResponsesRequest: messages become items, system becomes instructions, tools and formats carry over", () => {
   const r = chatToResponsesRequest({ model: "grok-4.6", stream: true, stream_options: { include_usage: true }, max_tokens: 300, reasoning_effort: "high", temperature: 0.3, messages: [

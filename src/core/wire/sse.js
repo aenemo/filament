@@ -155,6 +155,7 @@ function openaiFold() {
         });
         const d = c.delta || {};
         if (d.content) acc.message.content += d.content;
+        if (typeof d.refusal === "string" && d.refusal) acc.message.refusal = (acc.message.refusal || "") + d.refusal;
         if (d.reasoning_content)
           acc.message.reasoning_content = (acc.message.reasoning_content || "") + d.reasoning_content;
         // OpenRouter, Ollama and the like spell it `reasoning`: kept under the provider's own name.
@@ -448,6 +449,7 @@ export function jsonToSse(format, json) {
           delta: {
             role: "assistant",
             content: m.content || "",
+          ...(m.refusal ? { refusal: m.refusal } : {}),
             ...(m.reasoning_content ? { reasoning_content: m.reasoning_content } : {}),
             ...(typeof m.reasoning === "string" && m.reasoning ? { reasoning: m.reasoning } : {}),
             ...(m.tool_calls ? { tool_calls: m.tool_calls.map((t, i) => ({ index: i, ...t })) } : {}),

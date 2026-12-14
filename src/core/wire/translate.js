@@ -549,7 +549,8 @@ export function openaiToAnthropicResponse(res, { model, reasoning = true, now = 
     role: "assistant",
     model: model || res.model,
     content,
-    stop_reason: STOP_OAI_TO_ANT[ch.finish_reason] || "end_turn",
+    stop_reason: m.refusal ? "refusal" : STOP_OAI_TO_ANT[ch.finish_reason] || "end_turn",
+    ...(m.refusal ? { stop_details: { explanation: m.refusal } } : {}),
     stop_sequence: null,
     usage: {
       input_tokens: Math.max(0, (u.prompt_tokens || 0) - cached),
@@ -720,7 +721,7 @@ export function createAnthropicToOpenaiStream({ model, reasoning = true, now = D
 // OpenAI chunks -> Anthropic SSE
 /** @param {TranslateOptions} [opts] */
 export function createOpenaiToAnthropicStream({ model, reasoning = true, now = Date.now, onOver = () => {} } = {}) {
-  const state = { usage: {}, stopReason: null, error: /** @type {string | null} */ (null), thinkingChars: 0, textChars: 0, events: 0 };
+  const state = { usage: {}, stopReason: /** @type {string | null} */ (null), error: /** @type {string | null} */ (null), thinkingChars: 0, textChars: 0, events: 0 };
   let out = "",
     started = false,
     finished = false,
@@ -729,6 +730,7 @@ export function createOpenaiToAnthropicStream({ model, reasoning = true, now = D
   let index = -1,
     openType = null; // current open content block
   const toolBlocks = new Map(); // openai tool index -> anthropic block index
+  let refusal = "";
   const ev = (type, data) => {
     out += `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
   };
@@ -788,6 +790,7 @@ export function createOpenaiToAnthropicStream({ model, reasoning = true, now = D
     if (!ch) return;
     start();
     const d = ch.delta || {};
+    if (typeof d.refusal === "string") refusal += d.refusal;
     const rc = d.reasoning_content ?? d.reasoning;
     if (typeof rc === "string" && rc) {
       state.thinkingChars += rc.length;
@@ -821,16 +824,17 @@ export function createOpenaiToAnthropicStream({ model, reasoning = true, now = D
     }
     if (ch.finish_reason && !finished) {
       finished = true;
-      state.stopReason = STOP_OAI_TO_ANT[ch.finish_reason] || "end_turn";
+      state.stopReason = refusal ? "refusal" : STOP_OAI_TO_ANT[ch.finish_reason] || "end_turn";
       closeOpen();
     }
   }, { onOver });
   const finalize = () => {
     if (!started) start();
     closeOpen();
+    if (refusal) state.stopReason = "refusal";
     const u = state.usage;
     ev("message_delta", {
-      delta: { stop_reason: state.stopReason || "end_turn", stop_sequence: null },
+      delta: { stop_reason: state.stopReason || "end_turn", stop_sequence: null, ...(refusal ? { stop_details: { explanation: refusal } } : {}) },
       usage: {
         input_tokens: u.input || 0,
         output_tokens: u.output || 0,
