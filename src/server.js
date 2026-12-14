@@ -165,7 +165,7 @@ import { createProviders } from "./app/providers.js";
 import { LEFT_OPEN, TURN_RUNS, keepCutTurns } from "./app/sessions/cut-turns.js";
 import { heldAtRestart, noteRunningAtStop, resumePlan, resumeCutTurns, stoppedTurns, takeRunningAtStop } from "./app/sessions/resume-cut.js";
 import { createModelCache } from "./app/models.js";
-import { modelsThatAnswer } from "./app/readiness.js";
+import { memoryTarget, modelsThatAnswer } from "./app/readiness.js";
 import { createFinish, createLeftSpend } from "./app/finish.js";
 import { flushWatcher, reapedWords, SHELLS_REAPED, watcherReports } from "./adapters/tools/shell.js";
 import { endsCarriedOut, keepEnding, KILL_MS } from "./adapters/tools/kill-tree.js";
@@ -531,6 +531,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     mayAsk: (/** @type {string} */ folder) => !shareKeptOut(config.get(), folder) && !folderHung(folder),
     agentCards,
     modelProblem: (/** @type {string} */ m) => subagentModelProblem(m),
+    learningProblem: (name) => memoryTargetOf(name).problem,
     ...(overrides.importHome ? { home: overrides.importHome } : {}),
   });
   // What Filament keeps whole of the chats' tool answers where an agent's program, or the native loop, takes a head of
@@ -1997,6 +1998,8 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   };
   /** @param {string} name @param {string} [wire] @returns {string | null} */
   const subagentModelProblem = (name, wire) => subagentProblem(launchChecks(), name, wire);
+  /** @param {string} name */
+  const memoryTargetOf = (name, profiles = bridge.profiles.all()) => memoryTarget(launchChecks(), name, profiles);
   /** Storage rules for a worker do not apply to a chat or a linked thread. @param {string} name */
   const workerProblem = (name) => {
     const cfg = config.get();
@@ -4249,6 +4252,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     community: createCommunity({ fetch: overrides.communityFetch || globalThis.fetch }),
     connectorCatalogue,
     subagentModelProblem,
+    memoryTargetOf,
     workerProblem,
     subagentModelFacts,
     subagents,

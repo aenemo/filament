@@ -24,6 +24,11 @@ const AGENT = { id: "cc", name: "cc", type: "acp", acp: { command: "claude" } };
 const plainOf = (served) => (/** @type {string} */ n) => (served.includes(n) ? n : "");
 
 describe("chooseMemoryModel", () => {
+  test("automatic learning explains the first unavailable provider unless a later choice works", () => {
+    const o = { compaction: "c", plain: plainOf(["c", "h"]), problem: (/** @type {string} */ n) => n === "c" ? "Plan limit" : null };
+    assert.deepEqual(chooseMemoryModel(o), { model: "", from: "none", why: "Plan limit" });
+    assert.deepEqual(chooseMemoryModel({ ...o, chat: "h" }), { model: "h", from: "chat" });
+  });
   // (fails before: yes — there was no chain: with none named, memory took the cheapest priced model the routes answer)
   test("the model set in Settings › Memory is first, as named; off is none; empty or auto falls to the chain", () => {
     const o = { compaction: "c", chat: "h", fallback: "d", plain: plainOf(["c", "h", "d"]) };
@@ -31,6 +36,11 @@ describe("chooseMemoryModel", () => {
     assert.deepEqual(chooseMemoryModel({ ...o, set: "off" }), { model: "", from: "off" });
     assert.deepEqual(chooseMemoryModel({ ...o, set: "" }), { model: "c", from: "compaction" });
     assert.deepEqual(chooseMemoryModel({ ...o, set: "auto" }), { model: "c", from: "compaction" }, "an older config's auto is not set");
+  });
+
+  test("a saved model waits for its own connection without sending the chat elsewhere", () => {
+    const pick = chooseMemoryModel({ set: "work", chat: "other", problem: () => "Signed out", plain: () => assert.fail("no fallback") });
+    assert.deepEqual(pick, { model: "", from: "memory", why: "Signed out" });
   });
 
   test("not set: the compaction model, else the chat's, else the one new chats start on — each only where memory can call it", () => {
@@ -52,6 +62,18 @@ describe("plainModelOf: what memory can call", () => {
     upstreams: [up("prov"), AGENT],
     routes: [route("glm-5.3", "prov"), route("sonnet-5", "prov"), route("cc/*", "cc", "{1}")],
   };
+  test("automatic learning skips a route that can spend a coding agent's quota as a backup", () => {
+    const mixed = {
+      ...cfg, rules: { resilience: { failover: true } },
+      routes: [{ ...route("sonnet-5", "prov"), fallbacks: [{ upstream: "cc" }] }, route("cc/*", "cc", "{1}")],
+    };
+    assert.equal(plainModelOf(mixed, "sonnet-5"), "");
+    assert.equal(plainModelOf(mixed, "cc/sonnet-5"), "");
+    const disabled = { ...mixed, upstreams: [up("prov"), { ...AGENT, enabled: false }] };
+    assert.equal(plainModelOf(disabled, "sonnet-5"), "sonnet-5");
+    mixed.rules.resilience.failover = false;
+    assert.equal(plainModelOf(mixed, "sonnet-5"), "sonnet-5");
+  });
   test("a provider's route stands as named; a name no route takes is none", () => {
     assert.equal(plainModelOf(cfg, "glm-5.3"), "glm-5.3");
     assert.equal(plainModelOf(cfg, "nobody-serves-this"), "");

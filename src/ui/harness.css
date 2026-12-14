@@ -2773,7 +2773,7 @@ html.app-frame .zc-sheet { height: calc(100dvh - var(--bar-h) - 20px); }
 .plan-dot.blocked { background: var(--color-destructive); }
 
 /* settings, command center, find */
-.settings { position: absolute; inset: 0; z-index: 15; display: flex; background: var(--color-background); }
+.settings { container: settings / inline-size; position: absolute; inset: 0; z-index: 15; display: flex; background: var(--color-background); }
 .settings-nav { width: 224px; flex: none; padding: 8px; border-right: 1px solid var(--color-border); overflow-y: auto; }
 .settings-group { padding: 12px 10px 4px; font-size: var(--text-ui-sm); color: var(--color-foreground-subtlest); }
 .settings-item { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: var(--text-ui-base); color: var(--color-foreground-subtle); }
@@ -2782,25 +2782,24 @@ html.app-frame .zc-sheet { height: calc(100dvh - var(--bar-h) - 20px); }
 .settings-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .settings-top { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--color-border); }
 .settings-crumb { font-size: var(--text-ui-base); color: var(--color-foreground-subtle); }
-/* A compact page (shell.js width class) shows one page at a time (settings/page.js): the sections, the whole width,
-   under their own top row, or the section, whose ← goes back to them. Wider, neither the row nor the ← shows. */
 .settings-nav-top, .settings-back { display: none; }
-.app-shell.w-compact .settings.list-up .settings-main, .app-shell.w-compact .settings:not(.list-up) .settings-nav { display: none; }
-.app-shell.w-compact .settings-nav { width: auto; flex: 1; border-right: 0; }
-.app-shell.w-compact .settings-nav-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 2px 10px; }
-.app-shell.w-compact .settings-nav-title { font-size: var(--text-ui-lg); font-weight: 650; color: var(--color-foreground); }
-.app-shell.w-compact .settings.list-up .settings-item.on:not(:hover) { background: transparent; color: inherit; }
-.app-shell.w-compact .settings-top { justify-content: flex-start; gap: 6px; padding: 8px 12px; }
-.app-shell.w-compact .settings-top > .settings-crumb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app-shell.w-compact .settings-back { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; flex: none; }
-.app-shell.w-compact .settings-back svg { width: 16px; height: 16px; }
-.app-shell.w-compact .settings-body { padding: 8px 14px 20px; }
-/* Compact, a section's rows fit the page's width: a row's control (a path to copy) may narrow and wrap, a feature's
-   facts stand one under another, the shortcuts' search row wraps — none scrolls the page sideways. */
-.app-shell.w-compact .settings-row > .shrink-0 { flex-shrink: 1; min-width: 0; max-width: 100%; }
-.app-shell.w-compact .feature-cells { grid-template-columns: 1fr; flex-basis: 100%; }
-.app-shell.w-compact .set-search-row { flex-wrap: wrap; }
-.app-shell.w-compact .set-search-row .zc-input { flex: 1 1 100%; width: auto; }
+@container settings (width < 600px) {
+  .app-shell .settings.list-up .settings-main, .app-shell .settings:not(.list-up) .settings-nav { display: none; }
+  .app-shell .settings .settings-nav { width: auto; flex: 1; border-right: 0; }
+  .app-shell .settings .settings-nav-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 2px 10px; }
+  .app-shell .settings .settings-nav-title { font-size: var(--text-ui-lg); font-weight: 650; color: var(--color-foreground); }
+  .app-shell .settings.list-up .settings-item.on:not(:hover) { background: transparent; color: inherit; }
+  .app-shell .settings .settings-top { justify-content: flex-start; gap: 6px; padding: 8px 12px; }
+  .app-shell .settings .settings-top > .settings-crumb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app-shell .settings .settings-back { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; flex: none; }
+  .app-shell .settings .settings-back svg { width: 16px; height: 16px; }
+  .app-shell .settings .settings-body { padding: 8px 14px 20px; }
+  .app-shell .settings .settings-row > .shrink-0 { flex-shrink: 1; min-width: 0; max-width: 100%; }
+  .app-shell .settings .feature-cells { grid-template-columns: 1fr; flex-basis: 100%; }
+  .app-shell .settings .set-search-row { flex-wrap: wrap; }
+  .app-shell .settings .set-search-row .zc-input { flex: 1 1 100%; width: auto; }
+  .app-shell .settings .settings-row-text { min-width: min(200px, 100%); overflow-wrap: anywhere; }
+}
 .settings-body { flex: 1; overflow-y: auto; max-width: 768px; padding: 8px 24px 24px; }
 .settings-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 12px 0; border-bottom: 1px solid color-mix(in srgb, var(--color-border) 50%, transparent); flex-wrap: wrap; }
 /* The words keep a readable column; a wide control (the roots list) drops under them instead of squeezing them. */

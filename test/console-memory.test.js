@@ -630,7 +630,7 @@ test("Memory's model: one picker — not set, off, then every route; an empty cu
   assert.deepEqual(offered(learns), ["", "off", "free-model", "glm-5.3", "claude-code", "__custom__"], "a coding agent stays (M6-D9)");
   const chosen = (/** @type {any} */ s) => tagged(s, "option").filter((o) => o.attrs.selected === "").map((o) => o.attrs.value);
   assert.deepEqual(chosen(learns), [""]);
-  assert.deepEqual(tagged(learns, "option").slice(0, 2).map((o) => textOf(o)), ["not set — each chat's compaction model, else the chat's own model", "off — memory learns nothing from finished sessions"]);
+  assert.deepEqual(tagged(learns, "option").slice(0, 2).map((o) => textOf(o)), ["Automatic — use eligible providers only", "off — memory learns nothing from finished sessions"]);
   assert.doesNotMatch(textOf(el), /cheapest/);
   learns.value = "glm-5.3";
   learns.onchange();
@@ -643,24 +643,26 @@ test("Memory's model: one picker — not set, off, then every route; an empty cu
   custom.value = "my-model";
   custom.oninput();
   assert.equal(M.models.summarizer, "my-model");
+  assert.match(textOf(el), /send chat text.*backups.*quota/);
   assert.match(textOf(el), /Memory learns nothing from finished sessions: no model to call\| · the curator works by rule alone\|\./);
 });
 
 test("Memory's model says what memory works with now, and nothing where there is none (never a printed null)", async () => {
   state.config = { routes: [] };
   const S = { models: { _doc: "", summarizer: {} } };
-  const nowOf = (/** @type {any} */ panel) => textOf(all(panel, (n) => n.tag === "div" && /reading which model|works with|Not set|learns nothing/.test(textOf(n)) && n.kids.length > 1).at(-1));
-  const said = async (/** @type {any} */ models) => {
-    bindUi({ ...(/** @type {any} */ (await import("../src/ui/runtime.js")).ui), api: async () => ({ models }) });
+  const nowOf = (/** @type {any} */ panel) => textOf(all(panel, (n) => n.attrs?.role === "status")[0]);
+  const said = async (/** @type {any} */ models, enabled = true) => {
+    bindUi({ ...(/** @type {any} */ (await import("../src/ui/runtime.js")).ui), api: async () => ({ models, enabled }) });
     const panel = memoryModelsPanel(S, { models: { summarizer: models.summarizer } });
     await settle();
     assert.doesNotMatch(textOf(panel), /null/);
     return nowOf(panel);
   };
+  assert.equal(await said({ summarizer: "glm-5.3", now: "glm-5.3" }, false), "Memory is off. Your model choice is saved.");
   assert.equal(await said({ summarizer: "glm-5.3", effort: "", curatorUsesModel: true, now: "glm-5.3", from: "memory", whyNone: null }), "Memory works with |glm-5.3|.");
   assert.equal(
     await said({ summarizer: "", effort: "", curatorUsesModel: true, now: "glm-5.3", from: "default", whyNone: null }),
-    "Not set: each chat's compaction model, else its own; where no chat is named, |glm-5.3|.",
+    "Automatic learning uses eligible providers. Outside a chat, Memory uses |glm-5.3|.",
   );
   assert.equal(
     await said({ summarizer: "off", effort: "", curatorUsesModel: false, now: null, from: "off", whyNone: "memory's model is off (Settings › Memory › Model)" }),
@@ -673,6 +675,7 @@ test("what memory learns with, in words (m1): the model set, else each chat's ow
   assert.deepEqual(learnsWith({ summarizer: "glm-5.3", now: "glm-5.3", from: "memory" }), { model: "glm-5.3", chosen: false, off: false, why: "" });
   assert.deepEqual(learnsWith({ summarizer: "off", now: null, from: "off" }), { model: null, chosen: false, off: true, why: "memory's model is off" });
   assert.deepEqual(learnsWith({ summarizer: "", now: null, from: "none", whyNone: "no model to call" }), { model: null, chosen: false, off: false, why: "no model to call" });
+  assert.deepEqual(learnsWith({ summarizer: "saved", now: null, whyNone: "Signed out" }), { model: null, chosen: false, off: false, why: "Signed out" });
   assert.deepEqual(learnsWith(undefined), { model: null, chosen: false, off: false, why: "no model memory can call" }, "a status from before the models were said");
 });
 

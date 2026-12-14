@@ -182,10 +182,12 @@ export function createGetStarted(d) {
       : m.learnsWith && !m.chosen
         ? ["It learns with ", h("code", {}, m.learnsWith), ". ", d.settingsLink("Change")]
         : m.learnsWith
-          ? ["It learns with each chat's compaction model, else the chat's own — or one model you set for it in ", d.settingsLink("Memory → Settings"), "."]
-          : !f?.connected?.ok
-            ? ["Once a model can answer, it learns with each chat's own."]
-            : ["It has no model to call (a coding agent's alone is none): set one in ", d.settingsLink("Memory → Settings"), "."];
+          ? ["Automatic learning uses eligible providers. To choose a model, open ", d.settingsLink("Memory → Settings"), "."]
+          : m.summarizer && m.summarizer !== "auto"
+            ? ["Learning paused for ", h("code", {}, m.summarizer), `. ${m.whyNone || "Model unavailable."} `, d.settingsLink("Change")]
+            : !f?.connected?.ok
+              ? ["Connect a provider or coding agent to set up learning. Chat history is still available."]
+              : ["Choose an eligible provider or review a supported coding agent in ", d.settingsLink("Memory → Settings"), "."];
   /** @type {Record<string, (f: any, done: boolean | null, o: { base: string, key: string | null }) => any[]>} */
   const body = {
     connect: (f, done) => {

@@ -79,8 +79,15 @@ description: Load it when the person asks what Filament remembers, why it did or
 - **One chat**: `@mem off` / `@mem on`. **One project**: Settings › Memory with the project picked › **Leave this
   project out of memory** (`memory.capture.excludeFolders`). **One client**: `memory.capture.excludeClients`, or the
   header `x-filament-memory: off`.
-- **Its model**: Settings › Memory › **Model** (with its effort), or `filament memory model <name|auto|off>`
-  (`memory.models.summarizer`). Unset, it uses each chat's compaction model, else the chat's own.
+- **Its model** lives in Settings › Memory › **Model** (`memory.models.summarizer`).
+  Run `filament memory --json` to compare the saved model with the active one and read `whyNone`.
+  List choices with `filament memory models --json`. Explain who receives chat text, including backups.
+  Use `filament memory model <name>` for the chosen model. If exit 4 asks for review, name each destination,
+  explain that coding agents use quota and may incur charges, and wait for the person's explicit approval
+  before repeating with `--yes`. If destinations changed, review again. Verify with `filament memory`.
+  `filament memory model auto` uses eligible provider routes for each chat's compaction model or chat model,
+  skipping coding agent routes and enabled agent backups. `filament memory model off` pauses learning and
+  keeps chat history and recall. A saved, unavailable model waits for its connection.
   A one-shot learning or summary call on a coding agent needs a temporary session. Codex must confirm its
   thread is temporary. For supported Claude Code adapters Filament requests `persistSession: false`.
   If the adapter lacks temporary sessions, Filament withholds the prompt. Explain
@@ -174,5 +181,5 @@ off only on the person's word.
 - **"That's wrong"**: **Correct** (or `filament_memory_correct`); sessions that saw the old one are told once.
 - **"Why didn't it recall?"**: memory is off, the chat or project is left out, the engine is still installing, or the
   file the memory names changed.
-- **"What does it cost?"**: only memory's model calls at learning boundaries; Traffic shows them as `memory ·
-  Learning`, counted apart from chats.
+- **"What does it cost?"** Check Traffic for Memory calls. A provider may charge for chat text and output.
+  A coding agent can use subscription quota or paid credits. Learning, naming and optional search rewrites can call a model.

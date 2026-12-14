@@ -5,7 +5,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { upstreamCanAnswer, modelsThatAnswer, frontDoorUrl, startFacts } from "../src/app/readiness.js";
+import { upstreamCanAnswer, memoryTarget, modelsThatAnswer, frontDoorUrl, startFacts } from "../src/app/readiness.js";
 import { buildFamilies } from "../src/core/model-families.js";
 import { startSteps, createGetStarted, createStartReader, startActions } from "../src/ui/components/get-started.js";
 import { PAGES, HELP_TABS, TAB_ALIAS, HOME_PANES, parseHash, palettePages } from "../src/ui/nav.js";
@@ -66,6 +66,59 @@ describe("a model can answer (LD-D1)", () => {
     assert.deepEqual(buildFamilies(cfg, models).flatMap((f) => f.members.map((/** @type {any} */ m) => m.id)), ["agent-loop/glm"]);
   });
 
+  test("Memory distinguishes local and hosted models, temporary sessions and coding agent backups", () => {
+    const upstreams = [
+      { id: "local", type: "openai-compatible", baseUrl: "http://localhost:11434/v1" },
+      { id: "provider", type: "anthropic", apiKey: "test" },
+      { id: "missing", type: "anthropic" },
+      { id: "agent", type: "acp", acp: { command: "test" } },
+      { id: "old", type: "cursor-sdk" },
+    ];
+    const cfg = {
+      upstreams, rules: { resilience: { failover: true } },
+      routes: [...upstreams.map(({ id }) => ({ match: id, upstream: id })),
+        { match: "mixed", upstream: "provider", fallbacks: [{ upstream: "agent" }] },
+        { match: "backup", upstream: "missing", fallbacks: [{ upstream: "agent" }] }],
+    };
+    const target = (/** @type {string} */ name, rawMessages = true) => memoryTarget({ cfg }, name, { agent: { rawMessages } });
+    assert.equal(target("local").kind, "local-provider");
+    assert.equal(target("provider").kind, "provider");
+    assert.ok(target("missing").problem);
+    assert.ok(target("removed").problem);
+    assert.ok(target("old").problem);
+    assert.ok(target("agent", false).problem);
+    assert.equal(target("agent").problem, null);
+    assert.equal(target("backup").kind, "agent");
+    assert.deepEqual(target("mixed").agents, ["agent"]);
+    assert.deepEqual(target("mixed").destinations, ["provider", "agent"]);
+    cfg.rules.resilience.failover = false;
+    assert.deepEqual(target("mixed").agents, []);
+  });
+
+  test("the Memory list and preview include an eligible backup when the first provider has no key", async (t) => {
+    const shim = await startApp({
+      configure(cfg) {
+        cfg.upstreams = [
+          { id: "first", name: "First", type: "anthropic", baseUrl: "https://first.invalid", enabled: true },
+          { id: "second", name: "Second", type: "anthropic", baseUrl: "https://second.invalid", apiKey: "test", enabled: true },
+        ];
+        cfg.routes = [{ match: "example", upstream: "first", upstreamModel: "{model}", enabled: true, fallbacks: [{ upstream: "second" }] }];
+        cfg.rules.resilience.failover = true;
+      },
+    });
+    t.after(() => shim.stop());
+    const read = async (/** @type {string} */ path) => (await shim.api("/api/" + path)).json();
+    const { target } = await read("memory/models?preview=example");
+    assert.deepEqual(target.destinations, ["First", "Second"]);
+    assert.equal(target.problem, null);
+    const { models } = await read("models?all=1");
+    assert.equal(models.find((/** @type {any} */ m) => m.id === "example")?.answers, false);
+    const choices = await read("models?all=1&memory=1");
+    assert.deepEqual(choices.models.find((/** @type {any} */ m) => m.id === "example")?.memory, target);
+    const save = await shim.api("/api/memory/models", { method: "POST", body: { summarizer: "example", reviewed: target } });
+    assert.equal(save.status, 200, await save.text());
+  });
+
   test("setup and the catalogue follow Codex sign-in without losing its listed models", async (t) => {
     const shim = await startApp({
       configure(cfg, { dataDir }) {
@@ -101,8 +154,34 @@ describe("a model can answer (LD-D1)", () => {
     await auth("sign-in", { way: "chatgpt-code" });
     await until(async () => (await read("agent-accounts")).agents[0]?.lastSignIn?.outcome === "signed-in", "test account signed in");
     await checkAvailability(true);
+    const name = "cx/gpt-6-astra";
+    const options = await read("models?all=1&memory=1");
+    const choice = options.models.find((/** @type {any} */ m) => m.id === name);
+    assert.equal(choice?.memory?.kind, "agent");
+    assert.deepEqual(choice.memory.agents, ["Codex"]);
+    const preview = await read("memory/models?preview=" + encodeURIComponent(name));
+    assert.deepEqual(preview.target, choice.memory);
+    const select = (reviewed = choice.memory) => shim.api("/api/memory/models", { method: "POST", body: { summarizer: name, reviewed } });
+    assert.equal((await shim.api("/api/memory/models", { method: "POST", body: { summarizer: name } })).status, 409);
+    assert.equal((await select({ ...choice.memory, upstreams: ["other"] })).status, 409);
+    assert.notEqual((await read("memory/models")).models.summarizer, name);
+    assert.equal((await select()).status, 200);
+    const idle = (await read("start")).memory;
+    assert.deepEqual([idle.enabled, idle.learnsWith, idle.summarizer], [false, null, name]);
+    assert.equal((await shim.api("/api/memory/enabled", { method: "POST", body: { enabled: true } })).status, 200);
+    assert.equal((await read("start")).memory.learnsWith, name);
     await auth("sign-out");
     await checkAvailability(false);
+    const paused = (await read("memory/models")).models;
+    assert.equal(paused.summarizer, name);
+    assert.equal(paused.now, null);
+    assert.match(paused.whyNone, /signed out/i);
+    assert.equal((await read("start")).memory.learnsWith, null);
+    assert.equal((await read("models?all=1&memory=1")).models.length, 0);
+    assert.equal((await select()).status, 400);
+    await auth("sign-in", { way: "chatgpt-code" });
+    await until(async () => (await read("agent-accounts")).agents[0]?.account?.signedOut === false, "test account signed in again");
+    assert.equal((await read("memory/models")).models.now, name);
   });
 
   test("--open lands on the harness once a model can answer, on the console's Home before that", () => {
@@ -552,11 +631,12 @@ describe("Get started: one builder for Home and Start here (LD-D2)", () => {
   test("memory on says what it learns with: the model set, else each chat's own, off, or why it has none", () => {
     const { draw } = drawn();
     const said = (/** @type {any} */ o) => textOf(draw.steps(factsOf({ ok: true, enabled: true, installed: true, ...o }), O));
-    assert.match(said({ learnsWith: "m-1", chosen: true }), /It learns with each chat's compaction model, else the chat's own — or one model you set for it in \|Memory → Settings/);
+    assert.match(said({ learnsWith: "m-1", chosen: true }), /Automatic learning uses eligible providers. To choose a model, open \|Memory → Settings/);
     assert.match(said({ learnsWith: "mine-1", summarizer: "mine-1" }), /It learns with \|mine-1\|\. \|Change/);
     assert.doesNotMatch(said({ learnsWith: "mine-1", summarizer: "mine-1" }), /each chat's/);
     assert.match(said({ summarizer: "off" }), /It learns nothing: memory's model is off\./);
-    assert.match(said({ whyNone: "no model to call" }), /It has no model to call \(a coding agent's alone is none\): set one in \|Memory → Settings/);
+    assert.match(said({ whyNone: "no model to call" }), /Choose an eligible provider or review a supported coding agent in \|Memory → Settings/);
+    assert.match(said({ summarizer: "cx", whyNone: "Work is signed out." }), /Learning paused.*cx.*Work is signed out/);
     assert.doesNotMatch(said({ learnsWith: "m-1", chosen: true }), /cheapest|price/);
   });
 
@@ -566,9 +646,9 @@ describe("Get started: one builder for Home and Start here (LD-D2)", () => {
     const { draw } = drawn();
     const said = (/** @type {any} */ o) => textOf(draw.steps(factsOf({ enabled: true, installed: true, ...o }), O));
     const none = said({ whyNone: "no model to call" });
-    assert.match(none, /Memory is on\. \|Once a model can answer, it learns with each chat's own\./);
+    assert.match(none, /Memory is on\. \|Connect a provider or coding agent to set up learning\./);
     assert.doesNotMatch(none, /Memory → Settings/);
-    assert.match(said({ ok: true, models: 1, example: "m-1", whyNone: "no model to call" }), /It has no model to call \(a coding agent's alone is none\): set one in \|Memory → Settings/);
+    assert.match(said({ ok: true, models: 1, example: "m-1", whyNone: "no model to call" }), /Choose an eligible provider or review a supported coding agent in \|Memory → Settings/);
   });
 
   test("folded, it is one line with each step's tick, and a click opens it", () => {

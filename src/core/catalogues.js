@@ -1086,6 +1086,10 @@ export function agentOwnAsk(u, declared = null) {
   const ask = currentAgent(u)?.ownAsk || null;
   return ask ? (declared?.toolNames?.[ask] ?? ask) : null;
 }
+/** @param {{ type?: string, acp?: { command?: string } }} u @param {{ rawMessages?: boolean }} [profile] */
+export function agentTemporarySession(u, profile) {
+  return u.type === "codex" || (u.type === "acp" && (profile?.rawMessages ?? (agentKey(u) === "claude-code")));
+}
 /**
  * An upstream's agent's own kind of lasting output that only its own app shows (`ownArtifacts`), or null where the
  * catalogue names none. Never Cursor's SDK route, which is not its CLI.

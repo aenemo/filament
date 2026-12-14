@@ -13,7 +13,7 @@ import { parseModelSuffix } from "../../core/shaping.js";
 import { parseAgentModel } from "../../app/agent/turn.js";
 import { callRoom, findUpstream, aggregateModels, placeAgentRoute, turnOnAgentRoute, maxOutputForModel } from "../../core/routing.js";
 import { withAgentWords } from "../../app/model-book.js";
-import { modelsThatAnswer } from "../../app/readiness.js";
+import { isChatChoice, modelsThatAnswer } from "../../app/readiness.js";
 import { estimateBodyTokens, DEFAULT_OUTPUT_TOKENS } from "../../core/tokens.js";
 import { buildFamilies } from "../../core/model-families.js";
 import { capsAt, placeOfName, withoutOperatorCaps, CAP_FIELDS } from "../../core/model-caps.js";
@@ -274,7 +274,13 @@ export function upstreamRoutes(a) {
         // The harness picks models, not ids: the catalogue folded into families with their parameters (effort,
         // speed, thinking, window), each saying whether a choice is a member id or a setting Filament applies.
         // `outputDefault`: what Filament asks for where a model states no ceiling (`outputCeiling`'s fallback).
-        return sendJson(res, 200, { ...out, families: buildFamilies(cfg, out.models), outputDefault: DEFAULT_OUTPUT_TOKENS });
+        const profiles = url.searchParams.get("memory") === "1" ? bridge.profiles.all() : null;
+        const models = profiles ? out.models.flatMap((/** @type {any} */ model) => {
+          if (!isChatChoice(cfg, model)) return [];
+          const memory = a.memoryTargetOf(model.id, profiles);
+          return memory.problem ? [] : [{ ...model, memory }];
+        }) : out.models;
+        return sendJson(res, 200, { ...out, models, families: buildFamilies(cfg, models), outputDefault: DEFAULT_OUTPUT_TOKENS });
       },
     ],
     [

@@ -15,6 +15,7 @@ import { lastModel, newChatModelPref, setNewChatModelPref, state } from "../stat
 import { AGENTS_PAGE } from "../../lib/agents-page.js";
 import { modelRow } from "../space/model-row.js";
 import { createModelSelect } from "../composer/model.js";
+import { AUTOMATIC_LEARNING, learningNotice, learningPicker } from "../lib/memory-learning.js";
 import { chatFilter, countWords, importKeeper, inFilament, nothingNew, sizeWords, syncSays, tightSays, whenWords } from "../settings/import.js";
 import { providerTile } from "../settings/providers.js";
 import { comboLabel } from "../shortcuts.js";
@@ -65,8 +66,8 @@ export const WELCOME_STEPS = Object.freeze([
     id: "memory",
     group: "Set up",
     label: "Memory",
-    title: "A memory that carries over",
-    why: "Memory keeps what your chats learn — facts about your projects, your decisions, how things are done here — and briefs each new chat with it, so you never explain the same thing twice.",
+    title: "Choose how Memory learns",
+    why: "Chat history keeps your conversations. Memory can also use a model to save project details and preferences for future chats. You can choose a model later.",
   },
   {
     id: "import",
@@ -464,7 +465,10 @@ export function openWelcome(o, io = {}) {
     m("span", { class: "wel-head-at" }, where, progress));
   const foot = m("div", { class: "wel-foot" }, skip, m("span", { class: "wel-gap" }), prev, next);
 
+  /** @type {(() => boolean) | null} */
+  let cancelReview = null;
   const s = (io.sheet || sheet)({
+    guard: () => !cancelReview?.(),
     label: "Welcome to Filament",
     class: "wel-sheet",
     head,
@@ -1241,10 +1245,7 @@ export function openWelcome(o, io = {}) {
     // ⑥ Memory, the model it learns with, its engine — and chats named by that model.
     memory(box) {
       const state = m("div", { class: "wel-rows" }, m("p", { class: "wel-muted" }, "Reading memory…"));
-      box.append(
-        m("p", { class: "wel-lead" }, "Memory reads your chats as they go and keeps what matters, at low effort. It works with the model you set for it here; not set, with each chat's compaction model, else the chat's own."),
-        state,
-      );
+      box.append(state);
       const engineRow = m("span", { class: "wel-row-state" });
       // Shown only while it needs you — installing, missing, or not read: installed, it is nothing a newcomer acts on.
       const engineLine = m("div", { class: "wel-row", hidden: "" }, m("span", { class: "wel-row-name" }, "Engine"), engineRow);
@@ -1276,64 +1277,74 @@ export function openWelcome(o, io = {}) {
         else if (missing) engineRow.replaceChildren(`None here: ${now.why}`);
         else engineRow.replaceChildren("Starts with memory");
       };
+      let reading = 0;
+      /** @type {HTMLElement | null} */
+      let control = null;
+      offs.push(() => { cancelReview = null; closeOverlaysFor(control); });
       const paint = async () => {
+        const n = ++reading;
         try {
-          const [st, mo, all, cfg] = await Promise.all([call("/memory/status"), call("/memory/models"), call("/models?all=1").catch(() => ({})), call("/state").catch(() => null)]);
-          if (!box.isConnected) return;
+          const [st, mo, all, cfg] = await Promise.all([
+            call("/memory/status"), call("/memory/models"), call("/models?all=1&memory=1").catch(() => null), call("/state").catch(() => null),
+          ]);
+          if (n !== reading || !box.isConnected) return;
           const models = mo?.models || {};
-          // Whether memory is on, in words: no switch turns it off here (the owner's of 11-08 and 11-09 — memory is core,
-          // its one off switch is Settings › Experimental's, never the tour's).
-          const learnsOn = models.summarizer !== "off";
-          /** Memory's model written — a model, "" unset or "off" —, and the step read again. @param {string} summarizer */
-          const setSide = (summarizer) =>
-            void call("/memory/models", { method: "POST", body: { summarizer } }).then(
-              (r) => {
-                const ms = r?.models || {};
-                o.onToast?.(ms.summarizer && ms.summarizer !== "off" ? `Memory learns with ${modelName(ms.summarizer)}` : ms.now ? "Memory learns with each chat's own model" : "Memory learns with no model");
-                void paint();
-              },
-              (e) => {
-                o.onToast?.(e.message, "err");
-                void paint();
-              },
-            );
-          // The composer's picker, as Settings › Memory has it: every model you connected, by family, with its price and
-          // provider; Use the default unsets it, so each chat's compaction model, else its own, stands. Nothing here turns
-          // learning off.
-          const pick = pickModel({
-            onChange: (name) => setSide(name),
-            onUseDefault: () => setSide(""),
-            defaultDesc: "Not set: each chat's compaction model, else the chat's own",
-            blank: "Not set",
-            align: "start",
+          const paused = models.summarizer === "off";
+          const set = paused || models.summarizer === "auto" ? "" : String(models.summarizer || "");
+          const rows = withProviders(all?.models || all?.data || [], cfg);
+          const { pick, pause, review, choose, cancel } = learningPicker({
+            m, picker: pickModel, models: rows, families: all?.families || [], saved: models.summarizer || "",
+            defaultDesc: AUTOMATIC_LEARNING, align: "start",
+            async save(body) {
+              try {
+                const r = await call("/memory/models", { method: "POST", body });
+                const ms = r?.models;
+                o.onToast?.(ms?.summarizer === "off" ? "Learning paused" : ms?.now && body.summarizer
+                  ? `Memory learns with ${modelName(ms.now)}` : "Memory model updated");
+              } catch (/** @type {any} */ e) {
+                o.onToast?.(e?.body?.error || e.message, "err");
+              }
+              if (box.isConnected) await paint();
+            },
           });
-          pick.el.setAttribute("aria-label", "Memory's model");
-          pick.setModels(withProviders(all?.models || all?.data || [], cfg));
-          pick.setFamilies(all?.families || []);
           if (!families.length && Array.isArray(all?.families)) families = all.families;
-          pick.setAccounts(o.accounts?.rows?.() || []);
-          const set = learnsOn && models.summarizer !== "auto" ? String(models.summarizer || "") : "";
-          pick.set(set);
-          // The picker names the model set: words where none is, or memory has none to call.
-          const learns = !learnsOn
-            ? "Learning is off: choose a model, and memory learns from your chats again."
-            : !models.now
-              ? m("span", {}, "A coding agent subscription alone cannot run Memory. Choose a local model or ", keyLink())
-              : set
-                ? ""
-                : "Each chat's compaction model, else the chat's own.";
-          note("memory", st?.enabled ? (set ? `On · ${modelName(set)}` : "On") : "Off");
-          // Chats named by memory's model (Settings › Experimental): read where the configuration reads, written as that page writes it.
+          pick.setAccounts(o.accounts.rows() || []);
+          const restore = control && (closeOverlaysFor(control) || state.contains?.(document.activeElement));
+          control = pick.el;
+          cancelReview = st?.enabled ? cancel : null;
+          const unavailable = set && !models.now;
+          const hint = paused ? "Learning is off. Choose a model or use automatic learning to resume."
+            : unavailable ? `Learning paused. ${models.whyNone || "This model is unavailable."} Your choice is saved.`
+            : !set ? AUTOMATIC_LEARNING : mo.target ? learningNotice(mo.target) : "";
+          const extra = [];
+          if (!all) extra.push(button({ label: "Retry model list", size: "sm", onClick: () => void paint() }));
+          else if (!rows.length) extra.push(
+            button({ label: "Connect a coding agent", size: "sm", onClick: () => go(stepAt("connect")) }), keyLink(),
+          );
+          else if (!set && !paused && !models.now) {
+            const item = rows.find((r) => r.memory?.kind === "local-provider" && !r.memory.agents.length)
+              || rows.find((r) => r.memory && !r.memory.agents.length) || rows[0];
+            const target = item.memory;
+            if (target) extra.push(
+              m("span", { class: "wel-hint wel-hint-line" }, `${modelName(item.id)} · ${target.destinations.join(", ")}`),
+              button({ label: target.agents.length || target.destinations.length > 1 ? "Review model" : "Use model", size: "sm", onClick: (e) => choose(item.id, /** @type {HTMLElement} */ (e?.currentTarget) || pick.el) }),
+              ...(target.agents.length ? [keyLink()] : []),
+            );
+          }
+          note("memory", !st?.enabled ? "Off" : paused ? "Learning off" : unavailable ? "Learning paused" : set ? `On · ${modelName(set)}` : models.now ? "On" : "No model yet");
           const naming = cfg?.config ? namingRow(cfg.config?.experimental?.nameChats === true) : null;
+          const learning = m("span", { class: "wel-row-state" }, pick.el, pause,
+            hint ? m("span", { class: "wel-hint wel-hint-line" }, hint) : null, ...extra, review);
           state.replaceChildren(
             m("div", { class: "wel-row" }, m("span", { class: "wel-row-name" }, "Memory"), m("span", { class: "wel-row-state" }, st?.enabled ? "On" : "Off")),
-            ...(st?.enabled ? [m("div", { class: "wel-row" }, m("span", { class: "wel-row-name" }, "Learns with"), m("span", { class: "wel-row-state" }, pick.el, ...(learns ? [m("span", { class: "wel-hint" }, learns)] : [])))] : []),
+            ...(st?.enabled ? [m("div", { class: "wel-row" }, m("span", { class: "wel-row-name" }, "Learns with"), learning)] : []),
             engineLine,
             ...(naming ? [naming] : []),
           );
+          if (restore) pick.el.focus?.();
           void paintEngine();
         } catch (/** @type {any} */ e) {
-          if (box.isConnected) state.replaceChildren(m("p", { class: "wel-said bad" }, `Memory did not read: ${e?.message || e}`));
+          if (n === reading && box.isConnected) state.replaceChildren(m("p", { class: "wel-said bad" }, `Couldn’t read Memory settings. ${e?.message || e}`));
         }
       };
       /** "Name chats with memory's model", Settings › Experimental's switch. @param {boolean} named */
@@ -1361,8 +1372,10 @@ export function openWelcome(o, io = {}) {
         });
         return m("label", { class: "wel-row" },
           m("span", { class: "wel-row-name" }, "Name chats", m("span", { class: "wel-badge" }, "Experimental")),
-          m("span", { class: "wel-row-state" }, sw, word, m("span", { class: "wel-hint wel-hint-line" }, "Memory's model names each chat from about 1K tokens of your first message, as you send it. Off: a chat keeps the first line of your first message.")));
+          m("span", { class: "wel-row-state" }, sw, word, m("span", { class: "wel-hint wel-hint-line" }, "When available, the model uses up to about 1,000 tokens of your first message to name the chat. Otherwise the first line becomes the title.")));
       };
+      refreshConnections = () => void paint();
+      watchAccounts((changed) => { if (changed) void paint(); });
       void paint();
     },
 
@@ -1702,7 +1715,9 @@ export function openWelcome(o, io = {}) {
         status.textContent = c ? (c.ok ? `${count(Number(c.models) || 0, "model")} can answer` : unlistedOf(c).length ? `${listed(unlistedOf(c))}: models not listed yet` : "Nothing can answer yet") : "Not read";
         model.textContent = name ? `${modelName(name)}${lv ? ` · ${levelWords(lv)} effort` : ""}${pref.get() ? "" : " (until you choose one)"}` : "The model you pick in the chat";
         permissions.textContent = mode ? mode.label : "Not read";
-        memory.textContent = mem ? (mem.enabled ? `On${!mem.learnsWith ? ", no model for it yet" : mem.chosen ? ", learning with each chat's own model" : `, learning with ${modelName(mem.learnsWith)}`}` : "Off") : "Not read";
+        memory.textContent = !mem ? "Not read" : !mem.enabled ? "Off" : mem.summarizer === "off" ? "Learning off"
+          : !mem.learnsWith ? (mem.summarizer && mem.summarizer !== "auto" ? "Learning paused" : "No learning model yet")
+          : mem.chosen ? "On, automatic with eligible providers" : `On, learning with ${modelName(mem.learnsWith)}`;
       };
       refreshConnections = () => void readSummary();
       watchAccounts((changed) => {

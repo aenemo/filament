@@ -6,6 +6,7 @@
 // placeholder (HarnessV4_Settings_Plan HS-D8), and a session's row is sent without its settings layer (`chainShown`).
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { sendJson as send } from "../../app/pipeline/respond.js";
 import { maskAnswer } from "../../services/mcp-servers.js";
 import { mirrorLearnedRule } from "../../app/agent/rules.js";
@@ -945,7 +946,12 @@ export function memoryRoutes(a) {
     ],
     // Memory's model (HarnessV3-Memory M6-3, the memory plan's m1): as set, its effort, whether the curator uses it, and
     // the model memory calls where no chat is named.
-    ["GET", "/memory/models", guard((r) => sendJson(r.res, 200, { models: memory.models() }))],
+    ["GET", "/memory/models", guard((r) => {
+      const models = memory.models();
+      const name = r.url.searchParams.get("preview")?.trim() || models.now;
+      const target = name && a.memoryTargetOf ? a.memoryTargetOf(name) : null;
+      return sendJson(r.res, 200, { enabled: memory.enabled(), models, target });
+    })],
     // Memory for any agent (HarnessV3-Memory M7-D46): where its door is and whether it asks a key, for the command
     // Settings writes; never a key.
     ["GET", "/memory/mcp", guard((r) => sendJson(r.res, 200, { path: "/mcp/memory", keyed: memoryKeys(a.config.get().server).length > 0 }))],
@@ -964,6 +970,11 @@ export function memoryRoutes(a) {
           if (v && v !== "auto" && v !== "off") {
             const d = a.dryRun({ body: { model: v, messages: [{ role: "user", content: "." }] } });
             if (!d.ok) return sendJson(r.res, 400, { error: `summarizer: ${d.error}` });
+            const target = a.memoryTargetOf?.(v);
+            if (target?.problem) return sendJson(r.res, 400, { error: target.problem });
+            const review = target?.agents?.length || target?.destinations?.length > 1;
+            if ((review || b.reviewed) && !isDeepStrictEqual(target, b.reviewed))
+              return sendJson(r.res, 409, { error: "The model’s destinations changed. Review the model again." });
           }
           models.summarizer = v === "auto" ? "" : v;
         }
@@ -982,7 +993,7 @@ export function memoryRoutes(a) {
         /** @type {Record<string, string | boolean>} */
         const said = { ...models, ...(uses === undefined ? {} : { curatorUsesModel: uses }) };
         a.ops.record("config", `memory's model set (${Object.entries(said).map(([k, v]) => `${k}: ${v === "" ? "not set" : v}`).join(", ")})`, { sub: "memory-models", detail: said });
-        return sendJson(r.res, 200, { ok: true, set: said, models: memory.models() });
+        return sendJson(r.res, 200, { ok: true, set: said, enabled: memory.enabled(), models: memory.models() });
       }),
     ],
     // The claim browser (HarnessV3-Memory M6-5): where claims live, and a project's claims (or the global ones, with no

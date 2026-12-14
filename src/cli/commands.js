@@ -9,6 +9,7 @@ import { CliError, EXIT, connect, whereFilament } from "./client.js";
 import { connectRemote, connectTo, disconnect, machineOf, readRemotes, remoteNamed, shownRemote } from "./remotes.js";
 import { askChoice, askLine, askYes, readAll } from "./ask.js";
 import { accountFlag, accountLabel, accountOf, accountWord, accountsNamed, addKey, flagValue, limitsOf, named, openPage, runAccount, signIn, signedInOf, signedInWords, tryKey } from "./flows.js";
+import { learningModels, learningWords, modelWords, setLearningModel } from "./memory.js";
 import { runSetup } from "./setup.js";
 import { runService, startUnit, underSystemd } from "./service.js";
 import { runUpdate } from "./update.js";
@@ -453,7 +454,7 @@ export function statusWords(s) {
   lines.push(`  models  : ${s.models.answering ? `${s.models.answering} can answer${s.models.example ? ` (${s.models.example}, say)` : ""}` : "none can answer yet — add a key (filament keys add) or connect a coding agent (filament agents)"}`);
   lines.push(`  keys    : ${s.keys.length ? s.keys.map((k) => `${k.id} (${k.key}${k.enabled ? "" : ", off"})`).join(", ") : "none"}`);
   lines.push(`  agents  : ${s.agents.length ? s.agents.map((a) => `${a.name} — ${a.state === "connected" ? [a.signedIn ? `signed in: ${a.signedIn}` : "connected, not signed in", ...a.apart].join(" · ") : a.state}`).join("; ") : "none found on this computer"}`);
-  lines.push(`  memory  : ${!s.memory.on ? "off (filament memory on)" : !s.memory.installed ? "on, its engine not installed yet" : `on${s.memory.model ? (s.memory.chosen ? `, learning with each chat's own model (${s.memory.model} where none is named)` : `, learning with ${s.memory.model}`) : s.memory.whyNone ? `, learning with no model (${s.memory.whyNone})` : ""}`}`);
+  lines.push(`  memory  : ${!s.memory.on ? "off (filament memory on)" : !s.memory.installed ? "on, its engine not installed yet" : `on${s.memory.model ? (s.memory.chosen ? `, automatic learning through eligible providers (${s.memory.model} outside a chat)` : `, learning with ${s.memory.model}`) : s.memory.whyNone ? `, learning with no model (${s.memory.whyNone})` : ""}`}`);
   if (s.firstRun) lines.push("", "No model can answer yet: `filament setup` walks you through it.");
   return lines.join("\n");
 }
@@ -800,9 +801,9 @@ export const COMMANDS = [
   },
   {
     name: "memory",
-    usage: "memory [on | off | model <name | auto | off>]",
-    summary: "Memory: whether it is on, and the model it learns your chats with",
-    more: "Memory keeps what your chats learned — facts, decisions, how things are done here — and briefs every chat with it. It learns between turns with memory's model: the one you set, first for every memory call; not set (auto), each chat's compaction model, else the chat's own. filament memory model <name> sets it, auto unsets it, off turns learning off; filament models lists the names.",
+    usage: "memory [on | off | models | model <name | auto | off> [--yes]]",
+    summary: "Manage Memory and choose how it learns from your chats",
+    more: "filament memory models lists available destinations. Choose one with filament memory model <name>. Review coding agent quota and backup destinations before approving with --yes. Automatic learning (model auto) uses eligible providers. model off pauses learning and keeps chat history and recall. memory off disables recall too.",
     async run(r) {
       const [sub = "show", arg] = r.words;
       const { client } = await ready(r);
@@ -811,11 +812,17 @@ export const COMMANDS = [
         r.out(`Memory is ${sub}.`);
         return;
       }
+      if (sub === "models") {
+        const choices = await learningModels(client);
+        if (!json(r, choices)) r.out(choices.map(modelWords).join("\n") || "No eligible models. Connect a provider or supported coding agent.");
+        return;
+      }
       if (sub === "model") {
-        /** @type {any} */
-        const set = await client.post("/memory/models", { summarizer: need(arg, "memory model <name | auto | off>") });
-        const ms = set?.models || {};
-        r.out(ms.summarizer === "off" ? "Memory's model is off: it learns nothing from finished sessions." : ms.summarizer ? `Memory learns with ${ms.summarizer}.` : `Memory's model is not set: each chat's compaction model, else its own${ms.now ? `; ${ms.now} where no chat is named` : ""}.`);
+        if (r.words.length > 2) throw new CliError("usage: filament memory model <name | auto | off>", EXIT.usage);
+        const name = need(arg?.trim(), "memory model <name | auto | off>");
+        const ms = await setLearningModel({ ...r, client }, name);
+        if (!ms) return EXIT.needsPerson;
+        if (!json(r, ms)) r.out(learningWords(ms));
         return;
       }
       if (sub !== "show") throw new CliError(`no memory command "${sub}" — filament help memory`, EXIT.usage);
@@ -823,13 +830,8 @@ export const COMMANDS = [
       const st = await client.get("/memory/status");
       /** @type {any} */
       const models = (await client.get("/memory/models")).models || {};
-      if (json(r, { enabled: !!st.enabled, engine: st.engine?.state || null, learnsWith: models.now || null, from: models.from || null, summarizer: models.summarizer || null, whyNone: models.whyNone || null })) return;
-      const learns = !models.now
-        ? `It learns with no model now${models.whyNone ? ` (${models.whyNone})` : ""}: filament memory model <name> sets one.`
-        : models.from === "memory"
-          ? `It learns with ${models.now}.`
-          : `Its model is not set: each chat's compaction model, else the chat's own (${models.now} where no chat is named).`;
-      r.out([`Memory is ${st.enabled ? "on" : "off"}${st.enabled && st.engine?.state ? ` (its engine: ${st.engine.state})` : ""}.`, learns].join(" "));
+      if (json(r, { enabled: !!st.enabled, engine: st.engine?.state || null, learnsWith: st.enabled && models.now || null, from: models.from || null, summarizer: models.summarizer || null, whyNone: models.whyNone || null })) return;
+      r.out(st.enabled ? `Memory is on${st.engine?.state ? ` (its engine: ${st.engine.state})` : ""}. ${learningWords(models)}` : learningWords({ ...models, enabled: false }));
     },
   },
   {

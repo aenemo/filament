@@ -44,17 +44,19 @@ export function memoryModelsPanel(S, M) {
   const doc = (key) => { const leaf = S.models?.[key] || {}; return h("p", { class: "muted small", style: "margin:6px 0 0", html: `${md(leaf.description || "")}${leaf.effect ? " <b>Effect:</b> " + md(leaf.effect) : ""}` }); };
   const set = (v) => String(v ?? "").trim();
   // What each one is now, as the server reads the saved config.
-  const now = h("div", { class: "muted small", style: "margin:10px 0 0" }, "reading which model memory uses now…");
-  api("/memory/models").then(({ models: ms }) => {
+  const now = h("div", { role: "status", class: "muted small", style: "margin:10px 0 0" }, "reading which model memory uses now…");
+  api("/memory/models").then(({ models: ms, enabled }) => {
+    if (enabled === false) return now.replaceChildren("Memory is off. Your model choice is saved.");
     const lw = learnsWith(ms);
     now.replaceChildren(
-    lw.model ? h("span", {}, lw.chosen ? "Not set: each chat's compaction model, else its own; where no chat is named, " : "Memory works with ", h("code", {}, lw.model)) : h("span", { class: lw.off ? "" : "warn" }, `Memory learns nothing from finished sessions: ${lw.why}`),
+    lw.model ? h("span", {}, lw.chosen ? "Automatic learning uses eligible providers. Outside a chat, Memory uses " : "Memory works with ", h("code", {}, lw.model)) : h("span", { class: lw.off ? "" : "warn" }, `Memory learns nothing from finished sessions: ${lw.why}`),
     ...(ms.curatorUsesModel === false ? [" · the curator works by rule alone"] : []),
     ".");
   }).catch(() => now.replaceChildren());
   const learns = set(M.models.summarizer);
   return h("section", { class: "panel", id: "memsettings-models" }, h("h2", {}, "Memory's model"), h("p", { class: "muted small", html: md(S.models._doc || "") }),
-    picker("summarizer", [["", "not set — each chat's compaction model, else the chat's own model"], ["off", "off — memory learns nothing from finished sessions"]], learns === "auto" ? "" : learns),
+    picker("summarizer", [["", "Automatic — use eligible providers only"], ["off", "off — memory learns nothing from finished sessions"]], learns === "auto" ? "" : learns),
+    h("p", { class: "muted small" }, "Saving a model lets Memory send chat text to its destinations, including backups. Coding agents use account quota and may incur charges. Review available models in Settings › Memory or run filament memory models."),
     doc("summarizer"),
     now,
     cat ? null : h("p", { class: "muted small", style: "margin:4px 0 0" }, "Loading the model lists…"),

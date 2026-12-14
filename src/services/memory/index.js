@@ -330,6 +330,7 @@ export class MemoryService {
    * @param {{ getConfig: () => any, dataDir: string, log?: (level: string, msg: string) => void, selfBase?: () => string,
    *   windowFor?: (model: string) => number | null, now?: () => number, sidecar?: any, records?: { byId: Map<string, any> } | null,
    *   home?: string, repoState?: ((folder: string) => any) | null, mayAsk?: (folder: string) => boolean,
+   *   learningProblem?: (name: string) => string | null,
    *   agentCards?: { find: (tag: string) => any } | null, modelProblem?: ((model: string) => string | null | undefined) | null }} o
    */
   constructor({
@@ -346,6 +347,7 @@ export class MemoryService {
     mayAsk = () => true,
     agentCards = null,
     modelProblem = null,
+    learningProblem,
   }) {
     // Where other coding agents keep their chats (the Import section reads under it).
     this.home = home;
@@ -371,6 +373,7 @@ export class MemoryService {
     this.mayAsk = mayAsk;
     this.agentCards = agentCards;
     this.modelProblem = modelProblem;
+    this.learningProblem = learningProblem;
     this.policies = new SessionPolicies({
       archive: () => this.archive,
       archiveWhy: () => this.archiveWhy(),
@@ -538,7 +541,7 @@ export class MemoryService {
   }) {
     const chose = model ? null : this.modelFor({ chainId });
     const mdl = model || chose?.model || "";
-    if (!mdl) throw new Error(whyNoModelWords(chose?.from || "none"));
+    if (!mdl) throw new Error(chose?.why || whyNoModelWords(chose?.from || "none"));
     const effort = MEMORY_EFFORT_PURPOSES.has(purpose) ? memoryEffort(this.cfg().models?.effort) : null;
     // Every call STREAMS (D3). A model that thinks first and a long summary put bytes on the wire long before the
     // answer exists: a non-streaming call emits nothing until its answer is whole, which an edge proxy kills at ~126 s
@@ -892,7 +895,7 @@ export class MemoryService {
         model: (chainId, source) => {
           if (!source) return this.modelFor({ chainId }).model;
           const set = String(this.cfg().models?.summarizer ?? "").trim();
-          return chooseMemoryModel({ set, chat: source.model, plain: (name) => plainModelOf(this.getConfig(), name) }).model;
+          return chooseMemoryModel({ set, chat: source.model, problem: this.learningProblem, plain: (name) => plainModelOf(this.getConfig(), name) }).model;
         },
         allowSource: (project_id) => {
           const { effective } = resolveSettings(chainBeneath(archive, this.getConfig(), { native: true, project_id }));
@@ -1096,7 +1099,7 @@ export class MemoryService {
    */
   summarizerModel() {
     const want = String(this.cfg().models?.summarizer || "").trim();
-    return want === "off" || want === "auto" ? "" : want;
+    return !want || want === "off" || want === "auto" || this.learningProblem?.(want) ? "" : want;
   }
   /**
    * Memory's model for a chat, a project or neither (the memory plan's m1, `chooseMemoryModel`): the one set in Settings
@@ -1104,12 +1107,12 @@ export class MemoryService {
    * it; a project's, its most recently active chat's —; else the most recently active chat's anywhere (the model new
    * chats start on is the harness's pick, kept in the browser); else none, `from` saying why.
    * @param {{ chainId?: string | null, projectId?: string | null }} [at]
-   * @returns {{ model: string, from: import("./model-choice.js").ModelFrom }}
+   * @returns {{ model: string, from: import("./model-choice.js").ModelFrom, why?: string }}
    */
   modelFor({ chainId = null, projectId = null } = {}) {
     const cfg = this.getConfig() || {};
     const set = String(this.cfg().models?.summarizer ?? "").trim();
-    if (set === "off" || (set && set !== "auto")) return chooseMemoryModel({ set, plain: () => "" });
+    if (set === "off" || (set && set !== "auto")) return chooseMemoryModel({ set, problem: this.learningProblem, plain: () => "" });
     let head = chainId && this.archive ? this.archive.chainHead(String(chainId)) : null;
     // A sub-agent's chat (a sub-agent's sub-agent's too) stands on the chat that launched it.
     for (let up = 0; head?.kind === "subagent" && up < 8; up++) {
@@ -1126,6 +1129,7 @@ export class MemoryService {
     const doc = (head && resolveChainSettings(/** @type {Archive} */ (this.archive), cfg, head.id)?.effective) || defaults;
     return chooseMemoryModel({
       set,
+      problem: this.learningProblem,
       compaction: String(doc?.context?.compaction?.model || ""),
       chat: head ? this.#chatModelBase(head.id) : "",
       fallback: () => {
@@ -1151,7 +1155,7 @@ export class MemoryService {
       curatorUsesModel: this.cfg().curator?.usesModel !== false,
       now: at.model || null,
       from: at.from,
-      whyNone: at.model ? null : whyNoModelWords(at.from),
+      whyNone: at.model ? null : at.why || whyNoModelWords(at.from),
     };
   }
   /**
@@ -1167,7 +1171,8 @@ export class MemoryService {
   }
   /** Why memory learns a chat with no model, in words. @param {string | null} [chainId] */
   #whyNoModel(chainId = null) {
-    return `no learning model: ${whyNoModelWords(this.modelFor({ chainId }).from)}`;
+    const choice = this.modelFor({ chainId });
+    return `no learning model: ${choice.why || whyNoModelWords(choice.from)}`;
   }
   /**
    * The curator's model for a project (HarnessV3-Memory M4-1, the memory plan's m1): memory's, its project's newest

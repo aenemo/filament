@@ -9,7 +9,7 @@
 // where one serves it, else is passed over. Pure: the service reads the settings, this weighs them.
 import { findRoute, findUpstream, renderUpstreamModel } from "../../core/routing.js";
 import { isAgentUpstream } from "../../core/schema.js";
-import { parseModelSuffix } from "../../core/shaping.js";
+import { readModelName } from "../../core/model-caps.js";
 
 /** The effort memory's calls run at where the person set none: memory reads and files, it does not solve. */
 export const MEMORY_EFFORT = "low";
@@ -29,17 +29,19 @@ export const MEMORY_EFFORT = "low";
  * @param {any} cfg @param {string} name @returns {string}
  */
 export function plainModelOf(cfg, name) {
-  const n = parseModelSuffix(String(name || "").trim(), cfg?.rules).base.trim();
+  const n = readModelName(cfg || {}, String(name || "").trim()).base.trim();
   if (!n) return "";
   const r = findRoute(cfg || {}, n);
   const up = r ? findUpstream(cfg, r.upstream) : null;
   if (!up || up.enabled === false) return "";
-  if (!isAgentUpstream(up)) return n;
+  const canUseAgent = (/** @type {any} */ route) => cfg?.rules?.resilience?.failover === true &&
+    route.fallbacks?.some((/** @type {any} */ f) => isAgentUpstream(findUpstream(cfg, typeof f === "string" ? f : f.upstream)));
+  if (!isAgentUpstream(up)) return canUseAgent(r) ? "" : n;
   const sent = String(renderUpstreamModel(r.upstreamModel, n, r.captures || []) || "").trim();
   if (!sent || sent === n) return "";
   const r2 = findRoute(cfg, sent);
   const up2 = r2 ? findUpstream(cfg, r2.upstream) : null;
-  return up2 && up2.enabled !== false && !isAgentUpstream(up2) ? sent : "";
+  return up2 && up2.enabled !== false && !isAgentUpstream(up2) && !canUseAgent(r2) ? sent : "";
 }
 
 /**
@@ -48,24 +50,31 @@ export function plainModelOf(cfg, name) {
  * active chat's model; `plain`: a fallback as memory can call it (`plainModelOf`), "" where none serves. Each fallback
  * may be a function, read only where the ones before it serve none. The person's own pick stands as they named it.
  * @typedef {string | (() => string)} Named
- * @param {{ set?: string, compaction?: Named, chat?: Named, fallback?: Named, plain: (name: string) => string }} o
- * @returns {{ model: string, from: ModelFrom }}
+ * @param {{ set?: string, compaction?: Named, chat?: Named, fallback?: Named, plain: (name: string) => string, problem?: (name: string) => string | null }} o
+ * @returns {{ model: string, from: ModelFrom, why?: string }}
  */
-export function chooseMemoryModel({ set = "", compaction = "", chat = "", fallback = "", plain }) {
+export function chooseMemoryModel({ set = "", compaction = "", chat = "", fallback = "", plain, problem }) {
   const s = String(set || "").trim();
   if (s === "off") return { model: "", from: "off" };
-  if (s && s !== "auto") return { model: s, from: "memory" };
+  if (s && s !== "auto") {
+    const why = problem?.(s);
+    return why ? { model: "", from: "memory", why } : { model: s, from: "memory" };
+  }
   /** @type {[Named, ModelFrom][]} */
   const chain = [
     [compaction, "compaction"],
     [chat, "chat"],
     [fallback, "default"],
   ];
+  let why;
   for (const [name, from] of chain) {
     const model = plain(String((typeof name === "function" ? name() : name) || "").trim());
-    if (model) return { model, from };
+    if (!model) continue;
+    const issue = problem?.(model);
+    if (!issue) return { model, from };
+    why ||= issue;
   }
-  return { model: "", from: "none" };
+  return { model: "", from: "none", ...(why ? { why } : {}) };
 }
 
 /**

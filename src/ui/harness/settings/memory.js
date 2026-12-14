@@ -1,17 +1,11 @@
 // @ts-check
-// Settings › Memory (HarnessV3-Memory M6-5; proposal_ux §4.16, phase 7): how memory behaves. Memory is core (the
-// owner's of 11-09): nothing here turns it or a part of it off — its one off switch is Settings › Experimental's. A
-// project left out of memory, and whether memory reads and searches its chats (memory-chats.js, HarnessV4_Settings_Plan
-// HS-D47); its model — the composer's picker and an effort chip (the memory plan's m1): the one set is first for every
-// memory call, unset each chat's compaction model else its own; Settings › Experimental names chats with it too; a row
-// to Settings › Connect other apps, which gives other agents this memory (M7-D46); and its engine, recall by meaning,
-// backups and folder (memory-engine.js, HS-4). What memory holds — its claims, each workspace's dossier, its questions,
-// how models did — is kept for you across chats, so it is the Library's (library/memory.js): a row here opens it. Built
-// with an injected `h`, `api` and model picker, so it runs on the fake DOM.
+import { onBus } from "../lib/bus.js";
+import { closeOverlaysFor } from "../lib/ui.js";
 import { h } from "../../lib/dom.js";
 import { api } from "../lib/api.js";
 import { routeFor } from "../lib/router.js";
 import { createModelSelect } from "../composer/model.js";
+import { AUTOMATIC_LEARNING, learningNotice, learningPicker } from "../lib/memory-learning.js";
 import { effortChip } from "../lib/effort-chip.js";
 import { row } from "./rows.js";
 import { renderMemoryChats, SEARCH_ROWS as CHATS_ROWS } from "./memory-chats.js";
@@ -28,9 +22,9 @@ export const SEARCH_ROWS = Object.freeze([
 ]);
 
 /** What memory's model does, under its row. */
-export const SIDE_WORDS = "Memory reads each finished session with it, files what it teaches and curates each workspace; Settings › Experimental can have it name chats.";
+export const SIDE_WORDS = "Memory reads finished chats to save useful details for each project. You can also turn on chat naming in Settings › Experimental.";
 /** What memory calls where no model is set. */
-export const UNSET_WORDS = "Not set: each chat's compaction model, else the chat's own model";
+export const UNSET_WORDS = AUTOMATIC_LEARNING;
 
 /**
  * @param {HTMLElement} body
@@ -45,41 +39,48 @@ export function renderMemory(body, cb = {}, io = {}) {
   const toast = cb.onToast || (() => {});
 
   const st = {
+    enabled: true,
+    missingList: false,
+    /** @type {any} */ target: null,
     /** @type {any} */ models: null,
     /** The models a route answers, as the composer's picker offers them. @type {any[]} */ catalogue: [],
     /** The catalogue's families: the efforts each model takes, for the effort's chip. @type {any[]} */ families: [],
   };
   const modelsEl = m("div", { class: "mset-models" });
 
-  /** @param {Record<string, string | boolean>} want */
+  /** @param {Record<string, any>} want */
   async function setModels(want) {
+    const n = ++reading;
     try {
       const r = await call("/memory/models", { method: "POST", body: want });
-      if (r?.models) st.models = r.models;
+      if (n !== reading) return refresh();
+      if (r?.models) {
+        st.models = r.models;
+        st.enabled = r.enabled !== false;
+        st.target = r.target;
+      }
     } catch (/** @type {any} */ e) {
       toast(e?.body?.error || e?.message || String(e), "err");
+      return refresh();
     }
     paintModels();
   }
 
+  let reading = 0;
+  /** @type {HTMLElement | null} */
+  let control = null;
   function paintModels() {
+    const restore = control && (closeOverlaysFor(control) || modelsEl.contains?.(document.activeElement));
     const md = st.models;
     if (!md) return modelsEl.replaceChildren();
-    // Memory's model (the memory plan's m1): the one set is first for every memory call; not set, each chat's compaction
-    // model, else the chat's own — never the cheapest by itself. No switch turns it off here (the owner's of 11-09):
-    // one turned off elsewhere (`summarizer: "off"`) is said, and a pick, or Not set, has memory learn again. Its
-    // effort is on a chip beside it, low where none is picked.
     const on = md.summarizer !== "off";
-    const set = on ? String(md.summarizer || "") : "";
-    const pick = pickModel({
-      onChange: (name) => void setModels({ summarizer: name }),
-      onUseDefault: () => void setModels({ summarizer: "" }),
-      defaultDesc: UNSET_WORDS,
-      blank: "Not set",
+    const set = on && md.summarizer !== "auto" ? String(md.summarizer || "") : "";
+    const { pick, pause, review } = learningPicker({
+      m, picker: pickModel, models: st.catalogue, families: st.families, saved: md.summarizer || "",
+      defaultDesc: UNSET_WORDS, save: setModels,
     });
-    pick.el.setAttribute("aria-label", "Memory's model");
-    pick.setModels(st.catalogue);
-    pick.set(set);
+    control = pick.el;
+    const target = st.target || st.catalogue.find((x) => x.id === set)?.memory;
     const chip = effortChip({
       label: "Memory's effort",
       value: md.effort || "",
@@ -91,22 +92,19 @@ export function renderMemory(body, cb = {}, io = {}) {
       ...(io.menu ? { menu: io.menu } : {}),
     });
     chip.el.hidden = !on;
+    const reason = md.whyNone && !md.whyNone.includes("Settings") ? md.whyNone : "";
+    const desc = !st.enabled ? "Memory is off. Your learning preferences will apply when you turn it on."
+      : !on ? "Learning is off. Chat history is still available. Choose a model or use automatic learning to resume."
+      : set && md.whyNone && !md.now ? `Learning paused. ${md.whyNone} Your choice is saved.`
+      : set ? target ? `${SIDE_WORDS} ${learningNotice(target)}` : SIDE_WORDS
+      : md.now ? `${UNSET_WORDS} Outside a chat, Memory uses ${md.now}.`
+      : `${UNSET_WORDS} ${reason || "Connect a provider or choose a supported coding agent to start learning."}`;
     modelsEl.replaceChildren(
-      row(
-        "Model",
-        !on
-          ? "Off: memory learns nothing from finished sessions, and no chat is named by it. Pick a model, or Not set, and it learns again."
-          : set
-            ? `${SIDE_WORDS} It is first for every memory call.`
-            : md.now
-              ? `${UNSET_WORDS}; where no chat is named, ${md.now}. Pick one to give memory a model of its own.`
-              : md.from === "none"
-                ? `${UNSET_WORDS}, and none is one memory can call: pick one here, or chat on a model a provider serves (a coding agent's alone is none).`
-                : `${UNSET_WORDS}. ${md.whyNone ? `${md.whyNone[0].toUpperCase()}${md.whyNone.slice(1)}.` : ""}`,
-        m("div", { class: "mset-pick" }, pick.el, chip.el),
-        { h: m },
-      ),
+      row("Model", desc, m("div", { class: "mset-pick" }, pick.el, chip.el, pause), { h: m }),
+      review,
+      ...(st.missingList ? [m("button", { class: "ghost sm", type: "button", onclick: () => void refresh() }, "Retry model list")] : []),
     );
+    if (restore) pick.el.focus?.();
   }
 
   // A project left out of memory, and what memory does with its chats, first; then its model, the way to its door for
@@ -129,16 +127,28 @@ export function renderMemory(body, cb = {}, io = {}) {
   body.replaceChildren(chatsEl, modelsEl, agents, holds, engineEl);
   renderMemoryChats(chatsEl, cb, io);
   renderMemoryEngine(engineEl, cb, io);
-  call("/memory/models")
-    .then(async (r) => {
+  async function refresh() {
+    const n = ++reading;
+    try {
+      const [r, c] = await Promise.all([call("/memory/models"), call("/models?all=1&memory=1").catch(() => null)]);
+      if (n !== reading || modelsEl.isConnected === false) return;
       st.models = r.models;
-      try {
-        // The picker lists the routes' names alone (a pick is one); the families tell the effort's chip each one's levels.
-        const c = await call("/models?all=1");
-        st.catalogue = c?.models || c?.data || [];
-        st.families = c?.families || [];
-      } catch {}
+      st.enabled = r.enabled !== false;
+      st.target = r.target;
+      st.missingList = !c;
+      st.catalogue = c?.models || c?.data || [];
+      st.families = c?.families || [];
       paintModels();
-    })
-    .catch(() => {});
+    } catch (/** @type {any} */ e) {
+      if (n !== reading) return;
+      modelsEl.replaceChildren(m("span", {}, e?.message || "Couldn’t read Memory models."),
+        m("button", { class: "ghost sm", type: "button", onclick: () => void refresh() }, "Try again"));
+    }
+  }
+  const events = io.bus || onBus;
+  const off = events((msg) => {
+    if (modelsEl.isConnected === false) return void off();
+    if (["coding-agents", "models-discovered", "config-changed", "hello"].includes(msg.type)) void refresh();
+  });
+  void refresh();
 }

@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appDataDir, isCheckout } from "../services/config/store.js";
 import { CliError, EXIT, connect } from "./client.js";
+import { learningModels, learningWords, modelWords, setLearningModel } from "./memory.js";
 import { askLine, askYes } from "./ask.js";
 import { accountsNamed, addKey, named, pause, screenHere, signIn, signedInOf } from "./flows.js";
 import { openHere, statusOf, statusWords } from "./commands.js";
@@ -116,11 +117,8 @@ async function keysStep(ctx, answering) {
  */
 async function memoryStep(ctx) {
   const { client, term, out } = ctx;
-  out([
-    "Memory keeps what your chats learn — facts about your projects, your decisions, how things are done here — and",
-    "briefs each new chat with it, so you do not explain the same things again. It learns between turns with memory's",
-    "model: the one you set here, else each chat's compaction model, else the chat's own.",
-  ].join("\n"));
+  out("Chat history keeps conversations. Memory can also learn facts and preferences for future chats.");
+  out("Automatic learning uses eligible providers and skips coding agent accounts.");
   /** @type {any} */
   const st = await client.get("/memory/status");
   const on = await askYes(term, "Keep memory on?", { fallback: st.enabled !== false });
@@ -132,12 +130,19 @@ async function memoryStep(ctx) {
   }
   /** @type {any} */
   const m = (await client.get("/memory/models")).models || {};
-  out(!m.now ? `No model for it yet${m.whyNone ? ` (${m.whyNone})` : ""}.` : m.from === "memory" ? `It learns with ${m.now}.` : `Its model is not set: each chat's own stands (${m.now} where no chat is named).`);
-  const name = await askLine(term, "Memory's model — a name from filament models, or Enter to keep it:");
+  out(learningWords(m));
+  const choices = await learningModels(client).catch(() => []);
+  for (const choice of choices.slice(0, 5)) out(modelWords(choice));
+  if (choices.length > 5) out("Run filament memory models for all choices.");
+  const name = await askLine(term, "Memory’s model (name, auto or off). Enter keeps the current choice.");
   if (!name) return;
-  /** @type {any} */
-  const set = await client.post("/memory/models", { summarizer: name }).catch((/** @type {any} */ e) => (out(`✗ ${e.message}`), null));
-  if (set) out(`✓ Memory learns with ${set.models?.summarizer || name}.`);
+  try {
+    const set = await setLearningModel({ ...ctx, flags: {} }, name);
+    out(set ? learningWords(set) : "Memory settings unchanged.");
+  } catch (/** @type {any} */ e) {
+    if (e?.code === EXIT.interrupted) throw e;
+    out(`✗ ${e.message}`);
+  }
 }
 
 /**

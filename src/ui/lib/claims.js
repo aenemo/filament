@@ -356,7 +356,7 @@ export const shortWhen = (iso) => {
  */
 export function learnsWith(ms) {
   const off = ms?.summarizer === "off";
-  if (!off && ms?.summarizer && ms.summarizer !== "auto") return { model: String(ms.summarizer), chosen: false, off: false, why: "" };
+  if (!off && ms?.summarizer && ms.summarizer !== "auto" && (ms.now || !ms.whyNone)) return { model: String(ms.summarizer), chosen: false, off: false, why: "" };
   if (!off && ms?.now) return { model: String(ms.now), chosen: true, off: false, why: "" };
   return { model: null, chosen: false, off, why: off ? "memory's model is off" : String(ms?.whyNone || "no model memory can call") };
 }

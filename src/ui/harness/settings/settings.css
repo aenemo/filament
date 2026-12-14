@@ -124,7 +124,14 @@
    screen) at the end of its meta row; the tile's gloss is Aqua's (aqua.css). The two columns stack by the frame's own
    width: beside the sidebars a 960px window leaves the page some 450px (M6-7). */
 
-.mset-pick { display: flex; align-items: center; gap: 10px; }
+.mset-models .settings-row > .shrink-0 { min-width: 0; max-width: 100%; }
+.mset-pick, .mset-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.mset-review:not([hidden]) {
+  display: grid; gap: 6px; flex-basis: 100%; padding: 12px 14px; border: 1px solid var(--aq-hairline); border-radius: 12px;
+  background: color-mix(in srgb, var(--aq-tint) 6%, transparent); color: var(--aq-label-2); font-size: var(--text-ui-caption); line-height: 1.45; overflow-wrap: anywhere;
+}
+.mset-review strong { color: var(--aq-label); }
+.mset-review .mset-actions { justify-content: flex-end; }
 /* Other agents (M7-D46): the command to add memory's door, whole and selectable, its copy button beside it. */
 .mset-mcp { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .mset-mcp-line { display: flex; align-items: flex-start; gap: 6px; }

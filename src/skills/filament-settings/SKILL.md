@@ -103,7 +103,7 @@ told words, the web and context are each chat's.
 | **Other agents** | | Memory's door for other agents, on Connect other apps |
 | **Leave this project out of memory** | (memory's left-out folders) | Under a project: no capture, no recall there |
 | **Memory reads its chats**, **Searchable** | `privacy.learn`, `privacy.index` | Under a project |
-| **Model** | `memory.models.summarizer`, `memory.models.effort` | Memory's model; empty: the chat's compaction model, else its own |
+| **Model** | `memory.models.summarizer`, `memory.models.effort` | `filament memory models` lists choices. Auto skips agents. |
 | **The engine** | | Install, Restart, Uninstall |
 | **Recall by meaning** | `memory.engine.embeddings` | |
 | Backups: **Back up daily**, **Backup folder**, **Hour of day**, **Backups kept** | `memory.backups.enabled`, `memory.backups.folder`, `memory.backups.hour`, `memory.backups.keep` | |

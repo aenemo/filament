@@ -65,8 +65,9 @@ export const COMPACTION_ASK_DESC = "On: a message past the chat's line, after it
 export function sideWords(md) {
   if (!md) return "";
   if (md.summarizer === "off") return "None: memory's model is off, so no chat is renamed. Pick one in Settings › Memory.";
+  if (md.whyNone && !md.now) return `Naming paused. ${md.whyNone}`;
   if (md.summarizer && md.summarizer !== "auto") return String(md.summarizer);
-  return "Not set: each chat is named by its compaction model, else its own model.";
+  return "Automatic naming uses the chat’s compaction or chat model through an eligible provider.";
 }
 
 /**

@@ -60,6 +60,69 @@ describe("welcome tour on narrow screens", { skip: chromeSkip }, () => {
     }
   });
 
+  test("the Memory review fits at 320px and Escape cancels without leaving the step", async () => {
+    await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
+    try {
+      const result = await page(`(async () => {
+        const memory = { kind: "agent", destinations: ["Codex · Work"], agents: ["Codex · Work"] };
+        window.tour = begin("memory", {}, async path =>
+          path === "/memory/status" ? { enabled: true } : path === "/models?all=1&memory=1"
+            ? { models: [{ id: "cx/astra", memory }] } : {});
+        await new Promise(requestAnimationFrame);
+        await document.fonts.ready;
+        const buttons = [...document.querySelectorAll(".wel-memory button")];
+        const clipped = () => [...document.querySelectorAll(".wel-memory :is(.wel-row-state, .mset-review, button)")]
+          .filter(n => n.clientWidth && n.scrollWidth > n.clientWidth + 1).map(n => n.className);
+        const before = clipped();
+        buttons.find(b => b.innerText === "Review model").click();
+        return [document.activeElement.innerText, before, clipped()];
+      })()`);
+      assert.deepEqual(result, ["Cancel", [], []]);
+      await press("Escape");
+      assert.equal(await page("document.querySelector('.wel-memory .mset-review')?.hidden"), true);
+      assert.equal(await page("document.activeElement.innerText"), "Review model");
+    } finally {
+      await page("window.tour?.close()");
+    }
+  });
+
+  test("Settings gives the Memory controls room beside an open sidebar and keeps a way back", async () => {
+    await send("Emulation.setDeviceMetricsOverride", { width: 1210, height: 780, deviceScaleFactor: 1, mobile: false });
+    const results = await page(`(async () => {
+      const { renderMemory } = await import("/ui/harness/settings/memory.js");
+      const host = document.createElement("div");
+      host.className = "app-shell";
+      host.innerHTML = '<div class="settings"><nav class="settings-nav"></nav><div class="settings-main"><div class="settings-top"><button class="settings-back">Back</button></div><div class="settings-body"></div></div></div>';
+      document.body.append(host);
+      const panel = host.querySelector(".settings");
+      try {
+        const target = { kind: "agent", destinations: ["Codex"], agents: ["Codex"] };
+        renderMemory(panel.querySelector(".settings-body"), {}, {
+          bus: () => () => {},
+          api: async path => path === "/memory/models" ? { models: { summarizer: "cx/astra", now: "cx/astra" } }
+            : path === "/models?all=1&memory=1" ? { models: [{ id: "cx/astra", memory: target }] } : {},
+        });
+        await new Promise(requestAnimationFrame);
+        await document.fonts.ready;
+        return [260, 465, 600, 900].map(width => {
+          panel.style.width = width + "px";
+          const visible = selector => !!panel.querySelector(selector).offsetWidth;
+          const buttons = [...panel.querySelectorAll(".mset-models button")];
+          const fit = buttons.some(b => b.innerText === "Pause learning") &&
+            buttons.every(b => b.offsetWidth && b.getBoundingClientRect().right <= panel.getBoundingClientRect().right);
+          const back = visible(".settings-back");
+          const nav = visible(".settings-nav");
+          panel.classList.add("list-up");
+          const list = visible(".settings-nav");
+          panel.classList.remove("list-up");
+          return [width, fit, back, nav, list];
+        });
+      } finally { host.remove(); }
+    })()`);
+    assert.deepEqual(results, [[260, true, true, false, true], [465, true, true, false, true],
+      [600, true, false, true, true], [900, true, false, true, true]]);
+  });
+
   test("Ready keeps focus on the same Change button when discovery finishes", async () => {
     const result = await page(`(async () => {
       let refresh;

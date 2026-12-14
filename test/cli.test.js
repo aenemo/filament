@@ -559,6 +559,58 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     return { code, ...said };
   };
 
+  test("a saved model is idle when Memory is disabled", async () => {
+    const f = await fakeFilament({
+      "GET /memory/status": () => ({ enabled: false }),
+      "GET /memory/models": () => ({ models: { now: "p/test", summarizer: "p/test", from: "memory" } }),
+    });
+    try {
+      const status = (await run(f.dir, ["memory"])).out[0];
+      assert.match(status, /Memory is off.*p\/test/);
+      assert.doesNotMatch(status, /learns with/);
+      const saved = JSON.parse((await run(f.dir, ["memory", "--json"])).out[0]);
+      assert.deepEqual([saved.enabled, saved.learnsWith, saved.summarizer], [false, null, "p/test"]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("memory lists eligible models and asks before using quota, including a backup", async () => {
+    const target = { kind: "provider", destinations: ["Provider", "Codex · Work"], agents: ["Codex · Work"], upstreams: ["p", "cx"], problem: null };
+    const pick = "p/fast";
+    const f = await fakeFilament({
+      "GET /models?all=1&memory=1": () => ({ models: [{ id: pick, memory: target }] }),
+      "GET /memory/models?preview=p%2Ffast": () => ({ target }),
+      "GET /memory/models?preview=old": () => ({ models: {} }),
+      "GET /memory/models?preview=gone": () => ({ target: { problem: "Work is signed out." } }),
+      "GET /memory/models": () => ({ models: { now: null, summarizer: "gone", whyNone: "Work is signed out." } }),
+      "GET /memory/status": () => ({ enabled: true }),
+      "POST /memory/models": (body) => ({ models: { summarizer: body.summarizer, now: body.summarizer === pick ? pick : null } }),
+    });
+    try {
+      const posts = () => f.came.filter((r) => r.method === "POST").map((r) => r.body);
+      const list = await run(f.dir, ["memory", "models", "--json"]);
+      assert.equal(list.code, EXIT.ok);
+      assert.deepEqual(JSON.parse(list.out[0]), [{ id: pick, ...target }]);
+      const show = await run(f.dir, ["memory"]);
+      assert.equal(show.code, EXIT.ok);
+      assert.match(show.out.join(" "), /gone.*Work is signed out/);
+      const wait = await run(f.dir, ["memory", "model", pick]);
+      assert.equal(wait.code, EXIT.needsPerson);
+      assert.match(wait.out.join(" "), /chat text.*Codex · Work.*quota.*--yes/i);
+      for (const name of ["old", "gone"]) assert.equal((await run(f.dir, ["memory", "model", name, "--yes"])).code, EXIT.failed);
+      assert.deepEqual(posts(), []);
+      const set = await run(f.dir, ["memory", "model", pick, "--yes", "--json"]);
+      assert.equal(set.code, EXIT.ok);
+      assert.equal(JSON.parse(set.out[0]).summarizer, pick);
+      assert.match((await run(f.dir, ["memory", "model", "off"])).out[0], /learning is off/i);
+      assert.equal((await run(f.dir, ["memory", "model", "auto"])).code, EXIT.ok);
+      assert.deepEqual(posts(), [{ summarizer: pick, reviewed: target }, { summarizer: "off" }, { summarizer: "auto" }]);
+    } finally {
+      await f.close();
+    }
+  });
+
   test("chats move never gives an older server a request it would apply immediately", async () => {
     let moved = false;
     const f = await fakeFilament({
@@ -1006,7 +1058,7 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     let memory = { enabled: true, installed: true, summarizer: "", learnsWith: "glm-5.3", chosen: true, whyNone: null };
     const f = await fakeFilament({ "GET /start": () => ({ connected: { ok: true, models: 1 }, memory }), "GET /upstreams": () => ({ upstreams: [] }) }, { config: { server: { port: 1 } } });
     try {
-      assert.match((await run(f.dir, ["status"])).out.join("\n"), /\n {2}memory {2}: on, learning with each chat's own model \(glm-5\.3 where none is named\)$/);
+      assert.match((await run(f.dir, ["status"])).out.join("\n"), /\n {2}memory {2}: on, automatic learning through eligible providers \(glm-5\.3 outside a chat\)$/);
       memory = { ...memory, summarizer: "grok-4.6", learnsWith: "grok-4.6", chosen: false };
       assert.match((await run(f.dir, ["status"])).out.join("\n"), /\n {2}memory {2}: on, learning with grok-4\.6$/);
     } finally {

@@ -1672,7 +1672,7 @@ export const MEMORY = group(
         "string",
         "",
         "Memory's model (Settings › Memory › Model): what it learns from finished sessions, curates, rewrites searches and names chats with.",
-        "Empty = not set: each call takes the chat's compaction model (context.compaction.model), else the chat's own model — a sub-agent's findings, the chat that launched it; the curator, the project's most recently active chat — else the most recently active chat's model anywhere. A coding agent's model stands as the same model through a provider's route where one serves it, never the agent itself; with none, memory waits and says why. Never the cheapest model by itself: what reads a project's chats is a provider you chose for it. A model named is yours, from any provider, and is first for every memory call. `off` = none: memory learns nothing from sessions, and a side model's summary needs a model named in Settings › Context. Calls go through Filament, so they show in Usage.",
+        "Automatic (empty) uses eligible provider routes for the chat's compaction model, chat model or a recent chat's model. It skips routes with coding agents, including enabled backups. An explicit model can send chat text to a coding agent and use quota. If unavailable, learning waits. `off` pauses learning while keeping history and recall. Set a separate model in Settings › Context for side summaries. Calls appear in Usage.",
       ),
       effort: p(
         "string",

@@ -102,10 +102,10 @@ Open it again with `/welcome` to resume where you left off. Each change takes ef
 - **How it asks:** the four modes as cards, from the least the agent may do to the most — Read-only, Ask before
   changes, Edit automatically (Filament's default), Full access, warned of — the one new chats start in lit; a pick
   writes Settings › Permissions' *New chats start in*.
-- **Memory:** whether it is on, in words — nothing in the tour turns it off; while it is on, **Learns with**: the
-  composer's model picker on memory's model — every model you connected, by family, with its price; Use the default
-  unsets it, so each chat's compaction model, else its own, stands. Its engine only while it needs you (installing, or
-  not installed), and Settings › Experimental's **Name chats** switch.
+- **Memory** keeps chat history available even when you choose **Don’t learn yet**. Automatic learning
+  uses eligible providers. To use a coding agent, review which accounts can receive chat text and use
+  quota, then choose **Use this model**. Change the model or pause learning in Settings › Memory.
+  The tour also shows **Name chats** and any engine setup still needed.
 - **Your chats:** the chats you had in other coding agents, chosen one by one and brought in from the step itself
   (see *Imports*, under Long-term memory). One list of the single chats found on this computer that are new or have
   grown, inside the reach chosen over it (**Reaches back**, Settings › Import's own choice): a group for each
@@ -170,7 +170,8 @@ did not type.
 | `filament routes` · `routes show <model>` · `routes backups <model> <provider>=<model there> …` | Whether failover is on, the models with backups (where each goes first, then its backups in order) and the routes set in the console; one model's; a model's backups set as **Backups ›** in Settings › Providers sets them (`--none`: none). A backup is a provider's API, never a coding agent. Failover is `filament settings set rules.resilience.failover true`; the console's own routes stay the console's. |
 | `filament space issues --project <folder, name or id>` | Read the issues on this board, with their last service statuses, board columns and local moves. Add `--json` for cards and counts. |
 | `filament space [settings]` · `space set model\|effort\|asks <value>` · `space routines` · `space routine <id> [model <name>]`, with `--project <folder, name or id>` | Settings › Space from the command line: the model every Space's agents run on where a Space sets none, its effort and what an app's ask does (`ask`, `run` or `chat`); with `--project`, one Space's own, as its ⋯ › **Space settings…** sets them (`--unset` takes one away). `routines` lists a Space's routines and watchers with the model each runs on; `routine <id> model <name> [--effort <level>]` picks a routine's model as its sheet does (`--unset`: its Space's). A model that names a coding agent's mode, and `asks run`, are the person's press while the desktop app runs; a routine is proposed and switched on on its card. |
-| `filament memory` · `memory on` · `memory off` · `memory model <name, auto or off>` | Memory, and the model it learns with (`off`: it learns nothing from finished sessions, and still records them). |
+| `filament memory` · `memory models` · `memory model <name, auto or off>` | Check the active model, list eligible destinations, choose one or pause learning. Review account quota and backups before confirming with `--yes`. |
+| `filament memory on` · `memory off` | Enable or disable Memory, including recall. Chat history stays available. |
 | `filament chats projects` · `filament chats show <id>` | Find a project by name, id and folder. Check a particular active chat’s project, working folder and whether it has an Undo receipt, even when it’s outside the newest 20. Both accept `--json`. |
 | `filament chats workers <id> --json` | List waiting workers and recent decisions. Add `<choice> --model <name>` to preview a worker, then `--confirm <target.version>` to start it. Use `<choice> --cancel` instead to cancel it. |
 | `filament chats move <id>` with `--project <id, name or folder>`, `--outside` or `--undo` | Preview the move or undo. Check the folder, settings and memories, then repeat with `--confirm <value>` using the value shown. With `--json`, use `version` for a move or `undo` for Undo. If the desktop app requires your approval, the command exits with 4 and returns a review link (`review` in JSON). An agent can include it in a reply. Open it to review the current preview, then confirm or cancel. Check the result with `filament chats show <id>`. |
@@ -3197,9 +3198,10 @@ each step. A request with tools of its own is never sent again: its tools are it
    to 2,000 characters; a longer one is refused, saying the limit and its length, so it can be said shorter, and the
    learner leaves out, counted, an item or a thread longer than that.
 8. *Learns at boundaries*: when a session compacts, goes idle for 30 minutes, or you ask, memory's model
-   (`memory.models.summarizer`, Settings › Memory › Model, first for every memory call; not set, the chat's compaction
-   model, else the chat's own — never the cheapest by itself; at low effort; `off` for none) reads the turns since
-   the last boundary and produces a
+   (`memory.models.summarizer` in Settings › Memory › Model) reads the turns since the last boundary.
+   Automatic learning tries the chat's compaction model, then its own model, then a recent chat's model
+   through eligible providers. It skips routes that can use coding agents, including enabled backups.
+   An explicit choice waits if unavailable. The default effort is low. Learning produces a
    title, an end state (done, open, next), one-line turn summaries and typed items, kept as *inferred* until you
    confirm them on Library › Memory. Unfinished work becomes an *open thread*; a multi-step task that worked and will
    be done again becomes a *procedure* ("How to <goal>: 1. … 2. …", one way to a goal at a time). The session is shown

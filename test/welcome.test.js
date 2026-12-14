@@ -1052,6 +1052,66 @@ describe("the welcome tour", () => {
   // (fails before: yes — the owner's of 11-06: "any place where model needs to be selected the model picker needs to be
   // shown, not just a dropdown with bunch of options"; the side model was a list of names. And Product's review of 11-06:
   // a checkbox, a switch and a list in four rows, two ways off, the model's id said again, an engine row once installed)
+  test("Memory suggests a local model first, offers a sole provider and leaves an empty list alone", async () => {
+    const local = { id: "local/test", memory: { kind: "local-provider", agents: [], destinations: ["Ollama"] } };
+    const hosted = { id: "api/test", memory: { kind: "provider", agents: [], destinations: ["Hosted"] } };
+    const agent = { id: "cx/test", codingAgent: true, memory: { kind: "agent", agents: ["Codex"], destinations: ["Codex"] } };
+    for (const models of [[agent, hosted, local], [hosted], []]) {
+      const { calls } = open({
+        "GET /memory/status": { enabled: true },
+        "GET /memory/engine": { state: "ready" },
+        "GET /memory/models": { models: { summarizer: "", now: null, from: "none" } },
+        "GET /models?all=1&memory=1": { models },
+        "POST /memory/models": (/** @type {any} */ b) => ({ models: { ...b, now: b.summarizer } }),
+      }, { step: stepOf("memory") });
+      await settle();
+      const writes = () => calls.filter((c) => c.method === "POST").map((c) => c.body);
+      assert.deepEqual(writes(), []);
+      const next = models.at(-1);
+      if (next) {
+        assert.ok(text(q(".wel-memory")).includes(next.memory.destinations[0]));
+        press("Use model");
+        await settle();
+        assert.deepEqual(writes(), [{ summarizer: next.id, reviewed: next.memory }]);
+      } else {
+        assert.match(text(q(".wel-memory")), /Connect a coding agent.*Use an API key/s);
+        assert.match(text(q(".wel-memory")), /Don’t learn yet/);
+        assert.equal(facts().Memory, "No model yet");
+      }
+      closeIt();
+    }
+  });
+
+  test("Memory shows who receives text before using a subscription and can defer without spending", async () => {
+    const target = { kind: "agent", destinations: ["Codex · Personal"], agents: ["Codex · Personal"] };
+    const name = "cx/astra";
+    let learning = { summarizer: "", now: null, from: "none" };
+    const { calls } = open({
+      "GET /memory/status": { enabled: true },
+      "GET /memory/engine": { state: "ready" },
+      "GET /memory/models": () => ({ models: learning }),
+      "GET /models?all=1&memory=1": { models: [{ id: name, codingAgent: true, memory: target }] },
+      "POST /memory/models": (/** @type {any} */ b) => ({ models: (learning = { summarizer: b.summarizer, now: null, from: "off" }) }),
+    }, { step: stepOf("memory") });
+    await settle();
+    const writes = () => calls.filter((c) => c.method === "POST").map((c) => c.body);
+    assert.deepEqual(writes(), []);
+    assert.match(text(q(".wel-why")), /Chat history keeps your conversations.*future chats.*later/);
+    assert.match(text(q(".wel-memory")), /Codex · Personal/);
+    press("Review model");
+    const review = q(".mset-review");
+    assert.match(text(review), /chat text/i);
+    assert.match(text(review), /quota/i);
+    assert.deepEqual(writes(), []);
+    press("Cancel");
+    assert.deepEqual(writes(), []);
+    press("Don’t learn yet");
+    await settle();
+    assert.deepEqual(writes(), [{ summarizer: "off" }]);
+    assert.equal(facts().Memory, "Learning off");
+    closeIt();
+  });
+
   // (fails before: yes — the memory plan's m1: Use the default let Filament choose the cheapest model with a price)
   test("Memory: on or off in words, no switch; while on, memory's model on the composer's picker — Use the default unsets it — set where it is picked; its engine only while it needs you", async () => {
     const families = [
@@ -1085,7 +1145,7 @@ describe("the welcome tour", () => {
         "GET /memory/status": () => ({ enabled: memoryOn, engine: { installed: false, state: "stopped" } }),
         "GET /memory/engine": () => engine,
         "GET /memory/models": () => ({ models: learning }),
-        "GET /models?all=1": { models: [...answers].map((id) => ({ id, answers: true })), families },
+        "GET /models?all=1&memory=1": { models: [...answers].map((id) => ({ id, answers: true })), families },
         "POST /memory/models": (/** @type {any} */ b) => ({ models: (learning = { ...learning, summarizer: b.summarizer, now: b.summarizer || "z/glm", from: b.summarizer ? "memory" : "default" }) }),
         "POST /memory/install": () => ((engine = { state: "installing", percent: 40, source: "bundle" }), { job: 1 }),
         "POST /memory/enabled": (/** @type {any} */ b) => ((memoryOn = b.enabled), { ok: true, enabled: b.enabled }),
@@ -1095,12 +1155,12 @@ describe("the welcome tour", () => {
     await settle();
     assert.equal(qa(".wel-memory select").length, 0, "no list of names");
     const pick = () => pickers.at(-1);
-    assert.deepEqual([pick().shown, pick().note, pick().families, pick().models.length, pick().c.defaultDesc, pick().el.getAttribute("aria-label")], ["", null, families, 3, "Not set: each chat's compaction model, else the chat's own", "Memory's model"], "the picker on memory's model, none set, every model by family");
+    assert.deepEqual([pick().shown, pick().note, pick().families, pick().models.length, pick().c.defaultDesc, pick().el.getAttribute("aria-label")], ["", null, families, 3, "Automatic uses an eligible provider for the chat’s compaction model or chat model. It skips coding agent accounts.", "Memory's model"], "the picker on memory's model, none set, every model by family");
     const learnsRow = () => qa(".wel-memory .wel-row")[1];
     assert.equal(text(learnsRow().querySelector(".wel-row-name")), "Learns with");
     assert.ok(learnsRow().querySelector(".wel-row-state").childNodes.includes(pick().el), "in the Learns with row");
     assert.doesNotMatch(text(q(".wel-memory")), /z\/glm|picked for you|cheapest/, "not set: each chat's own, never a model chosen for you");
-    assert.match(text(q(".wel-memory .wel-hint")), /^Each chat's compaction model, else the chat's own\.$/);
+    assert.equal(text(q(".wel-memory .wel-hint")), "Automatic uses an eligible provider for the chat’s compaction model or chat model. It skips coding agent accounts.");
     assert.equal(facts().Memory, "On", "the rail names no model where none is set");
     pick().c.onChange("a/haiku");
     await settle();
@@ -1141,7 +1201,7 @@ describe("the welcome tour", () => {
         "GET /memory/status": () => ({ enabled: memoryOn, engine: { installed: true, state: "stopped" } }),
         "GET /memory/engine": { state: "ready" },
         "GET /memory/models": () => ({ models: learning }),
-        "GET /models?all=1": { models: [], families: [] },
+        "GET /models?all=1&memory=1": { models: [], families: [] },
       },
       { step: stepOf("memory"), modelSelect },
     );
@@ -1154,12 +1214,12 @@ describe("the welcome tour", () => {
         "GET /memory/status": { enabled: true },
         "GET /memory/engine": { state: "ready" },
         "GET /memory/models": { models: { summarizer: "off", now: null, from: "off", whyNone: "memory's model is off (Settings › Memory › Model)" } },
-        "GET /models?all=1": { models: [], families: [] },
+        "GET /models?all=1&memory=1": { models: [], families: [] },
       },
       { step: stepOf("memory"), modelSelect },
     );
     await settle();
-    assert.deepEqual([pick().shown, text(q(".wel-memory .wel-hint"))], ["", "Learning is off: choose a model, and memory learns from your chats again."]);
+    assert.deepEqual([pick().shown, text(q(".wel-memory .wel-hint"))], ["", "Learning is off. Choose a model or use automatic learning to resume."]);
     closeIt();
   });
 
@@ -1172,7 +1232,7 @@ describe("the welcome tour", () => {
         "GET /memory/status": { enabled: true },
         "GET /memory/engine": { state: "ready" },
         "GET /memory/models": { models: { summarizer: "a/haiku", now: "a/haiku", from: "memory" } },
-        "GET /models?all=1": { models: [], families: [] },
+        "GET /models?all=1&memory=1": { models: [], families: [] },
         "GET /state": { config: { experimental: { nameChats: false } } },
         "PATCH /config/fields": (/** @type {any} */ b) => (set.push(b), { ok: true }),
       },
@@ -1199,7 +1259,7 @@ describe("the welcome tour", () => {
         "GET /memory/status": { enabled: true },
         "GET /memory/engine": { state: "installing", percent: 10 },
         "GET /memory/models": { models: { summarizer: "auto" } },
-        "GET /models?all=1": { models: [], families: [] },
+        "GET /models?all=1&memory=1": { models: [], families: [] },
       },
       { step: stepOf("memory") },
     );

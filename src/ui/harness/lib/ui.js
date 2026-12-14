@@ -403,7 +403,7 @@ function trapFocus(root, box) {
  * does, taking over from the menus and popovers alone — closed, the one under it is there again, with what it was
  * doing (the review of 12-10: a connector's Details closed the Space's Connectors sheet it was opened from, and the
  * sign-in it started was followed by nothing).
- * @param {{ label: string, head: HTMLElement, body: HTMLElement, foot?: HTMLElement | null, class?: string, onClose?: () => void, over?: boolean }} o
+ * @param {{ label: string, head: HTMLElement, body: HTMLElement, foot?: HTMLElement | null, class?: string, onClose?: () => void, over?: boolean, guard?: () => boolean }} o
  * @returns {{ el: HTMLElement, scroller: HTMLElement, close: () => void }}
  */
 export function sheet(o) {
@@ -429,7 +429,7 @@ export function sheet(o) {
   trapFocus(overlay, panel);
   if (o.over) while (overlayStack.length && !overlayStack[overlayStack.length - 1].modal) closeTopOverlay(true);
   else closeOverlays();
-  self = { el: overlay, close, anchor: null, modal: true, contains: (/** @type {Node} */ n) => panel.contains(n) };
+  self = { el: overlay, close, anchor: null, guard: o.guard, modal: true, contains: (/** @type {Node} */ n) => panel.contains(n) };
   overlayStack.push(self);
   document.body.append(overlay);
   closeBtn.focus();

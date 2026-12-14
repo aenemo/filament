@@ -589,7 +589,7 @@ describe("Experimental", () => {
     assert.equal(textOf(all(name, "nset-from")[0]), "Filament's default", "off by Filament's default");
     assert.match(all(name, "settings-row-text")[0].attrs.title, /Only a chat Filament named from its first message is renamed/, "its schema's words on hover");
     const side = rowOf(p.body, "Memory's model");
-    assert.equal(textOf(all(side, "settings-row-desc")[0]), "Not set: each chat is named by its compaction model, else its own model.");
+    assert.equal(textOf(all(side, "settings-row-desc")[0]), "Automatic naming uses the chat’s compaction or chat model through an eligible provider.");
     assert.equal(tags(side, "a")[0].attrs.href, "#/settings/memory");
     button(name, "Name chats with memory's model").dispatch("click");
     await settle();
@@ -691,14 +691,16 @@ describe("Experimental", () => {
       sideWords(null),
       sideWords({ summarizer: "haiku", now: "haiku", from: "memory" }),
       sideWords({ summarizer: "off", now: null, from: "off" }),
+      sideWords({ summarizer: "cx", now: null, whyNone: "Signed out." }),
       sideWords({ summarizer: "", now: "glm", from: "default" }),
       sideWords({ summarizer: "auto", now: null, from: "none" }),
     ], [
       "",
       "haiku",
       "None: memory's model is off, so no chat is renamed. Pick one in Settings › Memory.",
-      "Not set: each chat is named by its compaction model, else its own model.",
-      "Not set: each chat is named by its compaction model, else its own model.",
+      "Naming paused. Signed out.",
+      "Automatic naming uses the chat’s compaction or chat model through an eligible provider.",
+      "Automatic naming uses the chat’s compaction or chat model through an eligible provider.",
     ]);
   });
 });

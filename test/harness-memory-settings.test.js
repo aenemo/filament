@@ -54,7 +54,7 @@ async function open(o = {}) {
     if (u.pathname === "/memory/claims/scopes") return { scopes: SCOPES };
     if (u.pathname === "/memory/models") return { models: { summarizer: "grok-4.6", effort: "", curatorUsesModel: true, now: "grok-4.6", from: "memory", whyNone: null } };
     if (u.pathname === "/memory/mcp") return { path: "/mcp/memory", keyed: true };
-    if (u.pathname === "/models") return { models: [{ id: "grok-4.6" }, { id: "codex", codingAgent: true }] };
+    if (u.pathname === "/models") return { models: [{ id: "grok-4.6" }, { id: "codex", codingAgent: true }, { id: "glm-5.3" }] };
     if (u.pathname === "/memory/inbox") return { questions: u.searchParams.get("project") === "p1" ? [QUESTION] : [] };
     if (u.pathname === "/memory/dossier")
       return { project: "p1", version: 2, written: { at: "2026-10-03T09:00:00.000Z", model: "glm-5.3", run: "r4" }, lines: 2, hidden: 1, sections: [{ title: "Pitfalls", lines: [{ text: "Don't run npm test bare: use env -u CLAUDECODE.", cites: ["i12"], flags: ["✓2"] }] }, { title: "Facts", lines: [{ text: "The api listens on port 3000.", cites: ["i7"], flags: ["file changed since"] }] }] };
@@ -388,15 +388,17 @@ test("the model: one picker over every route and an effort chip, low where none 
   assert.equal(pickers.length, 1, "memory has one model: the curator's picker went");
   const [learns] = pickers;
   assert.deepEqual([learns.value, learns.note, learns.locked, learns.cb.defaultDesc], ["grok-4.6", null, null, UNSET_WORDS]);
-  assert.deepEqual(learns.models.map((/** @type {any} */ x) => x.id), ["grok-4.6", "codex"], "a coding agent's model is offered: memory reaches it through a provider's route (m1)");
+  assert.deepEqual(learns.models.map((/** @type {any} */ x) => x.id), ["grok-4.6", "codex", "glm-5.3"], "all models offered for learning are available");
   const rows = all(body, "settings-row").map((r) => textOf(all(r, "settings-row-label")[0]));
   assert.deepEqual(rows, ["Model", "Other agents", "What memory holds"]);
   assert.equal(all(body, "set-switch").length, 0, "no switch: neither memory's model nor the curator is turned off here");
-  assert.match(textOf(all(all(body, "settings-row")[0], "settings-row-desc")[0]), /It is first for every memory call\.$/);
+  assert.equal(textOf(all(all(body, "settings-row")[0], "settings-row-desc")[0]), SIDE_WORDS);
   const chip = buttonsOf(body).find((b) => b.attrs["aria-label"] === "Memory's effort");
   assert.ok(chip, "the effort's chip beside the picker, never a <select>");
   assert.match(chip.attrs.title, /^Memory's effort: Low/);
   calls.length = 0;
+  learns.cb.onChange("removed");
+  assert.deepEqual(posts(calls), [], "a stale choice is never sent");
   learns.cb.onChange("glm-5.3");
   await settle();
   assert.deepEqual(posts(calls), [["/memory/models", { summarizer: "glm-5.3" }]]);
@@ -490,6 +492,70 @@ test("Everywhere picked from the dossier opens its memories: there is no dossier
   assert.deepEqual(all(body, "mset-claim").map((c) => c.attrs["data-id"]), ["i30"]);
 });
 
+test("a changed destination asks for a fresh review, and sign-out removes the choice", async () => {
+  let work = "Personal";
+  const { body, calls, pickers, say } = await open({
+    gets: (u) => {
+      if (u.pathname === "/models") return { models: work ? [{ id: "cx", memory: { kind: "agent", agents: [work], destinations: [work] } }] : [] };
+    },
+    posts: () => {
+      work = "Studio";
+      throw Object.assign(new Error("Review again"), { status: 409 });
+    },
+  });
+  pickers.at(-1).cb.onChange("cx");
+  button(body, "Use this model").dispatch("click");
+  await settle();
+  pickers.at(-1).cb.onChange("cx");
+  assert.match(textOf(body), /Studio/);
+  assert.equal(posts(calls).length, 1);
+  work = "";
+  say({ type: "coding-agents" });
+  await settle();
+  assert.deepEqual(pickers.at(-1).models, []);
+  assert.doesNotMatch(textOf(body), /Studio/);
+  assert.equal(posts(calls).length, 1);
+});
+
+test("disabled Memory keeps the selected model without claiming to use it", async () => {
+  const { body, pickers, calls } = await open({ gets: (u) => {
+    if (u.pathname === "/memory/models") return { enabled: false, models: { summarizer: "p/test", now: "p/test" } };
+  } });
+  assert.equal(pickers[0].value, "p/test");
+  const words = textOf(all(body, "mset-models")[0]);
+  assert.match(words, /Memory is off/);
+  assert.doesNotMatch(words, /Memory (reads|sends)/);
+  assert.deepEqual(posts(calls), []);
+});
+
+test("learning can still be paused when the model list fails", async () => {
+  const { body, calls } = await open({ gets: (u) => {
+    if (u.pathname === "/models") throw new Error("Unavailable");
+  } });
+  button(body, "Pause learning").dispatch("click");
+  await settle();
+  assert.deepEqual(posts(calls), [["/memory/models", { summarizer: "off" }]]);
+  assert.ok(button(body, "Retry model list"));
+});
+
+test("a saved Memory model stays visible while unavailable and choosing an agent needs confirmation", async () => {
+  const memory = { kind: "agent", destinations: ["Work"], agents: ["Work"] };
+  const { body, calls, pickers } = await open({ gets: (u) => {
+    if (u.pathname === "/memory/models") return { models: { summarizer: "old", now: null, from: "memory", whyNone: "Personal is signed out." } };
+    if (u.pathname === "/models") return { models: [{ id: "new", codingAgent: true, memory }] };
+  } });
+  assert.match(textOf(body), /Personal is signed out/);
+  const picker = pickers[0];
+  picker.cb.onChange("new");
+  assert.equal(picker.value, "old");
+  assert.match(textOf(body), /Work/);
+  assert.match(textOf(body), /quota/);
+  assert.deepEqual(posts(calls), []);
+  button(body, "Use this model").dispatch("click");
+  await settle();
+  assert.deepEqual(posts(calls), [["/memory/models", { summarizer: "new", reviewed: memory }]]);
+});
+
 test("another place picked starts its list afresh: no search carried over", async () => {
   const { body, calls } = await open();
   const search = all(body, "mset-search")[0];
@@ -525,14 +591,14 @@ test("memory's model not set: each chat's own, said; off is said, the picker sta
   const with_ = (models) => open({ gets: (u) => (u.pathname === "/memory/models" ? { models } : undefined) });
   let w = await with_({ summarizer: "", effort: "", curatorUsesModel: true, now: "grok-4.6", from: "default", whyNone: null });
   assert.deepEqual([w.pickers[0].value, w.pickers[0].note, w.pickers[0].locked], ["", null, null], "nothing set: the picker names none");
-  assert.equal(desc(w.body, "Model"), `${UNSET_WORDS}; where no chat is named, grok-4.6. Pick one to give memory a model of its own.`);
+  assert.equal(desc(w.body, "Model"), `${UNSET_WORDS} Outside a chat, Memory uses grok-4.6.`);
   assert.doesNotMatch(desc(w.body, "Model"), /cheapest|price/);
-  assert.match(SIDE_WORDS, /memory reads each finished session with it.*Settings › Experimental can have it name chats/i);
+  assert.match(SIDE_WORDS, /Memory reads finished chats.*each project.*chat naming in Settings › Experimental/);
   assert.equal(buttonsOf(w.body).find((b) => b.attrs["aria-label"] === "Memory uses a model"), undefined, "no switch turns it off");
 
   w = await with_({ summarizer: "off", effort: "", curatorUsesModel: true, now: null, from: "off", whyNone: "memory's model is off (Settings › Memory › Model)" });
   assert.deepEqual([w.pickers[0].value, w.pickers[0].locked, w.pickers[0].note], ["", null, null], "off: the picker names none, and stays open");
-  assert.equal(desc(w.body, "Model"), "Off: memory learns nothing from finished sessions, and no chat is named by it. Pick a model, or Not set, and it learns again.");
+  assert.equal(desc(w.body, "Model"), "Learning is off. Chat history is still available. Choose a model or use automatic learning to resume.");
   assert.equal(buttonsOf(w.body).find((b) => b.attrs["aria-label"] === "Memory's effort")?.hidden, true, "no effort to pick for no model");
   w.calls.length = 0;
   w.pickers[0].cb.onUseDefault();
@@ -546,7 +612,7 @@ test("memory's model, with nothing to call: what to do, never a price", async ()
   const desc = (body, label) => textOf(all(all(body, "settings-row").find((r) => textOf(all(r, "settings-row-label")[0]) === label), "settings-row-desc")[0]);
   const ms = { summarizer: "", effort: "", curatorUsesModel: true, now: null, from: "none", whyNone: "no model to call: set one in Settings › Memory › Model" };
   const { body } = await open({ gets: (u) => (u.pathname === "/memory/models" ? { models: ms } : u.pathname === "/models" ? { models: [] } : undefined) });
-  assert.equal(desc(body, "Model"), `${UNSET_WORDS}, and none is one memory can call: pick one here, or chat on a model a provider serves (a coding agent's alone is none).`, "on its own page: no word sends you to it");
+  assert.equal(desc(body, "Model"), `${UNSET_WORDS} Connect a provider or choose a supported coding agent to start learning.`, "on its own page: no word sends you to it");
 });
 
 test("an archived workspace shows while memories stand in it; an empty one goes", async () => {
@@ -693,7 +759,8 @@ test("a missed message, a reset and a reconnect each read everything the page sh
     calls.length = 0;
     say(msg);
     await heard();
-    assert.deepEqual(reads(calls), everything, why);
+    const expected = msg.type === "hello" ? [...everything, "/memory/models", "/models?all=1&memory=1"].sort() : everything;
+    assert.deepEqual(reads(calls), expected, why);
   }
 });
 
@@ -709,7 +776,8 @@ test("a change while the owner writes here waits for them: their words stay, and
   calls.length = 0;
   say({ type: "hello" });
   await heard();
-  assert.deepEqual(reads(calls), [], "a reconnect waits too");
+  assert.deepEqual(reads(calls), ["/memory/models", "/models?all=1&memory=1"], "only the independent settings picker refreshes");
+  calls.length = 0;
   assert.equal(all(body, "mset-field")[0], field, "the words being written stay, as typed");
   field.dispatch("keydown", { key: "Escape" });
   await settle();
@@ -801,7 +869,8 @@ test("the place shown, a questions read overtaken by a newer one is dropped: the
 
 test("a page left lets go of the fan-out at the next message, and reads nothing (M7-D37)", async () => {
   const { body, calls, say, listeners } = await open();
-  assert.equal(listeners.size, 2, "the claims' frame and the engine's line");
+  assert.equal(listeners.size, 3, "claims, engine and model availability");
+  all(body, "mset-models")[0].isConnected = false;
   all(body, "mset-frame")[0].isConnected = false;
   all(body, "mset-engine")[0].isConnected = false;
   calls.length = 0;

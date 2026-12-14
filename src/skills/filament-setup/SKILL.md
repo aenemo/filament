@@ -37,7 +37,7 @@ before asking about keys. A subscription can work on its own.
 | The models a chat can run on | `filament models [--json]` | yes |
 | The coding agents, each account and who it is signed in as | `filament agents [list]` | yes |
 | The providers with a key (masked) | `filament keys [list]` | yes |
-| Memory, and the model it learns with | `filament memory [show]` | yes |
+| Memory status and eligible models | `filament memory`, `filament memory models` | yes |
 | The newest chats; a chat's threads, their letters | `filament chats [--json]`, `chats archived`, `threads <chat>`, `threads letters <chat>` | yes |
 | Other machines' chats in this computer's left bar | `filament desk [list]`, `desk hide\|show <machine>` (skill **filament-machines**) | `desk` and `desk list` only read |
 | A chat's turn stopped; a chat archived or back, pinned or let go, renamed; a thread detached or started | `filament chats stop\|archive\|unarchive\|detach\|pin\|unpin <id>`, `chats rename <id> <title>`, `threads start <chat> --brief <words>` | no |
@@ -203,8 +203,8 @@ the table above.
 - **A coding agent says not signed in**. A signed-out account can list models that cannot answer. After a terminal
   login, run `filament agents check <id>` or choose **Look again** in the tour. To sign in, use
   `filament agents sign-in <id>` or, for Codex, `codex login`.
-- **Memory learns with nothing**: `filament memory` says why; `filament memory model <name>` sets the model it learns
-  with. Not set (`auto`), it takes each chat's compaction model, else the chat's own.
+- **Learning paused**. Check `filament memory`. Use **filament-memory** for model review.
+  Explain chat sharing and quota before seeking approval for `--yes`. Verify after saving.
 - **Exit 3, or "did not take the owner key"**: the command found another data folder; use the line Filament gave
   you, with its `--data-dir` if it has one.
 - **A tool gets 401**: it sends a wrong or old inbound key (`filament print-key`; the four keys before the newest
