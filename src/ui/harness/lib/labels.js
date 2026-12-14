@@ -2005,10 +2005,14 @@ export const steerForkRefusal = (why) =>
  * Filament summarizes them. A summary Filament wrote for its copy alone (`detail.copy`, C29) says why, and that the
  * agent's own session went on. `here`: said on the turn it fell in, where it happened (the owner's words of 10-18:
  * "it should sit where it happened") — "here", not "during turn N".
- * @param {{ fromTurn?: number | null, toTurn?: number | null, method?: string | null, chars?: number | null, detail?: { by?: string, during?: number, kept?: { turn?: number }, copy?: string, leftFrom?: number, rounds?: number[], foldedTo?: number } | null }} b
+ * @param {{ fromTurn?: number | null, toTurn?: number | null, method?: string | null, chars?: number | null, detail?: { by?: string, model?: string | null, refusal?: { message: string } | null, during?: number, kept?: { turn?: number }, copy?: string, leftFrom?: number, rounds?: number[], foldedTo?: number } | null }} b
  * @param {{ here?: boolean }} [o]
  */
 export function compactionWords(b, { here = false } = {}) {
+  if (b.detail?.refusal) {
+    const writer = b.method === "summary" && b.detail.model ? ` by ${b.detail.model}` : "";
+    return `${compactionWords({ ...b, detail: { ...b.detail, refusal: null } }, { here })}${writer}. ${b.detail.refusal.message}`;
+  }
   const one = !!b.fromTurn && b.fromTurn === b.toTurn;
   const span = b.fromTurn && b.toTurn ? (one ? `turn ${b.toTurn}` : `turns ${b.fromTurn}–${b.toTurn}`) : "the earlier turns";
   if (b.method === "own") {
@@ -2057,13 +2061,18 @@ export function undoWords(b) {
  * earlier exchanges, which gave way to the summary its own model wrote, the exchange it is on kept whole — or, on a
  * coding agent with no compaction of its own (`fresh`), before its message went, a fresh session of it going on from
  * that summary: what its context held, and the summary's size (`summary`, in tokens).
- * @param {{ refusal?: { message: string }, fromTurn?: number, toTurn?: number, method?: string, tokensBefore?: number, tokensAfter?: number, result?: string, error?: string, exchanges?: boolean, fresh?: boolean, summary?: number, together?: boolean }} e
+ * @param {{ refusal?: { message: string }, earlierBy?: string, by?: string, fromTurn?: number, toTurn?: number, method?: string, tokensBefore?: number, tokensAfter?: number, result?: string, error?: string, exchanges?: boolean, fresh?: boolean, summary?: number, together?: boolean }} e
  */
 export function earlierCompactionWords(e) {
   const why = e.error ? ` (${e.error})` : "";
   const from = Number(e.fromTurn) || 0;
   const to = Number(e.toTurn) || 0;
   const figures = Number(e.tokensBefore) > 0 && Number(e.tokensAfter) > 0 ? ` · ${fmt.k(Number(e.tokensBefore))} → ${fmt.k(Number(e.tokensAfter))}` : "";
+  if (e.refusal && !e.result && e.method === "summary") {
+    const who = e.earlierBy || e.by;
+    const what = e.exchanges ? "the earlier exchanges" : from && to ? `turns ${from}–${to}` : "the earlier turns";
+    return `${who || "The side model"} summarized ${what}${e.together ? " alongside the older rounds" : ""}${figures}. ${e.refusal.message}`;
+  }
   if (e.exchanges) {
     if (e.result && e.fresh) return `Its earlier exchanges could not give way${why}: it goes on in its session as it stands`;
     if (e.result) return `Its earlier exchanges could not give way${why}`;
@@ -2093,6 +2102,14 @@ export function earlierCompactionWords(e) {
  * @returns {string}
  */
 export function roundCompactionWords(/** @type {any} */ e) {
+  if (e.roundsRefusal) {
+    const { roundsRefusal, ...history } = e;
+    return `${roundCompactionWords(history)}. ${e.roundsBy} summarized the older rounds. ${roundsRefusal.message}`;
+  }
+  if (!e.earlier && e.refusal && e.by && !e.result) {
+    const { refusal, ...written } = e;
+    return `${roundCompactionWords(written)}. Written by ${e.by}. ${refusal.message}`;
+  }
   if (e.otherFailure) {
     const { otherFailure, ...primary } = e;
     const part = otherFailure.exchanges ? "Earlier exchanges" : otherFailure.earlier ? "Earlier turns" : "Older rounds";

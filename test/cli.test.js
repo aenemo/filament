@@ -717,6 +717,7 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
         for (const event of [
           { type: "compaction", fromRound: 1, toRound: 4, summary: "violet" },
           { type: "compaction", earlier: true, together: true, fromTurn: 1, toTurn: 2, fromRound: 5, toRound: 8, summary: "violet" },
+          { type: "compaction", fromRound: 9, toRound: 11, by: "helper", refusal: { message: "first declined the summary (declined), billed $0.02" } },
           { type: "compaction", result: "empty", error: "max_tokens" },
           { type: "compaction", result: "cleared", cleared: 3 },
         ]) res.write(`event: filament_run\ndata: ${JSON.stringify({ type: "filament_run", event })}\n\n`);
@@ -732,6 +733,7 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
       assert.doesNotMatch(r.err.join("\n"), /violet/);
       assert.match(r.err.join("\n"), /Summarized rounds 1–4[\s\S]*max_tokens[\s\S]*Cleared 3 older tool results/);
       assert.match(r.err.join("\n"), /Summarized turns 1–2 and rounds 5–8/);
+      assert.match(r.err.join("\n"), /rounds 9–11 by helper[\s\S]*first declined the summary .*\$0\.02/);
     } finally {
       await f.close();
     }

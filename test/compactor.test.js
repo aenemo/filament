@@ -835,6 +835,8 @@ for (const source of ["fork", "call", "live"]) {
     assert.equal(r.rows[0].summaryText, "FROM THE OTHER MODEL");
     assert.equal(r.rows[0].detail.refusal.cost, 0.08);
     assert.equal(r.rows[0].detail.refusal.model, "m");
+    assert.match(compactionWords(r.rows[0]), /by other.*m declined the summary \(declined\), billed \$0\.08/);
+    assert.match(out.note, /by other.*Nothing is wrong with the chat/);
     assert.equal(r.calls.at(-1).inTurn === true, source === "live");
   });
 }
@@ -919,7 +921,7 @@ test("a turn's summary gives way to fold: one that fails, comes back empty or is
   } } });
   assert.deepEqual([forks, refused.r.calls.length], [1, 0], "no second call for the same summary");
   assert.equal(refused.out.method, "fold");
-  assert.match(refused.out.note, /provider declined the summary \(reasoning_extraction\)/);
+  assert.match(refused.out.note, /m declined the summary \(reasoning_extraction\)/);
   assert.equal(refused.r.rows[0].detail.refusal.cost, 0.15);
   assert.equal(refused.r.rows[0].detail.refusal.requestId, "refused");
   const failed = await runAt(down, { fallback: true });

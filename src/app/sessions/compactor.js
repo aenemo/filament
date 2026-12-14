@@ -160,6 +160,10 @@ export async function afterSummaryRefusal(error, { cfg, doc, memory, model, sign
   const refused = error.refusal;
   refused.model = model;
   if (refused.cost == null && refused.requestId) refused.cost = costOfRequest?.(refused.requestId) ?? null;
+  const words = (/** @type {SummaryRefusal["refusal"]} */ r) =>
+    `${r.model} declined the summary${r.category ? ` (${r.category})` : ""}${r.cost != null ? `, billed $${Number(r.cost.toFixed(6))}` : ""}`;
+  refused.message = `${words(refused)}. Nothing is wrong with the chat.`;
+  error.message = refused.message;
   const side = sideAfterRefusal(cfg, doc, memory, model);
   if (pinned || !side) throw error;
   try {
@@ -168,8 +172,14 @@ export async function afterSummaryRefusal(error, { cfg, doc, memory, model, sign
     return { ...result, refusal: refused };
   } catch (/** @type {any} */ e) {
     if (signal?.aborted) throw e;
-    if (e instanceof SummaryRefusal) refused.second = { ...e.refusal, model: side };
-    error.message += `; ${side}: ${e.message || e}`;
+    if (e instanceof SummaryRefusal) {
+      const second = { ...e.refusal, model: side };
+      if (second.cost == null && second.requestId) second.cost = costOfRequest?.(second.requestId) ?? null;
+      second.message = words(second);
+      refused.second = second;
+      refused.message = `${words(refused)}. ${second.message}. Nothing is wrong with the chat.`;
+      error.message = refused.message;
+    } else error.message += ` ${side} could not write the summary (${e.message || e}).`;
     throw error;
   }
 }
@@ -955,7 +965,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
               ? `${w.model}, the agent itself, in its session`
               : w.model;
     const read = w.folded ? ", from the turns with their tool calls folded (too big whole for one call)" : "";
-    const note = `compaction: ${spanWords(fromTurn, toTurn)} summarized ${words} by ${how}${read}${why}${learningWords(learning)}`;
+    const note = `compaction: ${spanWords(fromTurn, toTurn)} summarized ${words} by ${how}${read}${why}${learningWords(learning)}${failedCall.refusal ? `. ${failedCall.refusal.message}` : ""}`;
     // What an agent's summary cost, as it counted it (AC5-4): an op's detail keeps flat figures only.
     const u = w.usage;
     ops.record("compaction", `session ${chain.id}: turns ${fromTurn}–${toTurn} compacted into one summary (${m}, ${words})`, {

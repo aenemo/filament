@@ -15,6 +15,7 @@ import { createRouter } from "../src/http/router.js";
 import { CLEARED_TEXT, CUT_OFF_LINE, resultRef } from "../src/app/sessions/shapes.js";
 import { recallResult } from "../src/app/sessions/recall.js";
 import { Archive } from "../src/services/memory/archive.js";
+import { SummaryRefusal } from "../src/core/failure.js";
 import { COMPACTION_SYSTEM } from "../src/app/sessions/compaction.js";
 import { textOfMessage } from "../src/core/messages.js";
 import { estimateTokens } from "../src/core/tokens.js";
@@ -1429,6 +1430,36 @@ describe("native sessions: the service", () => {
 
   // (fails before: yes — HarnessV4_Tasks U3-11, V4-D89: what a compaction cost stood only on the Traffic page, under
   // its job; its row said how long it took and who wrote it, never what it cost)
+  for (const tracked of [true, false]) test(`a declined request is billed once alongside its replacement (job record ${tracked})`, async () => {
+    const log = Object.assign(new EventEmitter(), { forChain: () => ({ records: [] }), detail: () => null });
+    const svc = createSessions({ ...deps(fakePipeline()), records: log });
+    const { id } = svc.create({ cwd: folder, model: "agent/m" });
+    await svc.turn(id, { content: "one" }, fakeReq(), new FakeRes());
+    await svc.turn(id, { content: "two" }, fakeReq(), new FakeRes());
+    const was = memory.callModel;
+    const side = memory.summarizerModel;
+    memory.summarizerModel = () => "helper";
+    memory.callModel = async (a) => {
+      const first = a.model === "m";
+      if (!first || tracked) log.emit("event", { type: "finish", record: {
+        id: a.model, jobId: a.jobId, cost: first ? 0.02 : 0.05, status: "ok",
+      } });
+      if (first) throw new SummaryRefusal({ category: "declined", explanation: "raw text" }, "m", 0.02);
+      return "SUMMARY";
+    };
+    try {
+      const c = await svc.compact(id);
+      assert.equal(c.compaction.detail.model, "helper");
+      assert.deepEqual(c.compaction.detail.cost, { paid: 0.07, list: null, calls: 2 });
+      assert.match(c.note, /helper/);
+      assert.match(c.note, /m .*declined.*\$0\.02/);
+      assert.doesNotMatch(c.note, /raw text/);
+    } finally {
+      memory.callModel = was;
+      memory.summarizerModel = side;
+    }
+  });
+
   test("a compaction's row takes what it cost once its calls' records have finished: summed, written after the fact, said on the feed", async () => {
     const log = Object.assign(new EventEmitter(), { forChain: () => ({ records: [] }), detail: () => null });
     /** @type {any[]} */

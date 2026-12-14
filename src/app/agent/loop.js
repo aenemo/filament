@@ -2201,8 +2201,9 @@ async function loopTurn(a, ctl) {
     const unbound = unbindThinking(convo, 0);
     const after = measureConvo(c);
     notes.push(`agent: ${String(got.note || "compaction: the earlier turns gave way").replace(/^compaction: /, "")} — in the middle of this turn${together ? ", alongside its older rounds" : ", whose own steps stay whole"}${unbound ? `, ${unboundWords(unbound)} left out` : ""} (the request ≈${before.toLocaleString()} → ≈${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from there`);
-    const rounds = together ? { ...work, together } : work ? { otherFailure: work } : {};
-    emit({ type: "compaction", round, earlier: true, ...of, ...rounds, ...(got.refusal ? { refusal: got.refusal } : {}), fromTurn: Number(got.fromTurn) || 0, toTurn: Number(got.toTurn) || 0, method: String(got.method || ""), tokensBefore: before, tokensAfter: after });
+    const rounds = together ? { ...work, together, ...(work.refusal ? { roundsRefusal: work.refusal, roundsBy: work.by } : {}) } : work ? { otherFailure: work } : {};
+    if (together && work.refusal) delete rounds.refusal;
+    emit({ type: "compaction", round, earlier: true, ...of, ...rounds, ...(got.refusal ? { refusal: got.refusal, ...(got.by ? { earlierBy: got.by } : {}) } : {}), fromTurn: Number(got.fromTurn) || 0, toTurn: Number(got.toTurn) || 0, method: String(got.method || ""), tokensBefore: before, tokensAfter: after });
     return "compacted";
   };
 

@@ -4899,7 +4899,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           live.skip = null;
           if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, null);
         }
-        const failedCall = made.refusal ? { refusal: made.refusal } : {};
+        const failedCall = made.refusal ? { refusal: made.refusal, ...(made.ok && made.model ? { by: made.model } : {}) } : {};
         if (!made.ok) return { error: made.error, ...failedCall, covered: made.covered || !copyWindow(adapted, compactions).inWindow.length };
         compactions = compactionsOf(chain.id);
         // A turn that goes on after its failed try holds the try as its own work: the earlier turns give way, never it.
@@ -8419,9 +8419,16 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         j.lastAt = now();
         sayCompaction(j);
       },
-      /** The row the compaction wrote: its cost goes there once its calls' records have finished (U3-11). @param {{ ok?: boolean, id?: number | null } | null | undefined} made */
+      /** The row the compaction wrote: its cost goes there once its calls' records have finished (U3-11). @param {{ ok?: boolean, id?: number | null, refusal?: import("../../core/failure.js").SummaryRefusal["refusal"] } | null | undefined} made */
       landed: (made) => {
         if (made?.ok !== false && Number(made?.id) > 0) j.row = Number(made?.id);
+        // A live fork can be billed on the parent run, outside this job. Count each request just once.
+        for (const refusal of [made?.refusal, made?.refusal?.second]) {
+          const id = refusal?.requestId;
+          if (!id || j.calls.has(id)) continue;
+          const record = records?.detail(id);
+          j.calls.set(id, { done: true, thinking: 0, text: 0, paid: refusal.cost ?? record?.cost ?? null, list: record?.listCost ?? null });
+        }
       },
       end: () => {
         // A newer compaction of this session owns the progress now.

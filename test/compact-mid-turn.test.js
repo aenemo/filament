@@ -4,6 +4,7 @@
 // the compaction line. The owner expected it at the loop's next step. Compact now posts a `compact` steer to the
 // run; the loop takes it off the mailbox (never a note to the model) and folds the turn's older rounds at the top
 // of the next round, by the line's own machinery, the newest rounds whole.
+import { roundCompactionWords } from "../src/ui/harness/lib/labels.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -139,12 +140,13 @@ describe(`Compact during a running agent turn (${(warm ? "warm fork" : "cold tra
       assert.equal(comp.by, "brain-side");
       assert.equal(comp.refusal.model, "brain-model");
       assert.ok(comp.refusal.cost > 0);
+      assert.match(roundCompactionWords(comp), /brain-side.*brain-model declined.*reasoning_extraction.*billed/);
     } else if (declines) {
       assert.equal(forkAsks.length, warm ? 1 : 0);
       assert.doesNotMatch(r4, /DECLINED-STUB|SUMMARY-OF-EARLIER-ROUNDS/);
       for (const marker of ["MARKER-A", "MARKER-B", "MARKER-C"]) assert.ok(r4.includes(marker));
       assert.equal(comp.result, "refused");
-      assert.match(comp.error, /provider declined the summary \(reasoning_extraction\)/);
+      assert.match(comp.error, /brain-model declined the summary \(reasoning_extraction\)/);
       const billed = await shim.record(comp.refusal.requestId);
       assert.ok(billed.cost > 0);
       assert.equal(comp.refusal.cost, billed.cost);
