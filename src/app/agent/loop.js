@@ -1906,6 +1906,7 @@ async function loopTurn(a, ctl) {
   let earlierAttempts = 0;
   let refusedRounds = false;
   let failedWeight = 0;
+  let lineHeld = false;
   /** They gave way: the turn's result says where its conversation starts now (`history`). */
   let gaveWay = false;
   /** One overflow recovery per turn: a round the provider refused for size is cleared, compacted and retried once. */
@@ -2063,7 +2064,7 @@ async function loopTurn(a, ctl) {
   /** What a round's request will carry, on the lane's scale: the fixed furniture (system prompt + tool schemas,
    * constant all turn) plus the live conversation. One measure for the line, the recovery and the stamp — so
    * every judgment compares like with like. */
-  const estimateConvo = (c) => (c?.fixed || 0) + weighConvo(convo, c, weights);
+  const estimateConvo = (c, messages = convo) => (c?.fixed || 0) + weighConvo(messages, c, weights);
   /** @type {{ prefix: any[], input: number, output: number, reply: any[] } | null} */
   let counted = null;
   if (!a.resume && !a.goesOn && a.compact?.prior != null)
@@ -2110,10 +2111,18 @@ async function loopTurn(a, ctl) {
     const start = headed ? workFrom + 2 : workFrom;
     let end = convo.length - 1;
     while (end > start && convo[end]?.role !== "assistant") end--;
-    if (end <= start || c.self) return 0;
+    if (end <= start || (c.self && !refusedRounds)) return 0;
     const older = convo.slice(start, end);
-    const { messages, cleared } = clearResults(older, { tools: "all", keepRecent: 0 });
-    if (!cleared || weighConvo(messages, c, weights, convo) >= weighConvo(older, c, weights, convo)) return 0;
+    const { messages, cleared } = clearResults(older, {
+      keepRecent: 0,
+      fits: trial => {
+        const next = [...convo.slice(0, start), ...trial, ...convo.slice(end)];
+        unbindThinking(next, start + firstChange(older, trial));
+        const held = Math.round(estimateConvo(c, next) * ratio);
+        return (!c.usable || held < c.usable) && (!c.window || held <= c.window);
+      },
+    });
+    if (!cleared) return 0;
     convo.splice(start, older.length, ...messages);
     toldHere.clear();
     unbindThinking(convo, start + firstChange(older, messages));
@@ -3675,6 +3684,7 @@ async function loopTurn(a, ctl) {
     const convoTokens = comp && (comp.usable > 0 || comp.window > 0) ? measureConvo(comp) : 0;
     const over = (/** @type {number} */ n) => !!comp && ((comp.usable > 0 && n >= comp.usable) || (comp.window > 0 && n > comp.window));
     const compactRan = over(convoTokens);
+    if (!compactRan) lineHeld = false;
     if (comp && compactRan) {
       const plan = linePlan(comp, convoTokens);
       const made = await makeRoom(comp, convoTokens, "line", plan.keep, plan.earlier);
@@ -3688,13 +3698,14 @@ async function loopTurn(a, ctl) {
           notes.push(`agent: cleared ${cleared} older tool result${cleared === 1 ? "" : "s"} at the compaction line, keeping the newest round`);
           held = after;
         }
-        if (over(held)) {
+        if (over(held) && !lineHeld) {
           const fixed = (comp.fixed || 0) >= comp.usable ? "the system prompt and tools" :
             baseLen > 1 ? "the earlier history, this message and the newest work" : "this message and the newest work";
           notes.push(`agent: still at the ${comp.usable.toLocaleString()}-token compaction line after making what room was possible; ${fixed} must stay. Checking again next round.`);
           emit({ type: "compaction", round, result: "held", reason: fixed, tokensAfter: held });
         }
       }
+      lineHeld = over(held);
     }
     // A switch to another model, or through another provider: every reply's thinking was the old model's, bound to it (a
     // provider's signature, or reasoning another provider never reads), and cannot go to the new one, as earlier turns'

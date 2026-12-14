@@ -928,13 +928,13 @@ describe("the agent loop", () => {
       assert.deepEqual(under.marks, ["cleared", "cleared", "cleared"]);
       assert.ok(under.last < LINE, String(under.last));
       const pinned = await turn(0.848, 3);
-      assert.deepEqual(pinned.marks, ["held", "cleared", "held", "cleared", "held"]);
+      assert.deepEqual(pinned.marks, ["held"], "no repeated notice or loss of results when even clearing all would not fit");
       assert.equal(pinned.summaries, 0);
       assert.match(pinned.changes, /still at the 51,000-token compaction line.*newest work must stay.*Checking again next round/);
       const edge = await turn(0.848, 8);
-      assert.equal(edge.summaries, 0);
-      assert.equal(edge.marks.filter(m => m === "cleared").length, 7);
-      assert.equal(edge.marks.filter(m => m === "held").length, 8);
+      assert.deepEqual(edge.marks, ["held", "fold", "fold", "fold"]);
+      assert.equal(edge.summaries, 3);
+      assert.ok(edge.folds.every(f => f.before > WINDOW && f.after < WINDOW), "the hard window forces a fold even below the usual threshold");
       assert.ok(edge.last >= LINE && edge.last < WINDOW);
     } finally {
       await setWindow(200000);

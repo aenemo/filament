@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
-import { trajectoryProblem } from "../src/app/sessions/shapes.js";
+import { CLEARED_TEXT, trajectoryProblem } from "../src/app/sessions/shapes.js";
+import { SummaryRefusal } from "../src/core/failure.js";
 import { roundsLead, ROUNDS_LINE } from "../src/app/sessions/compaction.js";
 import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 
@@ -198,6 +199,46 @@ for (const window of [128000, 200000, 1000000]) {
     });
   }
 }
+
+for (const self of [false, true]) test("only the oldest replaceable result needed for room is cleared after a refusal" + (self ? " in a worker" : ""), async () => {
+  const tools = ["ask", "agent", "envelope", "skill", "filament_memory_search", "read", "grep", "read"];
+  const work = tools.flatMap((name, i) => [
+    { role: "assistant", content: [toolUse("t" + i, name, {})] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "t" + i, content: name + i + sizedText(1400) }] },
+  ]);
+  const events = /** @type {any[]} */ ([]);
+  const out = await runAgentTurn(args({
+    goesOn: { work, round: tools.length },
+    compact: { ...writer([]), self, usable: 20000, window: 50000, target: 10000, fixed: 20500 - estimateBodyTokens({ messages: work }),
+      summarize: async () => { throw new SummaryRefusal({ category: "declined" }, "r"); } },
+    onEvent: (e) => { if (e.type === "compaction") events.push(e); },
+  }));
+  assert.equal(out.status, "done");
+  assert.deepEqual(events.map(e => e.result), ["refused", "cleared"]);
+  assert.equal(events[1].cleared, 1);
+  assert.ok(events[1].tokensAfter < 20000);
+  for (const [i, original] of work.entries()) {
+    if (i === 11) assert.equal(out.work[i].content[0].content, CLEARED_TEXT);
+    else assert.deepEqual(out.work[i], original, "preserve " + tools[Math.floor(i / 2)]);
+  }
+});
+
+test("a clear that cannot bring the request under the line changes nothing and reports once", async () => {
+  const events = /** @type {any[]} */ ([]);
+  const bodies = /** @type {any[]} */ ([]);
+  const out = await runAgentTurn(args({
+    call: reading({ to: 8 }, bodies),
+    runHand: async () => sizedText(900),
+    compact: { ...writer([]), usable: 20000, window: 40000, target: 10000, fixed: 19600,
+      summarize: async () => { throw new SummaryRefusal({ category: "declined" }, "r"); } },
+    onEvent: (e) => { if (e.type === "compaction") events.push(e); },
+  }));
+  assert.equal(out.status, "done");
+  assert.equal(events.filter(e => e.result === "held").length, 1);
+  assert.equal(events.filter(e => e.result === "refused").length, 1);
+  assert.equal(events.filter(e => e.result === "cleared").length, 0);
+  assert.ok(!JSON.stringify(bodies).includes(CLEARED_TEXT));
+});
 
 test("a failing writer waits for a tenth of the line in new work", async () => {
   const attempts = /** @type {number[]} */ ([]);

@@ -322,12 +322,11 @@ export function dedupeResults(messages, turnOf) {
 }
 
 /**
- * The loop's overflow recovery (loop.js): a round the provider refused for size is retried once with the results of
- * compactable tools older than the newest `keepRecent` replaced by the cleared marker. Counted across the whole list,
- * newest first, so the newest work stays whole. A composition never clears.
- * @param {any[]} messages @param {{ keepRecent?: number, tools?: "compactable" | "all" }} [o]
+ * Leave the newest `keepRecent` eligible results intact. At the line, clear only enough to fit.
+ * Overflow uses the whole eligible set for its one retry.
+ * @param {any[]} messages @param {{ keepRecent?: number, fits?: (messages: any[]) => boolean }} [o]
  */
-export function clearResults(messages, { keepRecent = 5, tools = "compactable" } = {}) {
+export function clearResults(messages, { keepRecent = 5, fits } = {}) {
   const names = toolNames(messages);
   /** @type {{ mi: number, bi: number }[]} */
   const eligible = [];
@@ -336,19 +335,35 @@ export function clearResults(messages, { keepRecent = 5, tools = "compactable" }
     m.content.forEach((b, bi) => {
       if (b?.type !== "tool_result") return;
       const name = (names.get(String(b.tool_use_id)) || "").toLowerCase();
-      if ((tools === "all" || COMPACTABLE_TOOLS.includes(name)) && resultText(b) !== CLEARED_TEXT) eligible.push({ mi, bi });
+      if (!COMPACTABLE_TOOLS.includes(name) || resultText(b) === CLEARED_TEXT) return;
+      if (fits && estimateTokens(b.content) <= estimateTokens(CLEARED_TEXT)) return;
+      eligible.push({ mi, bi });
     });
   });
   const clear = eligible.slice(0, Math.max(0, eligible.length - Math.max(0, keepRecent)));
   if (!clear.length) return { messages, cleared: 0 };
-  const byMessage = new Map();
-  for (const c of clear) (byMessage.get(c.mi) || byMessage.set(c.mi, new Set()).get(c.mi)).add(c.bi);
-  const out = messages.map((m, mi) => {
-    const set = byMessage.get(mi);
-    if (!set) return m;
-    return { ...m, content: m.content.map((b, bi) => (set.has(bi) ? { ...b, content: CLEARED_TEXT } : b)) };
-  });
-  return { messages: out, cleared: clear.length };
+  const take = (/** @type {number} */ n) => {
+    const out = messages.slice();
+    for (const { mi, bi } of clear.slice(0, n)) {
+      if (out[mi] === messages[mi]) out[mi] = { ...messages[mi], content: messages[mi].content.slice() };
+      out[mi].content[bi] = { ...out[mi].content[bi], content: CLEARED_TEXT };
+    }
+    return out;
+  };
+  let hi = clear.length;
+  let out = take(hi);
+  if (fits) {
+    if (!fits(out)) return { messages, cleared: 0 };
+    // Find the shortest oldest-first prefix that makes room.
+    let lo = 0;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      const trial = take(mid);
+      if (fits(trial)) { hi = mid; out = trial; }
+      else lo = mid;
+    }
+  }
+  return { messages: out, cleared: hi };
 }
 
 /**

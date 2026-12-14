@@ -8968,9 +8968,10 @@ If the writer sends no data for 90 seconds, Filament stops that call. A failed c
 chance from the transcript. If the provider declines a summary, Filament stops trying that summary, discards
 any partial reply and records the reason and any known charge. An automatic fold can still make room locally.
 
-If no summary is available or too little has changed for another one, Filament clears
-older tool results when that frees room. The newest round stays intact. If the request still reaches the line,
-the transcript explains why and the loop checks again before the next round. The model's window is the hard limit.
+If no summary is available or too little has changed for another one, Filament clears only enough older results
+from repeatable tools to get below the line, oldest first. Your answers, agent reports, letters, skills and the
+newest round stay intact. If clearing cannot get below the line, Filament leaves the results alone, says so once
+and checks again before the next round. The model's window is the hard limit.
 `filament chat` reports these changes on stderr so the reply stays usable on stdout.
 
 The composer holds small **instruments**, each a live figure that opens a popover with the details:
