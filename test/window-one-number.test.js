@@ -8,11 +8,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { heldFigure, recordHeld, factsHeld, factsAfterCompaction, windowFacts, contextWidget } from "../src/ui/harness/widgets/context.js";
-import { lastReplySpeed, meterTurnOf } from "../src/ui/harness/conversation/history.js";
+import * as history from "../src/ui/harness/conversation/history.js";
+import * as context from "../src/ui/harness/widgets/context.js";
+import { lift } from "./helpers/app-lift.js";
 import { chatCommandOf } from "../src/app/commands/recognize.js";
 import { fakeH, fakeDrawIn, textOf } from "./helpers/fake-dom.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+
+const { heldFigure, recordHeld, factsHeld, factsAfterCompaction, windowFacts, contextWidget } = context;
+const { lastReplySpeed, meterTurnOf } = history;
 
 // (fails before: yes — a record that measured nothing was the figure: 0, "known")
 test("a record that measured nothing is no figure: the facts stand, else the estimate", () => {
@@ -52,6 +56,109 @@ test("the meter's turn is the newest that measured something; one the page canno
 });
 
 // (fails before: yes — none of it existed; the meter kept the last request's figure through a compaction)
+test("a newer compaction outranks a receipt until a turn measures again", () => {
+  const done = { n: 9, status: "done", facts: { held: 90_000 }, boundariesAfter: /** @type {any[]} */ ([]) };
+  const row = { type: "compaction", id: 4, afterTurn: 9, method: "summary", detail: { after: 32_000, exact: false } };
+  const live = { n: 10, status: "streaming", boundaries: [row] };
+  const turns = [done, live];
+  const picked = () => history.meterCompactionOf(turns, meterTurnOf(turns, t => factsHeld(t.facts)));
+  assert.equal(picked(), row);
+  const fold = { ...row, id: 5, method: "fold", detail: { after: 25_000, exact: true } };
+  done.boundariesAfter.push(fold, { ...row, id: 7, detail: { copy: true, after: 3 } }, { ...row, id: 8, method: "own", detail: { during: 9, after: 4 } });
+  assert.equal(picked(), fold, "later copy-only records never took over the session");
+  history.afterCompactionUndo(turns, 5, 4);
+  assert.equal(picked(), row);
+  Object.assign(live, { status: "done", facts: { held: 33_000 } });
+  assert.equal(picked(), null, "the next measured turn stands");
+  live.rewound = true;
+  done.boundariesAfter.push(row);
+  assert.equal(picked(), row, "a rewound turn cannot replace a measured row");
+  done.boundariesAfter.pop();
+  live.rewound = false;
+  Object.assign(live, { status: "stopped", facts: { held: 0 } });
+  assert.equal(picked(), row, "a stop with no count keeps the after figure");
+  history.afterCompactionUndo(turns, 4, null);
+  assert.equal(picked(), null);
+  const partial = { ...row, id: 10, kind: "autofit", afterTurn: 3, at: 50 };
+  done.startedAt = 20;
+  done.endedAt = 30;
+  done.boundariesAfter.push(partial);
+  assert.equal(picked(), partial, "autofit can cover only a prefix but measures the whole chat");
+  partial.at = 10;
+  assert.equal(picked(), null);
+});
+
+test("a compaction count on the feed arrives before its full response, without losing text or restoring Undo", () => {
+  const t = { n: 1, status: "done", boundariesAfter: [] };
+  const chat = { turns: [t] };
+  const { placeCompaction } = lift(["placeCompaction", "undoOnlyOn"], {
+    ...history, state: { currentId: "c" }, chatOf: () => chat, transcript: { drawBoundaries() {} }, bustPreview() {},
+  });
+  const row = { type: "compaction", id: 7, method: "summary", afterTurn: 1, detail: { after: 12500 }, undoable: true };
+  placeCompaction(chat, { ...row, partial: true });
+  assert.equal(history.meterCompactionOf(chat.turns, t).detail.after, 12500);
+  history.afterCompactionCost(chat.turns, 7, { calls: 1, paid: null, list: null });
+  history.undoEnded(chat.turns);
+  placeCompaction(chat, { ...row, text: "Summary" });
+  placeCompaction(chat, { ...row, partial: true });
+  assert.equal(t.boundariesAfter.length, 1);
+  const [b] = t.boundariesAfter;
+  assert.deepEqual([b.text, b.detail.cost.calls, b.undoable], ["Summary", 1, false]);
+  const read = [{ n: 1, status: "done" }];
+  for (const heard of chat.rowsHeard) history.afterCompactionPlaced(read, heard.row);
+  assert.equal(read[0].boundariesAfter[0].text, "Summary", "a transcript requested before the response cannot lose the text");
+});
+
+test("the Compact response wins before a queued turn starts and a late preview cannot undo it", async () => {
+  const row = { type: "compaction", id: 3, afterTurn: 1, method: "summary", detail: { after: 24_000, exact: false } };
+  const done = { n: 1, status: "done", rec: { tokens: { input: 85_000 } }, boundariesAfter: /** @type {any[]} */ ([]) };
+  /** @type {{ live: { meter?: { tokens: number } } | null, [key: string]: any }} */
+  const chat = { chainId: "c", turns: [done], live: null, view: { settings: { window: { tokens: 100_000 }, flat: { "context.compaction.thresholdPercent": 85 } } } };
+  const figures = {};
+  const composer = {
+    setFacts: facts => Object.assign(figures, { facts, liveHeld: 0 }),
+    setRecord: rec => Object.assign(figures, { rec, liveHeld: 0 }),
+    setLiveHeld: tokens => { figures.liveHeld = tokens; },
+    setCall() {}, setUsedAt() {}, setLiveOut() {}, setRunWindow() {},
+  };
+  const previews = [];
+  const { paintMeter, compactAsk, compactionUndone } = lift([
+    "paintMeter", "meterRecords", "meterBack", "compactAsk", "placeCompaction", "undoOnlyOn", "compactionUndone",
+    "previewKeyOf", "previewCache", "bustPreview",
+  ], {
+    ...history, ...context, composer, state: { currentId: "c" }, chatOf: () => chat, sessionChat: () => chat,
+    opening: new WeakSet(), POPPED: "", plainPreview: () => new Promise(resolve => previews.push(resolve)),
+    api: async () => ({ boundary: row, compaction: row }), widgets: { paint() {} }, transcript: { drawBoundaries() {} },
+    compactionFacts: () => "", compactionWords: () => "", toast() {}, repaintContextHow() {},
+  });
+  const held = () => heldFigure(figures).tokens;
+  paintMeter(chat);
+  assert.equal(held(), 85_000);
+  assert.equal(await compactAsk(chat, { sending: true }), true);
+  assert.equal(held(), 24_000, "without awaiting the next dry composition");
+  assert.deepEqual([figures.facts.context.window, figures.facts.context.usable, figures.facts.context.verdict, figures.facts.context.estimated], [100_000, 85_000, null, true]);
+  chat.live = {};
+  paintMeter(chat);
+  previews[0]({ current: { compactedSince: true, whole: 70_000 } });
+  await Promise.resolve();
+  assert.equal(held(), 24_000, "a turn is live without a first receipt");
+  chat.live.meter = { tokens: 25_000 };
+  paintMeter(chat);
+  assert.equal(held(), 25_000, "a late notification cannot erase a live count");
+  chat.live = null;
+  compactionUndone(chat, 3, null);
+  previews[1]({ current: { compactedSince: true, whole: 24_000 } });
+  await Promise.resolve();
+  assert.equal(held(), 85_000, "an answer requested before Undo no longer owns the meter");
+  done.boundariesAfter.push({ ...row, id: 4, method: "own", detail: {} });
+  paintMeter(chat);
+  assert.ok(figures.facts.unsaid && !figures.rec, "the agent gave no after count");
+  done.boundariesAfter[0].detail.after = 22000;
+  paintMeter(chat);
+  assert.equal(held(), 22000);
+  assert.equal(figures.facts.context.source, "agent");
+});
+
 test("after a compaction the meter reads the server's measure of the next request: exact, with no stale verdict", () => {
   assert.equal(factsAfterCompaction({ compactedSince: false, whole: 900 }), null, "nothing compacted since the last turn: its request stands");
   assert.equal(factsAfterCompaction(null), null);

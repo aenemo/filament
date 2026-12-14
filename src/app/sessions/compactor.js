@@ -680,7 +680,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       const r = readingOf(w, isSide(w));
       const by = { model: w.model, ...(w.agent ? { agentWriter: true } : {}) };
       if (r.reads === "instant")
-        return { after: foldAfter, exact: true, headTurns: inWindow.length, turns: foldTargets.length, earlier: folded.earlier, ...by, fork: false, reads: r.reads, transcriptTokens: source.fold().tokens, slices: 0, sliceBudget: r.sliceBudget, calls: 0, cost: 0, listCost: 0, aboutMs: null, possible: true };
+        return { after: foldAfter, exact: !agentCopy, headTurns: inWindow.length, turns: foldTargets.length, earlier: folded.earlier, ...by, fork: false, reads: r.reads, transcriptTokens: source.fold().tokens, slices: 0, sliceBudget: r.sliceBudget, calls: 0, cost: 0, listCost: 0, aboutMs: null, possible: true };
       const priced = w.fork ? pricedOf(cfg, w.model, { cacheRead: r.tokens, cacheWrite: FORK_INSTRUCTION_TOKENS, output }) : pricedOf(cfg, w.model, { input: r.tokens, output });
       return {
         after: summaryAfter,
@@ -721,7 +721,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       // yet (a summary) — the preview says ≈ for those.
       fold: {
         after: foldAfter,
-        exact: true,
+        exact: !agentCopy,
         turns: foldTargets.length,
         earlier: folded.earlier,
         calls: 0,
@@ -1020,7 +1020,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     }
     const after = weighed ?? est.after;
     // What a coding agent holds (`held`) is not Filament's composition: there the figure stays an estimate.
-    const exact = weighed != null && !(Number(held) > 0);
+    const exact = weighed != null && !work.folded && !(Number(held) > 0);
     const { id } = a.addCompaction(chain.id, { fromTurn, toTurn, summaryText: w.text, kind, window: "harness", method: m, detail: { before: p.now, after, exact, model: w.model, how: w.how, ...failedCall, ...(w.calls ? { calls: w.calls } : {}), ...(w.folded ? { folded: true } : {}), ms: Math.max(0, now() - began) }, attached: back?.text ? back : null });
     // What is still open, as the block after it says it, is what the agent reads from now on.
     stillOpen?.told(chain.id);

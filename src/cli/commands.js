@@ -867,7 +867,7 @@ export const COMMANDS = [
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
       "filament chats show <id>           check an active chat’s project, folder and move receipt",
       "filament chats tools <id> [turn]   inspect saved tool outcomes in a turn (latest by default), without inputs or output",
-      "filament chats context <id> [retry]  show the summary writer, calls and price, or let the same model try again at the next compaction",
+      "filament chats context <id> [retry]  show the count after compaction, writer, calls and price, or let the same model try again at the next compaction",
       "filament chats recovery <id>       check the latest interruption or continuation and its original agent",
       "filament chats projects            list registered projects by id, name and folder",
       "filament chats stop <id> [--force] stops the turn that runs there, as its Stop does (--force: Force stop)",
@@ -900,8 +900,15 @@ export const COMMANDS = [
           if (!json(r, done)) r.out("The same model can write summaries again.");
           return;
         }
-        const plan = (await client.get(at + "/compose?dry=1&compaction=1")).compaction;
-        if (json(r, { id, compaction: plan || null })) return;
+        const { compaction: plan, current } = await client.get(at + "/compose?dry=1&compaction=1");
+        const after = current?.compactedSince ? {
+          tokens: (current.agentHeld ? current.agentHeld.held : current.whole) || null,
+          estimated: current.agentHeld === null,
+        } : null;
+        if (json(r, { id, compaction: plan || null, ...(after ? { after } : {}) })) return;
+        if (after) r.out(after.tokens
+          ? `After compaction, ${after.estimated ? "about " : ""}${after.tokens.toLocaleString("en-US")} tokens.`
+          : "After compaction, the coding agent did not report a count.");
         if (!plan) return void r.out("The coding agent manages this chat's context.");
         const w = plan.writers;
         const summary = plan.methods?.summary;

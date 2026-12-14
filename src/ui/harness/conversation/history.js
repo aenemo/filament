@@ -286,6 +286,20 @@ export function holdsRow(turns, b) {
   return turns.some((t) => [...(t.boundaries || []), ...(t.boundariesAfter || [])].some((x) => sameRow(x, b)));
 }
 
+// The feed can beat the response. A send or a cost receipt between the two still stands.
+/** @param {any[]} turns @param {any} row */
+export function completeCompaction(turns, row) {
+  if (row.partial) return null;
+  for (const t of turns) {
+    const placed = [...(t.boundaries || []), ...(t.boundariesAfter || [])].find(b => b.partial && sameRow(b, row));
+    if (!placed) continue;
+    Object.assign(placed, row, { detail: { ...placed.detail, ...row.detail }, undoable: placed.undoable });
+    delete placed.partial;
+    return t;
+  }
+  return null;
+}
+
 /**
  * The compaction rows a turn that just ended places at once, from the transcript's newest rows (`row`, the turn's own):
  * a command's, written inside its own turn (`/compact`, `/autofit` — HarnessV3-Launch RD-D4), with the Undo the server
@@ -407,7 +421,10 @@ export function afterCompactionPlaced(turns, row, { asRead = false } = {}) {
   const changed = new Set();
   const newest = !row.detail?.copy && !newerCompaction(turns, row.id);
   const copy = { ...row, ...(newest || !row.undoable ? {} : { undoable: false }) };
-  if (!holdsRow(turns, row)) {
+  if (holdsRow(turns, row)) {
+    const home = completeCompaction(turns, row);
+    if (home) return [home];
+  } else {
     const home = asRead ? placeBoundary(turns, copy) : turnNumbered(turns, row.afterTurn);
     if (home && !asRead) home.boundariesAfter = [...(home.boundariesAfter || []), copy];
     if (home) changed.add(home);
@@ -985,8 +1002,24 @@ export function lastReplySpeed(turns, upstream) {
  * @returns {any | null}
  */
 export function meterTurnOf(turns, heldOf) {
-  const finished = (/** @type {any} */ t) => !t.command && !unsent(t) && !["streaming", "open", "paused"].includes(t.status);
+  const finished = (/** @type {any} */ t) => !t.rewound && !t.command && !unsent(t) && !["streaming", "open", "paused"].includes(t.status);
   return [...(turns || [])].reverse().find((t) => finished(t) && (t.rec || t.facts || t.requestId) && heldOf(t) !== 0) || null;
+}
+
+/** @param {any[]} turns @param {any} newest */
+export function meterCompactionOf(turns, newest) {
+  let found = null;
+  for (const t of turns || []) {
+    if (t.rewound) continue;
+    for (const rows of [t.boundariesAfter, t.boundaries]) for (const row of rows || []) {
+      if (row.type !== "compaction" || row.detail?.copy || Number(row.detail?.during) > 0) continue;
+      // /autofit measures the next request but puts its row at the end of the prefix it shortened.
+      const prefix = row.kind === "autofit" && Number(row.at) > Number(newest?.endedAt || newest?.startedAt);
+      if (newest && !prefix && !(Number(row.afterTurn) >= Number(newest.n))) continue;
+      if (!found || Number(row.id) > Number(found.id)) found = row;
+    }
+  }
+  return found;
 }
 
 /**

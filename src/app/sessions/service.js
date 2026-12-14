@@ -6899,6 +6899,14 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    */
   const boundaryText = (text) => (text ? { text: String(text).slice(0, 4000) } : {});
 
+  // The feed carries the count before a queued turn can start. Only the session response carries the summary.
+  /** @param {string} chainId @param {any} row @param {any} text */
+  const landedBoundary = (chainId, row, text) => {
+    const { before, after, exact } = row.detail || {};
+    publish?.(chainId, { type: "compaction-landed", boundary: { ...row, detail: { before, after, exact }, partial: true } });
+    return { ...row, ...boundaryText(text) };
+  };
+
   /**
    * The settings rows between a chat's turns (HarnessV3-Views V6-10): one where a turn started on settings the turn before
    * it did not, with what moved between the two (`attachSettingsChanges`). A change of the chat's model or effort the
@@ -7921,7 +7929,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         try {
           /** @type {Parameters<typeof compactor.run>[0]} */
           const ours = {
-            chain, doc: eff, turns: adaptForCompose(completed, eff, chain, compactions), compactions, sessionModel: inner, window: at?.window ?? window, measure: w.measure, trigger: "manual", method, signal: stop,
+            chain, doc: eff, turns: adaptForCompose(completed, eff, chain, compactions, { loop: !agentUp }), compactions, sessionModel: inner, window: at?.window ?? window, measure: w.measure, trigger: "manual", method, signal: stop,
             transfer: pass?.transfer,
             guard: () =>
               heldByOther(chain, within) ? "a turn started while the compaction ran; nothing was written — compact when it ends"
@@ -7958,7 +7966,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const past = left?.why === "own" ? `; it still holds ${left.held.toLocaleString()} tokens, past the ${left.usable.toLocaleString()}-token compaction line, so your next message starts a fresh agent session from Filament's copy` : "";
       const said = made.note + past;
       const note = agentFailed ? `${said} — ${agentFailed}, so Filament made room on its copy instead` : said;
-      return { ok: true, compaction: done, note, learning: made.learning, boundary: { type: "compaction", id: made.id, afterTurn: made.toTurn, fromTurn: made.fromTurn, toTurn: made.toTurn, kind: made.kind, method: made.method, chars: made.chars, detail, undoable: true, ...boundaryText(row?.text) } };
+      return { ok: true, compaction: done, note, learning: made.learning, boundary: landedBoundary(chain.id, { type: "compaction", ...done, afterTurn: made.toTurn, at: row?.created_at || now(), undoable: true }, row?.text) };
     } finally {
       stopper.done();
       release();
@@ -8696,14 +8704,14 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (heldByOther(chain, within)) throw refusal(409, "a turn started while /autofit summarized; nothing was written — run it again when the turn ends");
       if (askingNow(chain.id)) throw refusal(409, "a question was asked while /autofit summarized; nothing was written — answer it first, then run it again");
       // How long the fit took to write (HarnessV4_Tasks U3-5): every summary of its cut, and their weighing.
-      const detail = { before: nowTokens, after, exact: true, model: writer.model, how, ms: Math.max(0, now() - began) };
+      const detail = { before: nowTokens, after, exact: !folded, model: writer.model, how, ms: Math.max(0, now() - began) };
       const row = archive().addCompaction(chain.id, { fromTurn, toTurn: upTo, summaryText: text, kind: "autofit", window: "harness", method: "summary", detail, attached: back.text ? back : null });
       stillOpen?.told(chain.id);
       progress.landed(row);
       // The turns it stands for are learned now (HarnessV3-Memory M7-D27), as after every compaction a window adopts.
       const learning = memory?.compacted ? memory.compacted(chain.id, { door: "autofit" }) : null;
       ops.record("compaction", `session ${chain.id}: turns ${fromTurn}–${upTo} compacted by /autofit`, { sub: "autofit", detail: { chainId: chain.id, fromTurn, toTurn: upTo, chars: text.length, model: writer.model, method: "summary", ...learningDetail(learning) }, ref: { chainId: chain.id } });
-      const folded = `${turnsWord(headTo + 1, upTo)}${headRow ? ` (with the summary of ${turnsWord(fromTurn, headTo)})` : ""}`;
+      const covered = `${turnsWord(headTo + 1, upTo)}${headRow ? ` (with the summary of ${turnsWord(fromTurn, headTo)})` : ""}`;
       return {
         ok: true,
         action: "compacted",
@@ -8712,8 +8720,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         compaction: { id: row.id, fromTurn, toTurn: upTo, chars: text.length, kind: "autofit", method: "summary" },
         // A typed /autofit answers inside its own turn, so there is no later message yet — but that turn is running:
         // the page learns whether it can be undone from the transcript, not from here.
-        boundary: { type: "compaction", id: row.id, afterTurn: upTo, fromTurn, toTurn: upTo, kind: "autofit", method: "summary", chars: text.length, detail, ...boundaryText(text) },
-        note: `compacted ${folded} into one summary: the next request weighs ~${weighs(after)} of the ${fmt(windowTokens)}-token window (line ${fmt(usable)}), ${after > target ? `still over the ${pct}-of-the-line target (${fmt(target)}) — run /autofit again, or fold the earlier turns from the compaction card (/compaction)` : `under the ${pct}-of-the-line target (${fmt(target)})`}${learningWords(learning)}.`,
+        boundary: landedBoundary(chain.id, { type: "compaction", id: row.id, afterTurn: upTo, fromTurn, toTurn: upTo, kind: "autofit", method: "summary", chars: text.length, detail, at: now() }, text),
+        note: `compacted ${covered} into one summary: the next request weighs ~${weighs(after)} of the ${fmt(windowTokens)}-token window (line ${fmt(usable)}), ${after > target ? `still over the ${pct}-of-the-line target (${fmt(target)}) — run /autofit again, or fold the earlier turns from the compaction card (/compaction)` : `under the ${pct}-of-the-line target (${fmt(target)})`}${learningWords(learning)}.`,
         learning,
       };
     } catch (/** @type {any} */ e) {
@@ -8782,9 +8790,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const modelName = String(eff.model?.name || chain.model || "").trim();
     const inner = parseAgentModel(modelName)?.model || modelName;
     const window = (inner && sessionWindowFor(cfg, inner, eff.model?.window).tokens) || null;
-    const goalTokens = weighGoal(chain, !!agentSessionOf(cfg, inner));
     return async (/** @type {any} */ doc, /** @type {Formed | null} */ seed, withPrompt = false) => {
-      const c = await composeKept({ turns: adaptForCompose(turns, doc, chain, compactions, { loop: !agentSessionOf(cfg, inner) }), compactions, settings: doc, ...(seed || recallOf(cfg, modelName)), newUser: probe, model: modelName || "preview", window, factor: calibFactorFor(cfg, inner), media: mediaWeights(cfg, inner), fixed, goalTokens });
+      const w = measuredCompose(chain, doc, { seed, newUser: probe, model: modelName || "preview", calib: inner, window, fixed });
+      const c = await w.compose(adaptForCompose(turns, doc, chain, compactions, { loop: !agentSessionOf(cfg, inner) }), compactions);
       const r = c.report;
       return {
         ...(withPrompt ? { prompt: {
@@ -8881,7 +8889,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // A client's chat has no plan: its client owns the history and compacts it, on its own model.
     if (compaction && chain.meta?.native) {
       const w = measuredCompose(chain, eff, { seed: seedOf(eff, settings, agentUp), newUser: probe, model: modelName || "preview", calib: inner, window, fixed });
-      plan = { native: true, ...(await compactor.plan({ chain, doc: eff, turns: adaptForCompose(completed, eff, chain, compactions), compactions, sessionModel: inner, window: at?.window ?? window, measure: w.measure, root: loopRootOf(chain), ...(at ? { held: at.held } : {}) })) };
+      plan = { native: true, ...(await compactor.plan({ chain, doc: eff, turns: adaptForCompose(completed, eff, chain, compactions, { loop: !agentUp }), compactions, sessionModel: inner, window: at?.window ?? window, measure: w.measure, root: loopRootOf(chain), ...(at ? { held: at.held } : {}) })) };
       if (agentUp && !pending) plan.agent = agentPlan(eff, at, { upstream: agentUp, chainId: chain.id, cwd: cwdOf(chain), base: basesOf(compactions, completed).of(agentUp) }, inner, ownShareOf(completed, agentUp, cwdOf(chain), placeOfName(cfg, inner)?.sent || inner));
     }
     return {
@@ -9415,12 +9423,23 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       adoptCopy(chain.id, forkId);
       memory.assertPrivacy(forkId);
       const inherited = modelTurns(forkId);
-      if (transcriptMode === "folds" && inherited.length)
-        applied.shaped = a.compactTurns(forkId, { turnIds: inherited.map((t) => t.turnId), shape: "fold", kind: "fork", method: "fold", fromTurn: inherited[0].n, toTurn: inherited[inherited.length - 1].n, window: "harness", detail: { model: null, how: "local" } }).marked;
+      let mark;
+      if (transcriptMode === "folds" && inherited.length) {
+        mark = a.compactTurns(forkId, { turnIds: inherited.map((t) => t.turnId), shape: "fold", kind: "fork", method: "fold", fromTurn: inherited[0].n, toTurn: inherited[inherited.length - 1].n, window: "harness", detail: { model: null, how: "local" } });
+        applied.shaped = mark.marked;
+      }
       if (transcriptMode === "brief" && brief) {
         const toTurn = inherited.length ? inherited[inherited.length - 1].n : n;
-        a.addCompaction(forkId, { fromTurn: 1, toTurn, summaryText: brief.text, kind: "brief", window: "harness", method: "summary", detail: { model: brief.model, how: brief.how } });
+        mark = a.addCompaction(forkId, { fromTurn: 1, toTurn, summaryText: brief.text, kind: "brief", window: "harness", method: "summary", detail: { model: brief.model, how: brief.how } });
         applied.brief = { chars: brief.text.length };
+      }
+      if (mark) {
+        try {
+          const { current } = await preview(forkId);
+          a.mergeCompactionDetail(mark.id, { after: current.whole, exact: !("agentHeld" in current) });
+        } catch {
+          log("warn", `sessions: fork ${forkId} was created but its context count could not be saved`);
+        }
       }
       if (transcriptMode !== "ditto" || resultsMode)
         ops.record("archive", `session ${forkId}: forked from ${chain.id} at turn ${n} as ${transcriptMode}${resultsMode ? `, results ${resultsMode}` : ""}`, {

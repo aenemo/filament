@@ -14,7 +14,7 @@ import { defaultConfig } from "../src/config.js";
 import { detectOverflow } from "../src/core/autofit.js";
 import { clearResults } from "../src/app/sessions/shapes.js";
 import { houseAuth } from "../src/services/house.js";
-import { fakeUpstream, anthropicReply, startApp, TEST_ENVIRONMENT } from "./helpers/app.js";
+import { anthropicReply, startApp, TEST_ENVIRONMENT } from "./helpers/app.js";
 import { until, readEvents } from "./helpers/wait.js";
 import { parseAutofitCommand } from "../src/app/commands/parse.js";
 import { COMPACTION_SYSTEM } from "../src/app/sessions/compaction.js";
@@ -193,7 +193,7 @@ describe("/autofit — the manual fit", () => {
   /** While set, the upstream answers as heavily as it answers its first call: a session that needs a fit. */
   let heavy = false;
   before(async () => {
-    up = await fakeUpstream(async (call) => {
+    up = await countedUpstream(async (call) => {
       if (held) await held;
       return anthropicReply("", { model: call.body?.model || "m-1", stop: "end_turn", blocks: [{ type: "text", text: up.received.length <= 1 || heavy ? "HEAVY TURN ONE. " + "detail ".repeat(1600) : "light." }], usage: { input_tokens: 5, output_tokens: 3 } });
     });
@@ -260,6 +260,9 @@ describe("/autofit — the manual fit", () => {
     assert.equal(said.at(-1), null);
     assert.equal(done.action, "compacted", done.note);
     assert.equal(done.compaction.kind, "autofit");
+    const landed = feed.events.find(e => e.data?.type === "compaction-landed" && e.data.chainId === id);
+    assert.equal(landed?.data.boundary.detail.after, done.after);
+    assert.ok(!landed.data.boundary.text);
     assert.equal(done.compaction.method, "summary", "a fit is a summary of its cut (HarnessV3-Compaction §5)");
     assert.equal(done.compaction.fromTurn, 1, "the fit starts at the front");
     assert.ok(done.compaction.toTurn < 3, "the SMALLEST prefix — not every turn");
@@ -398,7 +401,7 @@ describe("/autofit learns what it compacted", () => {
   /** What each learning call was given to read. @type {string[]} */
   const learned = [];
   before(async () => {
-    up = await fakeUpstream(async (call) => {
+    up = await countedUpstream(async (call) => {
       const model = call.body?.model || "m-1";
       if (JSON.stringify(call.body?.system ?? "").includes(LEARN_PROMPT.slice(0, 60))) {
         learned.push([].concat(call.body.messages[0].content).map((b) => (typeof b === "string" ? b : b.text)).join(""));
@@ -450,7 +453,7 @@ describe("/autofit learns what it compacted", () => {
 describe("/autofit deepens once, and writes once", () => {
   let shim, up, sized;
   before(async () => {
-    up = await fakeUpstream(async (call) => {
+    up = await countedUpstream(async (call) => {
       const last = [...(call.body?.messages || [])].reverse().find((m) => m.role === "user");
       const said = typeof last?.content === "string" ? last.content : (last?.content || []).map((b) => b?.text || "").join("");
       // ~3,500, ~1,500 and a few tokens of reply (the estimator reads a "detail " as ~1.5 tokens); every summary
@@ -500,7 +503,7 @@ describe("/autofit deepens once, and writes once", () => {
 describe("/autofit brings back the files its summary stands for", () => {
   let shim, up, sized;
   before(async () => {
-    up = await fakeUpstream(async (call) => {
+    up = await countedUpstream(async (call) => {
       const model = call.body?.model || "m-1";
       if (isSummaryCall(call)) return anthropicReply("The user had notes.txt read; the answer ran long.", { model });
       const last = (call.body?.messages || []).at(-1);
@@ -717,7 +720,7 @@ describe("a compaction write is exclusive", () => {
    * summarizes fails at the deadline and says so, where a bare wait hung the file. */
   let summaries = 0;
   before(async () => {
-    up = await fakeUpstream(async (call) => {
+    up = await countedUpstream(async (call) => {
       const last = [...(call.body?.messages || [])].reverse().find((m) => m.role === "user");
       const said = typeof last?.content === "string" ? last.content : (last?.content || []).map((b) => b?.text || "").join("");
       let text = "light.";

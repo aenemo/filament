@@ -48,7 +48,7 @@ import { callOf } from "./widgets/cache.js";
 import { rowsAhead } from "./widgets/runs-on.js";
 import { NOT_STARTED } from "./lib/setting-intents.js";
 import { createModelSelect, firstModel, machinesOf } from "./composer/model.js";
-import { recordHeld, factsHeld, factsAfterCompaction, factsOfFreshStart, windowFace, windowFacts } from "./widgets/context.js";
+import { recordHeld, factsHeld, factsAfterCompaction, factsAfterBoundary, factsOfFreshStart, windowFace, windowFacts } from "./widgets/context.js";
 import { group, row, tok, usd } from "./widgets/kit.js";
 import { NAMED_MS, createSidebar } from "./sidebar.js";
 import { createPaneHost } from "./panes/pane-host.js";
@@ -132,7 +132,7 @@ import { prefs } from "./prefs.js";
 import { createInspectorCallbacks } from "./context-callbacks.js";
 import { openDryRun } from "./panes/inspector/inspector.js";
 import { chatActions, createCommandCenter } from "./command-center.js";
-import { transcriptTurns, takeAccountReceipt, reviewsMoved, withReadWork, mergedTurns, meterTurnOf, lastReplySpeed, placeBoundary, holdsRow, carryMarks, afterCompactionUndo, afterCompactionPlaced, newerCompaction, undoEnded, afterCompactionCost, withoutMove, withCopy, runningOn, endedOn, unsent, stoppedToAsk, heldInRow, forkable, nextNumber, renumbered, turnNumbered, newestOnRecord } from "./conversation/history.js";
+import { transcriptTurns, takeAccountReceipt, reviewsMoved, withReadWork, mergedTurns, meterTurnOf, meterCompactionOf, lastReplySpeed, placeBoundary, holdsRow, carryMarks, afterCompactionUndo, afterCompactionPlaced, completeCompaction, newerCompaction, undoEnded, afterCompactionCost, withoutMove, withCopy, runningOn, endedOn, unsent, stoppedToAsk, heldInRow, forkable, nextNumber, renumbered, turnNumbered, newestOnRecord } from "./conversation/history.js";
 import { createFind } from "./find.js";
 import { matchShortcut } from "./shortcuts.js";
 import { chipActions } from "./conversation/tools/layout.js";
@@ -5692,14 +5692,16 @@ function keptOfTurn(from, to) {
 function paintMeter(chat) {
   const recOf = (/** @type {any} */ t) => t.rec || meterRecords.get(t) || null;
   const newest = meterTurnOf(chat.turns, (t) => (recOf(t) ? recordHeld(recOf(t), t.rec ? t.reply?.usage : null) : t.facts ? factsHeld(t.facts) : null));
-  const rec = newest ? recOf(newest) : null;
-  composer.setFacts(newest?.facts || null);
+  const landed = factsAfterBoundary(meterCompactionOf(chat.turns, newest), chat.view);
+  const rec = !landed && newest ? recOf(newest) : null;
+  composer.setFacts(landed || newest?.facts || null);
   composer.setRecord(rec, rec && newest.rec ? newest.reply?.usage || null : null);
   composer.setCall(chat.lastCall || null);
   composer.setUsedAt(chat.live?.usedAt || null);
+  if (chat.live) meterBack(chat.live);
   // A popped pane's window shows no composer, so no meter: it reads nothing for one.
   if (POPPED) return;
-  if (newest && !rec && newest.requestId && !meterRecords.has(newest)) {
+  if (!landed && newest && !rec && newest.requestId && !meterRecords.has(newest)) {
     meterRecords.set(newest, null);
     api(`/requests/${encodeURIComponent(newest.requestId)}`)
       .then((r) => {
@@ -5713,11 +5715,12 @@ function paintMeter(chat) {
   // (a long chat's plan took over a minute to weigh, for a meter that never reads it). A chat whose transcript has not
   // landed is weighed once it has: a preview asked before is for a state the chat is not in once its turns are read.
   if (chat.live || opening.has(chat) || sessionChat() !== chat) return;
+  const key = previewKeyOf(chat);
   plainPreview()
     .then((p) => {
       // …or, after a switch into a coding agent that holds none of the chat, Filament's copy (U3-10).
       const after = factsAfterCompaction(p?.current) || factsOfFreshStart(p?.current);
-      if (!after || chat.live || chatOf(state.currentId) !== chat) return;
+      if (!after || chat.live || chatOf(state.currentId) !== chat || previewKeyOf(chat) !== key) return;
       composer.setRecord(null, null);
       composer.setFacts(after);
     })
@@ -6127,9 +6130,10 @@ onBus((msg) => {
   if (!chat) return;
   const open = chatOf(state.currentId) === chat;
   if (msg.error) return void (open && toast(String(msg.error), "err"));
-  if (!msg.boundary) return;
-  placeCompaction(chat, msg.boundary);
+  if (!msg.boundary || !placeCompaction(chat, msg.boundary)) return;
   if (!open) return;
+  paintMeter(chat);
+  if (msg.boundary.partial && !chat.compactAsked && !chat.live) hydrate(chat).catch(() => {});
   widgets.paint();
   repaintContextHow(true);
 });
@@ -7322,7 +7326,15 @@ function placeCompaction(chat, boundary) {
   bustPreview();
   // A read that landed first — as the turn finished, another page's turn followed, the feed back — holds it already,
   // with its Undo as the server gave it; one an Undo was heard for, here or in another tab, stays gone.
-  if (holdsRow(chat.turns, boundary) || chat.undoneIds?.has(Number(boundary.id))) return;
+  if (chat.undoneIds?.has(Number(boundary.id))) return;
+  if (holdsRow(chat.turns, boundary)) {
+    if (boundary.partial) return;
+    const home = completeCompaction(chat.turns, boundary);
+    if (!home) return;
+    (chat.rowsHeard ||= []).push({ at: Date.now(), row: boundary });
+    if (chatOf(state.currentId) === chat) transcript.drawBoundaries(home);
+    return true;
+  }
   // A read asked before it lacks it, and is told it (`hydrate`).
   (chat.rowsHeard ||= []).push({ at: Date.now(), row: boundary });
   // One older than a compaction the page holds takes no Undo from it.
@@ -7330,9 +7342,10 @@ function placeCompaction(chat, boundary) {
   undoOnlyOn(chat, boundary);
   const after = turnNumbered(chat.turns, boundary.afterTurn);
   if (after) {
-    after.boundariesAfter = [...(after.boundariesAfter || []), { ...boundary, at: Date.now(), ...(stale && boundary.undoable ? { undoable: false } : {}) }];
+    after.boundariesAfter = [...(after.boundariesAfter || []), { ...boundary, at: boundary.at || Date.now(), ...(stale && boundary.undoable ? { undoable: false } : {}) }];
     if (chatOf(state.currentId) === chat) transcript.drawBoundaries(after);
   }
+  return true;
 }
 
 /**
@@ -7736,7 +7749,6 @@ function selectChat(id, opts = {}) {
   // The meter and the speed gauge are the shown chat's: a turn running here shows its own figures as they stand now,
   // never the chat shown before (AC3-5).
   paintMeter(chat);
-  if (chat.live) meterBack(chat.live);
   paintSpeed(chat);
   if (chat.model) composer.setModel(chat.model);
   // The composer's faces follow the selected chat (D6/D9): a session shows its view; a New task hides the
@@ -9217,7 +9229,6 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
   }
   chat.goalAt = 0; // the turn may have set, spent or met the goal: the panel looks again now
   refreshStatus(chat);
-  if (chatOf(state.currentId) === chat) paintMeter(chat);
   // Each compaction the composer made for this turn — at its line, for a seed its coding agent refused, in the middle of
   // it — is a boundary row after the turn it ended on (a fold leaves the newest turns whole), where a read places it
   // (`placeBoundary`): finish() read the rows by the ids the turn's record names (`composedCompactions`). A read that
@@ -9236,6 +9247,7 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
     const home = placeBoundary(chat.turns, placed);
     if (home) transcript.drawBoundaries(home);
   }
+  if (chatOf(state.currentId) === chat) paintMeter(chat);
   // Its row where it stands now, its chat alone read (the performance pass of 11-30: the whole list was).
   sidebar.chatsMoved([chat.chainId]);
   nowIn(chat);

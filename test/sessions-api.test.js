@@ -1058,6 +1058,20 @@ describe("native sessions: the service", () => {
 
   // (fails before: yes — the 11-01 report (B8): an Undo told no other tab; theirs kept the row and its Undo, which the
   // server refused, until a reload)
+  test("a native summary and fold use the same seated briefing as the preview", async () => {
+    const routed = { get: () => ({ ...config.get(), upstreams: [{ id: "api", type: "anthropic" }], routes: [{ match: "m", upstream: "api" }] }) };
+    const s = createSessions({ ...deps(fakePipeline({ resultText: () => "content ".repeat(3000) })), config: routed });
+    const { id } = s.create({ cwd: folder, model: "agent/m" });
+    for (const n of [1, 2, 3]) await s.turn(id, { content: long(`turn ${n}`) }, fakeReq(), new FakeRes());
+    const before = (await s.preview(id)).current.whole;
+    archive.mergeMeta(id, { briefingSeat: { harness: { system: true, text: "Notes for the chat. ".repeat(300) } } });
+    assert.ok((await s.preview(id)).current.whole > before);
+    for (const method of ["fold", "summary"]) {
+      const { boundary } = await s.compact(id, { method });
+      assert.equal(boundary.detail.after, (await s.preview(id)).current.whole, method);
+    }
+  });
+
   test("an Undo is said on the feed: the compaction undone, and the one now undoable", async () => {
     /** @type {any[]} */
     const said = [];
@@ -1065,7 +1079,12 @@ describe("native sessions: the service", () => {
     const { id } = s.create({ cwd: folder, model: "agent/m" });
     for (const n of [1, 2, 3]) await s.turn(id, { content: long(`turn ${n}`) }, fakeReq(), new FakeRes());
     const first = await s.compact(id, { method: "fold" });
+    assert.equal(first.boundary.detail.after, (await s.preview(id)).current.whole);
     const second = await s.compact(id);
+    assert.equal(second.boundary.detail.after, (await s.preview(id)).current.whole);
+    const landed = said.filter(e => e.type === "compaction-landed");
+    assert.deepEqual(landed.map(e => [e.chainId, e.boundary.id, e.boundary.detail.after]), [first, second].map(r => [id, r.boundary.id, r.boundary.detail.after]));
+    assert.ok(second.boundary.text && !JSON.stringify(landed).includes("SUMMARY of"), "only the requesting page receives summary text");
     await s.undoCompaction(id, second.compaction.id);
     await s.undoCompaction(id, first.compaction.id);
     assert.deepEqual(said.filter((e) => e.type === "compaction-undone"), [
@@ -1895,6 +1914,17 @@ describe("native sessions: the service", () => {
     }
   });
 
+  test("a fork is still returned if its new meter count cannot be saved", async (t) => {
+    const log = [];
+    const s = createSessions({ ...deps(fakePipeline()), log: (level, text) => log.push([level, text]) });
+    const { id } = s.create({ cwd: folder, model: "agent/m" });
+    await s.turn(id, { content: "one" }, fakeReq(), new FakeRes());
+    t.mock.method(archive, "mergeCompactionDetail", () => { throw new Error("cannot save count"); });
+    const fork = await s.fork(id, { atTurn: 1, strategy: "folds" });
+    assert.equal(s.transcript(fork.chainId).turns[0].shape, "fold");
+    assert.ok(log.some(([level, text]) => level === "warn" && text.includes(fork.chainId)));
+  });
+
   test("P4 fork strategies: folds marks every inherited turn with a fold compaction of its own; brief writes one lineage summary over the turns; results seeds the fork's document; the source is untouched", async () => {
     const s = createSessions(deps(fakePipeline()));
     const { id } = s.create({ cwd: folder, model: "agent/m", settings: { context: { results: "status" } } });
@@ -1907,6 +1937,7 @@ describe("native sessions: the service", () => {
     const fp = await s.preview(folds.chainId);
     assert.deepEqual(fp.current.perTurn.map((t) => t.shape), ["fold", "fold", "fold"], "the fold compaction's marks hold every inherited turn, the newest too");
     const mark = ft.boundaries.find((b) => b.type === "compaction" && b.kind === "fork");
+    assert.equal(mark.detail.after, fp.current.whole);
     assert.deepEqual([mark?.method, mark?.fromTurn, mark?.toTurn, mark?.undoable], ["fold", 1, 3, false], "the fork's own fold, not one to undo: its turns came folded");
     assert.deepEqual(s.transcript(id).turns.map((t) => t.shape), [null, null, null], "the source is untouched");
     const plainParent = s.create({ cwd: folder, model: "agent/m" });
@@ -1926,6 +1957,7 @@ describe("native sessions: the service", () => {
     assert.deepEqual(bt.turns.map((t) => t.shape), [null, null, null], "the brief stands over them: no shape of their own");
     assert.equal(bt.settings.sources["context.results"], "default", "settings: project — the source's own layer stayed behind");
     const bp = await s.preview(brief.chainId);
+    assert.equal(bt.boundaries.find(b => b.kind === "brief").detail.after, bp.current.whole);
     assert.equal(bp.current.perTurn.length, 0, "every inherited turn is under the brief");
     assert.deepEqual(bp.current.head, { fromTurn: 1, toTurn: 3, kind: "brief" });
     await assert.rejects(s.fork(id, { atTurn: 3, strategy: "sideways" }), (e) => e.status === 400 && /strategy must be one of/.test(e.message));

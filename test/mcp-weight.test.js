@@ -10,7 +10,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { startApp, anthropicReply } from "./helpers/app.js";
+import { countedUpstream } from "./helpers/counted-upstream.js";
 import { removeDirs } from "./helpers/wait.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
@@ -25,7 +26,7 @@ const WINDOW = 200000;
 
 before(async () => {
   root = mkdtempSync(join(tmpdir(), "filament-mcp-weight-"));
-  up = await fakeUpstream((/** @type {any} */ call) => {
+  up = await countedUpstream((/** @type {any} */ call) => {
     if (call.kind !== "anthropic") return undefined;
     const model = String(call.body?.model || "");
     const msgs = call.body?.messages || [];

@@ -495,7 +495,9 @@ describe("the speed gauge (AH-S1)", () => {
     const app = source("src/ui/harness/app.js");
     assert.match(app, /else if \(e\?\.type === "held" && Number\(e\.tokens\) > 0\) live\.meter = \{ tokens: Number\(e\.tokens\), window: e\.window \?\? null, exact: e\.exact !== false, base: live\.out \|\| 0 \};/);
     assert.doesNotMatch(app, /\blive\.held = /, "the meter's figure never takes the place of the messages the turn holds (`live.held`)");
-    assert.match(app, /paintMeter\(chat\);\n {2}if \(chat\.live\) meterBack\(chat\.live\);\n {2}paintSpeed\(chat\);/, "a chat shown again: its meter, a running turn's own figures, its gauge");
+    assert.match(app, /paintMeter\(chat\);\n {2}paintSpeed\(chat\);/, "a chat shown again: its meter and its gauge");
+    const meter = app.slice(app.indexOf("function paintMeter(chat)"), app.indexOf("function meterBack(live)"));
+    assert.match(meter, /composer\.setUsedAt\(chat\.live\?\.usedAt \|\| null\);\n {2}if \(chat\.live\) meterBack\(chat\.live\);/, "every meter repaint restores the running turn's own figures");
     // Each model call's prompt is kept on its chat, past the turn's end, and is the Cache's last request where it shows.
     assert.match(app, /if \(e\?\.type === "round-cache"\) \{\n\s+const call = callOf\(e\);\n\s+if \(!call\) return;\n\s+chat\.lastCall = call;\n\s+if \(chatOf\(state\.currentId\) === chat\) composer\.setCall\(call\);\n\s+return;\n\s+\}/);
     assert.match(app, /composer\.setRecord\(rec, [^\n]+\);\n {2}composer\.setCall\(chat\.lastCall \|\| null\);/, "a chat shown again: its own newest call, never another chat's");

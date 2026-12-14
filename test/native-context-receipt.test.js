@@ -111,6 +111,7 @@ test("the next native request counts earlier memory, turn-start instructions, th
     assert.ok(Math.abs(measured - fixed) < 100, `system and tools measured ${measured}, sent ${fixed}`);
     const words = (/** @type {any[]} */ messages) => JSON.stringify(messages, (key, value) => key === "cache_control" ? undefined : value);
     for (const content of ["another message", "last message"]) {
+      const { current } = await (await shim.api(`/api/sessions/${id}/compose?dry=1&prompt=1&text=${encodeURIComponent(content)}`)).json();
       const rec = await send(content);
       assert.ok(rec.view.receipt);
       const messages = up.received.at(-1)?.body.messages;
@@ -121,6 +122,7 @@ test("the next native request counts earlier memory, turn-start instructions, th
       const { events } = await (await shim.api("/api/runs/" + rec.id + "/events?since=0&limit=100")).json();
       const start = events.find((/** @type {any} */ e) => e.type === "round-start");
       assert.equal(start?.context, 69962 + 17 + draft);
+      assert.equal(current.whole, start.context, "the preview reuses the same receipt as the actual request");
       assert.equal(rec.context.estimate, 69962);
     }
   } finally {

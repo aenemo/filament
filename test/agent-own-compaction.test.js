@@ -663,6 +663,8 @@ describe("through the app", () => {
     const res = await compact(id, { way: "ours", method: "summary" });
     const ours = await res.json();
     assert.equal(res.status, 200, JSON.stringify(ours));
+    const { current } = await json(`${at(id)}/compose?dry=1`);
+    assert.deepEqual([ours.boundary.detail.after, ours.boundary.detail.exact], [current.whole, false]);
     assert.notEqual(ours.compaction.id, done.compaction.id, "an id is never given twice");
     await say(id, "three");
     const fresh = calls("own").filter((c) => c.method === "session/new" && !known.has(c.sessionId)).map((c) => c.sessionId);
@@ -686,12 +688,15 @@ describe("through the app", () => {
     assert.ok(a.warmUntil > Date.now() + 59 * 60_000 && a.warmUntil <= Date.now() + 60 * 60_000, "warm for the hour a cache lasts at the most, from its turn's end: the clock the cold question asks by");
     const done = await (await compact(id, { way: "own" })).json();
     const after = await preview();
+    assert.equal(done.boundary.detail.after, after.current.agentHeld.held);
     assert.deepEqual([after.current.compactedSince, after.current.agentHeld], [true, { held: 18_000, window: 200_000 }], "the meter reads what it said it holds after");
     assert.deepEqual([after.compaction.agent.held, after.compaction.agent.over], [18_000, false]);
     await json(`${at(id)}/compactions/${done.compaction.id}/undo`, { method: "POST", body: {} });
     const sum = await compact(id, { method: "summary" });
     assert.equal(sum.status, 200, await sum.clone().text());
     const ours = await preview();
+    const { boundary } = await sum.json();
+    assert.deepEqual([boundary.detail.after, boundary.detail.exact], [ours.current.whole, false]);
     assert.deepEqual([ours.current.agentHeld, ours.compaction.agent.weighed, ours.compaction.agent.way], [null, false, "ours"], "its next turn starts a fresh session from Filament's composition");
   });
 

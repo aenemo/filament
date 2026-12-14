@@ -8976,8 +8976,11 @@ records the reason and any known charge. It tries a different side model once wh
 chose **Same model**. It can still fold locally. The chat skips each writer that declined, including side models
 and other names for the same model. Switching the session model clears the previous session model's refusal.
 Changing effort keeps it. In Context, **Try the same model again** or **Try these models again** clears all refusals.
-Run `filament chats context <id>` to check the next writer and estimated cost. Append `retry` to reset the
-decision without starting a compaction.
+The ring by the message box updates as soon as compaction finishes, even if a queued turn starts immediately.
+It keeps that count until the next request reports usage. For a coding agent, the ring shows the agent's own
+count when available. It marks Filament's estimate when a new session will start from Filament's copy.
+Run `filament chats context <id>` to check the count after compaction, the next writer and the estimated cost.
+Append `retry` to reset the decision without starting a compaction.
 
 If no summary is available or too little has changed for another one, Filament clears only enough older results
 from repeatable tools to get below the line, oldest first. Your answers, agent reports, letters, skills and the

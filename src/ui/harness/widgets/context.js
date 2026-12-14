@@ -293,8 +293,20 @@ export function factsAfterCompaction(current) {
   if (Number(own?.held) > 0) return { held: Number(own.held), context: { window: Number(own.window) || null, usable: null, verdict: null, source: "agent" }, afterCompaction: true };
   if (own) return { held: 0, context: { window: Number(own.window) || null, usable: null, verdict: null, source: "agent" }, afterCompaction: true, unsaid: true };
   if (!(Number(current.whole) > 0)) return null;
-  const fresh = "agentHeld" in current;
+  const fresh = "agentHeld" in current || current.estimated;
   return { held: Number(current.whole), context: { window: Number(current.window) || null, usable: Number(current.usable) || null, verdict: null, source: null, ...(fresh ? { estimated: true } : {}) }, afterCompaction: true };
+}
+
+/** @param {any} row @param {any} view */
+export function factsAfterBoundary(row, view) {
+  if (!row) return null;
+  const { window, usable } = windowFacts(view, null);
+  const held = Number(row.detail?.after) || null;
+  return factsAfterCompaction({
+    compactedSince: true, window, usable: compactionLine(view, window, usable)?.tokens ?? usable, whole: held,
+    estimated: row.detail?.exact === false,
+    ...(row.method === "own" ? { agentHeld: { held, window } } : {}),
+  });
 }
 
 /**

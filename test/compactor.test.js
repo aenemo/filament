@@ -1236,6 +1236,17 @@ test("legacy follow settings never enable a second writer for agent history", ()
 
 // (fails before: yes — the look of HarnessV4_Tasks U3-5: a summary's row kept the figure weighed before it was written,
 // with a stand-in of at least 1,000 tokens — a short summary of a small session read "7.3k → ≈8.0k")
+test("a fold or summary of Filament's copy stays an estimate even without a prior agent count", async () => {
+  for (const method of ["fold", "summary"]) {
+    const turns = turnsOf(3);
+    const r = rig({ turns, agent: true });
+    const out = await runWith(r, { doc: settingsFor({}), turns, sessionModel: "claude/sonnet", method });
+    assert.equal(out.ok, true, out.error);
+    assert.ok(r.rows[0].detail.after > 0);
+    assert.equal(r.rows[0].detail.exact, false, method);
+  }
+});
+
 test("a written summary's row says what the next request weighs with it, measured; in a coding agent's session it stays an estimate", async () => {
   const doc = settingsFor({});
   const turns = turnsOf(3);

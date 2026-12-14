@@ -9,7 +9,8 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { contextSources } from "../src/ui/harness/widgets/context.js";
-import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { startApp, anthropicReply } from "./helpers/app.js";
+import { countedUpstream } from "./helpers/counted-upstream.js";
 
 /** A row's figure, 0 when the popover leaves it out. @param {{ rows: [string, number][] }} src @param {string} label */
 const row = (src, label) => src.rows.find(([l]) => l === label)?.[1] || 0;
@@ -88,7 +89,7 @@ describe("one figure, end to end", () => {
   /** @type {any} */ let up;
   /** @type {any} */ let shim;
   before(async () => {
-    up = await fakeUpstream((call) => (call.kind === "anthropic" ? anthropicReply("", { model: String(call.body?.model || "m-1"), stop: "end_turn", blocks: [{ type: "text", text: "done." }], usage: { input_tokens: 9000, output_tokens: 3 } }) : undefined));
+    up = await countedUpstream((call) => (call.kind === "anthropic" ? anthropicReply("", { model: String(call.body?.model || "m-1"), stop: "end_turn", blocks: [{ type: "text", text: "done." }] }) : undefined));
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } }];

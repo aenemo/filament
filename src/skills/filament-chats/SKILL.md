@@ -210,14 +210,15 @@ run inside the draft.
 
 ## Context and compaction
 
-- **Cache** shows the cached share of prompt tokens. Open it for the last request.
+- **Cache** shows the last request’s cached share.
 - Open the ring for this chat, Settings › Context for defaults. **Change…** sets the model’s window globally.
   Under **How earlier turns are kept**, `context.compaction` sets **Your line** (`thresholdPercent`, 85%),
   **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).
   `context.results` controls tool outputs.
 - Compaction keeps the newest round. `filament chat` reports charges. After refusal or two failures,
   a free local fold may help. Its `filament_recall` pointer restores details.
-- `filament chats context <id>` shows writer, calls, cost and refusals. Append `retry` to clear refusals.
+- The ring updates at compaction. `filament chats context <id>` shows that count, writer, calls, cost and refusals.
+  Append `retry` to clear refusals.
   **Same model** excludes side writers.
 - The writer’s window limits one call. `rules.trim.maxSliceTokens` limits slices for oversized or short summaries.
 - Settings › Experimental › **Ask before compacting** offers writers and local folds.
@@ -226,8 +227,8 @@ run inside the draft.
 - **After an update** (`context.compaction.changeQuestion`) asks *Update the session before this message?*
   when instructions or tools change or a switch reopens a coding agent. **Just send from now on** stops it.
   An interrupted turn resuming after restart uses Instant fold if possible, otherwise Send as it is.
-- Filament reuses agent summaries and never commissions background copies. Handoffs and recovery try a
-  fitting local fold when allowed, then at most one automatic summary pass, possibly in slices.
+- Filament reuses agent summaries. Handoffs and recovery try a local fold when allowed, then at most one
+  automatic summary pass, possibly in slices.
 - **Compact now…** or `/compaction` opens the card. **Show summary** opens the result. **Undo** until next send.
 - Sub-agents compact at 85%. A handoff card lists what fits. **Summary by** can use the last model or a
   side model (`context.compaction.model`, else memory's) on Filament's copy even after an account limit.
