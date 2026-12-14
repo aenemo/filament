@@ -235,7 +235,7 @@ describe("the meter in a coding agent's session (AC3-5)", () => {
 
   // (fails before: yes — after Codex's own compaction, which names no figure after it, the meter read Filament's
   // composition as an estimate of a fresh session the agent never starts)
-  test("after its own compaction that named no figure after it (Codex's): no figure, in its window; it counts again at its next turn", () => {
+  test("after its own compaction that named no figure after it (a Codex that says none): no figure, in its window; it counts again at its next turn", () => {
     const unsaid = factsAfterCompaction({ compactedSince: true, whole: 60_000, window: 1_000_000, usable: 850_000, agentHeld: { held: null, window: 380_000 } });
     assert.deepEqual(unsaid, { held: 0, context: { window: 380_000, usable: null, verdict: null, source: "agent" }, afterCompaction: true, unsaid: true });
     const live = { ...idle, facts: unsaid };

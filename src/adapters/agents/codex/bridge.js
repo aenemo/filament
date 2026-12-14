@@ -2237,10 +2237,13 @@ export class CodexBridge extends TurnBridge {
         if (String(ended?.status) === "failed") throw codexError(ended?.error || out.error);
         throw new Error("its compaction ended without a compaction");
       }
+      // What the thread holds now, where Codex counted it as its compaction ended.
+      const held = r.held();
       /** @type {import("../../../core/ports.js").AgentOwnCompaction} */
-      const facts = { tokensBefore: Number(conv.context?.used) || 0, tokensAfter: 0, ms: Date.now() - started, usage: r.usage().usage, forked: !!forkId, instructed: false };
+      const facts = { tokensBefore: Number(conv.context?.used) || 0, tokensAfter: held?.used || 0, ms: Date.now() - started, usage: r.usage().usage, forked: !!forkId, instructed: false };
       // The thread as it stood before, with what it had of Filament's context then.
       const was = forkId ? { ...conv, sessionId: forkId, given: conv.given ? stateOf(conv.given) : conv.given, before: conv.before ?? null, made: true } : null;
+      if (held) conv.context = { ...(conv.context || {}), used: held.used, ...(held.size ? { size: held.size } : {}) };
       // What Filament said ahead of its prompts may be summarised away: the next prompt says it again (AC4-1).
       if (conv.given) codexCompacted(conv.given, conv);
       const id = record(facts);

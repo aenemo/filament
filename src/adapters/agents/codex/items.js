@@ -678,6 +678,15 @@ export function createCodexReader({ threadId, out, onEvent, notes, turn, version
         context: own ? { used: own.last.totalTokens, size: own.window, cacheRead: own.last.cachedInputTokens } : null,
       };
     },
+    /**
+     * What the turn's own thread holds as Codex counted it itself: its newest report where that is no model call's —
+     * neither input nor output —, as it sends once it has compacted the thread. Null where its newest report is a call's.
+     * @returns {{ used: number, size: number | null } | null}
+     */
+    held() {
+      const own = usage.get(threadId);
+      return own && own.last.totalTokens > 0 && !own.last.inputTokens && !own.last.outputTokens ? { used: own.last.totalTokens, size: own.window } : null;
+    },
     /** Sub-agent work that never reached a card: a child thread no spawn call was matched to. */
     unmatched() {
       return early.size;

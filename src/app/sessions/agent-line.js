@@ -12,7 +12,7 @@ import { agentOwn } from "../../services/token-calib.js";
 
 /**
  * What an agent's context holds as a turn starts. `unsaid`: after the agent's own compaction that named no figure after
- * it (Codex names none), so `held` is 0 until its next turn counts.
+ * it, so `held` is 0 until its next turn counts.
  * @typedef {{ held: number, window: number | null, estimated: boolean, endedAt: number, unsaid?: boolean }} AgentHeld
  */
 

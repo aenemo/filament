@@ -96,7 +96,8 @@
 // FAKE_CODEX_SUMMARY_GATE: a file it waits for before it answers.
 // Codex compacting a thread when asked (`thread/compact/start`, AC5-5): a turn of its own, its one item the
 // compaction, the thread then holding a summary of what it heard; FAKE_CODEX_COMPACT=fail fails that turn instead, and
-// FAKE_CODEX_COMPACT_GATE names a file it waits for before it compacts, an interrupt meanwhile ending it.
+// FAKE_CODEX_COMPACT_GATE names a file it waits for before it compacts, an interrupt meanwhile ending it. Once it has
+// compacted it says what the thread holds now, 18,000 tokens or FAKE_CODEX_COMPACT_HELD (0: it says none).
 // `thread/delete` forgets a thread. FAKE_CODEX_DROP_MS: `thread/unsubscribe` and `thread/delete` are answered after
 // this long, each saying so in FAKE_CODEX_CALLS (`<method> answered`) as it is.
 // FAKE_CODEX_SIGNED_OUT=1 reads as signed out; `provider`, as signed out with no sign-in needed (Codex on a configured
@@ -653,6 +654,10 @@ async function compactThread(threadId, turnId) {
   whole(threadId, turnId, { type: "contextCompaction", id: `cmp_${randomUUID().slice(0, 8)}` });
   notify("thread/compacted", { threadId, turnId });
   usage(threadId, turnId, 120000, 118000, 2400);
+  // Its own count of what the thread holds now, as Codex says it once it has compacted: no model call's, so neither
+  // input nor output. FAKE_CODEX_COMPACT_HELD=0: a Codex that says none.
+  const held = Number(env.FAKE_CODEX_COMPACT_HELD ?? 18000);
+  if (held > 0) notify("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { total: totals.get(threadId), last: { ...counts(0, 0, 0), totalTokens: held }, modelContextWindow: 400000 } });
   const thread = threads.get(threadId);
   if (thread) thread.heard = [`[compacted: ${(thread.heard || []).join(" | ")}]`];
   persist(thread);

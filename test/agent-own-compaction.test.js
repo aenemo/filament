@@ -110,7 +110,7 @@ describe("what the agent is told, and the words for it", () => {
   test("the page's: the boundary, its figures, and a message waiting for it", () => {
     assert.equal(compactionWords({ fromTurn: 1, toTurn: 4, method: "own" }), "turns 1–4 compacted by the agent, in its own session: it handed no summary over, so Filament's copy keeps the turns until Filament summarizes them");
     assert.equal(compactionFacts({ detail: { before: 120_000, after: 18_000, exact: true, model: "ag/fake-a", how: "agent-own", ms: 31_000 } }), " · 120k → 18k · 31.0 s · ag/fake-a");
-    assert.equal(compactionFacts({ detail: { before: 120_000, exact: true, model: "cx/gpt-6-astra", how: "agent-own", ms: 4200 } }), " · at 120k · 4.2 s · cx/gpt-6-astra", "Codex names no after");
+    assert.equal(compactionFacts({ detail: { before: 120_000, exact: true, model: "cx/gpt-6-astra", how: "agent-own", ms: 4200 } }), " · at 120k · 4.2 s · cx/gpt-6-astra", "an agent that names no after");
     assert.equal(turnPhaseWords({ kind: "compacting", method: "own" }), "compacting first — the agent is compacting its own context; your message goes to it once that's done");
   });
 });
@@ -376,7 +376,9 @@ describe("Codex: thread/compact/start", () => {
     /** @type {any[]} */ const events = [];
     const { ms, ...facts } = await bridge.compactOwn({ ...where, keep: "the plan", fork: true, record: (f) => (listed.push(f), 5), onEvent: (ev) => events.push(ev) });
     assert.ok(ms >= 0);
-    assert.deepEqual(facts, { tokensBefore: 912, tokensAfter: 0, usage: { input: 2000, output: 2400, cacheRead: 118_000, cacheWrite: 0, total: 122_400, cacheSeen: true }, forked: true, instructed: false }, "what it held before, from its last turn; Codex names no after");
+    // (fails before: yes — the owner's of 12-14: Codex's own count of the thread as its compaction ended was never read,
+    // so the Context card stood at "Not counted yet" over a thread Codex had just said holds 97K)
+    assert.deepEqual(facts, { tokensBefore: 912, tokensAfter: 18_000, usage: { input: 2000, output: 2400, cacheRead: 118_000, cacheWrite: 0, total: 122_400, cacheSeen: true }, forked: true, instructed: false }, "what it held before, from its last turn; what it holds now, as Codex counted it once it had compacted");
     assert.equal(listed.length, 1);
     assert.deepEqual(events.map((e) => e.state), ["started", "completed"]);
     const [fork] = heard(up, "thread/fork");
@@ -388,6 +390,20 @@ describe("Codex: thread/compact/start", () => {
     const three = await turn(up, "three", 5);
     assert.equal(three.sessionId, two.sessionId);
     await until(() => heard(up, "thread/delete").some((m) => m.params.threadId === forkId), "the fork deleted");
+  });
+
+  test("what Codex counted once it had compacted is what its thread holds: its next compaction starts from it; a Codex that says none leaves the count it had", async () => {
+    const up = upstream("cxheld");
+    const where = { upstream: up, conversationId: "chat", base: 0 };
+    await turn(up, "one", 0);
+    await bridge.compactOwn({ ...where, keep: "", fork: false, record: () => 2 });
+    const again = await bridge.compactOwn({ ...where, base: 2, keep: "", fork: false, record: () => 3 });
+    assert.deepEqual([again.tokensBefore, again.tokensAfter], [18_000, 18_000]);
+    const none = upstream("cxheldnone", { FAKE_CODEX_COMPACT_HELD: "0" });
+    await turn(none, "one", 0);
+    const first = await bridge.compactOwn({ ...where, upstream: none, keep: "", fork: false, record: () => 2 });
+    const second = await bridge.compactOwn({ ...where, upstream: none, base: 2, keep: "", fork: false, record: () => 3 });
+    assert.deepEqual([first.tokensAfter, second.tokensBefore, second.tokensAfter], [0, first.tokensBefore, 0], "its compaction's own model call is no count of what the thread holds");
   });
 
   test("an undo brings the thread from before back", async () => {
@@ -508,10 +524,12 @@ describe("through the app", () => {
           agent("ownanswer", { FAKE_ACP_KEPT_ANSWER: "1" }),
           agent("plain", { FAKE_ACP_CLAUDE: "", FAKE_ACP_OWN_COMPACT: "" }),
           { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: join(root, "cx.jsonl") }, cwdDefault: projDir, permissions: "allow-all" } },
+          // A Codex that says nothing of what its thread holds once it has compacted.
+          { id: "cxnone", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: join(root, "cxnone.jsonl"), FAKE_CODEX_COMPACT_HELD: "0" }, cwdDefault: projDir, permissions: "allow-all" } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
         ];
         cfg.routes = [
-          ...["own", "ownfails", "ownkeeps", "ownbare", "owngate", "ownanswer", "plain", "cx"].map((id) => ({ match: `${id}/*`, upstream: id, upstreamModel: "{1}", enabled: true })),
+          ...["own", "ownfails", "ownkeeps", "ownbare", "owngate", "ownanswer", "plain", "cx", "cxnone"].map((id) => ({ match: `${id}/*`, upstream: id, upstreamModel: "{1}", enabled: true })),
           { match: "m-1", upstream: "m", upstreamModel: "{model}", enabled: true },
         ];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
@@ -1001,15 +1019,27 @@ describe("through the app", () => {
     await say(id, "one");
     await say(id, "two");
     const { text } = await say(id, "/compact the plan");
-    assert.match(text, /^✓ Codex compacted its context\n\*\*Compacted\.\*\* Codex compacted its own context \(turns 1–2\) — at 912 tokens, in [\d.]+s\. Until your next message, Undo on its row in the conversation brings back the session from before it\. Codex takes no instructions for its compaction: what you asked it to keep was not passed on\.$/, text);
+    assert.match(text, /^✓ Codex compacted its context\n\*\*Compacted\.\*\* Codex compacted its own context \(turns 1–2\) — 912 → 18\.0k tokens, in [\d.]+s\. Until your next message, Undo on its row in the conversation brings back the session from before it\. Codex takes no instructions for its compaction: what you asked it to keep was not passed on\.$/, text);
     const [row] = rows(id);
-    assert.deepEqual([row.method, row.detail.before, row.detail.after, row.detail.forked, row.detail.untold], ["own", 912, undefined, true, true]);
+    assert.deepEqual([row.method, row.detail.before, row.detail.after, row.detail.forked, row.detail.untold], ["own", 912, 18_000, true, true]);
   });
 
-  // (fails before: yes — Codex names no figure after its compaction, so the agent was taken to hold 0 tokens: the
-  // meter estimated a fresh session the agent never starts, and the instrument drew an empty bar)
-  test("after Codex's own compaction, which names no figure after it: nothing counted until its next turn, never 0 held", async () => {
+  // (fails before: yes — the owner's of 12-14: Codex's own count of the thread as its compaction ended was never read)
+  test("after Codex's own compaction the session holds what Codex counted once it had compacted, before any turn", async () => {
     const id = await open("cx/gpt-6-astra");
+    await say(id, "one");
+    await say(id, "two");
+    const done = await compact(id, { way: "own" });
+    assert.equal(done.status, 200, await done.clone().text());
+    const after = await json(`${at(id)}/compose?dry=1&compaction=1`);
+    const a = after.compaction.agent;
+    assert.deepEqual([after.current.agentHeld, a.weighed, a.held, a.unsaid, a.over], [{ held: 18_000, window: a.window }, true, 18_000, false, false]);
+  });
+
+  // (fails before: yes — a Codex that names no figure after its compaction was taken to hold 0 tokens: the meter
+  // estimated a fresh session the agent never starts, and the instrument drew an empty bar)
+  test("after the own compaction of a Codex that names no figure after it: nothing counted until its next turn, never 0 held", async () => {
+    const id = await open("cxnone/gpt-6-astra");
     await say(id, "one");
     await say(id, "two");
     const done = await compact(id, { way: "own" });
