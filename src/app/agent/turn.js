@@ -10,6 +10,7 @@
 import { statSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { STOP_CUT_WHY, StopCut, cutByStop, runAgentTurn, unbindThinking, unboundWords } from "./loop.js";
+import { withSummaryClock } from "../../core/summary-clock.js";
 import { withRetries } from "../../core/retry.js";
 import { QUIET_STEPS } from "../../core/quiet.js";
 import { ENVELOPE, FORK_REFUSALS, REPORT_NOT_YOURS, WEIGH_REFUSALS, cardOffTools, cardRefusals, isAllowCommand, keepsAgentsMachine, loopToolArgs, permissionMode, SUBAGENT_OFF, unansweredAs } from "./tools.js";
@@ -2449,20 +2450,25 @@ export function createAgentLoopTurn(deps) {
       // or method. The task graph and the envelopes still sealed are said after it, as for any agent.
       self: !!host,
       summarize: async (/** @type {string} */ transcript, /** @type {import("./loop.js").CompactAsk} */ o) => {
+        let fallback = "";
+        /** @param {string} model @param {string} by */
+        const fromTranscript = async (model, by) => {
+          try {
+            const text = await summarizeTranscript(memory, { transcript, model, chainId: chainRef || null, signal: o.signal, inTurn: true });
+            return { text, by, fallback, error: text ? "" : "the transcript writer returned no summary" };
+          } catch (/** @type {any} */ e) {
+            return { text: "", by, fallback, error: String(e.message || e) };
+          }
+        };
         if (host) {
           if ((o?.door === "line" || o?.door === "manual") && Array.isArray(o.convo)) {
             const forkedOn = sentProfile().model;
             const f = await forkRounds(o.convo, roundsForkInstruction(0, o.door), { signal: o.signal, onWait: o.onWait, onQueue: o.onQueue, onWrote: o.onWrote, weights: o.weights, sending: o.sending });
             if (f && "text" in f && f.text) return { text: f.text, by: `${forkedOn}, itself`, fork: true };
             if (o.signal?.aborted) return { text: "", by: "" };
-            if (f && "error" in f) log("warn", `${rec.id} a side agent's own compaction failed (${f.error}); its model summarizes the transcript instead`);
+            if (f && "error" in f) fallback = f.error;
           }
-          try {
-            return { text: await summarizeTranscript(memory, { transcript, model: profile.model, chainId: chainRef || null, signal: o?.signal || null }), by: `${profile.model}, itself` };
-          } catch (/** @type {any} */ e) {
-            log("warn", `${rec.id} a side agent's own compaction failed: ${e.message}`);
-            return { text: "", by: "" };
-          }
+          return fromTranscript(profile.model, `${profile.model}, itself`);
         }
         const tokens = estimateTokens(transcript);
         const snap = cacheSnapshot();
@@ -2492,29 +2498,18 @@ export function createAgentLoopTurn(deps) {
         const cached = forks && warm && sentOn !== profile.model ? writerFor(sentOn) : null;
         const w = cached?.chosen?.fork ? cached : writerFor(profile.model);
         if (!w.chosen) {
-          log("warn", `${rec.id} in-turn compaction: ${w.error}`);
-          return { text: "", by: "" };
+          return { text: "", by: "", error: w.error || "no summary writer is available" };
         }
         if (w.chosen.fork && forks) {
           const f = await forkRounds(o.convo, roundsForkInstruction(o.keep, door), { signal: o.signal, onWait: o.onWait, onQueue: o.onQueue, onWrote: o.onWrote, weights: o.weights, sending: o.sending });
           if (f && "text" in f && f.text) return { text: f.text, by: `${sentOn}, from its warm cache`, fork: true };
           // A stop or the hang-up ended the fork, or its wait to try again: nothing more is called.
           if (o.signal?.aborted) return { text: "", by: "" };
-          if (f && "error" in f) log("warn", `${rec.id} in-turn compaction fork failed (${f.error}); summarizing the transcript instead`);
+          if (f && "error" in f) fallback = f.error;
         }
         const t = w === cached ? writerFor(profile.model) : w;
-        if (!t.chosen) {
-          log("warn", `${rec.id} in-turn compaction: ${t.error}`);
-          return { text: "", by: "" };
-        }
-        // The loop's cut ends it as it ends the fork: a stop, or the hang-up, never waits out a summary nobody will read.
-        try {
-          return { text: await summarizeTranscript(memory, { transcript, model: t.chosen.model, chainId: chainRef || null, signal: o?.signal || null }), by: t.chosen.model };
-        } catch (/** @type {any} */ e) {
-          if (o?.signal?.aborted) return { text: "", by: "" };
-          log("warn", `${rec.id} in-turn compaction failed: ${e.message}`);
-          return { text: "", by: "" };
-        }
+        if (!t.chosen) return { text: "", by: "", fallback, error: t.error || "no transcript writer is available" };
+        return fromTranscript(t.chosen.model, t.chosen.model);
       },
       // What comes back after a fold's summary (HarnessV3-AtHome AH-D9 b): read from this turn's folder, fenced to it
       // whatever the mode, under the session's rules and redaction, within a tenth of the line — or of the one assumed when none is known — and within the `room` the fold names: half of what it freed.
@@ -2661,7 +2656,7 @@ export function createAgentLoopTurn(deps) {
       /** @type {{ r: import("../internal-call.js").InternalCallResult, tries: number, tooLong?: string }} */
       let got;
       try {
-        got = await withRetries(() => {
+        got = await withSummaryClock(cutBy, (active, onBytes) => withRetries(() => {
           let wrote = 0;
           /** @param {{ kind: string, text: string }} d */
           const onDelta = (d) => {
@@ -2669,8 +2664,8 @@ export function createAgentLoopTurn(deps) {
             wrote += d.text.length;
             onWrote?.(wrote);
           };
-          return internalCall({ body: { ...forkBaseOf(sent), max_tokens: maxOut, messages }, weights: sending, headers: { ...forkHeaders, "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: cutBy, onDelta, onQueue, onAsked });
-        }, { signal: cutBy, onWait });
+          return internalCall({ body: { ...forkBaseOf(sent), max_tokens: maxOut, messages }, weights: sending, headers: { ...forkHeaders, "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: active, onBytes, onDelta, onQueue, onAsked });
+        }, { signal: active, onWait }));
       } catch (/** @type {any} */ e) {
         return { error: e.message };
       }
@@ -2681,7 +2676,8 @@ export function createAgentLoopTurn(deps) {
       if (declined) return { error: declinedSaid(declined) };
       const content = Array.isArray(r.json?.content) ? r.json.content : [];
       if (content.some((/** @type {any} */ b) => b?.type === "tool_use")) return { error: "the fork called a tool instead of writing the summary" };
-      return { text: summaryOfReply(content.filter((/** @type {any} */ b) => b?.type === "text").map((/** @type {any} */ b) => String(b.text || "")).join("\n")) };
+      const summary = summaryOfReply(content.filter((/** @type {any} */ b) => b?.type === "text").map((/** @type {any} */ b) => String(b.text || "")).join("\n"));
+      return summary ? { text: summary } : { error: `the fork returned no summary (${r.json?.stop_reason || "no stop reason"})` };
     };
     /**
      * The newest request that came back whole as a fork of it would send it: on the profile it was sent with, its

@@ -253,12 +253,16 @@ test("a fold's summary says what it has written as it streams, and its end where
     onEvent: (/** @type {any} */ e) => events.push(e),
     compact: {
       usable: 9_000, window: 200_000, target: 4_500, source: "operator", fixed: 0, factor: null,
-      summarize: async (/** @type {any} */ _t, /** @type {any} */ o) => { o.onWrote?.(400); o.onWrote?.(800); return { text: "", by: "" }; },
+      summarize: async (/** @type {any} */ _t, /** @type {any} */ o) => { o.onWrote?.(400); o.onWrote?.(800); return { text: "", by: "", error: "writer stopped (max_tokens)" }; },
     },
   })));
   assert.equal(out.status, "done");
   const said = events.filter((e) => e.type === "compacting" || e.type === "compaction").map((e) => `${e.type}${e.chars ? `:${e.chars}` : ""}${e.result ? `:${e.result}` : ""}`);
   assert.deepEqual(said.slice(0, 3), ["compacting", "compacting:400", "compaction:empty"], "its start, what it wrote (the next said seconds later), its end");
+  assert.equal(events.find(e => e.result === "empty").error, "writer stopped (max_tokens)");
+  assert.match(out.notes.join("\n"), /writer stopped \(max_tokens\)/);
+  assert.ok(events.some(e => e.result === "cleared" && e.cleared > 0));
+  assert.ok(events.filter(e => e.type === "round-start").every(e => e.context < 9000));
   assert.match(roundCompactingWords({ chars: 4_000 }), /^⌁ Compacting: the older rounds are being summarized into one… ≈[\d,]+ tokens written so far$/);
   assert.equal(roundCompactingWords({}), "⌁ Compacting: the older rounds are being summarized into one…");
   assert.equal(roundCompactionWords({ result: "empty" }), "⌁ Compacting at the line — the summarizer came back empty, so nothing was summarized and the turn went on as it was");

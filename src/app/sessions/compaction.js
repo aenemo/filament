@@ -174,20 +174,21 @@ export function sideLineOf(window, most) {
 
 /**
  * Ask the compaction model for a summary of a transcript: the brief and the prompt are compaction's own; the call
- * asks for the most the model can write (memory's `callModel`), and no clock ends it (HarnessV3-FailurePoints §4 A). Returns the summary without the writer's notes (`summaryOfReply`; "" when the model said nothing
+ * asks for the most the model can write (memory's `callModel`), with an idle limit inside a running turn. Returns the summary without the writer's notes (`summaryOfReply`; "" when the model said nothing
  * else); a failure throws — each caller decides whether that refuses, falls back or is only logged.
  * @param {{ callModel: (o: any) => Promise<any> }} memory
  * `jobId` names the compaction the call is part of, for its progress (HarnessV3-FailurePoints §5.1 item 3).
  * `maxTokens`: the reply's room as the caller weighed the call (`summaryRequest`), on the scale it weighed the
  * transcript by, so the call and its room are one measure; else memory's own (`callRoom`).
- * @param {{ transcript: string, model?: string | null, chainId?: string | null, signal?: AbortSignal | null, jobId?: string | null, maxTokens?: number | null }} o
+ * @param {{ transcript: string, model?: string | null, chainId?: string | null, signal?: AbortSignal | null, jobId?: string | null, maxTokens?: number | null, inTurn?: boolean }} o
  */
-export async function summarize(memory, { transcript, model = null, chainId = null, signal = null, jobId = null, maxTokens = null }) {
+export async function summarize(memory, { transcript, model = null, chainId = null, signal = null, jobId = null, maxTokens = null, inTurn = false }) {
   const text = await memory.callModel({
     system: COMPACTION_SYSTEM,
     user: compactionPrompt(transcript),
     ...(model ? { model } : {}),
     purpose: "compact",
+    ...(inTurn ? { inTurn } : {}),
     chainId,
     ...(signal ? { signal } : {}),
     ...(jobId ? { jobId } : {}),

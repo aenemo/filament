@@ -748,6 +748,9 @@ describe("the agent loop", () => {
       assert.ok(JSON.stringify(after.messages).includes("TRANSCRIPT-SUMMARY"), "the transcript's summary replaced the rounds");
       assert.ok(!JSON.stringify(after.messages).includes("LET-ME-LOOK-FIRST"), "the fork's half-answer never became the summary");
       const rec = await shim.record(r.headers.get("x-filament-request-id"));
+      const fold = (await eventsOf(r.headers.get("x-filament-request-id"))).find(e => e.type === "compaction" && e.toRound);
+      assert.match(fold.fallback, /called a tool/);
+      assert.ok(rec.changes.some(n => n.includes(fold.fallback)));
       assert.match((rec.changes || []).join(" "), /compacted rounds 1–\d+ of this turn at the compaction line, summarized by brain-model \(/, "the transcript's writer, not the cache");
     } finally {
       await setWindow(200000);

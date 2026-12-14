@@ -84,6 +84,7 @@ import { sessionTruth } from "./truth.js";
 import { memoryHandle } from "./port.js";
 import { OUTCOME_DAYS, callsIn, didOf, outcomeTable } from "./outcomes.js";
 import { METRIC_DAYS } from "./metrics.js";
+import { withSummaryClock } from "../../core/summary-clock.js";
 import { createSseFold, droppedLines } from "../../core/wire/sse.js";
 import { callRoom, contextWindowForModel, findRoute, findUpstream } from "../../core/routing.js";
 import { estimateBodyTokens } from "../../core/tokens.js";
@@ -112,8 +113,8 @@ const BACKGROUND = new Set(["learn", "curate", "title"]);
 const RETRIED = new Set(["learn", "curate"]);
 /** The calls that go at memory's effort: its own, and the small jobs that run on its model (a chat's name, a goal's estimate). */
 const MEMORY_EFFORT_PURPOSES = new Set(["learn", "curate", "recall", "title", "estimate"]);
-/** A response's body, read whole as it arrives. @param {Response} r */
-async function readAll(r) {
+/** A response's body, read whole as it arrives. @param {Response} r @param {(() => void) | null} [received] */
+async function readAll(r, received = null) {
   if (!r.body) return "";
   const reader = r.body.getReader();
   const dec = new TextDecoder();
@@ -121,6 +122,7 @@ async function readAll(r) {
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
+    if (value?.length) received?.();
     out += dec.decode(value, { stream: true });
   }
   return out + dec.decode();
@@ -129,8 +131,9 @@ async function readAll(r) {
  * A streamed answer folded as it arrives into the reply it streamed (core/wire/sse.js `createSseFold`), its text never
  * kept: a reply with a line past what Filament reads of one is the error that says so, `onOver` told.
  * @param {Response} r @param {(over: import("../../core/lines.js").Over) => void} onOver
+ * @param {(() => void) | null} [received]
  */
-async function foldAll(r, onOver) {
+async function foldAll(r, onOver, received = null) {
   const fold = createSseFold("anthropic", { onOver, whole: true });
   if (r.body) {
     const reader = r.body.getReader();
@@ -138,6 +141,7 @@ async function foldAll(r, onOver) {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      if (value?.length) received?.();
       fold.feed(dec.decode(value, { stream: true }));
     }
     fold.feed(dec.decode());
@@ -525,7 +529,7 @@ export class MemoryService {
    * the request by (a side agent's summary of its earlier exchanges, turn.js `exchangesGiveWay`); it stands in place
    * of `callRoom`'s.
    * @param {{ system: string, user: string, model?: string | null, purpose?: string, chainId?: string | null,
-   *   parentRequest?: string | null, jobId?: string | null, includeUsage?: boolean, signal?: AbortSignal | null, maxTokens?: number | null }} a
+   *   parentRequest?: string | null, jobId?: string | null, includeUsage?: boolean, inTurn?: boolean, signal?: AbortSignal | null, maxTokens?: number | null }} a
    */
   async callModel({
     system,
@@ -536,6 +540,7 @@ export class MemoryService {
     parentRequest = null,
     jobId = null,
     includeUsage = false,
+    inTurn = false,
     signal = null,
     maxTokens = null,
   }) {
@@ -549,7 +554,10 @@ export class MemoryService {
     const background = BACKGROUND.has(purpose);
     // The window memory's model cache knows, else the tables'.
     const cap = Number(maxTokens) > 0 ? Math.floor(Number(maxTokens)) : callRoom(this.getConfig(), mdl, estTokens(system) + estTokens(user), Number(this.windowFor?.(mdl)) || undefined);
-    const { j, r } = await this.#ask({ system, user, mdl, cap, purpose, chainId, parentRequest, jobId, signal, background, effort });
+    const request = { system, user, mdl, cap, purpose, chainId, parentRequest, jobId, signal, background, effort };
+    const { j, r } = inTurn && purpose === "compact"
+      ? await withSummaryClock(signal, (cut, received) => this.#ask({ ...request, signal: cut, received }))
+      : await this.#ask(request);
     // A reply its provider declined is no answer: it fails as an error answer does, in the provider's words.
     const declined = declinedOf(j);
     if (declined) throw new Error(`${mdl}: ${declinedSaid(declined)}`);
@@ -559,6 +567,8 @@ export class MemoryService {
       .filter((/** @type {any} */ b) => b.type === "text")
       .map((/** @type {any} */ b) => b.text)
       .join("");
+    if (inTurn && purpose === "compact" && !text.trim())
+      throw new Error(`${mdl} returned no summary (${j.stop_reason || "no stop reason"})`);
     // Opt-in so every string caller (trim slices, recall rewrites) is untouched: the learner wants the BILLED usage
     // for its operation records, not a chars/4 estimate of the prompt. A route that reports no usage yields null,
     // never a fabricated zero.
@@ -578,10 +588,10 @@ export class MemoryService {
    * where Node's fetch would end a wait past 300 s on its own. Background work names itself, so its slot comes after
    * the person's work.
    * @param {{ system: string, user: string, mdl: string, cap: number, purpose: string, chainId: string | null,
-   *   parentRequest: string | null, jobId: string | null, signal: AbortSignal | null, background: boolean, effort?: string | null }} a
+   *   parentRequest: string | null, jobId: string | null, signal: AbortSignal | null, background: boolean, effort?: string | null, received?: (() => void) | null }} a
    * @returns {Promise<{ j: any, r: Response }>}
    */
-  async #ask({ system, user, mdl, cap, purpose, chainId, parentRequest, jobId, signal, background, effort = null }) {
+  async #ask({ system, user, mdl, cap, purpose, chainId, parentRequest, jobId, signal, background, effort = null, received = null }) {
     // `x-filament-memory-purpose` / `-for` tag the record as memory's own call (the dashboard shows these apart, per
     // session) — tags that count because the call presents the house key.
     // `signal`: the caller's own stop (a harness turn stopped while its compaction summary is written).
@@ -625,7 +635,7 @@ export class MemoryService {
       const should = r.headers.get("x-should-retry");
       const told = { r, upstream: r.headers.get("x-filament-upstream") || null, retryAfter: retryAfterSeconds(r.headers), shouldRetry: should === "true" ? true : should === "false" ? false : null };
       if (!r.ok) {
-        const body = await readAll(r);
+        const body = await readAll(r, received);
         let json = null;
         try {
           json = JSON.parse(body);
@@ -634,7 +644,7 @@ export class MemoryService {
       }
       const ct = r.headers.get("content-type") || "";
       const said = droppedLines(this.log, `memory: the ${purpose} call ${r.headers.get("x-filament-request-id") || ""}`.trim(), "it was dropped unread, and the reply with it: the call fails in those words");
-      const j = ct.includes("text/event-stream") ? await foldAll(r, said.onOver) : JSON.parse(await readAll(r));
+      const j = ct.includes("text/event-stream") ? await foldAll(r, said.onOver, received) : JSON.parse(await readAll(r, received));
       if (j?.type === "error" || j?.error)
         return {
           ok: false,
@@ -2161,15 +2171,15 @@ export class MemoryService {
    * joined text ("" when nothing landed) and the pass's figures. `jobId` names the compaction each call is part of,
    * and `onProgress` hears each step ("summarizing slice 2 …"), for the compaction's progress
    * (HarnessV3-FailurePoints §5.1 item 3).
-   * @param {{ chainId?: string | null, messages: any[], model: string, windowTokens: number, signal?: AbortSignal | null, jobId?: string | null,
+   * @param {{ chainId?: string | null, messages: any[], model: string, windowTokens: number, signal?: AbortSignal | null, jobId?: string | null, inTurn?: boolean,
    *   onProgress?: import("../../core/ports.js").ProgressSink }} a
    */
-  async sliceSummarize({ chainId = null, messages, model, windowTokens, signal = null, jobId = null, onProgress = () => {} }) {
+  async sliceSummarize({ chainId = null, messages, model, windowTokens, signal = null, jobId = null, inTurn = false, onProgress = () => {} }) {
     const { text, pass, notes } = await summarizeInSlices({
       messages,
       policy: this.sliceConfig(),
       windowTokens,
-      callModel: (a) => this.callModel({ ...a, model, purpose: "compact", chainId, signal, jobId }),
+      callModel: (a) => this.callModel({ ...a, model, purpose: "compact", chainId, signal, jobId, inTurn }),
       cache: this.#sliceCache(model),
       onProgress,
       signal,

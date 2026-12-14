@@ -249,7 +249,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * @property {string} readerModel  the reader behind delegate_read, "" when it is not offered (parked with a pause)
  * @property {number} [maxTokens]  the per-call output ceiling, where `profile` is not given
  * @property {{ type: string, budget_tokens: number } | null} [thinking]  the request's thinking parameter (the composer's clamp of `model.thinking.budget`), on every round's call, where `profile` is not given
- * @property {{ receipt?: import("../../core/tokens.js").ContextReceipt, usable: number, window: number, target: number, source: "operator" | "agent" | "endpoint" | "builtin" | "session" | null, fixed: number, factor?: number | null, thinking?: "all" | "signed" | "none", media?: ((messages: any[]) => (block: any) => string | null) | null, self?: boolean, earlier?: ((o: EarlierAsk) => Promise<{ history: any[], fromTurn: number, toTurn: number, method: string, note: string } | { error: string }>) | null, summarize: (transcript: string, o: CompactAsk) => Promise<{ text: string, by: string, fork?: boolean }>, reattach?: ((o: { files: string[], plan: { text: string, status: string }[] | null, graph: string | null, room?: number | null, letters?: { id: string, from: string, subject: string, turn?: number }[], skills?: string[] | null }) => { text: string, files: { path: string, shown: boolean }[], plan: boolean, graph: boolean, open?: number }) | null } | null} [compact]
+ * @property {{ receipt?: import("../../core/tokens.js").ContextReceipt, usable: number, window: number, target: number, source: "operator" | "agent" | "endpoint" | "builtin" | "session" | null, fixed: number, factor?: number | null, thinking?: "all" | "signed" | "none", media?: ((messages: any[]) => (block: any) => string | null) | null, self?: boolean, earlier?: ((o: EarlierAsk) => Promise<{ history: any[], fromTurn: number, toTurn: number, method: string, note: string } | { error: string }>) | null, summarize: (transcript: string, o: CompactAsk) => Promise<{ text: string, by: string, fork?: boolean, fallback?: string, error?: string }>, reattach?: ((o: { files: string[], plan: { text: string, status: string }[] | null, graph: string | null, room?: number | null, letters?: { id: string, from: string, subject: string, turn?: number }[], skills?: string[] | null }) => { text: string, files: { path: string, shown: boolean }[], plan: boolean, graph: boolean, open?: number }) | null } | null} [compact]
  *   the mid-turn compaction (§6.8): `usable` is the token budget the live conversation must fit
  *   (0 = window unknown, the machinery stands down), `target` where a fold aims to land
  *   (half the line, in tokens; 0 = window unknown), `window` the hard context window itself (0 = unknown)
@@ -1967,12 +1967,20 @@ async function loopTurn(a, ctl) {
       wroteSaid = t;
       emit({ type: "compacting", round, chars });
     };
-    const writing = compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote });
+    const writing = Promise.resolve().then(() => compactArg.summarize(transcriptOfWork(headed ? workFrom + 1 : workFrom, upTo, fromRound), { convo, weights, sending, keep: keepRecent, fromRound, toRound, door, signal: cut, onWait: said.retry, onQueue: said.queue, onWrote }))
+      .catch(error => ({ error: String(error?.message || error) }));
     const [got] = await Promise.all([writing, earlier]);
     if (earlier && (aborted() || stopCut())) return "cut";
     const summary = String(got?.text || "").trim();
     if (!summary && (aborted() || stopCut())) return "cut";
-    if (!summary) return "empty";
+    const fallback = String(got?.fallback || "").slice(0, 300);
+    if (fallback) notes.push(`agent: the summary fork failed (${fallback}). The transcript writer took over.`);
+    if (!summary) {
+      const error = String(got?.error || "the writer returned no summary").slice(0, 300);
+      notes.push(`agent: no summary of rounds ${fromRound} to ${toRound} (${error})`);
+      emit({ type: "compaction", round, result: "empty", error, ...(fallback ? { fallback } : {}), ...(door === "manual" ? { manual: true } : {}) });
+      return "empty";
+    }
     const before = measureConvo(compactArg);
     // What comes back after the summary (HarnessV3-AtHome AH-D9 b), read once the summary is written: the files the
     // folded rounds read, wrote or edited, newest first, then those an earlier fold's block brought back — less what
@@ -2020,7 +2028,7 @@ async function loopTurn(a, ctl) {
     notes.push(`agent: compacted rounds ${fromRound}–${toRound} of this turn ${door === "manual" ? "on the developer's request" : "at the compaction line"}${got.by ? `, summarized by ${got.by}` : ""}${shown ? `, ${shown} file${shown === 1 ? "" : "s"} brought back after it` : ""}${unbound ? `, ${unboundWords(unbound)} of the kept rounds left out` : ""} (${before.toLocaleString()} → ${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from the summary`);
     const attached = back?.text || sealedNow.length ? { shown, named: back ? back.files.length - shown : 0, plan: !!back?.plan, ...(back?.graph ? { graph: true } : {}), ...(back?.open ? { open: back.open } : {}), ...(sealedNow.length ? { envelopes: sealedNow.map((e) => e.n) } : {}) } : null;
     // The summary goes on the run's log too: a reader beside the turn starts from it (core/run-work.js `newestCompaction`).
-    emit({ type: "compaction", round, fromRound, toRound, tokensBefore: before, tokensAfter: after, summary, ...(got.by ? { by: got.by } : {}), ...(got.fork ? { fork: true } : {}), ...(door === "manual" ? { manual: true } : {}), ...(attached ? { attached } : {}) });
+    emit({ type: "compaction", round, fromRound, toRound, tokensBefore: before, tokensAfter: after, summary, ...(fallback ? { fallback } : {}), ...(got.by ? { by: got.by } : {}), ...(got.fork ? { fork: true } : {}), ...(door === "manual" ? { manual: true } : {}), ...(attached ? { attached } : {}) });
     return "compacted";
   };
   /**
@@ -2158,10 +2166,6 @@ async function loopTurn(a, ctl) {
     if (work === "cut") return "cut";
     const history = writing ? applyEarlier(c, await writing, before, work === "compacted") : "none";
     if (history === "cut") return "cut";
-    if (work === "empty") {
-      notes.push("agent: the compaction summary came back empty");
-      emit({ type: "compaction", round, result: "empty" });
-    }
     if (writing || work !== "little") tellAfterSummary();
     if (history === "compacted" || work === "compacted") standAgain(held);
     return history;
@@ -3585,10 +3589,8 @@ async function loopTurn(a, ctl) {
         ? await foldWork(cm, "manual")
         : "little";
       if (done === "cut") return endCut();
-      if (done !== "compacted") {
-        notes.push(done === "empty"
-          ? "agent: the developer asked to compact; the summarizer came back empty, so nothing was summarized"
-          : "agent: the developer asked to compact; this turn has too little finished work to summarize yet (the newest round stays whole)");
+      if (done === "little") {
+        notes.push("agent: the developer asked to compact; this turn has too little finished work to summarize yet (the newest round stays whole)");
         emit({ type: "compaction", round, manual: true, result: done });
       }
     }

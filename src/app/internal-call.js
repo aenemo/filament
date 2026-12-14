@@ -29,6 +29,7 @@ import { mediaWithin, sizeWords } from "./pipeline/dispatch/pdfs.js";
  * @property {any} body
  * @property {Record<string, string>} [headers]
  * @property {AbortSignal | null} [signal]
+ * @property {(() => void) | null} [onBytes] received a chunk of the reply
  * @property {((d: Delta) => void) | null} [onDelta]
  * @property {((c: CallPiece) => void) | null} [onCall]  with `onDelta`: each tool call's input as the model writes it, a
  *   piece at a time — the call itself still comes whole in the result
@@ -98,7 +99,7 @@ export async function withinFrontDoor(body, most) {
  * @returns {(args: InternalCallArgs) => Promise<InternalCallResult>}
  */
 export function createInternalCall({ config, log, selfBase = () => selfAddress(config().server) }) {
-  return async ({ body, headers = {}, signal = null, onDelta = null, onCall = null, onQueue = null, onMemory = null, onAsked = null, weights = null, reservedUpstream = null, forkSettings }) => {
+  return async ({ body, headers = {}, signal = null, onDelta = null, onBytes = null, onCall = null, onQueue = null, onMemory = null, onAsked = null, weights = null, reservedUpstream = null, forkSettings }) => {
     const callId = randomUUID();
     /** @type {import("../core/failure.js").FailedOn[]} */
     const failedBefore = [];
@@ -183,6 +184,7 @@ export function createInternalCall({ config, log, selfBase = () => selfAddress(c
       for (;;) {
         const { value, done } = await bodyReader.read();
         if (done) break;
+        if (value?.length) onBytes?.();
         reader.feed(decoder.decode(value, { stream: true }));
       }
       reader.end();

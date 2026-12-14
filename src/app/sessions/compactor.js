@@ -647,11 +647,11 @@ export function createCompactor({ memory, config, ops, log, subagents = null, sp
       const messages = [...(lead ? summaryHead(lead) : []), ...list.flatMap((t) => readMessages(t, reads))];
       // The calls the pass expects to make, as the plan counted them: its progress says them of this total.
       const planned = Math.ceil(tokens / room.budget);
-      const r = await memory.sliceSummarize({ chainId: chain.id, messages, model: writer.model, windowTokens: room.window, signal, jobId: job, onProgress: (p) => onStep?.({ message: p.message, percent: p.percent, planned }) });
+      const r = await memory.sliceSummarize({ chainId: chain.id, messages, model: writer.model, windowTokens: room.window, signal, jobId: job, ...(live ? { inTurn: true } : {}), onProgress: (p) => onStep?.({ message: p.message, percent: p.percent, planned }) });
       return { text: String(r.text || "").trim(), how: "slices", model: writer.model, calls: r.calls, ...as };
     }
     onStep?.({ message: `${writer.model} writes the summary in one call${folds ? ", from the turns with their tool calls folded" : ""}` });
-    return { text: await summarize(memory, { transcript: transcriptOf(pieces), model: writer.model, chainId: chain.id, signal, jobId: job }), how: "call", model: writer.model, ...as };
+    return { text: await summarize(memory, { transcript: transcriptOf(pieces), model: writer.model, chainId: chain.id, signal, jobId: job, inTurn: !!live }), how: "call", model: writer.model, ...as };
   }
 
   /**
