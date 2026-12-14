@@ -2065,14 +2065,16 @@ async function loopTurn(a, ctl) {
    * constant all turn) plus the live conversation. One measure for the line, the recovery and the stamp — so
    * every judgment compares like with like. */
   const estimateConvo = (c, messages = convo) => (c?.fixed || 0) + weighConvo(messages, c, weights);
-  /** @type {{ prefix: any[], input: number, output: number, reply: any[] } | null} */
+  /** The last message can grow when a report comes in at a round boundary. @param {any[]} prefix */
+  const countedPrefix = prefix => ({ prefix, length: prefix.at(-1)?.content?.length });
+  /** @type {{ prefix: any[], length: number | undefined, input: number, output: number, reply: any[] } | null} */
   let counted = null;
   if (!a.resume && !a.goesOn && a.compact?.prior != null)
-    counted = { prefix: convo.slice(0, -1), input: a.compact.prior, output: 0, reply: [] };
+    counted = { ...countedPrefix(convo.slice(0, -1)), input: a.compact.prior, output: 0, reply: [] };
   let ratio = contextRatio(a.compact?.ratio);
   /** The prefix is immutable while rounds are appended. A fold or recovery replaces messages. @param {any} c */
   const measureConvo = (c) => {
-    if (!counted || !counted.prefix.every((m, i) => convo[i] === m))
+    if (!counted || counted.prefix.at(-1)?.content?.length !== counted.length || !counted.prefix.every((m, i) => convo[i] === m))
       return Math.round(estimateConvo(c) * ratio);
     const { prefix, input, output, reply } = counted;
     let from = prefix.length;
@@ -4099,7 +4101,7 @@ async function loopTurn(a, ctl) {
     const input = inTok + readTok + wroteTok;
     const output = Number(u.output_tokens) || 0;
     counted = Number.isFinite(input) && input > 0
-      ? { input, prefix: convo.slice(), output: Number.isFinite(output) && output > 0 ? output : 0, reply: j.content }
+      ? { input, ...countedPrefix(convo.slice()), output: Number.isFinite(output) && output > 0 ? output : 0, reply: j.content }
       : null;
     if (counted && comp) {
       const density = input / estimateConvo(comp);
@@ -4171,8 +4173,10 @@ async function loopTurn(a, ctl) {
       const last = convo.at(-1);
       const note = { type: "text", text: cutSaid };
       if (j.content.some((b) => b?.type === "text" && b.text)) convo.push({ role: "assistant", content: j.content }, { role: "user", content: [note] });
-      else if (last?.role === "user") last.content = [...(Array.isArray(last.content) ? last.content : [{ type: "text", text: String(last.content ?? "") }]), note];
-      else convo.push({ role: "user", content: [note] });
+      else if (last?.role === "user") {
+        const content = Array.isArray(last.content) ? last.content : [{ type: "text", text: String(last.content ?? "") }];
+        convo[convo.length - 1] = { ...last, content: [...content, note] };
+      } else convo.push({ role: "user", content: [note] });
       closingReply = [];
       go("acting", "the reply was cut at its ceiling");
       continue;

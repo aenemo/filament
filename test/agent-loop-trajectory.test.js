@@ -138,6 +138,41 @@ test("a receipt includes cache reads, writes and the reply, with only new result
 
 const sizedText = (/** @type {number} */ n) => "w".repeat(Math.ceil(n * 10000 / estimateTokens("w".repeat(10000))));
 
+test("a cut without text or calls reweighs the report delivered on its last tool result", async () => {
+  const calls = /** @type {any[]} */ ([]);
+  const starts = /** @type {number[]} */ ([]);
+  const report = sizedText(20000);
+  let due = false;
+  const fixed = 5000;
+  const out = await runAgentTurn(args({
+    compact: { usable: 35000, window: 40000, fixed, target: 15000, source: "operator", summarize: async () => ({ text: "", by: "" }) },
+    onEvent: e => { if (e.type === "round-start") starts.push(e.context); },
+    inbox: /** @type {any} */ ({
+      hold: () => null,
+      owed: () => null,
+      take: () => {
+        if (!due) return [];
+        due = false;
+        return [{ kind: "report", text: report, from: "worker", description: "findings", spentUsd: 0, toolCalls: 0, roundIds: [] }];
+      },
+    }),
+    call: async ({ body }) => {
+      calls.push(body.messages.slice());
+      if (calls.length === 1) return reply([toolUse("r", "read", { path: "file" })]);
+      if (calls.length === 3) return reply([{ type: "text", text: "Done." }]);
+      due = true;
+      const usage = { input_tokens: fixed + estimateBodyTokens({ messages: body.messages }), output_tokens: 100 };
+      return { ...reply([]), json: { content: [], stop_reason: "max_tokens", usage } };
+    },
+  }));
+  assert.equal(out.status, "done", JSON.stringify(out.error));
+  assert.equal(calls.length, 3);
+  assert.ok(calls[2].at(-1).content.at(-1).text === report);
+  assert.equal(starts[2], fixed + estimateBodyTokens({ messages: calls[2] }));
+  assert.notEqual(calls[1].at(-1), calls[2].at(-1));
+  assert.equal(calls[1].at(-1).content.length, 1);
+});
+
 for (const window of [128000, 200000, 1000000]) {
   for (const scenario of ["together", "no hand", "unavailable", "recovers"]) {
     test(`the ${window} window holds its line with memory and tools: ${scenario}`, async () => {
