@@ -467,8 +467,8 @@ export function estimateBodyTokens(body, scope = "conversation", factor = null, 
 /** @param {any} b @param {string} thinking */
 const thinkingLeftOut = (b, thinking) => thinking !== "all" && (b?.type === "thinking" || b?.type === "redacted_thinking") && (thinking === "none" || (b.type === "thinking" && !b.signature));
 
-/** Only use a reply's output count if the next request carries it whole. @param {any[]} reply @param {string} [thinking] */
-export const carriesReply = (reply, thinking = "all") => !reply.some(b => thinkingLeftOut(b, thinking));
+/** OpenAI output can include reasoning even on a text-only reply. @param {any[]} reply @param {string} [thinking] */
+export const carriesReply = (reply, thinking = "all") => thinking !== "none" && !reply.some(b => thinkingLeftOut(b, thinking));
 
 /** Ignore counts whose units do not resemble the request's token estimate. @param {number | undefined} value */
 export const contextRatio = value => value != null && value >= 0.34 && value <= 3 ? value : 1;
@@ -477,11 +477,15 @@ export const contextRatio = value => value != null && value >= 0.34 && value <= 
 /** Compare the messages, ignoring archive metadata. @param {any[]} messages */
 export const messageDigest = messages => sha256(JSON.stringify(messages.map(m => [m.role, m.content])));
 
-/** @param {any[]} history @param {ContextReceipt | undefined} receipt */
-export function countedHistory(history, receipt) {
+/** @param {any[]} history @param {ContextReceipt | undefined} receipt @param {"all" | "signed" | "none"} [thinking] */
+export function countedHistory(history, receipt, thinking) {
   if (!receipt || !Number.isFinite(receipt.input) || receipt.input <= 0 || history.at(-1)?.role !== "assistant") return null;
   if (messageDigest(history.slice(0, -1)) !== receipt.prefix) return null;
-  return receipt.input + (receipt.output > 0 && messageDigest(history.slice(-1)) === receipt.reply ? receipt.output : estimateBodyTokens({ messages: history.slice(-1) }));
+  const messages = history.slice(-1);
+  const reply = receipt.output > 0 && thinking !== "none" && messageDigest(messages) === receipt.reply
+    ? receipt.output
+    : estimateBodyTokens({ messages }, "conversation", null, { thinking });
+  return receipt.input + reply;
 }
 
 /** The most a model is asked to write when nobody has said what it can (core/routing.js `outputCeiling`). */

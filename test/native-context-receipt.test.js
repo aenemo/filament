@@ -7,7 +7,60 @@ import { projectOf } from "../src/services/memory/brain.js";
 import { newGoal } from "../src/services/memory/goal.js";
 import { READ_ONLY_TEXT } from "../src/core/mode-words.js";
 import { estimateBodyTokens } from "../src/core/tokens.js";
-import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { startApp, fakeUpstream, anthropicReply, openaiReply } from "./helpers/app.js";
+
+for (const wireApi of ["chat-completions", "responses"]) test(`${wireApi} charges hidden reasoning without adding it to the next round or message`, async () => {
+  const model = "brain-model";
+  let calls = 0;
+  const up = await fakeUpstream(async ({ kind }) => {
+    const use = ++calls === 1;
+    const args = JSON.stringify({ path: "region.txt" });
+    if (kind === "responses") return { json: {
+      id: "resp_fake", object: "response", status: "completed", model,
+      output: use ? [{ type: "function_call", id: "fc_fake", call_id: "lookup", name: "read", arguments: args }] :
+        [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "answer" }] }],
+      usage: { input_tokens: 150000, output_tokens: 20017, output_tokens_details: { reasoning_tokens: 20000 } },
+    } };
+    return openaiReply(use ? "" : "answer", {
+      model, usage: { prompt_tokens: 150000, completion_tokens: 20017, completion_tokens_details: { reasoning_tokens: 20000 } },
+      ...(use ? { finish: "tool_calls", toolCalls: [{ type: "function", id: "lookup", function: { name: "read", arguments: args } }] } : {}),
+    });
+  });
+  const shim = await startApp({
+    memory: true,
+    configure(cfg, { dataDir }) {
+      cfg.upstreams = [{ id: "m", name: "m", type: "openai-compatible", baseUrl: up.url, apiKey: "s", enabled: true, wireApi, pricing: { [model]: { input: 1, output: 1, contextTokens: 300000 } } }];
+      cfg.routes = [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
+      cfg.agentLoop = { enabled: true, permissions: "edit", roots: [dataDir], readerModel: "" };
+      cfg.memory.autopilot = { enabled: true };
+    },
+  });
+  try {
+    const cwd = shim.dataDir;
+    writeFileSync(join(cwd, "region.txt"), "us-west");
+    const { id } = await (await shim.post("/api/sessions", { cwd, model, preset: "plain" })).json();
+    for (const content of ["Read region.txt", "Which region?"]) {
+      const r = await shim.post("/api/sessions/" + id + "/turns", { content, stream: false });
+      assert.equal(r.status, 200, await r.text());
+      const rec = await shim.record(String(r.headers.get("x-filament-request-id")));
+      const { events } = await (await shim.api("/api/runs/" + rec.id + "/events?since=0&limit=100")).json();
+      const starts = events.filter((/** @type {any} */ e) => e.type === "round-start");
+      assert.equal(starts.length, content === "Read region.txt" ? 2 : 1);
+      assert.ok(events.some((/** @type {any} */ e) => e.type === "round-written" && e.output === 20017));
+      const context = starts.at(-1).context;
+      assert.ok(context > 150000 && context < 151000, String(context));
+      if (starts.length === 1) {
+        assert.ok(rec.view.receipt);
+        assert.equal(context, rec.view.sentTokens + rec.view.receipt.fixedTokens);
+      }
+    }
+    assert.equal(up.received.length, 3);
+    assert.ok(up.received.every(r => r.kind === (wireApi === "responses" ? "responses" : "openai")));
+  } finally {
+    await shim.stop();
+    await up.close();
+  }
+});
 
 test("the next native request counts earlier memory, turn-start instructions, the goal and tool work once", async () => {
   const model = "brain-model";

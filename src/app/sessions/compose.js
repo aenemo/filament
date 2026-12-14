@@ -244,7 +244,7 @@ export async function compose(args) {
   const lane = args.native && previous?.model === args.native.model && previous.upstream === args.native.upstream ? previous : null;
   const ratio = contextRatio(lane?.ratio);
   const receipt = lane?.fixedTokens == null || lane.fixedTokens === estimatedFixed ? lane : null;
-  const counted = countedHistory(body.messages.slice(0, -1), receipt);
+  const counted = countedHistory(body.messages.slice(0, -1), receipt, args.native?.thinking);
   const fixed = counted == null ? estimatedFixed : Math.min(estimatedFixed, counted);
   // Count only what the wire carries. The original estimate still shapes the outgoing body.
   const wire = (/** @type {any} */ b) => estimateBodyTokens(b, "conversation", factor, { weights, thinking: args.native?.thinking, media: media ? media(b.messages) : null });

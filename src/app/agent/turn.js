@@ -2416,7 +2416,7 @@ export function createAgentLoopTurn(deps) {
     // conversation's thinking blocks go on the wire (`thinking`, HarnessV3-TaskGraph-v2 TG2-D81) and what its media weigh
     // there (`media`) are the profile's as it stands: the line, the round's room and the fold weigh by them.
     const compact = {
-      prior: composed && !resume && !goingOn && !forked ? countedHistory(composed.messages.slice(0, -1), rec.view?.receipt) : null,
+      prior: composed && !resume && !goingOn && !forked ? countedHistory(composed.messages.slice(0, -1), rec.view?.receipt, profile.wireThinking) : null,
       ratio: rec.view?.contextRatio,
       get usable() {
         const window = profile.window;
