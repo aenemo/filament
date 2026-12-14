@@ -8964,8 +8964,9 @@ Files brought back take at most a tenth of the line and half of what the summary
 A rounds summary needs a tenth of the line in work it can replace. If the attempt fails, Filament waits for
 another tenth before trying again. Past the model's window it tries with any older work available.
 
-Filament asks for just the summary, with nine sections covering the request, key concepts, files and code,
+Filament asks for a full conversation summary in nine sections covering the request, key concepts, files and code,
 errors and fixes, problems solved, your messages and rules, pending tasks, current work and the next step.
+Individual excerpts and rolling digests use short bullet points.
 During a turn, Filament stops a silent writer after 90 seconds or twice its usual time to first response,
 whichever is longer. Waiting for a slot or retry doesn't count. A failed cache fork can get a second
 chance from the transcript. If the provider declines a summary, Filament stops trying that summary, discards

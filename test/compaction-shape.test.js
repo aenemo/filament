@@ -10,16 +10,29 @@ import { chooseWriter, roundsForkInstruction, FORK_SUMMARY_INSTRUCTION, FORK_INS
 import { cutWeights, estimateTokens, textWeight } from "../src/core/tokens.js";
 import { SummaryRefusal } from "../src/core/failure.js";
 import { summarizeInSlices } from "../src/services/trim.js";
-import { COMPACTION_PROMPT_RE, trimPrompt, DIGEST_PROMPT } from "../src/core/trim.js";
+import { COMPACTION_PROMPT_RE, trimPrompt, DIGEST_PROMPT, PROMPT_VERSION } from "../src/core/trim.js";
 
 const SECTIONS = ["Request and intent", "Key concepts", "Files and code", "Errors and fixes", "Problem solving", "The user's messages", "Pending tasks", "Current work", "Next step"];
 
 describe("AH-D9 step 1: the summary's shape", () => {
-  test("every writer asks for a summary without asking for private reasoning", () => {
-    for (const prompt of [COMPACTION_SYSTEM, SUMMARY_KEEPS, PRE_COMPACT_ANSWER.reason, compactionPrompt("x"), FORK_SUMMARY_INSTRUCTION, EARLIER_FORK_INSTRUCTION, roundsForkInstruction(2), roundsForkInstruction(1, "manual")]) {
-      assert.doesNotMatch(prompt, /<analysis>|<thinking>|<reasoning>|scratchpad|private notes|the analysis and/i);
+  test("slices and their rolling digest keep the original short bullet format", () => {
+    const excerpt = trimPrompt(400);
+    assert.equal(PROMPT_VERSION, 1);
+    assert.match(excerpt, /summary of the EXCERPT, at most 400 words/);
+    assert.match(excerpt, /note only what changed/);
+    assert.match(DIGEST_PROMPT, /single rolling digest/);
+    assert.match(DIGEST_PROMPT, /At most 600 words/);
+    for (const prompt of [excerpt, DIGEST_PROMPT]) {
+      assert.match(prompt, /short bullet lines of plain text/i);
+      assert.doesNotMatch(prompt, /<summary>|numbered headings|Current work|Next step/i);
     }
-    for (const prompt of [trimPrompt(400), DIGEST_PROMPT, PRE_COMPACT_ANSWER.reason]) assert.ok(prompt.includes(SUMMARY_SHAPE));
+  });
+
+  test("every writer asks for a summary without asking for private reasoning", () => {
+    for (const prompt of [trimPrompt(400), DIGEST_PROMPT, COMPACTION_SYSTEM, SUMMARY_KEEPS, PRE_COMPACT_ANSWER.reason, compactionPrompt("x"), FORK_SUMMARY_INSTRUCTION, EARLIER_FORK_INSTRUCTION, roundsForkInstruction(2), roundsForkInstruction(1, "manual")]) {
+      assert.doesNotMatch(prompt, /\b(?:analysis|think|thinking|reasoning|scratchpad|notes)\b/i);
+    }
+    assert.ok(PRE_COMPACT_ANSWER.reason.includes(SUMMARY_SHAPE));
     const at = (/** @type {string} */ s) => SUMMARY_SHAPE.indexOf(s);
     assert.match(SUMMARY_SHAPE, /Return only one <summary> block/);
     let prev = at("<summary>");
