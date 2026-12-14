@@ -45,6 +45,7 @@ export const agent =
       // Memory left the request out or did not prepare it: no memory state, but the session's settings all the same,
       // and the session its own tools ride — with whether memory keeps no row of the turn.
       memState: turnMemState(ctx.memory),
+      composed: ctx.composed,
       // Only a harness session's own turn, asked for by its page (R3): a front-door reply stays byte for byte.
       runEvents: ctx.pre?.api === "session" && ctx.pre?.runEvents === true,
       workerChoices: ctx.pre?.api === "session" && ctx.pre.workerChoices === true,

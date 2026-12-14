@@ -276,6 +276,7 @@ const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves"
  * @property {{ sit: any, prep: any, chain: string | null, rowless: boolean } | null} memState  memory's state, or the
  *   session's settings alone, the session the turn's own tools ride, and whether memory keeps no row of the turn, whose
  *   own agent's pictures are then kept on that session (stages/situate.js `turnMemState`)
+ * @property {{ messages: any[], fixedTokens: number }} [composed]
  * @property {boolean} [workerChoices]
  * @property {boolean} [runEvents]  the harness's own turn: the reply carries the run's events (HarnessV3-Responsiveness R3)
  * @property {((live?: import("../sessions/compactor.js").LiveSummary | null) => Promise<{ history: any[], ahead?: any[], id: number, fromTurn: number, toTurn: number, kind: string, method: string, note: string } | { error: string, covered?: boolean }>) | null} [earlier]  a session's own turn: the sessions service's hand for room in the
@@ -710,7 +711,7 @@ export function createAgentLoopTurn(deps) {
   }
 
   /** @param {AgentTurnArgs} args */
-  async function runTurn({ agent, format, body, rec, res, inboundHeaders, clientAbort, memState, runEvents = false, workerChoices = false, earlier = null, weights = null, handover = null, resumeAhead = null, goesOn = null, by = null, unattended = false, switching = null, lastEndedOn = null }) {
+  async function runTurn({ agent, format, body, rec, res, inboundHeaders, clientAbort, memState, composed, runEvents = false, workerChoices = false, earlier = null, weights = null, handover = null, resumeAhead = null, goesOn = null, by = null, unattended = false, switching = null, lastEndedOn = null }) {
     /** When this request began: its outcome's time (M7-D48). */
     const startedAt = Date.now();
     /** Why its request was cut: Filament's stop (`cutAll`), else its client's hang-up. */
@@ -2415,7 +2416,7 @@ export function createAgentLoopTurn(deps) {
     // conversation's thinking blocks go on the wire (`thinking`, HarnessV3-TaskGraph-v2 TG2-D81) and what its media weigh
     // there (`media`) are the profile's as it stands: the line, the round's room and the fold weigh by them.
     const compact = {
-      receipt: rec.view?.receipt,
+      prior: composed && !resume && !goingOn && !forked ? countedHistory(composed.messages.slice(0, -1), rec.view?.receipt) : null,
       ratio: rec.view?.contextRatio,
       get usable() {
         const window = profile.window;
@@ -2572,7 +2573,7 @@ export function createAgentLoopTurn(deps) {
     // on the same scale the loop's line measures (furniture included). "unknown" is a first-class verdict: a
     // model with no known window is exactly what the surfaces must be able to say. A turn that goes on after its failed
     // try starts with the try's work after its message.
-    const prior = !resume && !goingOn && compact.receipt ? countedHistory(messages.slice(0, -1), compact.receipt) : null;
+    const prior = compact.prior;
     const openingMessages = goingOn ? [...messages, ...goingOn.work] : prior == null ? messages : messages.slice(-1);
     const startEstimate = compact.usable > 0
       ? Math.round(((prior ?? compact.fixed) + estimateBodyTokens({ messages: openingMessages }, "conversation", compact.factor, { thinking: compact.thinking, weights })) * (prior == null ? compact.ratio || 1 : 1))
@@ -3165,17 +3166,21 @@ export function createAgentLoopTurn(deps) {
     const newest = /** @type {{ body: any, reply: any[], output: number, parent?: {upstream: string}, prompt: number | null, profile: import("./profile.js").TurnProfile } | null} */ (lastCall);
     if (newest) {
       try {
+        // A hand replaces only the earlier history. Work after the current message is already in archive form.
+        const base = composed && !resume && !goingOn && !forked
+          ? out.history ? [...out.history, composed.messages.at(-1)] : composed.messages
+          : null;
         rec.context = {
           ...(rec.context || {}),
           last: {
             held: newest.prompt || t.contextTokens,
             ...(!newest.prompt && t.contextTokens ? { estimated: true } : {}),
-            ...(newest.prompt && newest.parent && out.status === "done" ? { receipt: {
+            ...(base && newest.prompt && newest.parent && out.status === "done" ? { receipt: {
               model: newest.profile.model, upstream: newest.parent.upstream, input: newest.prompt,
-              ...(rec.view?.fixedTokens ? { fixedTokens: rec.view.fixedTokens } : {}),
+              fixedTokens: composed?.fixedTokens,
               ...(t.contextRatio ? { ratio: t.contextRatio } : {}),
               output: carriesReply(newest.reply, newest.profile.wireThinking) ? newest.output : 0,
-              prefix: messageDigest(newest.body.messages), reply: messageDigest([{ role: "assistant", content: newest.reply }]),
+              prefix: messageDigest([...base, ...newest.body.messages.slice(base.length)]), reply: messageDigest([{ role: "assistant", content: newest.reply }]),
             } } : {}),
             rounds: t.rounds,
             composition: composition(newest.body.messages, "anthropic", { system: newest.profile.system, tools: newest.profile.tools }),

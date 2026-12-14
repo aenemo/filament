@@ -184,6 +184,7 @@
  * @property {PreParsed | null} pre
  * @property {number} t0  `performance.now()` at entry
  * @property {string} raw  the body as received
+ * @property {{ messages: any[], fixedTokens: number }} [composed]  a native session's messages before memory and turn-start additions
  * @property {any} body  the parsed body; stages that reshape it (memory) replace `messages` in place
  * @property {Record<string, string>} headers  inbound headers, lower-cased, as admitted (services/house.js): a client's
  *   request carries no lineage and no Filament user agent

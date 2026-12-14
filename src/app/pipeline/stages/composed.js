@@ -9,7 +9,15 @@ import { composition } from "../../../core/fold.js";
 export async function composed(ctx) {
   const { pre, rec, body, format } = ctx;
   if (pre?.api !== "session") return "continue";
-  stampComposed(rec, pre.composition || {}, body, format);
+  const report = pre.composition || {};
+  stampComposed(rec, report, body, format);
+  if (ctx.agent && Array.isArray(body.messages)) {
+    // Memory appends to user content arrays in place. Keep the archive form for the next count.
+    ctx.composed = {
+      messages: body.messages.map((/** @type {any} */ m) => m.role === "user" ? { ...m, content: Array.isArray(m.content) ? m.content.slice() : m.content } : m),
+      fixedTokens: report.receipt?.fixedTokens ?? report.fixedTokens,
+    };
+  }
   ctx.memory?.trace?.step("context composed", {
     form: rec.view.form,
     historyTokens: rec.view.historyTokens,
