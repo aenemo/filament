@@ -1931,7 +1931,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   }
 
   const agentRoom = (eff, at, ref, model, chosen = null) => {
-    const writes = agentSelf?.how(ref) || null;
+    const writes = compactor.refusedBy(ref.chainId, model) ? null : agentSelf?.how(ref) || null;
     const self = writes ? agentSelf : null;
     const owns = agentSelf?.compacts(ref) || null;
     const way = agentWay(chosen || compactionSettingsOf(eff).agent, { warm: !!at && now() - at.endedAt < AGENT_CACHE_MS, self: !!self, own: !!owns });
@@ -4501,6 +4501,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // own way, and its summary in its session, would keep the session it answers for.
       /** @type {Awaited<ReturnType<typeof compactor.run>> | Awaited<ReturnType<typeof compactor.own>> | null} */
       let compacted = null;
+      compactor.onModel(chain.id, inner);
       const room = at && ref ? agentRoom(eff, at, ref, inner) : null;
       /** Why the agent could not make room its way, when that was the way: Filament made room on its copy instead. */
       let agentFailed = null;
@@ -4899,7 +4900,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, null);
         }
         const failedCall = made.refusal ? { refusal: made.refusal } : {};
-      if (!made.ok) return { error: made.error, ...failedCall, covered: made.covered || !copyWindow(adapted, compactions).inWindow.length };
+        if (!made.ok) return { error: made.error, ...failedCall, covered: made.covered || !copyWindow(adapted, compactions).inWindow.length };
         compactions = compactionsOf(chain.id);
         // A turn that goes on after its failed try holds the try as its own work: the earlier turns give way, never it.
         adapted = adaptForCompose(historyOf(modelTurns(chain.id)), eff, chain, compactions, { loop: !agentUp });
@@ -6154,6 +6155,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // The engine reports what it already took. A newer choice affects the next step and
         // invalidates the old claim on any notes, even though this acknowledgement stands.
         const approved = sw.pending?.id === id && sw.pending.follows && !sw.pending.problem && !sw.pending.stays && !live.cancel.signal.aborted;
+        compactor.onModel(chain.id, p.name);
         sw.on = p.to;
         sw.name = p.name;
         sw.backingModel = p.backingModel;
@@ -9610,6 +9612,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     stopCompaction,
     stopSendRoom,
     compactionsNow,
+    resetSummaryWriter(/** @type {string} */ id) {
+      const chain = chainOf(id);
+      if (!chain.meta?.native) throw clientSessionRefusal(chain, "its client owns the history and compacts it", { fork: false });
+      compactor.resetWriter(chain.id);
+      return { ok: true };
+    },
     stretchesNow,
     stretchCheck,
     stretchWeigh,

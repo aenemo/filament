@@ -4613,6 +4613,20 @@ const widgetContext = {
   foldNow: () => { const c = sessionChat(); if (c && !c.live) void compactNow(c, { method: "fold" }); },
   openHow: () => openHow(),
   stopAndCompact: () => stopAndCompact(),
+  resetSummaryWriter: async () => {
+    const chat = sessionChat();
+    if (!chat) return;
+    try {
+      await api(`/sessions/${encodeURIComponent(String(chat.chainId))}/compact/reset-writer`, { method: "POST", body: {} });
+      bustPreview();
+      if (chat !== sessionChat()) return;
+      widgets.paint();
+      repaintContextHow(true);
+      toast("The same model can write summaries again.");
+    } catch (e) {
+      toast(errText(e), "err");
+    }
+  },
   undoCompaction: (id) => { const c = sessionChat(); if (c) undoCompactionIn(c, Number(id)); },
   preview: () => composePreview(),
   previewKey: () => { const c = sessionChat(); return c ? previewKeyOf(c) : ""; },

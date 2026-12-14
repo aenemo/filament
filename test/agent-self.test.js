@@ -624,6 +624,14 @@ describe("through the app", () => {
     assert.match(result.note, /declined the summary/);
     assert.equal(up.received.length, asked);
     assert.equal(forks("declines").length, 1);
+    const path = `/api/sessions/${encodeURIComponent(id)}`;
+    const plan = async () => (await json(path + "/compose?dry=1&compaction=1")).compaction;
+    assert.ok((await json(path + `/compactions/${result.compaction.id}/undo`, { method: "POST", body: {} })).undone);
+    assert.equal((await plan()).writers.refused.model, "declines/fake-a");
+    assert.equal((await plan()).agent.self, null);
+    assert.ok((await json(path + "/compact/reset-writer", { method: "POST", body: {} })).ok);
+    assert.equal((await plan()).writers.refused, undefined);
+    assert.equal((await plan()).agent.self, "fork");
 
     const next = await open("declines/fake-a", { writer: "session" });
     await say(next, "one ~holds 1000");

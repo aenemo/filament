@@ -248,7 +248,8 @@ export function howSection(ctx, io = {}) {
     const choice = P.writerChoice();
     const named = P.namedModel();
     const side = plan?.writers?.side?.model;
-    const who = choice === "session" ? "The same model"
+    const who = plan?.writers?.refused ? (plan.writers.chosen ? shortModel(plan.writers.chosen.model) : "Local fold")
+      : choice === "session" ? "The same model"
       : named ? shortModel(named)
       : choice === "model" ? (side ? shortModel(side) : "A side model")
       : "The same model";
@@ -583,6 +584,9 @@ export function howSection(ctx, io = {}) {
     el.replaceChildren(...kids([
       m("div", { class: "inst-how-title" }, v === "defaults" ? "How earlier turns reach the model, where a chat has not chosen its own" : `How earlier turns reach ${v === "agent" ? P.agentName().replace(/^The /, "the ") : "the model"}`),
       part("When the chat is full", "full", rows.full),
+      plan?.writers?.refused ? m("div", { class: "inst-row" },
+        m("span", {}, `${shortModel(plan.writers.refused.model)} declined a summary in this chat. Nothing is wrong with the chat. ${plan.writers.chosen ? `${shortModel(plan.writers.chosen.model)} can write the next summary.` : "Filament will fold locally when possible."}`),
+        m("button", { class: "inst-link", type: "button", "data-writes": "", onclick: () => ctx.resetSummaryWriter?.() }, "Try the same model again")) : null,
       part("How it makes room", "room", rows.room),
       v === "client" ? null : part("Other agents' results", "results", resultsRows()),
       v === "defaults" ? null : historyPart(pv),

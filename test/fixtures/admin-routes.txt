@@ -418,6 +418,7 @@ POST /api/sessions/*/btw
 POST /api/sessions/*/come-back/cancel
 POST /api/sessions/*/commands/*/stop
 POST /api/sessions/*/compact
+POST /api/sessions/*/compact/reset-writer
 POST /api/sessions/*/compact/stop
 POST /api/sessions/*/compactions/*/undo
 POST /api/sessions/*/detach

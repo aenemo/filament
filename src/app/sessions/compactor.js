@@ -122,6 +122,32 @@ export const sameModel = (cfg, a, b) => {
 };
 
 /**
+ * Refusals belong to the chat and the base model. A preview may weigh a different model
+ * without committing the switch. A worker keeps its own decisions out of its lead's chat.
+ * @param {any} archive @param {any} cfg @param {string | null} id @param {() => number} [now]
+ */
+export function summaryMemory(archive, cfg, id, now = Date.now) {
+  const stored = () => id ? archive?.metaOf?.(id, ["summaryRefused"])?.summaryRefused : null;
+  const reset = () => { if (id && stored()) archive.mergeMeta(id, { summaryRefused: undefined }); };
+  return {
+    reset,
+    forModel(/** @type {string} */ model) {
+      const was = stored();
+      return was && sameModel(cfg, model, was.model) ? was : null;
+    },
+    onModel(/** @type {string} */ model) {
+      const was = stored();
+      if (was && model && !sameModel(cfg, model, was.model)) reset();
+    },
+    remember(/** @type {string} */ model, /** @type {SummaryRefusal["refusal"]} */ refusal) {
+      if (!id || !sameModel(cfg, model, refusal.model)) return;
+      const second = refusal.second?.model;
+      archive?.mergeMeta?.(id, { summaryRefused: { model, category: refusal.category, at: now(), ...(second ? { second } : {}) } });
+    },
+  };
+}
+
+/**
  * Only a different side model may take over after a refusal. The original refusal stays on the
  * result even when the second writer fails, so neither call disappears from the bill.
  * @param {any} error
@@ -363,11 +389,11 @@ function marked(turns, marks) {
  * with its own prompt on top (`agent` on the writer says so). A session on a coding agent is summarised by the model
  * named, else memory's, whatever the writer choice — its warm session is the agent's own to summarise (HarnessV3-ACP
  * AC5-2), and its agent stands in for no model nobody named.
- * @param {{ cfg: any, doc: any, sessionModel: string, cheapModel?: string | null, cache: CacheState, transcriptTokens: number, outTokens: number }} o
+ * @param {{ cfg: any, doc: any, sessionModel: string, refused?: any, cheapModel?: string | null, cache: CacheState, transcriptTokens: number, outTokens: number }} o
  * @returns {{ chosen: Writer | null, session: { model: string, fork: boolean } & Priced | null,
  *   side: { model: string, agent?: true } & Priced | null, error?: string }}
  */
-export function chooseWriter({ cfg, doc, sessionModel, cheapModel: summarizer = null, cache, transcriptTokens, outTokens }) {
+export function chooseWriter({ cfg, doc, sessionModel, refused = null, cheapModel: summarizer = null, cache, transcriptTokens, outTokens }) {
   const choice = compactionSettingsOf(doc).writer;
   const named = String(compactionModelOf(doc, "") || "").trim();
   // A session on a coding agent is one whose route lands on the agent first, as its turns do (`agentSessionOf`): one
@@ -403,6 +429,12 @@ export function chooseWriter({ cfg, doc, sessionModel, cheapModel: summarizer = 
   else if (choice === null) chosen = named ? asModel(named, "context.compaction.model") : asSession("the session's model");
   else if (choice === "session") chosen = asSession("the session's model (writer: session)");
   else chosen = side ? asModel(side.model, `${sideWhy} (writer: model)`) : null;
+  if (refused && sameModel(cfg, refused.model, sessionModel)) {
+    const why = `${refused.model} declined a summary in this chat`;
+    const other = side && !sameModel(cfg, refused.model, side.model) && !sameModel(cfg, refused.second, side.model);
+    chosen = choice !== "session" && side && other ? asModel(side.model, why) : null;
+    return { chosen, session, side, ...(chosen ? {} : { error: why }) };
+  }
   const none = onAgent
     ? "no model to summarize with: name one in context.compaction.model (a coding agent's model writes it too, in a session of its own), or set memory's model (Settings › Memory › Model)"
     : choice === "model"
@@ -441,10 +473,11 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
   const archive = () => memory?.archive;
   /** The skills each chat's coding agent is owed after its own compaction: what one asked of it outside a turn took, too. */
   const skillsBack = createSkillsBack({ archive });
+  const decisions = (/** @type {string} */ id) => summaryMemory(archive(), config.get(), id, now);
 
   /**
    * Who writes this session's summary (`chooseWriter` under the app's config and the model set for memory).
-   * @param {{ doc: any, sessionModel: string, cache: CacheState, transcriptTokens: number, outTokens: number }} o
+   * @param {{ doc: any, sessionModel: string, refused?: any, cache: CacheState, transcriptTokens: number, outTokens: number }} o
    */
   const writerFor = (o) => chooseWriter({ cfg: config.get(), cheapModel: String(memory?.summarizerModel?.() || "").trim(), ...o });
 
@@ -515,7 +548,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     // would really run: the transcript call.
     const forkRequest = cache ? (Number(cache.tokens) || 0) + (!live && last?.final ? estimateTokens(textOfMessage(last.final)) : 0) + FORK_INSTRUCTION_TOKENS : 0;
     const forkRoom = cache?.state === "warm" ? fittedMaxTokens({ window: win, request: forkRequest, cap: outputCeiling(cfg, cache.model || sessionModel), floor: FORK_MIN_TOKENS, thinking: Number(cache.thinking) || 0 }) : null;
-    const writers = writerFor({ doc, sessionModel, cache: forkRoom != null ? cache : null, transcriptTokens: wholeTokens, outTokens: summaryOut });
+    const refused = decisions(chain.id).forModel(sessionModel);
+    const writers = writerFor({ doc, sessionModel, refused, cache: forkRoom != null ? cache : null, transcriptTokens: wholeTokens, outTokens: summaryOut });
     /**
      * About how long `calls` of a model take, one after another, writing `written` tokens between them: by how long
      * its calls of that kind have taken in the request log, whole (HarnessV4_Tasks C33: a writer that thinks first took
@@ -588,7 +622,14 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const bySession = writers.session ? { ...summaryBy(writers.session, null), window: win } : null;
     const bySide = side ? { ...summaryBy(side, null), ...windowOf(side.model) } : null;
     const summary = summaryBy(writers.chosen, writers.error);
-    const recommended = bySession?.possible && bySession.fork ? "session" : bySide?.possible ? "model" : bySession?.possible ? "session" : null;
+    if (refused) {
+      const why = `${refused.model} declined a summary in this chat`;
+      if (bySession) Object.assign(bySession, { possible: false, why });
+      if (bySide && (sameModel(cfg, refused.model, side?.model) || sameModel(cfg, refused.second, side?.model))) {
+        Object.assign(bySide, { possible: false, why: `${side?.model} declined a summary in this chat` });
+      }
+    }
+    const recommended = refused && !writers.chosen ? null : bySession?.possible && bySession.fork ? "session" : bySide?.possible ? "model" : bySession?.possible ? "session" : null;
 
     const methods = {
       // `exact`: whether `after` is the composition itself (a fold) or weighed with a stand-in for what is not written
@@ -630,6 +671,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
         turns: inWindow.length,
         methods,
         writers: {
+          ...(refused ? { refused } : {}),
           session: bySession,
           side: bySide,
           chosen: writers.chosen,
@@ -757,7 +799,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     let est = p.methods[m];
     // The agent is the writer the summary lacks: only nothing to summarize stops it.
     const selfCan = !!self && (est.possible || est.status === 400);
-    const folds = !self && orFold && m !== "fold" && !est.possible && est.status === 400 && p.methods.fold.possible;
+    const folds = !self && (orFold || p.writers.refused) && m !== "fold" && !est.possible && est.status === 400 && p.methods.fold.possible;
     if (folds) {
       m = "fold";
       est = p.methods.fold;
@@ -771,7 +813,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const a = archive();
     // The method asked by its name, with its number, as the page says it (HarnessV4_Tasks U3, UX-4).
     const asks = methodName(asked);
-    const why = folds ? ` (${asks}: no model to write with, and folding calls none)` : "";
+    const why = folds ? p.writers.refused ? ` (${p.writers.refused.model} declined a summary in this chat)` : ` (${asks}: no model to write with, and folding calls none)` : "";
     const words = triggerWords(trigger);
 
     /** @type {{ refusal?: SummaryRefusal["refusal"] }} */
@@ -845,11 +887,15 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
         cfg: config.get(), doc, memory, model: self?.model || /** @type {Writer} */ (writer).model,
         signal: writing, pinned: selfOnly || !!transfer, costOfRequest,
       }, model => readWith({ model, fork: false, why: "after refusal", cost: null, listCost: null })));
-      if (w.refusal) failedCall.refusal = w.refusal;
+      if (w.refusal) {
+        failedCall.refusal = w.refusal;
+        decisions(chain.id).remember(sessionModel, w.refusal);
+      }
     } catch (/** @type {any} */ e) {
       if (signal?.aborted) return { ok: false, method: m, status: 409, error: "stopped before anything was written" };
       if (skip?.aborted) return letGo();
       if (e instanceof SummaryRefusal) {
+        decisions(chain.id).remember(sessionModel, e.refusal);
         const { requestId, cost } = e.refusal;
         failedCall.refusal = { ...e.refusal, cost: cost ?? (requestId ? costOfRequest(requestId) : null) };
       }
@@ -1029,7 +1075,10 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     return memory?.compacted ? memory.compacted(chain.id, { door }) : null;
   }
 
-  return { plan, run, own, writerFor, writeSummary };
+  const resetWriter = (/** @type {string} */ id) => decisions(id).reset();
+  const onModel = (/** @type {string} */ id, /** @type {string} */ model) => decisions(id).onModel(model);
+  const refusedBy = (/** @type {string} */ id, /** @type {string} */ model) => decisions(id).forModel(model);
+  return { plan, run, own, writerFor, writeSummary, resetWriter, onModel, refusedBy };
 }
 
 /** What memory answers when a compaction starts its learning run (HarnessV3-Memory M7-D27). @typedef {{ learning: true, model: string } | { learning: false, why: string }} Learning */

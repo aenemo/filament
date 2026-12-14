@@ -52,7 +52,10 @@ function rig({ turns = [], answer = async () => "THE SUMMARY", summarizer = "hou
   const rows = [];
   const recorded = [];
   const logs = [];
+  const meta = {};
   const archive = {
+    metaOf: () => ({ ...meta }),
+    mergeMeta: (_id, patch) => Object.assign(meta, patch),
     addCompaction(chainId, o) {
       const id = rows.length + 1;
       rows.push({ id, chainId, ...o });
@@ -86,7 +89,7 @@ function rig({ turns = [], answer = async () => "THE SUMMARY", summarizer = "hou
     }),
   };
   const compactor = createCompactor({ memory, config, ops: { record: (...a) => recorded.push(a) }, log: (_l, m) => logs.push(m), subagents, speedOf, timeOf, stillOpen, now: () => 1000 });
-  return { compactor, calls, rows, recorded, logs };
+  return { compactor, calls, rows, recorded, logs, meta };
 }
 /** One run of the compactor at the manual door, the session's own document and window. */
 const runWith = (r, { doc, turns, compactions = [], window = 20000, method = null, sessionModel = "m", trigger = "manual", guard = null, signal = null, onStep = null }) =>
@@ -835,6 +838,40 @@ for (const source of ["fork", "call", "live"]) {
     assert.equal(r.calls.at(-1).inTurn === true, source === "live");
   });
 }
+
+test("after a refusal, later plans and summaries use the other writer until reset or a different model", async () => {
+  const turns = turnsOf(3);
+  const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });
+  const requests = /** @type {string[]} */ ([]);
+  const r = rig({ turns, summarizer: "other", pricing: { other: { input: 4, output: 15 } }, answer: async ({ model }) => {
+    requests.push(model);
+    if (model === "m") throw new SummaryRefusal({ category: "declined" }, "r1", 0.07);
+    return "WROTE";
+  } });
+  const opts = { chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000) };
+  const ask = () => r.compactor.run({ ...opts, trigger: "manual", method: "summary" });
+  await ask();
+  assert.deepEqual(requests, ["m", "other"]);
+  assert.deepEqual(r.meta.summaryRefused, { model: "m", category: "declined", at: 1000 });
+  const plan = await r.compactor.plan(opts);
+  assert.equal(plan.recommended, "model");
+  assert.equal(plan.writers.chosen.model, "other");
+  assert.match(plan.writers.chosen.why, /m declined a summary in this chat/);
+  assert.equal(plan.writers.session.possible, false);
+  assert.ok(plan.methods.summary.cost > 0);
+  assert.equal(plan.methods.summary.cost, plan.writers.side.cost);
+  await ask();
+  assert.deepEqual(requests, ["m", "other", "other"]);
+  r.compactor.resetWriter(CHAIN.id);
+  await ask();
+  assert.deepEqual(requests, ["m", "other", "other", "m", "other"]);
+  await r.compactor.plan({ ...opts, sessionModel: "new" });
+  assert.ok(r.meta.summaryRefused, "preview alone changes nothing");
+  r.compactor.onModel(CHAIN.id, "agent/m");
+  assert.ok(r.meta.summaryRefused, "the same base still declined");
+  r.compactor.onModel(CHAIN.id, "new");
+  assert.equal(r.meta.summaryRefused, undefined);
+});
 
 test("both writers decline once, with one local fold and a record of both requests", async () => {
   const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });

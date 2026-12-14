@@ -662,6 +662,27 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     }
   });
 
+  test("chats context explains a refused writer and only resets it on retry", async () => {
+    const f = await fakeFilament({
+      "GET /memory/sessions?client=harness&outside=1&ids=c1": () => ({ sessions: [{ id: "c1" }] }),
+      "GET /sessions/c1/compose?dry=1&compaction=1": () => ({ compaction: {
+        writers: { refused: { model: "first" }, chosen: { model: "other" } }, methods: { summary: { cost: 0.04 } },
+      } }),
+      "POST /sessions/c1/compact/reset-writer": () => ({ ok: true }),
+    });
+    try {
+      const r = await run(f.dir, ["chats", "context", "c1"]);
+      assert.equal(r.code, EXIT.ok, r.err.join("\n"));
+      assert.match(r.out.join(" "), /first declined.*other.*0\.04/);
+      assert.equal((await run(f.dir, ["chats", "context", "c1", "other"])).code, EXIT.usage);
+      assert.ok(f.came.every(c => c.method === "GET"));
+      assert.equal((await run(f.dir, ["chats", "context", "c1", "retry"])).code, EXIT.ok);
+      assert.equal(f.came.filter(c => c.method === "POST").length, 1);
+    } finally {
+      await f.close();
+    }
+  });
+
   test("chats tools warns when a busy turn ends between pages and never sends work", async () => {
     let ended = false;
     const f = await fakeFilament({

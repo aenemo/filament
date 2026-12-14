@@ -44,6 +44,7 @@ import { changesWidget, forkWidget, howKeptWidget, mayWidget, rulesWidget, toldW
  * @property {() => void} [openHow]  the sheet How earlier turns are kept (§4.12 step 4)
  * @property {() => void} stopAndCompact  Stop and compact (HarnessV3-RunawayTurns CW-D6): the running turn is stopped
  *   and the session compacted once it has ended; with no turn running it is Compact now
+ * @property {() => void} [resetSummaryWriter]  allow the session model to write a summary again
  * @property {(id: number) => void} undoCompaction  take the session's newest compaction back (its Undo, until the next message)
  * @property {() => Promise<any | null>} preview  the session's compose answer (Step 6 §2.2), cached by the host per
  *   conversation state — the window, the per-turn shapes, the carry forms' sweep, the compaction history and the

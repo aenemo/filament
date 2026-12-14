@@ -471,6 +471,31 @@ const reading = ({ from = 1, to, refuse = 0 }, bodies) => async (/** @type {any}
   const k = from + (refuse && n > refuse ? n - 2 : n - 1);
   return k <= to ? reply([toolUse(`r${k}`, "read", { path: `f${k}.txt` })]) : reply([{ type: "text", text: "Done." }]);
 };
+for (const change of /** @type {const} */ (["effort", "model"])) {
+  test(`a manual Compact after a refusal and a change of ${change}`, async () => {
+    const bodies = /** @type {any[]} */ ([]);
+    const events = /** @type {any[]} */ ([]);
+    let requests = 0;
+    const from = { base: "brain", upstream: "a", agent: false, agentKey: null, effort: "high", fast: false, flex: false, window: null };
+    const to = change === "effort" ? { ...from, effort: "low" } : { ...from, base: "next" };
+    const out = await runAgentTurn(args({
+      call: reading({ to: 6 }, bodies), mailbox: compacting([3, 5], bodies),
+      takeSwitch: () => bodies.length === 4 ? { kind: change, changed: [change], model: to.base, from, to } : null,
+      compact: { ...writer([]), summarize: async () => {
+        if (++requests === 1) throw new SummaryRefusal({ category: "declined" }, "r", 0.04);
+        return { text: "new summary", by: to.base };
+      } },
+      onEvent: e => { if (e.type === "compaction") events.push(e); },
+    }));
+    assert.equal(out.status, "done");
+    assert.equal(requests, change === "effort" ? 1 : 2);
+    assert.equal(events.length, 2);
+    assert.equal(events[0].result, "refused");
+    if (change === "effort") assert.match(events[1].error, /Try the same model again/);
+    else assert.equal(events[1].summary, "new summary");
+  });
+}
+
 /** A mailbox that hands the loop a Compact once the model has answered each call `at` names. @param {number[]} at @param {any[]} bodies */
 const compacting = (at, bodies) => {
   const given = new Set();

@@ -63,7 +63,7 @@ import { sendJson, replyLocally } from "../pipeline/respond.js";
 import { readRules, rulesFrom } from "./rules.js";
 import { keptNow } from "./chat-always.js";
 import { sideLineMostNow, sideLineOf, summaryHead, summaryLead, usableWindow, summarize as summarizeTranscript, summaryOfReply } from "../sessions/compaction.js";
-import { afterSummaryRefusal, chooseWriter, sameModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, summarizeExchanges, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
+import { afterSummaryRefusal, summaryMemory, sideAfterRefusal, chooseWriter, sameModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, summarizeExchanges, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
 import { reattachBlock } from "../sessions/reattach.js";
 import { createStillOpen } from "./still-open.js";
 import { forkLineOf, forkMessages, forkPays, forkTaskAt, forkWeight, opensForkTask } from "./subagents.js";
@@ -2258,6 +2258,7 @@ export function createAgentLoopTurn(deps) {
     // one its next round folds at — the meter draws it at once (the owner's report of 10-27: "i had set the compaction
     // line to be 75% but it compacted at 85%"). The line moves no byte of a request; reading it is a look at the
     // session's row, a few times a round.
+    const decisions = summaryMemory(archiveOf, cfg, host ? null : sessionChain);
     const compSettingsNow = () => (host ? null : docNow() || memState?.sit?.settings || null);
     /**
      * A side agent's follow-up at its line, its earlier exchanges the bigger part (the loop's `compactEarlier`): they
@@ -2457,6 +2458,12 @@ export function createAgentLoopTurn(deps) {
       // refusal); no rounds kept whole, no results cleared, no files brought back, never the session's writer, model
       // or method. The task graph and the envelopes still sealed are said after it, as for any agent.
       self: !!host,
+      blockedWriter: host || !sessionChain ? null : () => {
+        const refused = decisions.forModel(profile.model);
+        if (!refused) return false;
+        const side = sideAfterRefusal(config(), compSettingsNow(), memory, profile.model);
+        return !side || sameModel(cfg, side, refused.second);
+      },
       summarize: async (/** @type {string} */ transcript, /** @type {import("./loop.js").CompactAsk} */ o) => {
         let fallback = "";
         /** @param {string} model @param {string} by */
@@ -2489,8 +2496,9 @@ export function createAgentLoopTurn(deps) {
           const writerFor = (sessionModel) =>
             chooseWriter({
               cfg: cfgNow,
-              doc: memState?.sit?.settings || null,
+              doc: compSettingsNow(),
               sessionModel,
+              refused: decisions.forModel(sessionModel),
               cheapModel: String(/** @type {any} */ (memory)?.summarizerModel?.() || "").trim(),
               cache: warm ? { state: "warm", leftMs: left, tokens: snap.tokens, model: snap.body.model } : null,
               transcriptTokens: tokens,
@@ -2521,9 +2529,16 @@ export function createAgentLoopTurn(deps) {
           if (!t.chosen) return { text: "", by: "", fallback, error: t.error || "no transcript writer is available" };
           return fromTranscript(t.chosen.model, t.chosen.model);
         };
-        return first().catch(e => afterSummaryRefusal(e, {
-          cfg: config(), doc: memState?.sit?.settings, memory, model: e?.refusal?.model || profile.model, signal: o.signal,
-        }, model => fromTranscript(model, model)));
+        try {
+          const result = await first().catch(e => afterSummaryRefusal(e, {
+            cfg: config(), doc: memState?.sit?.settings, memory, model: e?.refusal?.model || profile.model, signal: o.signal,
+          }, model => fromTranscript(model, model)));
+          if (result.refusal) decisions.remember(profile.model, result.refusal);
+          return result;
+        } catch (e) {
+          if (e instanceof SummaryRefusal) decisions.remember(profile.model, e.refusal);
+          throw e;
+        }
       },
       // What comes back after a fold's summary (HarnessV3-AtHome AH-D9 b): read from this turn's folder, fenced to it
       // whatever the mode, under the session's rules and redaction, within a tenth of the line — or of the one assumed when none is known — and within the `room` the fold names: half of what it freed.

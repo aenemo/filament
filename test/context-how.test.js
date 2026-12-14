@@ -51,6 +51,7 @@ function world({ flat = {}, effective = {}, preview, native = true, sources = {}
       facts, windows,
     }),
     hasSession: () => true,
+    resetSummaryWriter: () => did.push("reset writer"),
     live: () => ({ rec: null, usage: null, facts, liveOut: 0, estimate: 0, streaming: false, agent }),
     turns: () => state.turns,
     write: (/** @type {any} */ c) => did.push(`write ${JSON.stringify(c)}`),
@@ -197,6 +198,16 @@ test("a row's ▾ opens the instrument's own list under it, one at a time; a pic
   assert.equal(pick(again.el, "method").attrs["aria-expanded"], "true");
   pick(again.el, "method").dispatch("click");
   assert.equal(pick(again.el, "method").attrs["aria-expanded"], "false", "its ▾ closes it");
+});
+
+test("a declined writer names its replacement and offers one explicit reset", async () => {
+  const writers = { ...PLAN.writers, refused: { model: "old-model" }, chosen: { model: "house-cheap" } };
+  const w = world({ preview: { compaction: { ...PLAN, writers }, compactions: [], forms: SWEEP, current: {} } });
+  await settle();
+  assert.match(textOf(w.s.el), /old-model declined a summary in this chat/);
+  assert.match(textOf(rowOf(w.s.el, "writer")), /house-cheap/);
+  button(w.s.el, "Try the same model again").dispatch("click");
+  assert.deepEqual(w.did, ["reset writer"]);
 });
 
 test("Summaries written by: while the method writes a summary — the writer and what it costs, its list without a second title; a fold writes none", async () => {

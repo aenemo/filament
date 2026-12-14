@@ -860,13 +860,14 @@ export const COMMANDS = [
   },
   {
     name: "chats",
-    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats tools <id> [turn] | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
+    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats tools <id> [turn] | chats context <id> [retry] | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
     summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename or detach it",
     more: [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
       "filament chats show <id>           check an active chat’s project, folder and move receipt",
       "filament chats tools <id> [turn]   inspect saved tool outcomes in a turn (latest by default), without inputs or output",
+      "filament chats context <id> [retry]  show the summary writer and price, or let the same model try again at the next compaction",
       "filament chats recovery <id>       check the latest interruption or continuation and its original agent",
       "filament chats projects            list registered projects by id, name and folder",
       "filament chats stop <id> [--force] stops the turn that runs there, as its Stop does (--force: Force stop)",
@@ -889,6 +890,25 @@ export const COMMANDS = [
     async run(r) {
       const { client } = await ready(r);
       const [sub = "", id, ...rest] = r.words;
+      if (sub === "context") {
+        const usage = "chats context <id> [retry]";
+        if (rest.length && (rest.length !== 1 || rest[0] !== "retry")) throw new CliError(usage, EXIT.usage);
+        await chatRow(client, need(id, usage));
+        const at = `/sessions/${encodeURIComponent(id)}`;
+        if (rest[0] === "retry") {
+          const done = await client.post(at + "/compact/reset-writer", {});
+          if (!json(r, done)) r.out("The same model can write summaries again.");
+          return;
+        }
+        const plan = (await client.get(at + "/compose?dry=1&compaction=1")).compaction;
+        if (json(r, { id, compaction: plan || null })) return;
+        if (!plan) return r.out("The coding agent manages this chat's context.");
+        const w = plan.writers;
+        const price = plan.methods?.summary?.cost;
+        if (w?.refused) r.out(`${w.refused.model} declined a summary in this chat. Try the same model again with filament chats context ${id} retry`);
+        r.out(w?.chosen ? `Next summary by ${w.chosen.model}${price != null ? ` (about $${price.toFixed(4)})` : ""}` : "Local fold when possible.");
+        return;
+      }
       if (sub === "workers") return chatWorkers(r, client, need(id, WORKER_USAGE));
       if (sub === "tools") {
         await chatRow(client, need(id, "chats tools <id> [turn]"));

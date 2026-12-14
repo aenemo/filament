@@ -2144,6 +2144,11 @@ export function sessionRoutes(a) {
     ],
     [
       "POST",
+      "/sessions/:id/compact/reset-writer",
+      guard(writes(async (r) => sendJson(r.res, 200, native().resetSummaryWriter(r.params.id)))),
+    ],
+    [
+      "POST",
       "/sessions/:id/compact/stop",
       // The stop of a compaction written outside a turn (HarnessV4_Tasks U3-5): the Compact that asked for it answers
       // that it was stopped, and nothing is written. One a turn writes is refused: it stops with its turn.

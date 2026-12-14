@@ -2465,6 +2465,29 @@ describe("the agent loop on a native session (HarnessV2 Phase 2)", () => {
     assert.equal(t3.turns[2].composed.turns, 2, "two completed turns were composed for turn 3");
   });
 
+  for (const end of ["failure", "stop", "pause"]) test(`a native turn ending in ${end} issues no reusable count`, async () => {
+    const id = await create();
+    let round = 0;
+    brain = async () => {
+      if (++round === 1) return reply([toolUse("r1", "read", { path: "file.txt" })], "tool_use");
+      if (end === "failure") return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "messages: a bad block" } } };
+      if (end === "stop") {
+        const { runs } = await (await shim.api("/api/runs?kind=agent-turn")).json();
+        const live = runs.find((x) => x.status === "running");
+        const sent = await shim.api(`/api/runs/${live.id}/steer`, { method: "POST", body: { kind: "stop", text: "enough", from: "chat" } });
+        assert.equal(sent.status, 200);
+      }
+      return reply([end === "pause" ? toolUse("p", "bash", { command: "node -e \"console.log('hello')\"" }) : toolUse("r", "read", { path: "region.txt" })], "tool_use");
+    };
+    const r = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content: "look", stream: false } });
+    const rec = await shim.record(String(r.headers.get("x-filament-request-id")));
+    assert.equal(r.status, end === "failure" ? 502 : 200, await r.text());
+    assert.ok(rec.context.last.held > 0);
+    assert.equal(rec.context.last.receipt, undefined);
+    if (end === "pause") assert.equal((await transcript(id)).paused.kind, "permission");
+    if (end === "stop") assert.equal(round, 2);
+  });
+
   test("the pause outlives the process: the parked question is on the chain; a restarted Filament resumes it from the archive when the answer comes", async () => {
     const id = await create("plain");
     let round = 0;

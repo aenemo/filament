@@ -215,12 +215,10 @@ run inside the draft.
   Under **How earlier turns are kept**, `context.compaction` sets **Your line** (`thresholdPercent`, 85%),
   **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).
   `context.results` controls tool outputs.
-- Counts include memory, tools and estimated additions (≈), excluding unsent reasoning. History and
-  rounds can shrink together to half the line. The newest round stays. One transcript row and
-  `filament chat` stderr show both outcomes and refusal charges. Idle limits start at 90s and
-  exclude queue and retry waits.
-- Settings › Experimental › **Ask before compacting** offers same model, side model, instant fold or
-  agent compaction, then **Compact and send** or **Not now**.
+- History and rounds can shrink together. The newest round stays. `filament chat` reports charges.
+- After a refusal, a different side model may write unless **Same model** was chosen. Check
+  `filament chats context <id>`. Append `retry` to reset (**Try the same model again**).
+- Settings › Experimental › **Ask before compacting** offers writers and local folds.
 - **Back after a break** (`context.compaction.resumeQuestion`) asks before a cold cache reads the chat again at
   full price. *Send as it is* skips compaction.
 - **After an update** (`context.compaction.changeQuestion`) asks *Update the session before this message?*

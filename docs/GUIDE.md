@@ -2926,7 +2926,7 @@ computer too, where `server.loopbackTrust` is `token`: memory's tools, briefing,
   files were undone, or the chat moved to another model — Retry sends the message again after it. So it does after a
   reply the model itself declined (a refusal, `stop_reason: "refusal"`): the turn fails saying so, with the provider's
   reason where it gave one, Retry does not go on into the same refusal, and later turns leave the declined reply out;
-  Filament reports a declined memory or summary request. It never retries a declined summary automatically. A message you type
+  Filament reports a declined memory or summary request. It skips the model that declined a summary. A message you type
   yourself goes after the failed turn, with Filament's line on the failure between them; a coding agent's failed turn
   is sent again as its message, the agent holding its own session.
 - **The agent that launched it hears it in one line.** When a sub-agent's run ends on its provider, the agent that
@@ -8971,8 +8971,12 @@ errors and fixes, problems solved, your messages and rules, pending tasks, curre
 Individual excerpts and rolling digests use short bullet points.
 During a turn, Filament stops a silent writer after 90 seconds or twice its usual time to first response,
 whichever is longer. Waiting for a slot or retry doesn't count. A failed cache fork can get a second
-chance from the transcript. If the provider declines a summary, Filament stops trying that summary, discards
-any partial reply and records the reason and any known charge. An automatic fold can still make room locally.
+chance from the transcript. If the provider declines a summary, Filament discards any partial reply and
+records the reason and any known charge. It tries a different side model once when available, unless you
+chose **Same model**. It can still fold locally. This chat skips the model that declined until you change
+models or choose **Try the same model again** in Context. Changing effort keeps the decision in place.
+Run `filament chats context <id>` to check the next writer and estimated cost. Append `retry` to reset the
+decision without starting a compaction.
 
 If no summary is available or too little has changed for another one, Filament clears only enough older results
 from repeatable tools to get below the line, oldest first. Your answers, agent reports, letters, skills and the
