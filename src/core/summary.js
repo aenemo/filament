@@ -44,11 +44,11 @@ export const HISTORY_SHAPE = [
  */
 export function summaryOfReply(text) {
   let s = String(text || "");
-  const notes = s.search(/(?:^|\n)[ \t]*<analysis>/i);
-  if (notes >= 0) {
-    const rest = s.slice(notes);
+  const first = /(?:^|\n)[ \t]*<(analysis|summary)>/i.exec(s);
+  if (first?.[1].toLowerCase() === "analysis") {
+    const rest = s.slice(first.index);
     const end = /<\/analysis>\s*(?=<summary>)/i.exec(rest) || /<\/analysis>/i.exec(rest);
-    s = `${s.slice(0, notes)}\n${end ? rest.slice(end.index + end[0].length) : ""}`;
+    s = `${s.slice(0, first.index)}\n${end ? rest.slice(end.index + end[0].length) : ""}`;
   }
   const open = /(?:^|\n)[ \t]*<summary>/i.exec(s);
   if (!open) return s.trim();

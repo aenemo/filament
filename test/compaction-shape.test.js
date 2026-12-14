@@ -84,6 +84,12 @@ describe("AH-D9 step 1: the summary's shape", () => {
     // tag and later name the summary's open tag at the start of a line end at the close the summary follows
     const parserNotes = "<analysis>\nThe parser cuts at </analysis> when it sees one.\nIt also looks for\n<summary> at the start of a line.\n</analysis>\n<summary>\nThe real summary.\n</summary>";
     assert.equal(summaryOfReply(parserNotes), "The real summary.");
+    for (const example of ["<analysis>\nat a line start.", "<analysis>\nquoted example\n</analysis>"]) {
+      const body = `3. Files and code: the parser looks for\n${example}\n9. Next step: ship`;
+      const summary = `<summary>\n${body}\n</summary>`;
+      assert.equal(summaryOfReply(summary), body);
+      assert.equal(summaryOfReply("<analysis>legacy notes</analysis>\n" + summary), body);
+    }
     assert.equal(summaryOfReply(null), "");
   });
 
