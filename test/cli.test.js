@@ -975,6 +975,36 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     }
   });
 
+  test("agents revoke-paid uses the exact connection, verifies the result and keeps review details private", async () => {
+    const payment = { billing: "extra", until: Date.now() + 60_000, busy: true, review: "private-handle" };
+    const f = await fakeFilament({
+      "GET /agent-accounts": () => ({ agents: [
+        { agent: "codex", upstream: "home", priority: { payment } },
+        { agent: "codex", upstream: "office", priority: { payment } },
+      ] }),
+      "DELETE /agent-accounts/office/payment": () => ({ payment: { ...payment, until: null } }),
+      "DELETE /agent-accounts/home/payment": () => ({ payment }),
+    });
+    try {
+      /** @param {...string} args */
+      const revoke = (...args) => run(f.dir, ["agents", "revoke-paid", ...args, "--json"]);
+      for (const args of [[], ["codex"], ["off"], ["office", "home"], ["home", "--account", "Work"]])
+        assert.equal((await revoke(...args)).code, EXIT.usage);
+      assert.equal(f.came.filter((r) => r.method === "DELETE").length, 0);
+      const result = await revoke("office");
+      assert.equal(result.code, EXIT.ok, result.err.join("\n"));
+      assert.deepEqual(JSON.parse(result.out.join("")), { upstream: "office", until: null, busy: true });
+      assert.doesNotMatch(result.out.join(""), /private-handle/);
+      assert.equal((await revoke("home")).code, EXIT.failed);
+      const human = await run(f.dir, ["agents", "revoke-paid", "office"]);
+      assert.match(human.out.join("\n"), /office.*paid turn is still active.*already.*cost/i);
+      assert.equal(f.came.filter((r) => r.method === "DELETE").length, 3);
+      assert.ok(f.came.every((r) => ["GET", "DELETE"].includes(r.method)));
+    } finally {
+      await f.close();
+    }
+  });
+
   test("agents limits and preview show the route, including payment status, without exposing the approval handle", async () => {
     const policy = { order: ["home", "office"], returnToPrimary: true, onPaymentDenied: "stop" };
     const priority = { policy, failover: true, askHandoff: true };

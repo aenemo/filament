@@ -125,7 +125,10 @@ A coding agent's account is under Settings › Coding agents instead, and every 
 - Unknown billing blocks automatic use. Extra usage (including credits) and metered accounts need
   separate approval from the person. Approval is uncapped, covers all chats using the order and expires
   within an hour or at restart. Any legacy ceiling blocks automatic paid starts. `paid review` removes
-  that block but grants no payment approval. Never assume consent.
+  that block but grants no payment approval. Only the person can approve paid use in Accounts & limits.
+- To revoke on request, get the exact connection ID from `filament agents limits --json`. Run
+  `filament agents revoke-paid <connection> --json` and verify `until` is null. This stops new automatic
+  paid starts on that connection across chats. Work already sent may still cost money.
 - **Same as the main agent** requires the same eligible plan and sign-in that answered. Refresh stale
   readings in **Accounts & limits**. After restart, a new chat turn must confirm the account. Workers
   cannot inherit paid approval. Respect explicit worker choices and the paired machine’s own settings.

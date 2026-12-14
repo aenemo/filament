@@ -3813,8 +3813,12 @@ setting or remove the order. Review the effect across chats on Automatic, then r
 A desktop confirmation may still be needed in **Library › Accounts & limits**. Reordering keeps saved
 blocks. These commands leave global Backups and pinned chats alone.
 
-Use `filament agents limits --json` for orders and billing. For example, `filament agents preview codex
-chat <id>` checks a local chat’s model and tuning. `filament agents preview codex model <model>` checks
+Use `filament agents limits --json` for orders, billing and approval expiry. To revoke approval for a
+connection across all chats, run `filament agents revoke-paid <connection>` with its exact ID. Check
+that `until` is now null. Work already sent may still cost money.
+
+`filament agents preview codex chat <id>` checks a local chat’s model and tuning.
+`filament agents preview codex model <model>` checks
 a model alone. Chat previews show the current account when known, what Automatic would pick, and any
 eligible backup. Both previews can refresh readings. Neither sends a message or reserves an account. The next turn
 checks again. While the desktop app is running, enable Automatic and continuation there.

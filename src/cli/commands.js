@@ -578,7 +578,7 @@ export const COMMANDS = [
   },
   {
     name: "agents",
-    usage: "agents [list | limits | order <id> | preview <id> chat <chat> | preview <id> model <model> | detect | install <id> | connect <id> | off <id> | sign-in <id> | check <id> | sign-out <id> | account add|rename|on|off|remove|workers <id>]",
+    usage: "agents [list | limits | order <id> | revoke-paid <connection> | preview <id> chat <chat> | preview <id> model <model> | detect | install <id> | connect <id> | off <id> | sign-in <id> | check <id> | sign-out <id> | account add|rename|on|off|remove|workers <id>]",
     summary: "Your coding agents (Claude Code, Codex…): find them, install, connect, sign in, and their accounts",
     more: [
       "filament agents               the coding agents on this computer: who each is signed in as, the version it runs",
@@ -588,6 +588,8 @@ export const COMMANDS = [
       "filament agents limits        every account on and its plan: its fullest window, spent and until when, signed",
       "                              out, not installed here; and how many can run a turn now (Library › Accounts & limits)",
       "                              Saved orders include billing and approval expiry. Edit in Library › Accounts & limits.",
+      "filament agents revoke-paid <connection>   stop new automatic paid starts on this connection for all chats",
+      "                              Use the exact connection ID from agents limits. Work already sent can still cost money.",
       "filament agents order <id>    inspect one coding agent’s order and the available connection IDs",
       "                              set <id1> <id2> …, paid block|review, denied stop|skip, return on|off or disable",
       "                              Preview first, then add --yes. All chats using this order are affected. Paid use",
@@ -657,6 +659,19 @@ export const COMMANDS = [
         return;
       }
       if (sub === "order") return accountOrder(ctx, r.words.slice(1));
+      if (sub === "revoke-paid") {
+        if (r.words.length !== 2 || !arg || r.flags.account != null)
+          throw new CliError("filament agents revoke-paid <connection>", EXIT.usage);
+        /** @type {{ agents: any[] }} */
+        const { agents } = await client.get("/agent-accounts");
+        if (!agents.some((row) => row.upstream === arg && row.priority?.payment))
+          throw new CliError("Use the exact connection ID from filament agents limits.", EXIT.usage);
+        const { payment } = await client.del(`/agent-accounts/${encodeURIComponent(arg)}/payment`);
+        if (payment?.until !== null) throw new CliError("Could not verify revocation. Check filament agents limits.");
+        if (json(r, { upstream: arg, until: null, busy: !!payment.busy })) return;
+        r.out(`${arg} · Automatic paid use is off. ${payment.busy ? "A paid turn is still active. " : ""}Work already sent may still cost money.`);
+        return;
+      }
       if (sub === "preview") {
         const [, agent, kind, value] = r.words;
         if (r.words.length !== 4 || !agent || !value || !["chat", "model"].includes(kind))

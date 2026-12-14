@@ -61,6 +61,7 @@ Filament runs coding agents such as Claude Code and Codex. Use the `filament` co
 | --- | --- | --- |
 | Signed-in accounts, versions, updates and mid-turn model or effort changes | `filament agents [list]` (`--json`) | yes |
 | Plans, resets, availability, account orders and payment approval | `filament agents limits` (`--json`) | yes |
+| Revoke automatic paid use for all chats on a connection | `filament agents revoke-paid <connection>` (`--json`) | no |
 | Preview an order without sending a message | `filament agents preview <id> chat <chat>` or `agents preview <id> model <model>` (`--json`) | yes |
 | Look again for the ones installed | `filament agents detect` | no |
 | Install one, in Filament's terminal | `filament agents install <id>` (`claude-code`, `codex`, `cursor`, `antigravity-acp`…) | no |
