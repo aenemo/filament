@@ -702,6 +702,7 @@
 .acl-requirements > div { justify-content: space-between; }
 .acl-chat-rule { display: grid; gap: 5px; padding-top: 10px; border-top: 1px solid var(--aq-hairline); }
 .mp-foot .mp-account-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mp-foot .mp-account { display: block; max-width: 65%; height: auto; min-height: 24px; padding-block: 4px; white-space: normal; overflow-wrap: anywhere; }
 .acl-order a { color: var(--aq-accent); }
 @media (max-width: 480px), (pointer: coarse) {
   .acl-order :is(.cag-icon, .zc-btn), .acl-sheet .zc-dialog-foot button { min-height: 42px; min-width: 42px; }

@@ -12,13 +12,17 @@ const settle = () => new Promise((r) => setTimeout(r, 10));
 // The page's API client keeps the `fetch` it finds when it is first imported: the stand-in goes first.
 const g = /** @type {any} */ (globalThis);
 const realFetch = g.fetch;
+let previews = 0;
 g.fetch = async (/** @type {string} */ url) => ({
   ok: true, status: 200,
   json: async () => {
-    if (String(url).endsWith("/account-priorities/codex/preview")) return {
-      active: true, current: "home", chosen: { upstream: "work" }, backup: "home",
-      rows: [{ upstream: "work", billing: "plan" }, { upstream: "home", billing: "plan" }],
-    };
+    if (String(url).endsWith("/account-priorities/codex/preview")) {
+      previews++;
+      return {
+        active: true, current: "home", chosen: { upstream: "work" }, backup: "home",
+        rows: [{ upstream: "work", billing: "plan" }, { upstream: "home", billing: "plan" }],
+      };
+    }
     if (String(url).startsWith("/api/commands")) return { groups: [{ title: "In any chat", commands: [{ command: "/status", summary: "The chat's state" }, { command: "/flow <words>" }] }] };
     if (String(url).endsWith("/agent-commands")) return { agent: "Example", commands: [{ name: "workflow" }, { name: "FLOW" }, { name: "workflow-status" }] };
     return {};
@@ -78,6 +82,46 @@ describe("the / panel and the box's picker", () => {
     assert.deepEqual(rows.map((r) => r.querySelector(".slash-label")?.textContent), ["/workflow-status", "/workflow <words>"]);
     rows[1].dispatch("click");
     assert.deepEqual(inserted, ["/workflow "]);
+  });
+
+  test("an open model picker follows late chat settings and account updates", async () => {
+    let ready = false;
+    const picker = createModelSelect({ accountChoice: () => ready ? {
+      session: "s1", model: "codex/gpt-test", automatic: "codex", save: async () => true,
+    } : null });
+    const rows = /** @type {any} */ (["work", "home"].map((upstream) => ({
+      upstream, agent: "codex", label: upstream === "home" ? "Personal" : "Work",
+      priority: { policy: { order: ["work", "home"] }, failover: true },
+    })));
+    picker.setModels([{ id: "codex/gpt-test", upstream: "home" }]);
+    picker.set("codex/gpt-test");
+    picker.open();
+    const button = () => doc.document.querySelector(".mp-account");
+    assert.equal(button(), null);
+    picker.setAccounts(rows);
+    await settle();
+    assert.equal(button(), null);
+    ready = true;
+    picker.set("codex/gpt-test");
+    await settle();
+    const first = button();
+    assert.ok(first);
+    assert.match(doc.document.querySelector(".mp-account-note")?.textContent || "", /Next turn · Work/);
+    const count = previews;
+    picker.setAccounts(rows.slice());
+    await settle();
+    assert.equal(button(), first);
+    assert.equal(previews, count);
+    picker.setAccounts(rows.map((/** @type {any} */ r) => ({ ...r, priority: { ...r.priority, payment: { billing: "extra" } } })));
+    await settle();
+    assert.equal(previews, count + 1);
+    picker.setAccounts([]);
+    await settle();
+    assert.equal(button(), null);
+    picker.setAccounts(rows);
+    await settle();
+    assert.ok(button());
+    doc.document.querySelector(".mp-row")?.dispatch("click");
   });
 
   test("the picker names the current, next and backup accounts and opens the order for this chat", async (t) => {

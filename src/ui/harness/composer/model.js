@@ -21,7 +21,7 @@ import { VENDORS, familyName, prettyModel, windowWords, locate, levelWords, pick
 import { makerGlyph, makerNamed, makerOf } from "../lib/makers.js";
 import { cardIcon, cardTone, parallelWriters, tagOf } from "../lib/agent-cards.js";
 import { CONNECT_URL, CONSOLE_WINDOW } from "../lib/catalogue.js";
-import { fullestOf, gaugeOf, glanceOf, offered, readsAs, summaryWords } from "../../lib/accounts.js";
+import { accountState, fullestOf, gaugeOf, glanceOf, offered, readsAs, summaryWords, whoOf } from "../../lib/accounts.js";
 import { sourceNames } from "../../lib/providers.js";
 import { gaugeSvg, stateColor } from "../widgets/kit.js";
 
@@ -657,32 +657,54 @@ export function createModelSelect(cb = {}) {
         : "Unset this session's own model: your project or global setting applies"),
       onUseDefault: cb.onUseDefault ? () => { d.close(); cb.onUseDefault?.(); } : null,
     });
-    const choice = cb.accountChoice?.();
-    const account = choice && !here?.family.onMachine && accounts.find((r) => r.upstream === here?.family.upstream && r.priority);
-    const group = account ? [account, ...accounts.filter((r) => r !== account && r.agent === account.agent && r.priority)] : [];
-    const accountNote = h("span", { class: "mp-foot-note mp-account-note" }, !account || account.priority?.policy ? "Account" : "Set up Automatic");
-    const preview = account && choice && account.priority?.policy && choice.automatic === account.agent
-      ? previewAccounts(account, choice, account.priority.policy) : undefined;
+    const accountFoot = h("div");
+    let accountKey = "";
+    const refreshAccount = () => {
+      const choice = cb.accountChoice?.();
+      const account = choice && here && !here.family.onMachine
+        ? accounts.find((r) => r.upstream === here?.family.upstream && r.priority) : null;
+      if (!choice || !account?.priority) {
+        if (accountKey) accountFoot.replaceChildren();
+        accountFoot.classList.remove("mp-foot");
+        accountKey = "";
+        return;
+      }
+      const group = [account, ...accounts.filter((r) => r !== account && r.agent === account.agent && r.priority)];
+      const { policy, failover, askHandoff } = account.priority;
+      const key = JSON.stringify([choice, account.agent, policy, failover, askHandoff, group.map((r) => {
+        const pay = r.priority?.payment;
+        return [r.upstream, r.label, accountState(r), whoOf(r), pay?.billing, pay?.busy, pay?.until, pay?.reason,
+          r.account?.windows?.map((w) => [w.id, w.state, w.usedPercent])];
+      })]);
+      if (key === accountKey) return;
+      accountKey = key;
+      const accountNote = h("span", { class: "mp-foot-note mp-account-note" }, policy ? "Account" : "Set up Automatic");
+      const preview = policy && choice.automatic === account.agent ? previewAccounts(account, choice, policy) : undefined;
+      accountFoot.classList.add("mp-foot");
+      const focused = accountFoot.contains(document.activeElement);
+      const button = h("button", { class: "mp-foot-btn mp-account", type: "button", "data-writes": "",
+        onclick: () => { d.close(); chip.focus(); accountOrderDialog(group, { choice, preview }); } },
+        choice.automatic ? "Automatic…" : `Manual · ${account.label}…`);
+      accountFoot.replaceChildren(accountNote, button);
+      if (focused) button.focus();
+      void preview?.then((out) => {
+        if (!accountNote.isConnected) return;
+        accountNote.textContent = accountSummary(group, out);
+        d.place?.();
+      }).catch(() => { accountNote.textContent = "Check account availability"; });
+    };
+    refreshAccount();
     const box = h("div", { class: "mp" },
       h("div", { class: "mp-search" }, h("span", { class: "mp-search-ic", html: ICONS.search }), search),
       orchBanner,
       h("div", { class: "mp-body" }, nav, list),
-      here && account && choice ? h("div", { class: "mp-foot" },
-        accountNote,
-        h("button", { class: "mp-foot-btn mp-account", type: "button", "data-writes": "",
-          onclick: () => { d.close(); chip.focus(); accountOrderDialog(group, { choice, preview }); } },
-        choice.automatic ? "Automatic…" : `Manual · ${account.label}…`)) : null,
+      accountFoot,
       running ? h("div", { class: "mp-running", role: "note" }, h("span", { class: "mp-running-ic", html: ICONS.arrowRightLeft }), running) : null,
       foot);
     const d = popover(chip, box, {
       side: "top", align: cb.align || "end", width: 580, label: "Choose a model",
       onClose: () => { refreshMenu = null; o.onClose?.(); },
     });
-    void preview?.then((out) => {
-      if (!d.el.isConnected) return;
-      accountNote.textContent = accountSummary(group, out);
-      d.place?.();
-    }).catch(() => { accountNote.textContent = "Check account availability"; });
     if (!d.el.isConnected) return;
     let pending = false;
     refreshMenu = () => {
@@ -692,6 +714,7 @@ export function createModelSelect(cb = {}) {
         pending = false;
         if (!d.el.isConnected) return;
         here = located();
+        refreshAccount();
         draw(rows[hi]?.id);
         d.place?.();
       });
@@ -706,7 +729,7 @@ export function createModelSelect(cb = {}) {
     el: chip,
     name: () => current,
     /** @param {string} name */
-    set(name) { current = name || ""; paint(); },
+    set(name) { current = name || ""; paint(); if (cb.accountChoice) refreshMenu?.(); },
     /** @param {any[]} list */
     setModels(list) { models = list || []; paint(); refreshMenu?.(); },
     /** @param {any[]} list */
