@@ -1,0 +1,50 @@
+{
+  "agent": "codex",
+  "version": "0.177.1",
+  "model": "its default",
+  "probedAt": "2026-12-15",
+  "traits": {
+    "compaction.channels": {
+      "value": {
+        "system": {
+          "before": [
+            "developer"
+          ],
+          "after": [
+            "developer"
+          ]
+        },
+        "prompt": {
+          "before": [
+            "user"
+          ],
+          "after": [
+            "user"
+          ],
+          "whole": true
+        },
+        "developer": {
+          "before": [
+            "developer"
+          ],
+          "after": []
+        },
+        "hook": {
+          "before": [
+            "developer"
+          ],
+          "after": []
+        },
+        "tool": {
+          "before": [
+            "custom_tool_call_output"
+          ],
+          "after": []
+        }
+      },
+      "probe": "retention",
+      "at": "2026-12-15"
+    }
+  },
+  "partial": true
+}

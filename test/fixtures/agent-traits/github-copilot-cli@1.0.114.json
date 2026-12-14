@@ -467,6 +467,119 @@
       "probe": "walkup",
       "seen": "1 request to its model; no marker of the folder above its session's reached it",
       "at": "2026-12-01"
+    },
+    "compaction.channels": {
+      "value": {
+        "prompt": {
+          "before": [
+            "user"
+          ],
+          "after": [
+            "user"
+          ],
+          "whole": true
+        },
+        "tool": {
+          "before": [
+            "function_call_output"
+          ],
+          "after": []
+        }
+      },
+      "probe": "retention",
+      "at": "2026-12-15"
+    },
+    "compaction.olderPrompt": {
+      "value": [
+        {
+          "userChars": 2236,
+          "kept": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "extraToolChars": 69000,
+          "before": [
+            "user"
+          ],
+          "after": [
+            "user"
+          ],
+          "whole": true
+        },
+        {
+          "userChars": 30000,
+          "kept": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "before": [
+            "user"
+          ],
+          "after": [
+            "user"
+          ],
+          "whole": true
+        },
+        {
+          "userChars": 30001,
+          "kept": [
+            1,
+            2,
+            3,
+            6,
+            7,
+            8,
+            9
+          ],
+          "before": [
+            "user"
+          ],
+          "after": [],
+          "whole": false
+        },
+        {
+          "userChars": 32186,
+          "kept": [
+            1,
+            2,
+            3,
+            7,
+            8,
+            9
+          ],
+          "before": [
+            "user"
+          ],
+          "after": [],
+          "whole": false
+        }
+      ],
+      "probe": "retention",
+      "seen": "Nine prompts then /compact. Kept lists whole prompts by number. The marked prompt is number four (2,085 characters).",
+      "at": "2026-12-15"
+    },
+    "compaction.promptEnds": {
+      "value": {
+        "first": 5982,
+        "last": 23984
+      },
+      "probe": "retention",
+      "seen": "Characters left of an 8,000-character first user prompt and a 32,000-character last one, with the marked prompt between them",
+      "at": "2026-12-15"
     }
   }
 }

@@ -18,10 +18,15 @@ export const TRAITS_DIR = fileURLToPath(new URL("../fixtures/agent-traits/", imp
  */
 export function recordsOf(agent, dir = TRAITS_DIR) {
   if (!existsSync(dir)) return [];
-  return readdirSync(dir)
+  const records = readdirSync(dir)
     .filter((f) => f.startsWith(`${agent}@`) && f.endsWith(".json"))
-    .map((f) => /** @type {TraitRecord} */ (JSON.parse(readFileSync(join(dir, f), "utf8"))))
+    .map((f) => /** @type {TraitRecord & { partial?: boolean }} */ (JSON.parse(readFileSync(join(dir, f), "utf8"))))
     .sort((a, b) => versionOrder(a.version, b.version));
+  // Inherit only while reading for parity. The shipped limits table reads the raw, measured records.
+  for (const [i, record] of records.entries()) {
+    if (i && record.partial) record.traits = { ...records[i - 1].traits, ...record.traits };
+  }
+  return records;
 }
 
 /**

@@ -1,0 +1,42 @@
+{
+  "agent": "claude-code",
+  "version": "0.117.1",
+  "model": "haiku",
+  "probedAt": "2026-12-15",
+  "traits": {
+    "compaction.channels": {
+      "value": {
+        "system": {
+          "before": [
+            "system"
+          ],
+          "after": [
+            "system"
+          ]
+        },
+        "prompt": {
+          "before": [
+            "user"
+          ],
+          "after": [],
+          "whole": false
+        },
+        "hook": {
+          "before": [
+            "system"
+          ],
+          "after": []
+        },
+        "tool": {
+          "before": [
+            "user/tool_result"
+          ],
+          "after": []
+        }
+      },
+      "probe": "retention",
+      "at": "2026-12-15"
+    }
+  },
+  "partial": true
+}

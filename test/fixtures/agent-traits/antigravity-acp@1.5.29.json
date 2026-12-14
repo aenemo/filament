@@ -1,0 +1,102 @@
+{
+  "agent": "antigravity-acp",
+  "version": "1.5.29",
+  "model": "gemini-3.8-flash",
+  "probedAt": "2026-12-15",
+  "traits": {
+    "compaction.channels": {
+      "value": {
+        "system": {
+          "before": [
+            "system"
+          ],
+          "after": [
+            "system"
+          ]
+        },
+        "prompt": {
+          "before": [
+            "user"
+          ],
+          "after": [
+            "user"
+          ],
+          "whole": true
+        },
+        "hook": {
+          "before": [
+            "user"
+          ],
+          "after": []
+        },
+        "tool": {
+          "before": [
+            "model/tool_result"
+          ],
+          "after": []
+        }
+      },
+      "probe": "retention",
+      "at": "2026-12-15"
+    },
+    "compaction.olderPrompt": {
+      "value": [
+        {
+          "userChars": 8186,
+          "kept": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "before": [
+            "user"
+          ],
+          "after": [
+            "user"
+          ],
+          "whole": true
+        },
+        {
+          "userChars": 14186,
+          "kept": [
+            1,
+            2,
+            3
+          ],
+          "before": [
+            "user"
+          ],
+          "after": [
+            "user"
+          ],
+          "whole": false
+        },
+        {
+          "userChars": 32186,
+          "kept": [
+            1,
+            2,
+            3
+          ],
+          "before": [
+            "user"
+          ],
+          "after": [
+            "user"
+          ],
+          "whole": false
+        }
+      ],
+      "probe": "retention",
+      "seen": "Nine prompts then /compact. Kept lists whole prompts by number. The marked prompt is number four (2,085 characters).",
+      "at": "2026-12-15"
+    }
+  },
+  "partial": true
+}

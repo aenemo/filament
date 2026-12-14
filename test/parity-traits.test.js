@@ -37,6 +37,22 @@ test("an agent's traits at a version: the newest record at or below it, the newe
   }
 });
 
+test("a partial probe changes only its measured traits without moving the version of tool limits", () => {
+  const dir = mkdtempSync(join(tmpdir(), "filament-traits-"));
+  try {
+    const base = { agent: "probe", model: "m", probedAt: "2026-12-14" };
+    const older = { ...base, version: "1.0", traits: { "hooks.http": { value: true, probe: "hooks" }, "compaction.channels": { value: 1, probe: "retention" } } };
+    const newer = { ...base, version: "1.1", partial: true, traits: { "compaction.channels": { value: 2, probe: "retention" } } };
+    for (const r of [older, newer]) writeFileSync(join(dir, "probe@" + r.version + ".json"), JSON.stringify(r));
+    const [one, two] = recordsOf("probe", dir);
+    assert.equal(trait(two, "hooks.http"), true);
+    assert.equal(trait(two, "compaction.channels"), 2);
+    assert.equal(trait(one, "compaction.channels"), 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("every kept record names its agent and version as its file does, and each trait its probe", () => {
   for (const f of readdirSync(TRAITS_DIR).filter((n) => n.endsWith(".json"))) {
     const r = JSON.parse(readFileSync(join(TRAITS_DIR, f), "utf8"));

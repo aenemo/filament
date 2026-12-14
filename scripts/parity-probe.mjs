@@ -19,6 +19,7 @@
 //   node scripts/parity-probe.mjs claude-code                 print the traits found
 //   node scripts/parity-probe.mjs claude-code --only hooks    one probe (several: --only a,b)
 //   node scripts/parity-probe.mjs claude-code --write         keep them in test/fixtures/agent-traits/
+//   node scripts/parity-probe.mjs codex --only retention    just the local compaction probe, with its own profile
 //   --home <folder>   the account's folder the agent signs in from (Filament's account folder for that upstream)
 //   node scripts/parity-probe.mjs --upstream glm-acp-agent    the agent Filament's configuration starts for that upstream,
 //                                 as it starts it (`agentOfUpstream`; --data <folder>: another data folder than the app's)
@@ -49,6 +50,7 @@ import { WORK_SCRATCH, insideOf, scratchDir } from "../test/helpers/scratch.js";
 import { loadKey, openConfig } from "../src/services/config/secrets.js";
 import { appDataDir } from "../src/services/config/store.js";
 import { TABLE_FILE, writeToolLimits } from "./tool-limits.mjs";
+import { marks as channelMarks, retention, retainedPrompts } from "./parity-retention.mjs";
 import { BINARY_KINDS, DESCRIPTION_MARKS, LONG_RESULT_CHARS, dataOf, NAME_LENGTHS, ODD_NAMES, RESULT_MARKS, SCHEMA_KEYWORDS, SCHEMA_TOOL_INPUT, bulkTools, descriptionMark, keywordsIn, keywordsInType, limitTools, longName, marksIn, resultMark, tailName } from "./parity-probe-limits.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -2557,7 +2559,7 @@ const systemMessageOf = (content) => (content.match(/<SYSTEM_MESSAGE>\s*((?:(?!<
  * No model is called, nothing of the person's plan spent.
  * @param {string | ((body: any, n: number) => any[] | Promise<any[]>)} reply  the parts answering the `n`th request
  */
-async function geminiStandIn(reply) {
+async function geminiStandIn(reply, held = () => 1) {
   /** @type {any[]} */
   const requests = [];
   const server = createServer((req, res) => {
@@ -2583,7 +2585,8 @@ async function geminiStandIn(reply) {
         say(`the stand-in could not answer request ${requests.length}: ${e?.message || e}`);
         parts = [{ text: "PROBE-OK" }];
       }
-      const chunk = { candidates: [{ content: { role: "model", parts }, finishReason: "STOP", index: 0 }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 } };
+      const tokens = held();
+      const chunk = { candidates: [{ content: { role: "model", parts }, finishReason: "STOP", index: 0 }], usageMetadata: { promptTokenCount: tokens, candidatesTokenCount: 1, totalTokenCount: tokens + 1 } };
       if (/[?&]alt=sse\b/.test(url)) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         return res.end(`data: ${JSON.stringify(chunk)}\r\n\r\n`);
@@ -5966,8 +5969,9 @@ const XAI_STAND_IN_MODEL = "grok-4.6";
  * title's) is answered "ok" without `reply`. No model is called, nothing of the person's plan spent.
  * @param {(body: any, n: number) => any[] | Promise<any[]>} reply  the answer to the `n`th request
  * @param {string} [model]
+ * @param {(() => number) | null} [held]
  */
-async function responsesStandIn(reply, model = XAI_STAND_IN_MODEL) {
+async function responsesStandIn(reply, model = XAI_STAND_IN_MODEL, held = null) {
   /** @type {any[]} */
   const requests = [];
   /** @type {number[]} */
@@ -5995,7 +5999,7 @@ async function responsesStandIn(reply, model = XAI_STAND_IN_MODEL) {
       /** @type {any[]} */
       let items;
       try {
-        items = (Array.isArray(body?.tools) ? body.tools.length : 0) > 1 ? await reply(body, n) : [standInSays("ok", n)];
+        items = held || (Array.isArray(body?.tools) ? body.tools.length : 0) > 1 ? await reply(body, n) : [standInSays("ok", n)];
       } catch (/** @type {any} */ e) {
         // The probe's own fault ends the turn as the model's words, and is said.
         say(`the stand-in could not answer request ${n}: ${e?.message || e}`);
@@ -6024,7 +6028,8 @@ async function responsesStandIn(reply, model = XAI_STAND_IN_MODEL) {
         }
         event("response.output_item.done", { output_index: i, item });
       });
-      const usage = { input_tokens: 0, input_tokens_details: { cached_tokens: 0 }, output_tokens: 0, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 0 };
+      const tokens = held?.() || 0;
+      const usage = { input_tokens: tokens, input_tokens_details: { cached_tokens: 0 }, output_tokens: 0, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: tokens };
       event("response.completed", { response: { ...response, status: "completed", output: whole, usage } });
       res.end();
     });
@@ -6042,8 +6047,9 @@ async function responsesStandIn(reply, model = XAI_STAND_IN_MODEL) {
  * its arguments, why it ended, its usage. A request that offers its model none of its tools (a title's) is answered
  * "ok" without `reply`. No model is called, nothing of the person's plan spent.
  * @param {(body: any, n: number) => any[] | Promise<any[]>} reply @param {string} model
+ * @param {(() => number) | null} [held]
  */
-async function chatStandIn(reply, model) {
+async function chatStandIn(reply, model, held = null) {
   /** @type {any[]} */
   const requests = [];
   /** @type {number[]} */
@@ -6071,7 +6077,7 @@ async function chatStandIn(reply, model) {
       /** @type {any[]} */
       let items;
       try {
-        items = (Array.isArray(body?.tools) ? body.tools.length : 0) > 1 ? await reply(body, n) : [standInSays("ok", n)];
+        items = held || (Array.isArray(body?.tools) ? body.tools.length : 0) > 1 ? await reply(body, n) : [standInSays("ok", n)];
       } catch (/** @type {any} */ e) {
         // The probe's own fault ends the turn as the model's words, and is said.
         say(`the stand-in could not answer request ${n}: ${e?.message || e}`);
@@ -6091,7 +6097,8 @@ async function chatStandIn(reply, model) {
         chunk({ tool_calls: [{ index: i, function: { arguments: c.arguments } }] });
       });
       chunk({}, calls.length ? "tool_calls" : "stop");
-      res.write(`data: ${JSON.stringify({ ...head, choices: [], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } })}\n\n`);
+      const tokens = held?.() || 0;
+      res.write(`data: ${JSON.stringify({ ...head, choices: [], usage: { prompt_tokens: tokens, completion_tokens: 0, total_tokens: tokens } })}\n\n`);
       res.write("data: [DONE]\n\n");
       res.end();
     });
@@ -6156,7 +6163,8 @@ async function standInSession(agent, o, how) {
  * stand-in for xAI's API (`--xai-api-base-url`). @param {AgentSpec} agent @param {OpenOptions} o @returns {Promise<Session>}
  */
 function grokOpen(agent, o) {
-  return standInSession(agent, o, { model: XAI_STAND_IN_MODEL, home: "filament-parity-grok-home-", way: (home, base) => ({ command: grokProgram(agent), args: ["--xai-api-base-url", base, "stdio"], env: grokEnv(home) }) });
+  const command = /\.cmd$/i.test(agent.command) ? agent.command : grokProgram(agent);
+  return standInSession(agent, o, { model: XAI_STAND_IN_MODEL, home: "filament-parity-grok-home-", way: (home, base) => ({ command, args: ["--xai-api-base-url", base, "stdio"], env: grokEnv(home) }) });
 }
 
 /**
@@ -7318,12 +7326,146 @@ const GLM = { limits: (agent) => standInLimits(agent, GLM_WAY), slow: (agent) =>
 /** @type {Record<string, Record<string, Probe>>} */
 const PROBES = { "claude-code": { ...GENERIC, ...CLAUDE }, codex: { ...GENERIC, ...CODEX }, "antigravity-acp": { ...GENERIC, ...AGY }, "grok-build": GROK, "github-copilot-cli": COPILOT, "glm-acp-agent": GLM };
 
+
+// Only the local stand-in gets an opening. A normal discovery session here would use the person's profile.
+async function retentionProbe(id, { following = 0, largeTools = false, ends = false } = {}) {
+  const agent = { ...AGENTS[id], command: installedCommand(id, AGENTS[id].command) };
+  const cwd = workFolder({ "sample.txt": "first line\n" + channelMarks.tool });
+  const home = workFolder({}, "filament-parity-retention-");
+  const homes = [cwd, home];
+  let stand, hooks, session;
+  const post = (event) => event === "PostToolUse" ? { hookSpecificOutput: { hookEventName: event, additionalContext: channelMarks.hook } } : {};
+  let compacting = false;
+  const timeout = 60_000;
+  const prompt = channelMarks.prompt + " " + "standing memory ".repeat(128) + "end of the request";
+  const earlier = ends ? ["P".repeat(8000)] : following ? ["early 0", "early 1", "early 2"] : [];
+  const later = ends ? ["T".repeat(32000)] : following ? Array.from({ length: 5 }, (_, i) => {
+    const size = Math.floor(following / 5) + (i < following % 5 ? 1 : 0);
+    return "extra request " + i + " " + "x".repeat(size);
+  }) : [];
+  const results = largeTools ? later.map((_, i) => ("tool-data-" + i + "\n").repeat(1150)) : [];
+  try {
+    if (id === "claude-code") {
+      stand = await claudeStandIn((body, n) => n === 1
+        ? [{ type: "tool_use", name: "Bash", input: { command: `printf '%s%s' '${channelMarks.tool.slice(0, 6)}' '${channelMarks.tool.slice(6)}'` } }]
+        : [{ type: "text", text: "done" }], { summary: () => "<summary>" + channelMarks.summary + "</summary>" });
+      hooks = await hookServer(post);
+      const settings = { hooks: { PostToolUse: [{ matcher: "Bash", hooks: [{ type: "http", url: hooks.base + "/PostToolUse", timeout: 10 }] }] } };
+      const meta = { systemPrompt: { append: channelMarks.system, snapshot: false }, claudeCode: { options: { settings } } };
+      session = await open(agent, { cwd, meta, promptMs: timeout, ...onClaudeStandIn(stand.base, home, { ...homeAt(home), ...NO_WAY_OUT }) });
+      await session.prompt(prompt);
+      await session.prompt("/compact");
+    } else if (id === "codex") {
+      stand = await modelStandIn((body, n) => {
+        if (compacting) return [standInSays(channelMarks.summary, n)];
+        if (n === 1) return [standInCommand(body, n, process.platform === "win32" ? "Get-Content sample.txt" : "cat sample.txt")];
+        return [standInSays("done", n)];
+      });
+      hooks = await hookToolServer(post);
+      const config = 'model_provider = "parity-probe"\n[model_providers.parity-probe]\nname = "parity probe"\nbase_url = "' + stand.base + '"\nwire_api = "responses"\n';
+      writeFileSync(join(home, "config.toml"), config);
+      const thread = { developerInstructions: channelMarks.system, config: { "features.retain_client_developer_messages": false, ["mcp_servers." + FILAMENT_SERVER]: { url: hooks.url } } };
+      session = await open({ ...agent, env: { ...NO_WAY_OUT, ...homeAt(home) } }, { cwd, home, hooked: true, thread, promptMs: timeout });
+      const { proc, threadId } = session;
+      if (!proc || !threadId) throw new Error("Codex did not open a thread");
+      const beside = { type: "message", role: "developer", content: [{ type: "input_text", text: channelMarks.developer }] };
+      await proc.request("thread/inject_items", { threadId, items: [beside] }, timeout);
+      await session.prompt(prompt);
+      compacting = true;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Codex did not compact")), timeout);
+        proc.on("notification", (method, params) => {
+          if (method !== "turn/completed" || params?.threadId !== threadId) return;
+          clearTimeout(timer);
+          if (params.turn?.status === "completed") resolve(null);
+          else reject(new Error("Codex failed to compact"));
+        });
+        proc.request("thread/compact/start", { threadId }, timeout).catch(reject);
+      });
+      compacting = false;
+    } else {
+      let high = false;
+      let called = false;
+      let sent = false;
+      const held = () => high && !following && !ends ? 1_100_000 : 1;
+      const gemini = id === "antigravity-acp";
+      const mainRequests = [];
+      results.forEach((text, i) => writeFileSync(join(cwd, i + ".txt"), text));
+      const reply = (body, n) => {
+        const rows = body.input || body.messages || body.contents || [];
+        const tool = id === "github-copilot-cli" ? "view" : "read_file";
+        const tools = body.tools?.[0]?.functionDeclarations || body.tools || [];
+        const main = tools.some(t => (t.function || t).name === tool);
+        const first = main && JSON.stringify(rows).includes(channelMarks.prompt);
+        const summary = sent && /summari[sz]e|summary|compact (the|this) conversation/i.test(JSON.stringify(rows.at(-1)));
+        if (main && !summary) mainRequests.push(body);
+        high = false;
+        const extra = largeTools && main && /extra request ([0-4]) /.exec(JSON.stringify(rows.at(-1)));
+        if (extra) return [standInCalls(tool, { path: join(cwd, extra[1] + ".txt") }, n)];
+        if (first && !called) {
+          called = true;
+          const key = gemini ? "Path" : id === "grok-build" ? "target_file" : "path";
+          const args = { [key]: join(cwd, "sample.txt") };
+          return [gemini ? { functionCall: { name: tool, args } } : standInCalls(tool, args, n)];
+        }
+        high = first && !sent;
+        if (high) sent = true;
+        const text = summary ? channelMarks.summary : "done";
+        return [gemini ? { text } : standInSays(text, n)];
+      };
+      if (gemini) {
+        stand = await geminiStandIn(reply, held);
+        const hook = workFolder({}, "filament-parity-retention-hook-");
+        homes.push(hook);
+        mkdirSync(join(hook, ".agents"));
+        const out = { injectSteps: [{ systemMessage: { systemMessage: channelMarks.hook } }] };
+        const once = `const fs=require("node:fs");process.stdin.resume();process.stdin.on("end",()=>{const flag=__dirname+"/fired";const first=!fs.existsSync(flag);fs.writeFileSync(flag,"");process.stdout.write(JSON.stringify(first?${JSON.stringify(out)}:{}))});`;
+        writeFileSync(join(hook, ".agents", "hook.cjs"), once);
+        const handler = { type: "command", command: `"${process.execPath}" hook.cjs`, timeout: 10 };
+        writeFileSync(join(hook, ".agents", "hooks.json"), JSON.stringify({ probe: { PreInvocation: [handler] } }));
+        const params = { additionalDirectories: [hook], _meta: { antigravity: { systemPrompt: { append: channelMarks.system } } } };
+        session = await agyOnStandIn(agent, stand.base, homes, { cwd, params, env: { ...homeAt(home), ...NO_WAY_OUT }, promptMs: timeout });
+      } else {
+        if (!agent.standIn) throw new Error("No local stand-in for " + id);
+        stand = id === "glm-acp-agent" ? await chatStandIn(reply, GLM_STAND_IN_MODEL, held)
+          : await responsesStandIn(reply, id === "github-copilot-cli" ? COPILOT_STAND_IN_MODEL : XAI_STAND_IN_MODEL, held);
+        session = await open(agent, { cwd, base: stand.base, env: NO_WAY_OUT, promptMs: timeout });
+      }
+      for (const text of earlier) await session.prompt(text);
+      await session.prompt(prompt);
+      for (const text of later) await session.prompt(text);
+      if (largeTools && !results.every(t => JSON.stringify(mainRequests.at(-1)).includes(JSON.stringify(t).slice(1, -1)))) throw new Error("Incomplete tool returns before compaction");
+      if (gemini || id === "github-copilot-cli") await session.prompt("/compact");
+      stand = { ...stand, requests: mainRequests };
+    }
+    await session.prompt(channelMarks.next);
+    const value = retention(stand.requests, prompt);
+    if (!value.tool) throw new Error("No marked tool return before compaction");
+    const version = String(session.init?.agentInfo?.version || "unknown");
+    const history = earlier.length ? retainedPrompts(stand.requests, [...earlier, prompt, ...later]) : null;
+    const input = ends ? JSON.stringify(stand.requests.at(-1).input) : "";
+    const stretches = ends ? { first: input.match(/P{10,}/)?.[0].length || 0, last: input.match(/T{10,}/)?.[0].length || 0 } : null;
+    return { version, model: session.model, value, history, stretches, extraToolChars: results.join("").length };
+  } finally {
+    try {
+      await session?.close();
+    } finally {
+      hooks?.close();
+      stand?.close();
+      for (const dir of homes) drop(dir);
+    }
+  }
+}
+
 async function main() {
   const rest = process.argv.slice(2);
   /** An option's value, or null. @param {string} name */
   const option = (name) => (rest.includes(name) ? String(rest[rest.indexOf(name) + 1] || "") || null : null);
   // `--upstream <id>`: the agent Filament's configuration starts for that upstream, as it starts it, the record kept by
   // the upstream's id; an agent no probes here are written for takes the generic ones.
+  const only = rest.includes("--only") ? String(rest[rest.indexOf("--only") + 1] || "").split(",").filter(Boolean) : null;
+  const channels = only?.includes("retention");
+  if (channels && (rest.includes("--upstream") || only?.length !== 1 || rest.includes("--home"))) throw new Error("Run --only retention alone with the installed agent");
   const upstream = option("--upstream");
   const id = upstream || rest[0];
   const agent = upstream ? agentOfUpstream(upstream, option("--data") || appDataDir()) : id ? AGENTS[id] : undefined;
@@ -7340,7 +7482,6 @@ async function main() {
     process.exit(2);
   }
   if (rest.includes("--home")) accountHome = String(rest[rest.indexOf("--home") + 1] || "") || null;
-  const only = rest.includes("--only") ? String(rest[rest.indexOf("--only") + 1] || "").split(",").filter(Boolean) : null;
   const names = Object.keys(probes).filter((n) => !only || only.includes(n));
   /** @type {Record<string, Trait>} */
   const traits = {};
@@ -7351,10 +7492,31 @@ async function main() {
   // initialize declares, which the conformance harness's stage declares as it plays the agent. With `--offline`, every
   // probe run on a stand-in, Antigravity's opens on one too (`agyOnStandIn`, a home of the probe's own): nothing of the
   // run lands in the person's own app data.
-  const stand = rest.includes("--offline") && agent.acpOnly ? await geminiStandIn("PROBE-DONE") : null;
+  const stand = !channels && rest.includes("--offline") && agent.acpOnly ? await geminiStandIn("PROBE-DONE") : null;
   /** @type {string[]} */
   const standHomes = [];
-  try {
+  if (channels) {
+    const result = await retentionProbe(id);
+    version = result.version;
+    model = result.model;
+    if (id === "antigravity-acp" || id === "github-copilot-cli") {
+      // The newest prompt may survive even where older ones are excerpted or dropped.
+      const trials = [];
+      for (const following of id === "github-copilot-cli" ? [50, 27814, 27815, 30000] : [6000, 12000, 30000]) {
+        const large = following === 50;
+        const trial = await retentionProbe(id, { following, largeTools: large });
+        if (trial.version !== version) throw new Error("Agent version changed during probe");
+        trials.push({ ...trial.history, ...(large ? { extraToolChars: trial.extraToolChars } : {}), ...trial.value.prompt });
+      }
+      traits["compaction.olderPrompt"] = { value: trials, probe: "retention", seen: "Nine prompts then /compact. Kept lists whole prompts by number. The marked prompt is number four (2,085 characters)." };
+      if (id === "github-copilot-cli") {
+        const trial = await retentionProbe(id, { ends: true });
+        if (trial.version !== version) throw new Error("Agent version changed during probe");
+        traits["compaction.promptEnds"] = { value: trial.stretches, probe: "retention", seen: "Characters left of an 8,000-character first user prompt and a 32,000-character last one, with the marked prompt between them" };
+      }
+    }
+    traits["compaction.channels"] = { value: result.value, probe: "retention" };
+  } else try {
     const cwd = workFolder();
     const s = stand ? await agyOnStandIn(agent, stand.base, standHomes, { cwd }) : await open(agent, { cwd });
     version = String(s.init?.agentInfo?.version || programVersion(agent));
@@ -7393,6 +7555,7 @@ async function main() {
   const places = machinePlaces();
   const record = withoutPlaces({ agent: id, version, model, probedAt: today, traits }, places);
   if (rest.includes("--write")) {
+    if (channels && !/^\d+(\.\d+)+$/.test(version)) throw new Error("Missing agent version");
     const dir = join(ROOT, "test", "fixtures", "agent-traits");
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${id}@${version}.json`);
@@ -7403,10 +7566,12 @@ async function main() {
       .filter((m) => !!m && m[1] === id && versionOrder(m[2], version) < 0)
       .sort((a, b) => versionOrder(/** @type {RegExpExecArray} */ (a)[2], /** @type {RegExpExecArray} */ (b)[2]))
       .pop();
-    const kept = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : below ? { traits: JSON.parse(readFileSync(join(dir, below[0]), "utf8")).traits } : null;
+    const kept = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+    const previous = !kept && !channels && below ? JSON.parse(readFileSync(join(dir, below[0]), "utf8")) : null;
+    const partial = kept?.partial || (!kept && (channels || previous?.partial));
     // The record's day and model are its first probe's (a run of offline probes alone ran on no model of the agent's);
     // the traits probed since carry their own day. What it kept is written without this machine's folders too.
-    const whole = { ...record, model: kept?.model || model, probedAt: kept?.probedAt || today, traits: { ...(kept?.traits || {}), ...record.traits } };
+    const whole = { ...record, ...(partial ? { partial: true } : {}), model: kept?.model || model, probedAt: kept?.probedAt || today, traits: { ...(kept?.traits || previous?.traits || {}), ...record.traits } };
     writeFileSync(file, JSON.stringify(withoutPlaces(whole, places), null, 2) + "\n");
     say(`kept in ${file}`);
     // The tool limits Filament ships are the records': written again from them as one is kept.

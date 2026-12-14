@@ -1,0 +1,53 @@
+// @ts-check
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { marks, retention, retainedPrompts } from "../scripts/parity-retention.mjs";
+
+const prompt = (text) => ({ role: "user", content: text });
+const request = (...input) => ({ input });
+const before = request(prompt(marks.prompt), { role: "developer", content: marks.developer }, { type: "function_call_output", output: marks.tool });
+const after = request(prompt(marks.summary), prompt(marks.prompt), prompt(marks.next));
+
+test("retention requires a marked summary in the next request, and reports only channels seen before", () => {
+  assert.throws(() => retention([before, request(prompt(marks.next))]), /summary/);
+  assert.throws(() => retention([after]), /before/);
+  assert.throws(() => retention([before, request(prompt(marks.next)), after]), /summary/);
+  for (const role of ["assistant", "model"]) {
+    assert.throws(() => retention([before, request({ role, content: marks.summary }, prompt(marks.next))]), /summary/);
+  }
+  assert.deepEqual(retention([before, after]), {
+    prompt: { before: ["user"], after: ["user"] },
+    developer: { before: ["developer"], after: [] },
+    tool: { before: ["function_call_output"], after: [] },
+  });
+});
+
+test("retention distinguishes tool results and hooks in a user message and system instructions", () => {
+  const system = [{ text: marks.system }];
+  const messages = [prompt(marks.prompt), prompt([{ type: "tool_result", content: marks.tool }, { type: "text", text: marks.hook }])];
+  const next = [prompt(marks.summary), prompt(marks.next)];
+  assert.deepEqual(retention([{ system, messages }, { system, messages: next }]), {
+    system: { before: ["system"], after: ["system"] },
+    prompt: { before: ["user"], after: [] },
+    hook: { before: ["user"], after: [] },
+    tool: { before: ["user/tool_result"], after: [] },
+  });
+  const gemini = (rows) => ({ systemInstruction: { parts: system }, contents: rows.map(m => ({ role: m.role, parts: [{ text: m.content }] })) });
+  assert.deepEqual(retention([gemini([prompt(marks.prompt)]), gemini(next)]).system.after, ["system"]);
+});
+
+test("a recalled excerpt of a prompt does not prove that its whole text survived", () => {
+  const text = marks.prompt + " a second half";
+  const first = request(prompt(text));
+  assert.throws(() => retention([before, after], text), /Incomplete/);
+  assert.equal(retention([first, after], text).prompt.whole, false);
+  assert.equal(retention([first, request(prompt(marks.summary), prompt(text), prompt(marks.next))], text).prompt.whole, true);
+});
+
+test("the measured stretch counts whole user prompts and checks what reached the model", () => {
+  const rows = ["first", "middle", "last"];
+  const first = request(...rows.map(prompt));
+  const next = request(prompt("first, mid, last"), { role: "assistant", content: "middle" }, prompt(marks.next));
+  assert.deepEqual(retainedPrompts([first, next], rows), { userChars: 15, kept: [1, 3] });
+  assert.throws(() => retainedPrompts([first, next], [...rows, "absent"]), /Incomplete/);
+});
