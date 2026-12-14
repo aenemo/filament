@@ -1,16 +1,6 @@
 // @ts-check
-// The welcome tour (the owner's FTUE, rebuilt 11-05: "top-notch, covering every feature, configuring Filament step by
-// step"): a sheet in the window's middle, its steps on a rail at its left — Set up: Welcome, Coding agents, BYOK,
-// Default model, How it asks, Memory, Your chats, Your work; Discover: Agents, Everything else; Start: Ready.
-// Each step says why it matters and writes the real setting through the routes Settings uses (and the command line's),
-// so what it sets is what Settings shows — Your chats (the owner's of 11-12) lists the other coding agents' single
-// chats and brings the chosen ones in from the step itself, through Settings › Import's own hold on the server
-// (settings/import.js `importKeeper`); under
-// each step's name the rail says what is set. Previous, Next (Finish on the last) and Skip for now at the foot; ← and
-// → move between steps. A sign-in or an install opens its own sheet, which takes the tour's place; the tour comes back
-// at the same step as that sheet closes (`back`).
 import { h } from "../../lib/dom.js";
-import { accountName, maskEmail, signedInUnnamed } from "../../lib/accounts.js";
+import { accountName, accountState, maskEmail, signedInUnnamed } from "../../lib/accounts.js";
 import { CUSTOM, fillUrl, hostWord, inAddOrder, placeholders, sourceNames } from "../../lib/providers.js";
 import { engineMissing, engineProgress } from "../../lib/engine.js";
 import { api } from "../lib/api.js";
@@ -47,15 +37,15 @@ export const WELCOME_STEPS = Object.freeze([
     id: "connect",
     group: "Set up",
     label: "Coding agents",
-    title: "Connect a coding agent",
-    why: "Use your existing subscription by signing in through a supported coding agent such as Claude Code or Codex. No provider API key is needed.",
+    title: "Use the subscriptions you already have",
+    why: "Sign in through Claude Code, Codex or another supported agent to use your existing subscription. No provider API key needed.",
   },
   {
     id: "byok",
     group: "Set up",
-    label: "BYOK (optional)",
-    title: "Bring your own key (BYOK)",
-    why: "This step is optional. If your coding agent is ready, choose Next to pick a default model. You can add a provider later in Settings.",
+    label: "API keys (optional)",
+    title: "Add a provider or local server",
+    why: "This step is optional. If your coding agent is ready, choose Next to pick a default model. You can add a key later in Settings.",
   },
   {
     id: "model",
@@ -111,7 +101,7 @@ export const WELCOME_STEPS = Object.freeze([
     group: "Start",
     label: "Ready",
     title: "You're set",
-    why: "Here is what you set. Each stays in Settings, where you can change it, and Settings › General or /welcome opens this tour again.",
+    why: "Check your choices before starting a chat. You can change them later in Settings.",
   },
 ]);
 
@@ -264,6 +254,7 @@ export function noneSays(data) {
  *   in it; `folders`: the folders worked in last.
  * - `onSettings`: a Settings page opened (its section); the tour has closed.
  * @typedef {{ step?: number, seen?: number[], folder?: string, chats?: boolean, picked?: Picks, agents: { now: () => any, listen: (fn: (list: any) => void) => () => void, keep: (list: any) => void },
+ *   onCatalogue?: (receive: (models: any) => void) => () => void,
  *   accounts: { rows: () => any[], listen: (fn: () => void) => () => void, check?: (upstream: string) => Promise<void> },
  *   signIn: (upstream: string, back: () => void) => void, install: (id: string, back: () => void) => void, onStep?: (i: number, id: string) => void,
  *   onDone?: (how: "finish" | "skip" | "close") => void, onExample?: (text: string, folder: string) => void, onSettings?: (section: string) => void,
@@ -345,7 +336,7 @@ export function agentRowOf(e, rows, checking) {
     if (!id && checking?.has(r.upstream)) return { state: "checking", words: "Connected — asking who is signed in…", act: null };
     const out = !!id && (r.account.signedOut || id.kind === "none");
     if (id && !out) {
-      const who = String(id.label || (id.email ? maskEmail(id.email) : accountName(r)));
+      const who = String(id.label || id.email || accountName(r)).replace(/[^\s<>@]+@[^\s<>@]+/g, maskEmail);
       // A plan its label names already ("Claude Max", max) is said once.
       const plan = id.plan && !who.toLowerCase().includes(String(id.plan).toLowerCase()) ? ` · ${id.plan}` : "";
       return { state: "signed-in", words: `Signed in as ${who}${plan}`, act: null };
@@ -432,7 +423,7 @@ export function openWelcome(o, io = {}) {
   let how = "close";
   /** The listeners a step drew with, undone as it is left. @type {(() => void)[]} */
   let offs = [];
-  /** A connection can finish after Next. Refresh only the controls on the current step. @type {(() => void) | null} */
+  /** A connection can finish after Next. Refresh only the controls on the current step. @type {((catalogue?: any) => void) | null} */
   let refreshConnections = null;
   /** @type {((providers: any[] | null) => void) | null} */
   let showProviders = null;
@@ -459,9 +450,17 @@ export function openWelcome(o, io = {}) {
   const prev = button({ label: "Previous", variant: "ghost", onClick: () => go(at - 1) });
   const next = button({ label: "Next", variant: "default", onClick: () => (at === N - 1 ? end("finish") : go(at + 1)) });
   const skip = button({ label: "Skip for now", variant: "ghost", onClick: () => end("skip") });
+  const compact = window.matchMedia?.("(max-width: 500px)");
+  const title = m("h2", { class: "wel-title" }, "Welcome to Filament");
+  const fit = () => {
+    title.textContent = compact?.matches ? WELCOME_STEPS[at].label : "Welcome to Filament";
+    prev.textContent = compact?.matches ? "Back" : "Previous";
+    skip.textContent = compact?.matches ? "Skip" : "Skip for now";
+  };
+  compact?.addEventListener("change", fit);
   const head = m("div", { class: "wel-head" },
     m("span", { class: "wel-mark", "aria-hidden": "true", html: glyph("sparkles") }),
-    m("div", { class: "wel-head-text" }, m("h2", { class: "wel-title" }, "Welcome to Filament"), m("span", { class: "wel-sub" }, "Set it up in a few minutes — every step can be skipped")),
+    m("div", { class: "wel-head-text" }, title, m("span", { class: "wel-sub" }, "Set it up in a few minutes — every step can be skipped")),
     m("span", { class: "wel-head-at" }, where, progress));
   const foot = m("div", { class: "wel-foot" }, skip, m("span", { class: "wel-gap" }), prev, next);
 
@@ -473,6 +472,7 @@ export function openWelcome(o, io = {}) {
     foot,
     onClose: () => {
       stop();
+      compact?.removeEventListener("change", fit);
       window.removeEventListener("keydown", keys, true);
       if (!stepped) o.onDone?.(how);
     },
@@ -512,7 +512,8 @@ export function openWelcome(o, io = {}) {
     o.onSettings?.(section);
   };
 
-  function paintRail() {
+  function paintRail(navigating = false) {
+    const focused = Array.from(rail.querySelectorAll(".wel-step")).indexOf(document.activeElement);
     const groups = [...new Set(WELCOME_STEPS.map((st) => st.group))];
     rail.replaceChildren(
       ...groups.map((g) =>
@@ -523,6 +524,7 @@ export function openWelcome(o, io = {}) {
               "button",
               {
                 type: "button",
+                title: st.label,
                 "aria-label": facts[st.id] ? `${st.label}, ${facts[st.id]}` : st.label,
                 class: `wel-step${i === at ? " on" : ""}${seen.has(i) && i !== at ? " done" : ""}`,
                 ...(i === at ? { "aria-current": "step" } : {}),
@@ -535,6 +537,7 @@ export function openWelcome(o, io = {}) {
         ),
       ),
     );
+    if (focused >= 0) rail.querySelectorAll(".wel-step")[navigating ? at : focused]?.focus();
     rail.querySelector(".wel-step.on")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     prev.toggleAttribute("disabled", at === 0);
     next.textContent = at === N - 1 ? "Finish" : "Next";
@@ -550,10 +553,12 @@ export function openWelcome(o, io = {}) {
   function go(i) {
     if (i < 0 || i >= N) return;
     at = i;
+    fit();
     seen.add(i);
     o.onStep?.(i, WELCOME_STEPS[i].id);
     stop();
-    paintRail();
+    paintRail(true);
+    if (main.contains(document.activeElement)) next.focus();
     const st = WELCOME_STEPS[i];
     const box = m("section", { class: `wel-page wel-${st.id}` });
     main.replaceChildren(
@@ -564,6 +569,7 @@ export function openWelcome(o, io = {}) {
       box,
     );
     PAGES[st.id](box);
+    if (refreshConnections && o.onCatalogue) offs.push(o.onCatalogue(refreshConnections));
     main.scrollTop = 0;
   }
 
@@ -745,10 +751,15 @@ export function openWelcome(o, io = {}) {
   const agentFact = () => {
     const entries = o.agents.now()?.entries;
     if (!entries) return "Not read";
-    const n = connectedAgents(entries).length;
-    const words = n ? `${n} connected` : "";
-    note("connect", words);
-    return words || "None connected";
+    const active = connectedAgents(entries);
+    const rows = o.accounts.rows() || [];
+    const signed = active.flatMap((e) => {
+      const r = accountOf(e, rows);
+      return r && accountState(r) === "in" ? [[e.name || e.id, r.account?.identity?.plan].filter(Boolean).join(" · ")] : [];
+    });
+    const words = active.length ? `${active.length} connected` : "";
+    note("connect", signed.length ? `${signed.length} signed in` : words);
+    return signed.length ? signed.join(", ") : words || "None connected";
   };
   const connectionFinished = (provider = false) => {
     if (!s.el.isConnected) return;
@@ -757,6 +768,8 @@ export function openWelcome(o, io = {}) {
     if (refreshConnections) refreshConnections();
     else void readStartFacts().catch(() => {});
   };
+
+  const keyLink = () => button({ label: "Use an API key", variant: "ghost", size: "sm", onClick: () => go(stepAt("byok")) });
 
   /** @type {Record<string, (box: HTMLElement) => void>} */
   const PAGES = {
@@ -767,16 +780,15 @@ export function openWelcome(o, io = {}) {
         { icon: "users", title: "Agents that split the work", line: "The main agent plans, then hands searches, reviews and whole tasks to sub-agents and side agents." },
         { icon: "brain", title: "A memory of your projects", line: "What each chat learns briefs the next one, on every model and in every app connected to Filament." },
       ];
-      // Three pillars and Next: the rail beside it is the steps ahead (Product's review of 11-06).
       box.append(
         m("div", { class: "wel-pillars" }, ...pillars.map((p) => m("div", { class: "wel-pillar" }, m("span", { class: "wel-tile", html: glyph(p.icon) }), m("div", { class: "wel-card-title" }, p.title), m("p", {}, p.line)))),
-        m("p", { class: "wel-lead" }, "Each step writes the real setting, which Settings keeps, and any step can be skipped."),
+        m("div", { class: "wel-line" }, m("p", { class: "wel-lead" }, "Choose Next to connect a coding agent, or start with a provider."), keyLink()),
       );
     },
 
     // ② The coding agents you already use, connected and signed in here.
     connect(box) {
-      const readStart = connectionStatus(box, "Nothing can answer yet. Connect an agent here or choose Next to use a provider key.");
+      const readStart = connectionStatus(box, "Nothing can answer yet. Connect a coding agent or use an API key.");
       const list = m("div", { class: "wel-rows" }, m("p", { class: "wel-muted" }, "Looking for your coding agents…"));
       // The agents not on this computer, folded: kept across repaints, so one opened stays open.
       const moreRows = m("div", { class: "wel-rows" });
@@ -788,6 +800,7 @@ export function openWelcome(o, io = {}) {
           m("div", { class: "wel-titled" }, m("h4", {}, "Your coding agents"), look),
           list,
           more),
+        m("div", { class: "wel-line" }, keyLink()),
       );
       /** The accounts being asked who is signed in, and those asked once already while the step shows. */
       const checking = new Set();
@@ -798,7 +811,10 @@ export function openWelcome(o, io = {}) {
         const entries = o.agents.now()?.entries || [];
         const rows = o.accounts.rows() || [];
         const active = connectedAgents(entries);
-        const now = active.map((e) => e.id).join(",");
+        const now = JSON.stringify(active.map((e) => {
+          const r = accountOf(e, rows);
+          return [e.id, r?.upstream, r && accountState(r), r?.account?.identity?.plan];
+        }));
         if (now !== connected) {
           if (connected !== null) readStart();
           agentFact();
@@ -818,7 +834,7 @@ export function openWelcome(o, io = {}) {
         }
         const mine = entries.filter((e) => e.installing || e.state === "connected" || e.state === "ready" || e.state === "off");
         const others = entries.filter((e) => !mine.includes(e));
-        list.replaceChildren(...(mine.length ? mine.map(row) : [m("p", { class: "wel-muted" }, "No coding agents found. Install one below or choose Next to use a provider.")]));
+        list.replaceChildren(...(mine.length ? mine.map(row) : [m("p", { class: "wel-muted" }, "No coding agents found. Install one below or use an API key.")]));
         moreRows.replaceChildren(...others.map(row));
         moreCount.textContent = `More coding agents (${others.length})`;
         more.hidden = !others.length;
@@ -845,7 +861,15 @@ export function openWelcome(o, io = {}) {
                     else if (act.kind === "install") aside((back) => o.install(e.id, back));
                   },
                 });
-          return m("div", { class: `wel-row wel-${r.state}`, "data-agent": e.id }, m("span", { class: "wel-row-name" }, e.name || e.id), m("span", { class: "wel-row-state" }, r.words), btn);
+          const name = e.name || e.id;
+          const privateHelp = r.state === "signed-in" && accountOf(e, rows)?.workerHistory === "blocked";
+          return m("div", { class: `wel-row wel-${r.state}`, "data-agent": e.id },
+            m("span", { class: "wel-row-name" }, markTile(m, { mark: e.mark, name }), name),
+            m("span", { class: "wel-row-state" }, r.words), btn,
+            privateHelp ? m("div", { class: "wel-workers" },
+              m("span", { html: glyph("lock"), "aria-hidden": "true" }),
+              "Workers stay out of your personal Recents. You can decide at launch. ",
+              m("button", { type: "button", class: "wel-link", onclick: () => leaveFor("agents") }, "Set up a worker profile")) : null);
         }
       };
       offs.push(o.agents.listen(paint), o.accounts.listen(paint));
@@ -854,7 +878,7 @@ export function openWelcome(o, io = {}) {
 
     // ③ A provider's key or a compatible server.
     byok(box) {
-      connectionStatus(box, "Nothing can answer yet. Add a provider here or choose Previous to connect a coding agent.");
+      connectionStatus(box, "Nothing can answer yet. Add a provider here or go back to Coding agents.");
       const have = m("div", { class: "wel-rows" });
       const form = m("div", { class: "wel-form" }, m("p", { class: "wel-muted" }, "Reading the providers…"));
       const said = m("p", { class: "wel-said", role: "status" });
@@ -1065,10 +1089,10 @@ export function openWelcome(o, io = {}) {
         m("p", { class: "wel-muted" }, "Settings › General keeps where new chats start."),
       );
       let reading = 0;
-      const readModels = async () => {
+      const readModels = async (/** @type {any} */ latest = null) => {
         const n = ++reading;
         try {
-          const [c, st, d] = await Promise.all([call("/models?all=1"), call("/state").catch(() => null), defaults]);
+          const [c, st, d] = await Promise.all([latest ?? call("/models?all=1"), latest ? null : call("/state").catch(() => null), defaults]);
           if (n !== reading || !box.isConnected) return;
           if (defaults && d) {
             defaults = null;
@@ -1081,7 +1105,7 @@ export function openWelcome(o, io = {}) {
             const none = m("div", { class: "wel-status warn" }, "Nothing can answer yet. Connect a coding agent or add a provider to choose a model.");
             holder.replaceChildren(none, m("div", { class: "wel-line" },
               button({ label: "Connect a coding agent", variant: "default", onClick: () => go(stepAt("connect")) }),
-              button({ label: "Bring your own key", variant: "ghost", onClick: () => go(stepAt("byok")) })));
+              keyLink()));
             // Set up, its models never listed: the click that lists them, and the step drawn again with them.
             void call("/start").then((r) => {
               const unlisted = unlistedOf(r?.connected);
@@ -1098,7 +1122,11 @@ export function openWelcome(o, io = {}) {
           if (n === reading && box.isConnected) holder.replaceChildren(m("p", { class: "wel-said bad" }, `The models did not read: ${e?.message || e}`));
         }
       };
-      refreshConnections = () => { void readStartFacts().catch(() => {}); void readModels(); };
+      refreshConnections = (latest) => { void readStartFacts().catch(() => {}); void readModels(latest); };
+      offs.push(o.accounts.listen(() => {
+        agentFact();
+        row.relist();
+      }));
       void readModels();
     },
 
@@ -1238,7 +1266,7 @@ export function openWelcome(o, io = {}) {
           const learns = !learnsOn
             ? "Learning is off: choose a model, and memory learns from your chats again."
             : !models.now
-              ? "No model for it yet: pick one here, or connect a key (step 2) — a coding agent alone gives memory none."
+              ? m("span", {}, "A coding agent subscription alone cannot run Memory. Choose a local model or ", keyLink())
               : set
                 ? ""
                 : "Each chat's compaction model, else the chat's own.";
@@ -1560,7 +1588,8 @@ export function openWelcome(o, io = {}) {
 
     // ⑪ What was set, each with its way back, and the first chat.
     ready(box) {
-      const list = m("div", { class: "wel-summary" }, m("p", { class: "wel-muted" }, "Reading what you set…"));
+      const status = m("p", { class: "wel-muted", role: "status" }, "Reading what you set…");
+      const list = m("div", { class: "wel-summary" }, status);
       const start = button({ label: "Start your first chat", variant: "default", onClick: () => { end("finish"); o.onStart?.(folder); } });
       box.append(
         list,
@@ -1570,29 +1599,38 @@ export function openWelcome(o, io = {}) {
       );
       // Come here by Next, the keys go on to the first chat: a second Enter would have pressed Finish, starting none.
       if (globalThis.document?.activeElement === next) start.focus();
-      /** @param {string} label @param {string} value @param {string} id */
-      const line = (label, value, id) =>
-        m("div", { class: "wel-row", "data-step": id },
-          m("span", { class: "wel-row-name" }, label),
-          m("span", { class: "wel-row-state" }, value),
-          button({ label: "Change", variant: "ghost", size: "sm", onClick: () => go(stepAt(id)) }));
-      // The chats brought in, as the rail says them — read here where Your chats was never opened, and kept up as a run moves.
-      const chatsLine = () => (chats.st.data ? chatsFact(chats.st.data, chats.st.run.import) : chats.st.failed ? "Not read" : "Looking for them…");
-      shows = () => {
-        const el = list.querySelector('[data-step="import"] .wel-row-state');
-        if (el) el.textContent = chatsLine();
+      /** @param {string} label @param {string} id @param {string} [value] */
+      const line = (label, id, value = "Reading…") => {
+        const state = m("span", { class: "wel-row-state" }, value);
+        const change = button({ label: "Change", variant: "ghost", size: "sm", onClick: () => go(stepAt(id)) });
+        change.setAttribute("aria-label", `Change ${label}`);
+        list.append(m("div", { class: "wel-row", "data-step": id }, m("span", { class: "wel-row-name" }, label), state, change));
+        return state;
       };
+      const agents = line("Coding agents", "connect", agentFact());
+      const providers = line("API keys (optional)", "byok");
+      const model = line("New chats start on", "model");
+      const permissions = line("How it asks", "asks");
+      const memory = line("Memory", "memory");
+      const chatsLine = () => (chats.st.data ? chatsFact(chats.st.data, chats.st.run.import) : chats.st.failed ? "Not read" : "Looking for them…");
+      const imported = line("Your chats", "import", chatsLine());
+      line("First chat in", "work", folder || "No Project. Choose Change to pick a folder.");
+      shows = () => { imported.textContent = chatsLine(); };
       offs.push(() => { shows = () => {}; });
       if (!chats.st.data && !chats.st.failed) readChats();
-      const agents = line("Coding agents", agentFact(), "connect");
-      offs.push(o.agents.listen(() => {
-        const state = agents.querySelector(".wel-row-state");
-        if (state) state.textContent = agentFact();
-      }));
-      const providers = line("BYOK (optional)", "Reading…", "byok");
+      const updateAgents = () => { agents.textContent = agentFact(); };
+      offs.push(o.agents.listen(updateAgents), o.accounts.listen(updateAgents));
+      let answering = false;
+      /** @type {any[] | null | undefined} */
+      let providersHere;
+      const updateProviders = () => {
+        if (providersHere === undefined) return;
+        providers.textContent = !providersHere ? "Not read" : providersHere.length
+          ? count(providersHere.length, "provider") : answering ? "Not needed for your connected models" : "None added";
+      };
       showProviders = (keys) => {
-        const state = providers.querySelector(".wel-row-state");
-        if (state) state.textContent = !keys ? "Not read" : keys.length ? count(keys.length, "provider") : "None added";
+        providersHere = keys;
+        updateProviders();
       };
       readProviders();
       let reading = 0;
@@ -1602,21 +1640,17 @@ export function openWelcome(o, io = {}) {
         if (n !== reading || !box.isConnected) return;
         if (st?.memory?.enabled && st.memory.learnsWith && !st.memory.chosen) note("memory", `On · ${modelName(st.memory.learnsWith)}`);
         const c = st?.connected;
+        answering = !!c?.ok;
+        updateProviders();
         const mode = MODES.find((x) => x.id === String(d?.flat?.["loop.permissions"] || "edit"));
         const name = pref.get() || pref.last();
         const lv = name ? levelOf(name) : "";
         const mem = st?.memory;
-        const available = c ? (c.ok ? `${count(Number(c.models) || 0, "model")} can answer` : unlistedOf(c).length ? `${listed(unlistedOf(c))}: models not listed yet` : "Nothing can answer yet") : "Not read";
-        list.replaceChildren(
-          m("p", { class: c && !c.ok ? "wel-status warn" : "wel-muted" }, available),
-          agents,
-          providers,
-          line("New chats start on", name ? `${modelName(name)}${lv ? ` · ${levelWords(lv)} effort` : ""}${pref.get() ? "" : " (until you choose one)"}` : "The model you pick in the chat", "model"),
-          line("How it asks", mode ? mode.label : "Not read", "asks"),
-          line("Memory", mem ? (mem.enabled ? `On${!mem.learnsWith ? ", no model for it yet" : mem.chosen ? ", learning with each chat's own model" : `, learning with ${modelName(mem.learnsWith)}`}` : "Off") : "Not read", "memory"),
-          line("Your chats", chatsLine(), "import"),
-          line("First chat in", folder || "No Project. Choose Change to pick a folder.", "work"),
-        );
+        status.className = c && !c.ok ? "wel-status warn" : "wel-muted";
+        status.textContent = c ? (c.ok ? `${count(Number(c.models) || 0, "model")} can answer` : unlistedOf(c).length ? `${listed(unlistedOf(c))}: models not listed yet` : "Nothing can answer yet") : "Not read";
+        model.textContent = name ? `${modelName(name)}${lv ? ` · ${levelWords(lv)} effort` : ""}${pref.get() ? "" : " (until you choose one)"}` : "The model you pick in the chat";
+        permissions.textContent = mode ? mode.label : "Not read";
+        memory.textContent = mem ? (mem.enabled ? `On${!mem.learnsWith ? ", no model for it yet" : mem.chosen ? ", learning with each chat's own model" : `, learning with ${modelName(mem.learnsWith)}`}` : "Off") : "Not read";
       };
       refreshConnections = () => void readSummary();
       void readSummary();

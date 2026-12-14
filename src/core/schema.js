@@ -1965,7 +1965,7 @@ export const CONFIG_SCHEMA = group("Filament configuration.", {
       "The model new chats start on (Settings › General › New chats start on).",
       "Empty: each browser's message box starts on the model it used last. A model named: every new chat starts on it while the picker offers it, on every device and from `filament chat` alike; a chat's own picker still changes it for that chat.",
     ),
-    welcome: group("The welcome tour has eleven steps. The Coding agents page comes before the optional Bring your own key (BYOK) page.", {
+    welcome: group("The welcome tour has eleven steps. The Coding agents page comes before API keys (optional).", {
       seen: p(
         "boolean",
         false,

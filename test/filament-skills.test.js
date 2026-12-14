@@ -337,6 +337,9 @@ test("filament-coding-agents names every agent Filament knows by its model names
   const table = body.slice(body.indexOf("| Kind |"), body.indexOf("\n\n", body.indexOf("| Kind |")));
   assert.deepEqual([...table.matchAll(/^\| `([a-z]+)` \|/gm)].map((m) => m[1]), [...FAILURE_KINDS]);
   const setup = skillOf("filament-setup").body;
+  assert.match(setup, /Coding agents.*API keys \(optional\).*Default model/);
+  assert.match(setup, /Use an API key[\s\S]*filament agents[\s\S]*filament models[\s\S]*filament set model\.name <model> --defaults/);
+  assert.match(skillOf("filament-proxy").body, /API keys \(optional\).*Coding agents/);
   assert.match(setup, /skill \*\*filament-coding-agents\*\*/, "filament-setup points to it");
   assert.match(setup, /`filament desk \[list\]`, `desk hide\\\|show <machine>`/, "and has room for filament desk");
 });

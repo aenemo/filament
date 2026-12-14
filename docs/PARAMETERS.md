@@ -521,7 +521,7 @@ The harness page's own choices that hold for this data folder, in the app and in
 
 ### ui.welcome
 
-The welcome tour has eleven steps. The Coding agents page comes before the optional Bring your own key (BYOK) page.
+The welcome tour has eleven steps. The Coding agents page comes before API keys (optional).
 
 | parameter | type | default | what it does | effect |
 |---|---|---|---|---|

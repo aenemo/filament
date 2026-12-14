@@ -377,7 +377,7 @@ export function commandCatalog(cfg = {}) {
         forms: ["/welcome"],
         where: ["api"],
         summary:
-          "Resume the welcome tour. After Welcome, use an existing subscription on the Coding agents page. BYOK (optional) comes next, followed by Default model, How it asks, Memory, Your chats, Your work, Agents, Everything else and Ready. The command center's Welcome tour and the help menu's open it too. Outside the harness the word goes to the model or agent as typed.",
+          "Resume the welcome tour. After Welcome, use an existing subscription on the Coding agents page. The API keys (optional) page comes next, followed by Default model, How it asks, Memory, Your chats, Your work, Agents, Everything else and Ready. The command center's Welcome tour and the help menu's open it too. Outside the harness the word goes to the model or agent as typed.",
       },
     ],
   });

@@ -81,7 +81,7 @@ description: Load it when the person asks to connect a tool to Filament, route a
 
 1. Settings › Providers › **Add a provider**. **Which one**: **OpenAI Compatible** or **Anthropic Compatible** first,
    for any server that speaks that API (vLLM, a company gateway, a router), then OpenAI, Anthropic, Google Gemini, and
-   the rest of the catalogue by name. The welcome tour lists the same tiles in **BYOK (optional)** after **Coding agents**.
+   the rest of the catalogue by name. The welcome tour lists the same tiles in **API keys (optional)** after **Coding agents**.
 2. **Its plan** where the provider offers several (each with its own address), **Its address needs** where its address
    takes a value (a region, a resource name), or **Its address** for a compatible one.
 3. **The key**: the person pastes it here, never in a chat. A keyless server skips it.

@@ -434,7 +434,7 @@ describe("the commands, against a running Filament", () => {
     const said = out.join("\n");
     assert.equal(code, EXIT.ok, said);
     assert.match(said, /^Filament setup — every step can be skipped/);
-    assert.match(said, /\n1\. Coding agents\n[\s\S]*\n2\. API keys\n[\s\S]*Added Anthropic as "anthropic"[\s\S]*\n3\. Memory\n[\s\S]*Memory is off: filament memory on turns it on\.[\s\S]*\n4\. Ready\n/);
+    assert.match(said, /\n1\. Coding agents\n[\s\S]*\n2\. API keys \(optional\)\n[\s\S]*Added Anthropic as "anthropic"[\s\S]*\n3\. Memory\n[\s\S]*Memory is off: filament memory on turns it on\.[\s\S]*\n4\. Ready\n/);
     assert.ok(!said.includes(secret) && !String(term.output.read() || "").includes(secret), "the key is never shown");
     assert.ok(asked.some((q) => q.startsWith("Add another?")), asked.join(" | "));
     /** @type {any} */

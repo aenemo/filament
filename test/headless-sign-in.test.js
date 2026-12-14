@@ -365,11 +365,11 @@ describe("a coding agent signed in over SSH, on a machine with no browser", () =
       assert.equal(code, EXIT.ok, `${screen}\n${err.join("\n")}`);
       assert.match(screen, /\n1\. Coding agents\n[^]*In another terminal, run:\n {2}[^\n]*claude-agent-acp --cli auth login --claudeai\n[^]*✓ Claude Code is signed in: ada@example\.com · max\.\n/);
       assert.ok(!f.came.some((c) => c.path === "/agent-accounts/claude-code/sign-in/cancel"), "no terminal of Filament's to take back");
-      const codexPart = screen.slice(screen.indexOf("Codex is not signed in"), screen.indexOf("\n2. API keys\n"));
+      const codexPart = screen.slice(screen.indexOf("Codex is not signed in"), screen.indexOf("\n2. API keys (optional)\n"));
       assert.ok(codexPart.includes(DEVICE_PAGE) && codexPart.includes(DEVICE_CODE), screen);
       assert.equal(f.codex.waited, 1, "a sign-in still under way is waited for");
       assert.match(codexPart, /✓ Codex is signed in: ada@example\.com · plus\.\n$/);
-      assert.match(screen, /\n2\. API keys\n[^]*\n3\. Memory\n[^]*\n4\. Ready\n[^]*agents {2}: Claude Code — signed in: ada@example\.com · max; Codex — signed in: ada@example\.com · plus\n/);
+      assert.match(screen, /\n2\. API keys \(optional\)\n[^]*2 models can answer\. You can skip this step\.[^]*\n3\. Memory\n[^]*\n4\. Ready\n[^]*agents {2}: Claude Code — signed in: ada@example\.com · max; Codex — signed in: ada@example\.com · plus\n/);
       assert.ok(!screen.includes("Open the harness in your browser?"), "no page shows here: not asked");
       assert.deepEqual(err, []);
     } finally {

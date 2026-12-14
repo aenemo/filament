@@ -136,7 +136,7 @@ In the harness, the welcome tour: connect a coding agent or a key, choose the mo
 
 | command | forms | where | what happens |
 |---|---|---|---|
-| `/welcome` | `/welcome` | api | Resume the welcome tour. After Welcome, use an existing subscription on the Coding agents page. BYOK (optional) comes next, followed by Default model, How it asks, Memory, Your chats, Your work, Agents, Everything else and Ready. The command center's Welcome tour and the help menu's open it too. Outside the harness the word goes to the model or agent as typed. |
+| `/welcome` | `/welcome` | api | Resume the welcome tour. After Welcome, use an existing subscription on the Coding agents page. The API keys (optional) page comes next, followed by Default model, How it asks, Memory, Your chats, Your work, Agents, Everything else and Ready. The command center's Welcome tour and the help menu's open it too. Outside the harness the word goes to the model or agent as typed. |
 
 ## Memory (@mem)
 

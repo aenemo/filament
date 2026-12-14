@@ -1823,6 +1823,7 @@ const spendsAgent = () => {
 };
 /** Who hears each new read of the accounts besides the composer and the widgets: the sign-in sheet, Settings' section. */
 const accountsHeard = listenerSet();
+const catalogueHeard = listenerSet();
 /** The accounts or the model moved: the Account instrument, the plan's notice over the box and the picker's tabs follow. */
 const accountsMoved = () => {
   widgets.paint();
@@ -2377,6 +2378,7 @@ function openTour() {
     folder: chatOf(state.currentId)?.chainId ? hostFolder() : folderIn.value.trim(),
     agents: agentsKeeper,
     accounts: accountKeeper,
+    onCatalogue: catalogueHeard.on,
     signIn: (upstream, back) => void openSignIn(upstream, { keeper: accountKeeper, onToast: toast }, { sheet: sheetThen(back) }),
     install: (id, back) =>
       void openInstall(id, { agents: agentsKeeper, accounts: accountKeeper, signIn: (upstream) => void openSignIn(upstream, { keeper: accountKeeper, onToast: toast }, { sheet: sheetThen(back) }), onToast: toast }, { sheet: sheetThen(back) }),
@@ -10540,6 +10542,7 @@ async function boot() {
       state.families = models.families || [];
       // A fresh install's model, once the accounts are read too. Only a read that is painted picks.
       pickFirstModel();
+      catalogueHeard.hand(models);
       if (subagentStore.workerChoices().length) paintWorkers();
       // An unborn chat's Start board weighs the model the catalogue gave it, or says none can answer yet (LD-D4).
       if (!chatOf(state.currentId)?.chainId) transcript.startChanged();

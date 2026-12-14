@@ -8,9 +8,9 @@ description: Load it when the person asks how to connect a key, why no model ans
 Filament names its command line (`… --help`) in your Environment section, or for a coding agent in what Filament's
 server tells you as it connects; `filament` stands for that line here.
 
-The welcome tour shows **Coding agents** first. Signing in through a supported agent lets the person use an
-existing subscription without a provider API key. **BYOK (optional)** follows for a provider key or a compatible
-server. Either connection is enough. Choose **Next** on BYOK to reach **Default model**.
+The tour offers **Coding agents** for subscriptions, then **API keys (optional)** and **Default model**.
+**Use an API key** jumps straight to providers. For agents, check `filament agents` and `filament models`
+before asking about keys. A subscription can work on its own.
 
 ## In seven lines
 

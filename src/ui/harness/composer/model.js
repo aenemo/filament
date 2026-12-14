@@ -383,6 +383,8 @@ export function createModelSelect(cb = {}) {
   /** The coding agents' accounts (HarnessV3-ACP AC3-6): an agent's tab carries its plan, and one nobody is signed in to
    *  has none. @type {AgentRow[]} */
   let accounts = [];
+  /** @type {(() => void) | null} */
+  let refreshMenu = null;
   /** The machines whose models this Filament keeps (`machinesOf`): each has its tab, listed or not yet. @type {ReturnType<typeof machinesOf>} */
   let machines = [];
   const tileBox = h("span", { class: "model-chip-tile" });
@@ -502,7 +504,7 @@ export function createModelSelect(cb = {}) {
     /** @type {any} */ (search).value = String(query || "");
     const nav = h("nav", { class: "mp-sources", role: "tablist", "aria-label": "Sources" });
     const list = h("div", { class: "mp-list", id: "mp-list", role: "listbox", "aria-label": "Models" });
-    const here = located();
+    let here = located();
     const meta = activeMeta();
     let active = here ? here.family.upstream : meta?.meta === false && custom.length ? CUSTOM_SOURCE : meta && orchestrators.length ? ORCH_SOURCE : null;
     let hi = 0;
@@ -574,7 +576,7 @@ export function createModelSelect(cb = {}) {
 
     // Drawn again at each word typed and each source chosen: in place, the tab just pressed and the rows under the
     // pointer the elements that stood (the owner's of 11-01: buttons blinking under a resting pointer, clicks lost).
-    const draw = () => {
+    const draw = (keep = "") => {
       const all = tabs();
       // Where nothing chose a tab (the model in force is in no family), a source of models, never Orchestrators or
       // Custom: the picker is for a model first.
@@ -642,6 +644,7 @@ export function createModelSelect(cb = {}) {
       }
       if (!rows.length && !saidWhy) out.push(emptyList(search.value.trim(), !all.length, () => d.close()));
       morphChildren(list, out);
+      if (keep) hi = Math.max(0, rows.findIndex((r) => r.id === keep));
       if (hi >= rows.length) hi = Math.max(0, rows.length - 1);
       paintHi(false);
     };
@@ -720,7 +723,23 @@ export function createModelSelect(cb = {}) {
         choice.automatic ? "Automatic…" : `Manual · ${account.label}…`)) : null,
       running ? h("div", { class: "mp-running", role: "note" }, h("span", { class: "mp-running-ic", html: ICONS.arrowRightLeft }), running) : null,
       foot);
-    const d = popover(chip, box, { side: "top", align: cb.align || "end", width: 580, label: "Choose a model", ...(o.onClose ? { onClose: o.onClose } : {}) });
+    const d = popover(chip, box, {
+      side: "top", align: cb.align || "end", width: 580, label: "Choose a model",
+      onClose: () => { refreshMenu = null; o.onClose?.(); },
+    });
+    if (!d.el.isConnected) return;
+    let pending = false;
+    refreshMenu = () => {
+      if (pending) return;
+      pending = true;
+      queueMicrotask(() => {
+        pending = false;
+        if (!d.el.isConnected) return;
+        here = located();
+        draw(rows[hi]?.id);
+        d.place?.();
+      });
+    };
     d.el.classList.add("aq-pop", "is-model-picker");
     search.focus();
   };
@@ -733,9 +752,9 @@ export function createModelSelect(cb = {}) {
     /** @param {string} name */
     set(name) { current = name || ""; paint(); },
     /** @param {any[]} list */
-    setModels(list) { models = list || []; paint(); },
+    setModels(list) { models = list || []; paint(); refreshMenu?.(); },
     /** @param {any[]} list */
-    setFamilies(list) { families = Array.isArray(list) ? list : []; paint(); },
+    setFamilies(list) { families = Array.isArray(list) ? list : []; paint(); refreshMenu?.(); },
     /** Whose model the chip is showing (the session's words: "this session"…), for its title. */
     setNote(n) { note = n || null; paint(); },
     /** Fixed to the model it shows, the reason on its title (a fork runs on the main agent's) — or free again with null. */
@@ -743,9 +762,8 @@ export function createModelSelect(cb = {}) {
     /** A turn runs in the chat: what it runs on and when a change picked here reaches it (the owner's of 12-05), on the
      *  chip's title and over the picker's foot as it opens; none with null. The chip itself names the setting. */
     setRunning(line) { running = line || null; paint(); },
-    /** The coding agents' accounts: which agents have a tab, and what each carries (the next open draws them); whose
-     *  maker the chip's tile wears for an agent's own model ("default"). @param {AgentRow[]} rows */
-    setAccounts(rows) { accounts = Array.isArray(rows) ? rows : []; paint(); },
+    /** @param {AgentRow[]} rows */
+    setAccounts(rows) { accounts = Array.isArray(rows) ? rows : []; paint(); refreshMenu?.(); },
     /** The machines whose models this Filament keeps (`machinesOf`): a tab for each, before its listing has a model too (the next open draws them). @param {ReturnType<typeof machinesOf>} list */
     setMachines(list) { machines = Array.isArray(list) ? list : []; },
     /** Orchestrator presets (`meta: true` cards) shown under the Orchestrators tab when `includeOrchestrators` is true. @param {any[]} list */

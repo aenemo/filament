@@ -88,8 +88,10 @@ Open it again with `/welcome` to resume where you left off. Each change takes ef
 - **Welcome** introduces Filament.
 - **Coding agents** lets you use an existing subscription through a supported agent such as Claude Code or Codex.
   Choose **Connect** and sign in if prompted. No provider API key is needed. The tour returns to this step after
-  sign-in or installation. **Look again** checks for newly installed agents.
-- **BYOK (optional)** means *Bring your own key*. If your agent is ready, choose **Next** to continue without
+  sign-in or installation. **Look again** checks for newly installed agents. **Use an API key** on Welcome or
+  Coding agents takes you directly to providers. For Codex, **Set up a worker profile** opens Coding agents
+  in Settings. Use **Add account** there to keep worker history separate from your personal Recents.
+- **API keys (optional)** follows Coding agents. If your agent is ready, choose **Next** to continue without
   entering a key. To use a provider instead, pick a tile, choose a plan if asked, and enter the key. For a compatible
   server, enter its address and a key only if it needs one. **Add and test** checks the connection and shows the
   model count or the reason it failed. Saved keys appear masked. The tiles follow Settings › Providers, with OpenAI
@@ -127,7 +129,7 @@ Open it again with `/welcome` to resume where you left off. Each change takes ef
   may bring in by itself — Builder and Reviewer always, your other agents ticked here as in Library › Agents.
 - **Everything else:** the rest of Filament by area — Plan and run, Agents, Your code, Memory and Spaces, Everywhere —
   each card saying where it is, an example to try where one fits; an example picked goes into the message box.
-- **Ready** shows how many models can answer. Use **Change** beside **Coding agents** or **BYOK (optional)** to
+- **Ready** shows how many models can answer. Use **Change** beside **Coding agents** or **API keys (optional)** to
   revisit that connection. Check the default model, permissions, memory, chats and folder, then choose **Start your
   first chat** or try an example.
 

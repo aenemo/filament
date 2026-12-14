@@ -19,8 +19,8 @@
 
 /* The rail and the page. */
 .wel-body { display: grid; grid-template-columns: 236px minmax(0, 1fr); flex: 1; min-height: 0; width: 100%; }
-.wel-rail { display: flex; flex-direction: column; gap: 14px; padding: 14px 10px 16px 14px; border-right: 1px solid var(--aq-hairline); overflow-y: auto; background: color-mix(in srgb, var(--aq-tint) 2%, transparent); }
-.wel-group { display: flex; flex-direction: column; gap: 2px; }
+.wel-rail { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px 14px; border-right: 1px solid var(--aq-hairline); overflow-y: auto; background: color-mix(in srgb, var(--aq-tint) 2%, transparent); }
+.wel-group { display: flex; flex-direction: column; gap: 1px; }
 .wel-group-label { padding: 0 8px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--aq-label-3, var(--aq-label-2)); }
 .wel-step {
   display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 10px;
@@ -47,13 +47,28 @@
 .wel-lead { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--aq-label-2); }
 .wel-muted { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--aq-label-2); }
 .wel-rows { display: flex; flex-direction: column; gap: 6px; }
+.wel-agents .wel-rows:not(:empty), .wel-ready .wel-summary {
+  gap: 0; padding: 0 6px; border: 1px solid var(--aq-hairline); border-radius: 12px;
+  background: color-mix(in srgb, var(--aq-tint) 2.5%, transparent);
+}
+:is(.wel-agents, .wel-summary) .wel-row {
+  padding: 10px; border: none; border-radius: 0; background: none; overflow-wrap: anywhere;
+}
+:is(.wel-agents, .wel-summary) .wel-row + .wel-row { border-top: 1px solid var(--aq-hairline); }
+.wel-agents .wel-row { display: grid; grid-template-columns: minmax(120px, 27%) minmax(0, 1fr) auto; gap: 6px 12px; }
+.wel-agents .cag-mark { flex: none; width: 28px; height: 28px; border-radius: 8px; }
+.wel-agents .cag-mark-glyph { width: 17px; height: 17px; }
+.wel-workers { grid-column: 1 / -1; padding-left: 36px; font-size: 12px; line-height: 1.5; color: var(--aq-label-2); }
+.wel-workers svg { width: 14px; height: 14px; margin: 0 5px -2px 0; }
+.wel-workers button.wel-link { padding: 0; border: none; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+.wel-sheet :is(.wel-step, .wel-link, summary):focus-visible { outline: 2px solid var(--color-sys-blue); outline-offset: -1px; }
 .wel-row { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--aq-hairline); border-radius: 12px; background: color-mix(in srgb, var(--aq-tint) 2.5%, transparent); }
 .wel-row[hidden] { display: none; }
 .wel-row-name { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 170px; font-weight: 600; color: var(--aq-label); }
 .wel-row-state { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; flex: 1; min-width: 0; font-size: 12.5px; color: var(--aq-label-2); }
 /* A row's longer words on a line of their own, under its switch. */
 .wel-row-state > .wel-hint-line { flex-basis: 100%; }
-.wel-signed-in .wel-row-state { color: var(--color-sys-green, #30d158); }
+.wel-signed-in .wel-row-state { color: var(--color-sys-green-text); }
 .wel-hint { font-size: 12.5px; color: var(--aq-label-2); }
 .wel-tick { margin: 0; flex: none; }
 .wel-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--aq-tint) 9%, transparent); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; color: var(--aq-label-2); white-space: nowrap; }
@@ -168,7 +183,10 @@ label.wel-pick-agent { cursor: pointer; }
 .wel-examples { display: flex; flex-direction: column; gap: 6px; }
 
 /* Ready: what was set, each with its Change. */
-.wel-summary { display: flex; flex-direction: column; gap: 6px; }
+.wel-summary { display: flex; flex-direction: column; }
+.wel-summary > .wel-muted { margin: 9px 10px 0; }
+.wel-summary > .wel-status { margin: 6px 0; }
+.wel-summary .wel-row { min-height: 36px; padding-block: 5px; }
 
 .wel-foot { display: flex; align-items: center; gap: 8px; width: 100%; }
 /* Skip for now, put away on the last step: a button's own display would keep it. */
@@ -187,6 +205,24 @@ label.wel-pick-agent { cursor: pointer; }
   .wel-row-name { flex-basis: 120px; }
 }
 @media (max-width: 500px) {
+  .zc-sheet.wel-sheet { width: 100%; height: 100dvh; border-radius: 0; }
+  .wel-head { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; }
+  .wel-head .wel-mark { grid-row: span 2; }
+  .wel-head .wel-head-at { margin: 0; font-weight: 400; }
+  .wel-title { font-size: 15px; }
+  .wel-rail { gap: 0; padding: 0 8px; }
+  .wel-group { display: contents; }
+  .wel-step { flex: 1; min-width: 0; justify-content: center; padding: 12px 0; }
+  .wel-step.on { background: transparent; }
+  .wel-step .wel-n { width: 8px; height: 8px; border-radius: 8px; font-size: 0; background: var(--aq-hairline); }
+  .wel-step.done .wel-n { background: var(--color-sys-green-text); }
+  .wel-step.on .wel-n { width: 18px; background: var(--color-sys-blue-text); }
+  .wel-main { gap: 12px; }
+  .wel-h { font-size: 19px; line-height: 1.25; }
+  .wel-pagehead .wel-eyebrow { display: none; }
+  .wel-foot { gap: 4px; }
+  .wel-foot .zc-btn { padding-inline: 12px; min-height: 36px; }
+  .wel-workers { padding: 4px 0 0; }
   :is(.wel-agents, .wel-keys, .wel-summary) .wel-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; overflow-wrap: anywhere; }
   :is(.wel-agents, .wel-keys, .wel-summary) .wel-row > :is(.wel-row-name, .wel-row-state) { grid-column: 1; }
   :is(.wel-agents, .wel-summary) .wel-row > .zc-btn { grid-column: 2; grid-row: 1 / 3; }

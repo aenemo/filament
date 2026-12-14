@@ -162,8 +162,10 @@ export async function runSetup(r) {
   const ctx = { client, term, out, flags: r.flags, signal: r.signal };
   step(out, 1, "Coding agents");
   await agentsStep(ctx);
-  step(out, 2, "API keys");
-  await keysStep(ctx, Number((await client.get("/start"))?.connected?.models) > 0);
+  step(out, 2, "API keys (optional)");
+  const models = Number((await client.get("/start"))?.connected?.models);
+  if (models > 0) out(`${models} ${models === 1 ? "model" : "models"} can answer. You can skip this step.`);
+  await keysStep(ctx, models > 0);
   step(out, 3, "Memory");
   await memoryStep(ctx);
   step(out, 4, "Ready");
@@ -172,5 +174,6 @@ export async function runSetup(r) {
   // Not asked where no page shows here (over SSH, a server): the status above says the harness's address.
   // Opened as `filament open` opens it: paired by a one-time link, as this computer's own browser.
   if (!s.firstRun && r.flags["no-open"] !== true && screenHere() && (await askYes(term, "Open the harness in your browser?"))) await openHere(client, { out, flags: r.flags });
+  if (!s.firstRun) out("Choose a model for new chats with filament models and filament set model.name <model> --defaults.");
   out(`\nFrom here: filament --help lists every command; filament chat "<message>" sends a chat one.`);
 }

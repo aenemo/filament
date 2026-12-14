@@ -119,6 +119,7 @@ const open = (routes = {}, o = {}) => {
   const t = W.openWelcome(
     {
       step: o.step,
+      onCatalogue: o.onCatalogue,
       agents,
       accounts,
       signIn: (upstream, back) => signIns.push({ upstream, back }),
@@ -242,7 +243,7 @@ describe("the welcome tour", () => {
   // button that closed the tour for Settings › Import)
   test("its rail: eleven steps in three groups — Your chats after Memory, before Your work —, the one on lit and those seen ticked; a click jumps; Previous, Next, Finish; Skip", async () => {
     const { t, done, steps, kept } = open();
-    assert.deepEqual(qa(".wel-step").map((b) => text(b.querySelector(".wel-label"))), ["Welcome", "Coding agents", "BYOK (optional)", "Default model", "How it asks", "Memory", "Your chats", "Your work", "Agents", "Everything else", "Ready"]);
+    assert.deepEqual(qa(".wel-step").map((b) => text(b.querySelector(".wel-label"))), ["Welcome", "Coding agents", "API keys (optional)", "Default model", "How it asks", "Memory", "Your chats", "Your work", "Agents", "Everything else", "Ready"]);
     assert.deepEqual(W.WELCOME_STEPS.filter((st) => st.group === "Set up").map((st) => st.id), ["welcome", "connect", "byok", "model", "asks", "memory", "import", "work"]);
     assert.deepEqual(qa(".wel-group-label").map(text), ["Set up", "Discover", "Start"]);
     assert.equal(qa(".wel-step")[0].getAttribute("aria-current"), "step");
@@ -309,7 +310,7 @@ describe("the welcome tour", () => {
     press("Next");
     await settle();
     assert.ok(q(".wel-keys"));
-    assert.match(text(q(".wel-h")), /Bring your own key \(BYOK\)/);
+    assert.equal(text(q(".wel-h")), "Add a provider or local server");
     assert.match(text(q(".wel-why")), /optional/i);
     assert.match(text(q(".wel-status")), /1 model\b/);
     assert.deepEqual([qa(".wel-agents").length, agents.size(), accounts.size()], [0, 0, 0]);
@@ -326,6 +327,64 @@ describe("the welcome tour", () => {
     assert.ok(q(".wel-model .sp-model"), "the agent's model picker is ready");
     assert.equal(buttons("Connect a coding agent").length, 0);
     assert.deepEqual(sent([...calls, ...resumed.calls], "POST").map(([path]) => path), ["/coding-agents/codex/connect"]);
+    closeIt();
+  });
+
+  test("the sign-in and model list can finish on different pages without a reload", async () => {
+    const agents = keeper({ entries: [{ id: "codex", name: "Codex", state: "connected", upstreams: ["cx"] }] });
+    const row = { upstream: "cx", workerHistory: "blocked" };
+    const accounts = keeper([{ ...row, account: { signedOut: true, identity: { kind: "none" } } }]);
+    const catalogue = keeper(null);
+    let models = 0;
+    const { t, calls, settings } = open({
+      "GET /start": () => ({ connected: { ok: !!models, models } }),
+      "GET /models?all=1": () => ({ models: [] }),
+      "GET /upstreams": { upstreams: [] },
+    }, { agents, accounts, step: stepOf("connect"), onCatalogue: catalogue.listen });
+    await settle();
+    assert.match(text(q(".wel-status")), /Nothing can answer/);
+    const signed = { ...row, account: { identity: { kind: "account", email: "developer@example.com", plan: "Plus" } } };
+    models = 1;
+    accounts.set([signed]);
+    await settle();
+    assert.match(text(q(".wel-status")), /1 model/);
+    assert.equal(facts()["Coding agents"], "1 signed in");
+    assert.match(text(q(".wel-agents")), /personal Recents/);
+    assert.doesNotMatch(text(q(".wel-agents")), /developer@/);
+    const reads = calls.length;
+    accounts.set([{ ...signed, at: 999 }]);
+    await settle();
+    assert.equal(calls.length, reads, "no extra discovery for an unchanged login");
+    t.go(stepOf("model"));
+    await settle();
+    assert.match(text(q(".wel-model")), /Nothing can answer/);
+    const before = calls.filter((c) => c.path === "/models?all=1").length;
+    catalogue.keep({ models: [{ id: "cx/mini", upstream: "cx" }], families: [] });
+    await settle();
+    assert.ok(q(".wel-model .sp-model"));
+    assert.equal(calls.filter((c) => c.path === "/models?all=1").length, before);
+    t.go(stepOf("ready"));
+    await settle();
+    assert.match(text(q('[data-step="connect"] .wel-row-state')), /Codex · Plus/);
+    assert.match(text(q('[data-step="byok"] .wel-row-state')), /Not needed/);
+    t.go(stepOf("connect"));
+    press("Set up a worker profile");
+    assert.deepEqual(settings, ["agents"]);
+    assert.deepEqual([accounts.size(), agents.size(), catalogue.size()], [0, 0, 0]);
+  });
+
+  test("a key-only setup jumps directly to the optional API keys page without connecting agents", async () => {
+    const { calls, kept } = open({ "GET /providers": { providers: [] }, "GET /upstreams": { upstreams: [] } });
+    press("Use an API key");
+    await settle();
+    assert.deepEqual(kept, ["welcome", "byok"]);
+    assert.equal(text(q(".wel-h")), "Add a provider or local server");
+    press("Previous");
+    assert.ok(q(".wel-agents"));
+    press("Use an API key");
+    await settle();
+    assert.ok(q(".wel-keys"));
+    assert.deepEqual(sent(calls, "POST"), []);
     closeIt();
   });
 
@@ -409,7 +468,7 @@ describe("the welcome tour", () => {
     await settle();
     assert.ok(q(".wel-model .sp-model"));
     assert.equal(facts().Welcome, "1 model");
-    assert.equal(facts()["BYOK (optional)"], "1 provider");
+    assert.equal(facts()["API keys (optional)"], "1 provider");
     assert.deepEqual(kept, ["byok", "model"]);
     assert.deepEqual(sent(calls, "POST").map(([path]) => path), ["/upstreams"]);
     closeIt();
@@ -491,12 +550,12 @@ describe("the welcome tour", () => {
     accounts.set([{ agent: "claude", upstream: "claude-code", agentName: "Claude Code", account: { identity: { kind: "account", label: "ada@example.com" } } }]);
     answer();
     await settle();
-    assert.equal(text(row("claude")?.querySelector(".wel-row-state")), "Signed in as ada@example.com");
+    assert.equal(text(row("claude")?.querySelector(".wel-row-state")), "Signed in as a••@example.com");
     agents.set({ entries: [{ id: "claude", name: "Claude Code", state: "connected", upstreams: ["claude-code"], primary: "claude-code" }] });
     assert.deepEqual(checks, ["claude-code"], "once");
     assert.equal(more.hidden, true, "none to fold: no fold");
     agents.set({ entries: [{ id: "amp", name: "Amp", state: "missing", download: "https://amp" }] });
-    assert.match(text(q(".wel-agents .wel-rows")), /No coding agents found\. Install one below or choose Next to use a provider\./);
+    assert.match(text(q(".wel-agents .wel-rows")), /No coding agents found\. Install one below or use an API key\./);
     assert.equal(more.open, true, "none here: the fold opens by itself");
     closeIt();
   });
@@ -536,7 +595,7 @@ describe("the welcome tour", () => {
     assert.match(text(q(".wel-status")), /^✓ Filament can answer on 4 models/, "an agent connected: what answers is read again");
     assert.equal(facts().Welcome, "4 models");
     accounts.set([{ agent: "claude", upstream: "claude-code", agentName: "Claude Code", account: { identity: { kind: "account", label: "ada@example.com", plan: "Max" } } }]);
-    assert.equal(text(row("claude")?.querySelector(".wel-row-state")), "Signed in as ada@example.com · Max", "a sign-in that ended turns its row");
+    assert.equal(text(row("claude")?.querySelector(".wel-row-state")), "Signed in as a••@example.com · Max", "a sign-in that ended turns its row");
     accounts.set([{ agent: "claude", upstream: "claude-code", agentName: "Claude Code", account: { identity: { kind: "none" }, signedOut: true } }]);
     qa(".wel-step")[2].dispatch("click");
     qa(".wel-step")[1].dispatch("click");
@@ -613,7 +672,7 @@ describe("the welcome tour", () => {
     assert.ok(q(".wel-agents"));
     press("Next");
     await settle();
-    assert.equal(facts()["BYOK (optional)"], "1 provider", "a coding agent is not counted as a provider");
+    assert.equal(facts()["API keys (optional)"], "1 provider", "a coding agent is not counted as a provider");
     const have = qa(".wel-keys .wel-row");
     assert.deepEqual(have.map((r) => [text(r.querySelector(".wel-row-name")), text(r.querySelector(".wel-row-state"))]), [["OpenAI", "✓ Key saved · sk-…abcd"]], "the keys added, said saved, masked; a coding agent's is none");
     // (the owner's of 12-05) every key Filament takes, as Add a provider's tiles in its order: the compatible addresses
@@ -720,7 +779,7 @@ describe("the welcome tour", () => {
     assert.ok(q(".wel-agents"), "nothing to choose: it leads to Coding agents");
     qa(".wel-step")[stepOf("model")].dispatch("click");
     await settle();
-    press("Bring your own key");
+    press("Use an API key");
     assert.ok(q(".wel-keys"), "provider setup is also one click away");
     closeIt();
   });
@@ -1814,7 +1873,7 @@ describe("the welcome tour", () => {
     assert.equal(text(q(".wel-summary .wel-muted")), "5 models can answer");
     assert.deepEqual(rows, [
       ["Coding agents", "None connected"],
-      ["BYOK (optional)", "1 provider"],
+      ["API keys (optional)", "1 provider"],
       ["New chats start on", "Opus · Medium effort"],
       ["How it asks", "Edit automatically"],
       ["Memory", "On, learning with Haiku"],

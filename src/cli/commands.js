@@ -478,8 +478,8 @@ export const COMMANDS = [
   {
     name: "setup",
     usage: "setup",
-    summary: "Set Filament up, step by step: your coding agents, API keys, memory's model — then open it",
-    more: "Asks at a terminal: which coding agents to connect and sign in (Claude Code, Codex…), which provider's key to add, whether memory is on and which model it works with. Each step can be skipped, and run again later. Starts Filament first where none runs.",
+    summary: "Set up coding agents, optional API keys and Memory, then open Filament",
+    more: "Use an existing subscription through a coding agent or add a provider key. The terminal guides you through each optional step and starts Filament if needed. Run filament models to see available models and filament set model.name <model> --defaults to choose one for new chats.",
     run: (r) => {
       if (machineOf(r.flags)) throw new CliError("setup runs on the machine Filament runs on: run it there (a connected machine's coding agents sign in on it)", EXIT.usage);
       return runSetup(r);
