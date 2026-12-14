@@ -326,13 +326,17 @@ test("a clear that cannot bring the request under the line changes nothing and r
   assert.ok(!JSON.stringify(bodies).includes(CLEARED_TEXT));
 });
 
-test("a declined writer cannot fill the window with previous folds of long replies", async () => {
+for (const store of ["saved", "absent", "failed"]) test(`a declined writer cannot fill the window with previous folds of long replies (store ${store})`, async () => {
   const fixed = 40000, chunk = sizedText(2600);
   const counts = /** @type {number[]} */ ([]), saved = /** @type {string[]} */ ([]), folds = /** @type {any[]} */ ([]);
   let tries = 0;
   const out = await runAgentTurn(args({
     compact: { window: 128000, usable: 108800, fixed, target: 54400, source: "operator",
-      keepRounds: async text => { saved.push(text); return String(saved.length).padStart(8, "0"); },
+      keepRounds: store === "absent" ? null : async text => {
+        if (store === "failed") throw new Error("storage unavailable");
+        saved.push(text);
+        return String(saved.length).padStart(8, "0");
+      },
       summarize: async () => { tries++; throw new SummaryRefusal({ category: "declined" }, "r"); } },
     call: async ({ body }) => {
       const n = counts.push(fixed + estimateBodyTokens(body));
@@ -349,6 +353,13 @@ test("a declined writer cannot fill the window with previous folds of long repli
     onEvent: e => { if (e.type === "compaction" && e.method === "fold") folds.push(e); },
   }));
   const peak = Math.max(...counts);
+  if (store !== "saved") {
+    assert.ok(folds.every(e => !e.saved && e.summary.includes(chunk)), "no shortened reply without a saved original");
+    assert.equal(out.status, "stopped");
+    assert.equal(tries, 1);
+    assert.equal(JSON.stringify(out.work).split(chunk).length - 1, counts.length, "every reply remains in the turn");
+    return;
+  }
   assert.equal(out.status, "done", JSON.stringify({ peak, tries, calls: counts.length, folds: folds.length }));
   assert.deepEqual([counts.length, tries, saved.length], [161, 1, folds.length]);
   assert.ok(peak < 115000 && folds.length > 4);
@@ -494,11 +505,12 @@ test("a hard window folds older work even when clearing every old read cannot re
   assert.doesNotMatch(events[0].summary, /filament_recall/);
 });
 
-test("the window takes priority over a writer retry and a failed save leaves no false pointer", async () => {
+test("the window takes priority over a writer retry and a failed save preserves prose without a false pointer", async () => {
   let calls = 0, attempts = 0;
   const events = /** @type {any[]} */ ([]);
+  const prose = "Before" + sizedText(400) + "after";
   const out = await runAgentTurn(args({
-    call: async () => reply(++calls > 2 ? [{ type: "text", text: "Done." }] : [toolUse("w" + calls, "write", { path: "f", content: sizedText(7000) })]),
+    call: async () => reply(++calls > 2 ? [{ type: "text", text: "Done." }] : [{ type: "text", text: prose }, toolUse("w" + calls, "write", { path: "f", content: sizedText(7000) })]),
     compact: { ...writer([]), usable: 20000, window: 23000, target: 10000, fixed: 10000,
       keepRounds: async () => { throw new Error("store unavailable"); },
       summarize: async () => { attempts++; throw new Error("writer unavailable"); } },
@@ -509,6 +521,7 @@ test("the window takes priority over a writer retry and a failed save leaves no 
   assert.equal(events.length, 1);
   assert.match(events[0].reason, /window/);
   assert.equal(events[0].saved, false);
+  assert.ok(events[0].summary.includes(prose));
   assert.doesNotMatch(events[0].summary, /filament_recall/);
   assert.deepEqual(answered({ messages: out.work }), ["w2"]);
 });

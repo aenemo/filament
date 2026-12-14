@@ -1914,35 +1914,41 @@ async function loopTurn(a, ctl) {
   const localRounds = async (c, upTo, from, to, keep, started) => {
     const prior = headed ? roundsSummaryOf(convo[workFrom + 1]?.content?.[0]?.text) : null;
     const work = convo.slice(headed ? workFrom + 2 : workFrom, upTo).map(m => beforeClear.get(m) || m);
-    const { lines } = foldLines(work, 0, work.length, "anthropic", { stubChars: 160, canStub: canClearResult, proseSide: 256 });
-    // Reserve the recall line, then keep whole entries from the newest back. A displaced head is saved with this cut.
-    const limit = Math.min(16000, Math.max(4096, Math.floor((c.usable || c.window) / 8)));
-    let room = limit - 128;
-    let first = lines.length;
-    while (first > 0 && (room -= estimateTokens(lines[first - 1]) + 1) >= 0) first--;
-    const moved = !!prior && (first > 0 || estimateTokens(prior) > room);
-    const needsSave = moved || first > 0;
-    if (needsSave && !c.keepRounds) return null;
-    const render = (/** @type {string} */ ref) => {
-      const recall = ref ? ` filament_recall({ result: "r:${ref}" }) brings back rounds ${from} to ${to} in full${moved ? " and the earlier fold" : ""}.` : "";
-      return [moved ? null : prior, `[No model wrote this fold.${recall}]`, ...lines.slice(first)].filter(Boolean).join("\n");
+    const plan = (/** @type {boolean} */ canSave) => {
+      const { lines } = foldLines(work, 0, work.length, "anthropic", { stubChars: 160, canStub: canClearResult, proseSide: canSave ? 256 : 0 });
+      // Reserve the recall line, then keep whole entries from the newest back. A displaced head is saved with this cut.
+      const limit = Math.min(16000, Math.max(4096, Math.floor((c.usable || c.window) / 8)));
+      let room = limit - 128;
+      let first = lines.length;
+      while (first > 0 && (room -= estimateTokens(lines[first - 1]) + 1) >= 0) first--;
+      const moved = !!prior && (first > 0 || estimateTokens(prior) > room);
+      if (!canSave && (moved || first > 0)) return null;
+      const render = (/** @type {string} */ ref) => {
+        const recall = ref ? ` filament_recall({ result: "r:${ref}" }) brings back rounds ${from} to ${to} in full${moved ? " and the earlier fold" : ""}.` : "";
+        return [moved ? null : prior, `[No model wrote this fold.${recall}]`, ...lines.slice(first)].filter(Boolean).join("\n");
+      };
+      // Reserve space for a pointer, but only archive a fold that makes room.
+      const trial = roundsHead(roundsLead(workFirst, to, render(canSave ? "00000000" : "")));
+      const saving = weighConvo(convo.slice(workFrom, upTo), c, weights, convo) - weighConvo(trial, c, weights);
+      if (saving <= 0 || (keep > 1 && measureConvo(c) - Math.floor(ratio * saving) > c.target)) return null;
+      return { moved, render };
     };
-    // Reserve space for a pointer, but only archive a fold that makes room.
-    const trial = roundsHead(roundsLead(workFirst, to, render(c.keepRounds ? "00000000" : "")));
-    const saving = weighConvo(convo.slice(workFrom, upTo), c, weights, convo) - weighConvo(trial, c, weights);
-    if (saving <= 0 || (keep > 1 && measureConvo(c) - Math.floor(ratio * saving) > c.target)) return null;
+    let fold = plan(!!c.keepRounds);
+    if (!fold) return null;
     let ref = "";
     if (c.keepRounds) {
       try {
         const originals = stripThinking(work).messages;
-        ref = await c.keepRounds(JSON.stringify(moved ? [{ role: "user", content: prior }, ...originals] : originals));
+        ref = await c.keepRounds(JSON.stringify(fold.moved ? [{ role: "user", content: prior }, ...originals] : originals));
       } catch {
         notes.push("agent: the original rounds could not be stored for recall");
       }
+      // Without a recall pointer, weigh the fold again with every reply intact.
+      if (!ref) fold = plan(false);
+      if (!fold) return null;
     }
-    if (needsSave && !ref) return null;
     if (!started) await beginCompaction("line", { method: "fold" });
-    return { text: render(ref), saved: !!ref };
+    return { text: fold.render(ref), saved: !!ref };
   };
   let lineHeld = false;
   /** They gave way: the turn's result says where its conversation starts now (`history`). */

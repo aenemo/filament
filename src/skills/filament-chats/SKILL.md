@@ -216,7 +216,7 @@ run inside the draft.
   **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).
   `context.results` controls tool outputs.
 - Compaction keeps the newest round. After refusal or two failures a free fold can help. `filament chat`
-  shows charges and whether `filament_recall` can restore originals. Learning skips the declined writer.
+  shows cost and recall. Without `filament_recall`, replies stay whole. Learning skips declined writers.
 - The ring updates at compaction. `filament chats context <id>` shows count, writer, calls, cost and refusals.
   Append `retry` to clear refusals. **Same model** excludes side writers.
 - The writer’s window limits one call. `rules.trim.maxSliceTokens` limits slices. The row explains a fallback.

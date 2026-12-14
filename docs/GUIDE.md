@@ -8986,8 +8986,9 @@ If no summary is available or too little has changed for another one, Filament c
 from repeatable tools to get below the line, oldest first. Your answers, agent reports, letters, skills and the
 newest round stay intact. If that cannot get below the line, Filament folds older rounds locally once the last
 writer declines or two attempts fail. It also tries this before stopping at the model's window. This fold costs
-nothing. The row says whether the originals were saved. The fold keeps both ends of long replies, a short
-line for each repeatable call and up to 8,000 characters per answer, report, letter or skill. If the fold
+nothing. The row says whether the originals were saved. With a saved copy the fold keeps both ends of
+long replies. Otherwise replies stay whole. The fold also keeps a short line for each repeatable call
+and up to 8,000 characters per answer, report, letter or skill. If the fold
 fills up, older entries move behind a `filament_recall` pointer only after Filament saves them. The pointers
 also lead back to earlier folds. If even the newest work cannot fit, the turn stops before sending.
 
