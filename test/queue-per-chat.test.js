@@ -569,7 +569,8 @@ describe("the page's wiring", () => {
     // waits or room is made, and where a turn began as the chat was made ready; one is Run on's, the remote desk's s2c: a
     // first message on another machine goes as plain words; one is the chat's own turn, found running, which the
     // transcript's words say. A rejected Goal edit goes back to its draft or waits in the queue until edited.
-    assert.deepEqual([(send.match(/return refuse\(/g) || []).length, (ready.match(/return no\(/g) || []).length], [15, 5]);
+    assert.deepEqual([(send.match(/return refuse\(/g) || []).length, (ready.match(/return no\(/g) || []).length], [16, 5]);
+    assert.match(send, /if \(accountUnavailable\) \{\s+const said = "No eligible account\.[^"]+";[\s\S]*?return refuse\(said, false\);/);
     assert.match(send, /if \(goalAsk && marks\.goalRefused\) goalRefused = true;/);
     assert.match(send, /if \(goalRefused\) return refuse\("[^"]+", false, false\);/);
     assert.match(send, /followElsewhere\(chat\);\s+return refuse\("A turn was already running in this chat", false\);/, "the chat's own turn, found running");

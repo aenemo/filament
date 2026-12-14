@@ -255,6 +255,8 @@
   font-size: var(--text-ui-caption); color: var(--aq-label);
 }
 .plan-bar.hidden { display: none; }
+.account-stop { flex-wrap: wrap; }
+.account-stop .plan-words { flex: 1 1 230px; }
 .plan-bar .plan-ic { display: inline-flex; flex: none; color: var(--color-sys-orange-text); }
 .plan-bar.is-error .plan-ic { color: var(--color-sys-red-text); }
 .plan-bar .plan-ic svg { width: 15px; height: 15px; }

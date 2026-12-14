@@ -3801,6 +3801,10 @@ for a chat does not extend to its workers. If the plan reading expires, refresh 
 After a restart, send a new chat message to confirm the account before launching a worker that inherits it.
 Explicit worker choices and paired machines keep their own account and history settings.
 
+If no account is eligible before a message goes out, the draft returns to the message box.
+**Review accounts** shows why each account was skipped. **Pick model** opens the model picker.
+**Wait** dismisses the notice. Send the draft yourself when ready. Reattach files if you reload the tab.
+
 If the plan runs out before work begins, Filament can try another eligible account. A busy server or a
 generic rate limit alone won’t trigger that switch. **Switch to** resends the original message when
 available. After work has begun, the optional continuation checkbox allows one new turn on a different

@@ -8825,6 +8825,7 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
   let ownTurn = null;
   /** An outside client's chat refused this send: its 409's words, and the fork that goes on from it. @type {any} */
   let clientsOwn = null;
+  let accountUnavailable = false;
   let goalRefused = false;
 
   // The words a card stopped go out now, by its answer: they are no draft any more.
@@ -8942,7 +8943,8 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
     const holder = r.reply?.httpStatus === 409 ? r.reply.errorBody?.holder || null : null;
     // An outside client's chat is its client's alone: nothing holds it to wait for, and the harness goes on in a fork of
     // it (its 409's `fork`, where it has a finished turn) — below.
-    if (r.reply?.httpStatus === 409 && r.reply.errorBody?.client === true) clientsOwn = r.reply.errorBody;
+    if (r.reply?.httpStatus === 409 && r.reply.errorBody?.accountUnavailable === true && !brief && !replaces && !goes && (boxed || queued)) accountUnavailable = true;
+    else if (r.reply?.httpStatus === 409 && r.reply.errorBody?.client === true) clientsOwn = r.reply.errorBody;
     // The harness's own turn holds it: this page had lost its own running turn (a reload before the turn's message
     // landed — its agent compacting first, minutes at a time). Not a queue's row, whose guess of the next turn's number
     // would be the running turn's own: the page follows that turn again below, and the message goes back to the box.
@@ -8994,6 +8996,28 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
   }
   // The error the page drew on the turn is kept with the chat (Phase 4b): a connection that broke is the page's alone.
   if (turn.status === "error" && turn.error) pageSaid("error", turn.error, String(chat.chainId || ""));
+  if (accountUnavailable) {
+    const said = "No eligible account. Review accounts or choose another model before sending again.";
+    letLiveGo(said);
+    chat.turns = chat.turns.filter((t) => t !== turn);
+    if (!queued) chat.accountStop = true;
+    sidebar.drawOpen();
+    if (chat.hydrateAfterSend) {
+      chat.hydrateAfterSend = false;
+      hydrate(chat).catch(() => {});
+    }
+    if (chatOf(state.currentId) === chat) {
+      drawChat(chat);
+      setTitle(chat);
+    }
+    if (chatOf(state.currentId) === chat) composer.setLive(false, null);
+    else if (!queued) {
+      noticeToast("No eligible account. Your message was kept in the other chat.", "err", {
+        action: { label: "Open draft", onClick: () => void (location.hash = routeFor("task", { id: chat.chainId })) },
+      });
+    }
+    return refuse(said, false);
+  }
   // This chat's own turn refused the send: the row the send drew goes, the page follows that turn again — as a reload
   // does once the turn's message lands (followElsewhere) — and the message goes back where it came from (the box, the
   // queue, its waiting row), nothing lost: sent again, it steers the turn, or starts the next one if the turn has ended.

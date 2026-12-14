@@ -5,7 +5,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
+import { chromePage, chromeSkip } from "./helpers/chrome-page.js";
 import { runningShellsOf, startCommandShell } from "../src/adapters/tools/hands.js";
 import { agentCause } from "../src/adapters/agents/acp/failures.js";
 import { claudeIdentity, claudeWindow, planStop } from "../src/core/agent-limits.js";
@@ -218,6 +219,7 @@ for (const scenario of [
     if (!scenario.owner) {
       assert.equal(response.status, 409, stream.slice(-500));
       assert.match(stream, /No eligible account/);
+      assert.equal(JSON.parse(stream).accountUnavailable, true);
     } else {
       const request = response.headers.get("x-filament-request-id");
       assert.ok(request, stream.slice(-500));
@@ -1146,6 +1148,77 @@ test("reordering preserves a legacy block and never changes the chat or global b
   const preview = await (await app.api(path + "/preview", { method: "POST", body: { session: id } })).json();
   assert.equal(preview.active, false);
   assert.deepEqual(promptCounts(logs), [0, 0]);
+});
+
+describe("Automatic in the message box", { skip: chromeSkip }, () => {
+  const { page, send, type } = chromePage("<body>Ready</body>", "document.body?.innerText === 'Ready'");
+  const visible = (expr, what) => until(() => page(expr).catch(() => false), what);
+
+  for (const away of [false, true]) test("an unavailable order keeps the draft and file " + (away ? "after switching chats" : "while typing"), async (t) => {
+    const { app, id, logs, project } = await chat(t, { order: priority, spent: priority, failover: true, backup: true });
+    const settings = await app.api("/api/sessions/" + id + "/settings", {
+      method: "PATCH", body: { patch: { model: { accountPriority: "codex" } } },
+    });
+    assert.equal(settings.status, 200, await settings.text());
+    const box = "document.querySelector('.composer-input')";
+    const notice = "document.querySelector('.account-stop')";
+    await send("Page.navigate", { url: app.url + "/ui/harness.html#/task/" + id });
+    await visible("document.querySelector('.model-chip')?.innerText.includes('Automatic')", "Automatic is ready");
+    await page(box + ".focus()");
+    await type("check the violet label");
+    await page(`(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(["violet"], "label.txt", { type: "text/plain" }));
+      const input = document.querySelector(".composer-shell input[type=file]");
+      input.files = data.files;
+      input.dispatchEvent(new Event("change"));
+    })()`);
+    await visible("document.querySelector('.att-name')?.textContent === 'label.txt'", "file ready");
+    await page(`(() => {
+      const request = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await request(...args);
+        if (response.status === 409 && String(args[0]).endsWith("/turns"))
+          await new Promise(resolve => { window.releaseRefusal = resolve; });
+        return response;
+      };
+    })()`);
+    await page("document.querySelector('.composer-bar .send').click()");
+    await visible("!!window.releaseRefusal", "refusal pending");
+    await page(box + ".focus()");
+    await type("follow up");
+    if (away) {
+      const made = await app.api("/api/sessions", { method: "POST", body: { cwd: project, model: "codex-personal/gpt-6-astra", preset: "plain" } });
+      assert.equal(made.status, 200, await made.clone().text());
+      await page("location.hash = '#/task/" + (await made.json()).id + "'");
+      await visible(box + "?.value === ''", "other chat");
+    }
+    await page("window.releaseRefusal()");
+    const draft = "check the violet label\n\nfollow up";
+    if (away) {
+      await visible("document.querySelector('.zc-toast.has-action')?.innerText.includes('No eligible account')", "notice for the other chat");
+      assert.equal(await page(box + ".value"), "");
+      assert.equal(await page("document.querySelectorAll('.att-name').length"), 0);
+      await page("document.querySelector('.zc-toast-act').click()");
+    }
+    await visible(notice + "?.offsetWidth", "visible account refusal");
+    assert.equal(await page(box + ".value"), draft);
+    assert.deepEqual(await page("[...document.querySelectorAll('.att-name')].map(x => x.textContent)"), ["label.txt"]);
+    await page(notice + ".querySelector('.review-accounts').click()");
+    await visible("document.querySelector('.acl-result')?.innerText.includes('No eligible account')", "review accounts");
+    await page("document.querySelector('.acl-sheet .zc-dialog-x').click()");
+    await page(notice + ".querySelector('.choose-model').click()");
+    await visible("document.querySelector('.mp-account')?.offsetWidth", "model picker");
+    await page("document.querySelector('.model-chip').click()");
+    await page(notice + ".querySelector('.wait-account').click()");
+    assert.ok(!await page(notice + "?.offsetWidth"));
+    assert.equal(await page(box + ".value"), draft);
+    assert.equal(await page("document.querySelectorAll('.att-name').length"), 1);
+    await send("Page.reload");
+    await visible("!window.releaseRefusal && " + box + "?.value === " + JSON.stringify(draft), "draft after reload");
+    assert.equal(await page("document.querySelectorAll('.att-name').length"), 0);
+    assert.deepEqual(promptCounts(logs), [0, 0]);
+  });
 });
 
 test("payment approval needs the current account review and explicit uncapped consent, and can be revoked", async (t) => {

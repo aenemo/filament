@@ -305,7 +305,7 @@ export function chipLabelOf(meta, backing, blank) {
  * @returns {{ el: HTMLElement, name: () => string, set: (name: string) => void, setModels: (models: any[]) => void, setFamilies: (families: any[]) => void, setNote: (note: string | null) => void, setLocked: (reason: string | null) => void, setRunning: (line: string | null) => void,
  *   setAccounts: (rows: AgentRow[]) => void, setMachines: (list: ReturnType<typeof machinesOf>) => void,
  *   setOrchestrators: (cards: any[], read?: boolean) => void, setCustom: (cards: any[]) => void, setMeta: (tag: string | null) => void, meta: () => string | null,
- *   open: (query?: string, o?: { onClose?: () => void }) => void, matches: (query: string) => boolean, family: () => any | null }}
+ *   openAccounts: () => void, open: (query?: string, o?: { onClose?: () => void }) => void, matches: (query: string) => boolean, family: () => any | null }}
  */
 export function createModelSelect(cb = {}) {
   /** @type {any[]} */
@@ -344,6 +344,20 @@ export function createModelSelect(cb = {}) {
 
   /** The family and member the chip's name belongs to (a name no family knows is shown as it is). */
   const located = () => (current ? locate(listed(), shownName(current)) : null);
+  const accountContext = (here = located()) => {
+    const choice = cb.accountChoice?.();
+    if (!choice || here?.family.onMachine) return null;
+    const account = here
+      ? accounts.find((r) => r.upstream === here.family.upstream && r.priority)
+      : accounts.find((r) => r.agent === choice.automatic && r.priority);
+    if (!account?.priority) return null;
+    const group = [account, ...accounts.filter((r) => r !== account && r.agent === account.agent && r.priority)];
+    /** @param {ReturnType<typeof previewAccounts>} [preview] */
+    const show = (preview) => {
+      refreshOrder = accountOrderDialog(group, { choice, preview, onClose: () => { refreshOrder = undefined; } });
+    };
+    return { account, choice, group, priority: account.priority, show };
+  };
   /**
    * The card the chat runs as — an orchestrator, or a Custom agent —, else a stand-in for its tag: while the cards are
    * unread, the tag alone; once they are read, a tag none holds is gone from Library, and the chat only reads as the
@@ -662,17 +676,15 @@ export function createModelSelect(cb = {}) {
     const accountFoot = h("div");
     let accountKey = "";
     const refreshAccount = () => {
-      const choice = cb.accountChoice?.();
-      const account = choice && here && !here.family.onMachine
-        ? accounts.find((r) => r.upstream === here?.family.upstream && r.priority) : null;
-      if (!choice || !account?.priority) {
+      const context = accountContext(here);
+      if (!context) {
         if (accountKey) accountFoot.replaceChildren();
         accountFoot.classList.remove("mp-foot");
         accountKey = "";
         return;
       }
-      const group = [account, ...accounts.filter((r) => r !== account && r.agent === account.agent && r.priority)];
-      const { policy, failover, askHandoff } = account.priority;
+      const { account, choice, group, priority } = context;
+      const { policy, failover, askHandoff } = priority;
       const key = JSON.stringify([choice, account.agent, policy, failover, askHandoff, group.map((r) => {
         const pay = r.priority?.payment;
         return [r.upstream, r.label, accountState(r), whoOf(r), pay?.billing, pay?.busy, pay?.until, pay?.reason,
@@ -688,7 +700,7 @@ export function createModelSelect(cb = {}) {
         onclick: () => {
           d.close();
           chip.focus();
-          refreshOrder = accountOrderDialog(group, { choice, preview, onClose: () => { refreshOrder = undefined; } });
+          context.show(preview);
         } },
         choice.automatic ? "Automatic…" : `Manual · ${account.label}…`);
       accountFoot.replaceChildren(accountNote, button);
@@ -767,6 +779,11 @@ export function createModelSelect(cb = {}) {
     setMeta(tag) { metaTag = tagOf(tag) || null; paint(); },
     /** The tag of the card the chat runs as, or null. */
     meta: () => metaTag,
+    openAccounts() {
+      const context = accountContext();
+      if (context) context.show();
+      else openMenu();
+    },
     open: (query, o) => openMenu(query, o),
     matches,
     /** The located family of the model in force, or null. */

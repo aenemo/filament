@@ -4018,7 +4018,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           },
         });
         selected = choice.route;
-        if (!selected) throw refusal(409, choice.error || "No eligible account.");
+        if (!selected) {
+          const unavailable = !recovering && choice.selection?.rows?.length;
+          throw refusal(409, choice.error || "No eligible account.", unavailable ? { accountUnavailable: true } : {});
+        }
         if (send.account && send.account !== selected.upstream) throw refusal(409, "The account changed while preparing this message. Choose again.");
         live.accountRoute = selected;
         send.account = agentUp = selected.upstream;

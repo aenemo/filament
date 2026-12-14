@@ -116,6 +116,8 @@ A coding agent's account is under Settings › Coding agents instead, and every 
   and why others were skipped. Check **Backups** if only the original account can run.
   With permission use `filament set model.accountPriority codex --chat <id>` or
   `filament set model.accountPriority --unset --chat <id>` for manual. Preview again to verify.
+  If no account qualifies, leave the unsent draft for the person to review. **Wait** keeps it without
+  scheduling a send. Files in the draft need reattaching after a reload.
 - A move can share chat history with the destination. **Ask before a handoff** requires confirmation.
   If a background turn would switch accounts, it stops. Confirm the change in the chat to proceed.
   If Filament cannot identify the previous account after a restart, choose one manually. Automatic

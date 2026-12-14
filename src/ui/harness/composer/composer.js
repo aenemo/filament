@@ -693,7 +693,10 @@ export function createComposer(host, cb) {
     paintQueue();
     paintAsk();
     checkRepositories();
-    sendBtn.classList.toggle("idle", !(ta.value.trim() || atts.list().length));
+    const empty = !(ta.value.trim() || atts.list().length);
+    sendBtn.classList.toggle("idle", empty);
+    if (empty && c?.accountStop) c.accountStop = false;
+    paintAccountStop();
   };
 
   /** The queue's face stays honest wherever the queue moves — sends, stops, pauses, edits inside the panel. */
@@ -1097,6 +1100,7 @@ export function createComposer(host, cb) {
     sessionMain.classList.toggle("hidden", !hasSession);
     const s = view?.settings || {};
     viewSettings = hasSession ? s : null;
+    paintAccountStop();
     if (!hasSession) {
       model.setMeta(currentChat()?.meta || null);
       if (!live) paintPlaceholder();
@@ -1340,6 +1344,25 @@ export function createComposer(host, cb) {
   let planNotice = null;
   /** The notices put away, oldest first. */
   const away = () => awayKeys(store.get(PLAN_AWAY_KEY));
+  const accountWords = h("span", { class: "plan-words" });
+  const accountBar = h("div", { class: "account-stop plan-bar hidden", role: "status" },
+    accountWords,
+    h("button", { class: "plan-more review-accounts", type: "button", onclick: () => model.openAccounts() }, "Review accounts…"),
+    h("button", { class: "plan-more choose-model", type: "button", onclick: () => model.open() }, "Pick model…"),
+    h("button", { class: "plan-more wait-account", type: "button", title: "Keep the draft until you send it",
+      onclick: () => {
+        const chat = currentChat();
+        if (chat) chat.accountStop = false;
+        paintAccountStop();
+        ta.focus();
+      } }, "Wait"));
+  const paintAccountStop = () => {
+    const stopped = currentChat()?.accountStop && effModel()?.accountPriority && !shut() && !readOnly;
+    accountBar.classList.toggle("hidden", !stopped);
+    if (!stopped) return;
+    const words = "No eligible account. Your draft is here until you send it." + (atts.list().length ? " Files stay in this tab until reload." : "");
+    if (accountWords.textContent !== words) accountWords.textContent = words;
+  };
   const planWords = h("span", { class: "plan-words" });
   const planBar = h("div", { class: "plan-bar hidden", role: "status" },
     h("span", { class: "plan-ic", html: ICONS.gauge }),
@@ -1404,6 +1427,7 @@ export function createComposer(host, cb) {
     thereBar,
     keptBar,
     readOnlyBar,
+    accountBar,
     planBar,
     ask.el,
     over.el,
