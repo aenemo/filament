@@ -50,7 +50,7 @@ import { MediaResult, picturesIn } from "../../core/media.js";
 import { detectOverflow } from "../../core/autofit.js";
 import { earlierRounds, opensWithSummary, roundsHead, roundsLead, roundsSummaryOf } from "../sessions/compaction.js";
 import { blockFiles, filesWorked, foldedLetters, livePlan, loadedSkills, planIn, touchedFiles, unshown } from "../sessions/reattach.js";
-import { clearResults, stripThinking } from "../sessions/shapes.js";
+import { canClearResult, clearResults, stripThinking } from "../sessions/shapes.js";
 import { foldLines } from "../../core/fold.js";
 import { KEEP_ROUNDS } from "../../services/session-settings.js";
 import { ruleFor, describeRule, denialText, asItRuns, asksFirst } from "./rules.js";
@@ -1914,7 +1914,7 @@ async function loopTurn(a, ctl) {
   const localRounds = async (c, upTo, from, to, keep, started) => {
     const prior = headed ? roundsSummaryOf(convo[workFrom + 1]?.content?.[0]?.text) : null;
     const work = convo.slice(headed ? workFrom + 2 : workFrom, upTo).map(m => beforeClear.get(m) || m);
-    const { lines } = foldLines(work, 0, work.length, "anthropic", { stubChars: 160 });
+    const { lines } = foldLines(work, 0, work.length, "anthropic", { stubChars: 160, canStub: canClearResult });
     const render = (/** @type {string} */ ref) => {
       const recall = ref ? ` filament_recall({ result: "r:${ref}" }) brings back rounds ${from} to ${to} in full.` : "";
       return [prior, `[No model wrote this fold.${recall}]`, ...lines].filter(Boolean).join("\n");

@@ -11,6 +11,7 @@ import { profileFor } from "../src/app/agent/profile.js";
 import { memoryToolDefs, recallToolDef } from "../src/app/memory-tools.js";
 import { CLEARED_TEXT, trajectoryProblem } from "../src/app/sessions/shapes.js";
 import { SummaryRefusal } from "../src/core/failure.js";
+import { REPORT_CHARS } from "../src/core/fold.js";
 import { roundsLead, ROUNDS_LINE } from "../src/app/sessions/compaction.js";
 import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 
@@ -269,6 +270,43 @@ for (const self of [false, true]) test("only the oldest replaceable result neede
     if (i === 11) assert.equal(out.work[i].content[0].content, CLEARED_TEXT);
     else assert.deepEqual(out.work[i], original, "preserve " + tools[Math.floor(i / 2)]);
   }
+});
+
+for (const archive of [true, false]) test("a local fold keeps the answer, report, letter and skill in order" + (archive ? " with recall" : " without recall"), async () => {
+  const keep = [
+    ["ask_user", "Use Postgres 17, never SQLite. " + "a".repeat(300)],
+    ["agent", "Review found a schema mismatch. " + "b".repeat(2400)],
+    ["envelope", "Wait for the migration. " + "c".repeat(500)],
+    ["skill", "Read the schema before editing. " + "d".repeat(REPORT_CHARS) + "ARCHIVED-TAIL"],
+  ];
+  const calls = [...keep, ["read", "LARGE-READ-" + sizedText(700)], ["write", "LARGE-WRITE-" + sizedText(700)], ["read", "newest"]];
+  const work = calls.flatMap(([name, content], i) => [
+    { role: "assistant", content: [toolUse("t" + i, name, name === "write" ? { path: "output", content: sizedText(23000) } : { path: "input" })] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "t" + i, content }] },
+  ]);
+  let saved = "", next = "";
+  const out = await runAgentTurn(args({
+    goesOn: { work, round: calls.length },
+    compact: { ...writer([]), usable: 20000, target: 10000, window: 50000, fixed: 1000,
+      keepRounds: archive ? async text => { saved = text; return "87654321"; } : null,
+      summarize: async () => { throw new SummaryRefusal({ category: "declined" }, "r"); } },
+    call: async ({ body }) => {
+      next = body.messages[2].content[0].text;
+      assert.ok(1000 + estimateBodyTokens(body) < 20000);
+      return reply([{ type: "text", text: "done" }]);
+    },
+  }));
+  assert.equal(out.status, "done");
+  let at = -1;
+  for (const [name, content] of keep) {
+    const index = next.indexOf(content.slice(0, REPORT_CHARS));
+    assert.ok(index > at, name);
+    at = index;
+  }
+  assert.match(next, /read input.*KB[\s\S]*write output.*KB/);
+  assert.doesNotMatch(next, /LARGE-READ-|LARGE-WRITE-|ARCHIVED-TAIL/);
+  assert.equal(saved.includes("ARCHIVED-TAIL"), archive);
+  assert.equal(next.includes("r:87654321"), archive);
 });
 
 test("a clear that cannot bring the request under the line changes nothing and reports once", async () => {

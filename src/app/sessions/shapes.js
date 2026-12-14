@@ -21,6 +21,8 @@ export { VIEW_VERSION };
 export const SHAPES = Object.freeze(["raw", "rounds", "fold"]);
 /** Only these tools' results are cleared by the loop's overflow recovery. */
 export const COMPACTABLE_TOOLS = Object.freeze(["read", "bash", "powershell", "grep", "glob", "web_fetch", "web_search", "edit", "write", "apply_patch"]);
+/** @param {string | undefined} name */
+export const canClearResult = (name) => COMPACTABLE_TOOLS.includes(String(name || "").toLowerCase());
 export const CLEARED_TEXT = "[Old tool result content cleared]";
 
 /**
@@ -334,8 +336,7 @@ export function clearResults(messages, { keepRecent = 5, keepFrom = messages.len
     if (m?.role !== "user" || !Array.isArray(m.content)) return;
     m.content.forEach((b, bi) => {
       if (b?.type !== "tool_result") return;
-      const name = (names.get(String(b.tool_use_id)) || "").toLowerCase();
-      if (!COMPACTABLE_TOOLS.includes(name) || resultText(b) === CLEARED_TEXT) return;
+      if (!canClearResult(names.get(String(b.tool_use_id))) || resultText(b) === CLEARED_TEXT) return;
       if (fits && estimateTokens(b.content) <= estimateTokens(CLEARED_TEXT)) return;
       eligible.push({ mi, bi });
     });

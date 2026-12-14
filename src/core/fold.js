@@ -71,14 +71,12 @@ export function resultSummary(text, isError = false, max = 120) {
     t.length >= 1024 ? `${(t.length / 1024).toFixed(t.length >= 10240 ? 0 : 1)} KB` : `${t.length} chars`;
   return `${lines} line${lines === 1 ? "" : "s"} · ${kb}`;
 }
+const callLabel = (name, input) => {
+  const a = argSummary(input);
+  return `⚙ ${String(name || "tool").slice(0, 60)}${a ? ` ${a}` : ""}`;
+};
 export const stubLine = (name, input, resultText, isError, stubChars = 160) =>
-  cut(
-    `⚙ ${String(name || "tool").slice(0, 60)}${(() => {
-      const a = argSummary(input);
-      return a ? ` ${a}` : "";
-    })()} → ${resultText === undefined ? "(no result)" : resultSummary(resultText, isError)}`,
-    stubChars,
-  );
+  cut(`${callLabel(name, input)} → ${resultText === undefined ? "(no result)" : resultSummary(resultText, isError)}`, stubChars);
 // What the re-read counter compares: the same tool on the same primary argument is the same call.
 export const stubKey = (name, input) =>
   `${String(name || "").toLowerCase()}|${argSummary(input, 200).toLowerCase()}`;
@@ -267,6 +265,9 @@ export function foldLines(messages, from, to, format, P) {
           tally.add(c.name, c.input, r?.isError);
           const report = reportOf(c.name, c.input, r);
           if (report) lines.push(report);
+        } else if (r?.text && P.canStub && !P.canStub(c.name)) {
+          const report = reportOf(c.name, c.input, r);
+          lines.push(report || `${callLabel(c.name, c.input)}${r.isError ? " (error)" : ""}:\n${capped(r.text)}`);
         } else lines.push(stubLine(c.name, c.input, r?.text, r?.isError, P.stubChars));
         stubs++;
       }
