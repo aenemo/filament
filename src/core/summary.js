@@ -4,7 +4,10 @@ const RULES_KEPT = "every rule, constraint, preference and correction the user g
 /** How every summary names the next step: with the person's newest request quoted (CP-03). */
 const REQUEST_KEPT = "with that request quoted word for word so the work does not drift from it";
 
-/** Every Filament summary writer returns just the record a later model needs. */
+/** Claude Code supplies its own format. Its PreCompact hook adds only these requests. */
+export const SUMMARY_KEEPS = `Whatever else the summary holds, it keeps ${RULES_KEPT} Where the user's newest request calls for a next step, the summary names it ${REQUEST_KEPT}.`;
+
+/** Filament's full summaries return just the record a later model needs. */
 const sections = [
   "Review the conversation in order. Check the user's requests, decisions, changes, errors and remaining work against the record.",
   "Return only one <summary> block with these nine numbered headings in order.",

@@ -32,7 +32,7 @@ describe("AH-D9 step 1: the summary's shape", () => {
     for (const prompt of [trimPrompt(400), DIGEST_PROMPT, COMPACTION_SYSTEM, SUMMARY_KEEPS, PRE_COMPACT_ANSWER.reason, compactionPrompt("x"), FORK_SUMMARY_INSTRUCTION, EARLIER_FORK_INSTRUCTION, roundsForkInstruction(2), roundsForkInstruction(1, "manual")]) {
       assert.doesNotMatch(prompt, /\b(?:analysis|think|thinking|reasoning|scratchpad|notes)\b/i);
     }
-    assert.ok(PRE_COMPACT_ANSWER.reason.includes(SUMMARY_SHAPE));
+    assert.ok(FORK_SUMMARY_INSTRUCTION.includes(SUMMARY_SHAPE));
     const at = (/** @type {string} */ s) => SUMMARY_SHAPE.indexOf(s);
     assert.match(SUMMARY_SHAPE, /Return only one <summary> block/);
     let prev = at("<summary>");
@@ -45,6 +45,11 @@ describe("AH-D9 step 1: the summary's shape", () => {
     const p = compactionPrompt("## Turn 1\nUser: fix the login bug");
     assert.ok(p.includes("<conversation>\n## Turn 1\nUser: fix the login bug\n</conversation>"), p);
     assert.ok(p.indexOf("</conversation>") < p.indexOf(SUMMARY_SHAPE), "the shape follows the conversation");
+  });
+
+  test("PreCompact asks Claude Code to preserve the user's words within its own format", () => {
+    assert.equal(PRE_COMPACT_ANSWER.reason, SUMMARY_KEEPS);
+    assert.equal(SUMMARY_KEEPS, "Whatever else the summary holds, it keeps every rule, constraint, preference and correction the user gave on how to work, word for word: a later model keeps to them. Where the user's newest request calls for a next step, the summary names it with that request quoted word for word so the work does not drift from it.");
   });
 
   // (fails before: yes — there was no summaryOfReply: a reply was stored as it came)

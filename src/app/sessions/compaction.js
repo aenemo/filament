@@ -10,7 +10,8 @@ import { cutWeights, estimateTokens, joinedTokens, textWeight } from "../../core
 import { SIDE_LINE_LEAST, SIDE_LINE_MOST } from "../../core/schema.js";
 import { rawMessages, renderTurn } from "./shapes.js";
 import { SUMMARY_SHAPE, summaryOfReply } from "../../core/summary.js";
-export { SUMMARY_SHAPE, SUMMARY_SHAPE as SUMMARY_KEEPS, summaryOfReply };
+export { SUMMARY_KEEPS } from "../../core/summary.js";
+export { SUMMARY_SHAPE, summaryOfReply };
 
 /**
  * The longest a compaction summary is guessed to run when its writer is priced (compactor.js `summaryEstimate`). It
