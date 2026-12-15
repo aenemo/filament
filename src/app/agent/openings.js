@@ -143,6 +143,7 @@ export function openingsOf(archive, chain, c, continued, missing = []) {
     restored: false,
     said: 0,
     positions: owners.map(({ turnId, at, n }) => [turnId, at, n]),
+    folded: i => c.report?.turns.some(t => t.n === c.places[i] && t.shape !== "raw"),
     notice: /** @type {{ pin: string, hash: string } | undefined} */ (undefined),
     files: new Map(),
     before(order) {

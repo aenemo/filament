@@ -480,3 +480,40 @@ for (const summarized of [true, false]) test("a missing opening is reported rest
   const events = parent(chat).promptRewrites.map(e => e.event);
   assert.deepEqual(events, summarized ? ["compaction"] : ["archive restored"]);
 }));
+
+test("only changed tool results and the reasoning invalidated by them follow the result policy", () => wireChat({ answer: step }, async chat => {
+  await chat.send("one");
+  await chat.send("two");
+  for (const results of ["status", "keep", "pointer"]) {
+    const start = ticks(chat).length;
+    await chat.send(results, { settingsPatch: { context: { results } }, sendAsIs: true });
+    const check = ticks(chat)[start].promptChecks[0];
+    assert.equal(check.unexplained, 0);
+    assert.ok(check.changes.some(c => c.before === "tool_result" && c.event === "results"));
+    const [row] = await notices(chat, parent(chat).id);
+    assert.equal(row.event, "results");
+    assert.ok(row.removed > 0);
+    assert.match(labels.rewriteWords(row), /tool results/i);
+    assert.equal(invalidAt(chat.rounds[start]), -1);
+  }
+}));
+
+test("changing the folded view explains the changed stub even without a signature to retire", () => {
+  const path = "a".repeat(68) + ".txt";
+  return wireChat({ answer: body => signed(body, body.messages.length % 4 === 1 ? use("read" + body.messages.length, "read", { path }) : text()) }, async chat => {
+    writeFileSync(join(chat.root, path), "alpha");
+    await chat.send("one");
+    chat.archive.mergeTurnMeta(chat.archive.getTurns(chat.id)[0].id, { compacted: { shape: "fold" } });
+    await chat.send("two");
+    const start = ticks(chat).length;
+    await chat.send("three", { settingsPatch: { context: { view: { stubChars: 60 } } }, sendAsIs: true });
+    const check = ticks(chat)[start].promptChecks[0];
+    assert.equal(check.unexplained, 0);
+    assert.deepEqual(check.changes.map(c => [c.at, c.event]), [["messages.1.content.0", "view"]]);
+    const [row] = await notices(chat, parent(chat).id);
+    assert.equal(row.removed, 0);
+    assert.match(labels.rewriteWords(row), /folded/i);
+    await chat.send("four", { settingsPatch: { context: { view: { foldImages: false } } }, sendAsIs: true });
+    assert.equal(parent(chat).promptRewrites, undefined);
+  });
+});

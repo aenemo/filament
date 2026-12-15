@@ -1790,8 +1790,8 @@ export function createAgentLoopTurn(deps) {
     };
     const topic = `run:${rec.id}`;
     const history = requestHistory({
-      archive: archiveOf, parent: rec, positions: openings?.positions,
-      chain: memState?.prep?.turn ? sessionChain : null, worker: !!host,
+      archive: archiveOf, parent: rec, positions: openings?.positions, folded: openings?.folded,
+      chain: memState?.prep?.turn ? sessionChain : null, worker: !!host, alongside: !!memState?.sit?.alongside,
       expected: !!(native && chainMeta.loopPrefix),
       window: memState?.sit?.composed ? "harness" : memState?.sit?.window,
       scope: native ? {
@@ -1800,6 +1800,8 @@ export function createAgentLoopTurn(deps) {
         rewind: rewound.reduce((last, row) => Math.max(last, row.at), 0),
         keep: doc?.model?.thinking?.keepInHistory === true,
         effort: doc?.model?.effort, budget: doc?.model?.thinking?.budget,
+        results: doc?.context?.results || "keep",
+        stubChars: doc?.context?.view?.stubChars ?? 160, foldImages: doc?.context?.view?.foldImages ?? true,
       } : null,
     });
     // A pause may have crossed a compaction or a switch while the question waited.

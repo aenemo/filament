@@ -587,6 +587,10 @@ const RECALL_ONLY = new Set(["recall"]);
 /** @param {string} h @param {number} nth */
 const turnSlot = (h, nth) => `${h}#turn${nth}`;
 const appliesAt = (entry, nth, exact = false) => entry && (exact ? nth === (entry.nth || 1) : nth >= (entry.nth || 1));
+function copyNumber(scan, h, nth) {
+  const row = scan?.copies?.get(h);
+  return row ? row.visible[nth - 1] ?? nth + row.total - row.visible.length : nth;
+}
 // A session the person loaded onto a message (`@mem load`) is kept beside the message's own block, under the message's
 // hash with this mark: it neither takes the place of the recall or the tool results the message carries nor keeps the
 // message from its recall, and it rides that one message alone — never a later one of the same words.
@@ -1046,7 +1050,8 @@ export function reattachBlocks(format, body, blocksByHash, scan = null, kinds = 
   const visit = (i, h) => {
     const nth = (seen.get(h) || 0) + 1;
     seen.set(h, nth);
-    read(h, nth, false, (entry, kind) => {
+    const copy = copyNumber(scan, h, nth);
+    read(h, copy, copy !== nth, (entry, kind) => {
       if (!placed(kind) || !applyUserBlock(body, i, entry.text, kind)) return;
       placedOut?.push({ text: entry.text, kind });
       n++;
@@ -3080,7 +3085,7 @@ export class MemoryBrain {
     const atTail = () => !!newestMsg && sit.body.messages.at(-1) === newestMsg;
     /** @param {string} h @param {string} [kind] */
     const nthHere = (h, kind = "turn") =>
-      Math.max(1, sit.scan.nthOf(h, { legs: LEG_KINDS.has(kind) }));
+      copyNumber(sit.scan, h, Math.max(1, sit.scan.nthOf(h, { legs: LEG_KINDS.has(kind) })));
     const order = { own: 0, standing: 1, tool: 2, load: 3 };
     // A native opening holds its own placements. Other clients still replay hash slots.
     const putBlock = (h, text, kind = "turn", once = false) => {
@@ -3651,10 +3656,12 @@ export class MemoryBrain {
       const hash = sit.scan
         ? sit.scan.hashAt(sit.newestIndex)
         : messageHash(sit.body.messages[sit.newestIndex]);
-      const nth = !managed && (reattached || blocks[hash]) ? nthHere(hash) : 0;
+      const known = !managed && (reattached || blocks[hash] || Object.keys(blocks).some(k => k.startsWith(hash + "#turn")));
+      const visible = known ? Math.max(1, sit.scan.nthOf(hash, { legs: false })) : 0;
+      const nth = visible ? copyNumber(sit.scan, hash, visible) : 0;
       const slot = nth ? blocks[turnSlot(hash, nth)] : undefined;
       /** @type {{ text: string, nth: number, kind?: string } | undefined} */
-      const own = appliesAt(slot, nth, true) ? slot : appliesAt(blocks[hash], nth) ? blocks[hash] : undefined;
+      const own = appliesAt(slot, nth, true) ? slot : appliesAt(blocks[hash], nth, nth !== visible) ? blocks[hash] : undefined;
       const stored = typeof own === "string" ? { text: own, nth: 1 } : own;
       let text = stored?.text;
       let fresh = false;
@@ -3810,7 +3817,7 @@ export class MemoryBrain {
           } else all();
         } else if (budget > 0 && !gone) notes.push("memory: nothing confident enough to add for this message");
       }
-      if (!managed && fresh && text) putBlock(hash, text, "turn", corrected || !!blocks[hash]);
+      if (!managed && fresh && text) putBlock(hash, text, "turn", corrected || !!blocks[hash] || !!sit.scan?.copies?.has(hash));
       // On a message the results of memory calls or a load rode already (a retry of the request they rode), a block made
       // now goes before them, where every later request puts the message's own block.
       if (text && applyUserBlock(sit.body, newestNow(), text, stored?.kind || "turn", laterBlock(hash, "own")) && managed && fresh)

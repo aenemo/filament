@@ -545,6 +545,8 @@ export class Archive {
    * @type {Map<number, { names: string, n: number, filed: boolean }>}
    */
   #legs = new Map();
+  /** Only the hashes. A client can echo a note or add whitespace to its original message. */
+  #blockKeys = new Map();
   /** This opening's mark on the versions of its turns (`turnsVersion`): another opening's — before a restart — are never taken for its own. */
   #turnsMark = randomBytes(4).toString("hex");
   /** Told after each row the claims feed gets (HarnessV3-Memory M7-D32), inside the writer's transaction: the service relays it, deferred. @type {(() => void) | null} */
@@ -2537,7 +2539,7 @@ export class Archive {
     return this.#q("UPDATE chains SET kind = ? WHERE id = ?").run(kind, String(chainId)).changes > 0;
   }
   /**
-   * LRU touch & insert helper for bounded in-memory settings caches.
+   * LRU touch & insert helper for bounded in-memory caches.
    * @template K @template V @param {Map<K, V>} map @param {K} key @param {V} value @param {number} max
    */
   #keepBounded(map, key, value, max) {
@@ -3732,6 +3734,43 @@ export class Archive {
   }
   keepPrompt(chainId, window, fingerprint) {
     this.#q("INSERT OR REPLACE INTO last_prompts (chain_id, window, fingerprint) VALUES (?, ?, ?)").run(chainId, window, this.#seal(JSON.stringify(fingerprint)));
+  }
+  /** @param {string[]} hashes */
+  blockKeys(hashes) {
+    const keys = new Map();
+    if (!this.blockKeyOf) return keys;
+    const unread = [];
+    for (const hash of new Set(hashes)) {
+      const key = this.#blockKeys.get(hash);
+      if (key) keys.set(hash, key);
+      else unread.push(hash);
+    }
+    for (const [hash, raw] of this.messageTexts(unread)) {
+      const msg = JSON.parse(raw);
+      if (!msg || msg._filament_truncated) continue;
+      const key = this.blockKeyOf(msg);
+      if (key) keys.set(hash, this.#keepBounded(this.#blockKeys, hash, key, 4096));
+    }
+    return keys;
+  }
+  // Occurrences count hidden turns too, in the order the client sent them.
+  blockCopies(chainId, window, horizon, rewound) {
+    const copies = new Map();
+    if (!horizon && !rewound.size) return copies;
+    const rows = this.#q(`SELECT n, user_hash FROM turns WHERE chain_id = ?
+      AND coalesce(CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.window') END, ?) = ?
+      ORDER BY n`).all(chainId, window, window);
+    const keys = this.blockKeys(rows.map(t => String(t.user_hash)));
+    for (const { n, user_hash } of rows) {
+      const h = keys.get(user_hash);
+      if (!h) continue;
+      const entry = copies.get(h) || { total: 0, visible: [] };
+      entry.total++;
+      if (n > horizon && !rewound.has(n)) entry.visible.push(entry.total);
+      copies.set(h, entry);
+    }
+    for (const [h, row] of copies) if (row.visible.length === row.total) copies.delete(h);
+    return copies;
   }
   // The chain's memory blocks, one row per message hash — never capped, never rewritten as a whole: each new
   // block is a single INSERT, and every resend reads exactly what was first sent (prompt-cache stability).

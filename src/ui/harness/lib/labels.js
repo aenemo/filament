@@ -4030,6 +4030,7 @@ export function rewriteWords(e) {
   } else {
     const reason = {
       settings: "Your settings changed the tools or instructions", destination: "The model or connection changed",
+      results: "Your settings changed how earlier tool results appear", view: "Your settings changed how folded turns appear",
       update: "Filament updated the tools and instructions", "prefix missing": "Filament couldn’t restore the previous tools or instructions",
       "archive gap": "Filament couldn’t restore " + (part || "part of the conversation"),
       "archive restored": "Filament restored " + (part || "part of the conversation"),

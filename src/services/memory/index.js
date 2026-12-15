@@ -2240,9 +2240,7 @@ export class MemoryService {
       if (!chain) return none;
       const window = sit.window || Archive.turnWindow(null, chain);
       const intent = this.turnIntent(sit);
-      // Only a new turn can rewind a line: a request that opens none (every tool leg, a compaction request) reads no
-      // turns at all.
-      if (intent !== "turn") return { ...none, intent };
+      if (intent !== "turn" && intent !== "leg" && intent !== "compaction") return { ...none, intent };
       // The window's horizon (D9): its newest compaction (stamped with a window; one written with none, an import's, by
       // kind — plain/manual/brief count as the harness's, every other kind as the chain's first window's). The turns up
       // to it are out of the window's history.
@@ -2252,6 +2250,15 @@ export class MemoryService {
         if (c.detail?.door === "now") continue;
         const stamped = c.window ? c.window === window : ["plain", "manual", "brief"].includes(c.kind) ? window === "harness" : window === chain.key;
         if (stamped && Number(c.to_turn) > horizon) horizon = Number(c.to_turn);
+      }
+      // A leg replays the same slots as its opening, even after a cut changed their visible numbers.
+      const archive = this.archive;
+      const copies = hidden => {
+        if (sit.scan && (horizon || hidden.size)) sit.scan.copies = archive.blockCopies(chainId, window, horizon, hidden);
+      };
+      if (intent !== "turn") {
+        copies(new Set(this.archive.rewoundOf(chainId).map(t => t.n)));
+        return { ...none, intent };
       }
       // Each turn's marks alone (`turnMarks`): its window — its own stamp, else the rule — whether it is finished, a
       // command's or rewound, and its pin, the archive's one answer (its D3 stamp). No turn is read whole, however long
@@ -2328,6 +2335,7 @@ export class MemoryService {
           rewind = this.markRewound(chainId, { from: line, by: window, keep });
         }
       }
+      copies(new Set((rewind ? this.archive.rewoundOf(chainId) : marks.filter(t => t.rewound)).map(t => t.n)));
       return { intent, matched, rewind };
     } catch (/** @type {any} */ e) {
       // Never fatal to the request — the history goes on as the client sent it — but never silent either.

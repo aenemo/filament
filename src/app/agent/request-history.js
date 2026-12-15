@@ -188,7 +188,7 @@ function firstRewrite(was, now, restored) {
 }
 
 /** @returns {Change[]} */
-function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, original) {
+function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, original, presentation) {
   if (!was) return [];
   /** @type {Change[]} */
   const changes = [];
@@ -219,6 +219,7 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, or
     const source = original(i);
     changes.push({ at, before: kindOf(a[j]), after: kindOf(b[j]), event: route || project || compact ||
       (i >= turnUser && rewind) || (i >= foldedFrom ? "rounds" : edits.get(source)) ||
+      presentation(i, a, b, j) ||
       (dropped ? retired.get(source) || (scope && !scope.keep && i < turnUser ? "thinking off" : undefined) : undefined) });
     if (!b.length) break;
   }
@@ -257,9 +258,9 @@ function substitutions(draft, sent, expanded) {
 
 /**
  * A turn's own model requests only. Forks, summaries and workers cannot replace a chat's last accepted request.
- * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean, scope?: any, expected?: boolean, positions?: number[][] }} options
+ * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean, alongside?: boolean, scope?: any, expected?: boolean, positions?: number[][], folded?: (i: number) => boolean }} options
  */
-export function requestHistory({ archive, chain, window = "harness", parent, worker = false, scope = null, expected = false, positions = [] }) {
+export function requestHistory({ archive, chain, window = "harness", parent, worker = false, alongside = false, scope = null, expected = false, positions = [], folded }) {
   /** @type {any} */
   let previous = null;
   /** @type {any} */
@@ -355,6 +356,14 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       let effortAfter;
       const sentIndex = i => pastEffort(expanded(i), effortAfter);
       const original = i => originalIndex(i, sentIndex);
+      const prior = previous?.scope;
+      const resultsChanged = scope && prior?.results && scope.results !== prior.results;
+      const viewChanged = scope && prior?.stubChars != null && (scope.stubChars !== prior.stubChars || scope.foldImages !== prior.foldImages);
+      const presentation = (i, a, b, j) => {
+        if (resultsChanged && kindOf(a[j]) === "tool_result" && kindOf(b[j]) === "tool_result") return "results";
+        if (viewChanged && j > 0 && folded?.(original(i))) return "view";
+        return undefined;
+      };
       let prepareMs = 0;
       /** @type {(() => void) | undefined} */
       let commit;
@@ -376,9 +385,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           }
           if (parent.historyGaps?.length) now.gaps = parent.historyGaps.slice();
           if (media.size) now.media = [...media];
-          const changes = compare(previous, now, sentIndex(foldedFrom), prefixEvent, sentIndex(turnUser), changed, dropped, original);
+          const changes = compare(previous, now, sentIndex(foldedFrom), prefixEvent, sentIndex(turnUser), changed, dropped, original, presentation);
           // A decline after a successful tool round replaces that turn's work with a notice on the next send.
-          const prior = previous?.scope;
           if (prior?.turn && prior.turn !== scope?.turn && changes.some(c => !c.event) &&
               archive.turnMeta?.(prior.turn)?.facts?.stopReason === "refusal") {
             for (const change of changes) {
@@ -420,7 +428,10 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         if (from < Infinity || restored.length) {
           const messages = body.messages.slice();
           for (const i of restored) unbindAt(messages, i);
-          const left = unbindThinking(messages, from);
+          const a = previous.messages[from], b = value.messages[from];
+          const cause = a && b && presentation(from, a, b, first(a, b));
+          if (cause) dropped = new Map(dropped);
+          const left = unbindThinking(messages, from, cause ? i => dropped.set(original(i), cause) : undefined);
           if (left || restored.length) {
             const priorCommit = commit;
             commit = () => {
@@ -430,7 +441,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
               });
               if (left) {
                 const at = original(from);
-                omit(draft.messages, at, prefixEvent || edits.get(at) || "unexplained");
+                omit(draft.messages, at, prefixEvent || edits.get(at) || cause || "unexplained");
               }
             };
             return { ...body, messages };
@@ -511,12 +522,15 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       if (removed.size) previous.omitted = [...removed];
       retired.clear();
       edits.clear();
+      for (const { event, at } of pending.changes) {
+        if ((event === "results" || event === "view") && !rewrites.has(event)) rewrites.set(event, { event, removed: 0, changed: at });
+      }
       const rows = [...rewrites.values()];
       rewrites.clear();
       for (const row of rows) {
         // Translation drops these blocks even on unchanged requests. Keep the omission for a later switch back.
         if (previous.wire !== "anthropic") row.removed = 0;
-        row.changed = ["archive gap", "archive restored", "media", "cleared", "rounds"].includes(row.event)
+        row.changed ??= ["archive gap", "archive restored", "media", "cleared", "rounds"].includes(row.event)
           ? "messages." + pending.sentIndex(row.from) : pending.check.changes.find(c => c.event === row.event)?.at;
       }
       foldedFrom = Infinity;
@@ -524,7 +538,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       prefixEvent = "";
       parent.lastPrompt = { id, ...pending.check };
       pending = null;
-      if (stored) {
+      // A side request can use the window's history, but only its owner advances it.
+      if (stored && !alongside) {
         try {
           archive.keepPrompt(chain, window, previous);
         } catch {

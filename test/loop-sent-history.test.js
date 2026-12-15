@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { chainKeyForConversationId, messageHash } from "../src/services/memory/brain.js";
+import { chainKeyForConversationId, messageHash, memoryBlock } from "../src/services/memory/brain.js";
 import { sha256 } from "../src/core/hash.js";
 import { newGoal } from "../src/services/memory/goal.js";
 import { openingsOf } from "../src/app/agent/openings.js";
@@ -367,3 +367,112 @@ test("a cold start keeps the letter recall line sent with a summary of rounds", 
     assert.deepEqual(ticks(chat).flatMap(r => r.promptChecks || []).filter(c => c.unexplained), []);
   });
 });
+
+for (const finishFirst of [false, true]) test("an outside request beside a running turn cannot replace its fingerprint, owner finishes " + (finishFirst ? "first" : "last"), async () => {
+  const held = gate(), arriving = gate();
+  await wireChat({ answer: async (body, n) => {
+    if (n === 1) await arriving.promise;
+    if (n === 2) arriving.open();
+    if (n === (finishFirst ? 2 : 1)) await held.promise;
+    return signed(body, text());
+  } }, async ({ archive, app, root, rounds }) => {
+    const session = "beside", window = chainKeyForConversationId(session);
+    const { id } = archive.chainForKey(window, { cwd: root, client: "node", model: "agent/brain-model" });
+    const post = async words => {
+      const response = await app.house("/v1/messages", {
+        model: "agent/brain-model", max_tokens: 200, messages: [{ role: "user", content: words }],
+      }, { "x-filament-cwd": root, "x-session-id": session });
+      assert.equal(response.status, 200, await response.text());
+    };
+    const first = post("the primary");
+    try {
+      await until(() => rounds.length, "the primary request");
+      const other = post("a side request");
+      await until(() => rounds.length === 2, "the other request");
+      await (finishFirst ? first : other);
+      const midway = archive.lastPrompt(id, window);
+      held.open();
+      await Promise.all([first, other]);
+      const after = archive.lastPrompt(id, window);
+      assert.ok(after);
+      assert.equal(midway?.id, finishFirst ? after.id : undefined);
+    } finally {
+      arriving.open();
+      held.open();
+      await first;
+    }
+  });
+});
+
+function outsideNotes(run, string = false) {
+  return wireChat({}, async ({ archive, app, root, rounds }) => {
+    const session = "repeated", window = chainKeyForConversationId(session);
+    const { id } = archive.chainForKey(window, { cwd: root, client: "node", model: "brain-model" });
+    const words = "explain the database migrations";
+    let lookups = 0;
+    assert.ok(app.app.memory.brain);
+    app.app.memory.brain.buildTurnBlock = async () => ({ text: "lookup " + ++lookups, count: 0, ids: [], tokens: 3 });
+    const post = async (n, echo = "", leg = false) => {
+      const messages = /** @type {any[]} */ (Array.from({ length: n * 2 - 1 }, (_, i) => i % 2 ? { role: "assistant", content: "ok" } : { role: "user", content: string ? " " + words + "  " : [text(words)] }));
+      if (echo) messages.at(-1).content.push(text(memoryBlock("turn", echo)));
+      if (leg) messages.push(
+        { role: "assistant", content: [use("call", "example", {})] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "call", content: "done" }] },
+      );
+      const r = await app.post("/v1/messages", {
+        model: "brain-model", max_tokens: 200, messages,
+        tools: [{ name: "example", description: "test", input_schema: { type: "object" } }],
+      }, { "x-filament-cwd": root, "x-session-id": session });
+      assert.equal(r.status, 200, await r.text());
+      return rounds.at(-1).messages.filter(m => m.role === "user").map(plain);
+    };
+    const hide = n => archive.mergeTurnMeta(archive.getTurns(id)[n - 1].id, { rewound: { line: "branch", at: Date.now() } });
+    await run({ archive, id, window, h: key(words), post, hide, count: () => lookups });
+  });
+}
+
+test("a client echoing a turn-specific note gets no duplicate lookup", () => outsideNotes(async ({ archive, id, h, post, count }) => {
+  archive.setBlock(id, h + "#turn2", "existing note", 2, "turn");
+  const seen = await post(2, "existing note");
+  assert.equal(count(), 0);
+  assert.equal(archive.blocksFor(id)[h], undefined);
+  assert.equal(JSON.stringify(seen).split("existing note").length, 2);
+}));
+
+for (const change of ["summary", "rewind"]) test("an outside request cannot reuse a hidden twin's recall after a " + change, () => outsideNotes(async ({ archive, id, window, post, hide }) => {
+  const [old] = await post(1);
+  assert.match(JSON.stringify(old), /lookup 1/);
+  if (change === "summary") archive.addCompaction(id, { fromTurn: 1, toTurn: 1, summaryText: "earlier", kind: "autofit", method: "summary", window });
+  else hide(1);
+  const [current] = await post(1);
+  assert.doesNotMatch(JSON.stringify(current), /lookup 1/);
+  assert.match(JSON.stringify(current), /lookup 2/);
+  const next = await post(2);
+  assert.deepEqual(next[0], current);
+  assert.doesNotMatch(JSON.stringify(next[1]), /lookup [12]/);
+  assert.match(JSON.stringify(next[1]), /lookup 3/);
+  const leg = await post(2, "", true);
+  assert.deepEqual(leg.slice(0, 2), next);
+}));
+
+test("rewinding a later copy keeps the bytes of earlier shared recall in an outside window", () => outsideNotes(async ({ archive, id, h, post, hide }) => {
+  archive.setBlock(id, h, "legacy recall", 1, "turn");
+  await post(1);
+  await post(2);
+  const before = await post(3);
+  assert.ok(before.every(m => JSON.stringify(m).includes("legacy recall")));
+  hide(3);
+  const next = await post(3);
+  assert.deepEqual(next.slice(0, 2), before.slice(0, 2));
+  assert.doesNotMatch(JSON.stringify(next[2]), /legacy recall/);
+  assert.match(JSON.stringify(next[2]), /lookup 1/);
+}));
+
+test("a rewind uses the same normalized key as a client's string message", () => outsideNotes(async ({ post, hide }) => {
+  await post(1);
+  hide(1);
+  const [current] = await post(1);
+  assert.match(JSON.stringify(current), /lookup 2/);
+  assert.doesNotMatch(JSON.stringify(current), /lookup 1/);
+  assert.deepEqual((await post(2))[0], current);
+}, true));

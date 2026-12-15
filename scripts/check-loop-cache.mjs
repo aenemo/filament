@@ -1,12 +1,13 @@
 // @ts-check
 // Paid release check. Never read the person's profile or save the credential in the scratch server.
 const [live, model, ...other] = process.argv.slice(2);
+const retry = other.length === 1 && other[0] === "--retry";
 const key = process.env.ANTHROPIC_API_KEY;
 delete process.env.ANTHROPIC_API_KEY;
 process.env.FILAMENT_TELEMETRY = "0";
 
-if (live !== "--live" || !/^claude-[a-z0-9.-]+$/.test(model || "") || other.length || !key) {
-  console.error("Requires ANTHROPIC_API_KEY and an explicit paid run with node scripts/check-loop-cache.mjs --live <claude-model>");
+if (live !== "--live" || !/^claude-[a-z0-9.-]+$/.test(model || "") || (other.length && !retry) || !key) {
+  console.error("Requires ANTHROPIC_API_KEY and an explicit paid run with node scripts/check-loop-cache.mjs --live <claude-model> [--retry]");
   process.exitCode = 2;
 } else {
   const { cacheProbe, ProbeError } = await import("../test/helpers/cache-probe.js");
@@ -22,8 +23,8 @@ if (live !== "--live" || !/^claude-[a-z0-9.-]+$/.test(model || "") || other.leng
         body: JSON.stringify({ ...body, stream: false }),
       });
       return { status: response.status, json: await response.json().catch(() => null) };
-    }, row => console.log(JSON.stringify(row)));
-    console.log("Passed. The next turn read the full cached prefix after a fold and restart.");
+    }, row => console.log(JSON.stringify(row)), { retry });
+    console.log(retry ? "Passed. The provider accepted the in-turn retry without the rejected reasoning." : "Passed. The next turn read the full cached prefix after a fold and restart.");
   } catch (e) {
     console.error(e instanceof ProbeError ? e.message : "Check failed. Verify the transport and local setup.");
     process.exitCode = 1;

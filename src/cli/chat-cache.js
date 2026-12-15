@@ -3,7 +3,7 @@ import { CliError } from "./client.js";
 
 const pageSize = 500;
 const reasons = new Set(["settings", "update", "destination", "prefix missing", "history missing", "archive gap", "archive restored",
-  "media", "project move", "compaction", "undo compaction", "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "thinking off"]);
+  "results", "view", "media", "project move", "compaction", "undo compaction", "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "thinking off"]);
 const location = /^(?:thinking|tool_choice|output_config\.effort|(?:tools|system|messages|input)(?:\.\d{1,9}(?:\.content\.\d{1,9})?)?)$/;
 
 // Old servers can return unrelated events. Project only counters and known addresses, including for JSON.

@@ -61,3 +61,36 @@ for (const miss of [false, true]) test(miss ? "a partial hit after restart fails
   assert.equal(rows[3].cacheRead, rows[2].cacheRead + rows[2].cacheWrite - Number(miss));
   assert.ok(rows[3].cacheRead > 0);
 });
+
+for (const [model, thinking] of [["claude-fable-5-2", "adaptive"], ["claude-sonnet-4-5", "enabled"]]) {
+  for (const refuses of [false, true]) test(model + " in-turn retry probe reports " + (refuses ? "a missing thinking refusal" : "acceptance"), async () => {
+    const calls = [], rows = [];
+    const run = cacheProbe(model, async body => {
+      calls.push(body);
+      assert.equal(body.thinking.type, thinking);
+      if (thinking === "enabled") assert.ok(body.thinking.budget_tokens > 0);
+      if (calls.length === 1) return { status: 200, json: signed(body, use("one")).json };
+      assert.equal(calls.length, 2);
+      assert.deepEqual(body.messages.at(-2).content.map(b => b.type), ["tool_use"]);
+      assert.equal(body.messages.at(-1).content[0].tool_use_id, "one");
+      if (refuses) return { status: 400, json: { error: { message: "messages.1.content.0: Expected thinking or redacted_thinking, but found tool_use. private information" } } };
+      return { status: 200, json: signed(body, text()).json };
+    }, row => rows.push(row), { retry: true });
+    if (refuses) await assert.rejects(run, /expected thinking/);
+    else await run;
+    assert.deepEqual(rows.map(r => r.stage), ["read", "retry"]);
+    assert.equal(rows[1].refused, refuses);
+    assert.equal(rows[1].expectedThinking, refuses);
+    assert.equal(rows[1].thinking, thinking);
+    assert.doesNotMatch(JSON.stringify(rows), /private|tool_use|alpha/);
+  });
+}
+
+test("the in-turn retry probe stops after a wrong tool, before any second transport call", async () => {
+  let seen = 0;
+  await assert.rejects(cacheProbe("claude-fable-5-2", async body => {
+    seen++;
+    return { status: 200, json: signed(body, use("one", "read", { path: "wrong.txt" })).json };
+  }, () => {}, { retry: true }), /read of a\.txt/);
+  assert.equal(seen, 1);
+});

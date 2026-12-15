@@ -21,8 +21,9 @@ export class ProbeError extends Error {}
 const check = (ok, why) => { if (!ok) throw new ProbeError(why); };
 const signedBlocks = blocks => blocks.filter(b => b.type === "thinking" && b.signature || b.type === "redacted_thinking" && b.data);
 
-/** Synthetic setup and a declined summary are local. Only the four measured requests reach the supplied transport. */
-export async function cacheProbe(model, request, report) {
+/** The default probe makes four transport calls. The in-turn retry probe makes at most two. */
+export async function cacheProbe(model, request, report, { retry = false } = {}) {
+  if (retry) return retryProbe(model, request, report);
   let stage = "seed", attempts = 0, foldAt = 0, failure, tool, signed;
   const counts = [];
   const stop = () => ({ status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Probe stopped" } } });
@@ -115,5 +116,64 @@ export async function cacheProbe(model, request, report) {
   } catch (e) {
     if (failure) throw failure;
     throw e;
+  }
+}
+
+// First get a signed tool use. Refuse it locally so the transport sees only the initial request and the retry.
+async function retryProbe(model, request, report) {
+  let failure, tool, expected, sent = 0;
+  const stop = { status: 400, json: { error: { type: "invalid_request_error", message: "Probe stopped" } } };
+  try {
+    await wireChat({
+      model,
+      settings: {
+        loop: { permissions: "read-only" },
+        model: { thinking: { keepInHistory: true, budget: 2048 }, maxTokens: 4096 },
+      },
+      configure: cfg => {
+        cfg.agentLoop.permissions = "read-only";
+        cfg.telemetry = { enabled: false };
+      },
+      answer: async (body, n, headers) => {
+        if (failure) return stop;
+        try {
+          const thinking = body.thinking?.type;
+          check(thinking === "adaptive" || thinking === "enabled" && body.thinking.budget_tokens > 0, "Expected thinking");
+          if (n === 2) {
+            const i = body.messages.length - 2;
+            const msg = body.messages[i];
+            check(msg?.role === "assistant" && signedBlocks(msg.content).length && msg.content.some(b => b.type === "tool_use" && b.id === tool) &&
+              body.messages.at(-1)?.content?.some(b => b.type === "tool_result" && b.tool_use_id === tool), "Expected a signed read and its result");
+            const j = msg.content.findIndex(b => b.type === "thinking" || b.type === "redacted_thinking");
+            expected = body.messages.slice();
+            expected[i] = { ...msg, content: msg.content.filter(b => b.type !== "thinking" && b.type !== "redacted_thinking") };
+            return { status: 400, json: { error: { type: "invalid_request_error", message:
+              "messages." + i + ".content." + j + ": Invalid `signature` in `thinking` block. The block is bound to a different conversation." } } };
+          }
+          check(n === 1 || (n === 3 && isDeepStrictEqual(body.messages, expected)), "Expected only the in-turn reasoning to be omitted");
+          const { status, json } = await request(body, headers);
+          const row = probeResult(status, json);
+          const expectedThinking = row.refused && /expected.*thinking.*found.*tool_use/i.test(String(json?.error?.message || ""));
+          report({ request: ++sent, stage: n === 1 ? "read" : "retry", thinking, expectedThinking, ...row });
+          check(!row.refused, expectedThinking ? "Provider expected thinking before tool use" : "Provider refused a request");
+          const calls = json.content.filter(b => b.type === "tool_use");
+          if (n === 1) {
+            check(calls.length === 1 && calls[0].name === "read" && isDeepStrictEqual(calls[0].input, { path: "a.txt" }) &&
+              json.stop_reason === "tool_use" && calls[0].id, "Expected only read of a.txt");
+            check(signedBlocks(json.content).length, "Expected signed reasoning on the read");
+            tool = calls[0].id;
+          } else check(!calls.length && json.stop_reason === "end_turn", "Expected a completed answer without tools");
+          return { status, json };
+        } catch (e) {
+          failure = e;
+          return stop;
+        }
+      },
+    }, async chat => {
+      await chat.send("Use only read, once, on a.txt. Then reply with the single word in it.");
+      check(sent === 2 && chat.rounds.length === 3, "Expected one retry");
+    });
+  } catch (e) {
+    throw failure || e;
   }
 }
