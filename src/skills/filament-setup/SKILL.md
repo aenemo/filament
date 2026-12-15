@@ -38,7 +38,8 @@ before asking about keys. A subscription can work on its own.
 | The coding agents, each account and who it is signed in as | `filament agents [list]` | yes |
 | The providers with a key (masked) | `filament keys [list]` | yes |
 | Memory status and eligible models | `filament memory`, `filament memory models` | yes |
-| The newest chats; a chat's threads, their letters | `filament chats [--json]`, `chats archived`, `threads <chat>`, `threads letters <chat>` | yes |
+| Chats, threads and letters | `filament chats [--json]`, `chats archived`, `threads <chat>`, `threads letters <chat>` | yes |
+| Latest cache usage and refusals | `filament chats cache <id> [--json]` | yes |
 | Other machines' chats in this computer's left bar | `filament desk [list]`, `desk hide\|show <machine>` (skill **filament-machines**) | `desk` and `desk list` only read |
 | A chat's turn stopped; a chat archived or back, pinned or let go, renamed; a thread detached or started | `filament chats stop\|archive\|unarchive\|detach\|pin\|unpin <id>`, `chats rename <id> <title>`, `threads start <chat> --brief <words>` | no |
 | One setting | `filament settings get <path>` | yes |

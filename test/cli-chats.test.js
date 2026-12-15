@@ -84,6 +84,86 @@ describe("filament chats, against a running Filament", () => {
   /** A chat's line of the list. @param {string} said @param {string} id */
   const lineOf = (said, id) => said.split("\n").find((l) => l.startsWith(`${id} `)) || "";
 
+  test("chats cache reads the native loop's last request through its saved run", async () => {
+    const { id } = sessions().create({ cwd: repo, model: "agent/brain-model", preset: "plain" });
+    const sent = await shim.api("/api/sessions/" + id + "/turns", { method: "POST", body: { content: "violet", stream: false } });
+    assert.equal(sent.status, 200, await sent.text());
+    const saved = await run(["chats", "cache", id, "--json"]);
+    assert.equal(saved.code, EXIT.ok, saved.text);
+    assert.doesNotMatch(saved.text, /violet|MODEL ANSWER/);
+    const { turn, partial, events } = JSON.parse(saved.text);
+    assert.equal(turn, 1);
+    assert.equal(partial, false);
+    assert.deepEqual(events.map(e => [e.type, e.cacheRead, e.cacheWrite]), [["round-cache", 3, 2]]);
+  });
+
+  test("chats cache shows counts and refusal addresses without chat or provider text", async () => {
+    const { id } = chat("Cache");
+    const command = ["chats", "cache", id];
+    const inspect = async () => {
+      const r = await run([...command, "--json"]);
+      assert.equal(r.code, EXIT.ok, r.text);
+      assert.doesNotMatch(r.text, /violet/);
+      return JSON.parse(r.out.join("\n"));
+    };
+    assert.deepEqual(await inspect(), { id, turn: null, busy: false, partial: false, events: [] });
+    const { memory, runs, events } = shim.app;
+    const archive = memory.archive;
+    assert.ok(archive);
+    const start = (requestId, kind) => {
+      const { turnId } = archive.beginTurn(id, { requestId, userMessage: { role: "user", content: "violet" } });
+      archive.finishTurn(turnId, { finalMessage: { role: "assistant", content: "violet" } });
+      runs.startRun({ id: requestId, kind, meta: { chain: id } });
+      return event => events.publish("run:" + requestId, event);
+    };
+    const emit = start("main-cache", "agent-turn");
+    emit({ type: "round-text", round: 1, text: "violet" });
+    emit({ type: "round-cache", round: 1, input: 100, cacheRead: 0, cacheWrite: 220 });
+    emit({ type: "prompt-rewrite", event: "update", round: 1, removed: 3, changed: "tools.4", cacheRead: 0, cacheWrite: 220 });
+    emit({ type: "thinking-refusal", reason: "violet", round: 2, verified: true, at: "messages.5.content.0", changed: "messages.2.content.1",
+      removed: 2, cost: 0.1, writeCost: 0.03, retry: "retry1", cacheRead: 210, cacheWrite: 35 });
+    emit({ type: "round-cache", round: 2, input: 2, cacheRead: 210, cacheWrite: 35 });
+    emit({ type: "thinking-refusal", round: 3, at: "messages.99.content.0", verified: false, changed: "violet", removed: 1 });
+    const addresses = ["thinking", "tool_choice", "output_config.effort", "input.8.content.0"];
+    for (const changed of addresses) emit({ type: "prompt-rewrite", event: "effort", round: 4, changed, cost: 0.1 + 0.2 });
+    runs.endRun("main-cache", { status: "done" });
+    const filtered = await read("/runs/main-cache/events?cache=1");
+    assert.deepEqual(filtered.events.map(e => e.type), ["round-cache", "prompt-rewrite", "thinking-refusal", "round-cache", "thinking-refusal",
+      ...addresses.map(() => "prompt-rewrite")]);
+    const saved = await inspect();
+    assert.equal(saved.turn, 1);
+    assert.equal(saved.events.length, 5 + addresses.length);
+    assert.deepEqual(saved.events.slice(5).map(e => e.changed), addresses);
+    assert.deepEqual(saved.events[0], { type: "round-cache", round: 1, input: 100, cacheRead: 0, cacheWrite: 220 });
+    assert.equal(saved.events[1].event, "update");
+    assert.equal(saved.events[2].at, "messages.5.content.0");
+    assert.equal(saved.events[2].changed, "messages.2.content.1");
+    assert.equal(saved.events[2].cost, 0.1);
+    assert.equal(saved.events[2].writeCost, 0.03);
+    assert.equal(saved.events[2].retry, "accepted");
+    assert.equal(saved.events[4].retry, "failed");
+    assert.equal(saved.events[4].verified, false);
+    const human = (await run(command)).text;
+    assert.doesNotMatch(human, /violet/);
+    assert.match(human, /messages\.5\.content\.0.*messages\.2\.content\.1/);
+    assert.match(human, /210 read.*35 written/);
+    assert.match(human, /unverified.*retry failed/i);
+    assert.match(human, /effort.*output_config\.effort.*\$0\.30* request total/);
+    const agent = start("agent-cache", "coding-agent");
+    for (let round = 1; round <= 502; round++) agent({ type: "round-cache", round, input: 3, cacheRead: 300, cacheWrite: 0 });
+    runs.endRun("agent-cache", { status: "done" });
+    const counts = (await inspect()).events;
+    assert.equal(counts.length, 502);
+    assert.deepEqual(counts[501], { type: "round-cache", round: 502, input: 3, cacheRead: 300, cacheWrite: 0 });
+    start("quiet-agent", "coding-agent");
+    runs.endRun("quiet-agent", { status: "done" });
+    assert.match((await run(command)).text, /no per-request cache counts/i);
+    assert.equal((await run([...command, "unexpected"])).code, EXIT.usage);
+    archive.beginTurn(id, { requestId: "no-longer-held", userMessage: { role: "user", content: "violet" } });
+    assert.equal((await inspect()).partial, true);
+    assert.equal(archive.turnBodies(id).length, 4);
+  });
+
   test("chats tools reports a saved turn without disclosing arguments, replies or results", async () => {
     const { id } = chat("Tools");
     const command = ["chats", "tools", id];

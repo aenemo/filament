@@ -179,6 +179,7 @@ tool. This explains its options without starting work. Artifact guides cover one
 | `filament memory on` · `memory off` | Enable or disable Memory, including recall. Chat history stays available. |
 | `filament chats projects` · `filament chats show <id>` | Find a project by name, id and folder. Check a particular active chat’s project, working folder and whether it has an Undo receipt, even when it’s outside the newest 20. Both accept `--json`. |
 | `filament chats tools <id> [turn] --json` | List saved tool names, statuses, error flags and known exit codes for an active chat. Omit the turn number for the latest turn. A busy chat may have more results coming. |
+| `filament chats cache <id> [--json]` | Inspect cache counts and reasoning refusals from the latest turn without sending a message. |
 | `filament chats recovery <id> --json` | Check the latest turn and its account continuation. Wait if busy. When `agent` is set, use `filament agents order <agent>` to review the original account order. Neither command sends a message. |
 | `filament chats workers <id> --json` | List waiting workers and recent decisions. Add `<choice> --model <name>` to preview a worker, then `--confirm <target.version>` to start it. Use `<choice> --cancel` instead to cancel it. |
 | `filament chats move <id>` with `--project <id, name or folder>`, `--outside` or `--undo` | Preview the move or undo. Check the folder, settings and memories, then repeat with `--confirm <value>` using the value shown. With `--json`, use `version` for a move or `undo` for Undo. If the desktop app requires your approval, the command exits with 4 and returns a review link (`review` in JSON). An agent can include it in a reply. Open it to review the current preview, then confirm or cancel. Check the result with `filament chats show <id>`. |
@@ -9010,6 +9011,16 @@ It keeps that count until the next request reports usage. For a coding agent, th
 count when available. It marks Filament's estimate when a new session will start from Filament's copy.
 Run `filament chats context <id>` to check the count after compaction, the next writer and the estimated cost.
 Append `retry` to reset the decision without starting a compaction.
+
+`filament chats cache <id>` reads the latest turn’s saved events. Each round that reports cache usage shows new
+input, tokens read and tokens written. Some coding agents supply no counts. A busy turn can still add requests.
+Use `--json` for the counts and addresses without the conversation or provider text.
+
+When a provider rejects an earlier reasoning signature, the Filament loop makes at most one retry without the
+affected reasoning. The entry shows where the refusal occurred and the earliest known change. Addresses count
+from zero. The retry total already includes cache writes. The list price for writes is a separate estimate.
+A known change such as a fold can also retire reasoning before a request goes out. These entries explain the
+round’s counts. Count each round only once.
 
 If no summary is available or too little has changed for another one, Filament clears only enough older results
 from repeatable tools to get below the line, oldest first. Your answers, agent reports, letters, skills and the

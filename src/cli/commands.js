@@ -10,6 +10,7 @@ import { connectRemote, connectTo, disconnect, machineOf, readRemotes, remoteNam
 import { askChoice, askLine, askYes, readAll } from "./ask.js";
 import { accountFlag, accountLabel, accountOf, accountWord, accountsNamed, addKey, flagValue, limitsOf, named, openPage, runAccount, signIn, signedInOf, signedInWords, tryKey } from "./flows.js";
 import { savedTools, toolLine, toolSummary } from "./chat-tools.js";
+import { cacheLine, savedCache } from "./chat-cache.js";
 import { accountOrder } from "./account-order.js";
 import { learningModels, learningWords, modelWords, setLearningModel } from "./memory.js";
 import { runSetup } from "./setup.js";
@@ -886,13 +887,14 @@ export const COMMANDS = [
   },
   {
     name: "chats",
-    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats tools <id> [turn] | chats context <id> [retry] | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
+    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats tools <id> [turn] | chats cache <id> | chats context <id> [retry] | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
     summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename or detach it",
     more: [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
       "filament chats show <id>           check an active chat’s project, folder and move receipt",
       "filament chats tools <id> [turn]   inspect saved tool outcomes in a turn (latest by default), without inputs or output",
+      "filament chats cache <id>          inspect the latest turn’s cache counts, rewrites and reasoning refusals",
       "filament chats context <id> [retry]  show the count after compaction, writer, calls and price, or let the same model try again at the next compaction",
       "  In Codex a blank message or “Continue.” can wake the agent for a report. Request details explain any fallback to the user role.",
       "filament chats recovery <id>       check the latest interruption or continuation and its original agent",
@@ -954,6 +956,21 @@ export const COMMANDS = [
         return;
       }
       if (sub === "workers") return chatWorkers(r, client, need(id, WORKER_USAGE));
+      if (sub === "cache") {
+        const usage = "chats cache <id>";
+        if (rest.length) throw new CliError(usage, EXIT.usage);
+        await chatRow(client, need(id, usage));
+        const startedBusy = !!(await chatActivity(client, id));
+        const result = await savedCache(client, id);
+        const busy = startedBusy || !!(await chatActivity(client, id));
+        if (json(r, { id, busy, ...result })) return;
+        if (busy) r.out("This chat was busy during the check. Saved results may be incomplete.");
+        if (result.partial) r.out("Part of this turn’s run history is unavailable.");
+        if (result.turn != null) r.out("Turn " + result.turn);
+        if (!result.events.some(e => e.type === "round-cache")) r.out("No per-request cache counts reported for this turn.");
+        for (const event of result.events) r.out(cacheLine(event));
+        return;
+      }
       if (sub === "tools") {
         await chatRow(client, need(id, "chats tools <id> [turn]"));
         const startedBusy = !!(await chatActivity(client, id));

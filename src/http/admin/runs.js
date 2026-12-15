@@ -426,7 +426,11 @@ export function runRoutes(a) {
         // everything in fixed pages (a `limit` would truncate history).
         const calls = q.get("calls") === "apart" ? "apart" : q.get("calls") === "only" ? "only" : "all";
         const of = calls === "only" && q.has("parent") ? { round: Number(q.get("round")) || 0, parent: String(q.get("parent")) } : null;
-        const page = wantStream ? runs.events(id, { since, limit: PAGE }) : runs.events(id, { since, limit: Number(q.get("limit")) || undefined, graphs: q.get("graphs") === "last" ? "last" : "all", calls, of });
+        const page = wantStream ? runs.events(id, { since, limit: PAGE }) : runs.events(id, {
+          since, limit: Number(q.get("limit")) || undefined,
+          ...(q.get("cache") === "1" && { types: ["round-cache", "prompt-rewrite", "thinking-refusal"], bodies: false }),
+          graphs: q.get("graphs") === "last" ? "last" : "all", calls, of,
+        });
         if (!page) return sendJson(res, 404, { error: "no such run" });
         if (!wantStream) return sendJson(res, 200, page);
         res.writeHead(200, {

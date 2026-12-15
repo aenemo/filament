@@ -210,27 +210,28 @@ run inside the draft.
 
 ## Context and compaction
 
-- **Cache** shows hits and lifetime. `model.cacheTtl=1h-after` waits for expiry or replacement of earlier turns.
-- Open the ring for this chat, Settings › Context for defaults. **Change…** sets the model’s window globally.
-  Under **How earlier turns are kept**, `context.compaction` sets **Your line** (`thresholdPercent`, 85%),
-  **Then** (`mode`), **The way** (`method`) and **Summaries written by** (`writer`, `model`).
-  `context.results` controls tool outputs.
-- Compaction keeps the newest round. After refusal or two failures a free fold can help. `filament chat`
-  shows cost and recall. Without `filament_recall`, replies stay whole. Learning skips declined writers.
+- **Cache** shows hits and lifetime. `model.cacheTtl=1h-after` waits for expiry or history replacement.
+- Open the ring for chat settings, Settings › Context for defaults. **Change…** sets the global model window.
+  **How earlier turns are kept** maps to `context.compaction`. **Your line** (`thresholdPercent`, 85%),
+  **Then** (`mode`), **The way** (`method`), **Summaries written by** (`writer`, `model`).
+  `context.results` sets tool outputs.
+- Compaction keeps the newest round. A refusal or two failures allow a free fold. `filament chat` shows cost
+  and recall. Without `filament_recall`, replies stay whole. Learning skips declined writers.
 - The ring updates at compaction. `filament chats context <id>` shows count, writer, calls, cost and refusals.
   Append `retry` to clear refusals. **Same model** excludes side writers.
-- The writer’s window limits one call. `rules.trim.maxSliceTokens` limits slices. The row explains a fallback.
+- `filament chats cache <id> --json` shows latest counts, rewrites and refusals. Sum only `round-cache` events.
+- The writer’s window limits calls, `rules.trim.maxSliceTokens` limits slices. The row explains fallbacks.
 - Settings › Experimental › **Ask before compacting** offers writers and local folds.
-- **Back after a break** (`context.compaction.resumeQuestion`) asks before a cold cache reads the chat again at
-  full price. *Send as it is* skips compaction.
+- **Back after a break** (`context.compaction.resumeQuestion`) asks before a full-price cold read.
+  *Send as it is* skips compaction.
 - **After an update** (`context.compaction.changeQuestion`) asks *Update the session before this message?*
-  when instructions or tools change or a switch reopens a coding agent. **Just send from now on** stops it.
-  An interrupted turn resuming after restart uses Instant fold if possible, otherwise Send as it is.
-- Filament reuses agent summaries. Handoffs and recovery try a local fold when allowed, then at most one
-  automatic summary pass, possibly in slices.
+  on instruction or tool changes or agent reopen. **Just send from now on** stops it.
+  Restart recovery uses Instant fold if possible, else Send as it is.
+- Filament reuses agent summaries. Handoffs and recovery try an allowed local fold, then at most one
+  automatic summary pass, possibly sliced.
 - **Compact now…** or `/compaction` opens the card. **Show summary** opens the result. **Undo** until next send.
-- Sub-agents compact at 85%. A handoff card lists what fits. **Summary by** can use the last model or a
-  side model (`context.compaction.model`, else memory's) on Filament's copy even after an account limit.
+- Sub-agents compact at 85%. Handoff shows what fits. Even after a limit, **Summary by** can use the last
+  model or a side model (`context.compaction.model`, else memory's) on Filament’s copy.
 - In two windows the first writes. Type, send or press a control to take over. View-only devices can't act.
 
 ## Common questions

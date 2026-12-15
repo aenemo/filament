@@ -24,10 +24,10 @@ export const invalidAt = (messages) =>
   messages.findIndex((m, i) => m.role === "assistant" && Array.isArray(m.content) && m.content.some(b => b.type === "thinking" && b.signature !== signature(messages.slice(0, i))));
 
 /** A real session with a local scripted provider. Only calls with tools are rounds of the loop or a fork of it.
- * @param {{ answer?: (body: any, n: number) => any, configure?: (cfg: any) => void, settings?: any }} opts
+ * @param {{ answer?: (body: any, n: number, headers: any) => any, configure?: (cfg: any) => void, settings?: any, model?: string }} opts
  * @param {(chat: { rounds: any[], app: Awaited<ReturnType<typeof startApp>>, root: string, archive: any, send: (content: any, extra?: any) => Promise<any>, id: string, api: string, restart: () => Promise<void> }) => Promise<void>} run
  */
-export async function wireChat({ answer = ({ messages }) => signed(messages, text()), configure, settings }, run) {
+export async function wireChat({ answer = ({ messages }) => signed(messages, text()), configure, settings, model = "brain-model" }, run) {
   const root = mkdtempSync(join(tmpdir(), "filament-wire-"));
   writeFileSync(join(root, "a.txt"), "alpha");
   /** @type {any[]} */
@@ -38,14 +38,14 @@ export async function wireChat({ answer = ({ messages }) => signed(messages, tex
       return;
     }
     if (!call.body?.tools?.length) return reply([text("A title")]);
-    return answer(call.body, rounds.push(call.body));
+    return answer(call.body, rounds.push(call.body), call.headers);
   });
   /** @param {string} [dataDir] */
   const start = (dataDir = undefined) => startApp({
     keep: true, dataDir, memory: true,
     configure: cfg => {
-      cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "test", enabled: true, pricing: { "brain-model": { input: 1, output: 1, contextTokens: 200_000 } } }];
-      cfg.routes = [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
+      cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "test", enabled: true, pricing: { [model]: { input: 1, output: 1, contextTokens: 200_000 } } }];
+      cfg.routes = [{ match: model === "brain-model" ? "brain-*" : model, upstream: "m", upstreamModel: "{model}", enabled: true }];
       cfg.memory.autopilot = { enabled: true, mode: "conservative", briefingTokens: 1200, turnTokens: 300, minScore: 0.2, tools: true };
       cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       configure?.(cfg);
@@ -61,7 +61,7 @@ export async function wireChat({ answer = ({ messages }) => signed(messages, tex
       assert.equal(response.status, 200, response.ok ? undefined : await response.text());
       return response.json();
     };
-    const { id } = await post("/api/sessions", { cwd: root, model: "agent/brain-model", preset: "plain", settings: { loop: { permissions: "auto" }, model: { thinking: { keepInHistory: true } }, ...settings } });
+    const { id } = await post("/api/sessions", { cwd: root, model: "agent/" + model, preset: "plain", settings: { loop: { permissions: "auto" }, model: { thinking: { keepInHistory: true } }, ...settings } });
     const api = "/api/sessions/" + id;
     const send = async (content, extra = {}) => {
       const before = rounds.length;

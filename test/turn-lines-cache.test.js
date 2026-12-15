@@ -14,6 +14,9 @@ import { startApp, anthropicReply } from "./helpers/app.js";
 import { countedUpstream } from "./helpers/counted-upstream.js";
 import { removeDirs } from "./helpers/wait.js";
 import { putSaidBack, turnsOf } from "../src/app/agent/turn-said.js";
+import { openingsOf, readSaid } from "../src/app/agent/openings.js";
+import { effortMark } from "../src/core/effort-marks.js";
+import { hash } from "node:crypto";
 import { pinHashOf } from "../src/core/fold.js";
 
 describe("putting what a turn's start said back on its message", () => {
@@ -27,6 +30,36 @@ describe("putting what a turn's start said back on its message", () => {
   const said = (n) => ({ head: [`exits ${n}`], tail: [`where ${n}`] });
   // Turns 1 (plan it), 2 (go on) and 3 (go on again), and the request's own turn (next).
   const turns = [{ n: 1, key: pinHashOf(plan) }, { n: 2, key: pinHashOf(go) }, { n: 3, key: pinHashOf(go) }];
+
+  test("composed and client-supplied histories restore identical start lines and effort marks", () => {
+    const bodies = new Map();
+    const owners = [2, 3].map((n, i) => {
+      const message = { role: "user", content: [
+        { type: "text", text: "start " + n }, { type: "text", text: "end " + n }, effortMark(i ? "max" : "low", "high"),
+      ] };
+      const key = hash("sha256", JSON.stringify(message), "hex");
+      bodies.set(key, { message });
+      return { n, at: i * 2, said: { hash: key, head: 1 }, opening: { v: 1, said: true } };
+    });
+    const archive = { getMessage: key => bodies.get(key) };
+    const kept = new Map();
+    for (const o of owners) {
+      const value = readSaid(archive, o.said);
+      assert.ok(value);
+      kept.set(o.n, value);
+    }
+    const messages = [{ ...go }, a("one"), { ...go }, a("two"), next];
+    const supplied = putSaidBack(messages, kept, turns);
+    const body = { messages: messages.slice() };
+    const composed = openingsOf(archive, {}, /** @type {any} */ ({ body, openings: owners }));
+    composed.restore(body, null, []);
+    assert.equal(composed.said, 2);
+    assert.equal(supplied.put, 2);
+    assert.equal(JSON.stringify(body.messages), JSON.stringify(supplied.messages));
+    assert.deepEqual(body.messages[2].content, [
+      { type: "text", text: "start 3" }, { type: "text", text: "go on" }, { type: "text", text: "end 3" }, effortMark("max", "high"),
+    ]);
+  });
 
   // (fails before: yes — the lines were found by the message's words and which copy, so once a summary took turn 2's
   // message, turn 2's lines went on turn 3's)
