@@ -6,7 +6,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -447,6 +447,65 @@ test("a follow-up checks the newest work out again; no repository is said in wor
   assert.match(!none.ok ? none.error : "", /not a git repository/);
   const refused = await openTaskWorktree(dir, { id: "sa_0000000a", allowed: () => false });
   assert.match(!refused.ok ? refused.error : "", /outside the folders the agent may work in/);
+});
+
+test("a copy pointing at another checkout cannot remove that checkout's record", async () => {
+  const dir = repo();
+  const a = await openTaskWorktree(dir, { id: "sa_0000000d" });
+  const b = await openTaskWorktree(dir, { id: "sa_0000000e" });
+  assert.ok(a.ok && b.ok);
+  const own = git(a.wt.dest, "rev-parse", "--absolute-git-dir");
+  const other = git(b.wt.dest, "rev-parse", "--absolute-git-dir");
+  copyFileSync(join(b.wt.dest, ".git"), join(a.wt.dest, ".git"));
+  assert.ok((await removeTaskWorktree(a.wt)).ok);
+  assert.ok(existsSync(other));
+  assert.equal(git(b.wt.dest, "rev-parse", "HEAD"), b.wt.base);
+  assert.equal(existsSync(own), false);
+  assert.ok((await removeTaskWorktree(b.wt)).ok);
+});
+
+test("a junction replacing a copy never gives it another checkout's record", async () => {
+  const dir = repo();
+  const a = await openTaskWorktree(dir, { id: "sa_00000010" });
+  const b = await openTaskWorktree(dir, { id: "sa_00000011" });
+  assert.ok(a.ok && b.ok);
+  const other = git(b.wt.dest, "rev-parse", "--absolute-git-dir");
+  await forgetTaskWorktree(dir, a.wt.dest);
+  symlinkSync(b.wt.dest, a.wt.dest, WINDOWS ? "junction" : "dir");
+  assert.ok((await removeTaskWorktree(a.wt)).ok);
+  assert.ok(existsSync(other));
+  assert.equal(git(b.wt.dest, "rev-parse", "HEAD"), b.wt.base);
+  assert.equal(read(join(b.wt.dest, "b.txt")), "bee\n");
+  assert.ok((await removeTaskWorktree(b.wt)).ok);
+});
+
+test("a program in a copy's subfolder keeps the checkout and its dependency links intact", { skip: !WINDOWS }, async () => {
+  const dir = repo();
+  mkdirSync(join(dir, "node_modules"));
+  writeFileSync(join(dir, "node_modules", "keep.txt"), "original");
+  const o = await openTaskWorktree(dir, { id: "sa_0000000c" });
+  assert.ok(o.ok);
+  const { dest, linked } = o.wt;
+  const child = join(dest, "child");
+  mkdirSync(child);
+  const leave = await standIn(child);
+  try {
+    assert.equal((await removeTaskWorktree(o.wt)).ok, false);
+    assert.equal(read(join(dest, "b.txt")), "bee\n");
+    assert.ok(lstatSync(join(dest, "node_modules")).isSymbolicLink());
+    assert.deepEqual(copyMeta(dest)?.links, linked);
+    assert.equal(copyState(dest), "free");
+    const other = await openTaskWorktree(dir, { id: "sa_0000000f" });
+    assert.ok(other.ok);
+    assert.ok(lstatSync(join(dest, "node_modules")).isSymbolicLink());
+    assert.deepEqual(copyMeta(dest)?.links, linked);
+    assert.ok((await removeTaskWorktree(other.wt)).ok);
+  } finally {
+    await leave();
+  }
+  assert.ok((await removeTaskWorktree(o.wt)).ok);
+  assert.equal(existsSync(dest), false);
+  assert.equal(read(join(dir, "node_modules", "keep.txt")), "original");
 });
 
 // (fails before: yes — on Windows the checkout threw the folder's removal as it came, "EPERM, Permission denied", and

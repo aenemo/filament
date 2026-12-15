@@ -10,9 +10,10 @@
 // then, for Claude Code's adapter from the version that takes it, the session Filament opened with its setting to stay
 // uncompacted while idle stays so, where another opened without it is compacted; then a second turn is stopped while
 // its model works, and the program lives on. The first step not met fails the check, named, with why.
+import { removeTree, removeTreeSync } from "../../../files/remove-tree.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KNOWN_AGENTS } from "../../../core/catalogues.js";
@@ -28,7 +29,6 @@ import { CodexProcess } from "../codex/app-server.js";
 import { CODEX_UPFRONT } from "../codex/bridge.js";
 import { CODEX_SCHEMA } from "../codex/schema-pin.js";
 import { killTree } from "../../tools/kill-tree.js";
-import { removeTree } from "../../tools/remove-tree.js";
 import { pinLacks, pinOf } from "./codex-schema.js";
 import {
   HELD,
@@ -146,7 +146,7 @@ function sweepRooms() {
     for (const name of readdirSync(base))
       if (name.startsWith(ROOM_PREFIX))
         try {
-          if (Date.now() - statSync(join(base, name)).mtimeMs > ROOM_KEPT_MS) rmSync(join(base, name), { recursive: true, force: true });
+          if (Date.now() - lstatSync(join(base, name)).mtimeMs > ROOM_KEPT_MS) removeTreeSync(join(base, name));
         } catch {}
   } catch {}
 }

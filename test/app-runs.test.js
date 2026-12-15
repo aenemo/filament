@@ -3,9 +3,10 @@
 // fully"): each run kept on disk as it starts, while it says something and as it ends; read back by the next Filament —
 // one that was going said stopped, with what it said until then —; the newest ten of each kept; and every button running
 // now a row of Now's own, which opens its tab.
+import { removeTree, removeTreeSync } from "../src/files/remove-tree.js";
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CUT_WORDS, createAppRuns } from "../src/services/app-runs.js";
@@ -13,7 +14,6 @@ import { createArtifactStore } from "../src/services/artifacts.js";
 import { createSpaceStore } from "../src/services/spaces.js";
 import { APP_GONE_WORDS, JOBS_KEPT, RUN_KEEP_MS, SPACE_GONE_WORDS, TAKEN_OUT_WORDS, createDashboardRunner } from "../src/services/dashboard-runner.js";
 import { runActionCommand } from "../src/adapters/tools/source-command.js";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { artifactCall } from "../src/app/agent/artifacts.js";
 import { nowRows } from "../src/ui/harness/lib/now.js";
 import { holdFiles } from "./helpers/hold.js";
@@ -21,7 +21,7 @@ import { until } from "./helpers/wait.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "filament-app-runs-"));

@@ -5,8 +5,9 @@
 // `SpaceFile`), so a deleted Space brought back has its files again; what no Space holds any more — its task removed,
 // by the person or an agent, its Space gone past its 30 days — goes at the next sweep (server.js: at the start, then
 // as the deleted Spaces are pruned).
+import { removeEmptyDirSync, removeFileSync } from "../files/remove-tree.js";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { imageTypeOf } from "../core/media.js";
 import { SPACE_FILE_ID, spaceable } from "../core/space.js";
@@ -59,7 +60,7 @@ export function createSpaceFiles({ dir, now = Date.now, log = () => {} }) {
         writeFileSync(tmp, data, { flush: true });
         renameSync(tmp, path);
       } catch (e) {
-        rmSync(tmp, { force: true });
+        removeFileSync(tmp);
         throw e;
       }
       return id;
@@ -75,7 +76,7 @@ export function createSpaceFiles({ dir, now = Date.now, log = () => {} }) {
     forget(project, ids) {
       const folder = folderOf(project);
       if (!folder) return;
-      for (const id of ids) if (SPACE_FILE_ID.test(id)) rmSync(join(folder, id), { force: true });
+      for (const id of ids) if (SPACE_FILE_ID.test(id)) removeFileSync(join(folder, id));
     },
     /**
      * The files no Space holds taken away, each older than `SWEEP_AFTER_MS`; a project's folder left empty goes too.
@@ -88,6 +89,7 @@ export function createSpaceFiles({ dir, now = Date.now, log = () => {} }) {
       /** @type {string[]} */
       let projects = [];
       try {
+        if (!lstatSync(dir).isDirectory()) return 0;
         projects = readdirSync(dir).filter((p) => spaceable(p));
       } catch {
         return 0;
@@ -96,15 +98,16 @@ export function createSpaceFiles({ dir, now = Date.now, log = () => {} }) {
       for (const project of projects) {
         const folder = join(dir, project);
         try {
+          if (!lstatSync(folder).isDirectory()) continue;
           const keep = held(project);
           const names = readdirSync(folder);
           for (const name of names) {
             const path = join(folder, name);
-            if (keep.has(name) || statSync(path).mtimeMs >= since) continue;
-            rmSync(path, { force: true });
+            if (keep.has(name) || lstatSync(path).mtimeMs >= since) continue;
+            removeFileSync(path);
             gone++;
           }
-          if (!readdirSync(folder).length) rmSync(folder, { recursive: true, force: true });
+          if (!readdirSync(folder).length) removeEmptyDirSync(folder);
         } catch (/** @type {any} */ e) {
           log("warn", `space files: ${project}'s could not be swept (${e?.message || e}); they are tried again at the next sweep`);
         }

@@ -15,10 +15,11 @@
 // stopping leaves the serve as it is, answering nothing until Filament is back, when it is asked for again; what it
 // served is kept (`fileMemo`), so its own entries from before are known for its own. A share that could not start —
 // Tailscale not yet running, as at logon — is asked again every `RETRY_MS`.
+import { removeFileSync } from "../files/remove-tree.js";
 import http from "node:http";
 import { execFile } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { artifactsOnNetwork } from "../core/artifacts.js";
 
@@ -193,7 +194,7 @@ export const fileMemo = (file) => ({
   },
   write(v) {
     try {
-      if (!v) return rmSync(file, { force: true });
+      if (!v) return removeFileSync(file);
       // Put in its place once on the disk: a crash never leaves Filament's own serve unknown to it (x92).
       writeFileSync(`${file}.tmp`, JSON.stringify(v), { flush: true });
       renameSync(`${file}.tmp`, file);

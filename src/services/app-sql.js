@@ -7,6 +7,7 @@
 // is `<dataDir>/app-sql/<name>.sqlite`, the temporary files SQLite makes for it (a temporary table, a big sort) in
 // `<name>.tmp/` beside it, both forgotten with the app. Its page asks through `filament.sql` on its own address
 // (http/artifacts.js); a still preview's statement runs `readOnly`, held by the authorizer to reading.
+import { removeTree as removeOnce } from "../files/remove-tree.js";
 import { fork } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -46,10 +47,10 @@ export const sqlEnvOf = (tmp) => {
  *   removeTree?: (path: string, o?: { tries?: number, delayMs?: number }) => Promise<void> }} o
  *   `timeoutMs`: one statement's time; `startMs`: the longest an app's process may take to come ready; `maxMb`: each
  *   database's cap; `idleMs`: how long an app's process waits for its next; `removeTree`: how a folder is deleted,
- *   tried again while a file in it is held (server.js gives adapters' own; one try where none is given)
+ *   tried again while a file in it is held (server.js gives files/remove-tree.js, one try where none is given)
  * @returns {AppSql}
  */
-export function createAppSql({ dataDir, timeoutMs = SQL_TIMEOUT_MS, startMs = SQL_START_MS, maxMb = SQL_DB_MAX_MB, idleMs = 60_000, log = () => {}, removeTree = (p) => rm(p, { recursive: true, force: true }) }) {
+export function createAppSql({ dataDir, timeoutMs = SQL_TIMEOUT_MS, startMs = SQL_START_MS, maxMb = SQL_DB_MAX_MB, idleMs = 60_000, log = () => {}, removeTree = (p) => removeOnce(p) }) {
   const dir = join(dataDir, SQL_DIR);
   /** @type {Map<string, Lane>} */
   const lanes = new Map();

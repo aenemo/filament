@@ -5,8 +5,9 @@
 // head, and no LICENSE file: the one written here is that notice's licence, its copyright line as the module says it).
 // The served page never reads node_modules. Installs the package into a temporary folder of its own (never the project's
 // node_modules), or reads an install already made: `node scripts/vendor-qr.mjs [--from <folder>]`.
+import { removeTreeSync } from "../src/files/remove-tree.js";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,7 +40,7 @@ if (had.license !== "MIT") throw new Error(`${PACKAGE} ${VERSION} says its licen
 const code = readFileSync(join(pkg, "dist", "qrcode.mjs"), "utf8");
 if (!code.includes(COPYRIGHT) || !code.includes("Licensed under the MIT license")) throw new Error(`${PACKAGE}'s module no longer says ${COPYRIGHT} under the MIT licence`);
 
-rmSync(out, { recursive: true, force: true });
+removeTreeSync(out);
 mkdirSync(out, { recursive: true });
 copyFileSync(join(pkg, "dist", "qrcode.mjs"), join(out, "qrcode.mjs"));
 writeFileSync(
@@ -69,5 +70,5 @@ THE SOFTWARE.
 The word 'QR Code' is a registered trademark of DENSO WAVE INCORPORATED.
 `,
 );
-if (made) rmSync(made, { recursive: true, force: true });
+if (made) removeTreeSync(made);
 console.log(`${PACKAGE} ${VERSION} → ${out}`);

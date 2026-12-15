@@ -136,6 +136,11 @@ jobs:
           cache: npm
       - name: Install
         run: npm ci
+      - name: Check tree safety on Node and the packaged Electron runtime
+        run: |
+          node scripts/test.mjs test/tree-links.test.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/test.mjs test/ratchets.test.js --test-name-pattern="safe tree operations"
 
       # The memory engine's bundle downloads about 500 MB; it is kept between runs until the engine's pins change.
       - name: Memory engine bundle (kept between runs)

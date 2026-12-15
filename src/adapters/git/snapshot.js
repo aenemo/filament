@@ -7,6 +7,7 @@
 // A folder with no git, or no git on the machine, is answered in words — never thrown. The temporary index starts as
 // a copy of the repository's own where that is plain (HarnessV4_Worktrees_Plan W2), so git re-reads only the files
 // whose size or time moved: seconds, not minutes, on a big repository.
+import { removeTree } from "../../files/remove-tree.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -814,7 +815,7 @@ export async function snapshotTree(folder, { name, previous = null, message = ""
     if (ur.code !== 0) return none(`git update-ref failed: ${firstLine(ur.timedOut ? ur.error : ur.err || ur.out || ur.error)}`, ur.timedOut);
     return { ok: true, changed: true, ref, commit: ct.out, tree, repo, error: null, parent, at: ct.out, ...kept() };
   } finally {
-    if (!indexKept) await rm(tmp, { recursive: true, force: true }).catch(() => {});
+    if (!indexKept) await removeTree(tmp).catch(() => {});
   }
 }
 
@@ -858,7 +859,7 @@ export async function gitWithoutHooks(args, opts) {
   try {
     return await git(["-c", `core.hooksPath=${hooks}`, ...args], opts);
   } finally {
-    await rm(hooks, { recursive: true, force: true }).catch(() => {});
+    await removeTree(hooks).catch(() => {});
   }
 }
 
@@ -926,5 +927,5 @@ async function dropStaleRecordOf(repo, path) {
   } catch {
     return;
   }
-  for (const record of names.map((n) => join(records, n)).filter(stale)) await rm(record, { recursive: true, force: true }).catch(() => {});
+  for (const record of names.map((n) => join(records, n)).filter(stale)) await removeTree(record).catch(() => {});
 }

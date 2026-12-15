@@ -7,12 +7,12 @@
 // removal.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { goesWith, heldBack, parseWorktrees, putBack, readWorktree, removeWorktree, worktreesOf } from "../src/adapters/git/places.js";
+import { forksOf, goesWith, heldBack, markFork, parseWorktrees, putBack, readWorktree, removeFork, removeWorktree, worktreesOf } from "../src/adapters/git/places.js";
 import { taskWorktreePath } from "../src/adapters/git/worktree.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 
@@ -200,6 +200,100 @@ describe("a repository's worktrees, read", { skip: !hasGit && "git is not on PAT
 });
 
 describe("removing a worktree and putting it back", { skip: !hasGit && "git is not on PATH" }, () => {
+  /** @param {string} repo @param {string} path @param {boolean} [missing] */
+  async function listedFork(repo, path, missing = false) {
+    run(repo, ["worktree", "add", "--detach", "-q", path]);
+    assert.ok(markFork(path, { chain: "fork", commit: run(path, ["rev-parse", "HEAD"]) }));
+    if (missing) renameSync(path, path + "-held");
+    const list = await forksOf(repo);
+    assert.ok(list.ok);
+    assert.equal(list.forks.length, 1);
+    assert.equal(list.forks[0].missing, missing);
+    return list.forks[0];
+  }
+
+  test("a listed fork cannot authorize removing the worktree that took its place", async () => {
+    const base = fresh("filament-places-stale-");
+    const repo = repoIn(join(base, "repo"));
+    const path = join(base, "fork");
+    const fork = await listedFork(repo, path);
+    run(repo, ["worktree", "move", path, join(base, "original")]);
+    run(repo, ["worktree", "add", "--detach", "-q", path]);
+    writeFileSync(join(path, "mine"), "new checkout");
+    assert.equal((await removeFork(repo, fork)).ok, false);
+    assert.equal(readFileSync(join(path, "mine"), "utf8"), "new checkout");
+  });
+
+  test("a fork with a change after its snapshot stays, including its Git record", async () => {
+    const base = fresh("filament-places-edit-");
+    const repo = repoIn(join(base, "repo"));
+    const path = join(base, "fork");
+    const fork = await listedFork(repo, path);
+    const removed = await removeFork(repo, fork, { using: () => {
+      writeFileSync(join(path, "mine"), "unsaved");
+      return null;
+    } });
+    assert.equal(removed.ok, false);
+    assert.equal(readFileSync(join(path, "mine"), "utf8"), "unsaved");
+    assert.equal(run(path, ["rev-parse", "HEAD"]), fork.head);
+  });
+
+  test("a missing fork keeps the record if another chat marked it after listing", async () => {
+    const base = fresh("filament-places-mark-");
+    const repo = repoIn(join(base, "repo"));
+    const path = join(base, "fork");
+    const fork = await listedFork(repo, path, true);
+    assert.ok(markFork(path + "-held", { chain: "other", commit: run(repo, ["rev-parse", "HEAD"]) }));
+    assert.equal((await removeFork(repo, fork)).ok, false);
+    const list = await forksOf(repo);
+    assert.deepEqual(list.ok && list.forks.map(f => f.chain), ["other"]);
+  });
+
+  test("a missing fork's record keeps private submodule storage created after listing", async () => {
+    const base = fresh("filament-places-missing-");
+    const repo = repoIn(join(base, "repo"));
+    const path = join(base, "fork");
+    const fork = await listedFork(repo, path, true);
+    const record = run(path + "-held", ["rev-parse", "--absolute-git-dir"]);
+    const modules = join(record, "modules");
+    mkdirSync(modules);
+    writeFileSync(join(modules, "private"), "mine");
+    const removed = await removeFork(repo, fork);
+    assert.equal(removed.ok, false);
+    assert.equal(readFileSync(join(modules, "private"), "utf8"), "mine");
+  });
+
+  test("a folder substituted after the fork snapshot is never removed, even with the same .git file", async () => {
+    const base = fresh("filament-places-swap-");
+    const repo = repoIn(join(base, "repo"));
+    const path = join(base, "fork");
+    const fork = await listedFork(repo, path);
+    const removed = await removeFork(repo, fork, {
+      using: () => {
+        const dot = readFileSync(join(path, ".git"));
+        renameSync(path, join(base, "previous"));
+        mkdirSync(path);
+        writeFileSync(join(path, ".git"), dot);
+        writeFileSync(join(path, "mine"), "late");
+        return null;
+      },
+    });
+    assert.equal(removed.ok, false);
+    assert.equal(readFileSync(join(path, "mine"), "utf8"), "late");
+  });
+
+  test("a fork listed as missing is left alone if the checkout is back", async () => {
+    const base = fresh("filament-places-fork-");
+    const repo = repoIn(join(base, "repo"));
+    const path = join(base, "fork");
+    const fork = await listedFork(repo, path, true);
+    renameSync(path + "-held", path);
+    writeFileSync(join(path, ".env"), "keep");
+    const removed = await removeFork(repo, fork);
+    assert.equal(removed.ok, false);
+    assert.equal(readFileSync(join(path, ".env"), "utf8"), "keep");
+  });
+
   // (fails before: yes — git's own `worktree remove` follows the junction: on Windows it emptied the main folder's
   // node_modules in the probe of 10-16)
   test("the folder goes, git's record of it too, and a junction inside it is taken alone: what it points at stays (GWC-78)", async () => {

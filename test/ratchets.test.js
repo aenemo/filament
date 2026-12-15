@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from "
 import { execFileSync } from "node:child_process";
 import { join, relative, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURE = join(ROOT, "test", "fixtures", "ratchets.json");
@@ -158,11 +159,12 @@ describe("ratchets: duplicated helpers", () => {
 // server over HTTP, never by importing `http` / `app`). The composition root is imported by bin/ and tests only.
 const LAYER_RULES = {
   core: ["core"],
-  services: ["core", "services"],
-  adapters: ["core", "adapters"],
-  app: ["core", "services", "adapters", "app"],
-  http: ["core", "services", "adapters", "app", "http"],
-  cli: ["core", "services", "adapters", "app", "cli"],
+  files: ["core", "files"],
+  services: ["core", "files", "services"],
+  adapters: ["core", "files", "adapters"],
+  app: ["core", "files", "services", "adapters", "app"],
+  http: ["core", "files", "services", "adapters", "app", "http"],
+  cli: ["core", "files", "services", "adapters", "app", "cli"],
   ui: ["ui"],
 };
 const IMPURE_BUILTINS =
@@ -172,7 +174,7 @@ const importsOf = (text) =>
     ...text.matchAll(/^\s*(?:import|export)\s[^;]*?\sfrom\s+["']([^"']+)["']/gm),
     ...text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g),
   ].map((m) => m[1]);
-const layerOf = (f) => (f.match(/^src\/(core|services|adapters|app|http|cli|ui)\//) || [])[1] || null;
+const layerOf = (f) => (f.match(/^src\/(core|files|services|adapters|app|http|cli|ui)\//) || [])[1] || null;
 describe("ratchets: import direction", () => {
   test("nothing under src/ imports server.js (the composition root is imported by bin/ and tests only)", () => {
     const offenders = srcFiles.filter(
@@ -200,6 +202,76 @@ describe("ratchets: import direction", () => {
       }
     }
     assert.deepEqual(offenders, []);
+  });
+});
+
+/** @param {string} file @param {string} source */
+function unsafeTreeCalls(file, source) {
+  if (!/\b(?:rm|rmdir|cp)(?:Sync)?\b|worktree/.test(source)) return [];
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const aliases = new Map();
+  /** @type {string[]} */
+  const hits = [];
+  /** @param {ts.Node | undefined} node @returns {string} */
+  const word = (node) => {
+    if (!node) return "";
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) return node.text;
+    if (ts.isPropertyAccessExpression(node)) return word(node.name);
+    if (ts.isElementAccessExpression(node)) return word(node.argumentExpression);
+    if (ts.isParenthesizedExpression(node)) return word(node.expression);
+    return "";
+  };
+  /** @param {ts.Node} node @param {string} message */
+  const report = (node, message) => hits.push(file + ":" + (tree.getLineAndCharacterOfPosition(node.getStart()).line + 1) + " " + message);
+  /** @param {ts.Node} node */
+  function visit(node) {
+    if ((ts.isImportSpecifier(node) || ts.isBindingElement(node)) && node.propertyName) aliases.set(word(node.name), word(node.propertyName));
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const name = word(node.initializer);
+      if (name) aliases.set(node.name.text, aliases.get(name) ?? name);
+    }
+    if (ts.isCallExpression(node)) {
+      const called = word(node.expression);
+      const name = aliases.get(called) ?? called;
+      if (/^(?:rm|rmdir|cp)(?:Sync)?$/.test(name)) {
+        const options = node.arguments[name.startsWith("cp") ? 2 : 1];
+        const recursive = options && !ts.isFunctionExpression(options) && !ts.isArrowFunction(options) &&
+          (!ts.isObjectLiteralExpression(options) || options.properties.some(p => !p.name || ts.isComputedPropertyName(p.name) ||
+            (word(p.name) === "recursive" && (!ts.isPropertyAssignment(p) || p.initializer.kind !== ts.SyntaxKind.FalseKeyword))));
+        const emptyDir = file === "src/files/remove-tree.js" && name === "rmdirSync" && !options;
+        if (!emptyDir && (name === "rmSync" || name === "rmdirSync" || recursive)) report(node, name + " bypasses src/files");
+      }
+    }
+    if ((ts.isArrayLiteralExpression(node) && node.elements.some((e, i) => word(e) === "worktree" && word(node.elements[i + 1]) === "remove")) ||
+        (ts.isStringLiteralLike(node) && /\bgit\s+worktree\s+remove\b/.test(node.text))) {
+      const fn = ts.findAncestor(node, ts.isFunctionDeclaration);
+      if (file !== "src/adapters/git/places.js" || fn?.name?.text !== "removeWorktreeRecord") report(node, "Git may only remove a vacant worktree record");
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return hits;
+}
+
+describe("ratchets: safe tree operations", () => {
+  test("no synchronous rm, recursive removal or recursive copy outside the file helpers, and no Git removal of a checkout", () => {
+    const scripts = ["src", "desktop", "bin", "scripts"].flatMap(d => walk(join(ROOT, d))).map(rel)
+      .filter(f => /\.[cm]?js$/.test(f) && !f.startsWith("src/ui/harness/vendor/"));
+    assert.deepEqual(scripts.flatMap(f => unsafeTreeCalls(f, read(f))), []);
+  });
+
+  test("the guard sees multiline options, aliases, namespace calls and Git arguments", () => {
+    for (const call of [
+      'import { rmSync as drop } from "node:fs"; drop(path)',
+      'const { rmdirSync: empty } = require("fs"); empty(path)',
+      'fs.promises.rm(path,\n { force: true,\n recursive: true })',
+      'const erase = fs.rm; erase(path, opts)',
+      'fs["cpSync"](from, to, { recursive: true })',
+      'cp(from, to, { ...options })',
+      'git(["worktree",\n "remove", path])',
+      'exec("git worktree remove " + path)',
+    ]) assert.equal(unsafeTreeCalls("src/example.js", call).length, 1, call);
+    assert.deepEqual(unsafeTreeCalls("src/example.js", "await rm(path, { force: true }); cpSync(source, file); rmdir(dir)"), []);
   });
 });
 

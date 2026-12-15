@@ -24,6 +24,7 @@
 // A version past the catalogue's `updateHold` (a change of the agent Filament doesn't handle yet) is refused. An agent
 // that fails anywhere keeps the entry it had and says why; the set is written with the rest. The script ends with 0
 // only where every agent asked for was pinned and the set, as written, can go into a release.
+import { removeTree } from "../src/files/remove-tree.js";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,7 +33,6 @@ import { fileURLToPath } from "node:url";
 import { KNOWN_AGENTS, TESTED_ASSET, TESTED_MAX_BYTES } from "../src/core/catalogues.js";
 import { newerVersion } from "../src/core/util.js";
 import { resolveAgentCommand } from "../src/adapters/agents/agent-process.js";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { AGY_FEED_URL, AGY_ID, checkRelease, FEED_MAX_BYTES, feedTarget } from "../src/adapters/agents/agy-feed.js";
 import { createInstalls } from "../src/adapters/agents/installs.js";
 import { NPM_REGISTRY, newestRelease } from "../src/adapters/agents/npm-versions.js";

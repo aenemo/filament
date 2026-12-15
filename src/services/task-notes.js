@@ -6,7 +6,8 @@
 // Each graph keeps its own — a new graph whose ids repeat an old one's starts with nothing — and a deleted chat takes
 // its with it. One folder a task: `<dir>/<chat>/<graph's start>/<task, or _graph>/`, its `index.json` saying what it
 // holds, its notes in `notes/`, its files in `files/`. Every write is whole or not at all.
-import { constants, copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { removeFileSync, removeTreeSync } from "../files/remove-tree.js";
+import { constants, copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { toDisk } from "./on-disk.js";
 
@@ -147,7 +148,7 @@ export function createTaskNotes({ dir, now = Date.now, log = () => {} }) {
       writeFileSync(tmp, data, { flush: true });
       renameSync(tmp, path);
     } catch (e) {
-      rmSync(tmp, { force: true });
+      removeFileSync(tmp);
       throw e;
     }
   };
@@ -258,7 +259,7 @@ export function createTaskNotes({ dir, now = Date.now, log = () => {} }) {
       const over = overChain(chain, data.length, was?.bytes || 0);
       if (over) return { ok: false, error: over };
       mkdirSync(join(f, "files"), { recursive: true });
-      if (was && was.name !== kept) rmSync(join(f, "files", was.name), { force: true });
+      if (was && was.name !== kept) removeFileSync(join(f, "files", was.name));
       put(join(f, "files", kept), data);
       const row = { name: kept, bytes: data.length, at: now(), by };
       saveIndex(chain, f, { seq: ix.seq, notes: ix.notes, files: was ? ix.files.map((x) => (x === was ? row : x)) : [...ix.files, row] });
@@ -275,13 +276,13 @@ export function createTaskNotes({ dir, now = Date.now, log = () => {} }) {
       const ix = indexOf(f);
       const note = ix.notes.find((n) => same(n.title, key));
       if (note) {
-        rmSync(join(f, "notes", `${note.n}.md`), { force: true });
+        removeFileSync(join(f, "notes", `${note.n}.md`));
         saveIndex(chain, f, { ...ix, notes: ix.notes.filter((n) => n !== note) });
         return "note";
       }
       const file = ix.files.find((x) => x.name.toLowerCase() === titleOf(key).toLowerCase() || x.name.toLowerCase() === fileName(key).toLowerCase());
       if (file) {
-        rmSync(join(f, "files", file.name), { force: true });
+        removeFileSync(join(f, "files", file.name));
         saveIndex(chain, f, { ...ix, files: ix.files.filter((x) => x !== file) });
         return "file";
       }
@@ -358,7 +359,7 @@ export function createTaskNotes({ dir, now = Date.now, log = () => {} }) {
     drop(chain) {
       if (!dir || !SAFE.test(chain)) return;
       const root = join(dir, chain);
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
       for (const kept of [indexes, listed]) for (const f of kept.keys()) if (f.startsWith(root + sep)) kept.delete(f);
       totals.delete(chain);
     },

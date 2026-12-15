@@ -4,8 +4,9 @@
 // and its version — and takes it away as it stops. `filament status` and every command that asks the server reads it,
 // so a port picked at start (`--port 0`) or changed since is found, never guessed from the config. A file whose process
 // is gone (Filament was killed) is no Filament.
+import { removeFileSync } from "../files/remove-tree.js";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The file's name, in the data folder. */
@@ -22,7 +23,7 @@ export const writeWhole = (file, text) => {
     writeFileSync(part, text, { flush: true });
     renameSync(part, file);
   } catch {
-    rmSync(part, { force: true });
+    removeFileSync(part);
     writeFileSync(file, text, { flush: true });
   }
 };
@@ -59,7 +60,7 @@ export function writeListening(dataDir, o) {
 export function removeListening(dataDir, pid) {
   const now = readListening(dataDir, { alive: () => true });
   if (now && now.pid !== pid) return;
-  rmSync(join(dataDir, LISTENING_FILE), { force: true });
+  removeFileSync(join(dataDir, LISTENING_FILE));
 }
 
 /** Whether a process runs. @param {number} pid */
@@ -234,7 +235,7 @@ export function takeStartLock(dataDir, o = {}) {
 export async function takeLock(file, { pid = process.pid, alive = holderRuns, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), row } = {}) {
   const words = `${JSON.stringify(row || { pid, startedAt: now(), made: pid === process.pid ? ownMade() : undefined })}\n`;
   const release = () => {
-    if (lockOf(file)?.pid === pid) rmSync(file, { force: true });
+    if (lockOf(file)?.pid === pid) removeFileSync(file);
   };
   /** What is at `at`, read again a moment later where its words are not yet a lock's; null where nothing is. @param {string} at */
   const look = async (at) => {
@@ -264,12 +265,12 @@ export async function takeLock(file, { pid = process.pid, alive = holderRuns, no
         continue;
       }
       try {
-        if (readLock(file)?.text === text) rmSync(file, { force: true });
+        if (readLock(file)?.text === text) removeFileSync(file);
       } catch {}
       const gone = readLock(file)?.text !== text;
       for (let k = gone ? 0 : n; k <= n; k++)
         try {
-          rmSync(`${file}.${key}.${k}.claim`, { force: true });
+          removeFileSync(`${file}.${key}.${k}.claim`);
         } catch {}
       return gone;
     }

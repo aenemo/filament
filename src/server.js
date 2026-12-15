@@ -2,6 +2,7 @@
 // HTTP server: model endpoints (/v1/messages, /v1/chat/completions), admin API (/api/*) and the UI.
 // First, before any module that may start a program: on Windows a bare name is the PATH's, never a project folder's.
 import "./adapters/tools/own-programs.js";
+import { removeTree } from "./files/remove-tree.js";
 import http from "node:http";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -170,7 +171,6 @@ import { memoryTarget, modelsThatAnswer } from "./app/readiness.js";
 import { createFinish, createLeftSpend } from "./app/finish.js";
 import { flushWatcher, reapedWords, SHELLS_REAPED, watcherReports } from "./adapters/tools/shell.js";
 import { endsCarriedOut, keepEnding, KILL_MS } from "./adapters/tools/kill-tree.js";
-import { removeTree } from "./adapters/tools/remove-tree.js";
 import { makeHelperSoon, procTreeReports } from "./adapters/tools/proc-tree.js";
 import { comeBackKept, comeBackOf, disposeBackgroundShells, disposeSpills, endChatShells, envPassFrom, keepComeBack, keepUntold, onComeBackChange, onShellFailed, onShellWake, onShellsChange, onUntoldChange, onUntoldLost, runningShells, runningShellsOf, SHELLS_STOP_MS, shellsAttended, sweepSpills, tellLater, untoldOf, useWakeClock, wakeDue, wakes } from "./adapters/tools/hands.js";
 import { SYSTEM_WAKE_CLOCK } from "./adapters/tools/wake-clock.js";

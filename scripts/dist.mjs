@@ -14,12 +14,12 @@
 // copy inside the app is checked, and its server started once (`packedStarts`), and the files made from an app that
 // fails either are removed — nothing without its engine, or that does not start, is left in dist/. On a Mac it says last
 // whether the app is signed and notarized: an app that is neither opens only on the Mac that built it.
+import { removeTree } from "../src/files/remove-tree.js";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { appBundleRoot, checkBundle, elsewhere, isMain, targetOf, VENDOR_BUNDLES, wholeWords } from "./check-memory-bundle.mjs";
 import { buildFacts, withBuildFile } from "../desktop/lib/build-info.js";
 import { ptyHelpersRunnable } from "./pty-helper.mjs";

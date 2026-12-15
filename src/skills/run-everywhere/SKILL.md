@@ -60,8 +60,11 @@ command per machine with `machine` (and `cwd` where its clone is not the one lis
 machine without `machine`. Each command does it all, in that machine's shell: reach the commit in a worktree of its
 own, print it, run the check —
 `git fetch && git worktree add --detach "<folder>" <commit> && cd "<folder>" && git rev-parse --short HEAD`, followed
-by the project's install and its check. Once its output is read, one more command there in the clone takes the
-worktree away: `git worktree remove --force "<folder>"`.
+by the project's install and its check. After reading the output, return to the clone. Verify the temporary
+checkout belongs to this run and contains no work to keep. Move it aside to an unused sibling, then run
+`git worktree remove "<folder>"` only after the original path is absent. Git can delete files behind a junction.
+If Git refuses, put the folder back if its path is still free. On success remove the moved copy with a tool
+that unlinks junctions and symlinks without entering them. If in doubt, leave it and report its path.
 Each runs in this chat's permission mode there, as far as that machine lets this machine's agents (Auto only where it
 lets them work without asking); what it asks comes to the person here. In Filament's loop read each one's output as it
 ends (`bash_output`); a coding agent's `background_command` hands its result back whole as it ends.

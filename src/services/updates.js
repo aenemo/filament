@@ -7,8 +7,9 @@
 // desktop/lib/updates.js's; a server's build (`server`: the tarball scripts/dist-server.mjs makes for its machine, x64
 // or arm64, with the memory engine or without, by latest-server.yml or arm64's latest-server-arm64.yml) is updated by
 // `filament update` (src/cli/update.js). Plain Node.
+import { removeFileSync, removeTreeSync } from "../files/remove-tree.js";
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { basename, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -190,6 +191,7 @@ const writing = new Set();
  */
 export async function fetchInstaller(update, dir, { fetchImpl = fetch, signal, onProgress } = {}) {
   mkdirSync(dir, { recursive: true });
+  if (!lstatSync(dir).isDirectory()) throw new Error("The update folder is a link.");
   const file = join(dir, update.name);
   if (!existsSync(file) || (await shaOfFile(file)) !== update.sha512) {
     const part = `${file}.${randomBytes(6).toString("hex")}.part`;
@@ -211,19 +213,20 @@ export async function fetchInstaller(update, dir, { fetchImpl = fetch, signal, o
       try {
         await pipeline(Readable.fromWeb(/** @type {any} */ (r.body)), through, createWriteStream(part, { flags: "wx", flush: true }));
       } catch (e) {
-        rmSync(part, { force: true });
+        removeFileSync(part);
         throw e;
       }
       if (hash.digest("base64") !== update.sha512) {
-        rmSync(part, { force: true });
+        removeFileSync(part);
         throw new Error(`the download of Filament ${update.version} does not match the SHA-512 its release gives: it was not kept`);
       }
-      rmSync(file, { force: true });
+      removeFileSync(file);
       renameSync(part, file);
     } finally {
       writing.delete(part);
     }
   }
-  for (const n of readdirSync(dir)) if (n !== update.name && !writing.has(join(dir, n))) rmSync(join(dir, n), { recursive: true, force: true });
+  if (!lstatSync(dir).isDirectory()) throw new Error("The update folder changed during download.");
+  for (const n of readdirSync(dir)) if (n !== update.name && !writing.has(join(dir, n))) removeTreeSync(join(dir, n));
   return file;
 }

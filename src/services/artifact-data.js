@@ -8,7 +8,8 @@
 // read is said in words, never thrown over (AFC-96). One process writes the data folder, and its writes here are
 // synchronous, so two changes at once are one after the other. A collection keeps 64 MB at most, and an artifact's
 // collections 256 MB together.
-import { mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { removeFileSync } from "../files/remove-tree.js";
+import { mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { keptReads } from "./kept-reads.js";
@@ -175,7 +176,7 @@ export function createArtifactData({ store, log = () => {}, onChange = () => {},
       renameSync(tmp, file);
       collectionsKept.forget(file);
     } catch (e) {
-      rmSync(tmp, { force: true });
+      removeFileSync(tmp);
       throw e;
     }
   };

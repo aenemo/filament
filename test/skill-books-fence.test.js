@@ -56,6 +56,39 @@ describe("a skill's books, by the library", () => {
   };
   const victimStands = () => assert.equal(readFileSync(join(victim, "keep.txt"), "utf8"), "kept", "the folder outside and its file are still there");
 
+  test("a references link to a different directory inside the skill cannot redirect an add or remove", async () => {
+    const dir = await skillWithGuide("internal");
+    const other = join(dir, "other");
+    mkdirSync(join(other, "guide"), { recursive: true });
+    writeFileSync(join(other, "guide", "keep"), "mine");
+    rmSync(join(dir, "references"), { recursive: true });
+    symlinkSync(other, join(dir, "references"), "junction");
+    await assert.rejects(lib.remove(dir, "internal", "guide"), /link/);
+    const result = await lib.add(dir, "internal", { paths: [join(root, "rules.md")] });
+    assert.match(result.skipped[0].why, /link/);
+    assert.deepEqual(readdirSync(other), ["guide"]);
+    assert.equal(readFileSync(join(other, "guide", "keep"), "utf8"), "mine");
+  });
+
+  test("an upload never stages a book through a linked library", async () => {
+    const dir = join(root, "made", "redirected");
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(victim, join(dir, ".library"), "junction");
+    const before = readdirSync(victim);
+    const files = [{ name: "one.md", data: Buffer.from("test").toString("base64") }];
+    await assert.rejects(lib.add(dir, "redirected", { files }), /link/);
+    assert.deepEqual(readdirSync(victim), before);
+  });
+
+  test("importing a linked folder does not walk its target", async () => {
+    const dir = await skillWithGuide("source");
+    const alias = join(root, "alias");
+    symlinkSync(victim, alias, "junction");
+    const result = await lib.add(dir, "source", { paths: [alias] });
+    assert.deepEqual(result.added, []);
+    assert.match(result.skipped[0].why, /link/);
+  });
+
   before(() => {
     root = mkdtempSync(join(tmpdir(), "filament-books-fence-"));
     victim = join(root, "victim");

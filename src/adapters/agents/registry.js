@@ -6,7 +6,8 @@
 // entry (https links only; ids, versions, arguments and environment as plain text) and an entry that fails is left out,
 // the log saying why. The copy is kept in the data folder with each agent's icon, checked too: an SVG with no script,
 // no event attribute and no outside reference, which Filament serves under a policy that runs nothing.
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { removeFileSync } from "../../files/remove-tree.js";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getHttps } from "../../core/https-only.js";
 
@@ -271,7 +272,7 @@ export function createRegistry({ dir, fetch: get = globalThis.fetch, log = () =>
     });
     await Promise.all(runners);
     const listed = new Set(agents.map((a) => `${a.id}.svg`));
-    for (const f of readdirSync(icons)) if (!listed.has(f)) rmSync(join(icons, f), { force: true });
+    for (const f of readdirSync(icons)) if (!listed.has(f)) removeFileSync(join(icons, f));
   }
 
   /** Read the registry again; the copy stays as it was when it can't be read, and why is said until a read works. */

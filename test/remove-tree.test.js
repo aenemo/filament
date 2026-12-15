@@ -1,8 +1,9 @@
 // @ts-check
-// A folder deleted with its tries bounded (adapters/tools/remove-tree.js), the start's sweep of the agents' folders
+// A folder deleted with its tries bounded (files/remove-tree.js), the start's sweep of the agents' folders
 // trying each once, and nothing in src/ or scripts/ handing Node's own retries to a recursive rm, which tries each
 // folder of the tree again inside each try. A file a running program holds is one Windows refuses to delete; elsewhere
 // a running program's file goes, so the held cases run on Windows alone.
+import { removeTree } from "../src/files/remove-tree.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -10,7 +11,6 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { createInstalls } from "../src/adapters/agents/installs.js";
 import { removeDirs, until } from "./helpers/wait.js";
 
@@ -134,7 +134,7 @@ test("nothing in src/, scripts/ or test/ hands Node's own retries to a recursive
   assert.deepEqual(offenders, []);
 });
 
-// (fails before: yes — the services removed their folders with Node's retries themselves; services import no adapter,
+// (fails before: yes — the services removed their folders with Node's retries themselves,
 // so server.js hands them remove-tree.js, and one it stopped handing would leave them a single try)
 test("server.js hands the bounded removal to the services that delete folders", () => {
   const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");

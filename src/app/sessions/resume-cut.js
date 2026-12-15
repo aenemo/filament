@@ -10,7 +10,8 @@
 // A clean stop (TG2-D85) refuses every new model call while it drains, its own turns' included: a turn between rounds
 // fails on that refusal instead of being cut. So the stop notes the chats whose turn runs (`noteRunningAtStop`), and the
 // next start goes on with each one's newest turn that has no reply (`takeRunningAtStop`, `stoppedTurns`).
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { removeFileSync } from "../../files/remove-tree.js";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { byOfTurn } from "../../core/turn-by.js";
 
@@ -72,7 +73,7 @@ export const RUNNING_AT_STOP = "running-at-stop.json";
  */
 export function noteRunningAtStop(dataDir, chains, at = Date.now()) {
   const file = join(dataDir, RUNNING_AT_STOP);
-  if (!chains.length) return rmSync(file, { force: true });
+  if (!chains.length) return removeFileSync(file);
   // On the disk before it takes its name: a machine switched off right after the stop still finds the note whole (x92).
   writeFileSync(`${file}.tmp`, JSON.stringify({ at, chains }), { flush: true });
   renameSync(`${file}.tmp`, file);
@@ -91,7 +92,7 @@ export function takeRunningAtStop(dataDir) {
   } catch {
     return null;
   }
-  rmSync(file, { force: true });
+  removeFileSync(file);
   try {
     const j = JSON.parse(text);
     return Array.isArray(j?.chains) ? { at: Number(j.at) || 0, chains: j.chains.map(String) } : null;

@@ -2,7 +2,8 @@
 // The desktop app's server writes to `<dataDir>\desktop\server.log` what it would print to a terminal, with the app's
 // own lines among them (HarnessV3-Native NA2): kept to a few megabytes, the older half moved to `server.log.1`. Plain
 // Node (NA-D13).
-import { appendFileSync, closeSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync } from "node:fs";
+import { removeFileSync } from "../../src/files/remove-tree.js";
+import { appendFileSync, closeSync, mkdirSync, openSync, readSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 
 /** Past this the log starts again, the old one kept beside it once. */
@@ -42,7 +43,7 @@ export function createLog(file, { max = LOG_MAX_BYTES, now = () => new Date(), b
       }
       const bytes = Buffer.byteLength(text);
       if (size + bytes > max && size > 0) {
-        rmSync(`${file}.1`, { force: true });
+        removeFileSync(`${file}.1`);
         renameSync(file, `${file}.1`);
         size = 0;
       }

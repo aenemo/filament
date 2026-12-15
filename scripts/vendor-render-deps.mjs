@@ -2,8 +2,9 @@
 // Reproducibly builds the harness's vendored renderer dependencies (all MIT/Apache-2.0 — the owner's dependency rule,
 // 2026-09-22): the curated shiki bundle, the headless @pierre/diffs core, KaTeX's dist (js + css + woff2 fonts) and
 // mermaid's single-file dist. Run with `node scripts/vendor-render-deps.mjs` after bumping the devDependencies; the vendor folder is committed, the served page never reads node_modules.
+import { removeTreeSync } from "../src/files/remove-tree.js";
 import { build } from "esbuild";
-import { cpSync, mkdirSync, rmSync, writeFileSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -97,7 +98,7 @@ const pierre = await build({
 licences("pierre", packagesIn(pierre.metafile), "@pierre/diffs", [["The grammars", GRAMMAR_LICENCES]]);
 
 // 3. KaTeX: dist as shipped (js, css, woff2 fonts — the css references the fonts relatively).
-rmSync(vendor("katex"), { recursive: true, force: true });
+removeTreeSync(vendor("katex"));
 mkdirSync(vendor("katex/fonts"), { recursive: true });
 const katexDist = join(root, "node_modules", "katex", "dist");
 cpSync(join(katexDist, "katex.min.js"), vendor("katex/katex.min.js"));
@@ -107,7 +108,7 @@ licences("katex", [join(root, "node_modules", "katex")], "katex", [["KaTeX's fon
 
 // 4. mermaid: the complete ESM build bundled to one file (the shipped dist lazy-loads its diagram chunks, so a
 //    copied file cannot be import()ed whole); the page imports it only when a mermaid fence appears.
-rmSync(vendor("mermaid"), { recursive: true, force: true });
+removeTreeSync(vendor("mermaid"));
 mkdirSync(vendor("mermaid"), { recursive: true });
 const mermaid = await build({
   entryPoints: [here("mermaid-entry.mjs")],

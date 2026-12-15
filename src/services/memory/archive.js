@@ -4,9 +4,10 @@
 // is stored once by content hash, AES-256-GCM encrypted at rest when a key is given. A plaintext FTS5 copy of user
 // inputs and final answers (capped) serves session search. Also home to compaction summaries, links between rows,
 // the learned-item index and the injection log. Schema and API: docs/memory-architecture.md §5 and §5.1.
+import { removeFileSync } from "../../files/remove-tree.js";
 import * as sqlite from "node:sqlite";
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -1610,7 +1611,7 @@ export class Archive {
         this.db.exec("ROLLBACK");
       } catch {}
       this.db.close();
-      if (copy) rmSync(copy, { force: true });
+      if (copy) removeFileSync(copy);
       throw new Error(`${file} is archive version ${found}, and its upgrade to version ${at + 1} failed (${e?.message || e}): nothing of it was kept, and the file is as it was. ${startOverWords()}`);
     }
     return copy;
@@ -6103,7 +6104,7 @@ export class Archive {
     if (typeof sqlite.backup === "function") await sqlite.backup(this.db, file);
     else if (typeof (/** @type {any} */ (this.db)).backup === "function") await (/** @type {any} */ (this.db)).backup(file);
     else {
-      rmSync(file, { force: true });
+      removeFileSync(file);
       this.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
     }
     return { file, bytes: statSync(file).size };

@@ -9,7 +9,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { spawn as realSpawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, statSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, basename } from "node:path";
 import { engineDir, engineState, installEngine, downloadEngine, uninstallEngine, sidecarEnv, uvAsset, readBundle, bundleDamage, DEFAULT_VERSION } from "../src/memory-install.js";
@@ -400,6 +400,20 @@ test("installEngine from a bundle: no network; uv placed from it, Python from it
 // (fails before: yes — the owner's Mac of 11-08: "Didn't install: EACCES, Permission denied '…/snapshots/faf4aa…'". The
 // Mac app carries the Hub's big files read-only (model_optimized.onnx and tokenizer.json -r--r--r--); the copy kept that,
 // and the next release's install, replacing the engine, could not write over it.)
+test("installEngine leaves other files alone when the cache parent is linked", async () => {
+  const dataDir = tmp(), root = tmp();
+  try {
+    buildBundle(root);
+    const target = join(dataDir, "outside");
+    mkdirSync(join(target, "fastembed"), { recursive: true });
+    writeFileSync(join(target, "fastembed", "keep"), "mine");
+    mkdirSync(engineDir(dataDir), { recursive: true });
+    symlinkSync(target, join(engineDir(dataDir), "cache"), "junction");
+    await assert.rejects(installEngine({ dataDir, bundle: root, spawnImpl: fakeSpawn(dataDir, []) }), /link/);
+    assert.equal(readFileSync(join(target, "fastembed", "keep"), "utf8"), "mine");
+  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("installEngine from a bundle whose model is read-only: the copy is left writable, and a later install replaces it and what the old one left", async () => {
   const dataDir = tmp(), root = tmp();
   try {

@@ -11,7 +11,8 @@
 // of the person's allows THREAD_LIMITS.perMessage starts, counted on the chat it was written in: a thread they never
 // wrote in starts on its lead's; a routine's run, a chat of another machine's agents, a team's, and a sub-agent start
 // none.
-import { mkdirSync, rmdirSync, statSync } from "node:fs";
+import { removeEmptyDirSync } from "../files/remove-tree.js";
+import { mkdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { commonOf } from "../adapters/git/worktree-records.js";
 import { normalizeCwd } from "../core/project-id.js";
@@ -333,7 +334,7 @@ export function createThreads(deps) {
     }
     for (const dir of made.dirs)
       try {
-        rmdirSync(dir);
+        removeEmptyDirSync(dir);
       } catch (/** @type {any} */ e) {
         if (e?.code === "ENOENT") continue;
         log("info", `threads: ${dir}, made for a thread that did not start, stays (${e?.code === "ENOTEMPTY" || e?.code === "EEXIST" ? "something is in it" : e?.code || e?.message || e})`);

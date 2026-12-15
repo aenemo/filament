@@ -1,8 +1,9 @@
 // @ts-check
 // An existing Mnemosyne database (a Hermes install, a backup, any path) → a consistent copy into
 // <memory folder>/mnemosyne/mnemosyne.db. Memories, not chats: the one import that is no source of sessions.
+import { removeFileSync } from "../../../files/remove-tree.js";
 import * as sqlite from "node:sqlite";
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expandHome, isFile, noop } from "./sink.js";
 
@@ -40,7 +41,7 @@ export async function importMnemosyneDb({
   mkdirSync(dir, { recursive: true });
   const copy = `${dest}.importing`;
   const copyFiles = [copy, `${copy}-wal`, `${copy}-shm`, `${copy}-journal`];
-  for (const f of copyFiles) rmSync(f, { force: true });
+  for (const f of copyFiles) removeFileSync(f);
   onProgress({ step: "mnemosyne", message: "opening source", percent: 0 });
   // A database inside WSL (\\wsl.localhost\<distro>\...) cannot be locked from Windows ("database is locked" over
   // the 9P share), so the consistent copy is taken by SQLite inside that distro and handed over through /mnt.
@@ -83,12 +84,12 @@ export async function importMnemosyneDb({
       }
     }
     read = readBack(copy);
-    for (const f of [`${dest}-wal`, `${dest}-shm`, `${dest}-journal`]) rmSync(f, { force: true });
+    for (const f of [`${dest}-wal`, `${dest}-shm`, `${dest}-journal`]) removeFileSync(f);
     renameSync(copy, dest);
   } catch (e) {
     for (const f of copyFiles)
       try {
-        rmSync(f, { force: true });
+        removeFileSync(f);
       } catch {}
     throw e;
   }

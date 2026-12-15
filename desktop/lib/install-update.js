@@ -7,9 +7,10 @@
 // its path kept, and the app starts again from it. A deb: the system's password prompt (pkexec) installs it with apt,
 // and the app starts again; a prompt the person dismisses installs nothing, and the app keeps running. Plain Node
 // (NA-D13): Electron's autoUpdater and app come in from main.js.
+import { removeFileSync } from "../../src/files/remove-tree.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, createReadStream, renameSync, rmSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, createReadStream, renameSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename } from "node:path";
 import { toDisk } from "../../src/services/on-disk.js";
@@ -78,7 +79,7 @@ export async function readySquirrel({ autoUpdater, zip, log = () => {}, timeoutM
  * @param {{ copy?: typeof copyFileSync, chmod?: typeof chmodSync, sync?: (p: string) => void, rename?: typeof renameSync, remove?: (p: string) => void }} [fs]
  * @returns {{ ok: true } | { ok: false, why: string }}
  */
-export function replaceAppImage(from, to, { copy = copyFileSync, chmod = chmodSync, sync = toDisk, rename = renameSync, remove = (p) => rmSync(p, { force: true }) } = {}) {
+export function replaceAppImage(from, to, { copy = copyFileSync, chmod = chmodSync, sync = toDisk, rename = renameSync, remove = removeFileSync } = {}) {
   const next = `${to}.new`;
   try {
     copy(from, next);

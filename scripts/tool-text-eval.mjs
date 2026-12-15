@@ -12,6 +12,7 @@
 //
 // The providers are read from the data folder's config (the installed app's by default), read only, as the memory task
 // eval reads them (memory-task-eval.mjs `providersFor`). The report goes to evals/tools/results.
+import { removeTree } from "../src/files/remove-tree.js";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,7 +22,6 @@ import { fileURLToPath } from "node:url";
 import { normalizeConfig, appDataDir } from "../src/services/config/store.js";
 import { loadKey, openConfig } from "../src/services/config/secrets.js";
 import { AGENT_ENV_SCRUB } from "../src/adapters/agents/agent-process.js";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { bootFilament, providersFor, parseArgs, totalTokens, TOOLS_OFF } from "./memory-task-eval.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

@@ -12,9 +12,10 @@
 // out — and the overlay stays, parked, for its next question. What only a checkout can do (a command, a language server,
 // a hook) moves it to a worktree at the same place first: its work captured, the overlay set aside, a copy taken at the
 // capture, what git ignores in the overlay copied in (`promotePatch`). Launching one costs a ref and a folder.
+import { removeFileSync, removeTree, removeTreeSync } from "../../files/remove-tree.js";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync, copyFileSync } from "node:fs";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { firstLine, git, repoOf, repoPlaceOf, snapshotTree } from "./snapshot.js";
@@ -145,7 +146,7 @@ function writeRecord(home, id, rec) {
   renameSync(tmp, file);
 }
 /** @param {string} home @param {string} id */
-const dropRecord = (home, id) => rmSync(recordFile(home, id), { force: true });
+const dropRecord = (home, id) => removeFileSync(recordFile(home, id));
 /** @param {PatchWorkspace} ws */
 const homeOf = (ws) => dirname(ws.dest);
 /** @param {PatchWorkspace} ws */
@@ -281,7 +282,7 @@ export async function copyUpMany(ws, rels, entries, { signal = null } = {}) {
     return up;
   } finally {
     try {
-      rmSync(tmp, { recursive: true, force: true });
+      removeTreeSync(tmp);
     } catch {}
   }
 }
@@ -411,7 +412,7 @@ export async function revivePatch(folder, { id, base, head, allowed = () => true
   const holds = !!rec && rec.captured === head && existsSync(dest);
   if (!holds) {
     try {
-      await rm(dest, { recursive: true, force: true });
+      await removeTree(dest);
     } catch (/** @type {any} */ e) {
       return { ok: false, error: `its workspace could not be emptied (${firstLine(e?.message)})` };
     }
@@ -462,7 +463,7 @@ async function treeOf(ws, { signal = null } = {}) {
     return { ok: false, error: firstLine(e?.message || String(e)) };
   } finally {
     try {
-      rmSync(tmp, { recursive: true, force: true });
+      removeTreeSync(tmp);
     } catch {}
   }
 }
@@ -654,7 +655,7 @@ export function promotePatch(ws, folder, { id, previous = null, base = ws.base, 
     await copyInto(moving, took.wt.dest);
     inUse.delete(useKey(ws.dest));
     dropRecord(home, id);
-    await rm(moving, { recursive: true, force: true }).catch(() => {});
+    await removeTree(moving).catch(() => {});
     return { ok: true, wt: took.wt, head: cap.head, files: cap.files };
   });
 }
@@ -672,7 +673,7 @@ async function settleMove(repo, home, id, { made = true } = {}) {
   if (made && existsSync(join(dest, ".git"))) {
     await copyInto(moving, dest);
     dropRecord(home, id);
-    await rm(moving, { recursive: true, force: true }).catch(() => {});
+    await removeTree(moving).catch(() => {});
     return "moved";
   }
   if (existsSync(dest)) await forgetTaskWorktree(repo, dest);
@@ -730,7 +731,7 @@ const lfsPointerAt = (p) => {
  */
 export async function dropPatch(ws) {
   inUse.delete(useKey(ws.dest));
-  await rm(ws.dest, { recursive: true, force: true });
+  await removeTree(ws.dest);
   dropRecord(homeOf(ws), idOf(ws));
 }
 
@@ -802,7 +803,7 @@ export async function letGoPatch(repo, home, id) {
     if (!kept.ok) return { ok: false, error: `its work could not be kept on its refs (${kept.error})` };
   }
   try {
-    await rm(dest, { recursive: true, force: true });
+    await removeTree(dest);
   } catch (/** @type {any} */ e) {
     return { ok: false, error: `its folder could not be removed (${firstLine(e?.message)})` };
   }

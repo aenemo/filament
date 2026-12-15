@@ -17,7 +17,8 @@
 // only while someone is (the owner's of 10-30). Where nothing says who, someone signed in is kept as that, and a sign-in
 // or a sign-out that ended well is the word where nothing else can tell (the owner's of 11-11: Antigravity's row read
 // as not signed in after each sign-in that worked).
-import { existsSync, mkdirSync, rmdirSync } from "node:fs";
+import { removeEmptyDirSync, removeTree } from "../files/remove-tree.js";
+import { existsSync, mkdirSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
@@ -27,7 +28,6 @@ import { placeAgentRoute, withoutUpstreams } from "../core/routing.js";
 import { accountIsOff, isAgentUpstream } from "../core/schema.js";
 import { providerForBaseUrl, providersOfKeyVar } from "../core/providers.js";
 import { agentEnv, resolveAgentCommand } from "../adapters/agents/agent-process.js";
-import { removeTree } from "../adapters/tools/remove-tree.js";
 import { SECRET_ENV_RE, isSealed } from "../services/config/secrets.js";
 import { changeConfig, failure } from "./config-change.js";
 
@@ -357,7 +357,7 @@ export function createAgentLogins({ config, destinationFor, terminal, accounts, 
       changeConfig(config, next);
     } catch (error) {
       if (workers && !upstreamOf(id)) {
-        try { rmdirSync(home); } catch { /* Keep anything written meanwhile. */ }
+        try { removeEmptyDirSync(home); } catch { /* Keep anything written meanwhile. */ }
       }
       throw error;
     }

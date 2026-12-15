@@ -10,7 +10,8 @@
 // (changes.js `during`); one outside any repository has no snapshot to come back from. Before anything moves, each
 // place is snapshotted under a ref and every file's old content is read: a write that fails then puts back what had
 // moved, and the answer says nothing did.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { removeFileSync } from "../../files/remove-tree.js";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ownChangesOf } from "../../adapters/git/changes.js";
 import { OWN_CONFIG, baseEnv, git, gitProgram, snapshotTree } from "../../adapters/git/snapshot.js";
@@ -238,7 +239,7 @@ async function putAs(spots, undo, stage) {
   for (const w of writes) {
     try {
       if (w.data == null) {
-        if (existsSync(w.abs) && !lstatSync(w.abs).isDirectory()) rmSync(w.abs, { force: true });
+        if (existsSync(w.abs) && !lstatSync(w.abs).isDirectory()) removeFileSync(w.abs);
       } else {
         mkdirSync(dirname(w.abs), { recursive: true });
         writeFileSync(w.abs, w.data);

@@ -7,7 +7,8 @@
 // fallback on a machine without Git for Windows. The `powershell` tool runs PowerShell (pwsh when it is on the PATH,
 // else Windows PowerShell 5.1) for what is PowerShell's on Windows: processes, services, the registry, .NET.
 // Elsewhere `bash` is /bin/bash, or /bin/sh where there is none.
-import { readFileSync, statSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { removeFileSync } from "../../files/remove-tree.js";
+import { readFileSync, statSync, writeFileSync, utimesSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { win32, join } from "node:path";
@@ -472,7 +473,7 @@ export function reapedWords(file) {
     return null;
   } finally {
     try {
-      rmSync(file, { force: true });
+      removeFileSync(file);
     } catch {}
   }
   const n = Number(r?.commands) || 0;
@@ -552,7 +553,7 @@ export function startCommand(shell, command, { cwd, env, platform = process.plat
   const removeScript = () => {
     if (scriptFile)
       try {
-        rmSync(scriptFile, { force: true });
+        removeFileSync(scriptFile);
       } catch {}
   };
   // Its owner's alone (pwsh runs on Linux too, whose temp folder is every account's): the script is the command.
@@ -759,7 +760,7 @@ const sinceFile = (since) => {
     return file;
   } catch {
     try {
-      rmSync(file, { force: true });
+      removeFileSync(file);
     } catch {}
     return "";
   }
@@ -791,7 +792,7 @@ export const stopTagged = (tag, gitBash, until, quietMs = SCAN_QUIET_MS, named, 
       clearTimeout(timer);
       if (age)
         try {
-          rmSync(age, { force: true });
+          removeFileSync(age);
         } catch {}
       const lines = out.split(/\s+/).filter(Boolean);
       const seen = lines.filter((w) => w !== "end" && !w.startsWith("."));

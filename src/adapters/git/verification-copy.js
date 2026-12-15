@@ -1,5 +1,6 @@
 // @ts-check
 // Disposable workers can verify a folder before it has a Git history.
+import { removeTree } from "../../files/remove-tree.js";
 import { constants, realpath as byLinks } from "node:fs";
 import { promisify } from "node:util";
 import { setImmediate as breathe } from "node:timers/promises";
@@ -8,7 +9,6 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fewAtOnce } from "../../core/at-once.js";
 import { credentialFolderOf, privateKeyIn, secretFileOf } from "../../core/secret-files.js";
-import { removeTree } from "../tools/remove-tree.js";
 import { git } from "./snapshot.js";
 import { DEPENDENCY_DIRS, gitBytes, linkDependencies } from "./worktree.js";
 

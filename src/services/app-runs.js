@@ -4,8 +4,8 @@
 // `<dataDir>/app-runs/<name>/<id>.json` — written as it starts, every few seconds while it says something, and as it
 // ends —, the newest `kept` of each kept and the older ones removed. A run still going when Filament stopped is read
 // back stopped, in words that say so, with what it said until then.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { removeFileSync, removeTree as removeOnce } from "../files/remove-tree.js";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isArtifactName } from "../core/artifacts.js";
 
@@ -25,10 +25,10 @@ const isRun = (j) =>
  * @param {{ dir: string | null, kept: number, log?: (level: string, msg: string) => void, now?: () => number,
  *   removeTree?: (path: string, o?: { tries?: number, delayMs?: number }) => Promise<void> }} o
  *   `dir`: where the runs are kept (none: kept nowhere, as the tests' runners are); `kept`: how many of each one's newest;
- *   `removeTree`: how a folder is deleted, tried again while a file in it is held (server.js gives adapters' own; one
+ *   `removeTree`: how a folder is deleted, tried again while a file in it is held (server.js gives files/remove-tree.js, one
  *   try where none is given)
  */
-export function createAppRuns({ dir, kept, log = () => {}, now = () => Date.now(), removeTree = (p) => rm(p, { recursive: true, force: true }) }) {
+export function createAppRuns({ dir, kept, log = () => {}, now = () => Date.now(), removeTree = (p) => removeOnce(p) }) {
   /** @param {string} name */
   const folderOf = (name) => join(/** @type {string} */ (dir), name);
   /** A run's file written whole (tmp, then rename); its folder. @param {string} name @param {{ at: number, run: Job }} kept */
@@ -62,7 +62,7 @@ export function createAppRuns({ dir, kept, log = () => {}, now = () => Date.now(
             // A write a stop cut between its tmp and its rename leaves the tmp: no one writes it now (found reviewing
             // the Space work: they stayed for good).
             if (/^j[0-9a-z]{1,40}\.json\.\d+\.tmp$/.test(f) && !f.endsWith(`.${process.pid}.tmp`)) {
-              rmSync(join(folderOf(name), f), { force: true });
+              removeFileSync(join(folderOf(name), f));
               continue;
             }
             if (!f.endsWith(".json") || !RUN_ID.test(f.slice(0, -5))) continue;
@@ -103,7 +103,7 @@ export function createAppRuns({ dir, kept, log = () => {}, now = () => Date.now(
       try {
         const home = write(name, { at: now(), run });
         const stays = new Set(keep.map((id) => `${id}.json`));
-        for (const f of readdirSync(home)) if (f.endsWith(".json") && !stays.has(f)) rmSync(join(home, f), { force: true });
+        for (const f of readdirSync(home)) if (f.endsWith(".json") && !stays.has(f)) removeFileSync(join(home, f));
       } catch (/** @type {any} */ e) {
         log("warn", `app runs: ${name}'s run ${run.id} could not be kept (${e?.message || e}); it shows until Filament stops`);
       }

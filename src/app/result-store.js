@@ -7,6 +7,7 @@
 // them by that conversation's key alone (a fork's by its own and its parents', sessions/recall.js). Past a
 // conversation's share the oldest go first. At start, and every few hours, folders
 // untouched past their idle time go, then the oldest past the whole share.
+import { removeTree } from "../files/remove-tree.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync, utimesSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -220,7 +221,7 @@ export function createResultStore({ dir, perKey = RESULTS_PER_KEY_BYTES, total =
           folderBytes.set(folder, files.reduce((n, x) => n + x.bytes, 0));
           return files;
         }
-        await rm(folder, { recursive: true, force: true }).catch((e) => log("warn", `[results] ${folder} could not be swept: ${e?.message || e}`));
+        await removeTree(folder).catch((e) => log("warn", `[results] ${folder} could not be swept: ${e?.message || e}`));
         folderBytes.delete(folder);
         newest.delete(folder);
         if (lastRead && dirname(lastRead.path) === folder) clearLastRead();

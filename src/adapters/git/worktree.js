@@ -19,8 +19,10 @@
 // to the folder before — its work waiting again (HarnessV3-TaskGraph-v2 TG2-D55). A command task's lanes are such
 // worktrees too, each going back to its snapshot between two items (V2-3). No git, no repository: answered in words,
 // never thrown.
+import { checkParent, physical } from "../../files/plain-path.js";
+import { removeFileSync, removeTree, removeTreeSync } from "../../files/remove-tree.js";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { lstat, readFile, realpath, rm, stat } from "node:fs/promises";
 import { availableParallelism, homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -148,6 +150,17 @@ const realOr = (p) => {
     return resolve(p);
   }
 };
+/** A copy can rewrite its own .git file. The record has to point back at the same path.
+ * @param {string} record @param {string} dest */
+function namesCopy(record, dest) {
+  try {
+    const file = join(record, "gitdir");
+    return lstatSync(record).isDirectory() && lstatSync(file).isFile() &&
+      samePath(physical(resolve(record, readFileSync(file, "utf8").trim())), physical(join(dest, ".git")));
+  } catch {
+    return false;
+  }
+}
 /**
  * Git's record of a copy, as its `.git` file names it — only one among the repository's records of worktrees, beside
  * the copies' home: a `.git` file that names anything else is never read as one, nor written to or removed. Null where
@@ -156,9 +169,10 @@ const realOr = (p) => {
  */
 function gitDirOf(dest) {
   try {
+    if (!lstatSync(dest).isDirectory() || !lstatSync(join(dest, ".git")).isFile()) return null;
     const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(join(dest, ".git"), "utf8"));
     const record = m ? resolve(dest, m[1]) : null;
-    return record && sameFolder(dirname(record), join(dirname(dirname(dest)), "worktrees")) ? record : null;
+    return record && sameFolder(dirname(record), join(dirname(dirname(dest)), "worktrees")) && namesCopy(record, dest) ? record : null;
   } catch {
     return null;
   }
@@ -176,22 +190,30 @@ async function recordOf(repo, dest) {
   const home = common ? join(common, "worktrees") : "";
   if (!home || !isDir(home)) return null;
   for (const n of readdirSync(home)) {
-    try {
-      if (samePath(resolve(home, n, readFileSync(join(home, n, "gitdir"), "utf8").trim()), join(dest, ".git"))) return join(home, n);
-    } catch {}
+    const record = join(home, n);
+    if (namesCopy(record, dest)) return record;
   }
   return null;
 }
-/** Git's record of a copy goes, as `git worktree prune` takes one whose folder is gone. @param {string | null} record */
-const rmRecord = (record) => {
-  if (record) rmSync(record, { recursive: true, force: true });
-};
+/** Recheck under the record lock. Another checkout may have taken either name.
+ * @param {string | null} record @param {string} dest */
+function rmRecord(record, dest) {
+  if (record && !lstatSync(dest, { throwIfNoEntry: false }) && namesCopy(record, dest)) removeTreeSync(record);
+}
 /**
  * `rmRecord`, alone in the line of the repository's worktree records (worktree-records.js): no git of Filament's that
  * lists the repository's worktrees reads the record as it goes.
- * @param {string} repo @param {string | null} record
+ * @param {string} repo @param {string | null} record @param {string} dest
  */
-const dropRecord = (repo, record) => (record ? worktreeRecords(repo, { alone: true }, async () => rmRecord(record)) : Promise.resolve());
+async function dropRecord(repo, record, dest) {
+  if (!record) return;
+  const before = lstatSync(record, { bigint: true, throwIfNoEntry: false });
+  if (!before?.isDirectory()) return;
+  await worktreeRecords(repo, { alone: true }, async () => {
+    const now = lstatSync(record, { bigint: true, throwIfNoEntry: false });
+    if (now?.dev === before.dev && now.ino === before.ino) rmRecord(record, dest);
+  });
+}
 /**
  * A copy git did not finish making — a stop, or a crash, cut its checkout — goes whole: its folder (its dependency
  * links are made only after the checkout) and git's record of it, whose `locked` mark git leaves while it makes one
@@ -201,9 +223,9 @@ const dropRecord = (repo, record) => (record ? worktreeRecords(repo, { alone: tr
 export async function forgetTaskWorktree(repo, dest) {
   const record = await recordOf(repo, dest);
   try {
-    await rm(dest, { recursive: true, force: true });
+    await removeTree(dest);
   } catch {}
-  if (!existsSync(dest)) await dropRecord(repo, record);
+  if (!existsSync(dest)) await dropRecord(repo, record, dest);
 }
 /** @param {string} p */
 const isDir = (p) => {
@@ -304,7 +326,7 @@ async function checkout(repo, dest, commit, signal = null, cone = null, lfs = "w
     // git's left naming `dest` goes in the same step as the add. Its own time starts as git does: a wait is no part of it.
     const wt = await worktreeRecordsUnless(repo, { alone: true }, signal, async () => {
       const began = now();
-      rmRecord(await recordOf(repo, dest));
+      rmRecord(await recordOf(repo, dest), dest);
       const r = await git([...quiet, "worktree", "add", "--no-checkout", "--detach", dest, commit], { cwd: repo, timeoutMs: CHECKOUT_MS, signal });
       ms += now() - began;
       return r;
@@ -466,11 +488,16 @@ const isLink = (p) => {
     return false;
   }
 };
-/** The links Filament made in a copy go, never followed. @param {readonly string[]} links */
-const unlinkAll = (links) => {
-  for (const l of links) {
+/** Unlink dependencies only within this checkout, including after Git moves it.
+ * @param {readonly string[]} links @param {string} from @param {string} [dest] */
+const unlinkAll = (links, from, dest = from) => {
+  for (const link of links) {
     try {
-      if (isLink(l)) unlinkSync(l);
+      const rel = relative(from, link);
+      if (rel.startsWith("..") || isAbsolute(rel) || !DEPENDENCY_DIRS.includes(basename(rel))) continue;
+      const at = join(dest, rel);
+      checkParent(dirname(at), realpathSync.native(dirname(at)));
+      if (isLink(at)) unlinkSync(at);
     } catch {}
   }
 };
@@ -604,7 +631,7 @@ function writeMeta(dest, meta) {
     return true;
   } catch {
     try {
-      rmSync(tmp, { force: true });
+      removeFileSync(tmp);
     } catch {}
     return false;
   }
@@ -720,12 +747,18 @@ const changedLately = (dest, at) => {
 };
 
 /**
- * A copy's folder as a Clean up moves it aside to remove it (`letGoCopy`): out of the copies' names, which start with
- * no dot, so no Filament takes it, puts it right or counts it as a copy.
+ * Copies moved aside for removal are outside the names Filament can take for a checkout.
  */
 const ASIDE = /^\.[^\\/]+\.letting-go-[0-9a-z]+$/;
-/** @param {string} name */
-const asideOf = (name) => `.${name}.letting-go-${Date.now().toString(36)}`;
+/** Rename before unlinking anything. On Windows an open working directory anywhere in the copy blocks the move.
+ * @param {string} dest */
+function moveCopyAside(dest) {
+  const home = dirname(dest);
+  checkParent(home, realpathSync.native(home));
+  const aside = join(home, `.${basename(dest)}.letting-go-${randomUUID().slice(0, 8)}`);
+  renameSync(dest, aside);
+  return aside;
+}
 
 /**
  * The copies in a repository's home, each with its place, Filament's record of it and whether its checkout was whole.
@@ -746,22 +779,19 @@ const copiesIn = (home) => {
 };
 
 /**
- * A copy goes: the links Filament made in it unlinked, the folder removed (a link in it is never followed), git's record
- * of it with it, in its repository's turn. Where a program still stands in the folder it stays, and the answer says so:
- * a later trim or taking deals with it.
- * @param {string} repo @param {string} dest @param {readonly string[]} links
+ * A held copy stays whole for a later trim or taking. Once moved, a partial removal is visible in Clean up.
+ * @param {string} repo @param {string} dest
  * @returns {Promise<{ ok: true } | { ok: false, error: string }>}
  */
-async function dropCopy(repo, dest, links) {
-  unlinkAll(links);
+async function dropCopy(repo, dest) {
   const record = await recordOf(repo, dest);
   try {
-    // The promise form: electron's Node, the desktop app's, stops at a read-only file in the sync one (HarnessV3-Native NA1).
-    await rm(dest, { recursive: true, force: true });
+    const aside = lstatSync(dest, { throwIfNoEntry: false }) ? moveCopyAside(dest) : null;
+    await dropRecord(repo, record, dest);
+    if (aside) await removeTree(aside);
   } catch (/** @type {any} */ e) {
     return { ok: false, error: `the worktree folder could not be removed (${firstLine(e?.message)})` };
   }
-  await dropRecord(repo, record);
   return { ok: true };
 }
 
@@ -778,7 +808,7 @@ async function dropCopy(repo, dest, links) {
  */
 async function resetCopy(dest, commit, links, { ignored = false, signal = null, sparse = false, lfs = "whole", was = "whole" } = {}) {
   const quiet = ["-c", `core.hooksPath=${join(dirname(dest), ".no-hooks")}`, ...(sparse ? SPARSE_CONFIG : [])];
-  if (!ignored) unlinkAll(links);
+  if (!ignored) unlinkAll(links, dest);
   const how = checkoutFor(lfs);
   const co = await git([...quiet, ...how.args, "checkout", "--force", "--detach", "--quiet", commit], { cwd: dest, env: how.env, timeoutMs: 5 * 60_000, signal });
   if (co.code !== 0) return { ok: false, error: `git checkout failed: ${firstLine(co.err || co.out || co.error)}` };
@@ -822,7 +852,7 @@ async function trim(repo, home, keep) {
   let gone = 0;
   for (const c of out) {
     try {
-      if ((await dropCopy(repo, c.dest, c.meta?.links || [])).ok) gone++;
+      if ((await dropCopy(repo, c.dest)).ok) gone++;
     } finally {
       unclaim(c.dest);
     }
@@ -858,7 +888,7 @@ function dropStaleRecords(home) {
     const dest = dirname(resolve(record, named));
     if (!sameFolder(dirname(dest), home) || existsSync(dest) || claimed(dest) || existsSync(join(record, "locked"))) continue;
     if (othersLive(home, metaAt(record)?.owner)) continue;
-    rmRecord(record);
+    rmRecord(record, dest);
   }
 }
 
@@ -895,7 +925,7 @@ async function reconcile(repo, home, keep, signal = null) {
       const kept = !c.meta || c.meta.state === "busy" ? await keepOrphanWork(repo, c.dest, c.name).catch((/** @type {any} */ e) => ({ ok: false, error: String(e?.message || e) })) : { ok: true, error: "" };
       if (c.meta && c.whole && c.meta.state === "busy" && !kept.ok) writeMeta(c.dest, { ...c.meta, owner: OWNER, unsaved: { error: kept.error, at: c.meta.unsaved?.at || now } });
       else if (!c.whole || !c.meta) {
-        if ((await dropCopy(repo, c.dest, c.meta?.links || [])).ok) gone++;
+        if ((await dropCopy(repo, c.dest)).ok) gone++;
       } else writeMeta(c.dest, { ...saved(c.meta), owner: OWNER, state: c.meta.state === "free" ? "free" : "parked", at: c.meta.at || now });
     } finally {
       unclaim(c.dest);
@@ -908,7 +938,7 @@ async function reconcile(repo, home, keep, signal = null) {
   // A gone Filament's word that it lived goes after a day.
   try {
     for (const n of readdirSync(join(home, ALIVE_DIR)))
-      if (n !== OWNER && now - statSync(join(home, ALIVE_DIR, n)).mtimeMs > 24 * 3600_000) rmSync(join(home, ALIVE_DIR, n), { force: true });
+      if (n !== OWNER && now - statSync(join(home, ALIVE_DIR, n)).mtimeMs > 24 * 3600_000) removeFileSync(join(home, ALIVE_DIR, n));
   } catch {}
   return gone;
 }
@@ -993,7 +1023,7 @@ export async function takeTaskWorktree(folder, { id, commit: asked, base, allowe
         if (placed && own && meta) kept = meta.links.filter(isLink);
       }
       if (!placed) {
-        const gone = await dropCopy(repo, dest, meta?.links || []);
+        const gone = await dropCopy(repo, dest);
         if (!gone.ok) return copyFailed(`its copy could not be made again: ${gone.error}`);
       }
     }
@@ -1018,20 +1048,16 @@ export async function takeTaskWorktree(folder, { id, commit: asked, base, allowe
       const meta = c.meta;
       tried.add(c.name);
       claim(c.dest);
-      // Its links named under the place it leaves: they go before it moves.
-      unlinkAll(meta.links);
       // `git worktree move` rewrites git's records of the copy: alone in their line.
       const mv = await worktreeRecordsUnless(repo, { alone: true }, signal, () => git(["worktree", "move", c.dest, dest], { cwd: repo, timeoutMs: 5 * 60_000, signal })).finally(() => unclaim(c.dest));
-      if (!mv || mv.code !== 0) {
-        writeMeta(c.dest, { ...meta, links: [] });
-        continue;
-      }
+      if (!mv || mv.code !== 0) continue;
+      unlinkAll(meta.links, c.dest, dest);
       // A sparse one taken holds this taking's cone, not its last agent's.
       const moved = cone ? gitDirOf(dest) : null;
       if (moved && cone) writeCone(moved, cone);
       placed = (!cone || !!moved) && (await resetCopy(dest, commit, [], { ignored: want === "clone", signal, sparse: !!cone, lfs, was: meta.lfs })).ok;
       if (!placed) {
-        const gone = await dropCopy(repo, dest, []);
+        const gone = await dropCopy(repo, dest);
         if (!gone.ok) return copyFailed(`a copy taken for it could not be put right, nor removed: ${gone.error}`);
       }
     }
@@ -1271,7 +1297,7 @@ export async function releaseTaskWorktree(wt, state) {
   const meta = metaOf(wt.dest);
   try {
     if (meta) writeMeta(wt.dest, { ...saved(meta), owner: OWNER, state, at: now(), links: wt.linked });
-    else await dropCopy(wt.repo, wt.dest, wt.linked);
+    else await dropCopy(wt.repo, wt.dest);
   } finally {
     unclaim(wt.dest);
   }
@@ -1632,18 +1658,16 @@ export async function captureTaskWork(wt, { id, previous = null, base = wt.base,
 }
 
 /**
- * The worktree goes now, whatever the cap: its links unlinked first (never followed), the folder removed, git's record
- * of it with it. A folder a program still stands in stays whole, and the answer says so: a later trim or taking deals
- * with it.
+ * Remove the worktree now, whatever the cap. A held folder stays whole for a follow-up or a later trim.
  * @param {TaskWorktree} wt
  * @returns {Promise<{ ok: true } | { ok: false, error: string }>}
  */
 export async function removeTaskWorktree(wt) {
   try {
-    const gone = await dropCopy(wt.repo, wt.dest, wt.linked);
+    const gone = await dropCopy(wt.repo, wt.dest);
     // Kept against its will, it is nobody's: the next taker or trim has it.
     const meta = gone.ok ? null : metaOf(wt.dest);
-    if (meta) writeMeta(wt.dest, { ...meta, owner: OWNER, state: "free", at: now(), links: [] });
+    if (meta) writeMeta(wt.dest, { ...meta, owner: OWNER, state: "free", at: now() });
     return gone;
   } finally {
     unclaim(wt.dest);
@@ -1655,7 +1679,7 @@ export async function removeTaskWorktree(wt) {
  * name for what it holds next: what the Filament after a restart finds, for the tests of it.
  */
 export function letGoOfCopies() {
-  for (const h of homes) rmSync(join(h, ALIVE_DIR, OWNER), { force: true });
+  for (const h of homes) removeFileSync(join(h, ALIVE_DIR, OWNER));
   homes.clear();
   for (const c of claims.values()) c.free();
   claims.clear();
@@ -1917,7 +1941,7 @@ export async function letGoTaskWork(folder, id, { keep = new Set() } = {}) {
           const kept = !meta || meta.state === "busy" ? await keepOrphanWork(repo, dest, id) : { ok: true, error: "" };
           if (!kept.ok) why = `its work could not be kept on its refs (${kept.error})`;
           else {
-            const gone = await dropCopy(repo, dest, meta?.links || []);
+            const gone = await dropCopy(repo, dest);
             if (gone.ok) copy = "gone";
             else why = gone.error;
           }
@@ -1990,9 +2014,7 @@ const HELD = new Set(["EPERM", "EBUSY", "EACCES"]);
  * or one that is gone), its checkout is whole, it is at rest — parked or free —, no other living Filament holds it, and
  * nothing of this one's works in it or names it in `keep` (the copies its helpers and checks use now). It is moved aside
  * first, out of the copies' names — another Filament that would take it, or put it right, finds it gone, and one that
- * holds a file in it keeps it whole —, then the links Filament made in it unlinked, git's record of it dropped and the
- * folder removed, a link in it never followed. Else why it stayed, in words; `left`, the moved folder, where its removal
- * stopped part way.
+ * holds a file in it keeps it whole. Git's record goes before removal. `left` names any partially removed folder.
  * @param {string} repo @param {string} name
  * @param {{ keep?: () => ReadonlySet<string>, at: number, homes: (home: string | undefined) => boolean }} o
  * @returns {Promise<{ ok: true, left: string | null } | { ok: false, error: string }>}
@@ -2016,18 +2038,16 @@ export async function letGoCopy(repo, name, { keep = () => new Set(), at, homes 
     if (meta.state === "busy") return { ok: false, error: "it is at work" };
     if (othersLive(home, meta.owner)) return { ok: false, error: "another Filament that works in this repository holds it" };
     const record = gitDirOf(dest);
-    const aside = join(home, asideOf(name));
+    let aside;
     try {
-      renameSync(dest, aside);
+      aside = moveCopyAside(dest);
     } catch (/** @type {any} */ e) {
       if (e?.code === "ENOENT") return { ok: false, error: "it was taken meanwhile" };
       return { ok: false, error: HELD.has(e?.code) ? `a program is using it (${e.code})` : `its folder could not be moved aside: ${firstLine(e?.message)}` };
     }
-    unlinkAll(meta.links.map((l) => join(aside, relative(dest, l))));
-    await dropRecord(repo, record);
+    await dropRecord(repo, record, dest);
     try {
-      // The promise form: electron's Node, the desktop app's, stops at a read-only file in the sync one (HarnessV3-Native NA1).
-      await rm(aside, { recursive: true, force: true });
+      await removeTree(aside);
       return { ok: true, left: null };
     } catch {
       return { ok: true, left: aside };
@@ -2052,8 +2072,7 @@ export async function sweepAside(repo, name) {
   const dest = join(common, TASK_HOME, name);
   if (!existsSync(dest)) return { ok: false, error: "it is gone already" };
   try {
-    // The promise form: electron's Node, the desktop app's, stops at a read-only file in the sync one (HarnessV3-Native NA1).
-    await rm(dest, { recursive: true, force: true });
+    await removeTree(dest);
     return { ok: true };
   } catch (/** @type {any} */ e) {
     return { ok: false, error: HELD.has(e?.code) ? `a program is using a file in it (${e.code})` : `it could not be removed: ${firstLine(e?.message)}` };
@@ -2100,7 +2119,7 @@ async function mergeFile(o, b, t, { diff3 = false, signal = null } = {}) {
     return { ok: false, why: `git could not merge it (${firstLine(m.err)})` };
   } finally {
     try {
-      rmSync(tmp, { recursive: true, force: true });
+      removeTreeSync(tmp);
     } catch {}
   }
 }
@@ -2248,7 +2267,7 @@ async function storeBlobs(repo, list) {
     if (r.code === 0 && ids.length === list.length && ids.every((id) => OID.test(id))) return ids;
   } finally {
     try {
-      rmSync(tmp, { recursive: true, force: true });
+      removeTreeSync(tmp);
     } catch {}
   }
   /** @type {string[]} */
@@ -2919,7 +2938,7 @@ async function startsIn(mine, merged, overlaps) {
     });
   } finally {
     try {
-      rmSync(tmp, { recursive: true, force: true });
+      removeTreeSync(tmp);
     } catch {}
   }
 }
@@ -3133,7 +3152,7 @@ export async function redoOnto(repo, onto, { base, head }, { message, skip = nul
       commit = ct.out.toString("utf8").trim();
     } finally {
       try {
-        rmSync(tmp, { recursive: true, force: true });
+        removeTreeSync(tmp);
       } catch {}
     }
   }
@@ -3215,7 +3234,7 @@ function writeTaskWork({ files, came, steps }) {
       return { ok: false, conflicts: [{ path: s.f.path, why }], ...(stuck.length ? { stuck } : {}) };
     }
     try {
-      if (s.bytes == null) rmSync(s.abs, { force: true });
+      if (s.bytes == null) removeFileSync(s.abs);
       else {
         mkdirSync(dirname(s.abs), { recursive: true });
         writeFileSync(s.abs, s.bytes);
@@ -3295,7 +3314,7 @@ function putBack(s) {
   try {
     const now = existsSync(s.abs) ? readFileSync(s.abs) : null;
     if (s.before == null) {
-      if (now != null) rmSync(s.abs, { force: true });
+      if (now != null) removeFileSync(s.abs);
       return true;
     }
     if (now == null || !now.equals(s.before)) writeFileSync(s.abs, s.before);

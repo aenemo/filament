@@ -3,6 +3,7 @@
 // Mnemosyne database through SQLite's online backup API (a plain file copy is wrong under WAL), plus memory.json,
 // gzipped with SHA-256 checksums, into `<destination>/filament-memory-<timestamp>/`. Daily at the configured hour,
 // rotation keeps the newest N. Restore stops the engine, replaces the two databases and restarts it.
+import { removeFileSync, removeTreeSync } from "../../files/remove-tree.js";
 import { createHash } from "node:crypto";
 import {
   createReadStream,
@@ -12,8 +13,8 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
-  rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
   copyFileSync,
 } from "node:fs";
@@ -70,7 +71,7 @@ export async function consistentCopy(srcFile, dest) {
     if (typeof sqlite.backup === "function") await sqlite.backup(db, dest);
     else if (typeof (/** @type {any} */ (db)).backup === "function") await (/** @type {any} */ (db)).backup(dest);
     else {
-      if (existsSync(dest)) rmSync(dest);
+      if (existsSync(dest)) unlinkSync(dest);
       db.exec(`VACUUM INTO '${dest.replace(/'/g, "''")}'`);
     }
   } finally {
@@ -258,12 +259,12 @@ export class BackupManager {
       } catch (e) {
         if (fresh)
           try {
-            rmSync(dir, { recursive: true, force: true });
+            removeTreeSync(dir);
           } catch {}
         throw e;
       } finally {
         try {
-          rmSync(tmp, { recursive: true, force: true });
+          removeTreeSync(tmp);
         } catch {}
       }
       this.rotate(folder);
@@ -280,7 +281,7 @@ export class BackupManager {
     const list = this.list(folder);
     for (const b of list.slice(keep)) {
       try {
-        rmSync(b.dir, { recursive: true, force: true });
+        removeTreeSync(b.dir);
       } catch {}
     }
     return Math.max(0, list.length - keep);
@@ -347,7 +348,7 @@ export class BackupManager {
     } catch (e) {
       for (const f of placed)
         try {
-          rmSync(f, { force: true });
+          removeFileSync(f);
         } catch {}
       for (const f of aside)
         try {
@@ -355,13 +356,13 @@ export class BackupManager {
         } catch {}
       for (const [, dest] of todo)
         try {
-          rmSync(`${dest}.restoring`, { force: true });
+          removeFileSync(`${dest}.restoring`);
         } catch {}
       throw e;
     }
     for (const f of aside)
       try {
-        rmSync(`${f}.replaced`, { force: true });
+        removeFileSync(`${f}.replaced`);
       } catch {}
     const restored = todo.map(([, dest]) => basename(dest));
     if (existsSync(join(dir, "memory.json"))) {

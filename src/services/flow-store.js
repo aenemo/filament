@@ -4,7 +4,8 @@
 // which the boxes after it are handed — apart from the chat's own record, whose meta every read of the chat parses. A
 // chat keeps its open flows and its newest FLOW_LIMITS.kept closed ones. Each flow is held once, in memory, as it was
 // last written: its runner changes it there and writes it back. Without a folder (tests) nothing goes to disk.
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { removeFileSync } from "../files/remove-tree.js";
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FLOW_LIMITS } from "../core/flow.js";
 import { boxFromTeam } from "../core/legacy-teams.js";
@@ -57,7 +58,7 @@ export function createFlowStore({ dir, log = () => {}, movedTeams = () => null }
     try {
       mkdirSync(dir, { recursive: true });
       const file = join(dir, fileName(chainId));
-      if (!flows.length) return rmSync(file, { force: true });
+      if (!flows.length) return removeFileSync(file);
       // Whole or not at all: a stop mid-write leaves the last good file.
       writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, flows }), { flush: true });
       renameSync(`${file}.tmp`, file);

@@ -19,9 +19,10 @@
 // what systemd does here (service.js), and on a Mac launchd's, and its restart says "service". Before a version starts
 // on the data folder another wrote, the update says which stores' files it does not read and what it does with them
 // (`unreadOf`). A checkout updates with git pull; the Filament app updates itself.
+import { removeFileSync, removeTreeSync } from "../files/remove-tree.js";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isCheckout } from "../services/config/store.js";
@@ -276,7 +277,7 @@ function prune(base, version, before, say) {
   for (const n of readdirSync(base).sort()) {
     const d = join(base, n);
     if (ASIDE.test(n) && !isLink(d)) {
-      undone(() => rmSync(d, { recursive: true, force: true }));
+      undone(() => removeTreeSync(d));
       continue;
     }
     if (n === version || n === before || !isVersion(n) || isLink(d) || !existsSync(join(d, MARKER))) continue;
@@ -288,7 +289,7 @@ function prune(base, version, before, say) {
       continue;
     }
     try {
-      rmSync(gone, { recursive: true, force: true });
+      removeTreeSync(gone);
     } catch (e) {
       say(`Filament ${n} could not be all removed (${whyNot(e)}): remove ${gone} by hand.`);
       continue;
@@ -343,7 +344,7 @@ async function putInPlace(r, { base, version: from }, update, say) {
     mkdirSync(unpack);
     const torn = untar(file, unpack);
     if (torn) throw refuse(`tar could not unpack ${update.name} (${torn})`);
-    rmSync(file, { force: true });
+    removeFileSync(file);
     const top = join(unpack, update.name.replace(/\.tar\.gz$/, ""));
     const build = buildOf(top);
     if (build?.kind !== "server" || build.version !== update.version || !existsSync(join(top, "bin", launcherOf(build.target)))) throw refuse(`${update.name} holds no Filament ${update.version} for servers to run`);
@@ -356,7 +357,8 @@ async function putInPlace(r, { base, version: from }, update, say) {
     // not this build (the other tarball of the version, or one damaged) is set aside, and back if the rename fails.
     const old = join(work, "old");
     // Windows renames no folder a running Filament has a file open in.
-    if (existsSync(dir) || isLink(dir))
+    if (isLink(dir)) throw refuse(`${dir} is a link or junction`);
+    if (existsSync(dir))
       try {
         renameSync(dir, old);
       } catch (e) {
@@ -387,7 +389,7 @@ async function putInPlace(r, { base, version: from }, update, say) {
       throw refuse(`current could not be pointed at it (${whyNot(e)})`, left);
     }
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    removeTreeSync(work);
   }
   return dir;
 }
@@ -898,6 +900,7 @@ async function updating(r, said) {
   }
 
   const dir = join(base, update.version);
+  if (isLink(dir)) throw new CliError(`Filament ${update.version} was not installed because ${dir} is a link or junction. Nothing changed.`, EXIT.failed);
   const kept = builtFrom(dir, update.name);
   const cut = new AbortController();
   const agents = isNewer(update.version, installed) ? readyAgents(r, update, cut.signal) : Promise.resolve("");
@@ -1104,7 +1107,7 @@ export function createSelfUpdate({ dataDir, supervisor, root = () => here.root, 
     if (asked === c.version) throw refusal(409, `Filament ${asked} runs here already: nothing to update.`);
     if (asked !== null && c.version && isNewer(c.version, asked)) throw refusal(409, `Filament ${c.version} runs here, newer than ${asked}: filament update --version ${asked} there goes back to it.`);
     mkdirSync(dir, { recursive: true });
-    for (const ext of ["code", "json", "log"]) rmSync(at(ext), { force: true });
+    for (const ext of ["code", "json", "log"]) removeFileSync(at(ext));
     writeFileSync(at("started"), JSON.stringify({ version: asked, at: now() }));
     const base = installOf(root(), { moved: true }).base;
     const words = ["--data-dir", dataDir, "update", ...(asked ? ["--version", asked] : []), "--wait", "--json"];
@@ -1115,7 +1118,7 @@ export function createSelfUpdate({ dataDir, supervisor, root = () => here.root, 
       try {
         pid = launch(node, ["-e", UPDATE_RUNNER, join(dir, "last"), node, join(base, "current", "bin", "filament.js"), ...words]);
       } catch (/** @type {any} */ e) {
-        rmSync(at("started"), { force: true });
+        removeFileSync(at("started"));
         throw refusal(502, `The update could not be started: ${e?.message || e}`);
       }
       writeFileSync(at("started"), JSON.stringify({ version: asked, at: now(), pid }));
@@ -1131,7 +1134,7 @@ export function createSelfUpdate({ dataDir, supervisor, root = () => here.root, 
       ...["/bin/sh", "-c", UPDATE_SCRIPT, "sh", join(dir, "last"), cli, ...words].map(unexpanded),
     ]);
     if (p.code !== 0) {
-      rmSync(at("started"), { force: true });
+      removeFileSync(at("started"));
       throw refusal(502, `systemd-run did not start the update: ${(p.err || p.out || `exit ${p.code}`).split("\n")[0].trim()}`);
     }
     return { ok: true, version: asked };

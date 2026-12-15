@@ -8,9 +8,10 @@
 // where a 7-process tree's taskkill /T took 2.3 s and 6.6 s, and Get-CimInstance's table 2.7 s and 6.2 s. Windows
 // PowerShell compiles the type once into a program of its own (the helper), which each read or end runs: compiled for
 // each call, a read took 0.5 s, 0.3 s of it PowerShell's start, and the helper takes 0.11 s (measured 11-30).
+import { removeFileSync } from "../../files/remove-tree.js";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 import { durationWords } from "../../core/text.js";
@@ -369,7 +370,7 @@ function tidyHelpers(dir) {
     const part = /^filament-proctree-[0-9a-f]{12}-(\d+)-[0-9a-f]{8}\.(?:exe|cs)$/.exec(name);
     const old = !part && /^filament-proctree-[0-9a-f]{12}\.exe$/.test(name) && name !== HELPER_NAME;
     try {
-      if ((part && !runs(Number(part[1]))) || (old && Date.now() - statSync(join(dir, name)).mtimeMs > HELPER_IDLE_MS)) rmSync(join(dir, name), { force: true });
+      if ((part && !runs(Number(part[1]))) || (old && Date.now() - statSync(join(dir, name)).mtimeMs > HELPER_IDLE_MS)) removeFileSync(join(dir, name));
     } catch {}
   }
 }
@@ -402,7 +403,7 @@ async function makeHelper(dir, fresh) {
   const drop = () => {
     for (const f of [source, part])
       try {
-        rmSync(f, { force: true });
+        removeFileSync(f);
       } catch {}
   };
   try {
@@ -427,7 +428,7 @@ async function makeHelper(dir, fresh) {
     return { why: failed || "its compile wrote nothing" };
   }
   try {
-    rmSync(source, { force: true });
+    removeFileSync(source);
   } catch {}
   for (let tries = 1; ; tries++) {
     try {
@@ -533,7 +534,7 @@ function wouldNotRun(file, code, why) {
   if (madeAt) return;
   remake = true;
   try {
-    rmSync(file, { force: true });
+    removeFileSync(file);
   } catch {}
 }
 

@@ -8,8 +8,11 @@
 // Every call goes through snapshot.js's `git()`: the fsmonitor off; Put back and a new worktree run no hook (GW-D11).
 // Each one that writes or reads git's records of the repository's worktrees runs in the line of those records
 // (worktree-records.js), a new worktree's files written after it. No git, no repository: answered in words, never thrown.
+import { randomUUID } from "node:crypto";
+import { removeTree } from "../../files/remove-tree.js";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { lstat, rm, stat } from "node:fs/promises";
+import { lstat, mkdtemp, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { normalizeCwd } from "../../core/project-id.js";
 import { firstLine, git, gitAbove, gitWithoutHooks, refNameOf, refusedWords, snapshotTree } from "./snapshot.js";
@@ -310,6 +313,72 @@ export async function goesWith(place) {
   return { names, more: ignored.length - names.length };
 }
 
+/** @param {string} dir */
+function folderId(dir) {
+  const st = lstatSync(dir, { bigint: true });
+  if (!st.isDirectory() || relative(dir, realpathSync.native(dir))) throw new Error("The worktree folder changed: " + dir);
+  return st.dev + ":" + st.ino;
+}
+
+/** Pin both ends before a snapshot or a wait for the repository's turn.
+ * @param {string} path */
+function checkoutId(path) {
+  try {
+    const folder = folderId(path);
+    const record = recordAt(path);
+    if (record && lstatSync(join(path, ".git")).isFile()) return { folder, record, id: folderId(record) };
+  } catch {}
+  return null;
+}
+
+/** Compare with a private index, even after Git has discarded its own. A partial cleanup may have removed files.
+ * @param {string} common @param {string} path @param {string} commit @param {"fork" | "set"} kind */
+export async function checkDetachedFiles(common, path, commit, kind) {
+  const dir = await mkdtemp(join(tmpdir(), "filament-check-"));
+  const opts = { cwd: common, env: { GIT_INDEX_FILE: join(dir, "index") } };
+  const local = ["--git-dir=" + common, "--work-tree=" + path, "-c", "core.sparseCheckout=false", "-c", "core.fsmonitor=false"];
+  try {
+    const read = await gitWithoutHooks([...local, "read-tree", commit], opts);
+    if (read.code !== 0) throw new Error("Could not read the saved checkout: " + firstLine(read.err || read.error));
+    const diff = await gitWithoutHooks([...local, "diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none",
+      ...(kind === "set" ? ["--diff-filter=d"] : []), commit, "--"], opts);
+    const extra = await git([...local, "ls-files", "--others", "-z", ...(kind === "fork" ? ["--exclude-standard"] : [])], opts);
+    if (diff.code !== 0 || extra.code !== 0 || extra.cut || extra.out) throw new Error("The detached checkout has changes or could not be verified: " + path);
+  } finally {
+    await removeTree(dir);
+  }
+}
+
+/** @param {Fork} f */
+function sameFork(f) {
+  const mark = ownRecord(f.identity.record, FORK_FILE);
+  return mark?.chain === f.chain && mark.commit === f.commit && mark.at === f.at;
+}
+
+/** Under the repository's record lock. Git may follow junctions if a checkout is still present.
+ * @param {string} cwd @param {string} path @param {{record: string, id: string}} expected
+ * @param {{withoutHooks?: boolean, fork?: Fork}} [options] */
+export async function removeWorktreeRecord(cwd, path, expected, { withoutHooks = false, fork } = {}) {
+  try {
+    const dir = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd });
+    if (dir.code !== 0 || !dir.out) return "Could not check the worktree's repository.";
+    if (lstatSync(path, { throwIfNoEntry: false })) return "The worktree folder is occupied: " + path;
+    const common = dir.out.split(/\r?\n/)[0];
+    const record = expected.record;
+    if (relative(dirname(record), join(common, "worktrees")) || folderId(record) !== expected.id || (fork && !sameFork(fork)) ||
+        relative(join(path, ".git"), resolve(record, readFileSync(join(record, "gitdir"), "utf8").trim()))) {
+      return "The worktree record changed: " + path;
+    }
+    if (lstatSync(join(record, "modules"), { throwIfNoEntry: false })) return "The worktree holds private submodule data: " + path;
+    const run = withoutHooks ? gitWithoutHooks : git;
+    const result = await run(["worktree", "remove", path], { cwd, ...(withoutHooks ? { timeoutMs: CHECKOUT_MS } : {}) });
+    if (result.code === 0) return null;
+    return "git kept its record of the worktree: " + firstLine(result.err || result.out || result.error);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 /**
  * Remove a worktree (GW-D35): its folder moved aside first — a program holding a file in it makes that fail with
  * nothing changed (GWC-80) —, git's record of that one worktree dropped (`git worktree remove` on a folder that is no
@@ -319,33 +388,48 @@ export async function goesWith(place) {
  * `left`: the moved folder, where its deletion stopped part way.
  * @param {string} at  a folder of the repository's other than this worktree: its main folder, or its git folder
  * @param {string} path  the worktree's top folder, as git lists it
+ * @param {ReturnType<typeof checkoutId>} [expected]
+ * @param {{ fork: Fork, snapshot: string }} [saved]
  * @returns {Promise<{ ok: true, left: string | null } | { ok: false, error: string }>}
  */
-export async function removeWorktree(at, path) {
-  const aside = join(dirname(path), `.${basename(path)}.filament-removing-${Date.now().toString(36)}`);
+export async function removeWorktree(at, path, expected = checkoutId(path), saved) {
+  const aside = join(dirname(path), `.${basename(path)}.filament-removing-${randomUUID()}`);
   /** @type {{ ok: true } | { ok: false, error: string }} */
   const dropped = await worktreeRecords(at, { alone: true }, async () => {
+    const now = checkoutId(path);
+    if (!now || !expected || expected.folder !== now.folder || expected.id !== now.id) {
+      return { ok: false, error: "The worktree changed before it could be removed: " + path };
+    }
     try {
       renameSync(path, aside);
     } catch (/** @type {any} */ e) {
       if (HELD.has(e.code)) return { ok: false, error: `a program is using it (${e.code}): close what works there, then remove it again` };
       return { ok: false, error: `its folder could not be moved aside: ${firstLine(e.message)}` };
     }
-    const r = await git(["worktree", "remove", path], { cwd: at });
-    if (r.code === 0) return { ok: true };
+    let error;
+    try {
+      const moved = checkoutId(aside);
+      if (moved?.folder !== expected.folder || moved.id !== expected.id) throw new Error("The moved worktree changed: " + aside);
+      if (saved) await checkDetachedFiles(dirname(dirname(expected.record)), aside, saved.snapshot, "fork");
+      error = await removeWorktreeRecord(at, path, expected, { fork: saved?.fork });
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+    if (error === null) return { ok: true };
     let stays = "";
     try {
+      if (lstatSync(path, { throwIfNoEntry: false })) throw new Error("Folder occupied");
       renameSync(aside, path);
     } catch {
       stays = `; its folder is at ${aside}`;
     }
-    return { ok: false, error: `git kept its record of the worktree: ${firstLine(r.err || r.out || r.error)}${stays}` };
+    return { ok: false, error: error + stays };
   });
   if (!dropped.ok) return dropped;
   try {
-    // Its files are the project's — a package's or a nested repository's read-only ones among them: the promise form, as
-    // electron's Node, the desktop app's, stops at a read-only file where the promise form does not (HarnessV3-Native NA1).
-    await rm(aside, { recursive: true, force: true });
+    if (saved) await checkDetachedFiles(dirname(dirname(saved.fork.identity.record)), aside, saved.snapshot, "fork");
+    if (folderId(aside) !== expected?.folder) return { ok: true, left: aside };
+    await removeTree(aside);
     return { ok: true, left: null };
   } catch {
     return { ok: true, left: aside };
@@ -809,7 +893,7 @@ export function markFork(path, { chain, commit }) {
 
 /**
  * @typedef {{ path: string, chain: string, commit: string | null, at: number | null, head: string | null,
- *   missing: boolean, locked: string | null, submodules: boolean }} Fork  a fork's worktree as `forksOf` reads it: the
+ *   identity: NonNullable<ReturnType<typeof checkoutId>>, missing: boolean, locked: string | null, submodules: boolean }} Fork  a fork's worktree as `forksOf` reads it: the
  *   chat it was made for, the commit it was checked out at and when, the commit it is at now; `missing`, its folder is
  *   gone; `submodules`, submodules are checked out in it, their git folders in git's record of it
  */
@@ -829,14 +913,16 @@ export async function forksOf(folder) {
     if (w.main) continue;
     const record = recordAt(w.path, wt.common);
     const m = ownRecord(record, FORK_FILE);
-    if (typeof m?.chain !== "string" || !m.chain) continue;
+    if (!record || typeof m?.chain !== "string" || !m.chain) continue;
+    const missing = w.prunable !== null || !existsSync(w.path);
     forks.push({
+      identity: { record, id: folderId(record), folder: missing ? "" : folderId(w.path) },
       path: w.path,
       chain: m.chain,
       commit: typeof m.commit === "string" ? m.commit : null,
       at: Number(m.at) || null,
       head: w.head,
-      missing: w.prunable !== null || !existsSync(w.path),
+      missing,
       locked: w.locked,
       submodules: !!record && existsSync(join(record, "modules")),
     });
@@ -886,6 +972,7 @@ export function forkHeldBack(f, { chats = [], projects = [], own = false } = {})
 export async function removeFork(at, f, { using = () => null } = {}) {
   const held = forkHeldBack(f);
   if (held) return { ok: false, error: held };
+  if (!sameFork(f)) return { ok: false, error: "The fork's owner changed: " + f.path };
   const ref = forkKeptRef(f.chain);
   /** @param {string} commit */
   const keepCommits = async (commit) => {
@@ -897,11 +984,13 @@ export async function removeFork(at, f, { using = () => null } = {}) {
     const kept = f.head && f.head !== f.commit ? ref : null;
     const failed = kept && f.head ? await keepCommits(f.head) : null;
     if (failed) return { ok: false, error: failed };
-    const r = await worktreeRecords(at, { alone: true }, () => git(["worktree", "remove", f.path], { cwd: at }));
-    return r.code === 0 ? { ok: true, kept, left: null, ignored: null } : { ok: false, error: `git kept its record of the worktree: ${firstLine(r.err || r.out || r.error)}` };
+    const error = await worktreeRecords(at, { alone: true }, () => removeWorktreeRecord(at, f.path, f.identity, { fork: f }));
+    return error === null ? { ok: true, kept, left: null, ignored: null } : { ok: false, error };
   }
+  const expected = checkoutId(f.path);
+  if (!expected || f.identity.id !== expected.id || f.identity.folder !== expected.folder) return { ok: false, error: "The fork's checkout changed: " + f.path };
   const snap = await snapshotTree(f.path, { name: `fork-${f.chain}-kept`, ref, message: `Filament: fork ${f.chain}'s folder, kept as its chat was deleted` });
-  if (!snap.ok) return { ok: false, error: `what it holds could not be kept: ${snap.error}` };
+  if (!snap.ok || !snap.at || snap.left?.length) return { ok: false, error: `what it holds could not be kept: ${snap.error || "incomplete snapshot"}` };
   /** @type {string | null} */
   let kept = snap.changed ? ref : null;
   // Nothing uncommitted, but commits made on it: they are kept, as nothing else reaches them once it goes.
@@ -913,7 +1002,7 @@ export async function removeFork(at, f, { using = () => null } = {}) {
   const ignored = await goesWith(f.path);
   const used = using();
   if (used) return { ok: false, error: used, inUse: true };
-  const gone = await removeWorktree(at, f.path);
+  const gone = await removeWorktree(at, f.path, expected, { fork: f, snapshot: snap.at });
   if (!gone.ok) return gone;
   return { ok: true, kept, left: gone.left, ignored };
 }

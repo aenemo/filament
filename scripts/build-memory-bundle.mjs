@@ -27,16 +27,18 @@
 //      the programs inside its archives were too (`signedInside`);
 //   7. an install from the new bundle into another temporary folder, as Filament installs it: offline, every file checked.
 // Only a bundle that installs is put in place, replacing the one there. --keep leaves a failed build's folders to look at.
+import { copyTreeSync } from "../src/files/copy-tree.js";
+import { plainPath } from "../src/files/plain-path.js";
+import { removeTree } from "../src/files/remove-tree.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, cpSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { BUNDLE_FORMAT, DEFAULT_VERSION, EMBEDDING_MODEL, PYTHON_DOWNLOADS, bundleRoot, downloadEngine, engineSource, engineSpec, installEngine, readBundle, writable } from "../src/adapters/sidecar/install.js";
 import { getHttps } from "../src/core/https-only.js";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { isMain } from "./check-memory-bundle.mjs";
 
 const WIN = process.platform === "win32";
@@ -329,6 +331,7 @@ export async function buildBundle({
   const stage = join(root, `.build-${machine}-${stamp}`);
   const dir = join(stage, machine);
   const made = !work;
+  if (!plainPath(stage) || (work && !plainPath(work))) throw new Error("A bundle workspace must not contain a link in its path.");
   const at = work || mkdtempSync(join(tmpdir(), "filament-bundle-"));
   const say = (/** @type {any} */ ev) => log(`   ${ev.step} ${ev.status}${ev.message ? ` ${ev.message}` : ""}`);
   const uvEnv = { UV_CACHE_DIR: join(at, "uv-cache"), UV_NO_PROGRESS: "1", NO_COLOR: "1" };
@@ -388,7 +391,7 @@ export async function buildBundle({
     log("4/7 the embedding model's cache, as plain files");
     const cache = join(got.dir, "cache", "fastembed");
     if (!existsSync(cache)) throw new Error(`the download install left no embedding model at ${cache}`);
-    cpSync(cache, join(dir, "fastembed"), { recursive: true, dereference: true, filter: (src) => !NOT_COPIED.has(basename(src)) });
+    copyTreeSync(cache, join(dir, "fastembed"), { links: "inside", filter: (src) => !NOT_COPIED.has(basename(src)) });
     // Writable, as plain files are: the Hub leaves its big files read-only, and a copy keeps that (11-08, the Mac's).
     writable(join(dir, "fastembed"));
     // Signed before anything names their bytes: the wheels' pins, the archive's sha256 for uv and the manifest.
@@ -457,7 +460,7 @@ export async function buildBundle({
   } finally {
     if (built || !keep) {
       await gone(stage);
-      for (const e of existsSync(at) ? readdirSync(at) : []) await gone(join(at, e));
+      for (const e of plainPath(at) && existsSync(at) ? readdirSync(at) : []) await gone(join(at, e));
       if (made) await gone(at);
     } else log(`kept for a look: ${stage} and ${at}`);
   }

@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HELPER_NAME, endTrees, endTreesBy, helperMakes, procTreeReports, readEnd, readRows, runOutcome, useHelperDir, usePowerShell, windowsTable } from "../src/adapters/tools/proc-tree.js";
 import { endWindowsTrees, killTree, TASKKILL_MS } from "../src/adapters/tools/kill-tree.js";
@@ -211,6 +211,16 @@ test("a helper found gone is made again, saying nothing; one taken as it is made
     procTreeReports({ log: () => {} });
   });
   const file = join(dir, HELPER_NAME);
+  // Windows can briefly keep the image mapped after the helper's exit.
+  const takeAway = () => until(() => {
+    try {
+      unlinkSync(file);
+      return true;
+    } catch (/** @type {any} */ e) {
+      if (!["EPERM", "EBUSY"].includes(e?.code)) throw e;
+      return false;
+    }
+  }, "Windows to release the process helper");
   const read = async () => assert.ok((await windowsTable({ waitMs: 60_000 })).procs);
   await read();
   assert.ok(existsSync(file));
@@ -218,7 +228,7 @@ test("a helper found gone is made again, saying nothing; one taken as it is made
   // and the next makes the helper again.
   useHelperDir(dir);
   await read();
-  rmSync(file);
+  await takeAway();
   const makes = helperMakes();
   await read();
   await read();
@@ -226,7 +236,7 @@ test("a helper found gone is made again, saying nothing; one taken as it is made
   assert.ok(existsSync(file));
   assert.deepEqual(said, []);
   // Made a moment ago and taken away: something takes it as it comes.
-  rmSync(file);
+  await takeAway();
   await read();
   assert.equal(said.length, 1, said.join(" | "));
   assert.match(said[0], /^warn Filament's helper for Windows' process table was taken away \d+ s after it was made: it reads the table through Windows PowerShell, which takes longer; it tries again in 10 min$/);

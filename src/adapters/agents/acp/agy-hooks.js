@@ -21,8 +21,9 @@
 // The folder shows in agy's system prompt as a workspace of its session's, so its path stays the same for the
 // conversation's life — its hook door's address, which changes with the session's token, is in a file beside it — and a
 // session opened without it keeps going without it (bridge.js `#establish`): adding it would change that prompt.
+import { removeTreeSync } from "../../../files/remove-tree.js";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookTimeoutS } from "../turn-bridge.js";
@@ -135,13 +136,13 @@ export function quietAgyHooks(folder) {
  * @returns {string[]}
  */
 export function pruneAgyHooks(root, keep) {
-  if (!existsSync(root)) return [];
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return [];
   /** @type {string[]} */
   const gone = [];
   for (const name of readdirSync(root)) {
     const folder = join(root, name.replace(/\.address$/, ""));
     if (keep.has(folder)) continue;
-    rmSync(join(root, name), { recursive: true, force: true });
+    removeTreeSync(join(root, name));
     if (!name.endsWith(".address")) gone.push(folder);
   }
   return gone;

@@ -4,8 +4,9 @@
 // first grants its hook and stays across later Keeps, so an address the person copied into a script keeps working;
 // New address makes another, and the old one stops. A hook no Keep grants any longer is forgotten, and so is every one
 // of a deleted app. What a token lets in is a POST from this computer alone (http/hooks.js).
+import { removeFileSync } from "../files/remove-tree.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const APP_HOOKS_FILE = "app-hooks.json";
@@ -57,7 +58,7 @@ export function createAppHooks({ dataDir, now = Date.now, log = () => {} }) {
       writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600, flush: true });
       renameSync(tmp, file);
     } catch (e) {
-      rmSync(tmp, { force: true });
+      removeFileSync(tmp);
       throw e;
     }
   };

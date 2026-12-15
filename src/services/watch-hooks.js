@@ -13,8 +13,9 @@
 // Filament gave the post (`newPost`: its moment, then 64 random bits), which its event carries. They go with the
 // watcher, and one by one as its source says (`dropPosts`). The cost of keeping them as files: a post's body is read
 // by whoever reads this folder, as the Space's own files are.
+import { removeEmptyDirSync, removeFileSync, removeTreeSync } from "../files/remove-tree.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WATCH_LIMITS } from "../core/watchers.js";
 import { isSealed, loadKey, open, seal } from "./config/secrets.js";
@@ -119,7 +120,7 @@ export function createWatchHooks({ dataDir, encrypt = () => true, now = Date.now
       for (const w of names(join(root, p.name)).filter((e) => e.isDirectory())) {
         const key = `${p.name}/${w.name}`;
         if (!live.has(key)) {
-          rmSync(dirOf(key), { recursive: true, force: true });
+          removeTreeSync(dirOf(key));
           continue;
         }
         /** @type {{ id: string, at: number }[]} */
@@ -148,7 +149,7 @@ export function createWatchHooks({ dataDir, encrypt = () => true, now = Date.now
       writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600, flush: true });
       renameSync(tmp, file);
     } catch (e) {
-      rmSync(tmp, { force: true });
+      removeFileSync(tmp);
       throw e;
     }
   };
@@ -181,7 +182,7 @@ export function createWatchHooks({ dataDir, encrypt = () => true, now = Date.now
     for (const p of list.filter(gone)) {
       where.delete(p.id);
       held.delete(p.id);
-      if (root) rmSync(join(dirOf(key), `${p.id}.json`), { force: true });
+      if (root) removeFileSync(join(dirOf(key), `${p.id}.json`));
     }
     const left = list.filter((p) => !gone(p));
     if (left.length) posts.set(key, left);
@@ -239,10 +240,10 @@ export function createWatchHooks({ dataDir, encrypt = () => true, now = Date.now
       const key = dirKey(project, id);
       forget(key, () => true);
       if (!root) return;
-      rmSync(dirOf(key), { recursive: true, force: true });
+      removeTreeSync(dirOf(key));
       // Its project's folder too, once it holds no other watcher's.
       try {
-        rmdirSync(join(root, folderOf(project)));
+        removeEmptyDirSync(join(root, folderOf(project)));
       } catch {}
     },
 
@@ -265,7 +266,7 @@ export function createWatchHooks({ dataDir, encrypt = () => true, now = Date.now
           writeFileSync(tmp, JSON.stringify(kept), { mode: 0o600, flush: true });
           renameSync(tmp, to);
         } catch (e) {
-          rmSync(tmp, { force: true });
+          removeFileSync(tmp);
           throw e;
         }
       } else held.set(post, kept);

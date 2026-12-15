@@ -70,7 +70,7 @@ test("the sweep reads the run files' times off the event loop: on it, only a loo
     writeFileSync(f, `${JSON.stringify({ n: 1, ts: 1, runId: `r${i}`, type: "run-start", kind: "agent-turn" })}\n`);
     if (i % 60 === 0) utimesSync(f, ancient, ancient);
   }
-  const spy = countSync(["readdirSync", "statSync", "rmSync"], runsDir);
+  const spy = countSync(["readdirSync", "statSync", "unlinkSync"], runsDir);
   let removed;
   try {
     removed = await runs.sweep();
@@ -78,7 +78,7 @@ test("the sweep reads the run files' times off the event loop: on it, only a loo
     spy.restore();
   }
   assert.equal(removed, 5, "the five past the retention");
-  assert.deepEqual(spy.n, { readdirSync: 0, statSync: 5, rmSync: 5 }, "on the event loop: a look at each file it removes, and its removal");
+  assert.deepEqual(spy.n, { readdirSync: 0, statSync: 5, unlinkSync: 5 }, "on the event loop: a look at each file it removes, and its removal");
   assert.equal(readdirSync(runsDir).length, 295);
   for (const i of [0, 60, 120, 180, 240]) assert.equal(existsSync(join(runsDir, `r${i}.jsonl`)), false, `r${i} went`);
 });

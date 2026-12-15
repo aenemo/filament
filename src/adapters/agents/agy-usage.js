@@ -18,9 +18,10 @@
 // nothing from a name of its own where it does where it is — one that loads files beside it — runs where it is
 // (`runOf`): its updater may replace it then, as it does when the person runs it.
 
+import { removeTree } from "../../files/remove-tree.js";
 import { createHash, randomBytes } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { copyFile, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { agyQuotaWindows, printedJson } from "../../core/agent-limits.js";
 import { agentEnv, onPath, resolveAgentCommand } from "./agent-process.js";
@@ -159,7 +160,8 @@ export function createAgyUsage({ dir, downloaded = () => null, feed = null, log 
 
   /** What is in a run's folder but `keep`, taken away; one still running stays for a later read. @param {string} folder @param {string[]} keep */
   const clear = async (folder, keep) => {
-    for (const name of await readdir(folder).catch(() => [])) if (!keep.includes(name)) await rm(join(folder, name), { recursive: true, force: true }).catch(() => {});
+    if (!(await lstat(folder).catch(() => null))?.isDirectory()) return;
+    for (const name of await readdir(folder).catch(() => [])) if (!keep.includes(name)) await removeTree(join(folder, name)).catch(() => {});
   };
 
   /** @param {string} file @param {import("node:fs").BigIntStats} s */
@@ -208,6 +210,7 @@ export function createAgyUsage({ dir, downloaded = () => null, feed = null, log 
     const at = join(folder, name);
     const vetted = await stat(program, { bigint: true });
     await mkdir(folder, { recursive: true });
+    if (!(await lstat(folder)).isDirectory()) throw new Error("The usage folder is a link.");
     const s = await stat(at, { bigint: true }).catch(() => null);
     if (s) {
       const r = await recordOf(folder);
@@ -254,7 +257,7 @@ export function createAgyUsage({ dir, downloaded = () => null, feed = null, log 
   };
 
   /** A folder no read runs from now, taken away; one held — agy's updater still running from it — stays for a later read. @param {string} folder */
-  const letGo = (folder) => inTurn(folder, () => rm(folder, { recursive: true, force: true })).catch(() => {});
+  const letGo = (folder) => inTurn(folder, () => removeTree(folder)).catch(() => {});
 
   /**
    * A report run for an upstream's command (`start`), in a folder of Filament's own: a program Filament downloaded from
@@ -338,10 +341,11 @@ export function createAgyUsage({ dir, downloaded = () => null, feed = null, log 
      * @param {{ id: string }[]} upstreams
      */
     async retain(upstreams) {
+      if (!(await lstat(dir).catch(() => null))?.isDirectory()) return;
       const kept = new Set(upstreams.map((u) => ownFolder(String(u.id))));
       for (const name of await readdir(dir).catch(() => [])) {
         const folder = join(dir, name);
-        if (!kept.has(folder)) await inTurn(folder, () => rm(folder, { recursive: true, force: true })).catch(() => {});
+        if (!kept.has(folder)) await inTurn(folder, () => removeTree(folder)).catch(() => {});
       }
     },
   };

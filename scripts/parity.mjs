@@ -16,8 +16,9 @@
 // --parts and --agents run some alone: held to the baseline on the items they judged, with no score and no --record.
 // --from reads the results a run wrote, or a report this command wrote, instead of running the harness. --record writes
 // the baseline from a whole run that ran through without a fault.
+import { removeFileSync } from "../src/files/remove-tree.js";
 import { spawn } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -127,7 +128,7 @@ if (report) {
 /** @type {import("../src/core/parity/ratchet.js").Run} */
 const run = report ? report.verdicts : read;
 // The results the harness wrote for this run live on in the report.
-if (!o.from) rmSync(resultsFile, { force: true });
+if (!o.from) removeFileSync(resultsFile);
 const names = Object.fromEntries(AGENTS.map((a) => [a.id, a.name]));
 
 // Each agent's score by area, from a run that judged every item; its counts from any run.

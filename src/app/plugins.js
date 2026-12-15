@@ -10,7 +10,10 @@
 // changes what runs — a server's command, a hook — waits for Update, as a dashboard's new version waits for Keep.
 // Uninstall removes its copy, and its data folder only when asked. Installing runs nothing: a plugin's parts reach a
 // chat once it is turned on at a place (B3), its hooks only once switched on there (PL-D3).
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyTreeSync } from "../files/copy-tree.js";
+import { plainPath } from "../files/plain-path.js";
+import { tryRemoveTreeSync } from "../files/remove-tree.js";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { SKILL_BODY_CAP, parseSkillFile, pluginLine } from "./agent/skills.js";
@@ -36,49 +39,6 @@ import { SECRET_MARK, mergeServers } from "../services/mcp-servers.js";
  *   folder: string, inline?: import("../core/plugin-parts.js").Inline | null, at: number, updated: number, checked: number,
  *   pending: { folder: string, version: string, sha: string, words: string, at: number, inline?: import("../core/plugin-parts.js").Inline | null } | null }} InstalledPlugin
  */
-
-/**
- * A folder removed whole, never thrown: git keeps its packs read-only, and the Node in Filament's desktop app refuses to
- * delete a read-only file on Windows — every look at a repository failed on its cleanup, and its folder stayed (10-26).
- * Where the plain removal fails, each file is made writable and the removal tried again. → whether it is gone.
- * @param {string} path
- */
-export function removeTree(path) {
-  const rm = () => {
-    try {
-      rmSync(path, { recursive: true, force: true });
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (rm()) return true;
-  /** @param {string} at */
-  const writable = (at) => {
-    let st;
-    try {
-      st = lstatSync(at);
-    } catch {
-      return;
-    }
-    if (st.isSymbolicLink()) return;
-    try {
-      chmodSync(at, st.isDirectory() ? 0o777 : 0o666);
-    } catch {
-      // Left as it is: the removal says whether it mattered.
-    }
-    if (!st.isDirectory()) return;
-    let names = /** @type {string[]} */ ([]);
-    try {
-      names = readdirSync(at);
-    } catch {
-      return;
-    }
-    for (const n of names) writable(join(at, n));
-  };
-  writable(path);
-  return rm();
-}
 
 /** A place a plugin's values are kept for: your defaults, a project's (a Space's), a chat's. */
 const PLACE =/^(all|project:[A-Za-z0-9_-]{1,80}|chat:[A-Za-z0-9_-]{1,120})$/;
@@ -142,8 +102,9 @@ function writeJson(path, value) {
 }
 
 /** The entries of a folder; none where it is not one. @param {string} dir */
-const entriesOf = (dir) => {
+const entriesOf = (dir, follow = true) => {
   try {
+    if (!follow && !lstatSync(dir).isDirectory()) return [];
     return readdirSync(dir, { withFileTypes: true });
   } catch {
     return [];
@@ -345,36 +306,14 @@ const within = (root, p) => {
   return !rel.startsWith("..") && !isAbsolute(rel);
 };
 
-/**
- * A plugin folder copied, its `.git` left out. Every later read of the copy follows its links, so a link is copied as
- * what it points to where that is a file or a folder inside the plugin's own — each folder once, never one holding the
- * link — and left out where it points anywhere else: a `SKILL.md` that is a link to `~/.ssh/id_rsa` brings nothing in
- * (the bug hunt of 10-30, SVC-4).
- * @param {string} from @param {string} to
- */
+/** @param {string} path */
+const pluginPath = (path) => !path.split(/[\\/]/).some((name) => /^(?:\.git|node_modules)$/i.test(name));
+
+/** Materialize internal links only. Excluded folders stay excluded through aliases.
+ * @param {string} from @param {string} to */
 function copyTree(from, to) {
-  mkdirSync(to, { recursive: true });
-  const root = realpathSync(from);
-  /** The folders a link brought in, so links that point at each other's folders end. @type {Set<string>} */
-  const linked = new Set();
-  cpSync(from, to, {
-    recursive: true,
-    dereference: true,
-    filter: (src) => {
-      if (/[\\/]\.git$/.test(src) && resolve(src) !== resolve(from)) return false;
-      try {
-        if (!lstatSync(src).isSymbolicLink()) return true;
-        const at = realpathSync(src);
-        if (!within(root, at)) return false;
-        if (!statSync(at).isDirectory()) return true;
-        if (linked.has(at) || within(at, realpathSync(dirname(src)))) return false;
-        linked.add(at);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-  });
+  if (!plainPath(from) || !pluginPath(realpathSync.native(from))) throw refused(422, "The plugin folder must be outside dependencies and Git metadata, with no link in its path.");
+  copyTreeSync(from, to, { links: "inside", filter: pluginPath });
 }
 
 /**
@@ -648,11 +587,14 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
   }
 
   // A version folder no record names any more — an update's old one Windows held open, a copy a stop cut short — goes.
-  for (const p of all())
-    for (const e of entriesOf(join(installedDir, p.id)))
-      if (e.isDirectory() && e.name !== p.folder && e.name !== p.pending?.folder) removeTree(join(installedDir, p.id, e.name));
+  for (const p of all()) {
+    const dir = join(installedDir, p.id);
+    if (!plainPath(dir)) continue;
+    for (const e of entriesOf(dir, false))
+      if ((e.isDirectory() || e.isSymbolicLink()) && e.name !== p.folder && e.name !== p.pending?.folder) tryRemoveTreeSync(join(dir, e.name));
+  }
   // Never thrown: a folder Windows holds stays until the next start, and Filament starts.
-  removeTree(tmpRoot);
+  tryRemoveTreeSync(tmpRoot);
 
   /**
    * A plugin's files fetched into `dir` at its source's commit: a folder copied; a git repository fetched at the commit
@@ -661,6 +603,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
    * @param {import("../core/plugins.js").PluginSource} s @param {string} dir
    */
   async function fetchInto(s, dir) {
+    if (!plainPath(tmpRoot)) throw refused(409, "The temporary plugin folder is linked.");
     if (s.kind === "path") {
       if (!existsSync(s.path)) throw refused(404, `Its folder ${s.path} is not there.`);
       copyTree(s.path, dir);
@@ -703,11 +646,12 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
       const head = await run(["rev-parse", "--verify", "-q", `${at}^{commit}`]);
       const from = s.path ? join(repo, ...s.path.split("/")) : repo;
       if (!existsSync(from)) throw refused(404, `Its repository holds no folder ${s.path}.`);
+      if (!within(realpathSync.native(repo), realpathSync.native(from))) throw refused(422, "The plugin folder leads outside its repository.");
       copyTree(from, dir);
-      removeTree(join(dir, ".git"));
+      tryRemoveTreeSync(join(dir, ".git"));
       return head.out.trim();
     } finally {
-      removeTree(repo);
+      tryRemoveTreeSync(repo);
     }
   }
 
@@ -937,7 +881,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
           weight: weightOf(entry.name, description, p),
         };
       } finally {
-        removeTree(tmp);
+        tryRemoveTreeSync(tmp);
       }
     },
 
@@ -1032,8 +976,8 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
         }
         return lookAt(root);
       } finally {
-        // What was read stands though its folder stays (removeTree never throws): the next start removes it.
-        removeTree(repo);
+        // What was read stands though its folder stays (tryRemoveTreeSync never throws): the next start removes it.
+        tryRemoveTreeSync(repo);
       }
     },
 
@@ -1087,8 +1031,9 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
         const version = got.manifest.version || entry.version;
         const folder = versionFolder(sha ? `${version || "v"}-${sha.slice(0, 12)}` : version || `local-${treeKey(tmp).slice(0, 12)}`, entry.inline);
         const at = now();
+        if (!plainPath(join(installedDir, id)) || !plainPath(dataOf(id))) throw refused(409, "The plugin folder or its data folder is linked.");
         mkdirSync(join(installedDir, id), { recursive: true });
-        removeTree(join(installedDir, id, folder));
+        tryRemoveTreeSync(join(installedDir, id, folder));
         renameSync(tmp, join(installedDir, id, folder));
         mkdirSync(dataOf(id), { recursive: true });
         /** @type {InstalledPlugin} */
@@ -1116,7 +1061,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
         log("info", `plugins: installed ${id}${version ? ` ${version}` : ""}${sha ? ` at ${sha.slice(0, 7)}` : ""}`);
         return view(rec);
       } finally {
-        removeTree(tmp);
+        tryRemoveTreeSync(tmp);
         busy.delete(id);
       }
     },
@@ -1131,6 +1076,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
      */
     async check(id) {
       const p = one(id);
+      if (!plainPath(rootOf(p))) throw refused(409, "The installed plugin folder is linked.");
       if (busy.has(id)) throw refused(409, "It is being checked or updated now.");
       busy.add(id);
       const tmp = tmpDir();
@@ -1150,14 +1096,15 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
         const version = got.manifest.version || entry.version;
         const folder = versionFolder(sha ? `${version || "v"}-${sha.slice(0, 12)}` : `${version || "local"}-${treeKey(tmp).slice(0, 12)}`, entry.inline);
         if (folder === p.folder) return { newer: false, applied: false, words: "", plugin: view(p) };
-        removeTree(join(installedDir, id, folder));
+        if (!plainPath(join(installedDir, id))) throw refused(409, "The installed plugin folder is linked.");
+        tryRemoveTreeSync(join(installedDir, id, folder));
         renameSync(tmp, join(installedDir, id, folder));
         const runs = runKeyOf(was) !== runKeyOf(got.parts);
         if (runs) {
           const words = runChangeWords(was, got.parts) || "what it runs changed";
           const pending = { folder, version, sha, words, at, inline: entry.inline || null };
           // An update waiting before this one is let go: the newest waits.
-          if (p.pending && p.pending.folder !== folder) removeTree(join(installedDir, id, p.pending.folder));
+          if (p.pending && p.pending.folder !== folder) tryRemoveTreeSync(join(installedDir, id, p.pending.folder));
           const rec = { ...p, pending, checked: at };
           writeAll(all().map((x) => (x.id === id ? rec : x)));
           log("info", `plugins: ${id} has a newer version that changes what runs (${words}); it waits for Update`);
@@ -1169,7 +1116,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
         log("info", `plugins: ${id} updated to ${version || sha.slice(0, 7) || "its newest"}: only its words changed`);
         return { newer: true, applied: true, words: "", plugin: view(rec) };
       } finally {
-        removeTree(tmp);
+        tryRemoveTreeSync(tmp);
         busy.delete(id);
       }
     },
@@ -1207,7 +1154,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
       );
       writeJson(valuesFile, { version: 1, places });
       for (const dir of [join(installedDir, id), ...(data ? [dataOf(id)] : [])])
-        if (!removeTree(dir)) log("warn", `plugins: ${dir} was not removed (a program holds a file in it); remove it by hand once it lets go`);
+        if (!tryRemoveTreeSync(dir)) log("warn", `plugins: ${dir} was not removed (a program holds a file in it); remove it by hand once it lets go`);
       log("info", `plugins: uninstalled ${id}${data ? ", its data folder too" : ""}`);
       return { id, title: p.title, data: data ? dataOf(id) : null, kept: data ? null : dataOf(id) };
     },
@@ -1493,7 +1440,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
   function retire(p, folder) {
     read.delete(rootOf(p, folder));
     agentsRead.delete(rootOf(p, folder));
-    if (!removeTree(rootOf(p, folder))) log("warn", `plugins: ${p.id}'s old version was not removed yet (a program holds a file in it); it goes at the next start`);
+    if (!tryRemoveTreeSync(rootOf(p, folder))) log("warn", `plugins: ${p.id}'s old version was not removed yet (a program holds a file in it); it goes at the next start`);
   }
 
   return api;

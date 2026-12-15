@@ -18,16 +18,16 @@
 //   npm run test:desktop -- --owner          the windows' owner session's check (36) alone
 //   npm run test:desktop -- --artifacts      an artifact's own pass's check (37) alone
 //   npm run test:desktop -- --browser        the agent's browser's checks (26–30, 34) alone
+import { removeTree, removeTreeSync } from "../src/files/remove-tree.js";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer, request } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import electronPath from "electron";
 import { defaultConfig } from "../src/config.js";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { anthropicReply, FAKE_SIDECAR, fakeUpstream } from "../test/helpers/app.js";
 import { RESTART_GAP_MS } from "../desktop/lib/supervisor.js";
 import { MACHINES_FILE, addMachine, setMachineOff } from "../desktop/lib/machines.js";
@@ -1704,7 +1704,7 @@ try {
     // window's old device there is signed out first, one sign-in left standing.
     endTree(/** @type {number} */ (W.pid));
     await until(() => listener(portW) === null, 20000, "the Filament on the network gone").catch(() => null);
-    rmSync(join(dataW, "lan-tls"), { recursive: true, force: true });
+    removeTreeSync(join(dataW, "lan-tls"));
     const W2 = spawn(process.execPath, [join(ROOT, "bin", "filament.js"), "--data-dir", dataW, "--port", String(portW)], { env: plainEnv(), stdio: "ignore", windowsHide: true });
     if (W2.pid) mine.push({ pid: W2.pid, label: "the Filament on the network, its certificate made anew" });
     await until(() => stateAt(portW), 60000, "answer from the Filament on the network again");

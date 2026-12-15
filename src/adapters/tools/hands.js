@@ -9,10 +9,10 @@
 //   artifacts stay with the harness.
 // Everything is rooted: a tool call may only touch paths inside `root` (the chat's project folder, or a sub-agent's
 // worktree). Plain fs and child_process.
+import { removeFileSync } from "../../files/remove-tree.js";
 import {
   readdirSync,
   statSync,
-  rmSync,
   createWriteStream,
 } from "node:fs";
 import { open, readFile, readdir, stat, writeFile } from "node:fs/promises";
@@ -1359,7 +1359,7 @@ export const disposeSpills = () => {
   for (const [path, timer] of spills) {
     clearTimeout(timer);
     try {
-      rmSync(path, { force: true });
+      removeFileSync(path);
       n++;
     } catch {}
   }
@@ -1384,7 +1384,7 @@ const keepSpill = (path, ttlMs) => {
     () => {
       spills.delete(path);
       try {
-        rmSync(path, { force: true });
+        removeFileSync(path);
       } catch {}
     },
     Number(ttlMs) > 0 ? Number(ttlMs) : SPILL_TTL_MS,
@@ -1416,7 +1416,7 @@ export const sweepSpills = ({ dir = tmpdir(), now = Date.now(), olderThanMs = SP
       const st = statSync(path);
       const at = SINCE_FILE_NAME.test(name) ? Math.max(st.mtimeMs, st.birthtimeMs) : st.mtimeMs;
       if (spills.has(path) || now - at < olderThanMs) continue;
-      rmSync(path, { force: true });
+      removeFileSync(path);
       n++;
     } catch {}
   }

@@ -21,8 +21,9 @@
 //   holds — `ask`: Grok's own prompt, which no turn then answers but with a refusal.
 // A hook that fails, or outlives its time, leaves the call to Grok's own rules, as Grok runs them (both versions): its
 // time is the person's to answer a card in (turn-bridge.js `hookTimeoutS`), and Filament's door answers before it ends.
+import { removeTreeSync } from "../../../files/remove-tree.js";
 import { createHash, createHmac } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { hookTimeoutS } from "../turn-bridge.js";
 
@@ -192,12 +193,12 @@ export function pruneGrokAsk(root, keep) {
     for (const name of readdirSync(at)) {
       const folder = join(at, name);
       if (held.has(folder)) continue;
-      rmSync(folder, { recursive: true, force: true });
+      removeTreeSync(folder);
       gone.push(folder);
     }
   const shared = grokAskShared(root);
   if (existsSync(shared)) {
-    rmSync(shared, { recursive: true, force: true });
+    removeTreeSync(shared);
     gone.push(shared);
   }
   return gone;

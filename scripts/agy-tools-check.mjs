@@ -15,13 +15,13 @@
 // `folderEnv`). Run it on each version of agy Filament takes:
 //   node scripts/agy-tools-check.mjs [--version 1.5.15]   the newest Filament installed, unless named
 // Exits 1 where one is not met, saying which. (`--serve-sixty`: the stdio server it gives the chat.)
+import { removeTree } from "../src/files/remove-tree.js";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = join(SELF, "..", "..");

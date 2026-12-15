@@ -6,6 +6,7 @@
 // Codex keep is read where it stands, only when the Plugins page asks, and never written; a marketplace added is
 // cloned into Filament's own data folder (`plugins/marketplaces/<id>`) and brought up to date on Refresh. Nothing here
 // installs or runs a plugin: an install copies one at a fixed commit (B2).
+import { tryRemoveTreeSync } from "../files/remove-tree.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -19,7 +20,6 @@ import {
   PLUGIN_LIMITS, directoryOf, foundWords, manifestOf, marketplaceInput, marketplaceOf, pluginName, searchPlugins, sourceKey, sourceWords, textOf,
 } from "../core/plugins.js";
 import { git as runGit } from "../adapters/git/snapshot.js";
-import { removeTree } from "./plugins.js";
 
 /**
  * A marketplace as the page lists it: its id here — `claude/<name>`, `codex/<name>`, `added/<id>` —, where it was found,
@@ -411,8 +411,8 @@ export function createPluginSources({ dataDir, home = homedir(), codexHome = "",
   function dropCopy(id) {
     const dir = join(addedDir, id);
     if (relative(addedDir, dir).startsWith("..")) return;
-    // A clone's packs are read-only: removeTree makes them writable where Windows refuses them.
-    if (!removeTree(dir)) log("warn", `plugins: the copy of marketplace ${id} was not removed (a program holds a file in it)`);
+    // A clone's packs are read-only: tryRemoveTreeSync makes them writable where Windows refuses them.
+    if (!tryRemoveTreeSync(dir)) log("warn", `plugins: the copy of marketplace ${id} was not removed (a program holds a file in it)`);
   }
 
   /** A marketplace by its id, with its plugins; else its refusal. @param {string} id @param {Record<string, any>} [doc]  Codex's config, read already */

@@ -24,15 +24,16 @@
 //   node scripts/perf-drive.mjs --only day --rounds 8   a day's use in rounds (not among the default measures): what
 //                                                       the page keeps after each, and what grew from the first to the last
 //   node scripts/perf-drive.mjs --only day --heap <dir> the first and last rounds' heap snapshots kept there too
+import { copyTreeSync } from "../src/files/copy-tree.js";
+import { removeTree } from "../src/files/remove-tree.js";
 import { spawn, execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import electronPath from "electron";
 import { defaultConfig } from "../src/config.js";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { FAKE_SIDECAR, anthropicReply, fakeUpstream } from "../test/helpers/app.js";
 import { sse, messageStart, messageEnd } from "../test/helpers/sse.js";
 import { ownerHeaders } from "../src/services/owner.js";
@@ -1513,7 +1514,7 @@ try {
   }
   const seeded = JSON.parse(readFileSync(join(seedAt, "data", "perf-seed.json"), "utf8"));
   const run = join(base, "run");
-  cpSync(join(seedAt, "data"), run, { recursive: true });
+  copyTreeSync(join(seedAt, "data"), run, { links: "skip" });
   console.log(`measuring ${APP} over a copy of ${seedAt}…`);
   const readings = await measure(run, seeded);
   // Kept in a file, the readings are said by where they are: the lines before them say how the run went.

@@ -16,8 +16,9 @@
 // so none is hidden behind another; a page's popup is a tab of the chat that opened it, held before anything of it
 // loads, as the app holds one. A cast is the tab's picture, a JPEG taken every `CAST_MS` and sent where it changed: no
 // pane draws the page here. A page fits no pane either: `size` with `fit` keeps the page at its own size.
+import { removeTreeSync } from "../../files/remove-tree.js";
 import { spawn as nodeSpawn } from "node:child_process";
-import { accessSync, closeSync, constants, mkdirSync, openSync, readSync, realpathSync, rmSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, mkdirSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, resolve, win32 } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -438,7 +439,7 @@ export function createHeadlessHost({ dataDir, own = () => false, log = () => {},
     if (r.stopped) throw new Error(STOPPED);
     const profile = profileFor(dataDir, path, home);
     try {
-      rmSync(profile, { recursive: true, force: true });
+      removeTreeSync(profile);
     } catch (e) {
       log("warn", `browser: Chrome's profile was not emptied (${said(e)})`);
     }

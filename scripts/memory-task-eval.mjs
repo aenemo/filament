@@ -14,15 +14,16 @@
 // The providers are read from the data folder's config (the installed app's by default), read only: the routes that
 // answer the models and the learner, and their upstreams, go into each throwaway Filament and nothing else does. Memory
 // on runs the engine the app installed, on a memory folder of the cell's own. The report goes to evals/memory/results.
+import { copyTreeSync } from "../src/files/copy-tree.js";
+import { removeTree, removeTreeSync } from "../src/files/remove-tree.js";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createApp } from "../src/server.js";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { defaultConfig, normalizeConfig, appDataDir } from "../src/services/config/store.js";
 import { loadKey, openConfig, sealConfig } from "../src/services/config/secrets.js";
 import { OWNER_HEADER, ownerKeyOf } from "../src/services/owner.js";
@@ -145,7 +146,7 @@ const git = (cwd, ...args) => spawnSync("git", ["-c", "user.name=eval", "-c", "u
 
 /** The fixture's repository in a folder of its own, committed, as a person's checkout would be. @param {string} from @param {string} to @param {string} arm */
 export function prepareRepo(from, to, arm) {
-  cpSync(from, to, { recursive: true });
+  copyTreeSync(from, to, { links: "skip" });
   if (arm === "notes") writeFileSync(join(to, NOTES_FILE), NOTES_TEXT);
   // A folder that is no repository works too: git is how an agent sees what changed, not what the eval needs.
   if (git(to, "init", "-q").status === 0) {
@@ -647,7 +648,7 @@ async function runChildren({ cells, argv, jobs, log }) {
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(jobs, cells.length)) }, one));
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
   return out;
 }
 

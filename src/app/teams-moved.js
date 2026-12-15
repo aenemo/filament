@@ -17,8 +17,9 @@
 // program holds) throws, and the next start goes on where this one stopped. teams.json is left as it is, so an older
 // Filament reads it again. What moved and what could not are said in the log and kept for the left bar's card
 // (`ui.notices.teamsMoved`); a flow's box that names a team reads the same record (`movedTeams`).
+import { removeFileSync } from "../files/remove-tree.js";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LEGACY_LEADS, LEGACY_LEAD_TO_META, LEGACY_TEAM_TO_META, cardFromTeam, chatMove, effortsFor, effortsLost, plainKey } from "../core/legacy-teams.js";
 import { cardTag, savedTag } from "../services/agent-cards.js";
@@ -135,7 +136,7 @@ function keep(dataDir, moved) {
     writeFileSync(tmp, JSON.stringify(moved, null, 2), { flush: true });
     renameSync(tmp, file);
   } catch (e) {
-    rmSync(tmp, { force: true });
+    removeFileSync(tmp);
     throw e;
   }
 }

@@ -9,8 +9,9 @@
 // nothing. The runner, the CLI and filament update share the data folder's service folder: runner.json (the runner's pid
 // and the Filament it runs), stop, server.log (Filament's output, its runs' lines), task.xml (the task as registered),
 // and on a Mac runner.log (what launchd's runner itself says) and the LaunchDaemon's plist that sudo installs.
+import { removeFileSync } from "../files/remove-tree.js";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CliError, EXIT } from "./client.js";
 import { holderOf, ownMade, processMade, processRuns, STARTED_ALREADY, takeLock, writeWhole } from "./listening.js";
@@ -304,7 +305,7 @@ export async function runRunner({ dataDir, launch, port = null, againMs = AGAIN_
   // A start of the task's own (at boot, filament start) is asked for: a stop asked before it stands no more. One asked
   // since its process began found no runner.json to wait on, and was said done: it stands.
   const asked = stopAskedAt(f.stop);
-  if (asked !== null && asked < began) rmSync(f.stop, { force: true });
+  if (asked !== null && asked < began) removeFileSync(f.stop);
   mark(0);
   let wait = againMs;
   /** @type {import("node:child_process").ChildProcess | null} */
@@ -373,7 +374,7 @@ export async function runRunner({ dataDir, launch, port = null, againMs = AGAIN_
     try {
       lock.release();
     } catch {}
-    rmSync(f.stop, { force: true });
+    removeFileSync(f.stop);
   }
 }
 
@@ -395,4 +396,4 @@ export function askStop(dataDir) {
 }
 
 /** The stop asked for, taken back. @param {string} dataDir */
-export const unaskStop = (dataDir) => rmSync(serviceFiles(dataDir).stop, { force: true });
+export const unaskStop = (dataDir) => removeFileSync(serviceFiles(dataDir).stop);

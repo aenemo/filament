@@ -21,8 +21,9 @@
 // your words stay when Filament ships new ones, and the card says so (`moved`, SA-D3). `set` names your fields, `ships`
 // what each is as the card ships; a field given null is put back, `reset` puts back every one (SA-D2). Delete stays
 // refused: a shipped agent stays in the lists.
+import { removeFileSync } from "../files/remove-tree.js";
 import { createHash } from "node:crypto";
-import { writeFileSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { findingsFormat } from "../core/findings.js";
 import { LEGACY_LEADS } from "../core/legacy-teams.js";
@@ -1032,7 +1033,7 @@ export function createAgentCardStore({ dataDir, log = () => {}, now = () => Date
         writeFileSync(tmp, JSON.stringify({ version: 1, agents, ...(Object.keys(shippedSets).length ? { shipped: shippedSets } : {}), ...(nextHolds.size ? { holds: [...nextHolds] } : {}) }, null, 2), { flush: true });
         renameSync(tmp, file);
       } catch (e) {
-        rmSync(tmp, { force: true });
+        removeFileSync(tmp);
         throw e;
       }
     }

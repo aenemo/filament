@@ -133,6 +133,7 @@ test("whose a parked copy is, read again only once its files changed", () => {
   mkdirSync(dest, { recursive: true });
   mkdirSync(record, { recursive: true });
   writeFileSync(join(dest, ".git"), `gitdir: ${record}\n`);
+  writeFileSync(join(record, "gitdir"), join(dest, ".git") + "\n");
   const meta = (/** @type {string} */ state, /** @type {string} */ agent) => writeFileSync(join(record, "filament.json"), JSON.stringify({ owner: "me", state, agent, at: 1, links: [] }));
   meta("parked", "sa_0000beef");
   const first = onDisk(home, () => copyHeldBy(dest, "sa_0000beef"));

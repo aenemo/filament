@@ -9,8 +9,9 @@
 // same runner, from the user's LaunchAgent (com.filamentdev.server): as they log in, or at boot with no one logged in
 // once its LaunchDaemon is installed (one sudo line, said); stopped, the runner stays parked, so start, stop and
 // restart go through its stop file alone, the LaunchDaemon's too, with no root.
+import { removeFileSync } from "../files/remove-tree.js";
 import { spawn } from "node:child_process";
-import { accessSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir, userInfo } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
@@ -1157,7 +1158,7 @@ async function uninstall(r) {
   const state = r.flags.force === true ? null : await stateAt(url, dataDir);
   if (state?.supervisor === "systemd") await endWhenIdle(r, ownClient(url, state, dataDir));
   await systemctl(["disable", "--now", UNIT], r.signal);
-  rmSync(file, { force: true });
+  removeFileSync(file);
   await systemctl(["daemon-reload"], r.signal);
   const at = whereFilament(dataDir).url;
   const still = await stateAt(at, dataDir);
@@ -1327,7 +1328,7 @@ async function uninstallTask(r) {
   }
   for (const l of await taskAct("stop", dataDir, r.signal)) r.out(l);
   await schtasks(["/Delete", "/TN", TASK, "/F"], r.signal, ". Removing Filament's task takes an administrator, as registering it did: run filament service uninstall in a PowerShell opened as administrator, or over SSH as an administrator.");
-  rmSync(serviceFiles(dataDir).xml, { force: true });
+  removeFileSync(serviceFiles(dataDir).xml);
   const still = await stateAt(whereFilament(dataDir).url, dataDir);
   if (!still || (typeof still.dataDir === "string" && pathKey(still.dataDir) !== pathKey(dataDir)))
     return void r.out(`Removed ${TASK}: Filament is stopped, and starts no more at boot or after a crash. filament start runs it by hand.`);
@@ -1481,8 +1482,8 @@ async function uninstallAgent(r) {
   }
   for (const l of await taskAct("stop", dataDir, r.signal)) r.out(l);
   for (const t of agentTargets()) await runTool("launchctl", ["bootout", t], r.signal);
-  rmSync(file, { force: true });
-  rmSync(serviceFiles(dataDir).daemon, { force: true });
+  removeFileSync(file);
+  removeFileSync(serviceFiles(dataDir).daemon);
   const still = await stateAt(whereFilament(dataDir).url, dataDir);
   const by = !still || (typeof still.dataDir === "string" && pathKey(still.dataDir) !== pathKey(dataDir)) ? "" : still.supervisor === "desktop" ? "run by the Filament app: quit the app (its tray's Quit) to stop it" : `started by ${startedBy(still.supervisor)}: filament stop stops it`;
   r.out(by ? `Removed ${file}: launchd starts Filament no more, at login or after a crash. A Filament of its data folder still runs at ${whereFilament(dataDir).url}, ${by}.` : `Removed ${file}: Filament is stopped, and starts no more at login or after a crash. filament start runs it by hand.`);

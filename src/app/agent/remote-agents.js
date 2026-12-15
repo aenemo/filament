@@ -8,9 +8,10 @@
 // that does not answer ends nothing there, and is asked on (`UNREACHABLE_AFTER_MS`, the review of 11-11). Every call
 // goes with the device token alone, pinned to that machine's certificate (`clientOf`): nothing of this Filament's own
 // keys or house key goes there, and that machine fences what the device may do (http/admin/remote.js AGENT_ROUTES).
+import { removeTree } from "../../files/remove-tree.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { mkdtemp, open, rm } from "node:fs/promises";
+import { mkdtemp, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { remoteOf, cloneOf } from "../../adapters/git/inspect.js";
@@ -725,7 +726,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
             await fh.close();
           }
         } finally {
-          if (b.dir) await rm(b.dir, { recursive: true, force: true }).catch(() => {});
+          if (b.dir) await removeTree(b.dir).catch(() => {});
         }
       };
       try {
@@ -1177,7 +1178,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
           if (member && took.commit !== commit) throw backFailed("refused", "The returned repository changed.");
           return { ...turn, commit: took.commit, unchanged: false, left };
         } finally {
-          await rm(dir, { recursive: true, force: true }).catch(() => {});
+          await removeTree(dir).catch(() => {});
         }
       }
     },

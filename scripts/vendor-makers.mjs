@@ -7,8 +7,9 @@
 // holding paths alone, whose data are path commands and numbers — so the module is inert markup the page may set.
 // The served page never reads node_modules. Installs the package into a temporary folder of its own (never the
 // project's node_modules), or reads an install already made: `node scripts/vendor-makers.mjs [--from <folder>]`.
+import { removeTreeSync } from "../src/files/remove-tree.js";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,7 +80,7 @@ function pathsOf(icon) {
 }
 
 const marks = Object.entries(ICONS).map(([maker, icon]) => `  ${maker}: ${JSON.stringify(pathsOf(icon))},`);
-rmSync(out, { recursive: true, force: true });
+removeTreeSync(out);
 mkdirSync(out, { recursive: true });
 writeFileSync(
   join(out, "marks.mjs"),
@@ -120,5 +121,5 @@ Moonshot AI, Z.ai, Alibaba Cloud's Qwen, DeepSeek, Cursor, NVIDIA, Meta, Mistral
 MiniMax), used only to say whose model is meant.
 `,
 );
-if (made) rmSync(made, { recursive: true, force: true });
+if (made) removeTreeSync(made);
 console.log(`${PACKAGE} ${VERSION} → ${out} (${Object.keys(ICONS).length} marks)`);

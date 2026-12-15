@@ -19,7 +19,10 @@
 // reset while either runs on this data folder ends before it stops Filament or writes anything, and says to quit it.
 //
 //   node scripts/reset.mjs [--yes] [--no-backup] [--backup-dir <dir>] [--keep-backups <n>] [--data-dir <dir>]
-import { renameSync, mkdirSync, readdirSync, existsSync, readFileSync, writeFileSync, rmSync, cpSync } from "node:fs";
+import { copyTreeSync } from "../src/files/copy-tree.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
+import { renameSync, mkdirSync, readdirSync, existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { physical, plainPath } from "../src/files/plain-path.js";
 import { join, resolve, sep, dirname } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
@@ -41,7 +44,7 @@ const arg = (name, fallback = null) => {
 for (const needs of ["data-dir", "backup-dir"]) if (arg(needs) === true) fail(`--${needs} needs a path after it`);
 
 /** Paths compare without case where the file system ignores it. @param {string} p */
-const norm = (p) => (process.platform === "win32" || process.platform === "darwin" ? p.toLowerCase() : p);
+const norm = (p) => (process.platform === "win32" || process.platform === "darwin" ? physical(p).toLowerCase() : p);
 /** Whether `p` is `dir` or lies inside it. @param {string} p @param {string} dir */
 const inside = (p, dir) => {
   const a = norm(p);
@@ -118,7 +121,7 @@ const wipeList = () => {
   // manifest says. Of a backup destination only the backups Filament wrote go, by their names — that folder may be shared.
   if (existsSync(join(memoryFolder, "memory.json")) || existsSync(join(memoryFolder, "archive.db")))
     add(memoryFolder, "memory-folder", `${memoryFolder} (memory.folder)`);
-  if (backupsFolder && existsSync(backupsFolder))
+  if (backupsFolder && plainPath(backupsFolder) && existsSync(backupsFolder))
     for (const name of readdirSync(backupsFolder))
       if (/^filament-memory-/.test(name)) add(join(backupsFolder, name), join("memory-backups", name), `${join(backupsFolder, name)} (a memory backup)`);
   return out;
@@ -127,6 +130,7 @@ const wipe = wipeList();
 
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const backupDir = arg("no-backup") ? null : resolve(String(arg("backup-dir") || join(dataDir, "reset-backups", stamp)));
+if (backupDir && !plainPath(join(backupDir, "data", "config.json"))) fail("refusing: the reset backup path contains a link");
 const swallowed = backupDir && wipe.find((w) => inside(backupDir, w.path));
 if (swallowed) fail(`refusing: --backup-dir (${backupDir}) lies inside ${swallowed.path}, which the reset wipes`);
 
@@ -238,20 +242,21 @@ renameSync(tmp, configFile);
  *  again. A move across drives (memory kept on another volume) is EXDEV: copy, then delete. Without a backup it is
  *  deleted. @param {{ path: string, into: string }} item */
 const moveAway = (item) => {
-  if (!existsSync(item.path)) return false;
+  if (!lstatSync(item.path, { throwIfNoEntry: false })) return false;
   if (backupDir) {
     // What a restarted server wrote again lands beside the first copy, never over it.
     let into = join(backupDir, item.into);
-    for (let n = 2; existsSync(into); n++) into = join(backupDir, `${item.into}~${n}`);
+    for (let n = 2; lstatSync(into, { throwIfNoEntry: false }); n++) into = join(backupDir, `${item.into}~${n}`);
+    if (!plainPath(dirname(into))) throw new Error("The backup folder contains a link.");
     mkdirSync(dirname(into), { recursive: true });
     try {
       renameSync(item.path, into);
     } catch (/** @type {any} */ e) {
       if (!/EXDEV|cross-device/i.test(String(e?.code || e?.message || ""))) throw e;
-      cpSync(item.path, into, { recursive: true, force: true });
-      rmSync(item.path, { recursive: true, force: true });
+      copyTreeSync(item.path, into, { links: "keep" });
+      removeTreeSync(item.path);
     }
-  } else rmSync(item.path, { recursive: true, force: true });
+  } else removeTreeSync(item.path);
   return true;
 };
 
@@ -278,9 +283,9 @@ const keepArg = arg("keep-backups");
 const keep = keepArg == null || keepArg === true ? 3 : Math.max(0, Number(keepArg) || 0);
 const backupsRoot = join(dataDir, "reset-backups");
 try {
-  const older = readdirSync(backupsRoot).filter((name) => !backupDir || norm(join(backupsRoot, name)) !== norm(backupDir)).sort();
+  const older = (plainPath(backupsRoot) ? readdirSync(backupsRoot) : []).filter((name) => !backupDir || norm(join(backupsRoot, name)) !== norm(backupDir)).sort();
   const room = Math.max(0, keep - (backupDir && norm(dirname(backupDir)) === norm(backupsRoot) ? 1 : 0));
-  for (const name of older.slice(0, Math.max(0, older.length - room))) rmSync(join(backupsRoot, name), { recursive: true, force: true });
+  for (const name of older.slice(0, Math.max(0, older.length - room))) removeTreeSync(join(backupsRoot, name));
 } catch {}
 
 console.log(wiped.length ? `wiped: ${[...new Set(wiped)].join(", ")}` : "no files to wipe");

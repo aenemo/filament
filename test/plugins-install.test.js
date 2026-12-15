@@ -9,7 +9,7 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -178,6 +178,39 @@ function repoOf(dir) {
 }
 
 describe("installed (app)", () => {
+  test("a marketplace cannot choose a plugin root through a link or from dependencies", async () => {
+    const dataDir = fresh("data");
+    const src = sourcesOf();
+    const folder = fresh("src");
+    const alias = join(folder, "alias");
+    const deps = join(folder, "node_modules");
+    pluginAt(join(deps, "pkg"));
+    symlinkSync(deps, alias, "junction");
+    const p = createPlugins({ dataDir, sources: src });
+    for (const path of [alias, join(alias, "pkg"), join(deps, "pkg")]) {
+      src.entries.discord = { source: { kind: "path", path } };
+      await assert.rejects(p.install({ from: "claude/acme", name: "discord" }), { status: 422 });
+    }
+  });
+
+  test("a linked installed plugin folder cannot redirect a sweep or update", async () => {
+    const dataDir = fresh("data");
+    const src = sourcesOf();
+    const folder = fresh("src");
+    pluginAt(folder);
+    src.entries.discord = { source: { kind: "path", path: folder } };
+    const v = await createPlugins({ dataDir, sources: src }).install({ from: "claude/acme", name: "discord" });
+    const id = join(dataDir, "plugins", "installed", v.id);
+    renameSync(id, join(dataDir, "previous"));
+    const other = fresh("unrelated");
+    put(join(other, "other", "mine"), "keep");
+    symlinkSync(other, id, "junction");
+    const p = createPlugins({ dataDir, sources: src });
+    assert.deepEqual(readdirSync(other), ["other"]);
+    await assert.rejects(p.check(v.id), /link/);
+    assert.deepEqual(readdirSync(other), ["other"]);
+  });
+
   test("from a folder: copied with a data folder of its own; installed twice refused; Check — words go through, what runs waits for Update; Uninstall", async () => {
     const dataDir = fresh("data");
     const src = sourcesOf();
@@ -335,11 +368,15 @@ describe("installed (app)", () => {
     symlinkSync(join(folder, "shared", "notes.md"), join(folder, "commands", "notes.md"), "file");
     symlinkSync(join(folder, "shared"), join(folder, "docs"), dirLink);
     symlinkSync(folder, join(folder, "shared", "up"), dirLink);
+    put(join(folder, "node_modules", "ignored", "package.js"), "dependency");
+    symlinkSync(join(folder, "node_modules", "ignored"), join(folder, "packages"), dirLink);
+    symlinkSync(join(folder, "node_modules", "ignored", "package.js"), join(folder, "module.js"), "file");
     const src = sourcesOf();
     src.entries.discord = { source: { kind: "path", path: folder } };
     const v = await createPlugins({ dataDir, sources: src }).install({ from: "claude/acme", name: "discord" });
     assert.equal(existsSync(join(v.root, "skills", "leak", "SKILL.md")), false, "a link to a file outside is left out");
     assert.equal(existsSync(join(v.root, "outdir")), false, "a link to a folder outside is left out");
+    for (const path of ["node_modules", "packages", "module.js"]) assert.ok(!existsSync(join(v.root, path)), path);
     assert.equal(readFileSync(join(v.root, "commands", "notes.md"), "utf8"), "shared notes\n", "a link to a file inside is that file");
     assert.equal(lstatSync(join(v.root, "commands", "notes.md")).isSymbolicLink(), false);
     assert.equal(readFileSync(join(v.root, "docs", "notes.md"), "utf8"), "shared notes\n", "a link to a folder inside is that folder");

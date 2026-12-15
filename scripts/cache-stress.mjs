@@ -17,8 +17,9 @@
 // Scenarios: a long run with a block on (almost) every message, tool-result legs mid-conversation, an
 // optional duplicate-content probe, and per-request timing so cost at multi-million-token depth is visible.
 // Everything runs in a throwaway temp folder with the fake sidecar engine; nothing of the real memory is read.
+import { removeTreeSync } from "../src/files/remove-tree.js";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -164,5 +165,5 @@ console.log(`block map at the end: ${mapSize} entries stored on the chain${mapSi
 console.log(`prepare cost: ${timings[halfIdx].msgs} msgs → ${timings[halfIdx].ms} ms · ${depth.msgs} msgs → ${lastMs} ms · worst ${Math.max(...timings.map((t) => t.ms))} ms`);
 console.log(`temp folder ${dir}`);
 await svc.store?.stop?.(); svc.stop();
-for (let i = 0; i < 10; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+for (let i = 0; i < 10; i++) { try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
 process.exit(failed ? 1 : 0);

@@ -7,7 +7,8 @@
 // uncommitted files the same way (`bringUncommitted`): the move's first write alone, the folder keeping its own. Paths
 // are repository-relative with forward slashes, git's own spelling, and reach git literally (a name with `*` or `:` is
 // a name). Answered in words, never thrown.
-import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
+import { removeEmptyDirSync } from "../../files/remove-tree.js";
+import { existsSync, lstatSync, readdirSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { NO_LOCKS, parsePorcelainV2 } from "./inspect.js";
 import { firstLine, git, snapshotTree } from "./snapshot.js";
@@ -162,7 +163,7 @@ function removeFile(place, path) {
   for (let dir = dirname(abs); dir.startsWith(top + sep); dir = dirname(dir)) {
     try {
       if (readdirSync(dir).length) break;
-      rmdirSync(dir);
+      removeEmptyDirSync(dir);
     } catch {
       break;
     }

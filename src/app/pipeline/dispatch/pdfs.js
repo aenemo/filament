@@ -8,12 +8,12 @@
 // turn and every later turn sends it again. The pictures, PDFs and files a request carries stay within the room one
 // request has (`mediaWithin`): an older PDF past it goes as its text, an older picture or file as words that name it;
 // and an estimate weighs each as the send does (`mediaWeights`).
+import { removeTree } from "../../../files/remove-tree.js";
 import { createHash } from "node:crypto";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PDFTOTEXT, extractPages } from "../../../adapters/tools/pdf.js";
-import { removeTree } from "../../../adapters/tools/remove-tree.js";
 import { leftOutWords, MEDIA_BYTES, mediaIn, mediaPast, stepLine, withTexts } from "../../../core/media.js";
 import { findRoute, findUpstream, renderUpstreamModel, upstreamSupports } from "../../../core/routing.js";
 import { parseModelSuffix } from "../../../core/shaping.js";

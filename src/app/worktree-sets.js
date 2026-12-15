@@ -1,6 +1,7 @@
 // @ts-check
 // A repository set has a durable owner before the first checkout. Each checkpoint is synchronous and short.
 // A failure stops new acquisitions, waits for any in progress, and keeps uncertain ownership visible.
+import { removeTree } from "../files/remove-tree.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, rmdir } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
@@ -14,7 +15,6 @@ import {
   reconcileMember, releaseMember, removeMember,
 } from "../adapters/git/worktree-set.js";
 import { captureTaskWork, changedFiles, keepTaskWork, redoOnto, resetLane } from "../adapters/git/worktree.js";
-import { removeTree } from "../adapters/tools/remove-tree.js";
 import { createProjectRepositories } from "./project-repositories.js";
 import { checkWorker, planWorker, stageRewind, verifyInputs, workerFiles, writeChanges, undoChanges } from "./worktree-apply.js";
 import { allMembers, snapshotAt } from "./worktree-folders.js";

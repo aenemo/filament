@@ -24,6 +24,7 @@
 //   --home <folder>   the account's folder the agent signs in from (Filament's account folder for that upstream)
 //   node scripts/parity-probe.mjs --upstream glm-acp-agent    the agent Filament's configuration starts for that upstream,
 //                                 as it starts it (`agentOfUpstream`; --data <folder>: another data folder than the app's)
+import { removeTree } from "../src/files/remove-tree.js";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { copyFileSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, existsSync, statSync } from "node:fs";
@@ -31,7 +32,6 @@ import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AcpProcess } from "../src/adapters/agents/acp/process.js";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { CLAUDE_HEADERS_VAR, CLAUDE_LIFT, CLAUDE_OFF, claudeCompactWindow, claudeHooks, claudeSessionDefaults, httpMcpOf, planToolset, relayServer } from "../src/adapters/agents/acp/toolset.js";
 import { readProfile } from "../src/adapters/agents/acp/profile.js";
 import { AGY_HOOK_RELAY, writeAgyHooks } from "../src/adapters/agents/acp/agy-hooks.js";

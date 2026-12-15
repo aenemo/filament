@@ -11,15 +11,15 @@
 // receipt names — an older version, an agent removed, an install stopped half way — is deleted when Filament next
 // starts where it can't be now (Windows keeps a running program's files), but an update's own: a version checked and
 // waiting to be moved to, the one moved from (`kept`).
+import { removeFileSync, removeTree } from "../../files/remove-tree.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { open, readdir, readlink, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { commandLine } from "../../core/catalogues.js";
 import { getHttps } from "../../core/https-only.js";
 import { killTree } from "../tools/kill-tree.js";
-import { removeTree } from "../tools/remove-tree.js";
 import { agentEnv, commandExists, resolveAgentCommand } from "./agent-process.js";
 import { isAgentId, platformTarget } from "./registry.js";
 
@@ -532,7 +532,7 @@ export function createInstalls({ dir, platform = process.platform, arch = proces
   function putReceipt(id, r) {
     if (!isAgentId(id) || (r && r.id !== id)) throw new Error(`no receipt of ${id} can be written`);
     const file = receiptFile(id);
-    if (!r) return rmSync(file, { force: true });
+    if (!r) return removeFileSync(file);
     writeFileSync(`${file}.tmp`, JSON.stringify(r, null, 2), { flush: true });
     renameSync(`${file}.tmp`, file);
   }

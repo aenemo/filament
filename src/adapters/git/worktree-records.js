@@ -11,7 +11,8 @@
 // another. Each that runs alone is short: an add makes the record with nothing checked out, its files written after it
 // outside the line (`addThenCheckout`), a remove here takes a record whose folder was moved aside first, a move renames
 // a folder. The line is this Filament's: another program's git is no part of it.
-import { readFile, realpath, rm, stat } from "node:fs/promises";
+import { removeTree } from "../../files/remove-tree.js";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { normalizeCwd } from "../../core/project-id.js";
 
@@ -167,9 +168,9 @@ export const CHECKOUT_RESET = Object.freeze(["reset", "--hard", "--no-recurse-su
 export async function forgetWorktree(at, dest) {
   const named = await readFile(join(dest, ".git"), "utf8").then((s) => /^gitdir:\s*(.+?)\s*$/m.exec(s)?.[1] ?? null, () => null);
   const record = named ? resolve(dest, named) : null;
-  await rm(dest, { recursive: true, force: true }).catch(() => {});
+  await removeTree(dest).catch(() => {});
   if (!record || basename(dirname(record)) !== "worktrees" || (await stat(dest).then(() => true, () => false))) return;
-  await worktreeRecords(at, { alone: true }, () => rm(record, { recursive: true, force: true }).catch(() => {}));
+  await worktreeRecords(at, { alone: true }, () => removeTree(record).catch(() => {}));
 }
 
 /** How many repositories' lines hold a call now: none once every call has ended. */

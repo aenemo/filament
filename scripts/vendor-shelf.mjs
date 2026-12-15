@@ -7,9 +7,10 @@
 // each folder keeps its licences. Writes `src/ui/harness/vendor/shelf/` and its `shelf.json`, which Filament serves and its guide
 // names; the served page never reads node_modules. Installs the libraries into a temporary folder of its own (never the
 // project's node_modules), or reads an install already made: `node scripts/vendor-shelf.mjs [--from <folder>]`.
+import { removeTreeSync } from "../src/files/remove-tree.js";
 import { build, transform } from "esbuild";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,7 +49,7 @@ const folderOf = (/** @type {keyof typeof VERSIONS} */ p) => {
   return `${p}@${major === "0" ? `0.${minor}` : major}`;
 };
 
-rmSync(shelf, { recursive: true, force: true });
+removeTreeSync(shelf);
 mkdirSync(shelf, { recursive: true });
 
 /** One ES module from `contents`, resolved in the install, minified; `external` names import paths kept as written. */
@@ -166,4 +167,4 @@ writeFileSync(
   ].join("\n"),
 );
 for (const f of files) console.log(`${f}  ${Math.round(statSync(join(shelf, f)).size / 1024)} KB`);
-if (made) rmSync(made, { recursive: true, force: true });
+if (made) removeTreeSync(made);

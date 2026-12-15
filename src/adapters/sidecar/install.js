@@ -29,23 +29,23 @@
 //     manifest.json     { format, platform, arch, builtAt, uv, python, mnemosyne, source, embeddings, model, files: { path: sha256 } },
 //                       and a Mac's `signed`: the Developer ID its programs were signed with before their hashes were taken,
 //                       with `signedInside` where those inside its wheels and Python archive were too
+import { removeFileSync, removeTree } from "../../files/remove-tree.js";
+import { copyTreeSync } from "../../files/copy-tree.js";
+import { plainPath } from "../../files/plain-path.js";
 import { spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
-  rmSync,
   renameSync,
   chmodSync,
   copyFileSync,
-  cpSync,
   createReadStream,
   createWriteStream,
   readdirSync,
   lstatSync,
 } from "node:fs";
-import { rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { join, basename } from "node:path";
@@ -53,7 +53,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { sidecarEnv as engineSidecarEnv } from "./client.js";
 import { getHttps } from "../../core/https-only.js";
 import { killTree } from "../tools/kill-tree.js";
-import { removeTree } from "../tools/remove-tree.js";
 
 const WIN = process.platform === "win32";
 export const DEFAULT_VERSION = "3.15.1";
@@ -606,12 +605,12 @@ async function stepUv(c) {
     await c.run("uv", tarBin(), ["-xf", file, "-C", tmp], { cwd: tmp });
     const found = findFile(tmp, basename(uv)); // zip: uv.exe at the top; tar.gz: uv-<triple>/uv
     if (!found) throw stepError("uv", `${asset} did not contain ${basename(uv)}`);
-    rmSync(uv, { force: true });
+    removeFileSync(uv);
     renameSync(found, uv);
     if (!WIN) chmodSync(uv, 0o755);
   } finally {
     // What an archive unpacked keeps its modes, read-only ones among them: the promise form, as electron's Node, the desktop app's, stops at a read-only file where the promise form does not (HarnessV3-Native NA1).
-    await rm(tmp, { recursive: true, force: true });
+    await removeTree(tmp);
   }
   c.uvVersion = await uvVersion(c, uv);
   c.report("uv", "done", `uv ${c.uvVersion} installed`);
@@ -724,10 +723,14 @@ const VERIFY = [
  */
 export function writable(dir) {
   if (!existsSync(dir)) return;
-  const paths = [dir, ...readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => !e.isSymbolicLink()).map((e) => join(e.parentPath, e.name))];
-  for (const p of paths) {
-    const { mode } = lstatSync(p);
+  const paths = [dir];
+  while (paths.length) {
+    const p = /** @type {string} */ (paths.pop());
+    const st = lstatSync(p);
+    if (st.isSymbolicLink()) continue;
+    const { mode } = st;
     if (!(mode & 0o200)) chmodSync(p, (mode & 0o7777) | 0o200);
+    if (st.isDirectory()) for (const name of readdirSync(p)) paths.push(join(p, name));
   }
 }
 // The model warmed: the bundle's (its manifest's `model`), else this build's. → its name, "" with embeddings off.
@@ -739,16 +742,16 @@ async function stepModel(c, { venvPython, embeddings }) {
     return "";
   }
   const cache = join(c.dir, "cache", "fastembed");
+  if (!plainPath(join(c.dir, "cache"))) throw new Error("The model cache folder is linked.");
   // From the bundle: the cache is its alone — what an earlier install left goes first (another release's model, a copy
   // no write gets over) — then its cache copied in, left writable for the next release's install, then warmed with the
   // Hub told to stay offline, which proves it loads.
   if (c.bundle) {
-    writable(cache);
     await removeTree(cache, { tries: 3, delayMs: 200 });
   }
   mkdirSync(cache, { recursive: true });
   if (c.bundle) {
-    cpSync(join(c.bundle.dir, "fastembed"), cache, { recursive: true, force: true });
+    copyTreeSync(join(c.bundle.dir, "fastembed"), cache, { links: "skip" });
     writable(cache);
     c.report("model", "progress", "the embedding model copied from the bundle");
   }
@@ -924,7 +927,7 @@ export async function uninstallEngine(dataDir) {
     existed = existsSync(dir);
   for (let i = 0; ; i++) {
     try {
-      await rm(dir, { recursive: true, force: true });
+      await removeTree(dir);
       return { ok: true, removed: existed, dir };
     } catch (/** @type {any} */ e) {
       if (i >= 5 || !["EBUSY", "EPERM", "ENOTEMPTY", "EACCES"].includes(e.code))

@@ -1,11 +1,12 @@
 // @ts-check
 // The plan for a coordinated checkout. Each member keeps its own base. No repository is asked to
 // reserve a branch or a folder until the name and the layout have been checked across the whole set.
-import { lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rmdir, stat, unlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rmdir, stat, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fewAtOnce } from "../../core/at-once.js";
 import { folderKey, smallFile } from "./discover.js";
-import { badName, leftBehind, parseWorktrees, rememberBranch, worktreeFolder } from "./places.js";
+import { removeTree } from "../../files/remove-tree.js";
+import { badName, checkDetachedFiles, leftBehind, parseWorktrees, rememberBranch, removeWorktreeRecord, worktreeFolder } from "./places.js";
 import { firstLine, git, gitWithoutHooks, repoPlaceOf, snapshotTree } from "./snapshot.js";
 import { worktreeRecords, worktreeRecordsUnless } from "./worktree-records.js";
 import { SKIP_LFS, batchSnapshot, gitBytes } from "./worktree.js";
@@ -214,6 +215,29 @@ const hold = (run, m) => "refs/filament/sets/" + run.id + "/" + m.id;
 const reason = (run, m) => "Filament set " + run.id + " member " + m.id;
 /** @param {WorktreeSet} run @param {Member} m */
 const aside = (run, m) => join(run.root, ".filament-removing-" + m.id);
+/** @param {WorktreeSet} run @param {Member} m */
+const detached = (run, m) => join(run.root, ".filament-deleting-" + m.id);
+
+/** The final rename preserves the saved directory identity, even after Git has dropped its record.
+ * @param {WorktreeSet} run @param {Member} m */
+async function checkDetached(run, m) {
+  if (!m.removing || !m.parked || !m.record || !m.directory ||
+      await directoryId(run.root) !== run.rootId || await directoryId(detached(run, m)) !== m.directory) {
+    throw new Error("The worktree folder changed: " + detached(run, m));
+  }
+}
+
+/** @param {WorktreeSet} run @param {Member} m */
+async function finishDetached(run, m) {
+  const pending = detached(run, m);
+  await checkSource(m, false);
+  if (await present(join(pending, ".git")) && !(await lstat(join(pending, ".git"))).isFile()) {
+    throw new Error("The detached checkout has a different Git folder: " + pending);
+  }
+  await checkDetachedFiles(m.common, pending, m.commit, "set");
+  await checkDetached(run, m);
+  await removeTree(pending);
+}
 
 /** Check the saved layout before following paths from a recovered set. @param {WorktreeSet} run */
 export function checkLayout(run) {
@@ -342,7 +366,8 @@ export async function memberRecord(run, m) {
   const back = (await smallFile(join(record, "gitdir"), 8192)).trim();
   const locked = await present(join(record, "locked")) ? await smallFile(join(record, "locked"), 8192) : null;
   const unlocked = locked === null && m.removing && m.record === id;
-  if ((m.record && id !== m.record) || folderKey(resolve(record, back)) !== folderKey(join(m.dest, ".git")) ||
+  const registered = m.parked && m.removing && m.dest === detached(run, m) ? aside(run, m) : m.dest;
+  if ((m.record && id !== m.record) || folderKey(resolve(record, back)) !== folderKey(join(registered, ".git")) ||
       folderKey(resolve(record, common)) !== folderKey(m.common) || (!unlocked && locked?.trim() !== reason(run, m))) {
     throw new Error("The worktree's ownership changed: " + m.dest);
   }
@@ -368,6 +393,18 @@ export async function reconcileMember(run, m, { permit }) {
     const trees = checked(await git(["worktree", "list", "--porcelain", "-z"], { cwd }), "Could not list worktrees");
     const paths = new Set(parseWorktrees(trees).map((w) => folderKey(w.path)));
     const moved = m.removing && paths.has(folderKey(aside(run, m)));
+    const pending = detached(run, m);
+    if (m.parked && m.removing && await present(pending)) {
+      await checkDetached(run, m);
+      if (paths.has(folderKey(pending)) || paths.has(folderKey(m.dest)) || await present(m.dest) || await present(aside(run, m))) {
+        throw new Error("The worktree folder is occupied: " + pending);
+      }
+      // With a record, restore its checkout for the usual lock and clean checks. Otherwise finish cleanup.
+      if (moved) {
+        await memberRecord(run, { ...m, dest: pending });
+        await rename(pending, aside(run, m));
+      } else await finishDetached(run, m);
+    }
     const at = moved ? { ...m, dest: aside(run, m) } : m;
     if (!paths.has(folderKey(at.dest))) {
       if (m.record && (!m.removing || await present(m.dest) || await present(aside(run, m)))) throw new Error("The worktree record disappeared: " + m.dest);
@@ -530,10 +567,27 @@ export async function removeMember(run, m, { save, permit }) {
       }
       await permit();
       if (await cleanMember(run, at) !== m.commit) throw new Error("The checkout changed before removal: " + parked);
-      checked(await gitWithoutHooks(["worktree", "remove", parked], { cwd, timeoutMs: 300000 }), "Could not remove " + parked);
+      const pending = detached(run, m);
+      if (await present(pending)) throw new Error("The temporary folder is occupied: " + pending);
+      await rename(parked, pending);
+      const moved = { ...m, dest: pending };
+      try {
+        if (await cleanMember(run, moved) !== m.commit) throw new Error("The checkout changed before removal: " + pending);
+        await checkDetached(run, m);
+        const failure = await removeWorktreeRecord(cwd, parked, await memberRecord(run, moved), { withoutHooks: true });
+        if (failure !== null) throw new Error("Could not remove " + parked + ": " + failure);
+      } catch (error) {
+        if (!await present(parked) && await memberRecord(run, moved).catch(() => null)) await rename(pending, parked);
+        throw error;
+      }
+      await checkDetached(run, m);
+      await finishDetached(run, m);
     } catch (error) {
       const record = await ownRecord(run, at).catch(() => null);
-      if (record?.unlocked) await gitWithoutHooks(["worktree", "lock", "--reason", reason(run, m), at.dest], { cwd });
+      if (record?.unlocked) {
+        const lock = await gitWithoutHooks(["worktree", "lock", "--reason", reason(run, m), at.dest], { cwd });
+        checked(lock, String(error) + ". Could not restore the lock on " + at.dest);
+      }
       throw error;
     }
     m.record = "";

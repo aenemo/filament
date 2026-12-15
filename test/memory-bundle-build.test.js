@@ -132,6 +132,20 @@ function world({ listed, frozen, wheels, fail, damage, fetchImpl, proofInstall, 
 }
 
 // (fails before: yes — the script did not exist)
+test("a linked bundle workspace is refused before staging or sweeping its contents", async () => {
+  const w = world();
+  const target = join(w.root, "mine");
+  mkdirSync(target);
+  writeFileSync(join(target, "keep"), "mine");
+  rmSync(w.work, { recursive: true });
+  symlinkSync(target, w.work, "junction");
+  try {
+    await assert.rejects(w.build(), /link/);
+    assert.equal(w.downloads.length, 0);
+    assert.equal(readFileSync(join(target, "keep"), "utf8"), "mine");
+  } finally { w.done(); }
+});
+
 test("the build: a download install's engine, its Python archive, its wheels pinned by hash and its model as plain files; proved offline, then put in place", async () => {
   const w = world();
   try {

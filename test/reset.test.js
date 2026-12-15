@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, openSync, closeSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, lstatSync, realpathSync, renameSync, rmSync, openSync, closeSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -384,6 +384,60 @@ test("AH-C4: a memory.folder that would take what a reset keeps is refused befor
 
 // (fails before: yes — --no-backup deleted the old list alone: tray.log, the logs' older generations, the session
 // presets, the stale config copies and memory's backups stayed)
+test("a reset keeps its new backup when macOS spells the same path through /private", { skip: process.platform !== "darwin" }, async () => {
+  const filament = await standIn();
+  try {
+    await install(filament.port, async ({ dir }) => {
+      const data = realpathSync.native(dir);
+      filament.serves(data);
+      const backup = join(data.replace(/^\/private\//, "/"), "reset-backups", "000-first");
+      const { code, out, err } = await reset(data, ["--yes", "--backup-dir", backup, "--keep-backups", "1"]);
+      assert.equal(code, 0, err || out);
+      assert.deepEqual(readdirSync(join(data, "reset-backups")), ["000-first"]);
+      assert.ok(existsSync(join(backup, "data", "config.json")));
+    });
+  } finally {
+    await filament.close();
+  }
+});
+
+test("a reset takes dangling links too, including one whose target was moved first", async () => {
+  const filament = await standIn();
+  try {
+    await install(filament.port, async ({ root, dir }) => {
+      filament.serves(dir);
+      symlinkSync(join(dir, "runs"), join(dir, "z-runs"), "junction");
+      symlinkSync(join(root, "missing"), join(dir, "z-missing"), "junction");
+      const backup = join(root, "copy");
+      const { code, out, err } = await reset(dir, ["--yes", "--backup-dir", backup]);
+      assert.equal(code, 0, err || out);
+      for (const name of ["z-runs", "z-missing"]) {
+        assert.equal(lstatSync(join(dir, name), { throwIfNoEntry: false }), undefined);
+        assert.ok(lstatSync(join(backup, "data", name)).isSymbolicLink());
+      }
+    });
+  } finally {
+    await filament.close();
+  }
+});
+
+test("a reset never prunes another directory through a linked backup root", async () => {
+  const filament = await standIn();
+  try {
+    await install(filament.port, async ({ root, dir }) => {
+      filament.serves(dir);
+      const target = join(root, "other");
+      renameSync(join(dir, "reset-backups"), target);
+      symlinkSync(target, join(dir, "reset-backups"), "junction");
+      const { code, out, err } = await reset(dir, ["--yes", "--no-backup", "--keep-backups", "0"]);
+      assert.equal(code, 0, err || out);
+      assert.equal(readdirSync(target).length, 3);
+    });
+  } finally {
+    await filament.close();
+  }
+});
+
 test("AH-C4: --no-backup deletes what a reset wipes and copies nothing", async () => {
   const filament = await standIn();
   try {

@@ -12,7 +12,8 @@
 // plan's sv-update), said again here as the app imports it; the kinds are this app's. As the download begins, the
 // agents' programs the release was tested with go to the app's own Filament, which installs them beside it. Plain Node
 // (NA-D13): main.js runs it.
-import { readdirSync, rmSync } from "node:fs";
+import { removeTreeSync } from "../../src/files/remove-tree.js";
+import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { fetchInstaller, fetchTested, isNewer, lookForUpdate as lookFor, shaIn } from "../../src/services/updates.js";
@@ -147,7 +148,8 @@ export function updaterFetch(net) {
 /** Every file in the updates folder gone: the build that runs is the newest, and a download kept there is spent. @param {string} dir */
 export function clearUpdates(dir) {
   try {
-    for (const n of readdirSync(dir)) rmSync(join(dir, n), { recursive: true, force: true });
+    if (!lstatSync(dir).isDirectory()) return;
+    for (const n of readdirSync(dir)) removeTreeSync(join(dir, n));
   } catch {}
 }
 

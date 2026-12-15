@@ -74,7 +74,9 @@ test("each run reaches this machine's commit and prints it; a commit not pushed 
   // (fails before: yes — the swarm's review of 11-10: a pull reached the branch's tip, not this commit, and moved the
   // person's checkout; the folder went unquoted; the worktree was never taken away; the mode was said as that machine's)
   assert.match(command, /`git fetch && git worktree add --detach "<folder>" <commit> && cd "<folder>" && git rev-parse --short HEAD`/, "the command reaches the commit in a worktree of its own and prints it before its check");
-  assert.match(command, /`git worktree remove --force "<folder>"`/, "the worktree is taken away after");
+  assert.match(command, /Move it aside[^]*`git worktree remove "<folder>"` only after the original path is absent/, "Git only removes a vacant record");
+  assert.match(command, /remove the moved copy[^]*unlinks junctions and symlinks without entering them/);
+  assert.doesNotMatch(command, /git worktree remove --force/);
   assert.match(command, /Each runs in this chat's permission mode there, as far as that machine lets this machine's agents/);
   assert.doesNotMatch(body, /git pull|own permission mode|<folder> <commit>/, "no pull, no unquoted folder, no mode of that machine's own");
   assert.match(command, /`background_command`/, "a coding agent's own command, where the recipe is");

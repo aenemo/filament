@@ -5,8 +5,9 @@
 // src/adapters/agents/codex/schema-pin.js — the methods each side sends, the items a thread holds, and what a thread
 // and a turn take — which Codex's profile and the tests read. Nothing is downloaded: it reads the Codex installed here.
 //   npm run codex-schema [-- --from <a folder generate-json-schema wrote>]
+import { removeTreeSync } from "../src/files/remove-tree.js";
 import { execSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +32,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     writeFileSync(OUT, moduleOf(pin));
     console.log(`pinned Codex ${version}: ${pin.requests.length} requests, ${pin.notifications.length} notifications, ${pin.items.length} item kinds -> ${OUT}`);
   } finally {
-    if (!from) rmSync(dir, { recursive: true, force: true });
+    if (!from) removeTreeSync(dir);
   }
 }

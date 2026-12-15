@@ -7,7 +7,8 @@
 // captures none of them. The suite stays on scripted models (M4-D7).
 //
 //   node scripts/memory-curator-live.mjs [--port 20300] [--model zai/glm-5.3] [--data-dir <filament data dir>] [--out <file.json>]
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
@@ -183,7 +184,7 @@ try {
 } finally {
   brain.stop?.();
   archive.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 }
 
 const sum = (/** @type {string} */ k) => calls.reduce((n, c) => n + /** @type {any} */ (c)[k], 0);

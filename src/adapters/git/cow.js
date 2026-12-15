@@ -9,9 +9,10 @@
 // snapshot read it — so neither Filament's git nor the builder's reads a file again —; then put back to the commit it
 // starts at, a file written while the clone ran with it. Filament's git runs there with git's minimal stat check: a
 // clone's inode and change time are its own. Nothing is written outside the clone and its record but the drive's answer.
+import { removeFileSync, removeTree } from "../../files/remove-tree.js";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, copyFileSync, lstatSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, utimes, writeFile } from "node:fs/promises";
+import { constants, copyFileSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFile, lstat, mkdir, readdir, readFile, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { release } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fewAtOnce } from "../../core/at-once.js";
@@ -79,8 +80,8 @@ async function probeCow(home) {
   } catch (/** @type {any} */ e) {
     return { cow: false, how: `the drive does not clone files (${e?.code || firstLine(e?.message)})`, verified: true };
   } finally {
-    rmSync(a, { force: true });
-    rmSync(b, { force: true });
+    removeFileSync(a);
+    removeFileSync(b);
   }
 }
 /** @type {CowProbe} */
@@ -385,6 +386,6 @@ export async function makeClone(repo, dest, commit, { index = null, skip = new S
     return { ok: false, error: firstLine(e?.message || String(e)) };
   } finally {
     // The snapshot's own temporary folder goes whole; an index anywhere else, alone.
-    if (kept) await rm(basename(dirname(kept)).startsWith("filament-snap-") ? dirname(kept) : kept, { recursive: true, force: true }).catch(() => {});
+    if (kept) await removeTree(basename(dirname(kept)).startsWith("filament-snap-") ? dirname(kept) : kept).catch(() => {});
   }
 }

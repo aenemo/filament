@@ -24,16 +24,16 @@
 // and the one its Filament finds, a terminal through its node-pty, and its Filament started on a throwaway data folder
 // and port, answering /health with its version and serving the harness. Where one fails any of it, or the build
 // breaks off, the tarballs and the update file are removed.
+import { removeFileSync, removeTree } from "../src/files/remove-tree.js";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createGzip } from "node:zlib";
-import { removeTree } from "../src/adapters/tools/remove-tree.js";
 import { checkBundle, isMain, VENDOR_BUNDLES, wholeWords } from "./check-memory-bundle.mjs";
 import { versionOf } from "./dist.mjs";
 import { ptyHelpersRunnable } from "./pty-helper.mjs";
@@ -259,7 +259,7 @@ export async function writeTarGz(entries, file, { top, mtime = Math.floor(Date.n
     );
     renameSync(part, file);
   } catch (e) {
-    rmSync(part, { force: true });
+    removeFileSync(part);
     throw e;
   }
   return { sha512: hash.digest("base64"), size };

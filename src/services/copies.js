@@ -16,9 +16,10 @@
 // apart, in `.mirrors` in the copies folder (`storeOf`), out of every machine's agents' reach: Filament's own git reads
 // it. It counts in the machine's room, goes with its copies when cleared, and a project's goes once it has no copy and
 // nothing came for a week. Kept in `<data folder>/copies.json`.
+import { removeTree } from "../files/remove-tree.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { lstat, readdir, rm } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve, sep } from "node:path";
 import { transferSet } from "../core/transfer-set.js";
@@ -161,10 +162,9 @@ export { keyOf as folderKeyOf, within as inFolder };
  * @param {{ dataDir?: string | null, root?: string, devices: { get: (id: string) => any, list: () => any[], onRevoke?: (fn: (id: string) => void) => unknown }, now?: () => number,
  *   log?: (level: string, line: string) => void, maxCopies?: number, maxBytes?: number, idleMs?: number, removeFolder?: (folder: string) => Promise<void> }} o
  *   `devices`: this machine's paired devices (services/devices.js), which say whose machine an agents' device is;
- *   `removeFolder`: how a folder let go is removed, tried again while a file in it is held (server.js gives adapters'
- *   remove-tree.js; a test's in its place; one try where none is given)
+ *   `removeFolder`: how a folder let go is removed (server.js supplies bounded retries, one try by default)
  */
-export function createCopies({ dataDir = null, root = copiesRootOf(), devices, now = () => Date.now(), log = () => {}, maxCopies = MAX_COPIES, maxBytes = MAX_BYTES, idleMs = IDLE_MS, removeFolder = (f) => rm(f, { recursive: true, force: true }) }) {
+export function createCopies({ dataDir = null, root = copiesRootOf(), devices, now = () => Date.now(), log = () => {}, maxCopies = MAX_COPIES, maxBytes = MAX_BYTES, idleMs = IDLE_MS, removeFolder = removeTree }) {
   const file = dataDir ? join(dataDir, "copies.json") : null;
   /** @type {Record<string, MachineFolder>} */
   let machines = {};

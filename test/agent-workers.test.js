@@ -604,8 +604,8 @@ describe("a card that runs in its own copy and keeps nothing", () => {
     const copy = await open();
     assert.ok(copy);
     writeFileSync(join(copy.root, "temporary"), "temporary");
-    const original = fs.rm;
-    fs.rm = async (path, options) => {
+    const original = fs.rmdir;
+    fs.rmdir = async (path, options) => {
       if (path === copy.root) throw Object.assign(new Error("still running"), { code: "EBUSY" });
       return original(path, options);
     };
@@ -614,7 +614,7 @@ describe("a card that runs in its own copy and keeps nothing", () => {
       await assert.rejects(copy.close(), /still running/);
       assert.ok(existsSync(copy.root));
     } finally {
-      fs.rm = original;
+      fs.rmdir = original;
       syncBuiltinESMExports();
     }
     writeFileSync(join(dir, "a.txt"), "second");

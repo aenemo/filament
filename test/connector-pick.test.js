@@ -6,6 +6,7 @@
 // commit, one row per service, Add installing and turning it on with its hooks off —; a look at a real repository that
 // fetches its JSON files alone; a marketplace's name to show from its own words; and the sheet on the fake DOM.
 // (fails before: yes — Add connector offered only the hand-made form: a command or an address to know)
+import { tryRemoveTreeSync } from "../src/files/remove-tree.js";
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
@@ -15,7 +16,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { envAsksOf, envTitle } from "../src/core/plugin-parts.js";
 import { createConnectorCatalogue, hostOf, programOf } from "../src/app/connector-catalogue.js";
-import { createPlugins, removeTree } from "../src/app/plugins.js";
+import { createPlugins } from "../src/app/plugins.js";
 import { createPluginPlaces } from "../src/app/plugin-places.js";
 import { namedIn } from "../src/app/plugin-sources.js";
 import {
@@ -40,7 +41,7 @@ const tmp = (/** @type {string} */ tag) => {
   return d;
 };
 // git's read-only packs among them, which the desktop app's Node will not delete as they are.
-after(() => { for (const d of made) removeTree(d); });
+after(() => { for (const d of made) tryRemoveTreeSync(d); });
 
 /** A value a server reads, as the look gives it. @param {string} key @param {string} title @param {Record<string, any>} [o] */
 const ask = (key, title, o = {}) => ({ key, type: /** @type {const} */ ("string"), title, description: "", default: null, options: [], sensitive: true, required: true, env: true, ...o });
@@ -402,9 +403,9 @@ describe("a look at a repository", () => {
       return dir;
     };
     const d = tmp("ro");
-    assert.equal(removeTree(packOf(join(d, "look-1"))), true);
+    assert.equal(tryRemoveTreeSync(packOf(join(d, "look-1"))), true);
     assert.equal(existsSync(join(d, "look-1")), false);
-    assert.equal(removeTree(join(d, "never-there")), true, "nothing there: gone");
+    assert.equal(tryRemoveTreeSync(join(d, "never-there")), true, "nothing there: gone");
     const dataDir = tmp("ro-start");
     packOf(join(dataDir, "plugins", "tmp", "look-2"));
     createPlugins({ dataDir, sources: /** @type {any} */ ({}), key: () => null });

@@ -12,8 +12,9 @@
 // counted and not sent yet, the events not delivered yet (a few days' worth at the most), and the last body sent, which
 // Settings › Data and privacy shows as it went. Nothing is sent, counted or kept while it is off. A failed send waits for
 // the next hour's look; it never holds a start or a stop.
+import { removeFileSync } from "../files/remove-tree.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appOpened, dailySummary, whyOff } from "../core/telemetry-payload.js";
 import { localDay } from "./daily-usage.js";
@@ -74,7 +75,7 @@ export function takeInstallChoice(dataDir) {
   if (!dataDir) return false;
   const file = join(dataDir, INSTALL_NO);
   if (!existsSync(file)) return false;
-  try { rmSync(file, { force: true }); } catch {}
+  try { removeFileSync(file); } catch {}
   return true;
 }
 

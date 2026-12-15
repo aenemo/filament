@@ -12,7 +12,8 @@
 // every project's, made by the first write; the first start of this Filament sets each project's aside, its file renamed
 // whole, and making that project's Space brings its board's tasks back — only those (the owner: the tasks were the part
 // that worked). Deleting one renames its file too, and Bring back has it as it was for 30 days; then it goes for good.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { removeFileSync } from "../files/remove-tree.js";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FILE_KINDS, SPACE_FILES, SPACE_FILE_ID, spaceFileName, OWN_LIMITS, ownName, ASK_WHATS, AUTHOR_KINDS, CHECKING_MAX, DRAFT_LIMITS, FEED_LIMITS, NEEDS_DONE_SHOWN_MS, NEED_KINDS, SPACE_LIMITS, askKey, askNow, askPress, askTitle, emptySpace, entryText, fedKey, isColumn, needsShown, noteFinished, openTasks, rankTasks, spaceable, taskFields, taskOrder, weekStart, weekWords, routineWhy, UNTITLED_CHAT, askPressParts, askTitleParts, namedText } from "../core/space.js";
 import { FAILS_TO_STOP, watchKeyOf } from "../core/dashboard-sources.js";
@@ -871,7 +872,7 @@ export function createSpaceStore({ dir, events = null, log = () => {}, now = Dat
         const m = DELETED.exec(f);
         if (!m || Number(m[2]) >= since) continue;
         try {
-          rmSync(join(dir, f), { force: true });
+          removeFileSync(join(dir, f));
         } catch (/** @type {any} */ e) {
           log("warn", `spaces: the deleted Space ${f}, past its 30 days, could not be removed (${e?.message || e}); it is tried again at the next prune`);
         }
@@ -968,7 +969,7 @@ export function createSpaceStore({ dir, events = null, log = () => {}, now = Dat
         writeFileSync(tmp, JSON.stringify(next), { flush: true });
         renameSync(tmp, file);
       } catch (e) {
-        rmSync(tmp, { force: true });
+        removeFileSync(tmp);
         throw e;
       }
       // A project's first file is one more in the folder.
@@ -1508,7 +1509,7 @@ export function createSpaceStore({ dir, events = null, log = () => {}, now = Dat
       dropped.add(id);
       above = null;
       if (dir) {
-        rmSync(fileOf(id), { force: true });
+        removeFileSync(fileOf(id));
         filed = null;
       }
       if (had) events?.publish("space", { type: "space", project: id, seq: 0, gone: true });
@@ -3153,10 +3154,10 @@ export function createSpaceStore({ dir, events = null, log = () => {}, now = Dat
             writeFileSync(tmp, JSON.stringify({ since: next, ...(who ? { by: who } : {}) }), { flush: true });
             renameSync(tmp, pauseFile());
           } catch (e) {
-            rmSync(tmp, { force: true });
+            removeFileSync(tmp);
             throw e;
           }
-        } else rmSync(pauseFile(), { force: true });
+        } else removeFileSync(pauseFile());
       }
       paused = next;
       pausedBy = who;
@@ -3187,7 +3188,7 @@ export function createSpaceStore({ dir, events = null, log = () => {}, now = Dat
           writeFileSync(tmp, JSON.stringify(got.settings), { flush: true });
           renameSync(tmp, file);
         } catch (e) {
-          rmSync(tmp, { force: true });
+          removeFileSync(tmp);
           throw e;
         }
       }

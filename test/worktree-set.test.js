@@ -892,6 +892,71 @@ test("recover after an interruption between moving a checkout and saving its new
   assert.equal(existsSync(run.root), false);
 });
 
+test("recovery keeps edits made after Git dropped the record and refuses a replacement record", { skip: !hasGit }, async (t) => {
+  const f = await fixture(t);
+  const sets = createWorktreeSets(f.deps);
+  const frozen = await f.freeze();
+  const run = await sets.create(await sets.plan({ ...frozen, members: [frozen.members[0]] }, { name: "interrupt" }), "chat");
+  run.phase = "archiving";
+  const [m] = run.members;
+  m.removing = m.parked = true;
+  const parked = join(run.root, ".filament-removing-" + m.id);
+  const pending = join(run.root, ".filament-deleting-" + m.id);
+  git(m.folder, "worktree", "unlock", m.dest);
+  git(m.folder, "worktree", "move", m.dest, parked);
+  const record = git(parked, "rev-parse", "--absolute-git-dir");
+  renameSync(parked, pending);
+  f.archive.keepWorktreeSet(run);
+  renameSync(record, join(f.parent, "saved"));
+  git(m.folder, "worktree", "add", "--detach", "-q", parked);
+  renameSync(parked, join(f.parent, "replacement"));
+  await assert.rejects(sets.recover(run.id), /record|ownership|ENOENT/);
+  assert.ok(existsSync(pending) && !existsSync(parked));
+  git(m.folder, "worktree", "remove", parked);
+  const file = join(pending, "file.txt");
+  writeFileSync(file, "my edit");
+  await assert.rejects(sets.recover(run.id), /changes/);
+  assert.equal(readFileSync(file, "utf8"), "my edit");
+  writeFileSync(file, "client");
+  writeFileSync(join(pending, "late"), "untracked");
+  await assert.rejects(sets.recover(run.id), /changes/);
+  assert.equal(readFileSync(join(pending, "late"), "utf8"), "untracked");
+  unlinkSync(join(pending, "late"));
+  await sets.recover(run.id);
+  assert.equal(sets.read(run.id).phase, "archived");
+});
+
+test("recover detached checkouts before and after Git forgets them, refusing a substitute", { skip: !hasGit }, async (t) => {
+  const f = await fixture(t);
+  const sets = createWorktreeSets(f.deps);
+  const run = await sets.create(await sets.plan(await f.freeze(), { name: "detach" }), "chat");
+  run.phase = "archiving";
+  const [a, b, c] = run.members;
+  const detached = (/** @type {typeof a} */ m) => join(run.root, ".filament-deleting-" + m.id);
+  for (const m of run.members) {
+    m.removing = m.parked = true;
+    git(m.folder, "worktree", "unlock", m.dest);
+    const parked = join(run.root, ".filament-removing-" + m.id);
+    git(m.folder, "worktree", "move", m.dest, parked);
+    renameSync(parked, detached(m));
+    if (m !== a) git(m.folder, "worktree", "remove", parked);
+  }
+  const real = join(f.parent, "held");
+  renameSync(detached(c), real);
+  mkdirSync(detached(c));
+  writeFileSync(join(detached(c), "mine"), "keep");
+  f.archive.keepWorktreeSet(run);
+  const restart = createWorktreeSets(f.deps);
+  await assert.rejects(restart.recover(run.id), /folder changed/);
+  assert.equal(readFileSync(join(detached(c), "mine"), "utf8"), "keep");
+  assert.ok(!existsSync(detached(a)) && !existsSync(detached(b)));
+  renameSync(detached(c), join(f.parent, "kept"));
+  renameSync(real, detached(c));
+  await restart.recover(run.id);
+  assert.equal(restart.read(run.id).phase, "archived");
+  assert.equal(existsSync(run.root), false);
+});
+
 test("starting Filament settles interrupted sets but leaves active and occupied checkouts alone", { skip: !hasGit }, async (t) => {
   const { startApp } = await import("./helpers/app.js");
   const f = await fixture(t);

@@ -1135,8 +1135,8 @@ describe("filament update, on a server installed by install.sh", () => {
     installed(["1.0.0", "1.1.0"], "1.1.0");
     running();
     const fs = createRequire(import.meta.url)("node:fs");
-    const real = fs.rmSync;
-    fs.rmSync = (/** @type {string} */ p, /** @type {any} */ o) => {
+    const real = fs.rmdirSync;
+    fs.rmdirSync = (/** @type {string} */ p, /** @type {any} */ o) => {
       if (/[\\/]\.prune-[0-9a-f]{8}$/.test(String(p))) throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${p}'`), { code: "EBUSY" });
       return real(p, o);
     };
@@ -1145,7 +1145,7 @@ describe("filament update, on a server installed by install.sh", () => {
     try {
       r = await run(["update", "--json"]);
     } finally {
-      fs.rmSync = real;
+      fs.rmdirSync = real;
       syncBuiltinESMExports();
     }
     assert.equal(r.code, EXIT.ok, `${r.out}\n${r.err}`);
@@ -1165,6 +1165,22 @@ describe("filament update, on a server installed by install.sh", () => {
   });
 
   // A junction in a version's folder (one a person made) goes with it, never what it points at.
+  test("an update refuses a linked version folder without touching its target", async () => {
+    await release("1.2.0");
+    latest = "1.2.0";
+    installed(["1.1.0"], "1.1.0");
+    const outside = join(dir, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "keep.txt"), "original");
+    symlinkSync(outside, join(base, "1.2.0"), "junction");
+    const result = await run(["update"]);
+    assert.equal(readFileSync(join(outside, "keep.txt"), "utf8"), "original");
+    assert.notEqual(result.code, EXIT.ok);
+    assert.match(result.err, /link|junction/i);
+    assert.equal(current(), "1.1.0");
+    assert.ok(lstatSync(join(base, "1.2.0")).isSymbolicLink());
+  });
+
   test("a version removed takes a junction in it away, never what it points at", async () => {
     await release("1.2.0");
     latest = "1.2.0";

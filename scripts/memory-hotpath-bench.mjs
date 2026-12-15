@@ -6,7 +6,8 @@
 // its temp folders, which it removes.
 //
 //   node scripts/memory-hotpath-bench.mjs [--claims 400] [--files 60] [--sessions 100] [--turns 3]
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -71,5 +72,5 @@ try {
     console.log(JSON.stringify({ claims: CLAIMS, files: FILES, sessions: SESSIONS, turns: TURNS, briefing: stat(times.briefing), turn: stat(times.turn), all: stat([...times.briefing, ...times.turn]) }, null, 1));
   });
 } finally {
-  rmSync(proj, { recursive: true, force: true });
+  removeTreeSync(proj);
 }

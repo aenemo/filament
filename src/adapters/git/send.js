@@ -8,6 +8,7 @@
 // into the project's bare mirror there with every object checked (`importBundle`: `index-pack --strict`, which a fetch
 // from a bundle skips before git 2.46), its commit kept under `refs/filament/snapshots/`. No fetch, so no remote's
 // address is read; neither side runs a hook of the project's: a bundle carries none.
+import { removeTree } from "../../files/remove-tree.js";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, existsSync, lstatSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { lstat, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat } from "node:fs/promises";
@@ -15,7 +16,6 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from "node:path";
 import { fewAtOnce } from "../../core/at-once.js";
 import { CREDENTIAL_FOLDERS, credentialFolderOf, privateKeyIn, secretFileOf } from "../../core/secret-files.js";
-import { removeTree } from "../tools/remove-tree.js";
 import { firstLine, git, gitWithoutHooks, refNameOf, repoOf, snapshotTree } from "./snapshot.js";
 import { SKIP_LFS, gitBytes } from "./worktree.js";
 
@@ -380,7 +380,7 @@ export async function bundleSnapshot(folder, { machine, project, haves = [], sig
   void sweepLeft();
   const snap = await snapshotTree(folder, { name: "send", keep: false, keepIndex: true, signal });
   if (!snap.ok || !snap.repo || !snap.index) {
-    if (snap.index) await rm(dirname(snap.index), { recursive: true, force: true }).catch(() => {});
+    if (snap.index) await removeTree(dirname(snap.index)).catch(() => {});
     return { ok: false, error: snap.error || "the project's snapshot could not be taken" };
   }
   const repo = snap.repo;
@@ -452,12 +452,12 @@ export async function bundleSnapshot(folder, { machine, project, haves = [], sig
       try {
         await ask({ ...asked, bytes: result.bytes });
       } catch (e) {
-        if (result.dir) await rm(result.dir, { recursive: true, force: true }).catch(() => {});
+        if (result.dir) await removeTree(result.dir).catch(() => {});
         throw e;
       }
     return result;
   } finally {
-    await rm(dirname(index), { recursive: true, force: true }).catch(() => {});
+    await removeTree(dirname(index)).catch(() => {});
   }
 }
 
@@ -486,7 +486,7 @@ export async function bundlePrepared(base, { machine, project, signal = null }) 
     return { ...base, unchanged: false, dir, file, ...digest };
   } finally {
     await git(["update-ref", "-d", pin, commit], { cwd: repo });
-    if (!done) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (!done) await removeTree(dir).catch(() => {});
   }
 }
 
@@ -829,7 +829,7 @@ export async function importBack(repo, file, { base }) {
   mkdirSync(home, { recursive: true });
   for (const name of await readdir(home).catch(() => /** @type {string[]} */ ([]))) {
     const at = join(home, name);
-    if (Date.now() - ((await stat(at).catch(() => null))?.mtimeMs ?? Date.now()) > INCOMING_TTL_MS) await rm(at, { recursive: true, force: true }).catch(() => {});
+    if (Date.now() - ((await stat(at).catch(() => null))?.mtimeMs ?? Date.now()) > INCOMING_TTL_MS) await removeTree(at).catch(() => {});
   }
   const q = await mkdtemp(join(home, "back-"));
   try {
@@ -865,7 +865,7 @@ export async function importBack(repo, file, { base }) {
   } catch (/** @type {any} */ e) {
     return { ok: false, again: true, error: `what came back could not be taken in: ${e?.message || e}` };
   } finally {
-    await rm(q,{ recursive: true, force: true }).catch(() => {});
+    await removeTree(q).catch(() => {});
   }
 }
 
@@ -1045,7 +1045,7 @@ export async function captureCopy(mirror, folder, { pin, haves = [], signal = nu
     kept = true;
     return { ...same, commit, unchanged: false, had: false, dir, file, ...(await digestOf(file)) };
   } finally {
-    if (!kept) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (!kept) await removeTree(dir).catch(() => {});
     // One a capture stopped part way is read again from the commit next time.
     if (!whole) await rm(index, { force: true }).catch(() => {});
   }
@@ -1070,7 +1070,7 @@ const sweepLeft = async () => {
   for (const name of await readdir(tmpdir()).catch(() => /** @type {string[]} */ ([]))) {
     if (![SEND_PREFIX, CAPTURE_PREFIX, BACK_PREFIX].some((p) => name.startsWith(p))) continue;
     const at = join(tmpdir(), name);
-    if (Date.now() - ((await stat(at).catch(() => null))?.mtimeMs ?? Date.now()) > INCOMING_TTL_MS) await rm(at, { recursive: true, force: true }).catch(() => {});
+    if (Date.now() - ((await stat(at).catch(() => null))?.mtimeMs ?? Date.now()) > INCOMING_TTL_MS) await removeTree(at).catch(() => {});
   }
 };
 
@@ -1111,7 +1111,7 @@ export async function bundleKept(mirror, name, { base, haves = [], signal = null
   const file = join(dir, "back.bundle");
   const b = await gitWithoutHooks([`--git-dir=${mirror}`, "bundle", "create", "-q", file, ref, ...held.map((h) => `^${h}`)], { cwd: dirname(mirror), signal, timeoutMs: LONG_MS });
   if (b.code !== 0 || !existsSync(file)) {
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await removeTree(dir).catch(() => {});
     return { ok: false, error: `git bundle failed: ${whyOf(b)}` };
   }
   return { ok: true, commit, dir, file, ...(await digestOf(file)) };

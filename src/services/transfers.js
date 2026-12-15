@@ -9,6 +9,7 @@
 // changed in it is kept in the mirror for that chat to read back (`keepFirst`, the review of 11-11); nothing is captured
 // from a copy while a turn of its chat runs in it. Another machine's agents' own: every other caller is refused
 // (http/admin/transfers.js).
+import { removeTree } from "../files/remove-tree.js";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, mkdirSync } from "node:fs";
 import { appendFile, open as openFile, readdir, rm, stat } from "node:fs/promises";
@@ -105,7 +106,7 @@ export function createTransfers({ copies, take, haves: havesOf, has = null, chec
   /** A capture going back let go, its temp folder with it. @param {Going} g */
   const letGo = (g) => {
     going.delete(g.id);
-    void rm(g.dir, { recursive: true, force: true }).catch(() => {});
+    void removeTree(g.dir).catch(() => {});
   };
   /** Captures kept past `BACK_TTL_MS` go. */
   const purgeGoing = () => {
@@ -193,7 +194,7 @@ export function createTransfers({ copies, take, haves: havesOf, has = null, chec
       got = { ok: false, error: String(e?.message || e).slice(0, 300) };
     }
     if (!got.ok) return got.gone ? "" : got.error;
-    if (got.dir) void rm(got.dir, { recursive: true, force: true }).catch(() => {});
+    if (got.dir) void removeTree(got.dir).catch(() => {});
     const name = got.unchanged ? "" : `${basename(c.folder)}-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
     const why = (name && (await keep(mirror, got.commit, name))) || copies.keepState(c.id, { name, base: got.base, commit: got.commit, files: got.files, left: got.left });
     // What the copies keep no more of this mirror goes: one past its while, one that gave way, one just refused.
@@ -558,7 +559,7 @@ export function createTransfers({ copies, take, haves: havesOf, has = null, chec
       if (member) {
         const current = copies.get(id);
         if (got.base !== member.commit || current?.generation !== c.generation || current?.chat !== chat || current?.turn || copies.copyAt(device, c.folder)?.id !== id) {
-          if (got.dir) await rm(got.dir, { recursive: true, force: true }).catch(() => {});
+          if (got.dir) await removeTree(got.dir).catch(() => {});
           return { status: 409, ...(current && current.generation !== c.generation ? { changed: /** @type {const} */ (true) } : {}), error: "The workspace changed while reading its repositories. Read it again." };
         }
       }

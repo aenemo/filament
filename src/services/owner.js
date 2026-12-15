@@ -9,8 +9,9 @@
 // — never an environment, an argument or an answer either. This computer's calls without it, or a pairing, are no one's
 // (`server.loopbackTrust` "token", the schema's own), or answered all the same where it is "legacy"; either way they are
 // counted by the program that sent them (`tokenless`), which Settings › Remote access and `filament doctor` say.
+import { removeFileSync } from "../files/remove-tree.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The file in Filament's data folder the key is kept in, while Filament runs. */
@@ -199,7 +200,7 @@ export function createOwner({ dataDir, log = () => {}, now = Date.now }) {
         write();
       } catch (/** @type {any} */ e) {
         try {
-          rmSync(file, { force: true });
+          removeFileSync(file);
         } catch {}
         log("warn", `the owner key could not be written to ${OWNER_FILE} (${e?.code || e?.message || e}): the command line's calls are counted as without it`);
       }
@@ -208,7 +209,7 @@ export function createOwner({ dataDir, log = () => {}, now = Date.now }) {
     close() {
       if (port && atPort.get(port) === owner) atPort.delete(port);
       port = 0;
-      if (key && ownerKeyOf(dataDir) === key) rmSync(file, { force: true });
+      if (key && ownerKeyOf(dataDir) === key) removeFileSync(file);
       key = "";
       sessions.length = 0;
     },
