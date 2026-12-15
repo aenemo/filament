@@ -59,7 +59,7 @@ import { memoryToolDefs } from "../memory-tools.js";
 import { Archive, apartTurn, isRetired } from "../../services/memory/archive.js";
 import { projectIdOf, projectNameOf } from "../../core/project-id.js";
 import { projectFolderOf, repositoryFolderOf } from "../../services/project-folder.js";
-import { openingsOf, standingOf } from "../agent/openings.js";
+import { adoptOpenings, openingsOf, standingOf } from "../agent/openings.js";
 import { compose, DEFAULT_WINDOW, personBlocksOf } from "./compose.js";
 import { LINE_MAX, LINE_MIN, activeCompactions, afterOwnCompaction, compactionBases, compactionHead, copyTurns, copyWindow, earlierOf, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownWriter, sessionsWentOn, summaryTranscript, usableWindow } from "./compaction.js";
 import { ownCompactionRow } from "./agent-copy.js";
@@ -4435,6 +4435,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         return goalFitProblem(minimum, lineWindow || window || 0, inner);
       };
       if (driving) checkRound(roundProblem(goalNow, newUser));
+      if (!agentUp) adoptOpenings(archive(), chain, all, viewed);
       const composeWith = measuredCompose(chain, eff, {
         seed: seedOf(eff, settings, agentUp, form),
         continued: goingOn ? newest.meta?.opening : null,

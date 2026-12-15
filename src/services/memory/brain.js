@@ -1005,6 +1005,24 @@ function carriedByPutBack(format, messages, archive) {
   return carried;
 }
 
+/** Read a legacy occurrence in delivery order. The shared slot used to repeat on subsequent messages. */
+export function storedBlocks(blocksByHash) {
+  const at = h => {
+    const v = typeof blocksByHash.get === "function" ? blocksByHash.get(h) : blocksByHash[h];
+    return typeof v === "string" ? { text: v, nth: 1 } : v;
+  };
+  return (h, nth, exact, visit) => {
+    const own = at(h);
+    if (appliesAt(own, nth, exact)) visit(own, placedKind(own.kind || "turn"));
+    for (const [slot, kind] of [[turnSlot(h, nth), "turn"], [standingSlot(h, nth), GOAL_BLOCK_KIND], [toolSlot(h, nth), "tool"], [loadSlot(h, nth), "load"]])
+      for (let k = 1; ; k++) {
+        const b = at(placementOf(slot, k));
+        if (!b) break;
+        if (appliesAt(b, nth, true)) visit(b, placedKind(b.kind || kind));
+      }
+  };
+}
+
 // Re-attach the blocks earlier turns received, so the model sees the same history on every request (cache-stable).
 // A block is keyed by message hash; `nth` records which occurrence of that hash it was created for, so a message
 // that went out clean keeps staying clean even when an identical later twin earns a block (changing already-sent
@@ -1022,31 +1040,17 @@ function carriedByPutBack(format, messages, archive) {
 export function reattachBlocks(format, body, blocksByHash, scan = null, kinds = null, placedOut = null) {
   let n = 0;
   if (!blocksByHash) return n;
-  /** A block placed again, told to `placedOut` (the memory plan's e2: what the session has in view). @param {string} text @param {string} kind */
-  const told = (text, kind) => {
-    placedOut?.push({ text, kind });
-    return true;
-  };
-  const at = (h) => {
-    const v = typeof blocksByHash.get === "function" ? blocksByHash.get(h) : blocksByHash[h];
-    if (v?.kind && placedKind(v.kind) !== v.kind) return { ...v, kind: placedKind(v.kind) };
-    return v == null ? null : typeof v === "string" ? { text: v, nth: 1 } : v;
-  };
-  /** Whether a block of this kind is placed again. @param {string} kind */
+  const read = storedBlocks(blocksByHash);
   const placed = (kind) => !kinds || kinds.has(kind);
-  /**
-   * The blocks in the slots of the nth copy of a message's words, at index i: what stands, the results of memory calls,
-   * then loads, each placement in its order. @param {number} i @param {string} h @param {number} nth
-   */
-  const slotted = (i, h, nth) => {
-    let added = 0;
-    for (const [slot, kind] of [[turnSlot(h, nth), "turn"], [standingSlot(h, nth), GOAL_BLOCK_KIND], [toolSlot(h, nth), "tool"], [loadSlot(h, nth), "load"]])
-      for (let k = 1; ; k++) {
-        const b = at(placementOf(slot, k));
-        if (!b) break;
-        if (appliesAt(b, nth, true) && placed(b.kind || kind) && applyUserBlock(body, i, b.text, b.kind || kind) && told(b.text, b.kind || kind)) added++;
-      }
-    return added;
+  const seen = new Map();
+  const visit = (i, h) => {
+    const nth = (seen.get(h) || 0) + 1;
+    seen.set(h, nth);
+    read(h, nth, false, (entry, kind) => {
+      if (!placed(kind) || !applyUserBlock(body, i, entry.text, kind)) return;
+      placedOut?.push({ text: entry.text, kind });
+      n++;
+    });
   };
   const entries = typeof blocksByHash.get === "function" ? [...blocksByHash.entries()] : Object.entries(blocksByHash);
   // With no stored block to place again there is nothing to re-attach, so the whole walk — and every hash in it — is
@@ -1056,7 +1060,6 @@ export function reattachBlocks(format, body, blocksByHash, scan = null, kinds = 
     (typeof v === "string" ? null : v.kind) || (key.includes(TOOL_SLOT) ? "tool" : key.includes(LOAD_SLOT) ? "load" : key.includes(STANDING_SLOT) ? GOAL_BLOCK_KIND : "turn");
   if (!entries.some(([key, v]) => v != null && placed(kindAt(key, v)))) return n;
   const msgs = Array.isArray(body?.messages) ? body.messages : [];
-  const seen = new Map();
   // The walk covers every position a stored block may live on: person-speaking user messages AND tool-result legs
   // (deferred memory tool results and rules-that-act reminders attach to legs; P1.1 made legs re-attach too — a
   // block on the wire once and bare on the next request breaks the provider's cached prefix from that message).
@@ -1068,22 +1071,12 @@ export function reattachBlocks(format, body, blocksByHash, scan = null, kinds = 
   const attachable = onLegs ? isBlockAttachable : isBlockEligibleUser;
   const idx = (onLegs ? scan?.attachIdx : scan?.eligibleIdx) || null;
   if (idx) {
-    for (const i of idx) {
-      const h = scan.hashAt(i);
-      seen.set(h, (seen.get(h) || 0) + 1);
-      const e = at(h);
-      if (appliesAt(e, seen.get(h)) && placed(e.kind || "turn") && applyUserBlock(body, i, e.text, e.kind || "turn") && told(e.text, e.kind || "turn")) n++;
-      n += slotted(i, h, seen.get(h));
-    }
+    for (const i of idx) visit(i, scan.hashAt(i));
     return n;
   }
   for (let i = 0; i < msgs.length; i++) {
     if (!attachable(msgs[i], format)) continue;
-    const h = messageHash(msgs[i]);
-    seen.set(h, (seen.get(h) || 0) + 1);
-    const e = at(h);
-    if (appliesAt(e, seen.get(h)) && placed(e.kind || "turn") && applyUserBlock(body, i, e.text, e.kind || "turn") && told(e.text, e.kind || "turn")) n++;
-    n += slotted(i, h, seen.get(h));
+    visit(i, messageHash(msgs[i]));
   }
   return n;
 }

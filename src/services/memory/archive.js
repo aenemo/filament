@@ -1987,6 +1987,8 @@ export class Archive {
         briefingTries: srcMeta.briefingTries,
         learnedThrough: learnedThrough || undefined,
         openingOrigin: srcMeta.projectChange ?? srcMeta.openingOrigin,
+        // A current fork has no saved prompt yet. False distinguishes it from a chat awaiting migration.
+        openingUpgrade: srcMeta.openingUpgrade ?? (srcMeta.loopPrefix ? false : undefined),
         fork: { from: src.id, atTurn: at, at: t },
         tree: tree ? { snapshotRef: tree.snapshotRef, commit: tree.commit, turn: tree.turn } : { snapshotRef: null },
       };
@@ -2073,7 +2075,8 @@ export class Archive {
         .all(src.id, lastStart)
         .filter((x) => !copiedNs.has(x.n))
         .reduce((m, x) => Math.min(m, Number(x.started_at)), Number.MAX_SAFE_INTEGER);
-      const blocks = this.blockKeyOf ? this.#q("SELECT hash, block, nth, kind, created_at FROM blocks WHERE chain_id = ?").all(src.id) : [];
+      const legacy = meta.openingUpgrade == null;
+      const blocks = legacy && this.blockKeyOf ? this.#q("SELECT hash, block, nth, kind, created_at FROM blocks WHERE chain_id = ?").all(src.id) : [];
       /** Memory's key of a copied message, null where its body is not whole. @param {string} h */
       const keyOf = (h) => {
         const m = this.getMessage(h);
@@ -3687,13 +3690,13 @@ export class Archive {
   // block is a single INSERT, and every resend reads exactly what was first sent (prompt-cache stability).
   // `nth` is the 1-based occurrence of the hash among user messages when the block was created, so a later
   // duplicate of the same text does not get an older twin's block (that would change already-sent history).
-  blocksFor(chainId) {
-    /** @type {Record<string, { text: string, nth: number, kind: string }>} */
+  blocksFor(chainId, { dated = false } = {}) {
+    /** @type {Record<string, { text: string, nth: number, kind: string, created?: number }>} */
     const out = {};
-    for (const r of this.#q("SELECT hash, block, nth, kind FROM blocks WHERE chain_id = ?").all(
+    for (const r of this.#q("SELECT hash, block, nth, kind, created_at FROM blocks WHERE chain_id = ?").all(
       String(chainId),
     ))
-      out[r.hash] = { text: r.block, nth: r.nth || 1, kind: r.kind || "turn" };
+      out[r.hash] = { text: r.block, nth: r.nth || 1, kind: r.kind || "turn", ...(dated && { created: Number(r.created_at) }) };
     return out;
   }
   setBlock(chainId, hash, text, nth = 1, kind = "turn") {

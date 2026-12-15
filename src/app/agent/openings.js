@@ -1,7 +1,8 @@
 // @ts-check
 // The composer knows which archived turn owns each opening, even when identical messages straddle a fold.
 import { hash as digest } from "node:crypto";
-import { applyUserBlock, memoryBlock } from "../../services/memory/brain.js";
+import { applyUserBlock, isBlockEligibleUser, memoryBlock, messageHash, storedBlocks } from "../../services/memory/brain.js";
+import { refusedTurn } from "../sessions/shapes.js";
 import { effortMark, isEffortMark } from "../../core/effort-marks.js";
 import { withSaid } from "./turn-said.js";
 
@@ -64,6 +65,61 @@ export function standingOf(archive, chain, owners) {
   return owners.flatMap(({ opening }) => opening?.standing ? (additions(archive, chain, opening) || []).filter(standing) : []);
 }
 
+function keepOpening(archive, chain, content, said) {
+  const saved = content.length ? archive.putMessage("user", { role: "user", content }) : null;
+  return { v: 1, ...(saved && { memory: saved.hash, project: originOf(chain) }), ...(content.some(standing) && { standing: true }), ...(said && { said: true }) };
+}
+
+/** A summary or a joined pause can restart the old count. Use each slot's write time to disambiguate. */
+function legacyAdditions(owners, blocks) {
+  const content = new Map();
+  if (!Object.keys(blocks).length) return content;
+  const copies = new Map();
+  for (const t of owners) {
+    const user = t.user;
+    if (!isBlockEligibleUser(user, "anthropic")) continue;
+    const h = messageHash(user);
+    if (!copies.has(h)) copies.set(h, []);
+    copies.get(h).push(t);
+  }
+  const read = storedBlocks(blocks);
+  for (const [h, turns] of copies) {
+    for (let nth = 1; nth <= turns.length; nth++) {
+      read(h, nth, true, (b, kind) => {
+        const i = turns.findLastIndex(t => t.startedAt <= b.created);
+        if (i < nth - 1 || !b.text) return;
+        const t = turns[i];
+        if (!content.has(t)) content.set(t, []);
+        content.get(t).push({ text: b.text, kind });
+      });
+    }
+  }
+  return content;
+}
+
+/** Include hidden turns so Undo and forks recover their original placements. */
+export function adoptOpenings(archive, chain, turns, viewed = turns) {
+  if (chain.meta?.loopPrefix || chain.meta?.openingUpgrade != null) return;
+  const owners = turns.filter(t => !t.meta?.command);
+  if (!owners.some(t => !t.meta?.opening)) return;
+  const blocks = archive.blocksFor(chain.id, { dated: true });
+  if (!Object.keys(blocks).length && !owners.some(t => !t.meta?.opening && (t.finished || t.workCount))) return;
+  const content = legacyAdditions(owners, blocks);
+  const updated = new Map();
+  archive.transaction(() => {
+    for (const t of owners) {
+      if (t.meta?.opening || refusedTurn(t)) continue;
+      const opening = keepOpening(archive, chain, content.get(t) || [], t.meta?.said);
+      archive.mergeTurnMeta(t.turnId, { opening });
+      updated.set(t.turnId, opening);
+    }
+    archive.mergeMeta(chain.id, { openingUpgrade: true });
+  });
+  for (const t of owners) if (updated.has(t.turnId)) t.meta.opening = updated.get(t.turnId);
+  // A turn cut short before restart has its own copy of the metadata.
+  for (const t of viewed) if (t.meta?.cutOff && updated.has(t.turnId)) t.meta.opening = updated.get(t.turnId);
+}
+
 /**
  * Keep only additions. The archive already holds the original message, the work, and the answer.
  * @param {any} archive @param {any} chain @param {import("../sessions/compose.js").Composition} c
@@ -96,8 +152,7 @@ export function openingsOf(archive, chain, c, continued, missing = []) {
     },
     keep(said) {
       const content = fresh.map(({ kind, text }) => ({ kind, text }));
-      const saved = content.length ? archive.putMessage("user", { role: "user", content }) : null;
-      return { v: 1, ...(saved && { memory: saved.hash, project: originOf(chain) }), ...(content.some(standing) && { standing: true }), ...(said && { said: true }) };
+      return keepOpening(archive, chain, content, said);
     },
     /** @param {any} body @param {Set<string> | null} allow @param {Addition[]} placed */
     restore(body, allow, placed) {

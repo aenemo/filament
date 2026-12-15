@@ -1,5 +1,6 @@
 // @ts-check
 import { hash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 const thought = b => b?.type === "thinking" || b?.type === "redacted_thinking";
 const stale = /bound to a different conversation|invalid `signature` in `thinking` block/i;
@@ -69,6 +70,13 @@ function remove(messages, i) {
   const content = m.content.filter(b => !thought(b));
   messages[i] = { ...m, content: content.length ? content : [{ type: "text", text: "(thinking)" }] };
   return m.content.length - content.length;
+}
+
+// A retry saves its work again, including any folds. Keep originals where only the wire signature left.
+export function archivedWork(messages, previous) {
+  const projected = previous.slice();
+  if (!unbindThinking(projected, 0)) return messages;
+  return messages.map((m, i) => projected[i] !== previous[i] && isDeepStrictEqual(m, projected[i]) ? previous[i] : m);
 }
 
 export function restoreOmissions(messages, saved, stripped) {

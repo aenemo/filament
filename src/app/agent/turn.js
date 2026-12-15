@@ -34,6 +34,7 @@ import { mcpChangeNote } from "../../core/mcp-change.js";
 import { folderInstructions, instructionsBlock, instructionsChanged } from "./instructions.js";
 import { createInternalCall, summaryAttempt } from "../internal-call.js";
 import { requestHistory } from "./request-history.js";
+import { archivedWork } from "./bindings.js";
 import { readPdfs } from "../pipeline/dispatch/pdfs.js";
 import { createAgentReply } from "../acp-wire.js";
 import { createRemoteCommands } from "./remote-commands.js";
@@ -264,7 +265,7 @@ const READER_MAX_CHARS = 200_000;
  * The keys of its chat's meta a turn reads as it starts (`chainMeta`), each read alone: the meta grows with the chat
  * (its helpers' threads, its letters). Its task graph is read where the turn has one.
  */
-const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves", "environment", "instructionsRead", "instructionsTold", "metaParallel", "routine", "loopPrefix", "projectChange"]);
+const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves", "environment", "instructionsRead", "instructionsTold", "metaParallel", "routine", "loopPrefix", "openingUpgrade", "projectChange"]);
 
 /**
  * @typedef {object} AgentTurnArgs
@@ -1803,6 +1804,7 @@ export function createAgentLoopTurn(deps) {
       } : null,
     });
     if (prefix?.event) history.prefixChanged(prefix.event);
+    else if (native && !chainMeta.loopPrefix && chainMeta.openingUpgrade) history.prefixChanged("update");
     let refreshStanding = false;
     const onEvent = (evt) => {
       // Folding only this turn's rounds keeps the cached prefix through its opening message.
@@ -3373,7 +3375,8 @@ export function createAgentLoopTurn(deps) {
     });
     // The turn's work for the archive (D7). A pause parks the reply whose tool calls are waiting: it is stored with
     // the pause and becomes the first message of the resumed turn's work, so both halves render as valid trajectories.
-    const work = out.pause && out.work.at(-1)?.role === "assistant" ? out.work.slice(0, -1) : out.work;
+    const finishedWork = out.pause && out.work.at(-1)?.role === "assistant" ? out.work.slice(0, -1) : out.work;
+    const work = goingOn ? archivedWork(finishedWork, goingOn.work) : finishedWork;
     // A turn that goes on after its failed try holds the try's work as its own (`goingOn`): its row keeps the turn's
     // work as the loop last held it, the try's rounds folded where the loop folded them, put whole in its place.
     /** @param {number} turnId @param {any[]} list */
