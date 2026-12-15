@@ -21,7 +21,7 @@
 // never thrown.
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { lstat, readFile, rm, stat } from "node:fs/promises";
+import { lstat, readFile, realpath, rm, stat } from "node:fs/promises";
 import { availableParallelism, homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { buildCaches, cowSupport, makeClone } from "./cow.js";
@@ -227,20 +227,20 @@ const NO_INPUT = new Uint8Array(0);
  * Git for Windows' launcher, so a stop ends git itself —, its process started on a thread of the spawn pool
  * (`spawn-pool.js`), not the server's; its standard input is ended either way, empty where there is none. `signal`: its
  * stop, which ends the git (an error, as git's own failing); the answer comes once its process is gone.
- * @param {string[]} args @param {{ cwd: string, input?: Buffer | null, env?: Record<string, string>, signal?: AbortSignal | null }} o
- * @returns {Promise<{ code: number, out: Buffer, err: string }>}
+ * @param {string[]} args @param {{ cwd: string, input?: Buffer | null, env?: Record<string, string>, signal?: AbortSignal | null, maxBuffer?: number }} o
+ * @returns {Promise<{ code: number, out: Buffer, err: string, cut?: boolean }>}
  */
-export async function gitBytes(args, { cwd, input = null, env = {}, signal = null }) {
+export async function gitBytes(args, { cwd, input = null, env = {}, signal = null, maxBuffer = 256 * 1024 * 1024 }) {
   const program = await gitProgramUnless(signal);
   // Stopped while git was being looked for: answered as a git its stop ended is.
   if (!program) return { code: -1, out: Buffer.alloc(0), err: "" };
   const { failure: e, stdout, stderr } = await execFileOffThread(
     program.file,
     [...OWN_CONFIG, ...args],
-    { cwd, env: program.env({ ...baseEnv(), ...env }), encoding: /** @type {const} */ ("buffer"), maxBuffer: 256 * 1024 * 1024, windowsHide: true, timeout: TIMEOUT_MS },
+    { cwd, env: program.env({ ...baseEnv(), ...env }), encoding: /** @type {const} */ ("buffer"), maxBuffer, windowsHide: true, timeout: TIMEOUT_MS },
     { input: input ?? NO_INPUT, signal },
   );
-  return { code: e ? (typeof e.code === "number" ? e.code : -1) : 0, out: stdout, err: stderr.toString("utf8") };
+  return { code: e ? (typeof e.code === "number" ? e.code : -1) : 0, out: stdout, err: stderr.toString("utf8"), ...(e?.killed || e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? { cut: true } : {}) };
 }
 
 /** The repository's git folder shared by its worktrees. @param {string} repo */
@@ -378,9 +378,10 @@ export async function lastCheckout(repo) {
  * Where the repository is a linked worktree (`git worktree add`) with no such folder of its own at a place, its main
  * checkout's at the same place is linked, where git ignores it there (the owner's of 11-10: a worktree with no
  * node_modules of its own linked nothing, silently, and every check that needed one failed in its copies).
- * @param {string} repo @param {string} folder @param {string} dest
+ * Verification copies omit these trees even without an ignore file. Only share real local directories there.
+ * @param {string} repo @param {string} folder @param {string} dest @param {boolean} [verification]
  */
-async function linkDependencies(repo, folder, dest) {
+export async function linkDependencies(repo, folder, dest, verification = false) {
   /** @type {string[]} */
   const linked = [];
   /** The main checkout, read at the first place the repository has no folder of its own. @type {string | null | undefined} */
@@ -392,7 +393,11 @@ async function linkDependencies(repo, folder, dest) {
       const at = [rel, name].filter(Boolean).join("/").replace(/\\/g, "/");
       let src = join(b, name);
       let top = repo;
-      if (!isDir(src)) {
+      if (verification) {
+        if (!(await lstat(src).catch(() => null))?.isDirectory()) continue;
+        const target = await realpath(src).catch(() => null);
+        if (!target || relative(src, target)) continue;
+      } else if (!isDir(src)) {
         if (main === undefined) main = await mainCheckoutOf(repo);
         if (!main || !isDir(join(main, rel, name))) continue;
         src = join(main, rel, name);
@@ -404,8 +409,10 @@ async function linkDependencies(repo, folder, dest) {
         continue;
       }
       if (existsSync(link)) continue;
-      const ignored = await git(["check-ignore", "-q", "--", at], { cwd: top });
-      if (ignored.code !== 0) continue;
+      if (!verification) {
+        const ignored = await git(["check-ignore", "-q", "--", at], { cwd: top });
+        if (ignored.code !== 0) continue;
+      }
       try {
         mkdirSync(dirname(link), { recursive: true });
         symlinkSync(src, link, process.platform === "win32" ? "junction" : "dir");

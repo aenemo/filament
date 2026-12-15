@@ -518,6 +518,9 @@ describe("Library › Agents", () => {
     assert.equal(textOf(one(ed, "tset-why")), "", "no paragraph is asked for");
     const holds = every(ed, "tset-hint").find((x) => textOf(x) === COPY_HOLDS);
     assert.match(textOf(one(ed, "aset-access")), /assigned task check in a separate copy/);
+    assert.match(textOf(one(ed, "aset-access")), /Shared dependency folders can change/);
+    assert.match(textOf(holds), /Writes to shared node_modules and virtual environments affect your project/);
+    assert.match(textOf(holds), /ignored files, links and known secrets/);
     assert.ok("hidden" in holds.attrs, "what a copy holds is said once a level runs in one");
     assert.deepEqual([field(ed, "What it sees of the session").value, field(ed, "And the turn running now").checked], ["none", false], "untouched, it sees what it is asked (the owner's words of 10-19)");
     const copy = levelsOf(ed)[1];

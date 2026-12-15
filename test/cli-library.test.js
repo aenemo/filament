@@ -73,6 +73,7 @@ describe("filament library, against a running Filament", () => {
   // (fails before: yes — no command made or changed a saved agent: an agent asked to make one could only say the steps)
   test("agents: listed with whose each is, one made with its models and what it sees, shown, changed, used by your agent, and removed", async () => {
     assert.match((await run(["help", "library"])).out.join("\n"), /--may copy for tests in a disposable copy/);
+    assert.match((await run(["help", "library"])).out.join("\n"), /Git must be installed. Shared dependency folders can change/);
     const list = await run(["library", "agents"]);
     assert.equal(list.code, EXIT.ok, list.text);
     assert.match(list.out.join("\n"), /^TAG +NAME +MAY +MODELS +WHOSE +YOUR AGENT\n/);

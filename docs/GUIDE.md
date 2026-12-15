@@ -7391,10 +7391,14 @@ They are the same agents whether the main agent is Filament's own or a coding ag
   its assigned task's check in a separate copy when the chat permits it. For other tests or builds, choose
   *Runs in its own copy, nothing kept* or use `filament library agents edit reviewer --may copy`.
   Outside Git or before a first commit, both kinds of verification use a temporary folder with current files.
-  Filament uses Git to respect ignore rules and leaves out links, known secret files and installed dependency folders.
+  Git must be installed. Filament uses Git's ignore rules and skips links, known secret files and private keys.
+  The copy can share installed `node_modules`, `.venv` and `venv` folders at the project root and in the chat's
+  folder. **Writes in these shared folders affect your project.** The agent learns which folders are shared
+  and how many paths were skipped. Review the omissions before relying on a test failure.
   The temporary copy can hold up to 100,000 files and 2 GiB. Use `.gitignore` to exclude generated files.
   Filament tells the reviewer if files were locked or disappeared while it prepared the copy.
-  The chat's permissions still apply. The copy goes away when the check or the agent finishes.
+  The chat's permissions still apply. The copy goes away when the check or the agent finishes. Follow-ups
+  use a fresh copy of your current files in the same location. Automatic task completion still needs a Git snapshot.
   With *Edits in its own copy, you apply*,
   its changes wait for **Apply**. Its copy is a git worktree under the repository's `.git\filament-worktrees`, with no
   branch of its own, so the Changes pane and the branch button, which show the chat's folder, do not list it; its

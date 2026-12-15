@@ -4680,7 +4680,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
       // The copies a crash or the last stop left are put right now, in the background (the owner's of 11-09), not at the
       // next copy taken in their repository; then the marks' holds past their time go, and again every few hours.
       void sweepCopiesAtStart();
-      void sweepVerificationCopies().catch(e => log("warn", `Could not clean up verification copies (${e.message})`));
+      void sweepVerificationCopies().catch((/** @type {any} */ e) => log("warn", `Could not clean up verification copies (${e?.message || e})`));
       marksSweep = setInterval(() => void expireMarks(), MARKS_SWEEP_EVERY_MS);
       marksSweep.unref?.();
     }

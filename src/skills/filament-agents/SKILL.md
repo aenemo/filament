@@ -46,9 +46,10 @@ See **filament-coding-agents** for a separate profile or another model. Share on
   (`.env`, a key, credentials), or one whose first lines hold a private key, named with why, none of its lines.
 - A coding agent's `agent` tool waits by default (`run_in_background` false), takes no `fork`, and has `task` to tie
   a launch to a graph task.
-- **Its copy** is a detached git worktree under `.git/filament-worktrees`. Without a commit it uses the chat's
-  folder. Filament keeps four unused copies for follow-ups. See `subagents.worktree` (**Their own worktree for
-  edits**) and `subagents.workspace` (auto, patch, worktree, folder). Loop file tools redirect to the copy.
+- **Its copy** normally uses a detached Git worktree under `.git/filament-worktrees`. Before the first commit
+  only **edit** falls back to working directly in the chat's folder. Filament keeps four unused Git copies for
+  follow-ups. See `subagents.worktree` (**Their own worktree for edits**) and `subagents.workspace`
+  (auto, patch, worktree, folder). Loop file tools redirect to the copy.
   Commands get `FILAMENT_WORKTREE` and `FILAMENT_PROJECT`.
 - Builders copy selected repositories with local edits. Prefix paths like `game/version.txt`. **Changes** opens
   individual files beyond the diff limit. **Apply** checks the set together. Review recovery paths before retrying.
@@ -88,18 +89,21 @@ tool's `builder` and `reviewer`. Two orchestrators ship beside them: **Orchestra
    name.
 3. **How it thinks**: the paragraph it works by, up to 4,000 characters (what it looks for, what it reports, what it
    never does).
-4. Under **Skills**, choose **Add a skill**. **In full** puts it in the loop's system prompt or the coding agent's
-   instructions. **On demand** gives its name and purpose until loaded, or the full text without a skill tool.
-   Missing skills stay marked *Not in your Library now* until **Take out**. Remote chats need Full control for skills.
+4. Under **Skills**, choose **Add a skill** as often as you like. Whoever starts the agent, **In full** (the default)
+   puts the whole skill in the loop's system prompt or the coding agent's instructions. **On demand** gives its
+   name and purpose until loaded, or the full text without a skill tool. Missing skills are omitted on launch and
+   stay marked *Not in your Library now* until **Take out**. Remote agents need Full control to get skills.
 5. **May do** starts at **Read only: it changes nothing**. Reviewer can use `run_check` for its assigned task in a
    copy if the chat permits. For other tests and builds choose **Runs in its own copy, nothing kept**
-   (`filament library agents edit reviewer --may copy`). Without a Git commit the temporary copy omits ignored files,
-   links and installed dependencies. **Edits in its own copy, you apply** can return changes.
+   (`filament library agents edit reviewer --may copy`). Git must be installed. Without a commit the temporary
+   copy skips ignored files, links and known secrets. Check the reported omissions. Writes to shared node_modules
+   and virtual environments persist in your project. **Edits in its own copy, you apply** can return changes.
    **Runs without asking** grants one command per line (`npm test`) only in a copy. Never grant an install,
    irreversible step or bare program name.
-6. **Its tools** lists Shell, The browser, Web, Your connectors, Visuals and artifacts, The Space. Switches can
-   only remove access. May do controls edits. Filament also refuses disabled shell and web calls when coding agents
-   ask. Codex hosted search and Cursor SDK web tools skip that check and receive the card's instructions only.
+6. **Its tools** lists Shell, The browser, Web, Your connectors, Visuals and artifacts, The Space. Each starts on.
+   Switches only remove access. May do controls edits. Filament refuses disabled shell and web calls when coding
+   agents ask, leaving their session unchanged. Codex hosted search and Cursor SDK web tools skip that check and
+   receive the card's instructions only.
 7. **Model**: up to six, *first* then each *then*, each at an effort (*The main agent's* until one is picked). None:
    *Same as the main agent, unless this chat sets its own*. A model that cannot run now is said under it; it saves
    anyway and the next runs meanwhile.
@@ -229,14 +233,4 @@ the person's **Start** runs it. Drafting, boxes and gates, Start beside or In pl
   planner reads it. `/plan` runs a read-only
   turn that ends with **View the plan**, **Approve**, **Amend**. **Hunt for bugs** on a done task sends a reviewer.
 
-## Common questions
-
-- **"Make me an agent that reviews security on a strong model"**: the steps under *Make one*, each field said: a
-  tag (`@security`), Good for, How it thinks, **Read only**, its models first to last.
-- **"Run the Reviewer on another model in this chat only"**: the Agents tab's gear › **Who runs on what** › its chip.
-- **"It didn't know what we discussed"**: a sub-agent sees only its brief unless `context` or its card says more.
-- **"Where are its changes?"**: in its worktree until **Apply** or `apply_changes`.
-- **"Why a card before a builder starts?"**: Parallelize tasks is off; **Accept**, or **Always accept in this chat**.
-- **"How many at once?"**: each model's **Agents at once** in Settings › Providers.
-- **"Why can't the agent ask Orchestrator?"**: an orchestrator leads a chat or a thread (the model picker's
-  **Orchestrators** tab, or a thread's `as`); it is never a worker.
+For common questions about creating reviewers, missing changes, approvals and limits, read `questions.md` in this skill.

@@ -7,7 +7,8 @@
 // worktree that goes with its report, and refuses where no copy can be made (AG-85).
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, promises as fs, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -23,6 +24,7 @@ import { folderVerdict } from "../src/app/agent/turn.js";
 import { repoPlaceOf } from "../src/adapters/git/snapshot.js";
 import { disposeBackgroundShells, peekShellExits, runningShellsOf, startCommandShell, tellShellExits } from "../src/adapters/tools/hands.js";
 import { copyState } from "./helpers/copies.js";
+import { conversationKey } from "../src/core/conversation.js";
 
 const root = tmpdir();
 /** @type {string[]} */
@@ -396,7 +398,7 @@ describe("a card that runs in its own copy and keeps nothing", () => {
       return p === dir;
     }, stop.signal), /abort|stopped|abandoned/i);
     assert.deepEqual(readdirSync(dir), ["file.txt"]);
-    const copy = await verificationCopy(dir, found, p => p === dir, null, "sa-test");
+    const copy = await verificationCopy(dir, found, p => p === dir, null, { id: "sa-test" });
     assert.ok(copy);
     try {
       assert.deepEqual(readdirSync(copy.root).sort(), [".git", "file.txt"]);
@@ -406,24 +408,101 @@ describe("a card that runs in its own copy and keeps nothing", () => {
       assert.equal(folderVerdict(cfg, copy.root, { person: true }).why, "outside");
       assert.equal(folderVerdict(cfg, copy.root, { person: true, worker: "sa-other" }).why, "outside");
       assert.equal(folderVerdict({ agentLoop: { roots: [join(dir, "another")] } }, copy.root, { person: true, worker: "sa-test" }).why, "outside");
+      symlinkSync(dir, join(copy.root, "back"), process.platform === "win32" ? "junction" : "dir");
     }
     finally { await copy.close(); }
     assert.equal(verificationSource(copy.root, "sa-test"), "");
     assert.equal(existsSync(copy.root), false);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "text");
     assert.deepEqual(readdirSync(dir), ["file.txt"]);
     const refused = await verificationCopy(dir, { ...found, error: "git refuses to read this folder" }, () => true, null);
     assert.equal(refused, null, "no fallback after a Git refusal");
     await assert.rejects(verificationCopy(dir, found, () => false, null), /allowed folders/);
   });
 
+  test("a listing past the file limit stops before opening any of its missing files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "filament-many-files-"));
+    made.push(dir);
+    git(dir, "init", "-q");
+    writeFileSync(join(dir, "sample"), "");
+    const blob = git(dir, "hash-object", "-w", "sample");
+    const files = Array.from({ length: 100_001 }, (_, i) => `100644 ${blob}\tentry${i}\0`).join("");
+    execFileSync("git", ["update-index", "-z", "--index-info"], { cwd: dir, input: files, windowsHide: true });
+    await assert.rejects(verificationCopy(dir, await repoPlaceOf(dir), () => true, null), /100,000 files/);
+  });
+
+  test("a mapped folder uses the fence's drive spelling while copying the native target", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "filament-drive-")));
+    made.push(dir);
+    const drive = join(dir, "alias");
+    const target = join(dir, "mapped");
+    mkdirSync(drive);
+    mkdirSync(target);
+    writeFileSync(join(target, "sample.txt"), "target");
+    const original = fs.realpath;
+    const found = await repoPlaceOf(drive);
+    fs.realpath = /** @type {any} */ (async (/** @type {string} */ path) => path === drive ? target : original(path));
+    syncBuiltinESMExports();
+    try {
+      const cfg = { agentLoop: { roots: [drive] } };
+      const copy = await verificationCopy(drive, found, p => folderVerdict(cfg, p).ok, null, { id: "mapped" });
+      assert.ok(copy);
+      try {
+        assert.ok(folderVerdict(cfg, copy.root, { worker: "mapped" }).ok);
+        assert.equal(readFileSync(join(copy.root, "sample.txt"), "utf8"), "target");
+      } finally { await copy.close(); }
+    } finally {
+      fs.realpath = original;
+      syncBuiltinESMExports();
+    }
+  });
+
+  test("a changed source is omitted and stopping during a write releases the temporary folder", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "filament-changing-")));
+    made.push(dir);
+    const input = join(dir, "busy");
+    writeFileSync(input, "original");
+    writeFileSync(join(dir, "stable"), "stable");
+    const found = await repoPlaceOf(dir);
+    const stop = new AbortController();
+    let writing = "", abort = false;
+    const original = fs.open;
+    fs.open = async (path, flags, mode) => {
+      const fd = await original(path, flags, mode);
+      if (flags === "wx" && String(path).endsWith("busy")) {
+        writing = dirname(dirname(String(path)));
+        if (abort) stop.abort();
+        else writeFileSync(input, "the source changed");
+      }
+      return fd;
+    };
+    syncBuiltinESMExports();
+    try {
+      const copy = await verificationCopy(dir, found, () => true, null);
+      assert.ok(copy);
+      try {
+        assert.match(copy.warning, /1 unavailable file/);
+        assert.ok(!existsSync(join(copy.root, "busy")));
+      } finally { await copy.close(); }
+      writing = "";
+      abort = true;
+      await assert.rejects(verificationCopy(dir, found, () => true, stop.signal), /abort/i);
+      assert.ok(writing && !existsSync(writing));
+    } finally {
+      fs.open = original;
+      syncBuiltinESMExports();
+    }
+  });
+
   test("a locked or vanished file is reported to Reviewer and large copies are refused before copying", async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "filament-busy-review-")));
     made.push(dir);
-    for (const name of ["busy", "gone", "filament-verify-config"]) writeFileSync(join(dir, name), "test");
+    for (const name of ["busy", "gone", "denied", "filament-verify-config"]) writeFileSync(join(dir, name), "test");
     const { registry, cards, posts } = working(dir, (_id, cwd) => {
       assert.ok(existsSync(join(cwd, "filament-verify-config")));
       assert.ok(!existsSync(join(cwd, "busy")));
       assert.ok(!existsSync(join(cwd, "gone")));
+      assert.ok(!existsSync(join(cwd, "denied")));
     });
     cards.update("reviewer", { may: "copy" });
     const original = { lstat: fs.lstat, open: fs.open };
@@ -438,13 +517,14 @@ describe("a card that runs in its own copy and keeps nothing", () => {
       if (dirname(String(path)) === dir) opened++;
       if (path === join(dir, "busy")) throw Object.assign(new Error("busy"), { code: "EBUSY", syscall: "open", path });
       if (path === join(dir, "gone")) throw Object.assign(new Error("gone"), { code: "ENOENT", syscall: "open", path });
+      if (path === join(dir, "denied")) throw Object.assign(new Error("denied"), { code: "EACCES", syscall: "open", path });
       return original.open(path, flags, mode);
     };
     syncBuiltinESMExports();
     try {
       const launch = registry.launch({ origin: "owner", chainId: "c1", prompt: "verify", worker: "reviewer" });
       assert.ok(launch.ok && (await launch.done).ok);
-      assert.ok(posts[0].texts.some(t => t.includes("skipped 2 unavailable files")));
+      assert.ok(posts[0].texts.some(t => t.includes("skipped 3 unavailable files")));
       large = true;
       opened = 0;
       await assert.rejects(verificationCopy(dir, await repoPlaceOf(dir), () => true, null), /exceeds 2 GiB/);
@@ -453,6 +533,26 @@ describe("a card that runs in its own copy and keeps nothing", () => {
       Object.assign(fs, original);
       syncBuiltinESMExports();
     }
+  });
+
+  test("verification reports nested dependencies, unsafe links and credentials split across the project root", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "filament-skipped-"));
+    made.push(dir);
+    const root = join(dir, ".config");
+    mkdirSync(join(root, "gh"), { recursive: true });
+    writeFileSync(join(root, "gh", "hosts.yml"), "synthetic");
+    mkdirSync(join(root, "app", "node_modules"), { recursive: true });
+    writeFileSync(join(root, "app", "node_modules", "unused"), "skip");
+    writeFileSync(join(root, "file"), "copied");
+    symlinkSync(dir, join(root, ".venv"), process.platform === "win32" ? "junction" : "dir");
+    const copy = await verificationCopy(root, await repoPlaceOf(root), () => true, null);
+    assert.ok(copy);
+    try {
+      assert.deepEqual(readdirSync(copy.root).sort(), [".git", "file"]);
+      assert.match(copy.warning, /1 secret file name/);
+      assert.match(copy.warning, /1 dependency folder/);
+      assert.match(copy.warning, /1 ignored path/);
+    } finally { await copy.close(); }
   });
 
   test("verification copies preserve a nested working folder and respect narrower roots", async () => {
@@ -475,6 +575,71 @@ describe("a card that runs in its own copy and keeps nothing", () => {
     }
   });
 
+  test("a follow-up retries cleanup of an occupied verification folder before reusing the path", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "filament-release-"));
+    made.push(dir);
+    writeFileSync(join(dir, "a.txt"), "first");
+    const worker = { id: "sa-busy" };
+    const open = async () => verificationCopy(dir, await repoPlaceOf(dir), () => true, null, worker);
+    const copy = await open();
+    assert.ok(copy);
+    writeFileSync(join(copy.root, "temporary"), "temporary");
+    const original = fs.rm;
+    fs.rm = async (path, options) => {
+      if (path === copy.root) throw Object.assign(new Error("still running"), { code: "EBUSY" });
+      return original(path, options);
+    };
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(copy.close(), /still running/);
+      assert.ok(existsSync(copy.root));
+    } finally {
+      fs.rm = original;
+      syncBuiltinESMExports();
+    }
+    writeFileSync(join(dir, "a.txt"), "second");
+    const next = await open();
+    assert.ok(next);
+    try {
+      assert.equal(next.root, copy.root);
+      assert.ok(!existsSync(join(next.root, "temporary")));
+      assert.equal(readFileSync(join(next.root, "a.txt"), "utf8"), "second");
+    } finally { await next.close(); }
+  });
+
+  test("a coding agent may keep its working directory open between disposable copies", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "filament-live-cwd-"));
+    made.push(dir);
+    git(dir, "init", "-q");
+    const app = join(dir, "app");
+    mkdirSync(app);
+    writeFileSync(join(app, "a.txt"), "before");
+    const worker = { id: "sa-agent" };
+    const open = async () => verificationCopy(app, await repoPlaceOf(app), () => true, null, worker);
+    const copy = await open();
+    assert.ok(copy);
+    writeFileSync(join(copy.root, "old"), "first exchange");
+    const child = spawn(process.execPath, ["-e", "process.stdin.resume(); console.log('ready')"], { cwd: copy.root, windowsHide: true });
+    const exited = once(child, "exit");
+    let next;
+    try {
+      await once(child.stdout, "data");
+      await copy.close().catch((/** @type {any} */ e) => { if (!["EBUSY", "EPERM", "ENOTEMPTY"].includes(e.code)) throw e; });
+      writeFileSync(join(app, "a.txt"), "after");
+      next = await open();
+      assert.ok(next);
+      assert.equal(next.root, copy.root);
+      assert.deepEqual(readdirSync(next.root), ["a.txt"]);
+      assert.equal(readFileSync(join(next.root, "a.txt"), "utf8"), "after");
+    } finally {
+      child.stdin.end();
+      await exited;
+      if (next) await next.close();
+      else if (existsSync(copy.root)) await (await open())?.close();
+    }
+    assert.ok(!existsSync(copy.root));
+  });
+
   test("verification copy cleanup removes only marked folders of stopped hosts", async () => {
     const dir = mkdtempSync(join(tmpdir(), "filament-sweep-test-"));
     made.push(dir);
@@ -482,9 +647,11 @@ describe("a card that runs in its own copy and keeps nothing", () => {
     const stale = join(dir, `filament-verify-${old}-abc123`);
     const live = join(dir, `filament-verify-${process.pid}-abc123`);
     const other = join(dir, `filament-verify-${old}-def456`);
-    for (const path of [stale, live, other]) mkdirSync(path);
-    for (const path of [stale, live]) writeFileSync(join(path, ".filament-verification"), "");
+    const different = join(dir, `filament-verify-${old}-abc123-app`);
+    for (const path of [stale, live, other, different]) mkdirSync(path);
+    for (const path of [stale, live, different]) writeFileSync(join(path, ".filament-verification"), "");
     await sweepVerificationCopies(dir);
+    assert.ok(existsSync(different));
     assert.deepEqual([stale, live, other].map(path => existsSync(path)), [false, true, true]);
   });
 
@@ -513,7 +680,8 @@ describe("a card that runs in its own copy and keeps nothing", () => {
       if (card?.tag === "reviewer") assert.match(card.thinks, /Run checks as needed in your disposable copy/);
       assert.notEqual(cwd, dir);
       assert.equal(resolve(git(cwd, "rev-parse", "--absolute-git-dir")), join(cwd, ".git"));
-      for (const name of [".env", "private.txt", "ignored.txt", "node_modules", "outside"]) assert.ok(!existsSync(join(cwd, name)), name);
+      for (const name of [".env", "private.txt", "ignored.txt", "outside"]) assert.ok(!existsSync(join(cwd, name)), name);
+      assert.equal(realpathSync(join(cwd, "node_modules")), realpathSync(join(dir, "node_modules")));
       execFileSync(process.execPath, ["check.cjs"], { cwd, windowsHide: true });
       verified.push(readFileSync(join(cwd, "output.txt"), "utf8"));
     });
@@ -527,7 +695,9 @@ describe("a card that runs in its own copy and keeps nothing", () => {
       assert.equal(existsSync(posts[0].cwd), false);
       const again = await door.subagents.run({ id: "toolu_2", input: { run_in_background: false, description: "again", agent_id: registry.list("c1")[0].id, prompt: "verify again" }, emit: () => {}, signal: null });
       assert.match(again.text, /^RAN 2/);
-      assert.notEqual(posts[0].cwd, posts[1].cwd);
+      assert.equal(posts[0].cwd, posts[1].cwd, "the coding agent resumes in the same working directory");
+      const agentKey = (/** @type {string} */ cwd) => conversationKey("acp", cwd, [], "subagent:" + registry.list("c1")[0].id);
+      assert.equal(agentKey(posts[0].cwd), agentKey(posts[1].cwd));
       assert.ok(posts[1].texts.some(t => t.includes(posts[1].cwd)));
       const more = registry.launch({ origin: "owner", chainId: "c1", prompt: "check again", worker: "runner" });
       assert.ok(more.ok && (await more.done).ok);
@@ -600,7 +770,7 @@ describe("a card that runs in its own copy and keeps nothing", () => {
     const door = registry.openTurn({ chainId: "c1", runId: "turn-1", cwd: dir, mode: "edit", model: "m", thinking: null, fork: null });
     try {
       const res = await door.subagents.run({ id: "toolu_1", input: { run_in_background: false, description: "run it", prompt: "run the test", subagent_type: "runner" }, emit: () => {}, signal: null });
-      assert.match(res.text, /Runner could not make a verification copy of .+\. This folder has no project files available to verify\. Inspect the files with your own read tools/);
+      assert.match(res.text, /Runner could not make a disposable copy of .+\. This folder has no project files available to verify\. Inspect the files with your own read tools/);
       assert.doesNotMatch(res.text, /Reviewer/);
       assert.deepEqual([posts.length, existsSync(join(dir, "ran1.txt"))], [0, false], "nothing ran");
       const sa = registry.list("c1")[0];
@@ -612,7 +782,7 @@ describe("a card that runs in its own copy and keeps nothing", () => {
     }
     const theirs = registry.launch({ origin: "owner", chainId: "c1", prompt: "run the test", worker: "runner" });
     const o = await /** @type {any} */ (theirs).done;
-    assert.match(o.error, /^Runner could not make a verification copy of .+\. This folder has no project files available to verify\. Choose Read only for inspection\.$/);
+    assert.match(o.error, /^Runner could not make a disposable copy of .+\. This folder has no project files available to verify\. Choose Read only for inspection\.$/);
     const inFolder = registry.launch({ origin: "owner", chainId: "c1", prompt: "run the test", worker: "runner", worktree: false });
     assert.equal(inFolder.ok, true, refusal(inFolder));
     await /** @type {any} */ (inFolder).done;

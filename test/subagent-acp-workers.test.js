@@ -238,6 +238,8 @@ const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n
 before(async () => {
   folder = mkdtempSync(join(tmpdir(), "filament-agent-workers-"));
   logs = mkdtempSync(join(tmpdir(), "filament-agent-workers-logs-"));
+  mkdirSync(join(logs, "plain"));
+  writeFileSync(join(logs, "plain", "a.txt"), "source");
   mkdirSync(join(logs, "personal"));
   symlinkSync(join(logs, "personal"), join(logs, "alias"), process.platform === "win32" ? "junction" : "dir");
   const git = (/** @type {string[]} */ ...args) => execFileSync("git", args, { cwd: folder, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
@@ -424,13 +426,13 @@ function configure(cfg, { dataDir }) {
     // A worker's agent with a provider as its route's backup.
     { match: "backedw-*", upstream: "cli", upstreamModel: "{model}", enabled: true, fallbacks: [{ upstream: "m", upstreamModel: "m-1" }] },
   ];
-  cfg.agentLoop = { enabled: true, permissions: "edit", roots: [folder], readerModel: "" };
+  cfg.agentLoop = { enabled: true, permissions: "edit", roots: [folder, join(logs, "plain")], readerModel: "" };
   cfg.memory.autopilot = { enabled: false };
 }
 
 /** A harness session in the repository, its sub-agents on the fake agent, started without the card that asks first. @param {any} [settings] */
-const newSession = async (settings = { subagents: { pool: [{ model: "coder-1", seats: 4 }], parallelize: true } }, model = "m-1") => {
-  const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: folder, model, preset: "plain", settings } });
+const newSession = async (settings = { subagents: { pool: [{ model: "coder-1", seats: 4 }], parallelize: true } }, model = "m-1", cwd = folder) => {
+  const r = await shim.api("/api/sessions", { method: "POST", body: { cwd, model, preset: "plain", settings } });
   assert.equal(r.status, 200, await r.clone().text());
   return String((await r.json()).id);
 };
@@ -631,6 +633,42 @@ test("a sub-agent on a coding agent that the agent stops: its agent's turn is ca
   // it stopped as by someone else, and passed every test)
   const heard = up.received.map((c) => JSON.stringify(c.body?.messages || [])).filter((m) => m.includes("stop the agent")).at(-1) || "";
   assert.ok(heard.includes(`(\\"${HANG.description}\\") was stopped as you asked.`), heard.slice(-600));
+});
+
+test("a coding agent reviewing a plain folder keeps its session while its verification copy is replaced", async () => {
+  const dir = join(logs, "plain");
+  const id = await newSession(undefined, "m-1", dir);
+  const at = `/api/sessions/${id}/subagents`;
+  const set = async (may = "copy") => {
+    const r = await shim.api("/api/agents/reviewer", { method: "PUT", body: { may } });
+    assert.equal(r.status, 200, await r.clone().text());
+  };
+  await set();
+  try {
+    const first = await shim.api(at, { method: "POST", body: { worker: "reviewer", prompt: "Verify plain project.", deliver: false } });
+    assert.equal(first.status, 200, await first.clone().text());
+    const sid = String((await first.json()).subagent.id);
+    for (const n of [1, 2]) {
+      if (n === 2) {
+        const more = await shim.api(`${at}/${sid}/follow-up`, { method: "POST", body: { prompt: "Verify plain follow-up." } });
+        assert.equal(more.status, 200, await more.clone().text());
+      }
+      const agent = await until(async () => {
+        const sa = (await subagentsOf(id)).find(a => a.id === sid);
+        return sa && sa.exchanges.length === n && sa.status !== "running" ? sa : null;
+      }, "plain verification");
+      assert.equal(agent.status, "done", agent.exchanges[n - 1].error);
+      assert.equal(agent.may, "copy");
+      assert.equal(agent.engine, "acp");
+    }
+    const [a, b] = promptsWith("Verify plain");
+    assert.ok(a.sessionId);
+    assert.notEqual(a.cwd, dir);
+    assert.deepEqual([a.sessionId, a.cwd], [b.sessionId, b.cwd]);
+    assert.ok(!existsSync(a.cwd));
+  } finally {
+    await set("read");
+  }
 });
 
 // (fails before: yes — every worker unconditionally took the parent chat's speed)

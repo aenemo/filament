@@ -1,7 +1,7 @@
 // @ts-check
 // run_check (x20): a sub-agent that only reads runs the check of the graph task it looks at — the task a hunt is fired
 // from, the one it explores, the one a coding agent's helper is launched for — as Filament runs a check: in a copy of
-// the folder as it stands, its uncommitted work in it, its dependency folders linked (subagents.js `checkFolder`).
+// current project files, with omissions and shared dependencies reported for copies without Git history.
 // Two hunts of 11-23 could not run their task's check, and every finding was by reading alone. A tool of Filament's,
 // not a bash command let through: what the shell would run after the check is never read, and a check that writes (a
 // snapshot updated, a build's output) writes in the copy. Offered only to one that holds a check; the task's check, the
@@ -16,7 +16,7 @@ const OUTPUT_LINES = 60;
 export const RUN_CHECK_TOOL = Object.freeze({
   name: RUN_CHECK,
   description:
-    "Run the check of the graph task you look at (its commands, as the task names them now) the way Filament runs a check: in a copy of the folder as it stands, its uncommitted work in it, so what the check writes stays in the copy, but for the dependency folders (node_modules and the like) the copy shares with the folder. It answers how each command ended and the end of what it printed; one that failed runs once more, and both runs are said. Not run where the chat is read-only, or a rule of the session's speaks for one of its commands. Your shell runs no check of its own here: use this.",
+    "Run your assigned task's current check in a disposable copy, including uncommitted work. Writes to shared dependency folders persist. Without Git history the answer lists omissions and shared folders. Check these before reporting a failure. Returns each command's status and last output lines, including a retry on failure. The chat's read-only mode and command rules still apply. Use this tool for checks.",
   input_schema: Object.freeze({ type: "object", properties: Object.freeze({}) }),
 });
 
@@ -43,6 +43,8 @@ export function runCheckAnswer(c) {
     return `$ ${r.command}${first}\n${ended(r)}${out ? ` — the end of its output:\n${out}` : " — no output"}`;
   });
   const left = c.commands.slice(c.runs.length).map((command) => `$ ${command}\nnot run`);
-  const head = c.stopped ? "Filament's run of the check was stopped" : "Filament ran the check in a copy of the folder as it stands";
+  const head = c.stopped ? "Filament's run of the check was stopped" : c.verification
+    ? "Filament ran the check in a temporary copy without Git history"
+    : "Filament ran the check in a copy of the folder as it stands";
   return { ok: true, text: `${c.warning ? c.warning + "\n" : ""}${head}:\n\n${[...blocks, ...left].join("\n\n")}` };
 }

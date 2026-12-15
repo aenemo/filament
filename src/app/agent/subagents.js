@@ -1953,7 +1953,7 @@ const COPY_NOTE = copyNote();
 const workNoteOf = (sa, { copy, task }) => {
   if (verificationFolder(sa)) {
     const warning = sa.work?.temporary?.warning;
-    return `[Filament: Run checks in this temporary folder. Filament removes it when you report. This copy has no Git history. Filament skips ignored files, links, known secrets and installed dependency folders.${warning ? " " + warning : ""} Report what you verified and any missing prerequisites.]`;
+    return `[Filament: Run checks in this temporary folder. Filament removes it when you report. This copy has no Git history.${warning ? " " + warning : ""} Report what you verified and any missing prerequisites.]`;
   }
   const holds = contentsOf(sa);
   return copy ? copyNote(holds) : task ? taskWorkNote(holds) : workNote("the main agent", holds);
@@ -3254,7 +3254,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         return null;
       }
       const found = await repoPlaceOf(sa.cwd);
-      const temporary = sa.may === "copy" && await verificationCopy(sa.cwd, found, allowedFolder, signal, sa.id);
+      const temporary = sa.may === "copy" && await verificationCopy(sa.cwd, found, allowedFolder, signal, sa);
       if (temporary) {
         sa.work = { temporary, repo: sa.cwd, base: "", head: null, wt: null, files: [], applied: [], error: null };
         keep(sa);
@@ -3634,7 +3634,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    */
   const noCopy = (sa, developer) => {
     const why = String(sa.shares || sa.noCopy || "The copy is unavailable").trim().replace(/\.$/, "");
-    return `${sa.card.name} could not make a verification copy of ${sa.cwd}. ${why}. ${developer ? "Choose Read only for inspection." : "Inspect the files with your own read tools."}`;
+    return `${sa.card.name} could not make a disposable copy of ${sa.cwd}. ${why}. ${developer ? "Choose Read only for inspection." : "Inspect the files with your own read tools."}`;
   };
   /**
    * One that edits whose copy failed in a repository (HarnessV4_Worktrees_Plan W1, WT-D3): it never falls to the
@@ -5053,7 +5053,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * Filament's, where each command runs in order: what a command writes stays in that copy, given back after. A red one
    * runs once more there (`runAgain`); the check stops at the first that stays red unless `all` runs every one. No clock
    * of its own: `signal` cuts it. Not run, and why — the session read-only, a rule of the session's that came since the
-   * call gave the check, a folder outside git — in the task's words.
+   * call gave the check, a folder outside git for a graph completion check. Reviewers can inspect a source copy.
    * @param {string} chainId @param {readonly string[]} commands
    * @param {{ signal?: AbortSignal, id: string, all?: boolean, reviewer?: boolean, mode?: import("./prompt.js").PermissionMode | null }} o  `mode`: the running turn's, where its request fixed one
    * @returns {Promise<import("./check.js").CheckOutcome>}
@@ -5076,6 +5076,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         copy = await open();
       }
     } catch (/** @type {any} */ e) {
+      if (signal.aborted) return { ran: false, words: "the check was stopped while preparing its copy" };
       return { ran: false, words: /not a git repository/.test(e.message) ? TASK_NOT_CHECKED.git : TASK_NOT_CHECKED.failed(e.message) };
     }
     const list = [...commands];
@@ -5095,7 +5096,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     // A stop between two commands leaves the rest unrun.
     const cut = signal.aborted || runs.some((r) => r.stopped);
     const warning = "warning" in copy ? copy.warning : "";
-    return { ran: true, commands: list, runs, bounces: 0, stopped: cut, ...(warning ? { warning } : {}) };
+    return { ran: true, commands: list, runs, bounces: 0, stopped: cut, ...("verification" in copy ? { verification: true } : {}), ...(warning ? { warning } : {}) };
   };
   /**
    * One run of a command task (HarnessV3-TaskGraph-v2 V2-3) in `root`: its commands in order, up to the first that does
