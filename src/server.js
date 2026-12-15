@@ -93,6 +93,7 @@ import { createSubagentRegistry } from "./app/agent/subagents.js";
 import { createRemoteAgents } from "./app/agent/remote-agents.js";
 import { createRemoteWork } from "./app/remote-work.js";
 import { copiesOf, setCopiesHome, sweepTaskWorktrees, unsavedCopies } from "./adapters/git/worktree.js";
+import { sweepVerificationCopies } from "./adapters/git/verification-copy.js";
 import { routineBranches } from "./adapters/git/footprint.js";
 import { createFootprint, deletedChatsWork } from "./app/git-footprint.js";
 import { runOfBranch, runSlug } from "./core/routines.js";
@@ -4679,6 +4680,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
       // The copies a crash or the last stop left are put right now, in the background (the owner's of 11-09), not at the
       // next copy taken in their repository; then the marks' holds past their time go, and again every few hours.
       void sweepCopiesAtStart();
+      void sweepVerificationCopies().catch(e => log("warn", `Could not clean up verification copies (${e.message})`));
       marksSweep = setInterval(() => void expireMarks(), MARKS_SWEEP_EVERY_MS);
       marksSweep.unref?.();
     }

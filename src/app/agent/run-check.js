@@ -44,5 +44,5 @@ export function runCheckAnswer(c) {
   });
   const left = c.commands.slice(c.runs.length).map((command) => `$ ${command}\nnot run`);
   const head = c.stopped ? "Filament's run of the check was stopped" : "Filament ran the check in a copy of the folder as it stands";
-  return { ok: true, text: `${head}:\n\n${[...blocks, ...left].join("\n\n")}` };
+  return { ok: true, text: `${c.warning ? c.warning + "\n" : ""}${head}:\n\n${[...blocks, ...left].join("\n\n")}` };
 }

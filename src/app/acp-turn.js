@@ -2044,7 +2044,7 @@ export function createAcpTurn(deps) {
     // where Filament answers by itself); with none listed, any folder is the agent's. Filament's own call runs in its
     // own folder, and a cycle the agent began by itself is its session's, under way already. Filament's copies folder is
     // a root for another machine's agents' chat alone (`person`), as the loop judges it.
-    const fence =!ownCall && !ownCycle && cwdHint ? folderVerdict(config(), String(cwdHint), whose) : null;
+    const fence = !ownCall && !ownCycle && cwdHint ? folderVerdict(config(), String(cwdHint), { ...whose, worker: host?.id }) : null;
     // A harness chat's run that only reads for the whole of its turn — its request names read-only, as a Reviewer's
     // does — has its commands that only read reach its repository's other worktrees too, Filament's helper copies among
     // them (the owner's of 11-09), as the loop's agent does: judged by the session's switch, read once a turn before the

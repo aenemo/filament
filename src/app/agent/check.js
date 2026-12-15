@@ -23,7 +23,7 @@ const RED_LINES = 40;
  *   where the second passed (flaky); null for a graph task's that passed at once, or a stop ended
  */
 /**
- * @typedef {{ ran: true, commands: string[], runs: CheckRun[], bounces: number, stopped: boolean } | { ran: false, words: string }} CheckOutcome
+ * @typedef {{ ran: true, commands: string[], runs: CheckRun[], bounces: number, stopped: boolean, warning?: string } | { ran: false, words: string }} CheckOutcome
  *   how Filament's check of an exchange's end went: the brief's commands, those it ran — in order, up to the first that
  *   failed — how often it had sent the worker back before, and whether a stop ended it; or why it did not run, in the
  *   report's words

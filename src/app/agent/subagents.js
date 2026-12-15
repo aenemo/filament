@@ -82,6 +82,7 @@ import { capturePatch, dropPatch, holdWork, markPatchUnsaved, movesOf, noteMove,
 import { copyKind, launchPaths, workspaceKind, workspaceSetting, WORKSPACES } from "./workspace-kind.js";
 import { hooksFor } from "./hooks.js";
 import { repoOf, repoPlaceOf, snapshotExists } from "../../adapters/git/snapshot.js";
+import { verificationCopy } from "../../adapters/git/verification-copy.js";
 import { FILAMENT, whoseStop } from "../../core/relay-words.js";
 import { SIDE_BY_SIDE, WRITING_HANDS } from "./loop.js";
 import { FOREGROUND_SHELLS, handsIn, launchKinds, madeChange, permissionMode, workerFor } from "./tools.js";
@@ -575,7 +576,7 @@ const THERE_OVERLAPS = Object.freeze(["markers", "mine"]);
 /**
  * @typedef {object} WorkState  a writing sub-agent's own git worktree (HarnessV3 §15 item 88)
  * @property {import("../worktree-sets.js").WorkerSet} [set]
- * @property {{id: string, root: string, close: () => Promise<void>}} [temporary]
+ * @property {{id?: string, root: string, close: () => Promise<void>, warning?: string}} [temporary]
  * @property {string} repo  the developer's repository
  * @property {string} base  what its work is measured against; it moves to the work once that is applied
  * @property {string | null} head  its newest captured work (null before the first capture)
@@ -1950,6 +1951,10 @@ const COPY_NOTE = copyNote();
  * @param {Subagent} sa @param {{ copy: boolean, task: boolean }} o
  */
 const workNoteOf = (sa, { copy, task }) => {
+  if (verificationFolder(sa)) {
+    const warning = sa.work?.temporary?.warning;
+    return `[Filament: Run checks in this temporary folder. Filament removes it when you report. This copy has no Git history. Filament skips ignored files, links, known secrets and installed dependency folders.${warning ? " " + warning : ""} Report what you verified and any missing prerequisites.]`;
+  }
   const holds = contentsOf(sa);
   return copy ? copyNote(holds) : task ? taskWorkNote(holds) : workNote("the main agent", holds);
 };
@@ -1975,6 +1980,8 @@ const lfsNote = (reads) =>
   `[Filament: the files this repository keeps in Git LFS are their pointers in your copy — a few lines each, starting "version https://git-lfs.github.com/spec/v1" — not their content.${reads ? " The read tool fetches one as it reads it." : ""} Before a command that needs such files, run git lfs pull --include <path> in the copy.]`;
 /** The same ahead of a follow-up: its last copy went with its report. */
 const COPY_AGAIN_NOTE = "[Filament: the copy of the project you worked in was removed when you reported, with what you changed in it. You work in a fresh copy now, of the project as it stands.]";
+/** @param {Subagent} sa */
+const verificationFolder = sa => !sa.worktreeSet && sa.work?.temporary?.root;
 /**
  * The same ahead of a follow-up to one that edits, nothing of whose work waited — applied, marked so, discarded, or no
  * change — and whose last commit git no longer holds (the owner's of 11-09, its review): it starts from the folder,
@@ -3247,6 +3254,12 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         return null;
       }
       const found = await repoPlaceOf(sa.cwd);
+      const temporary = sa.may === "copy" && await verificationCopy(sa.cwd, found, allowedFolder, signal, sa.id);
+      if (temporary) {
+        sa.work = { temporary, repo: sa.cwd, base: "", head: null, wt: null, files: [], applied: [], error: null };
+        keep(sa);
+        return null;
+      }
       const ws = sa.workspace;
       // A card whose newest launches in this repository each moved to a worktree soon starts in one (rule 10).
       if (ws?.kind === "patch" && ws.rule === 11) {
@@ -3619,8 +3632,10 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * developer can let it do more than its card says.
    * @param {Subagent} sa @param {boolean} developer  who reads the refusal
    */
-  const noCopy = (sa, developer) =>
-    `${sa.card.name} runs in its own copy of the project, and this folder has none to give: ${sa.shares || sa.noCopy}. ${developer ? "Launch it read only, or let it work in the session's folder" : `A Reviewer can still read here; only the developer can let ${sa.card.name} work in the session's folder`}`;
+  const noCopy = (sa, developer) => {
+    const why = String(sa.shares || sa.noCopy || "The copy is unavailable").trim().replace(/\.$/, "");
+    return `${sa.card.name} could not make a verification copy of ${sa.cwd}. ${why}. ${developer ? "Choose Read only for inspection." : "Inspect the files with your own read tools."}`;
+  };
   /**
    * One that edits whose copy failed in a repository (HarnessV4_Worktrees_Plan W1, WT-D3): it never falls to the
    * session's folder — the developer gives it that, by switching its own copy off.
@@ -3671,7 +3686,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     if (sa.may === "copy" && !sa.work) {
       await openWork(sa, signal);
       if (!sa.work) throw new Error(noCopy(sa, developer));
-      return COPY_AGAIN_NOTE;
+      return verificationFolder(sa) ? [COPY_AGAIN_NOTE, workNoteOf(sa, { copy: true, task: false }), ...twinNoted(sa)].join("\n") : COPY_AGAIN_NOTE;
     }
     // One that edits whose copy failed never ran (W1): a follow-up does not run it in the session's folder either.
     if (!sa.work && sa.noCopy) throw new Error(`${copyFailedWords(sa, developer)}. ${NEVER_RAN}`);
@@ -3757,7 +3772,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     if (sa.remote?.copy) return `\n\nIt worked on ${sa.remote.machine.name}, in its own copy of ${wordsThere(sa.remote.copy.project, 120)} there (${wordsThere(sa.remote.cwd, 200)}): what it changed stays in that copy, not in your folder.`;
     if (sa.remote) return `\n\nIt worked on ${sa.remote.machine.name}, in ${wordsThere(sa.remote.cwd, 200)}: what it changed is there, not in your folder — have it commit its own change alone, on a branch of its own, and push that branch, then fetch it here.`;
     const w = sa.work;
-    if (!w) return sa.may === "copy" && !sa.shares ? "\n\nIt ran in its own copy of the project, given back now: nothing it changed there is in your folder, or kept." : "";
+    if (!w) return sa.may === "copy" && !sa.shares && !sa.noCopy ? "\n\nIt ran in its own copy of the project, given back now: nothing it changed there is in your folder, or kept." : "";
     if (w.error) return `\n\nIt worked in its own git worktree, and its work could not be captured (${w.error}); the folder is kept at ${w.set?.root || w.wt?.workdir || "(gone)"}.`;
     if (!w.files.length) return w.applied.length ? "" : "\n\nIt worked in its own git worktree and changed nothing.";
     // What overlaps edits in the folder: the agent's way on, by overlap (11-09).
@@ -3777,7 +3792,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     if (!sa && !SUBAGENT_ID.test(id)) return { ok: false, error: `"${id}" is not a sub-agent's id (sa_ and eight hex digits)` };
     if (sa && !sa.work && sa.noCopy) return { ok: false, error: `sub-agent ${id} never ran: its copy of the project could not be made (${sa.noCopy})` };
     if (sa && !sa.work && sa.remote) return { ok: false, error: sa.may === "read" ? `sub-agent ${id} was read-only: it changed nothing` : `sub-agent ${id} worked on ${sa.remote.machine.name}${sa.remote.copy ? ", in its own copy there" : ""}: what it changed is there, and nothing of it came here` };
-    if (sa && !sa.work) return { ok: false, error: sa.may === "read" ? `sub-agent ${id} was read-only: it changed nothing` : sa.may === "copy" ? (sa.shares ? `sub-agent ${id} never ran: no copy of the project could be made for it (${sa.shares})` : `sub-agent ${id} ran in its own copy of the project, and nothing it changed there was kept`) : `sub-agent ${id} worked in the session's folder${sa.shares ? ` (no worktree: ${sa.shares})` : ""}, so its changes are there already` };
+    if (sa && !sa.work && sa.may === "copy" && (sa.shares || sa.noCopy)) return { ok: false, error: `sub-agent ${id} never ran: no copy of the project could be made for it (${sa.shares || sa.noCopy})` };
+    if (sa && !sa.work) return { ok: false, error: sa.may === "read" ? `sub-agent ${id} was read-only: it changed nothing` : sa.may === "copy" ? `sub-agent ${id} ran in its own copy of the project, and nothing it changed there was kept` : `sub-agent ${id} worked in the session's folder${sa.shares ? ` (no worktree: ${sa.shares})` : ""}, so its changes are there already` };
     if (sa?.work) {
       await reconcileWork(sa);
       if (sa.work?.set) {
@@ -5039,10 +5055,10 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * of its own: `signal` cuts it. Not run, and why — the session read-only, a rule of the session's that came since the
    * call gave the check, a folder outside git — in the task's words.
    * @param {string} chainId @param {readonly string[]} commands
-   * @param {{ signal?: AbortSignal, id: string, all?: boolean, mode?: import("./prompt.js").PermissionMode | null }} o  `mode`: the running turn's, where its request fixed one
+   * @param {{ signal?: AbortSignal, id: string, all?: boolean, reviewer?: boolean, mode?: import("./prompt.js").PermissionMode | null }} o  `mode`: the running turn's, where its request fixed one
    * @returns {Promise<import("./check.js").CheckOutcome>}
    */
-  const checkFolder = async (chainId, commands, { signal = new AbortController().signal, id, all = false, mode = null }) => {
+  const checkFolder = async (chainId, commands, { signal = new AbortController().signal, id, all = false, reviewer = false, mode = null }) => {
     const { doc } = settingsOf(chainId);
     if ((mode || permissionMode(doc?.loop?.permissions)) === "read-only") return { ran: false, words: TASK_NOT_CHECKED.readOnly };
     if (ctx?.agentsAsk?.(chainId)) return { ran: false, words: TASK_NOT_CHECKED.agents };
@@ -5050,8 +5066,15 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     if (ruled) return { ran: false, words: ruled };
     let copy;
     try {
-      const open = await checkCopies(chainId, id, "check", signal);
-      copy = await open();
+      const session = reviewer && ctx?.session(chainId);
+      if (session && session.cwd && !session.worktreeSet) {
+        const found = await repoPlaceOf(session.cwd);
+        copy = await verificationCopy(session.cwd, found, allowedFolder, signal);
+      }
+      if (!copy) {
+        const open = await checkCopies(chainId, id, "check", signal);
+        copy = await open();
+      }
     } catch (/** @type {any} */ e) {
       return { ran: false, words: /not a git repository/.test(e.message) ? TASK_NOT_CHECKED.git : TASK_NOT_CHECKED.failed(e.message) };
     }
@@ -5071,7 +5094,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     }
     // A stop between two commands leaves the rest unrun.
     const cut = signal.aborted || runs.some((r) => r.stopped);
-    return { ran: true, commands: list, runs, bounces: 0, stopped: cut };
+    const warning = "warning" in copy ? copy.warning : "";
+    return { ran: true, commands: list, runs, bounces: 0, stopped: cut, ...(warning ? { warning } : {}) };
   };
   /**
    * One run of a command task (HarnessV3-TaskGraph-v2 V2-3) in `root`: its commands in order, up to the first that does
@@ -6996,6 +7020,9 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     // Only asked whether it would go: every refusal above said, nothing made or taken.
     const reservation = spec.reservation || privateReservation(chainId, ran?.wire || model);
     if (spec.dry === true) return { ok: true, id: "", done: new Promise(() => {}), tree: Promise.resolve(ownTree), dry: { model: reservation?.pin.privateModel || model, ownTree } };
+    const thinks = level === "copy" && card.tag === "reviewer" && card.thinks === shippedCard("reviewer")?.thinks
+      ? card.thinks.replace("You read and judge, and change nothing.", "Review the work. Run checks as needed in your disposable copy and leave the original files untouched.")
+      : card.thinks;
     /** @type {Subagent} */
     const sa = {
       id: newId(),
@@ -7011,7 +7038,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       // What the kind of its worktree is chosen by, once it gets one (`copyFor`): the setting, and the paths its launch names.
       workspace: ownTree ? { kind: /** @type {"patch" | "worktree"} */ (chosen.kind), rule: chosen.rule, moving: null, noted: false, setting, paths: launchPaths({ writes: spec.files?.writes, files: spec.files?.files, brief: prompt }) } : null,
       team: null,
-      card: { tag: card.tag, name: card.name, thinks: card.thinks, may: card.may, ...(card.toolsOff?.length ? { toolsOff: [...card.toolsOff] } : {}), ...(card.skills?.length ? { skills: card.skills.map((s) => ({ ...s })) } : {}) },
+      card: { tag: card.tag, name: card.name, thinks, may: card.may, ...(card.toolsOff?.length ? { toolsOff: [...card.toolsOff] } : {}), ...(card.skills?.length ? { skills: card.skills.map((s) => ({ ...s })) } : {}) },
       // Its card's skills, read from the Library now: what its instructions say of them while it runs.
       skillsRead: skillsReadOf(card.skills, chainId),
       task: task ? { id: task.id, review: task.review } : null,
@@ -7118,7 +7145,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         // and a graph task's granted check as a brief's start says it — and the skills its card carries, an On demand one
         // named to load where the main agent's tools hold the skill tool.
         const skillsSaid = cardSkillsText(sa.skillsRead, { name: card.name, tool: (sa.fork?.tools || []).some((/** @type {any} */ t) => t?.name === SKILL_TOOL_NAME) });
-        const instruction = weighs ? [note, ...opened, prompt].join("\n\n") : [note, ...(copyRoot ? [forkWorkNote(copyRoot, level !== "copy", contentsOf(sa))] : []), ...(saysPointers(sa.work?.wt) ? [lfsNote(true)] : []), ...sparseNoted(sa), ...twinNoted(sa), ...grantsNoted(sa), ...(card.thinks ? [card.thinks] : []), ...(skillsSaid ? [skillsSaid] : []), ...opened, prompt].join("\n\n");
+        const instruction = weighs ? [note, ...opened, prompt].join("\n\n") : [note, ...(copyRoot ? [verificationFolder(sa) ? workNoteOf(sa, { copy: true, task: false }) : forkWorkNote(copyRoot, level !== "copy", contentsOf(sa))] : []), ...(saysPointers(sa.work?.wt) ? [lfsNote(true)] : []), ...sparseNoted(sa), ...twinNoted(sa), ...grantsNoted(sa), ...(thinks ? [thinks] : []), ...(skillsSaid ? [skillsSaid] : []), ...opened, prompt].join("\n\n");
         return forkMessages(forkBody.messages || [], instruction, { own: spec.parent?.toolUseId || null, others: FORK_OTHER_CALL });
       }
       // A saved agent the session's agent asked is told who asks: the question is not the developer's.
@@ -11382,7 +11409,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       // `holds`: whether its copy holds a path as its file tools find it — a patch's in the commit it lies over too, a
       // sparse copy's outside its cone — read at each call, as a patch may move to a worktree mid-run: a path in the
       // developer's folder its copy holds runs on that copy's (loop.js `twinned`).
-      const holds = workdir && !sa.worktreeSet
+      const holds = workdir && !sa.worktreeSet && !sa.work?.temporary
         ? async (/** @type {string} */ abs) => {
             await sa.workspace?.moving;
             const wt = sa.work?.wt;
@@ -11390,7 +11417,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
             return patch ? patchHolds(patch, abs) : !!wt && copyHoldsPath(wt, abs);
           }
         : null;
-      const widen = sa.work && !sa.worktreeSet
+      const widen = sa.work && !sa.worktreeSet && !sa.work.temporary
         ? async (/** @type {string} */ abs, /** @type {AbortSignal | null} */ signal) => {
             const wt = sa.work?.wt;
             const r = wt ? relative(wt.dest, abs) : "";
@@ -11443,7 +11470,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       try {
         if (!(await takeLookTurn(signal))) return no("it was stopped while it waited for another reviewer's check to end");
         try {
-          return runCheckAnswer(await checkFolder(sa.chainId, checks, { id: `${sa.id}-look`, all: true, mode, ...(signal ? { signal } : {}) }));
+          return runCheckAnswer(await checkFolder(sa.chainId, checks, { id: `${sa.id}-look`, all: true, reviewer: true, mode, ...(signal ? { signal } : {}) }));
         } finally {
           giveLookTurn();
         }

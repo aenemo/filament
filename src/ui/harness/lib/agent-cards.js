@@ -87,7 +87,7 @@ export const ORCHESTRATOR_MAY_WORDS = Object.freeze({
   edit: "Follows the chat's permission mode",
 });
 /** What a copy holds, under the editor's "May do": in a git worktree with none of its own, its main checkout's are the ones linked (f3's of 11-10). */
-export const COPY_HOLDS = "A copy holds what git tracks. Of what git ignores, only node_modules and a virtualenv are there, linked to your own (in a git worktree with none, to its main checkout's): a command that writes into them changes those.";
+export const COPY_HOLDS = "Git copies include uncommitted work. They can link node_modules and virtual environments to yours, so changes to those folders affect your project. Without a Git commit, disposable copies omit ignored files, links and installed dependency folders.";
 /** What a card's commands are (AG-267), under "Runs without asking" in its editor. */
 export const RUNS_HINT = "One command a line, as the agent types it: npm test, node --test test/money.test.js. Each runs without asking, as written or followed by more words, only where the agent works in its own copy. Never an install, a step that cannot be undone or a command that reaches your folder: those, and every other command, follow the session's mode and your rules.";
 /** A worker with no words of its own (AG-84), where its paragraph would stand. */

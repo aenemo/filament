@@ -790,6 +790,7 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
         levels.set(id, /** @type {any} */ (r));
         return m("label", { class: "aset-check" }, r, isMeta ? (ORCHESTRATOR_MAY_WORDS[id] || MAY_WORDS[id] || id) : (MAY_WORDS[id] || id));
       }));
+    const access = m("p", { class: "tset-hint aset-access", "aria-live": "polite" });
     const holds = m("p", { class: "tset-hint" }, COPY_HOLDS);
     // What it runs without asking in its own copy (decision 21, AG-267): one command a line; none where it only reads.
     const runsIn = m("textarea", { class: "zc-input tset-area aset-runs", rows: "3", "aria-label": "Runs without asking", spellcheck: "false", placeholder: "npm test", oninput: () => mark(), onkeydown: keys });
@@ -1207,6 +1208,11 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
       // One that only reads runs no editing workers: its switch rests, kept for when it may change files again.
       parallelIn.disabled = isMeta && may === "read";
       parallelIn.title = parallelIn.disabled ? "A read-only orchestrator runs no file-editing workers" : "";
+      access.replaceChildren(may === "read"
+        ? "Inspects files and runs safe read commands. It can run an assigned task check in a separate copy if the chat permits it."
+        : may === "copy"
+          ? "Use this for tests and builds. The agent can write in a disposable copy under the chat’s permissions. Only its report comes back."
+          : "The agent can return changes for you to apply. Without a Git commit, it may edit the chat’s folder directly.");
       holds.toggleAttribute("hidden", isMeta || may === "read");
       runsBox.toggleAttribute("hidden", isMeta || may === "read");
       paintTools();
@@ -1284,7 +1290,8 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
       note.replaceChildren(...(no ? [no] : []));
       paintMarks();
       const from = mode === "new" ? "" : String(c.may || "");
-      const up = !!from && (MAY_RANK[/** @type {keyof typeof MAY_RANK} */ (may)] ?? 0) > (MAY_RANK[/** @type {keyof typeof MAY_RANK} */ (from)] ?? 0)
+      const verifies = may === "copy" && shipped && c.tag === "reviewer" && c.thinks === ships?.thinks;
+      const up = !!from && !verifies && (MAY_RANK[/** @type {keyof typeof MAY_RANK} */ (may)] ?? 0) > (MAY_RANK[/** @type {keyof typeof MAY_RANK} */ (from)] ?? 0)
         && !!String(c.thinks || "").trim() && String(thinksIn.value).trim() === String(c.thinks || "").trim();
       raised.toggleAttribute("hidden", !up);
       raised.replaceChildren(up ? RAISED[from] || "" : "");
@@ -1475,7 +1482,7 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
           ], "Any agent can be asked."),
           part(m, "How it thinks", [m("div", { class: "ed-row is-wide" }, thinksIn, thinksCount), movedAt("thinks")], thinksHint, mineAt("thinks")),
           part(m, "Skills", [skillsEl, skillsAdd, movedAt("skills")], SKILLS_HINT, mineAt("skills")),
-          part(m, "May do", [m("div", { class: "ed-row is-wide" }, levelList, holds, raised), movedAt("may"), runsBox], "Whoever asks it. One ask may lower it, never raise it.", mineAt("may")),
+          part(m, "May do", [m("div", { class: "ed-row is-wide" }, levelList, access, holds, raised), movedAt("may"), runsBox], "Whoever asks it. One ask may lower it, never raise it.", mineAt("may")),
           part(m, "Its tools", [...tools.map((t) => t.row), movedAt("toolsOff")],
             "A switch takes a tool away, never gives one: where a chat switches one off, it is off there too. Writing files is its level's — May do. On a coding agent these reach the tools Filament hands it, and its own shell and web calls it asks before making.",
             mineAt("toolsOff")),

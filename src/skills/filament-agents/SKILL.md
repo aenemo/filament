@@ -8,7 +8,7 @@ description: Load it when the person asks to run agents side by side, to make or
 ## In seven lines
 
 1. A chat has one **main agent** (the one that answers). Beside it run **sub-agents**: a **builder** (changes files,
-   in its own copy) or a **reviewer** (only reads), launched with the `agent` tool, and **saved agents** (cards).
+   in its own copy) or a **reviewer** (read-only by default), launched with the `agent` tool, and **saved agents** (cards).
 2. A sub-agent sees nothing of the chat unless `context` says so: brief it whole.
 3. A builder's change waits in its worktree until `apply_changes` (or the person's **Apply**) brings it in.
 4. With **Parallelize tasks** off (Settings › Experimental, `experimental.parallelizeTasks`), a launch that changes
@@ -88,19 +88,18 @@ tool's `builder` and `reviewer`. Two orchestrators ship beside them: **Orchestra
    name.
 3. **How it thinks**: the paragraph it works by, up to 4,000 characters (what it looks for, what it reports, what it
    never does).
-4. **Skills**: the Library's skills it carries wherever it runs, whoever starts it, as many as the person wants:
-   **Add a skill**, then each **In full** (its whole text in its instructions from its start; a new one's start) or
-   **On demand** (its name and what it is for, loaded with the skill tool when its work needs it; whole where it has
-   no skill tool). One the Library no longer holds stays on the card, said *Not in your Library now* and left out
-   where it runs, until **Take out**. A loop agent reads them in its system prompt, a coding agent in its
-   instructions; a chat that runs another machine's agents without Full control gives none.
-5. **May do**: **Read only: it changes nothing** (a new card's start), **Runs in its own copy, nothing kept**, or
-   **Edits in its own copy, you apply**. A copy's card may list **Runs without asking**: one command a line (`npm
-   test`), run unasked only in its own copy; never an install, a step that cannot be undone or a bare program name.
-6. **Its tools**: Shell, The browser, Web, Your connectors, Visuals and artifacts, The Space, each on until switched
-   off. A switch only takes a tool away; writing files is May do's. On a coding agent it holds for the agent's own
-   shell and web calls too, each refused as the agent asks to make it, its session left as it is; a call it asks
-   nobody about (Codex's hosted web search, the Cursor SDK's own web tools) only hears the card's words.
+4. Under **Skills**, choose **Add a skill**. **In full** puts it in the loop's system prompt or the coding agent's
+   instructions. **On demand** gives its name and purpose until loaded, or the full text without a skill tool.
+   Missing skills stay marked *Not in your Library now* until **Take out**. Remote chats need Full control for skills.
+5. **May do** starts at **Read only: it changes nothing**. Reviewer can use `run_check` for its assigned task in a
+   copy if the chat permits. For other tests and builds choose **Runs in its own copy, nothing kept**
+   (`filament library agents edit reviewer --may copy`). Without a Git commit the temporary copy omits ignored files,
+   links and installed dependencies. **Edits in its own copy, you apply** can return changes.
+   **Runs without asking** grants one command per line (`npm test`) only in a copy. Never grant an install,
+   irreversible step or bare program name.
+6. **Its tools** lists Shell, The browser, Web, Your connectors, Visuals and artifacts, The Space. Switches can
+   only remove access. May do controls edits. Filament also refuses disabled shell and web calls when coding agents
+   ask. Codex hosted search and Cursor SDK web tools skip that check and receive the card's instructions only.
 7. **Model**: up to six, *first* then each *then*, each at an effort (*The main agent's* until one is picked). None:
    *Same as the main agent, unless this chat sets its own*. A model that cannot run now is said under it; it saves
    anyway and the next runs meanwhile.

@@ -31,6 +31,8 @@ describe("run_check's answer", () => {
   test("each command with how it ended and the end of its output; a red one's first run beside its second; why none ran", () => {
     const r = runCheckAnswer({ ran: true, commands: ["npm test", "npm run lint"], runs: [{ command: "npm test", exit: 0, ms: 1200, output: "ok 3 tests\n", stopped: false }, { command: "npm run lint", exit: 1, ms: 300, output: "a.js: no-unused-vars", stopped: false, first: { exit: 1, ms: 310, output: "a.js: no-unused-vars" } }], bounces: 0, stopped: false });
     assert.equal(r.ok, true);
+    const skipped = runCheckAnswer({ ran: true, commands: ["node test.js"], runs: [{ command: "node test.js", exit: 0, ms: 100, output: "", stopped: false }], bounces: 0, stopped: false, warning: "Filament skipped 1 unavailable file while preparing this copy." });
+    assert.ok(skipped.ok && skipped.text.startsWith("Filament skipped 1 unavailable file"));
     const text = /** @type {any} */ (r).text;
     assert.match(text, /^Filament ran the check in a copy of the folder as it stands:\n\n\$ npm test\npassed \(exit 0, [^)]+\) — the end of its output:\nok 3 tests\n\n\$ npm run lint\nIts first run failed \(exit 1, [^)]+\) — the end of its output:\na\.js: no-unused-vars\nIts second run:\nfailed \(exit 1, [^)]+\) — the end of its output:\na\.js: no-unused-vars$/);
     const cut = runCheckAnswer({ ran: true, commands: ["a", "b"], runs: [{ command: "a", exit: null, ms: 50, output: "", stopped: true }], bounces: 0, stopped: true });
@@ -169,6 +171,24 @@ describe("the registry", () => {
     return { registry, s };
   }
   const HUNT = { origin: /** @type {const} */ ("owner"), chainId: "c1", prompt: "Hunt for bugs.", description: "Bug hunt: t1", as: "reviewer", deliver: true, hunts: "t1" };
+
+  for (const initialized of [true, false]) test(`the read-only Reviewer can verify the assigned check ${initialized ? "before the first commit" : "outside Git"}`, async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "filament-review-check-"));
+    made.push(cwd);
+    if (initialized) git(cwd, "init", "-q");
+    writeFileSync(join(cwd, "check.cjs"), "require('fs').writeFileSync('made.txt', 'x'); console.log('verified');");
+    const { registry, s } = scripted(cwd);
+    const r = registry.launch(HUNT);
+    assert.ok(r.ok);
+    await r.done;
+    assert.equal(registry.get(r.id)?.may, "read");
+    const result = await registry.runCheck(r.id);
+    assert.ok(result.ok, result.ok ? "" : result.error);
+    assert.match(result.text, /verified/);
+    assert.ok(!existsSync(join(cwd, "made.txt")));
+    s.perm = "read-only";
+    assert.equal((await registry.runCheck(r.id)).ok, false);
+  });
 
   // (fails before: yes — a hunt held no check, and nothing ran one for it)
   test("a hunt runs its task's check in a copy of the folder: its uncommitted work there, what it writes never in the folder; not in a read-only session", async () => {

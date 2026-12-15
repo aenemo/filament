@@ -517,6 +517,7 @@ describe("Library › Agents", () => {
     type(field(ed, "Good for"), "Puts strings into German");
     assert.equal(textOf(one(ed, "tset-why")), "", "no paragraph is asked for");
     const holds = every(ed, "tset-hint").find((x) => textOf(x) === COPY_HOLDS);
+    assert.match(textOf(one(ed, "aset-access")), /assigned task check in a separate copy/);
     assert.ok("hidden" in holds.attrs, "what a copy holds is said once a level runs in one");
     assert.deepEqual([field(ed, "What it sees of the session").value, field(ed, "And the turn running now").checked], ["none", false], "untouched, it sees what it is asked (the owner's words of 10-19)");
     const copy = levelsOf(ed)[1];
@@ -524,6 +525,8 @@ describe("Library › Agents", () => {
     copy.dispatch("change");
     assert.deepEqual(levelsOf(ed).map((r) => r.checked), [false, true, false]);
     assert.ok(!("hidden" in holds.attrs));
+    assert.match(textOf(one(ed, "aset-access")), /tests and builds/);
+    assert.match(textOf(holds), /Without a Git commit/);
     /** @type {any} */ (btn(ed, "Save")).dispatch("click");
     await settle();
     assert.deepEqual(p.writes()[0], ["POST", "/agents", {
@@ -700,10 +703,13 @@ describe("Library › Agents", () => {
     assert.ok(field(ed, "Name").focused);
     assert.deepEqual([changedIn(ed), textOf(one(ed, "tset-why"))], [[], "Nothing has changed yet"], "as it ships, nothing is marked");
     assert.ok("disabled" in /** @type {any} */ (btn(ed, "Put back all")).attrs, "nothing to put back");
-    // (case 8) Raised to its own copy while its words still say it changes nothing: the editor asks.
+    // The stock Reviewer has instructions for a verification copy. Editing the project still needs a review of its words.
+    press(levelsOf(ed)[2], true);
+    assert.equal(textOf(one(ed, "aset-raised")), "How it thinks was written for an agent that changes nothing: change its words too?");
     press(levelsOf(ed)[1], true);
     assert.deepEqual(changedIn(ed), ["May do"]);
-    assert.equal(textOf(one(ed, "aset-raised")), "How it thinks was written for an agent that changes nothing: change its words too?");
+    assert.ok("hidden" in one(ed, "aset-raised").attrs);
+    assert.match(textOf(one(ed, "aset-access")), /tests and builds/);
     type(field(ed, "How it thinks"), `${SHIPPED_CARDS.reviewer.thinks} Run it before you judge it.`);
     assert.ok("hidden" in one(ed, "aset-raised").attrs, "its words changed too: asked no more");
     assert.deepEqual(changedIn(ed), ["How it thinks", "May do"]);

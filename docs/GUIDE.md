@@ -7386,13 +7386,20 @@ copy*: where it can, it starts your app in its copy, goes through it in the brow
 
 They are the same agents whether the main agent is Filament's own or a coding agent (Claude Code, Codex, Cursor).
 
-- **What a card may do** is one of three levels. *Read only*: it reads and searches. *Runs in its own copy, nothing
-  kept*: it works in a git worktree of the project, thrown away when it reports. *Edits in its own copy, you apply*:
+- **What a card may do** has three levels. *Read only* allows inspection and safe read commands. A Reviewer can run
+  its assigned task's check in a separate copy when the chat permits it. For other tests or builds, choose
+  *Runs in its own copy, nothing kept* or use `filament library agents edit reviewer --may copy`.
+  Outside Git or before a first commit, both kinds of verification use a temporary folder with current files.
+  Filament uses Git to respect ignore rules and leaves out links, known secret files and installed dependency folders.
+  The temporary copy can hold up to 100,000 files and 2 GiB. Use `.gitignore` to exclude generated files.
+  Filament tells the reviewer if files were locked or disappeared while it prepared the copy.
+  The chat's permissions still apply. The copy goes away when the check or the agent finishes.
+  With *Edits in its own copy, you apply*,
   its changes wait for **Apply**. Its copy is a git worktree under the repository's `.git\filament-worktrees`, with no
   branch of its own, so the Changes pane and the branch button, which show the chat's folder, do not list it; its
   thread's header says *edits in its own copy, a git worktree*, with the folder on hover, and names the provider its
-  model runs on (*Opus at max on Anthropic*). In a folder that is not a git repository, or one with no commit yet, it has no
-  copy to make, so it works in the session's folder and its thread says so. Inside a repository, a copy that cannot
+  model runs on (*Opus at max on Anthropic*). Outside Git or before a first commit, an agent with editing access
+  works in the session's folder and its thread says so. Inside a repository, a copy that cannot
   be made — a git error, a copy that would sit outside `agentLoop.roots`, a stop while it is made — stops it before it
   starts, with the reason and the two ways on: launch it read only, or switch **Their own worktree for edits** off for
   the chat, which lets it work in the session's folder. A copy outlives its answer: it is kept as it stands for that
