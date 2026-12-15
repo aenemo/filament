@@ -26,7 +26,7 @@ import { PROMPT_VERSION } from "./prompt.js";
 import { loopSystem } from "./system.js";
 import { warmPrefix } from "./warm-prefix.js";
 import { cacheLifetime, ttlMsOf } from "../sessions/cache-clock.js";
-import { forkBaseOf, profileFor } from "./profile.js";
+import { applyPrefix, forkBaseOf, profileFor } from "./profile.js";
 import { createEnvironmentKeeper } from "./environment.js";
 import { composition } from "../../core/fold.js";
 import { moveNote, toldPatch } from "../../core/move-note.js";
@@ -1307,7 +1307,7 @@ export function createAgentLoopTurn(deps) {
     const doorOn = mcpLine.some((s) => s.door);
     const extra = [...mcpDefs, ...(doorOn ? [DOOR_TOOL] : []), ...(resourcesOn ? [MCP_RESOURCES_TOOL] : []), ...(skillOn ? [SKILL_TOOL] : [])];
     const availableTools = extra.length ? Object.freeze([...own, ...extra]) : own;
-    const tools = forked ? forked.tools : availableTools;
+    const tools = forked ? forked.tools.filter(t => !isMemoryTool(t.name)) : availableTools;
     if (wordsOnly)
       (rec.changes ||= []).push(`agent: ${model} takes no tools (${toolsSaid?.source === "operator" ? "its row on the Upstreams page says so" : "its provider's model list says so"}): the turn runs in words only — no tools offered, and its prompt says why`);
     else if (sessionOff.length) (rec.changes ||= []).push(`agent: ${sessionOff.length} tool${sessionOff.length === 1 ? "" : "s"} switched off by the session (loop.tools): ${sessionOff.join(", ")}`);
@@ -1662,7 +1662,7 @@ export function createAgentLoopTurn(deps) {
     const { overlay } = sys;
     if (overlay) (rec.changes ||= []).push("agent: the operator's system prompt overlay is in force (agentLoop.systemPrompt)");
     const native = instrChain && memState?.sit?.composed && archiveOf?.chainSettings && archiveOf?.putMessage && archiveOf?.newestCompactionId;
-    const memoryNow = wordsOnly ? [] : (body.tools || []).filter(t => isMemoryTool(t?.name || t?.function?.name));
+    const memoryNow = wordsOnly ? [] : (forked?.tools || body.tools || []).filter(t => isMemoryTool(t?.name || t?.function?.name));
     const selectPrefix = (system, name, settings, tell = false, prior = chainMeta.loopPrefix, head = compactionHead) => {
       if (!native) return null;
       const route = findRoute(settings, name);
@@ -1685,10 +1685,10 @@ export function createAgentLoopTurn(deps) {
     if (prefix?.event === "prefix missing") (rec.changes ||= []).push("agent: could not restore the stored system and tool descriptions. The current ones replace them.");
     const shownTools = prefix?.tools ?? tools;
     let declaredNames = prefix?.names ?? mcpNames;
-    let request = sys.request;
+    let request = prefix?.request ?? sys.request;
     let standing = prefix?.system ?? sys.standing;
     let read = sys.instr?.read ?? sysInput.instructionsKept;
-    const fullSystem = forked ? forked.system : prefix ? sys.request + prefix.system : sys.text;
+    const fullSystem = forked ? forked.system : request + standing;
     // Memory appends these to each tick after the loop builds it. The briefing is already in fullSystem.
     let memoryTools = prefix?.memory ?? memoryNow;
     // What the session's MCP servers add to every request — their tools and the prompt's sentence naming them: the
@@ -1987,26 +1987,33 @@ export function createAgentLoopTurn(deps) {
       if (refresh) {
         refreshStanding = false;
         renewPrefix();
+      }
+      if (native || forked || refresh) {
         b.system = profile.system;
         if (profile.tools.length) b.tools = profile.tools;
         else delete b.tools;
       }
       let sentOn = cacheTtlMs === profile.cacheTtlMs ? profile : Object.freeze({ ...profile, cacheTtlMs });
-      const onStanding = native ? (/** @type {any} */ prepared) => {
-        // Only the declarations stay fixed. The dispatch stage decides which memory calls can run.
-        const declared = (prepared.tools || []).filter(t => !isMemoryTool(t.name));
-        if (declared.length || memoryTools.length) prepared.tools = [...declared, ...memoryTools];
-        else delete prepared.tools;
-        const system = prepared.system;
-        if (!refresh || typeof system !== "string" || b.system === system) return;
-        if (system.endsWith(standing)) request = system.slice(0, system.length - standing.length);
-        b.system = system;
-        profile = withPrefix(system, sentOn.tools);
-        sentOn = Object.freeze({ ...profile, cacheTtlMs });
-      } : undefined;
+      // On renewal memory prepares only the leading request. A first briefing belongs ahead of the standing instructions.
+      const tick = native && refresh ? { ...b, system: standing && request ? request.slice(0, -2) : request } : b;
+      const onStanding = (/** @type {any} */ prepared) => {
+        // An outside caller has no saved prefix. Capture what memory offered for any fork of this round.
+        if (!native && !forked) {
+          const memoryTools = (prepared.tools || []).filter(t => isMemoryTool(t.name));
+          sentOn = Object.freeze({ ...sentOn, system: prepared.system, memoryTools });
+          return;
+        }
+        if (native && refresh) {
+          request = prepared.system?.trim() ? prepared.system + (standing ? "\n\n" : "") : "";
+          b.system = request + standing;
+          profile = withPrefix(b.system, sentOn.tools);
+          sentOn = Object.freeze({ ...profile, cacheTtlMs });
+        }
+        applyPrefix(prepared, sentOn);
+      };
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
       host?.reservation?.verify();
-      const r = await internalCall({ body: b, inspectPrompt: history.sending(b, at), onStanding, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
+      const r = await internalCall({ body: tick, inspectPrompt: history.sending(b, at), onStanding, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
       if (r.id) tickIds.push(r.id);
       // What of the conversation was left out to get the call through the front door, said once on the turn's record.
       for (const n of r.notes || []) if (!(rec.changes ||= []).includes(n)) rec.changes.push(n);
@@ -2023,7 +2030,7 @@ export function createAgentLoopTurn(deps) {
           onEvent({ type: "prompt-rewrite", ...entry });
         }
         if (prefix) {
-          if (!prefix.keep()) (rec.changes ||= []).push("agent: could not save the tool list and instructions for this request.");
+          if (!prefix.keep(request)) (rec.changes ||= []).push("agent: could not save the tool list and instructions for this request.");
           prefix = null;
         }
         const parent = !host && r.upstream && !r.notes?.length && memState?.prep?.turn && archiveOf?.newestCompactionId && connection === config()
@@ -2444,7 +2451,7 @@ export function createAgentLoopTurn(deps) {
      */
     let profile = profileFor(cfg, { model, system: fullSystem, tools: shownTools, memoryTools, maxTokens, thinking, window: windowOf, chatTtl: lifetime(doc, model, cfg) });
     const withPrefix = (system, offered) => Object.freeze({
-      ...profile, system, tools: offered,
+      ...profile, system, tools: offered, memoryTools,
       fixed: estimateTokens(system) + estimateTokens(JSON.stringify([...offered, ...memoryTools])),
     });
     const renewPrefix = () => {
@@ -2454,7 +2461,7 @@ export function createAgentLoopTurn(deps) {
       const current = loopSystem({ ...sysInput, model: base, window: profile.window, instructionsKept: null, metaParallel: parallel });
       read = current.instr?.read ?? null;
       archiveOf.mergeMeta(instrChain, { metaParallel: { head, on: parallel }, ...(read && { instructionsRead: { head, root, remoteAccess, texts: read }, instructionsTold: null }) });
-      prefix = selectPrefix(current, profile.model, config(), false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, head);
+      prefix = selectPrefix({ ...current, request }, profile.model, config(), false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, head);
       if (prefix?.event) history.prefixChanged(prefix.event, head);
       standing = prefix?.system ?? current.standing;
       declaredNames = prefix?.names ?? mcpNames;
@@ -2500,8 +2507,8 @@ export function createAgentLoopTurn(deps) {
       const window = sessionWindowFor(cfgNow, name, to.window);
       const base = readModelName(cfgNow, name).base;
       const current = loopSystem({ ...sysInput, model: base, window: window.tokens || 0, instructionsKept: read });
-      const selected = native ? selectPrefix(current, name, cfgNow, false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, headNow()) : null;
-      const system = request + (selected?.system ?? current.standing);
+      const selected = native ? selectPrefix({ ...current, request }, name, cfgNow, false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, headNow()) : null;
+      const system = (selected?.request ?? request) + (selected?.system ?? current.standing);
       const doc = compSettingsNow();
       const cap = Number(doc?.model?.maxTokens) > 0 ? Math.floor(Number(doc.model.maxTokens)) : outputCeiling(cfgNow, name);
       const budget = Number(doc?.model?.thinking?.budget) >= THINKING_MIN ? Math.floor(Number(doc.model.thinking.budget)) : 0;
@@ -2547,10 +2554,11 @@ export function createAgentLoopTurn(deps) {
           history.effort(next.effort);
           if (changed?.selected) {
             prefix = changed.selected;
+            request = prefix.request;
             standing = prefix.system;
             declaredNames = prefix.names;
             memoryTools = prefix.memory;
-            history.prefixChanged(prefix.event);
+            if (prefix.event) history.prefixChanged(prefix.event);
           }
           profile = next;
           return { id: s.id, kind: s.kind, changed: s.changed, from: s.from, to: s.to, model: next.model };
@@ -2837,7 +2845,8 @@ export function createAgentLoopTurn(deps) {
             wrote += d.text.length;
             onWrote?.(wrote);
           };
-          return summaryAttempt(internalCall, { body: { ...forkBaseOf(sent), max_tokens: maxOut, messages }, weights: sending, headers: { ...forkHeaders, ...ttlHeaders(sent), ...turnMarker(), "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: cutBy, onDelta, onQueue, onAsked }, summaryIdleMs(usage.speedOf?.(sent.model)));
+          const body = { ...forkBaseOf(sent), max_tokens: maxOut, messages };
+          return summaryAttempt(internalCall, { body, onStanding: (prepared) => applyPrefix(prepared, body), weights: sending, headers: { ...forkHeaders, ...ttlHeaders(sent), ...turnMarker(), "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: cutBy, onDelta, onQueue, onAsked }, summaryIdleMs(usage.speedOf?.(sent.model)));
         }, { signal: cutBy, onWait });
       } catch (/** @type {any} */ e) {
         return { error: e.message };
@@ -2865,8 +2874,10 @@ export function createAgentLoopTurn(deps) {
       // The reply follows the cached prefix, so it costs the fork only its own tokens. Its thinking is dropped unless
       // tool calls need it beside them — a finished answer's thinking is what the provider ignores anyway.
       const reply = lastCall.reply.some((b) => b?.type === "tool_use") ? lastCall.reply : lastCall.reply.filter((b) => b?.type !== "thinking" && b?.type !== "redacted_thinking");
+      const body = { ...lastCall.body, messages: [...lastCall.body.messages, ...(reply.length ? [{ role: "assistant", content: reply }] : [])] };
+      applyPrefix(body, lastCall.profile);
       return {
-        body: { ...lastCall.body, messages: [...lastCall.body.messages, ...(reply.length ? [{ role: "assistant", content: reply }] : [])] },
+        body,
         headers: { ...forkHeaders, ...ttlHeaders(lastCall.profile) },
         parent: lastCall.parent,
         sentAt: lastCall.sentAt,

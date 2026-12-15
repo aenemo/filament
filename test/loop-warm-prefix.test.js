@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { wireChat, text, use, signed, reply, ticks } from "./helpers/loop-wire.js";
+import { wireChat, invalidAt, text, use, signed, reply, ticks } from "./helpers/loop-wire.js";
 
 test("a Reviewer edit between turns leaves the warm tool list alone and tells the model once", () => wireChat({}, async chat => {
   const change = async may => {
@@ -42,6 +42,11 @@ test("a tool disabled in global defaults stays in the warm description but canno
     await chat.restart();
     const preview = await chat.app.app.sessions.preview(chat.id, {});
     assert.deepEqual(preview.current.printChanged, [], "the warm prefix does not need a rewrite");
+    const { loopPrefix } = chat.archive.getChain(chat.id).meta;
+    chat.archive.mergeMeta(chat.id, { loopPrefix: { ...loopPrefix, remoteAccess: "fenced" } });
+    const changed = await chat.app.app.sessions.preview(chat.id, {});
+    assert.ok(changed.current.printChanged.length, "a different machine grant releases the old tool list");
+    chat.archive.mergeMeta(chat.id, { loopPrefix });
     const result = await chat.send("make a change");
     const asked = chat.rounds[1];
     assert.deepEqual(asked.tools, before.tools);
@@ -74,7 +79,11 @@ test("a fork sharing the parent's warm descriptions cannot use a disabled tool",
   let attempted = false;
   let result;
   await wireChat({
-    configure: cfg => { if (disabled) cfg.sessions = { ...cfg.sessions, defaults: { loop: { tools: { write: false } } } }; },
+    configure: cfg => {
+      if (!disabled) return;
+      cfg.memory.autopilot.tools = false;
+      cfg.sessions = { ...cfg.sessions, defaults: { loop: { tools: { write: false } } } };
+    },
     answer: (body, n) => {
       const { messages } = body;
       if (n === 2) return signed(body, use("fork", "agent", {
@@ -98,6 +107,29 @@ test("a fork sharing the parent's warm descriptions cannot use a disabled tool",
     assert.deepEqual(chat.rounds[2].tools, first.tools);
     assert.match(JSON.stringify(result), /not available/);
     assert.equal(readFileSync(join(chat.root, "a.txt"), "utf8"), "alpha");
+  });
+});
+
+test("/btw inherits the sent system and tools across an external memory-tools switch", async () => {
+  let tools = true;
+  await wireChat({
+    configure: cfg => { cfg.memory.autopilot.tools = tools; },
+    answer: (body, n) => signed(body, n === 3 ? use("read") : text()),
+  }, async chat => {
+    const first = await chat.send("start");
+    assert.ok(first.tools.some(t => t.name.endsWith("memory_search")));
+    tools = false;
+    await chat.restart();
+    await chat.send("next");
+    const main = await chat.send("check", { settingsPatch: { model: { name: "brain-model" } }, sendAsIs: true });
+    assert.equal(JSON.stringify(main.tools) === JSON.stringify(first.tools), true, "an unrelated edit keeps the accepted tools");
+    const answer = await chat.app.api(chat.api + "/btw", { method: "POST", body: { prompt: "aside" } });
+    assert.equal(answer.status, 200, await answer.clone().text());
+    const side = chat.rounds.at(-1);
+    assert.notEqual(side, main);
+    assert.equal(JSON.stringify(side.tools) === JSON.stringify(main.tools), true, "same tool list on the fork");
+    assert.equal(JSON.stringify(side.system) === JSON.stringify(main.system), true, "same system on the fork");
+    assert.equal(invalidAt(side), -1);
   });
 });
 
@@ -171,7 +203,7 @@ test("an accepted round still completes if its tool list cannot be saved", () =>
   assert.ok(archive.getChain(chat.id).meta.loopPrefix.hash);
 }));
 
-test("a lost tool list discloses the affected prompt and saves the new descriptions once", () => wireChat({}, async chat => {
+for (const fault of ["lost", "corrupt"]) test("a " + fault + " tool list discloses the affected prompt and saves the new descriptions once", () => wireChat({}, async chat => {
   const change = async may => {
     const set = await chat.app.api("/api/agents/reviewer", { method: "PUT", body: { may } });
     assert.equal(set.status, 200);
@@ -181,7 +213,12 @@ test("a lost tool list discloses the affected prompt and saves the new descripti
   const archive = chat.archive;
   const pin = archive.getChain(chat.id).meta.loopPrefix;
   const read = archive.getMessage.bind(archive);
-  archive.getMessage = hash => hash === pin.hash ? null : read(hash);
+  archive.getMessage = hash => {
+    if (hash !== pin.hash) return read(hash);
+    if (fault === "lost") return null;
+    const saved = read(hash);
+    return { ...saved, message: { ...saved.message, system: "modified in storage" } };
+  };
   let changed;
   try {
     await change("read");
@@ -192,6 +229,7 @@ test("a lost tool list discloses the affected prompt and saves the new descripti
   const check = ticks(chat).at(-1).promptChecks[0];
   assert.match(check.changes[0].at, /^tools\./);
   assert.equal(check.changes[0].event, "prefix missing");
+  assert.ok(!JSON.stringify(changed.system).includes("modified in storage"));
   assert.match(JSON.stringify(changed.messages.at(-1)), /could not restore/i);
   assert.notEqual(archive.getChain(chat.id).meta.loopPrefix.hash, pin.hash);
   const after = await chat.send("continue");
@@ -214,17 +252,57 @@ test("a change to the global system prompt waits for a chat edit", () => wireCha
   assert.deepEqual(ticks(chat).at(-1).promptChecks[0].changes.map(c => c.event), ["settings", "settings"]);
 }));
 
-for (const mode of ["fold", "summary", "fold with excluded client", "instructions", "first briefing", "changed tools"]) {
+test("a global briefing switch leaves the warm system alone, even across a later unrelated chat edit", async () => {
+  let briefing = true;
+  await wireChat({
+    configure: cfg => { cfg.sessions = { ...cfg.sessions, defaults: { memory: { briefing } } }; },
+    answer: (body, n) => signed(body, n === 1 ? use("initial") : text()),
+  }, async chat => {
+    const before = await chat.send("start");
+    assert.ok(JSON.stringify(before.system).includes("filament-memory"));
+    briefing = false;
+    await chat.restart();
+    const after = await chat.send("second");
+    const edited = await chat.send("change reply length", { settingsPatch: { model: { maxTokens: 8000 } }, sendAsIs: true });
+    for (const body of [after, edited]) {
+      assert.equal(JSON.stringify(body.system) === JSON.stringify(before.system), true);
+      assert.equal(invalidAt(body), -1);
+    }
+    assert.ok(ticks(chat).flatMap(r => r.promptChecks).every(c => !c.unexplained));
+  });
+});
+
+test("the chat's briefing setting changes the system once and names the change", () => wireChat({
+  answer: (body, n) => signed(body, n === 1 ? use("initial") : text()),
+}, async chat => {
+  const before = await chat.send("start");
+  const off = await chat.send("disable the briefing", { settingsPatch: { memory: { briefing: false } }, sendAsIs: true });
+  const next = await chat.send("next");
+  const carries = body => /filament-memory kind="briefing"/.test(typeof body.system === "string" ? body.system : body.system.map(b => b.text).join("\n"));
+  assert.ok(carries(before));
+  assert.equal(carries(off), false);
+  assert.equal(invalidAt(off), -1);
+  assert.equal(JSON.stringify(next.system) === JSON.stringify(off.system), true);
+  const checks = ticks(chat).flatMap(r => r.promptChecks);
+  assert.deepEqual(checks.flatMap(c => c.changes.filter(x => x.at.startsWith("system.")).map(x => x.event)), ["settings"]);
+  assert.ok(checks.every(c => !c.unexplained));
+}));
+
+for (const mode of ["retry", "fold", "summary", "fold with excluded client", "instructions", "first briefing", "deferred briefing", "summary tools", "changed tools"]) {
   test("one briefing and instruction set across a warm " + mode, async () => {
     let file = "";
     let step = 0;
+    let failed, retry, summary;
+    let memory = true;
+    const instructions = mode === "instructions" || mode === "retry";
     const excluded = mode === "fold with excluded client";
     await wireChat({
       settings: {
-        ...(mode === "instructions" && { instructions: { files: ["AGENTS.md"], userFiles: [] } }),
+        ...(instructions && { instructions: { files: ["AGENTS.md"], userFiles: [] } }),
         context: { compaction: { method: "summary", instantTokens: 0, writer: "session", mode: "auto", thresholdPercent: 50 } },
       },
       configure: cfg => {
+        cfg.memory.autopilot.tools = memory;
         if (excluded) cfg.memory.capture = { ...cfg.memory.capture, excludeClients: ["unknown", "node", "undici"] };
         cfg.upstreams[0].pricing["brain-model"].contextTokens = excluded ? 78_000 : 81_000;
       },
@@ -232,16 +310,24 @@ for (const mode of ["fold", "summary", "fold with excluded client", "instruction
         const { messages } = body;
         const last = messages.at(-1).content?.find?.(b => b.type === "tool_result");
         step++;
-        if (file === "three" && step > 1 && !last)
+        if (file === "three" && step > 1 && !last) {
+          summary = body;
           return mode === "summary" ? reply([text("<summary>\nThese are earlier turns.\n</summary>")]) : reply([text("decline")], "refusal");
+        }
+        if (mode === "retry" && file === "three" && last?.tool_use_id === "r-three" && !failed) {
+          failed = body;
+          return { status: 503, json: { type: "error", error: { type: "overloaded_error", message: "simulated overload" } } };
+        }
+        if (mode === "retry" && failed && last?.tool_use_id === "r-three") retry = body;
         if (file === "three" && last?.tool_use_id === "r-three") return signed(body, use("post"));
         return last ? signed(body, text()) : signed(body, use("r-" + file, "read", { path: file + ".txt" }));
       },
     }, async chat => {
-      const { root, archive, id, rounds, send } = chat;
-      const seed = s => archive.items.add({ projectId: archive.getChain(id).project_id, kind: "rule", origin: "person", status: "confirmed", text: "When reading files use " + s + " mode for all exports." });
+      const { root, id, rounds, send } = chat;
+      const seed = s => chat.archive.items.add({ projectId: chat.archive.getChain(id).project_id, kind: "rule", origin: "person", status: "confirmed", text: "When reading files use " + s + " mode for all exports." });
+      if (mode === "deferred briefing") chat.archive.mergeMeta(id, { briefingSeat: { harness: { head: 0, system: false } } });
       if (mode !== "first briefing") seed("cyan");
-      if (mode === "instructions") writeFileSync(join(root, "AGENTS.md"), "Keep this instruction in v-one.");
+      if (instructions) writeFileSync(join(root, "AGENTS.md"), "Keep this instruction in v-one.");
       for (const name of ["one", "two", "three"]) {
         file = name;
         step = 0;
@@ -249,15 +335,39 @@ for (const mode of ["fold", "summary", "fold with excluded client", "instruction
           const r = await chat.app.api("/api/agents/reviewer", { method: "PUT", body: { may: name === "one" ? "copy" : "read" } });
           assert.equal(r.status, 200);
         }
+        if (mode === "summary tools" && name === "three") {
+          memory = false;
+          await chat.restart();
+        }
         if (name === "three") {
           seed("post-fold-omega");
-          if (mode === "instructions") writeFileSync(join(root, "AGENTS.md"), "Keep this instruction in v-two.");
+          if (instructions) writeFileSync(join(root, "AGENTS.md"), "Keep this instruction in v-two.");
         }
         writeFileSync(join(root, name + ".txt"), Array.from({ length: 2400 }, (_, i) => name + " line " + i + ": some words to read").join("\n"));
         await send("read " + file + ".txt");
       }
-      assert.equal(archive.getCompactions(id).at(-1).method, mode === "summary" ? "summary" : "fold");
+      assert.equal(chat.archive.getCompactions(id).at(-1).method, mode === "summary" ? "summary" : "fold");
       const boundary = rounds.at(-1);
+      if (mode === "deferred briefing") {
+        assert.ok(!JSON.stringify(rounds[0].system).includes("filament-memory"));
+        const system = typeof boundary.system === "string" ? boundary.system : boundary.system[0].text;
+        assert.match(system.slice(0, 48), /^<filament-memory kind="briefing">/);
+      }
+      if (mode === "summary tools") {
+        assert.ok(summary);
+        assert.ok(rounds[0].tools.some(t => t.name.endsWith("memory_search")));
+        assert.equal(JSON.stringify(summary.tools) === JSON.stringify(rounds[0].tools), true);
+        assert.equal(JSON.stringify(summary.system) === JSON.stringify(rounds[0].system), true);
+        assert.equal(invalidAt(summary), -1);
+        assert.ok(!boundary.tools.some(t => t.name.endsWith("memory_search")));
+      }
+      if (mode === "retry") {
+        assert.ok(failed && retry);
+        assert.ok(JSON.stringify(failed.system).includes("v-two"));
+        assert.equal(JSON.stringify(retry.system) === JSON.stringify(failed.system), true, "renewed instructions on the retry");
+        assert.equal(JSON.stringify(retry.tools) === JSON.stringify(failed.tools), true);
+        assert.equal(invalidAt(boundary), -1);
+      }
       const at = rounds.length;
       file = "four";
       await send("read four.txt");
@@ -267,10 +377,10 @@ for (const mode of ["fold", "summary", "fold with excluded client", "instruction
         assert.notEqual(JSON.stringify(boundary.tools), JSON.stringify(rounds[0].tools));
         assert.ok(ticks(chat).some(r => r.promptChecks?.some(c => c.changes.some(x => x.at.startsWith("tools.") && x.event === "compaction"))));
       }
-      assert.deepEqual(Object.keys(archive.getChain(id).meta.briefingSeat), ["harness"]);
+      assert.deepEqual(Object.keys(chat.archive.getChain(id).meta.briefingSeat), ["harness"]);
       assert.equal(JSON.stringify(boundary.system) === JSON.stringify(next.system), true, "the first warm turn after the fold keeps the system sent at the fold");
       assert.equal(JSON.stringify(boundary.system).includes("post-fold-omega"), true);
-      if (mode === "instructions") assert.equal(JSON.stringify(boundary.system).includes("v-two"), true);
+      if (instructions) assert.equal(JSON.stringify(boundary.system).includes("v-two"), true);
       assert.deepEqual(ticks(chat).flatMap(r => r.promptChecks || []).filter(c => c.unexplained), []);
     });
   });

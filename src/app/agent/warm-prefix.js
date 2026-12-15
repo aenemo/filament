@@ -2,18 +2,14 @@
 // Native turns keep the descriptions shown to the model. Execution still uses the current turn's tools and grants.
 import { sha256 } from "../../core/hash.js";
 import { PARALLEL_CONSENT } from "../../core/task-graph.js";
-import { buildPrint, mcpOf } from "./prefix.js";
+import { buildPrint } from "./prefix.js";
 import { PROMPT } from "./prompt.js";
 
 const digest = value => sha256(JSON.stringify(value));
 
-/** A local change of a control that writes the prompt takes effect at once. Never store the settings themselves.
- * @param {any} own */
-export function promptChoice(own) {
-  const { model = {}, loop = {}, subagents = {}, memory = {}, plugins = {} } = own || {};
-  return digest([model.window, loop.tools, !!loop.readerModel, loop.addedFolders, subagents.ask, subagents.parallelize,
-    own?.instructions, plugins.web, plugins.browser, plugins.on, mcpOf(own), own?.skills, memory.enabled, memory.tools]);
-}
+// Remember which settings belonged to the chat without copying the settings or enumerating their fields.
+export const promptChoice = own => digest({ ...own, display: undefined });
+const sentBytes = p => digest([p.request + p.system, [...p.tools, ...p.memory]]);
 
 const toolNames = list => new Map(list.map(t => [t.name, JSON.stringify(t)]));
 const say = names => names.slice(0, 12).join(", ") + (names.length > 12 ? " and " + (names.length - 12) + " more" : "");
@@ -50,7 +46,7 @@ function difference(held, current, overlay) {
     parts.push(current.rules.trailer ? PROMPT.careTrailer : "The developer switched off the Filament co-author trailer. Omit it on commits.");
   if (current.rules.parallel !== held.rules.parallel)
     parts.push(current.rules.parallel ? PARALLEL_CONSENT : PROMPT.parallelOff);
-  if (current.system !== held.system && !parts.length) parts.push("The session's instructions or available connections changed.");
+  if ((current.system !== held.system || current.request !== held.request) && !parts.length) parts.push("The session's instructions or available connections changed.");
   if (!parts.length) parts.push("The order of tools changed");
   return "Filament: the current tools and permissions apply. The descriptions above stay as sent until the next rewrite.\n" + parts.join("\n");
 }
@@ -67,11 +63,14 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
   const build = buildPrint();
   const context = digest([root, model, destination]);
   const rules = { overlay: digest(system.overlay), parallel: system.parallel, trailer: system.trailer };
-  const current = { system: system.standing, tools, memory, names, rules };
+  const current = { request: system.request, system: system.standing, tools, memory, names, rules };
   const hash = digest(current);
+  const sent = hash === prior?.hash && prior.sent ? prior.sent : sentBytes(current);
+  // An unrelated chat edit must not release a global change already deferred on the preceding turn.
   let event = !prior ? "" : prior.head !== head ? "compaction" : prior.build !== build ? "update"
-    : prior.context !== context ? "destination" : prior.choice !== choice || prior.remoteAccess !== remoteAccess ? "settings" : "";
-  const noChange = (event === "settings" || event === "update") && prior.hash === hash;
+    : prior.context !== context ? "destination" : prior.remoteAccess !== remoteAccess ||
+      (prior.choice !== choice && (prior.seen ?? prior.sent) !== sent) ? "settings" : "";
+  const noChange = (event === "settings" || event === "update") && prior.sent === sent;
   let selected = current;
   let note = "";
   if (prior && !event && prior.hash !== hash) {
@@ -80,7 +79,7 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
       const row = archive.getMessage(prior.hash);
       if (row && !row.truncated && digest(row.message) === prior.hash) held = row.message;
     } catch {}
-    if (held && typeof held.system === "string" && Array.isArray(held.tools) && Array.isArray(held.memory) && held.names && held.rules) {
+    if (held && typeof held.request === "string" && typeof held.system === "string" && Array.isArray(held.tools) && Array.isArray(held.memory) && held.names && held.rules) {
       selected = held;
       if (tell && prior.told !== hash) note = difference(held, current, system.overlay);
     } else {
@@ -88,19 +87,21 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
       if (tell) note = "Filament could not restore the previous tool list and instructions. This request uses their current versions.";
     }
   } else if (prior?.told && !event && tell) note = "Filament: the tools and instructions match the descriptions above again.";
-  const pin = selected === current
-    ? { choice, build, context, head, hash, remoteAccess }
-    : note ? { ...prior, told: hash } : prior;
   return {
     ...selected, note, event: noChange ? "" : event, held: selected !== current,
-    keep() {
-      if (pin === prior || (prior && !prior.unavailable && !event && !note && prior.hash === hash)) return true;
-      let saved = pin;
-      if (selected === current && (event || !prior || prior.unavailable)) {
+    keep(request = selected.request) {
+      if (selected === current && prior && !prior.unavailable && !event && !prior.told && !prior.seen && prior.hash === hash &&
+          prior.choice === choice && request === current.request) return true;
+      if (selected !== current && !note && prior.choice === choice && prior.seen === sent) return true;
+      const actual = request === current.request ? current : { ...current, request };
+      let saved = selected !== current
+        ? { ...prior, choice, seen: sent, ...(note && { told: hash }) }
+        : { choice, build, context, head, remoteAccess, hash: actual === current ? hash : digest(actual), sent: actual === current ? sent : sentBytes(actual) };
+      if (selected === current && (saved.hash !== prior?.hash || prior?.unavailable)) {
         try {
-          if (archive.putMessage("system", current).truncated) saved = { ...pin, unavailable: true };
+          if (archive.putMessage("system", actual).truncated) saved = { ...saved, unavailable: true };
         } catch {
-          saved = { ...pin, unavailable: true };
+          saved = { ...saved, unavailable: true };
         }
       }
       try {

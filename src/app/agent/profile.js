@@ -25,6 +25,7 @@ import { calibFactor } from "../../services/token-calib.js";
  * @property {string} model
  * @property {string} [system]
  * @property {readonly any[]} tools
+ * @property {readonly any[]} [memoryTools]
  * @property {number} maxTokens
  * @property {{ type: string, budget_tokens: number } | null} thinking
  * @property {string | null} [effort]
@@ -76,6 +77,7 @@ export function profileFor(cfg, { model, system, tools, memoryTools = [], maxTok
     model,
     system,
     tools,
+    memoryTools,
     maxTokens,
     thinking,
     effort: levelOfName(cfg, model),
@@ -96,4 +98,17 @@ export function profileFor(cfg, { model, system, tools, memoryTools = [], maxTok
  * send them.
  * @param {RoundProfile} p
  */
-export const forkBaseOf = (p) => ({ model: p.model, max_tokens: p.maxTokens, ...(p.thinking ? { thinking: p.thinking } : {}), system: p.system, ...(p.tools.length ? { tools: p.tools } : {}) });
+export function forkBaseOf(p) {
+  const tools = declarations(p);
+  return { model: p.model, max_tokens: p.maxTokens, ...(p.thinking ? { thinking: p.thinking } : {}), system: p.system, ...(tools.length ? { tools } : {}) };
+}
+
+const declarations = p => p.memoryTools?.length ? [...p.tools, ...p.memoryTools] : p.tools;
+
+/** Restore a fork's declarations after memory prepared the call with today's settings. */
+export function applyPrefix(prepared, source) {
+  prepared.system = source.system;
+  const tools = declarations(source);
+  if (tools?.length) prepared.tools = tools;
+  else delete prepared.tools;
+}

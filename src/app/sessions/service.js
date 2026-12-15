@@ -2605,7 +2605,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const now = agentUp ? agentPrint(doc, { reopens: agentReopensOn?.(agentUp) || [], memory: memoryGives(), upstream: up, cwd: cwdOf(chain), own: ownPluginsFor(chain, up) }) : loopPrint(doc);
     const was = chain.meta?.[key] || null;
     const pin = !agent && chain.meta?.loopPrefix;
-    const held = pin && pin.head === newest && pin.build === now.build && was?.build === now.build && pin.choice === promptChoice(archive().chainSettings(chain.id));
+    const remoteAccess = typeof chain.meta?.agentDevice === "string" ? (agentsFenced?.(chain.id) ? "fenced" : "full") : undefined;
+    const held = pin && pin.remoteAccess === remoteAccess && pin.head === newest && pin.build === now.build && was?.build === now.build && pin.choice === promptChoice(archive().chainSettings(chain.id));
     const changes = !held && (agent || Number(was?.head ?? 0) === newest) ? printChanges(was, now) : [];
     return { key, now, was, newest, changes, held };
   }

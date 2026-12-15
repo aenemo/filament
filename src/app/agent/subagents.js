@@ -84,6 +84,7 @@ import { hooksFor } from "./hooks.js";
 import { repoOf, repoPlaceOf, snapshotExists } from "../../adapters/git/snapshot.js";
 import { verificationCopy } from "../../adapters/git/verification-copy.js";
 import { FILAMENT, whoseStop } from "../../core/relay-words.js";
+import { applyPrefix } from "./profile.js";
 import { SIDE_BY_SIDE, WRITING_HANDS } from "./loop.js";
 import { FOREGROUND_SHELLS, handsIn, launchKinds, madeChange, permissionMode, workerFor } from "./tools.js";
 import { PERMISSION_MODES } from "./prompt.js";
@@ -9290,7 +9291,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         () => {
           sentAt = now();
           const headers = { ...source.headers, ...(question ? { "x-filament-fork": "btw" } : forkFor ? { "x-filament-fork": forkFor } : {}), ...(job ? { "x-filament-job": job } : {}) };
-          const request = { body, headers, signal, ...(question ? { reservedUpstream: question.parent?.upstream, forkSettings: question.parent?.settings } : {}), ...(stream ? { onDelta: () => {} } : {}) };
+          const request = { body, headers, signal, onStanding: (prepared) => applyPrefix(prepared, body), ...(question ? { reservedUpstream: question.parent?.upstream, forkSettings: question.parent?.settings } : {}), ...(stream ? { onDelta: () => {} } : {}) };
           return idleMs > 0 ? summaryAttempt(post, request, idleMs) : post(request);
         },
         { tries: retry ? RETRY_TRIES : 1, signal, onWait: (w) => (w ? log("info", `subagents: the ${forkFor ? `${forkFor} ` : ""}fork of ${chainId}: ${w.words}`) : undefined) },
