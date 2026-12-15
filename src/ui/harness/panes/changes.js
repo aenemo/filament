@@ -89,8 +89,8 @@ export function showChanges(o) {
   asked = o.file || null;
 }
 
-/** @param {HTMLElement} body @param {ChangesCtx} ctx */
-export function renderChanges(body, ctx) {
+/** @param {HTMLElement} body @param {ChangesCtx} ctx @param {boolean} [fresh] */
+export function renderChanges(body, ctx, fresh = false) {
   const v = viewOf(ctx.chat);
   if (asked) {
     v.ask = asked;
@@ -99,7 +99,7 @@ export function renderChanges(body, ctx) {
   }
   // One pane on screen: the one before it — the host's draw again, a chat switched — goes, its reads and timers too.
   drawn?.letGo();
-  drawn = createPane(body, ctx, v);
+  drawn = createPane(body, ctx, v, fresh);
 }
 
 /** The host's pulse: the pane on screen draws what moved, reading again only when it should; anything else is drawn afresh. @param {HTMLElement} body @param {ChangesCtx} ctx */
@@ -149,9 +149,9 @@ const appliesSig = (subs) => subs.map((s) => `${s.id}:${s.work?.applied || 0}`).
 
 /**
  * One draw of the pane for a chat, and its refresh.
- * @param {HTMLElement} body @param {ChangesCtx} ctx @param {View} v
+ * @param {HTMLElement} body @param {ChangesCtx} ctx @param {View} v @param {boolean} fresh
  */
-function createPane(body, ctx, v) {
+function createPane(body, ctx, v, fresh) {
   const chat = ctx.chat;
   // Read at each use: a new chat's first send gives it its chain, and a worktree chat its folder, on the same chat.
   const cwdOf = () => String(chat?.cwd || "");
@@ -205,7 +205,7 @@ function createPane(body, ctx, v) {
     if (gone) return true;
     if (v.cwd === cwdOf() && v.chain === chainOf()) return false;
     body.replaceChildren();
-    renderChanges(body, ctx);
+    renderChanges(body, ctx, wasLive && !chat.live);
     return true;
   }
 
@@ -606,7 +606,7 @@ function createPane(body, ctx, v) {
   ready = true;
   paint();
   // The last answer first, then a read: the places move while the tab is away.
-  void load(false).then(() => {
+  void load(fresh).then(() => {
     const ask = askedNow();
     if (!gone && ask && reveal(ask)) askedAgent = null;
   });

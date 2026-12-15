@@ -5,12 +5,12 @@
 // the person had committed since.
 import { test, describe, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { stubDocument } from "./helpers/dom-stub.js";
-import { until } from "./helpers/wait.js";
+import { removeDirs, until } from "./helpers/wait.js";
 
 const g = /** @type {any} */ (globalThis);
 /** The addresses the page asked for, in order. @type {string[]} */
@@ -234,9 +234,7 @@ const hasGit = (() => {
 describe("the commit-time read", { skip: !hasGit && "git is not on PATH" }, () => {
   /** @type {string | null} */
   let dir = null;
-  after(() => {
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  });
+  after(() => removeDirs(dir));
 
   // (fails before: yes — found reviewing the Space work: 200 long paths on one git command line passed Windows' limit;
   // the read failed quietly, every file seemed never committed, and agents were named on files committed since)
@@ -270,7 +268,7 @@ describe("the commit-time read", { skip: !hasGit && "git is not on PATH" }, () =
       const { ignored, error } = await ignoredOf(at, paths);
       assert.deepEqual([error, ignored.size, [...ignored].every((p) => p.endsWith(".log"))], [null, 100, true]);
     } finally {
-      rmSync(at, { recursive: true, force: true });
+      await removeDirs(at);
     }
   });
 });

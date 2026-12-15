@@ -5,9 +5,10 @@
 // writes — one read of each place serving every ask for a few seconds.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync, renameSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeDirs } from "./helpers/wait.js";
 import { execFileSync } from "node:child_process";
 import { attribute, commitTimes, filesOf, namedFiles, writersOf } from "../src/core/changes-view.js";
 import { lastCommits, placeChanges } from "../src/adapters/git/inspect.js";
@@ -30,9 +31,7 @@ const hasGit = (() => {
 })();
 /** @type {string[]} */
 const made = [];
-after(() => {
-  for (const d of made.reverse()) rmSync(d, { recursive: true, force: true });
-});
+after(() => removeDirs(...made.reverse()));
 /** @param {string} prefix */
 const fresh = (prefix) => {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
