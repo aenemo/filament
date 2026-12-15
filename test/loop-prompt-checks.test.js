@@ -63,12 +63,25 @@ test("a rounds fold cannot explain a changed message before the current opening"
   });
 });
 
-test("a worker's round never replaces its parent's accepted prompt", () => wireChat({
+for (const attributed of [false, true]) test("a worker's round never replaces its parent's accepted prompt" +
+  (attributed ? " even with the parent's turn ID" : ""), () => wireChat({
   answer: (body, n) => n === 1 ? signed(body, use("worker", "agent", {
     description: "Check a fixture", prompt: "Summarize the sample", context: "fork", run_in_background: false,
   })) : signed(body, text()),
 }, async chat => {
   const { archive, id } = chat;
+  // Exercise a memory adapter that also returns the launching turn as the worker's turn.
+  let linked = false;
+  if (attributed) {
+    const memory = chat.app.app.memory;
+    const prepare = memory.prepare.bind(memory);
+    memory.prepare = async (...args) => {
+      const prep = await prepare(...args);
+      if (!prep?.launchTurn || !args[0]?.headers?.["x-filament-subagent"]) return prep;
+      linked = true;
+      return { ...prep, turn: prep.launchTurn };
+    };
+  }
   const keep = archive.keepPrompt.bind(archive);
   const saved = [];
   archive.keepPrompt = (chain, window, prompt) => {
@@ -76,6 +89,7 @@ test("a worker's round never replaces its parent's accepted prompt", () => wireC
     keep(chain, window, prompt);
   };
   await chat.send("consult a helper");
+  assert.equal(linked, attributed);
   assert.equal(chat.rounds.length, 3);
   assert.match(JSON.stringify(chat.rounds[1].messages), /from here on you are a sub-agent/);
   const [first, , last] = ticks(chat);

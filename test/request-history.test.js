@@ -60,7 +60,7 @@ function storedHistory() {
     newestCompactionId: () => 0, lastPrompt: () => saved,
     keepPrompt: (_chain, _window, p) => { saved = structuredClone(p); },
   };
-  return () => requestHistory({ archive, chain: "c", parent: {} });
+  return (scope = /** @type {{ head: number, keep: boolean } | null} */ (null)) => requestHistory({ archive, chain: "c", parent: {}, scope });
 }
 
 test("an accepted omission follows its block across message positions and a restart", () => {
@@ -79,6 +79,25 @@ test("an accepted omission follows its block across message positions and a rest
   other.messages[1] = { role: "assistant", content: [{ type: "thinking", signature: "a different signature" }] };
   watch().sending(other);
   assert.ok(hasThinking(other.messages[1]));
+});
+
+for (const gap of ["stripped", "replaced"]) test("a rejected signature stays retired through an accepted " + gap + " reply", () => {
+  const open = storedHistory();
+  const rejected = open();
+  send(rejected, "declined", sample(), { accept: false });
+  const body = sample();
+  assert.equal(rejected.omit(body.messages, 1, "refusal"), 1);
+  send(rejected, "retry", body);
+
+  const middle = /** @type {any} */ (sample());
+  middle.messages[1] = { role: "assistant", content: gap === "stripped" ? [{ type: "text", text: "shorter" }] : [{ type: "thinking", signature: "another" }] };
+  send(open({ head: 0, keep: gap !== "stripped" }), "between", middle);
+  assert.equal(hasThinking(middle.messages[1]), gap !== "stripped");
+
+  const again = sample();
+  again.messages.unshift({ role: "user", content: "earlier" });
+  open().sending(again);
+  assert.equal(hasThinking(again.messages[2]), false);
 });
 
 test("each prompt check records how long it took, including failed attempts", () => {
