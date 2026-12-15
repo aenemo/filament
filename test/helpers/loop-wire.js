@@ -1,0 +1,88 @@
+// @ts-check
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startApp, anthropicReply } from "./app.js";
+import { countedUpstream } from "./counted-upstream.js";
+import { removeDirs } from "./wait.js";
+
+export const text = (words = "Done.") => ({ type: "text", text: words });
+export const use = (id, name = "read", input = { path: "a.txt" }) => ({ type: "tool_use", id, name, input });
+export const reply = (blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks });
+
+// Cache hints are transport metadata. A string and a single text block carry the same words.
+export const plain = (message) => ({
+  ...message,
+  content: typeof message.content === "string" ? [text(message.content)] : message.content.map(({ cache_control: _, ...block }) => block),
+});
+const signature = (messages) => createHash("sha256").update(JSON.stringify(messages.map(plain))).digest("hex");
+export const signed = (messages, ...blocks) =>
+  reply([{ type: "thinking", thinking: "one", signature: signature(messages) }, ...blocks], blocks.some(b => b.type === "tool_use") ? "tool_use" : "end_turn");
+export const invalidAt = (messages) =>
+  messages.findIndex((m, i) => m.role === "assistant" && Array.isArray(m.content) && m.content.some(b => b.type === "thinking" && b.signature !== signature(messages.slice(0, i))));
+
+/** A real session with a local scripted provider. Only calls with tools are rounds of the loop or a fork of it.
+ * @param {{ answer?: (body: any, n: number) => any, configure?: (cfg: any) => void, settings?: any }} opts
+ * @param {(chat: { rounds: any[], app: Awaited<ReturnType<typeof startApp>>, root: string, archive: any, send: (content: any, extra?: any) => Promise<any>, id: string, api: string, restart: () => Promise<void> }) => Promise<void>} run
+ */
+export async function wireChat({ answer = ({ messages }) => signed(messages, text()), configure, settings }, run) {
+  const root = mkdtempSync(join(tmpdir(), "filament-wire-"));
+  writeFileSync(join(root, "a.txt"), "alpha");
+  /** @type {any[]} */
+  const rounds = [];
+  const up = await countedUpstream(async call => {
+    if (call.kind !== "anthropic") {
+      if (["openai", "responses"].includes(call.kind) && call.body?.tools?.length) rounds.push(call.body);
+      return;
+    }
+    if (!call.body?.tools?.length) return reply([text("A title")]);
+    return answer(call.body, rounds.push(call.body));
+  });
+  /** @param {string} [dataDir] */
+  const start = (dataDir = undefined) => startApp({
+    keep: true, dataDir, memory: true,
+    configure: cfg => {
+      cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "test", enabled: true, pricing: { "brain-model": { input: 1, output: 1, contextTokens: 200_000 } } }];
+      cfg.routes = [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
+      cfg.memory.autopilot = { enabled: true, mode: "conservative", briefingTokens: 1200, turnTokens: 300, minScore: 0.2, tools: true };
+      cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
+      configure?.(cfg);
+    },
+  });
+  /** @type {string | undefined} */
+  let dataDir;
+  try {
+    let app = await start();
+    dataDir = app.dataDir;
+    const post = async (path, body) => {
+      const response = await app.api(path, { method: "POST", body });
+      assert.equal(response.status, 200, response.ok ? undefined : await response.text());
+      return response.json();
+    };
+    const { id } = await post("/api/sessions", { cwd: root, model: "agent/brain-model", preset: "plain", settings: { loop: { permissions: "auto" }, model: { thinking: { keepInHistory: true } }, ...settings } });
+    const api = "/api/sessions/" + id;
+    const send = async (content, extra = {}) => {
+      const before = rounds.length;
+      await post(api + "/turns", { stream: false, content, ...extra });
+      assert.ok(rounds.length > before, "the request reached the provider");
+      return rounds.at(-1);
+    };
+    const restart = async () => {
+      await app.stop();
+      app = await start(app.dataDir);
+    };
+    try {
+      await run({ rounds, get app() { return app; }, get archive() { return app.app.memory.archive; }, root, id, api, send, restart });
+    } finally {
+      await app.stop();
+    }
+  } finally {
+    await up.close();
+    await removeDirs(dataDir, root);
+  }
+}
+
+/** Each internal request record, including failed attempts. @param {{app: any}} chat */
+export const ticks = chat => chat.app.app.usage.records.filter(r => r.agentOf && !r.forkFor);

@@ -298,6 +298,8 @@ export function createAttempt(
         headers,
         bodyString,
         body: shaped.body,
+        inspectPrompt: ctx.inspectPrompt ? (payload, json, wire) =>
+          ctx.inspectPrompt?.(rec, payload, wire || (p.wireApi === "responses" ? "responses" : p.upstreamFormat), json) : undefined,
         modelId: shaped.body.model,
         format: p.upstreamFormat,
         signal: ctx.client.abort.signal,

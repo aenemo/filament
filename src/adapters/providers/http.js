@@ -870,7 +870,10 @@ export function httpDestination(upstream) {
     transport: null,
     agent: null,
     answers: {
-      open: ({ url, headers, bodyString, signal }) => forwardRequest({ url, headers, bodyString, signal }),
+      open: ({ url, headers, bodyString, body, signal, inspectPrompt }) => {
+        inspectPrompt?.(body, bodyString);
+        return forwardRequest({ url, headers, bodyString, signal });
+      },
       unreachable: (e) =>
         e?.redirect
           ? { message: `upstream ${upstream.id}: ${e.message}`, retryable: false }

@@ -914,6 +914,7 @@ export async function chat({
   modelId,
   body,
   signal,
+  inspectPrompt = /** @type {((body: any, json: string, wire: string) => void) | undefined} */ (undefined),
   fetchImpl = providerFetch,
   log = () => {},
 }) {
@@ -933,11 +934,12 @@ export async function chat({
       `qoder: Qoder's model list does not flag ${modelId} as a vision model; if the answer ignores the image, pick one that is`,
     );
   const payload = buildPayload({ modelId, body, modelConfig, userId: creds.userId });
-  if (Buffer.byteLength(JSON.stringify(payload)) > QODER_ATTACH.bodyCapBytes)
+  const json = JSON.stringify(payload);
+  if (Buffer.byteLength(json) > QODER_ATTACH.bodyCapBytes)
     throw new Error(
       `request is larger than Qoder's ${Math.round(QODER_ATTACH.bodyCapBytes / 1048576)} MB limit even after uploading images; remove some attachments`,
     );
-  const bytes = obfuscate(JSON.stringify(payload));
+  const bytes = obfuscate(json);
   const url = `${chatBase(creds)}${QODER.chatPath}?FetchKeys=llm_model_result&AgentId=agent_common&Encode=1`;
   const headers = {
     "Content-Type": "application/json",
@@ -955,6 +957,7 @@ export async function chat({
     }),
   };
   // No clock (HarnessV3-FailurePoints §4 A): Qoder answers or fails, or the client hangs up (`signal`).
+  inspectPrompt?.(payload, json, "qoder");
   const res = await fetchImpl(url, { method: "POST", headers, body: bytes, signal, redirect: "manual" });
   // A redirect is never followed (fetch.js), nor answered to the client as though it were Qoder's reply.
   if (redirected(res)) throw redirectRefusal("its server", res);
@@ -1029,12 +1032,13 @@ export function qoderDestination(upstream, { log = () => {}, fetchImpl = provide
     transport: null,
     agent: null,
     answers: {
-      async open({ body, modelId, signal }) {
+      async open({ body, modelId, signal, inspectPrompt }) {
         const q = await chat({
           upstream,
           modelId,
           body,
           signal,
+          inspectPrompt,
           fetchImpl,
           log,
         });

@@ -406,6 +406,7 @@
  *     headers: Record<string, string>,
  *     bodyString: string,
  *     body: any,
+ *     inspectPrompt?: (payload: any, json: string, wire?: string) => void,
  *     modelId: string,
  *     format?: "anthropic" | "openai",
  *     signal?: AbortSignal,

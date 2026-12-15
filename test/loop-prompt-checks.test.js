@@ -1,0 +1,65 @@
+// @ts-check
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { text, use, signed, wireChat, ticks } from "./helpers/loop-wire.js";
+
+for (const api of ["anthropic", "openai", "responses"]) {
+  test(`a loop turn compares the actual ${api} request to the last accepted send across restart`, () => wireChat({
+    configure: cfg => {
+      if (api !== "anthropic") Object.assign(cfg.upstreams[0], { type: "openai", wireApi: api === "responses" ? "responses" : "chat-completions" });
+      cfg.observability.storeBodies = "none";
+    },
+  }, async chat => {
+    const sent = await chat.send("first private string");
+    const first = ticks(chat).at(-1);
+    const check = first?.promptChecks?.at(-1);
+    assert.equal(check?.wire, api);
+    assert.equal(check.previous, null);
+    assert.equal(first.promptCheckFailed, undefined);
+    assert.equal(check.unexplained, 0);
+    assert.equal(check.messages, (sent.input || sent.messages).length);
+    assert.equal(check.toolsChars, JSON.stringify(sent.tools).length);
+    assert.ok(check.systemChars > 0);
+    assert.equal(first.shapedBody, undefined);
+    await chat.restart();
+    await chat.send("second private string");
+    const next = ticks(chat).at(-1).promptChecks.at(-1);
+    assert.equal(next.previous, first.id);
+    assert.deepEqual(next.changes, []);
+    assert.equal(next.unexplained, 0);
+    assert.equal(next.draftMismatch, undefined);
+    assert.doesNotMatch(JSON.stringify(next), /private string|MODEL ANSWER/);
+  }));
+}
+
+test("every round is measured, including an unaccepted request that must never become the baseline", () => wireChat({
+  answer: ({ messages }, i) => i === 1 ? signed(messages, use("read1")) :
+    i === 2 ? { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation." } } } :
+      signed(messages, text()),
+}, async chat => {
+  await chat.send("read a.txt");
+  const rows = ticks(chat);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1].status, "error");
+  for (const row of rows.slice(1)) assert.equal(row.promptChecks?.at(-1).previous, rows[0].id);
+  assert.equal(rows[2].promptChecks.at(-1).messages, 3);
+}));
+
+test("a failed provider and the provider that answered each have a comparison on the same record", () => wireChat({
+  configure: cfg => {
+    cfg.rules.resilience.failover = true;
+    cfg.upstreams.push({ ...cfg.upstreams[0], id: "backup", name: "backup" });
+    cfg.routes[0].fallbacks = [{ upstream: "backup", upstreamModel: "brain-backup" }];
+  },
+  answer: ({ messages }, i) => i === 1
+    ? { status: 503, json: { type: "error", error: { type: "overloaded_error", message: "overloaded" } } }
+    : signed(messages, text()),
+}, async chat => {
+  await chat.send("answer on the second provider");
+  const tick = ticks(chat).at(-1);
+  assert.deepEqual(tick.promptChecks.map(c => [c.previous, c.provider]), [[null, "m"], [null, "backup"]]);
+  const kept = chat.archive.lastPrompt(chat.id, "harness");
+  assert.equal(kept.id, tick.id);
+  assert.equal(kept.provider, "backup");
+  assert.equal(kept.model, "brain-backup");
+}));

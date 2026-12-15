@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { httpDestination } from "../src/adapters/providers/http.js";
+import { filamentDestination } from "../src/adapters/providers/filament.js";
 import { qoderDestination } from "../src/adapters/providers/qoder.js";
 import { acpDestination, codexDestination, cursorDestination } from "../src/adapters/agents/destinations.js";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
@@ -163,14 +164,17 @@ describe("Destination contract: the Qoder cloud", () => {
     const { models: m } = await contract(dest, { id: "qc", type: "qoder" });
     assert.deepEqual(m.names, ["lite"], "disabled models are not offered");
     assert.equal(dest.transport, null);
-    const body = { model: "lite", messages: [{ role: "user", content: "hi" }], stream: true };
+    const body = { model: "lite", messages: [{ role: "system", content: "instructions" }, { role: "user", content: "hi" }], stream: true };
+    const sent = /** @type {any[]} */ ([]);
     const { failure, text } = await answererContract(dest, {
       url: "",
       headers: {},
+      inspectPrompt: (payload, json, wire) => sent.push([wire, JSON.parse(json).system, payload.messages]),
       bodyString: JSON.stringify(body),
       body,
       modelId: "lite",
     });
+    assert.deepEqual(sent, [["qoder", "instructions", [body.messages[1]]]]);
     assert.ok(text.includes('"content":"hello"'), "the inner OpenAI chunk reaches the reader");
     assert.ok(!text.includes("statusCodeValue"), "Qoder's envelope does not");
     assert.equal(failure.message, "Qoder: fetch failed");
@@ -185,6 +189,25 @@ describe("Destination contract: the Qoder cloud", () => {
       "open() reached the chat endpoint",
     );
   });
+});
+
+test("a paired destination measures the actual body sent to that machine", async () => {
+  const sent = [];
+  const machines = { modelsWay: async () => ({
+    url: "https://paired.example", headers: {},
+    fetch: async (_, init) => {
+      sent.push(init.body);
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    },
+  }) };
+  const dest = filamentDestination({ id: "u-test", name: "Box", type: "filament", machine: "m-test" }, /** @type {any} */ ({ machines, inFlight: 1 }));
+  const body = { messages: [{ role: "user", content: "hi" }] };
+  const encoded = JSON.stringify(body);
+  await answererContract(dest, {
+    body, bodyString: encoded, headers: {}, format: "anthropic",
+    inspectPrompt: (payload, json) => sent.push(JSON.stringify(payload), json),
+  });
+  assert.deepEqual(sent, [encoded, encoded, encoded]);
 });
 
 describe("Destination contract: an ACP agent", () => {

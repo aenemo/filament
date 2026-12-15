@@ -335,7 +335,7 @@ export function filamentDestination(upstream, { machines, inFlight, silentMs = S
     transport: null,
     agent: null,
     answers: {
-      async open({ headers, bodyString, body, signal, format }) {
+      async open({ headers, bodyString, body, signal, format, inspectPrompt }) {
         const path = PATHS[format === "openai" ? "openai" : "anthropic"];
         const done = await turnAt(machine, inFlight, signal);
         try {
@@ -352,6 +352,7 @@ export function filamentDestination(upstream, { machines, inFlight, silentMs = S
           /** @type {Awaited<ReturnType<typeof forwardRequest>>} */
           let fw;
           try {
+            inspectPrompt?.(body, bodyString);
             fw = await forwardRequest({ url: there, headers: sent, bodyString, signal: signal ? AbortSignal.any([signal, late.signal]) : late.signal, fetchImpl: way.fetch, refuseRedirect: redirectGone });
           } catch (/** @type {any} */ e) {
             if (signal?.aborted || e?.offline) throw e;

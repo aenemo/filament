@@ -91,6 +91,7 @@ export async function parseAndAuthenticate(ctx, { config, checkInboundAuth, read
   const sent = !pre && admitted.house ? sentThrough(String(req.headers["x-filament-call"] || "")) : null;
   ctx.reservedUpstream = sent?.reservedUpstream ?? null;
   ctx.forkSettings = sent?.forkSettings;
+  ctx.inspectPrompt = sent?.inspectPrompt;
   if (ctx.forkSettings && ctx.forkSettings.deref() !== cfg) {
     sendJson(res, 409, errorBody(format, 409, "The conversation's connection changed before the question could be sent."));
     return "replied";

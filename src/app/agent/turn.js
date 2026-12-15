@@ -32,6 +32,7 @@ import { moveNote, toldPatch } from "../../core/move-note.js";
 import { mcpChangeNote } from "../../core/mcp-change.js";
 import { folderInstructions, instructionsBlock, instructionsChanged } from "./instructions.js";
 import { createInternalCall, summaryAttempt } from "../internal-call.js";
+import { requestHistory } from "./request-history.js";
 import { readPdfs } from "../pipeline/dispatch/pdfs.js";
 import { createAgentReply } from "../acp-wire.js";
 import { createRemoteCommands } from "./remote-commands.js";
@@ -1755,9 +1756,15 @@ export function createAgentLoopTurn(deps) {
       count: () => blocks.length,
     };
     const topic = `run:${rec.id}`;
+    const history = requestHistory({
+      archive: archiveOf, parent: rec,
+      chain: !host && memState?.prep?.turn ? sessionChain : null,
+      window: memState?.sit?.composed ? "harness" : memState?.sit?.window,
+    });
     const onEvent = (evt) => {
       // Folding only this turn's rounds keeps the cached prefix through its opening message.
       if (evt.type === "compaction" && evt.toTurn) warmCache = null;
+      if (evt.type === "compaction" && evt.toRound) history.folded(turnUser + 1);
       if (evt.type === "round-cache" && lastCall) evt = { ...evt, ttlMs: lastCall.profile.cacheTtlMs };
       events.publish(topic, evt);
       if (host) registry?.relay(host.id, evt);
@@ -1911,7 +1918,7 @@ export function createAgentLoopTurn(deps) {
       const sentOn = cacheTtlMs === profile.cacheTtlMs ? profile : Object.freeze({ ...profile, cacheTtlMs });
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
       host?.reservation?.verify();
-      const r = await internalCall({ body: b, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
+      const r = await internalCall({ body: b, inspectPrompt: history.sending(b), reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
       if (r.id) tickIds.push(r.id);
       // What of the conversation was left out to get the call through the front door, said once on the turn's record.
       for (const n of r.notes || []) if (!(rec.changes ||= []).includes(n)) rec.changes.push(n);
@@ -1922,6 +1929,7 @@ export function createAgentLoopTurn(deps) {
       // A sub-agent's run says what it has spent as it goes: the Team view's cards show it (HarnessV3-Views V3).
       if (host) registry?.spent(host.id, pricedSum(ownSpend.costs));
       if (r.ok && Array.isArray(r.json?.content)) {
+        history.accepted(r.id);
         const parent = !host && r.upstream && !r.notes?.length && memState?.prep?.turn && archiveOf?.newestCompactionId && connection === config()
           ? { turn: Number(memState.prep.turn), compaction: archiveOf.newestCompactionId(memState.prep.chain), upstream: r.upstream, effort: sentOn.effort ?? null, window: sentOn.window, settings: new WeakRef(connection) }
           : undefined;

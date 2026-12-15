@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS worktree_reservations (resource TEXT PRIMARY KEY, set
 CREATE TABLE IF NOT EXISTS worktree_retirements (set_id TEXT PRIMARY KEY REFERENCES worktree_sets(id) ON DELETE CASCADE) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS local_texts (chain_id TEXT, hash TEXT, kind TEXT, created_at INT, PRIMARY KEY (chain_id, hash)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS chains (id TEXT PRIMARY KEY, key TEXT UNIQUE, project_id TEXT, client TEXT, model TEXT, title TEXT, started_at INT, last_at INT, turns INT DEFAULT 0, parent_id TEXT, state_json TEXT, briefing TEXT, meta_json TEXT, kind TEXT DEFAULT 'interactive', preview TEXT, settings_json TEXT);
+CREATE TABLE IF NOT EXISTS last_prompts (chain_id TEXT REFERENCES chains(id) ON DELETE CASCADE, window TEXT, fingerprint BLOB NOT NULL, PRIMARY KEY (chain_id, window)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS project_moves (chain_id TEXT PRIMARY KEY REFERENCES chains(id) ON DELETE CASCADE, previous TEXT REFERENCES projects(id) ON DELETE CASCADE, cwd TEXT NOT NULL, receipt TEXT, stamp TEXT, items_json TEXT, own_json TEXT, turns INTEGER) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS project_move_settings (chain_id TEXT REFERENCES project_moves(chain_id) ON DELETE CASCADE, n INTEGER, path TEXT NOT NULL, PRIMARY KEY(chain_id, n)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS learning_spans (chain_id TEXT REFERENCES chains(id) ON DELETE CASCADE, through_n INTEGER, learned_n INTEGER DEFAULT 0, project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, cwd TEXT, model TEXT, PRIMARY KEY(chain_id, through_n)) WITHOUT ROWID;
@@ -3671,6 +3672,15 @@ export class Archive {
   }
   setParent(chainId, parentId) {
     this.#q("UPDATE chains SET parent_id = ? WHERE id = ?").run(parentId ?? null, chainId);
+  }
+
+  // One replaceable fingerprint per window. A fork gets a new chain, a deleted chat leaves no fingerprints.
+  lastPrompt(chainId, window) {
+    const row = this.#q("SELECT fingerprint FROM last_prompts WHERE chain_id = ? AND window = ?").get(chainId, window);
+    return row ? JSON.parse(this.#open(row.fingerprint, chainId)) : null;
+  }
+  keepPrompt(chainId, window, fingerprint) {
+    this.#q("INSERT OR REPLACE INTO last_prompts (chain_id, window, fingerprint) VALUES (?, ?, ?)").run(chainId, window, this.#seal(JSON.stringify(fingerprint)));
   }
   // The chain's memory blocks, one row per message hash — never capped, never rewritten as a whole: each new
   // block is a single INSERT, and every resend reads exactly what was first sent (prompt-cache stability).

@@ -1,0 +1,149 @@
+// @ts-check
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { Archive } from "../src/services/memory/archive.js";
+import { requestHistory } from "../src/app/agent/request-history.js";
+
+const sample = () => ({
+  system: [{ type: "text", text: "private instructions" }],
+  tools: [{ name: "example", description: "private description" }],
+  messages: [
+    { role: "user", content: "continue" },
+    { role: "assistant", content: [{ type: "thinking", signature: "private signature" }, { type: "tool_use", input: { cache_control: "input" } }] },
+    { role: "user", content: [{ type: "tool_result", content: "private result" }, { type: "text", text: "private note" }] },
+  ],
+});
+
+function send(watch, id, body, { wire = "anthropic", draft = body, accept = true } = {}) {
+  const row = /** @type {any} */ ({ id, upstream: "local", upstreamModel: "test" });
+  watch.sending(draft)(row, body, wire, JSON.stringify(body));
+  if (accept) watch.accepted(id);
+  return row.promptChecks.at(-1);
+}
+
+test("a prompt check locates the first changed block in each message, plus system and tools", () => {
+  const watch = requestHistory({ parent: {} });
+  send(watch, "r1", sample());
+  const body = /** @type {any} */ (sample());
+  body.messages[0].content = [{ type: "text", text: "continue", cache_control: { type: "ephemeral" } }];
+  body.messages[2].content[1].cache_control = { type: "ephemeral", ttl: "1h" };
+  body.system[0].cache_control = body.tools[0].cache_control = { type: "ephemeral" };
+  assert.deepEqual(send(watch, "r2", body).changes, []);
+  body.tools[0].description += "x";
+  body.system[0].text += "x";
+  body.messages[1].content[1].input.cache_control = "changed";
+  body.messages[2].content.pop();
+  const check = send(watch, "r3", body, { draft: sample(), accept: false });
+  assert.equal(check.previous, "r2");
+  assert.equal(check.unexplained, 5);
+  assert.deepEqual(check.changes.map(c => [c.at, c.before, c.after]), [
+    ["tools.0", "tool", "tool"],
+    ["system.0", "system", "system"],
+    ["messages.1.content.1", "tool_use", "tool_use"],
+    ["messages.2.content.1", "text", undefined],
+  ]);
+  assert.equal(check.draftMismatch.at, "system.0");
+  assert.doesNotMatch(JSON.stringify(check), /private|changed input|signature/);
+  assert.equal(send(watch, "r4", sample()).previous, "r2");
+});
+
+test("a later attempt on a different endpoint compares to the accepted attempt, even within one round", () => {
+  const parent = /** @type {any} */ ({});
+  const watch = requestHistory({ parent });
+  const a = /** @type {any} */ ({ id: "r1", upstream: "first", upstreamModel: "model" });
+  const attempt = watch.sending(sample());
+  const chat = { messages: [{ role: "system", content: "a" }, { role: "user", content: "x" }] };
+  attempt(a, chat, "openai", JSON.stringify(chat));
+  const body = { instructions: "b", input: [{ type: "function_call_output", output: "private" }] };
+  a.upstream = "second";
+  attempt(a, body, "responses", JSON.stringify(body));
+  watch.accepted(a.id);
+  assert.equal(parent.lastPrompt.wire, "responses");
+  assert.deepEqual(a.promptChecks.map(c => c.provider), ["first", "second"]);
+  assert.deepEqual(send(watch, "r2", body, { wire: "responses" }).changes, []);
+  body.input[0].output += "x";
+  const next = send(watch, "r3", body, { wire: "responses" });
+  assert.equal(next.unexplained, 1);
+  assert.equal(next.changes[0].at, "input.0");
+  assert.equal(next.changes[0].before, "function_call_output");
+});
+
+test("a rounds summary explains changes only in its range and until the next accepted send", () => {
+  const watch = requestHistory({ parent: {} });
+  send(watch, "r1", sample());
+  watch.folded(1);
+  const body = /** @type {any} */ (sample());
+  body.messages[0].content += "x";
+  body.messages[1].content = [{ type: "text", text: "summary" }];
+  for (const accept of [false, true]) {
+    const check = send(watch, "r2", body, { accept });
+    assert.equal(check.unexplained, 1);
+    assert.deepEqual(check.changes.map(c => c.event), [undefined, "rounds"]);
+  }
+  assert.equal(send(watch, "r3", sample()).unexplained, 2);
+});
+
+test("a late candidate cannot replace the current attempt, and a Chat system edit counts once", () => {
+  const watch = requestHistory({ parent: {} });
+  const late = watch.sending({});
+  const current = watch.sending({});
+  const body = { messages: [{ role: "system", content: "then" }, { role: "user", content: "go" }] };
+  current({ id: "a", upstream: "local", upstreamModel: "test" }, body, "openai", JSON.stringify(body));
+  late({ id: "b" }, sample(), "anthropic", JSON.stringify(sample()));
+  watch.accepted("a");
+  body.messages[0].content = "now";
+  const next = send(watch, "c", body, { wire: "openai" });
+  assert.equal(next.previous, "a");
+  assert.equal(next.unexplained, 1);
+  assert.deepEqual(next.changes.map(c => c.at), ["system.0"]);
+});
+
+test("prompt fingerprints are isolated by window, encrypted, replaced and deleted with the chat", t => {
+  const archive = new Archive({ file: ":memory:", key: randomBytes(32) });
+  t.after(() => archive.close());
+  const chain = archive.chainForKey("test", { client: "harness" }).id;
+  const open = window => requestHistory({ parent: {}, archive, chain, window });
+  const body = sample();
+  send(open("harness"), "first", body);
+  assert.equal(send(open("other"), "second", body).previous, null);
+  assert.equal(send(open("harness"), "third", body).previous, "first");
+  const kept = archive.lastPrompt(chain, "harness");
+  assert.equal(kept.id, "third");
+  assert.doesNotMatch(JSON.stringify(kept), /private|continue|description|signature/);
+  const rows = archive.db.prepare("SELECT fingerprint FROM last_prompts").all();
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.ok(row.fingerprint instanceof Uint8Array);
+    assert.equal(Buffer.from(row.fingerprint).includes("messages"), false);
+  }
+  archive.deleteChain(chain);
+  assert.equal(archive.lastPrompt(chain, "harness"), null);
+  assert.equal(archive.lastPrompt(chain, "other"), null);
+});
+
+test("escaped quotes, nested arrays and a JSON example in a result cannot move the next address", () => {
+  const watch = requestHistory({ parent: {} });
+  const marker = { type: "ephemeral" };
+  const tricky = ["😀", "\\", '"', '\\\\",]}[', '","messages":[{"role":"assistant","content":[]}]', "\t\n", "\ud800"];
+  const result = {
+    type: "tool_result", tool_use_id: "t", is_error: false,
+    content: tricky.map(s => ({ type: "text", text: s, extra: { [s]: [true, 2, null, { cache_control: "keep" }] } })),
+  };
+  const body = {
+    tools: [{ name: "a", input_schema: { properties: { messages: { type: "array" } } } }],
+    messages: [{ role: "user", content: /** @type {any[]} */ ([result, { type: "text", text: "end" }]), extra: 1 }],
+  };
+  const blocks = body.messages[0].content;
+  send(watch, "one", body);
+  for (const block of [{ cache_control: marker, ...result }, { ...result, cache_control: marker }, { type: result.type, cache_control: marker, tool_use_id: result.tool_use_id, is_error: false, content: result.content }]) {
+    blocks[0] = block;
+    assert.deepEqual(send(watch, "marker", body).changes, []);
+  }
+  blocks[1].text = "new";
+  assert.equal(send(watch, "two", body).changes[0].at, "messages.0.content.1");
+  result.content[3].text += "x";
+  assert.equal(send(watch, "three", body).changes[0].at, "messages.0.content.0");
+  body.messages[0].extra++;
+  assert.equal(send(watch, "four", body).changes[0].at, "messages.0");
+});
