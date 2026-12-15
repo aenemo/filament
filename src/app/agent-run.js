@@ -304,15 +304,24 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
    * The person's words the agent took into its running turn (HarnessV3-ACP AC3-1), for the archive: after the round
    * open then, and after the raw messages Claude had sent by then. `images`: the pictures that went with them
    * (HarnessV4_Tasks C22).
-   * @type {{ round: number, at: number, text: string, images?: import("../services/runs.js").SteerImage[] }[]}
+   * @type {{ round: number, at: number, text: string, filament: boolean, images?: import("../services/runs.js").SteerImage[] }[]}
    */
   const steers = [];
+  const filamentBlocks = new WeakSet();
   /**
    * A steer's blocks in the archive: its pictures, then its words, as the page builds a message of its own — so the
    * user turn they make ends with the words, by which the next prompt counts it as seen (`seenWithin`).
    * @param {(typeof steers)[number]} s
    */
-  const steerBlocks = (s) => [...(s.images || []).map((p) => imageBlock(p.mediaType, p.data)), ...(s.text || !s.images?.length ? [{ type: "text", text: s.text }] : [])];
+  const steerBlocks = (s) => {
+    const blocks = (s.images || []).map(p => imageBlock(p.mediaType, p.data));
+    if (s.text || !blocks.length) {
+      const words = { type: "text", text: s.text };
+      if (s.filament) filamentBlocks.add(words);
+      return [...blocks, words];
+    }
+    return blocks;
+  };
   /** The turn's sub-agents, each by the call that launched it and by its session, where it has both (`sessionOfCall`). */
   /** @type {Map<string, Sub>} */
   const subs = new Map();
@@ -1541,10 +1550,10 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
   /**
    * Words the agent took while its turn ran, kept where it took them (`at`, the place in its own conversation), with the
    * pictures that went with them.
-   * @param {string} text @param {import("../services/runs.js").SteerImage[]} [images] @param {number} [at]
+   * @param {string} text @param {import("../services/runs.js").SteerImage[]} [images] @param {number} [at] @param {boolean} [filament]
    */
-  const took = (text, images = [], at = rawThread.length) => {
-    steers.push({ round, at, text: String(text), ...(images.length ? { images } : {}) });
+  const took = (text, images = [], at = rawThread.length, filament = false) => {
+    steers.push({ round, at, filament, text: String(text), ...(images.length ? { images } : {}) });
     steeredFrom = lastItem;
   };
 
@@ -1686,12 +1695,15 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
      * A later prompt of the same turn goes to the agent (AC6-1, AC6-4): Filament's words, which the archive keeps where
      * the agent took them, as it keeps the person's, and the turn is the agent's again. Its turn had ended on its reply:
      * `woke` marks the round, so a settled turn's page shows that reply outside the work (the owner's of 11-05).
-     * @param {string} text
+     * @param {string} text @param {{ filament: string[], person: string[] }} [mixed]
      */
-    prompted(text) {
+    prompted(text, mixed) {
       if (closing) return;
       readyAt = now();
-      took(text);
+      if (mixed) {
+        for (const words of mixed.filament) took(words, [], undefined, true);
+        for (const words of mixed.person) took(words);
+      } else took(text, [], undefined, true);
       anew = true;
       go("planning", "Filament's words to the agent", { woke: true });
     },
@@ -1809,11 +1821,11 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
      * The person's words the agent took into its running turn (AC3-1): the archive keeps them where it took them, with
      * the pictures that went with them (HarnessV4_Tasks C22). Words queued at the agent that ran as its next prompt,
      * its turn having ended first (`after`), woke it as Filament's next prompt does: its reply ended there.
-     * @param {string} text @param {import("../services/runs.js").SteerImage[]} [images] @param {boolean} [after]
+     * @param {string} text @param {import("../services/runs.js").SteerImage[]} [images] @param {boolean} [after] @param {boolean} [filament]
      */
-    steered(text, images = [], after = false) {
+    steered(text, images = [], after = false, filament = false) {
       if (closing) return;
-      took(text, images);
+      took(text, images, undefined, filament);
       if (after) go("planning", "words queued at the agent ran as its next prompt", { woke: true });
       else if (state === "waiting") go("planning", "Filament's words to the agent");
     },
@@ -1825,7 +1837,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     hooked(text, call) {
       if (closing) return;
       const i = call ? rawThread.findIndex((m) => m.role === "assistant" && m.content.some((/** @type {any} */ b) => b?.type === "tool_use" && String(b.id) === call)) : -1;
-      took(text, [], i >= 0 ? i + 1 : rawThread.length);
+      took(text, [], i >= 0 ? i + 1 : rawThread.length, true);
     },
     /** The agent's newest model call of its own, its prompt as counted; null where it counted none by itself. */
     lastModelCall: () => lastModelCall,
@@ -1908,7 +1920,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
      * its context leave Filament's copy of the chat (`compacted`, `left`; app/sessions/agent-copy.js), and the marks of
      * its newest messages in Claude's own conversation (`ends`, `keptMarks`), which place what a compaction after the
      * turn keeps whole of it (sessions/compactor.js `own`).
-     * @returns {{ work: any[], final: any[], commandEnds?: import("../core/tool-vocab.js").CommandEnd[],
+     * @returns {{ work: any[], final: any[], filamentWork?: number[], commandEnds?: import("../core/tool-vocab.js").CommandEnd[],
      *   compacted: { summary: string, cutAfter: string | null, earlier?: string[], manual: boolean, before: number, after: number, ms: number } | null,
      *   left: "partial" | "unsaid" | null, ends: import("../core/kept-marks.js").KeptMarks }}
      */
@@ -1922,8 +1934,20 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       // (`unsaid`: Codex, Cursor).
       const own = ownCompactions.findLast((c) => c.summary && !c.partial) || null;
       const newest = ownCompactions.at(-1) || null;
+      // Count from the end so a fold or a summary can take the earlier rounds without shifting these marks.
+      const filamentWork = [];
+      if (steers.some(s => s.filament)) {
+        let at = 0;
+        for (const m of msgs.toReversed()) if (m.role === "user") {
+          for (const b of m.content.toReversed()) if (b.type === "text") {
+            if (filamentBlocks.has(b)) filamentWork.push(at);
+            at++;
+          }
+        }
+      }
       return {
         work: closed ? msgs.slice(0, -1) : msgs,
+        ...(filamentWork.length ? { filamentWork } : {}),
         ...(commandEnds.length ? { commandEnds: commandEnds.slice() } : {}),
         final: closed ? last.content : [],
         compacted: own ? { summary: own.summary, cutAfter: own.cutAfter, ...(own.earlier ? { earlier: own.earlier } : {}), manual: own.manual, before: own.before, after: own.after, ms: own.ms } : null,

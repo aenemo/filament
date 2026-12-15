@@ -3206,7 +3206,11 @@ each step. A request with tools of its own is never sent again: its tools are it
    After compaction it repeats only changes missing from the briefing the agent holds. Copilot gets the
    current briefing again. Agents whose compaction behavior remains unmeasured keep Git status in
    their briefing and continue to rely on recall and briefing renewal for new memories.
-   Codex keeps your messages through compaction. If it compacts before reading the developer message,
+   Codex keeps your messages through compaction. Filament sends wake notices, reports and follow-up
+   instructions as developer messages. When only Filament has something to say, it can start a turn
+   with no user input. A notice during a running turn can leave an empty message in Codex.
+   When replaying older history, Filament preserves messages with no recorded author as yours.
+   If Codex compacts before reading the developer message,
    Filament repeats that message during the same turn. An agent's own command (`/compact`) goes as you
    typed it. The request's record says what the session was given.
 6. *Offers the memory tools* to the model: `filament_memory_search`, `_grep`, `_load`, `_sessions`, `_remember`,

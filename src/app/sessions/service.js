@@ -58,7 +58,7 @@ import { memoryToolDefs } from "../memory-tools.js";
 import { Archive, apartTurn, isRetired } from "../../services/memory/archive.js";
 import { projectIdOf, projectNameOf } from "../../core/project-id.js";
 import { projectFolderOf, repositoryFolderOf } from "../../services/project-folder.js";
-import { compose, DEFAULT_WINDOW } from "./compose.js";
+import { compose, DEFAULT_WINDOW, personBlocksOf } from "./compose.js";
 import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, copyTurns, copyWindow, earlierOf, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownWriter, sessionsWentOn, summaryTranscript, usableWindow } from "./compaction.js";
 import { ownCompactionRow } from "./agent-copy.js";
 import { ASSUMED_WINDOW, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, sameRouteModel } from "./compactor.js";
@@ -3788,6 +3788,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     checkSend();
     let content = recovering ? [{ type: "text", text: recoveryLine(recovering) }] : resuming ? [{ type: "text", text: RESUME_LINE }] : owedMove && standing ? moveContent(owedMove, standing.to) : lapsing ? [] : waking ? wakeWords.map((text) => ({ type: "text", text })) : driving ? [{ type: "text", text: goalRoundLine(driving.round + 1, driving.cap) }] : contentBlocks(input?.content);
     if (!content) throw refusal(400, "content is required: a string, or a list of content blocks");
+    /** @type {import("../../core/wire/flatten.js").PersonBlocks | null} */
+    let carriedWords = owedMove?.carrying?.length
+      ? { start: owedMove.sameEngine ? 0 : 1, end: content.length, skip: relayedWords(STEERING_HEAD, [""]).length }
+      : null;
     // A command read as the turn reads one below (`typedCommand`), whichever engine answers: refused before anything moves.
     if (!commands) {
       const said = personTextAt({ messages: [{ role: "user", content }] }, 0);
@@ -3967,11 +3971,16 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         const last = all.length ? all[all.length - 1] : null;
         const cut = !!last && cutOffBefore(last, bootAt);
         if (!last || last.final || !(cut || last.meta?.failed)) throw refusal(409, NOTHING_TO_RESUME);
-        if (!cut && !last.work?.length) content = [...messageBlocks(last.user), { type: "text", text: RESUME_LINE }];
+        if (!cut && !last.work?.length) {
+          const blocks = messageBlocks(last.user);
+          carriedWords = personBlocksOf(last) || (TURN_BY[byOfTurn(last)].person ? { start: 0, end: blocks.length } : null);
+          content = [...blocks, { type: "text", text: RESUME_LINE }];
+        }
       }
       // A turn of Filament's own while the plan its agent offered still waits on its card (the owner's of 11-10): the agent
       // is told so, ahead of Filament's line — which still ends the message, where its readers find it.
-      if (!who.person && planOfferWaits(all, bySince())) content = [{ type: "text", text: PLAN_OFFER_WAITS }, ...content];
+      const planWaits = !who.person && planOfferWaits(all, bySince());
+      if (planWaits) content = [{ type: "text", text: PLAN_OFFER_WAITS }, ...content];
       const completed = all.filter((t) => t.finished && !t.meta?.command && !t.meta?.rewound);
       // The history the model reads: the finished turns, those that failed after doing work (HarnessV3-FailurePoints
       // §6 item 1), and those a restart cut off before their reply (2b-C D8).
@@ -4394,6 +4403,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const carried = [...queued, ...framed].filter((d) => Number.isInteger(d.exchange)).map((d) => ({ agentId: d.from, exchange: Number(d.exchange), kind: d.kind }));
       // A turn that goes on after its failed try ends its composition with the try's message as the archive keeps it —
       // what came with it then included —, whose key the row is found by.
+      const ahead = reports.length + Number(planWaits);
+      const personBlocks = goingOn ? personBlocksOf(newest) : carriedWords
+        ? { ...carriedWords, start: ahead + carriedWords.start, end: ahead + carriedWords.end }
+        : who.person && ahead ? { start: ahead, end: ahead + content.length } : null;
       const newUser = goingOn ? { role: "user", content: newest.user.content } : { role: "user", content: reports.length ? [...reports.map((text) => ({ type: "text", text })), ...content] : content };
       // This message again, after the turn it began failed or was cut off: the history holds that try, then the
       // message, and the chat one turn — the try's, in whose row the new one goes on (the archive's `beginTurn`, by
@@ -5003,6 +5016,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         ...(threading ? { brief: true } : {}),
         // Who began it, where it is not the person (core/turn-by.js): the turn it begins keeps it (the archive's `by`).
         ...(who.person ? {} : { by }),
+        ...(personBlocks ? { personBlocks } : {}),
         ...(goalStarts ? {
           goalRoundProblem: (goal, drive) => roundProblem(goal, {
             role: "user", content: [{ type: "text", text: goalRoundLine(drive.round + 1, drive.cap) }],

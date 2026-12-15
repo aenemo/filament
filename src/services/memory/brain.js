@@ -911,10 +911,10 @@ export function applyUserBlock(body, index, text, kind = "turn", before = null) 
  * system prompt's (briefing, goal) and the newest message's (recall, a session the person loaded). The
  * request is left with none, on any message: an agent is no model Filament sends the request to — what it is given
  * goes through its own channels, and the history it is seeded from is the person's words.
- * @param {string} format @param {any} body
+ * @param {string} format @param {any} body @param {number} [originalBlocks]  original blocks before any added memory
  * @returns {{ system: { kind: string, text: string }[], newest: { kind: string, text: string }[] }}
  */
-export function liftMemoryBlocks(format, body) {
+export function liftMemoryBlocks(format, body, originalBlocks = 0) {
   const one = new RegExp(`\\n*<${MEMORY_TAG}\\b(?:\\s+kind="([^"]*)")?[^>]*>\\n?([\\s\\S]*?)\\n?</${MEMORY_TAG}>\\n*`, "g");
   /** The text without its blocks, and the blocks. @param {string} s */
   const lift = (s) => {
@@ -957,7 +957,10 @@ export function liftMemoryBlocks(format, body) {
   msgs.forEach((m, i) => {
     if (!m || m.content == null) return;
     const sys = m.role === "system" || m.role === "developer";
-    m.content = strip(m.content, sys ? system : i === last && m.role === "user" ? newest : null);
+    // Quoted memory markup in a report must not move the person's words across the recorded boundary.
+    if (originalBlocks && i === last && m.role === "user" && Array.isArray(m.content))
+      m.content = [...m.content.slice(0, originalBlocks), ...strip(m.content.slice(originalBlocks), newest)];
+    else m.content = strip(m.content, sys ? system : i === last && m.role === "user" ? newest : null);
   });
   return { system, newest };
 }
@@ -2837,6 +2840,7 @@ export class MemoryBrain {
         brief: sit.brief === true,
         // Who began it where it is not the person (core/turn-by.js): none of theirs to quote.
         by: sit.by || null,
+        personBlocks: sit.personBlocks ?? null,
         // This request runs the turn until its record closes (HarnessV3-FailurePoints finding 3).
         running: true,
         // It came alongside its window's turn, or as a second send of a request of it that runs now — as alignHistory

@@ -13,6 +13,8 @@ description: Load it when the person asks what Filament remembers, why it did or
    short per-message block. Memories whose file is gone are held back. At compaction the native loop keeps the same
    briefing unless standing items or the dossier version changed. Git status goes with the first message at the start
    and after compaction. A coding agent holds one briefing until its instructions are replaced.
+   Codex retains your messages through compaction. Filament sends reports, wake notices and follow-up
+   instructions as developer messages. A notice sent while Codex works can leave an empty user message.
    Other open chats in scope get new rules and claims once, about 300 tokens per turn beside recall.
    Your rules come first. After compaction, changes missing from the agent's briefing come again.
    This works in the native loop, Codex, Claude Code, Antigravity and Copilot. Other agents keep using

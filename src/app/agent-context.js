@@ -361,7 +361,7 @@ function goneOf(kind) {
  * keeps them, never in native mode (`editsBlock`).
  * `hooksSaid`: what the plugins' session-start hooks said at the chat's start (hooks.js `startSaidOf`), standing after
  * the skills that name the plugins.
- * @param {{ format: string, body: any, graph: boolean, trailer?: boolean, edits?: boolean, role?: string | null, roleGone?: string | null,
+ * @param {{ format: string, body: any, originalBlocks?: number, graph: boolean, trailer?: boolean, edits?: boolean, role?: string | null, roleGone?: string | null,
  *   launch?: import("./agent/tools.js").LaunchOffer | null, parallel?: boolean, moved?: string | null, servers?: readonly Record<string, any>[] | null,
  *   skills?: { skills: readonly import("./agent/skills.js").Skill[], plugins: readonly import("./agent/skills.js").PluginSet[] } | null,
  *   instructions?: import("./agent/instructions.js").InstructionsBlock | null, work?: "main" | "part" | null, ask?: string | null, asks?: boolean, wakes?: string | null,
@@ -371,8 +371,8 @@ function goneOf(kind) {
  *   briefing?: string | null, briefingIdentity?: string | null, goal?: string | null, hooksSaid?: string }} o
  * @returns {AgentContext}
  */
-export function agentContext({ format, body, graph, trailer = false, edits = false, role = null, roleGone = null, launch = null, parallel = false, moved = null, servers = null, skills = null, instructions = null, own = null, work = null, ask = null, asks = false, wakes = null, ownArtifacts = null, care = false, environment = null, date = null, briefing = null, briefingIdentity = null, goal = null, hooksSaid = "" }) {
-  const lifted = liftMemoryBlocks(format, body);
+export function agentContext({ format, body, originalBlocks = 0, graph, trailer = false, edits = false, role = null, roleGone = null, launch = null, parallel = false, moved = null, servers = null, skills = null, instructions = null, own = null, work = null, ask = null, asks = false, wakes = null, ownArtifacts = null, care = false, environment = null, date = null, briefing = null, briefingIdentity = null, goal = null, hooksSaid = "" }) {
+  const lifted = liftMemoryBlocks(format, body, originalBlocks);
   /** @type {[string, string][]} */
   const inForce = [];
   for (const [kind, text] of /** @type {[string, string | null][]} */ ([[BRIEFING_BLOCK_KIND, briefing], [GOAL_BLOCK_KIND, goal]])) if (typeof text === "string") inForce.push([kind, text]);

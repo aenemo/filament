@@ -9,6 +9,7 @@
 import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { compose } from "../src/app/sessions/compose.js";
 import { mkdtempSync, mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -428,6 +429,48 @@ describe("Codex's fresh thread", () => {
     assert.ok(o.notes.includes("codex: seeded from Filament's archive (chat view): 1 turn(s), ~9 tokens, 2 older turn(s) dropped to fit the 123-token budget, as the thread's history"), o.notes.join("\n"));
   });
 
+  test("Codex seeds and catches up on mixed turns by author, counting the original turns once", async () => {
+    const make = (n, lines, meta = {}) => ({
+      n, turnId: n, meta, work: [],
+      user: { role: "user", content: lines.map(text => ({ type: "text", text })) },
+      final: { role: "assistant", content: "answer " + n },
+    });
+    const notice = "[Filament: the same line]";
+    const turns = [make(1, [notice], { by: "wake" }), make(2, ["one report", "another report", notice], { deliveries: 2 })];
+    const ask = async (chat, form, earlier) => {
+      const { body } = await compose({ turns: earlier, settings: {}, form, model: "m", newUser: { role: "user", content: "next" } });
+      await bridge.run({ upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: chat, headers: naming(0), onEvent: () => {} });
+    };
+    const roles = () => heard("thread/inject_items").at(-1).params.items.map((/** @type {any} */ i) => [i.role, i.content[0].text]);
+    const mixed = {
+      ...make(1, ["start"], { filamentWork: [1] }),
+      work: [{ role: "assistant", content: [{ type: "text", text: "working" }] },
+        { role: "user", content: [{ type: "text", text: "report" }, { type: "text", text: "check again" }] }],
+    };
+    await ask("authored-work", "plain", [mixed]);
+    assert.deepEqual(roles(), [["user", "start"], ["assistant", "working"], ["developer", "report"], ["user", "check again"], ["assistant", "answer 1"]]);
+    for (const form of ["plain", "fold"]) {
+      const chat = "authored-seed-" + form;
+      await ask(chat, form, turns);
+      assert.deepEqual(roles(), [
+        ["developer", notice], ["assistant", "answer 1"],
+        ["developer", "one report\n\nanother report"], ["user", notice], ["assistant", "answer 2"],
+      ]);
+      const more = [...turns, make(3, ["next"]), make(4, ["a job finished"], { by: "routine" }),
+        make(5, ["old report", "please continue", "resume the task"], { by: "resume", personBlocks: { start: 1, end: 2 } }),
+        make(6, ["switched", "prefix: use my change"], { by: "switch", personBlocks: { start: 1, end: 2, skip: 8 } })];
+      await ask(chat, form, more);
+      assert.deepEqual(roles(), [
+        ["developer", "a job finished"], ["assistant", "answer 4"],
+        ["developer", "old report\n\nresume the task"], ["user", "please continue"], ["assistant", "answer 5"],
+        ["developer", "switched"], ["user", "use my change"], ["assistant", "answer 6"],
+      ]);
+      const n = heard("thread/inject_items").length;
+      await ask(chat, form, [...more, make(7, ["next"])]);
+      assert.equal(heard("thread/inject_items").length, n, "no replay of a turn whose message was a developer item");
+    }
+  });
+
   // (fails before: yes — HarnessV4_Tasks A7: the thread's history was cut as the ACP seed was)
   test("a harness chat's history carries each tool call whole", async () => {
     await bridge.run({ upstream: up, modelId: "gpt-6-astra", format: "anthropic", body: bodyOf("two", TOOL_CHAT), conversationId: "whole-tools", headers: naming(0), onEvent: () => {} });
@@ -449,6 +492,15 @@ describe("Codex's fresh thread", () => {
     await bridge.run({ upstream: up, modelId: "gpt-6-astra", format: "anthropic", body: bodyOf("four", [...CHAT, { role: "user", content: "three" }]), conversationId: "stopped", headers: naming(0), onEvent: () => {} });
     assert.equal(heard("turn/start").length, starts + 1, "the stopped message never went out");
     assert.deepEqual(heard("thread/inject_items").at(-1).params.items.map((/** @type {any} */ i) => [i.role, i.content[0].text]), [["user", "three"]]);
+  });
+
+  test("a refused seed containing Filament's words never falls back to a user prompt", async () => {
+    const refusing = { ...up, id: "cx-refuses-history", acp: { ...up.acp, env: { ...up.acp.env, FAKE_CODEX_INJECT_FAIL: "1" } } };
+    const earlier = { turnId: 1, n: 1, meta: { by: "wake" }, user: { role: "user", content: "wake" }, work: [], final: { role: "assistant", content: "answer" } };
+    const { body } = await compose({ turns: [earlier], settings: {}, model: "m", newUser: { role: "user", content: "latest" } });
+    const starts = heard("turn/start").length;
+    await assert.rejects(bridge.run({ upstream: refusing, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: "refused-notice", headers: naming(0), onEvent: () => {} }), /refused the developer items/);
+    assert.equal(heard("turn/start").length, starts);
   });
 
   // (fails before: no — a guard the mutation pass asked for: a thread whose history Codex refused counted as having it,

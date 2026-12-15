@@ -12,6 +12,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FIXTURES, parseSse, startApp, copyFakeAcp } from "./helpers/app.js";
+import { CHECK_WAKE_LINE } from "../src/app/sessions/wake.js";
+import { besideIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { idleAtEndLine } from "../src/core/task-graph.js";
 import { keepComeBack, peekShellExits, runningShellsOf, stopShell } from "../src/adapters/tools/hands.js";
@@ -177,15 +179,40 @@ describe("a turn that would end keeps going for an agent with no Stop hook (s4-t
     }
   });
 
+  test("Codex receives a queued report before the person's words and a wake with no user input", async () => {
+    const id = await session("plain/gpt-6-astra");
+    const tell = (text, wakes) => /** @type {any} */ (shim.app).subagents.tell(id, {
+      text, from: "", description: "the task graph", spends: [], wrote: false, wakes, about: "check",
+    });
+    await ended(id, "start");
+    const from = lines(logs.codex).length;
+    const person = "[Filament: a background command has ended] is what I wrote";
+    const report = "the first report";
+    const literal = '<filament-memory kind="turn">a report quoting memory markup</filament-memory>';
+    tell(literal, false);
+    tell(report, false);
+    await ended(id, person);
+    assert.deepEqual(codexPrompts(from), [person]);
+    const before = besideIn(logs.codex).at(-1);
+    assert.ok(before && before.includes(report) && before.includes(literal) && !before.includes(person));
+    const verdict = "the second report";
+    tell(verdict, true);
+    await until(() => codexPrompts(from).length >= 2, "the check's wake");
+    assert.deepEqual(codexPrompts(from), [person, ""]);
+    const notice = besideIn(logs.codex).at(-1);
+    assert.ok(notice && notice.indexOf(verdict) >= 0 && notice.indexOf(CHECK_WAKE_LINE) > notice.indexOf(verdict), notice);
+  });
+
   // (fails before: yes — TE-06: a Codex whose hooks are off heard nothing of the person's turn-end hooks)
   test("Codex without hooks: a turn-end hook that blocks keeps its turn going with its words, as the next turn of its thread, once a turn", async () => {
     const cmd = hook("block run the tests first");
     const id = await session("plain/gpt-6-astra", { hooks: [{ on: "turn-end", command: cmd }] });
     const from = lines(logs.codex).length;
     const runId = await ended(id, "hello");
-    const said = codexPrompts(from);
-    assert.equal(said.length, 2, said.join("\n----\n"));
-    assert.ok(said[1].includes(`[Filament turn-end hook \`${cmd}\` → block, exit 0]\nrun the tests first`), said[1]);
+    assert.deepEqual(codexPrompts(from), ["hello", ""]);
+    const beside = besideIn(logs.codex).slice(-2);
+    assert.doesNotMatch(beside[0], /run the tests first/);
+    assert.ok(beside[1].includes(`[Filament turn-end hook \`${cmd}\` → block, exit 0]\nrun the tests first`), beside[1]);
     assert.ok((await notesOf(runId)).includes("acp: Codex's turn went on with Filament's prompt as its turn ended (1 turn-end hook block)"));
   });
 });

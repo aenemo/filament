@@ -1107,6 +1107,21 @@ describe("the person's words the agent took into its running turn (HarnessV3-ACP
     assert.deepEqual(final, [{ type: "text", text: "Tests pass." }]);
   });
 
+  test("the archive marks only Filament's words among steers and follow-up prompts, counting back from the end", async () => {
+    const t = make();
+    t.run.steered("same words");
+    t.run.steered("same words", [], false, true);
+    t.run.take({ type: "text", text: "Done.", itemId: "i1" });
+    t.run.prompted("job ended");
+    t.run.steered("then this");
+    t.run.take({ type: "text", text: "Done again.", itemId: "i2" });
+    await t.run.close({ status: "done" });
+    const { work, filamentWork } = t.run.archive();
+    assert.deepEqual(filamentWork, [1, 2]);
+    assert.deepEqual(work.map(said), ["user:same words|same words", "assistant:Done.", "user:job ended|then this"]);
+    assert.ok(!JSON.stringify(work).includes("filamentWork"));
+  });
+
   test("taken before the agent said anything, they come first; after a round's calls, with their results", async () => {
     const t = make();
     t.run.steered("short answers please");

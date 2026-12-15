@@ -55,6 +55,7 @@ import { isList } from "../../core/lists.js";
  *   for its prompt alone
  * @property {ContextBlock[]} standing
  * @property {ContextBlock[]} prompt
+ * @property {{ filament: string[], person: string }} [authored]  the prompt before its two authors' words are joined
  * @property {{ ids: string[], changes: (prior: string[], held: string[]) => { text: string, said: string[], record: () => void }, hook?: (text: string, mark: () => void) => void }} [memory]
  * @property {ContextBlock[]} [seeded]  the blocks for its prompt where that prompt opens a new session from Filament's
  *   copy of the chat (the bridge's seed), in place of `prompt`: what is said to a session that goes on may be untrue of
@@ -127,6 +128,8 @@ export const CONTEXT_HEAD =
   "Filament, the harness the person works with you through, keeps their memory, their skills and this session's task graph. What it gives this session follows: its memory blocks are background, leads to check before you act on them, save where a block says otherwise, and its context blocks are its instructions for this session. The person's messages are your instructions, over all of it. A sub-agent you start sees none of it: tell it what it needs.";
 /** The words ahead of a change to it. */
 export const UPDATE_HEAD = "Filament's context for this session changed since your last message:";
+const MESSAGE_HEAD = "Filament's message for this turn:";
+export const STEER_HEAD = "Filament's note during this turn:";
 /** The words ahead of a prompt's blocks where they go beside the prompt (`besidePrompt`). */
 export const PROMPT_HEAD = "Filament's context for the message that follows:";
 /** The words ahead of what went beside a prompt, said again in its turn (`besideAgain`). */
@@ -439,7 +442,9 @@ export function givenNote(who, g, channel = "", beside = "") {
         ? `${g.said.added.join(", ")} ${at}`
         : `${at}: ${[...g.said.added.map((id) => `${id} new or changed`), ...g.said.removed.map((id) => `${id} gone`)].join(", ")}`,
     );
-  if (g.recall) parts.push(`memory's ${g.recall.join(", ")} ${beside ? at : "after the person's words"}`);
+  if (g.recall?.includes("filament")) parts.push("Filament's message " + at);
+  const recall = g.recall?.filter(id => id !== "filament");
+  if (recall?.length) parts.push(`memory's ${recall.join(", ")} ${beside ? at : "after the person's words"}`);
   return `${who}: Filament's context — ${parts.join("; ")} (~${g.tokens} tokens)`;
 }
 
@@ -482,6 +487,14 @@ export const ahead = (words, text) => (words ? `${words}\n\n---\n${text}` : text
  * @param {ContextUpdate | null} update @param {ContextBlock[]} blocks
  */
 export const besidePrompt = (update, blocks) => [...(update ? [update.text] : []), ...(blocks.length ? [PROMPT_HEAD, ...blocks.map((b) => b.text.trim())] : [])].join("\n\n");
+
+/** @param {string} agent @param {AgentContext | null | undefined} context */
+export function authoredPrompt(agent, context) {
+  const parts = context?.authored;
+  if (agent !== "codex" || !parts) return null;
+  const block = parts.filament.length ? { id: "filament", text: [MESSAGE_HEAD, ...parts.filament].join("\n\n") } : null;
+  return { person: parts.person, block };
+}
 
 /**
  * What went beside a prompt, said again in its turn after a compaction that came before the agent read it: under a

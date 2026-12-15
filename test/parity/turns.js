@@ -17,7 +17,7 @@ import { IDLE_AT_END_MARK, REPORT_ASK } from "../../src/core/task-graph.js";
 import { DATE_MARK } from "../../src/core/date-words.js";
 import { FIXTURES } from "../helpers/app.js";
 import { until } from "../helpers/wait.js";
-import { scriptOf } from "../../src/core/parity/harness.js";
+import { judge, scriptOf } from "../../src/core/parity/harness.js";
 import { SUB_LOOP, brainSays, systemOf } from "./stage.js";
 
 /** @typedef {import("../../src/core/parity/harness.js").Probe} Probe */
@@ -603,7 +603,22 @@ export const probes = (stage) => (
     "TE-01": { step: "te-01", marker: "Its report:" },
     // Every agent takes an objection: by a hook of Filament's before its calls (k2), else at its ask (`#askRuled`); a run
     // that takes none fails the step, saying so.
-    "TE-02": { step: "te-02", marker: "(objection, arrived after your reply)" },
+    "TE-02": {
+      step: "te-02",
+      test: (seen, ctx) => {
+        const frame = "(objection, arrived after your reply)";
+        const words = "PARITY-TE02: no, keep the old name";
+        const split = ctx.agent === "codex";
+        if (split) {
+          const note = seen.find(o => o.developer && o.text?.includes(frame));
+          if (!note || note.text?.includes(words) || !seen.some(o => !o.developer && o.boundary === note.boundary && o.text === words))
+            return { met: false, why: "the objection needs its developer frame and the person's words alone on the same step" };
+        }
+        if (!ctx.item) throw new Error("missing objection contract");
+        const result = judge(ctx.item, { step: "te-02", every: split ? [words] : [frame, words] }, seen, ctx);
+        return { met: result.result === "met", why: result.why };
+      },
+    },
     "TE-03": { step: "te-03", marker: "now with Filament's envelope tool, or end your turn" },
     "TE-04": { step: "te-04", marker: "[Filament: commands you started in the background still run:" },
     "TE-05": { step: "te-05", marker: REPORT_ASK },

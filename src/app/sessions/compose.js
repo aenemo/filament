@@ -10,12 +10,22 @@
 // holds from one turn to the next (D8).
 import { countedHistory, contextRatio, createBlockWeights, DEFAULT_OUTPUT_TOKENS, estimateBodyTokens, replyHeadroom, THINKING_MIN } from "../../core/tokens.js";
 import { renderTurn, callsOf, shapePlan, statusResults, pointerResults, lineResults, dedupeResults, rawMessages, compactedShapeOf, answeredPause, withoutNote, VIEW_VERSION } from "./shapes.js";
+import { TURN_BY, byOfTurn } from "../../core/turn-by.js";
+import { AUTHORS, authoredParts } from "../../core/wire/flatten.js";
 import { ADAPTER_VERSION } from "../../core/turn-adapter.js";
 import { breather } from "../../core/breather.js";
 import { usableWindow, leadOf, summaryHead, copyWindow, cutTurn, madeDuring } from "./compaction.js";
 import { withLettersRecall, withRecall } from "./reattach.js";
 
 export const DEFAULT_WINDOW = 200000;
+
+/** Older turn records count the reports ahead of the person's words in deliveries. @param {any} t */
+export function personBlocksOf(t) {
+  if (t.meta?.personBlocks) return t.meta.personBlocks;
+  const start = Number(t.meta?.deliveries);
+  if (TURN_BY[byOfTurn(t)].person && start > 0 && Array.isArray(t.user?.content)) return { start, end: t.user.content.length };
+  return null;
+}
 
 /**
  * @typedef {{ n: number, turnId: number, shape: string, compacted: boolean, tokens: number, stubs: number, fallback?: string, adapted?: "translated" | "folded" }} TurnReport
@@ -182,6 +192,17 @@ export async function compose(args) {
     // A fold of the loop's in the turn's work keeps its letters' lines without the recall words: said to a reader that
     // has filament_recall (reattach.js `withLettersRecall`; the owner's of 11-09, D6).
     msgs = lettersSaid(msgs, args.recall !== false);
+    if (sends && t.meta?.filamentWork?.length) {
+      const marks = new Set(t.meta.filamentWork);
+      let at = 0;
+      for (let j = msgs.length - 1; j > 0; j--) {
+        const m = msgs[j];
+        if (m.role !== "user" || !Array.isArray(m.content)) continue;
+        const own = new Set();
+        for (let k = m.content.length - 1; k >= 0; k--) if (m.content[k]?.type === "text" && marks.has(at++)) own.add(k);
+        if (own.size) msgs[j] = { ...m, [AUTHORS]: authoredParts(m.content, false, own) };
+      }
+    }
     return { ...r, messages: msgs, tokens: estBody({ messages: msgs }), ids };
   };
   // Each turn's work is opened from the archive and weighed here, tens of thousands of messages in a long chat: the
@@ -204,6 +225,7 @@ export async function compose(args) {
   const stands = head && fromN - 1 >= from ? { from, to: fromN - 1 } : null;
   const headMsgs = lead ? summaryHead(lead, withRecall(head?.attached, args.recall === false ? null : stands) || null) : [];
   /** @param {any[]} msgs */
+  for (const m of headMsgs) if (m.role === "user") Object.assign(m, { [AUTHORS]: authoredParts(m.content, true) });
   const bodyOf = (msgs) => {
     const list = [...headMsgs, ...msgs, newUser];
     return {
@@ -224,9 +246,13 @@ export async function compose(args) {
       // opens without the developer's message — the reply that asked follows the asking turn's own work.
       const from = i > 0 && asked[i - 1] && r.kind === "raw" && rendered[i - 1].kind === "raw" ? 1 : 0;
       const to = asked[i] && r.kind === "raw" && rendered[i + 1]?.kind === "raw" ? r.messages.length - 1 : r.messages.length;
-      for (const m of r.messages.slice(from, to)) {
-        history.push(m);
-        turnOf.push(inWindow[i].n);
+      const t = inWindow[i];
+      for (let j = from; j < to; j++) {
+        const m = r.messages[j];
+        // A fold joins the report blocks with the person's words. Read their boundary on the original message.
+        const authored = !j && m.role === "user" ? authoredParts(r.kind === "raw" ? m.content : t.user.content, !TURN_BY[byOfTurn(t)].person || !!t.meta?.refused, t.meta?.refused ? null : personBlocksOf(t)) : undefined;
+        history.push(authored ? { ...m, [AUTHORS]: authored } : m);
+        turnOf.push(t.n);
       }
     });
     if (results === "dedupe-to-tail") {

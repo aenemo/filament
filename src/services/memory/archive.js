@@ -3729,9 +3729,9 @@ export class Archive {
    * @param {string} chainId
    * @param {{ requestId?: string | null, model?: string | null, upstream?: string | null, client?: string | null, window?: string | null,
    *   format?: string | null, engine?: any, userMessage: any, command?: boolean, startedAt?: number | null, own?: any, running?: boolean,
-   *   alongside?: boolean, joinsRunning?: boolean, send?: string | null, apart?: string | null, brief?: boolean, by?: string | null }} o
+   *   alongside?: boolean, joinsRunning?: boolean, send?: string | null, apart?: string | null, brief?: boolean, by?: string | null, personBlocks?: import("../../core/wire/flatten.js").PersonBlocks | null }} o
    */
-  beginTurn(chainId, { requestId = null, model = null, upstream = null, client = null, window = null, format = null, engine = null, userMessage, command = false, startedAt = null, own = null, running = false, alongside = false, joinsRunning = false, send = null, apart = null, brief = false, by = null }) {
+  beginTurn(chainId, { requestId = null, model = null, upstream = null, client = null, window = null, format = null, engine = null, userMessage, command = false, startedAt = null, own = null, running = false, alongside = false, joinsRunning = false, send = null, apart = null, brief = false, by = null, personBlocks = null }) {
     if (userMessage === undefined) throw new Error("Archive: beginTurn needs a userMessage");
     return this.#tx(() => {
       const t = this.now();
@@ -3789,6 +3789,7 @@ export class Archive {
       if (apart) meta.apart = String(apart);
       if (brief) meta.brief = true;
       if (by) meta.by = String(by);
+      if (personBlocks) meta.personBlocks = personBlocks;
       const r = this.#q(
         "INSERT INTO turns (chain_id, n, started_at, request_ids_json, model, upstream, user_hash, work_json, input_chars, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)",
       ).run(

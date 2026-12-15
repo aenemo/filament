@@ -261,6 +261,7 @@ export const dispatch = (agentTurn) => async (ctx, deps) => {
         unattended: ctx.pre?.api === "session" && ctx.pre?.unattended === true,
         // Who began it, where not the person (core/turn-by.js).
         by: ctx.pre?.api === "session" ? ctx.pre.by ?? null : null,
+        personBlocks: ctx.pre?.api === "session" ? ctx.pre.personBlocks ?? null : null,
         // What the agent the session moved to is handed with its first prompt (sessions/reattach.js `handoverFor`).
         handover: transfer ? transfer.handover : ctx.pre?.api === "session" ? ctx.pre.handover ?? null : null,
         session: ctx.pre?.api === "session",

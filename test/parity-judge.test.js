@@ -13,6 +13,7 @@ import { BIG_ANSWER_TEXT, DOTTED, LONG_WORDS_TEXT, PLANTED_TOOLS } from "./fixtu
 import { resultRef } from "../src/app/sessions/shapes.js";
 import { fitAnswer, partOf } from "../src/core/result-fit.js";
 import { probes as startProbes } from "./parity/start.js";
+import { probes as turnProbes } from "./parity/turns.js";
 import { probes as midturnProbes } from "./parity/midturn.js";
 import { CALL_SCALE } from "./parity/stage.js";
 import { QUIET_MARK } from "../src/core/quiet.js";
@@ -27,6 +28,18 @@ const codex = traitsOf("codex");
 /** A record no probe saw load a server's tools up front for its entry. @param {any} r @returns {any} */
 const marks = (r) => ({ ...r, traits: { ...r?.traits, "tools.upfrontByConfig": undefined } });
 const item = (/** @type {string} */ id) => /** @type {import("../src/core/parity/contract.js").ContractItem} */ (CONTRACT.find((i) => i.id === id));
+
+test("TE-02 needs both the developer frame and the unwrapped objection on Codex", () => {
+  const probe = turnProbes(/** @type {any} */ ({}))["TE-02"];
+  const note = { step: "te-02", boundary: "steer", text: "(objection, arrived after your reply)", developer: true };
+  const words = { step: "te-02", boundary: "steer", text: "PARITY-TE02: no, keep the old name" };
+  const check = (/** @type {any[]} */ seen) => judge(item("TE-02"), probe, seen, { agent: "codex", record: codex }).result;
+  assert.equal(check([note, words]), "met");
+  assert.equal(check([note]), "not met");
+  assert.equal(check([words]), "not met");
+  assert.equal(check([note, { ...words, text: note.text + " " + words.text }]), "not met");
+  assert.equal(check([{ ...note, text: note.text + " " + words.text }, words]), "not met");
+});
 
 // (fails before: yes — Grok Build, Copilot CLI and GLM Agent had no row: nothing scored what their probed records make
 // Filament do)
@@ -54,6 +67,11 @@ test("each agent's program reads a boundary as its traits say, and an unprobed o
   // Codex: a steer reads as the person's; it calls Filament's hooks as a tool of its MCP server, and each hook's words
   // reach its model where a probe saw them do so — none at the person's prompt, where Filament gives it no hook.
   assert.equal(readingOf("steer", { native: false, record: codex }).framing, "person");
+  for (const boundary of /** @type {const} */ (["steer", "turn-end"])) {
+    const who = { native: false, record: codex, words: { text: "plain words", at: 0 } };
+    assert.equal(readingOf(boundary, who).framing, "person");
+    assert.equal(readingOf(boundary, { ...who, developer: true }).framing, "filament");
+  }
   assert.deepEqual(readingOf("hook", { native: false, record: codex, event: "PostToolUse" }), { channel: "hook-context", framing: "filament", reaches: true });
   assert.deepEqual(readingOf("hook", { native: false, record: codex, event: "Stop" }), { channel: "turn-end", framing: "filament", reaches: true });
   assert.match(String(readingOf("hook", { native: false, record: codex, event: "UserPromptSubmit" }).why), /^no probe saw codex@\S+ give its model what its UserPromptSubmit hook said/);

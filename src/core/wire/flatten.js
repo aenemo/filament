@@ -62,6 +62,28 @@ export const answersCallsOnly = (content) =>
   content.some((b) => b?.type === "tool_result") &&
   content.every((b) => b?.type === "tool_result" || isEffortMark(b) || (b?.type === "text" && !stripReminders(b.text).text) || (typeof b === "string" && !stripReminders(b).text));
 
+// Only the session can mark a message. The mark survives object spreads but never crosses a JSON wire.
+export const AUTHORS = Symbol("authors");
+
+/** @typedef {{ start: number, end: number, skip?: number }} PersonBlocks  the person's range and any relay prefix on each text block */
+/**
+ * The author comes from the session, never from what a message says.
+ * @param {any} content @param {boolean} own @param {PersonBlocks | Set<number> | null} [parts]
+ */
+export function authoredParts(content, own, parts = null) {
+  if (!own && !parts) return undefined;
+  const blocks = Array.isArray(content) ? content : [content];
+  const filament = [];
+  const person = [];
+  for (const [i, b] of blocks.entries()) {
+    const theirs = parts instanceof Set ? !parts.has(i) : parts && i >= parts.start && i < parts.end;
+    if (!theirs) filament.push(stripReminders(textOf([b])).text);
+    else if (!(parts instanceof Set) && parts?.skip && b.type === "text") person.push(b.text.slice(parts.skip));
+    else person.push(b);
+  }
+  return { filament: filament.filter(Boolean), person: stripReminders(wholeTextOf(person)).text };
+}
+
 /** Whether a flattened message is a turn of the person's: a user message, not one that only answers tool calls. */
 export const isUserTurn = (/** @type {{ role: string, toolResults?: boolean }} */ m) => m.role === "user" && !m.toolResults;
 
@@ -69,7 +91,7 @@ export const isUserTurn = (/** @type {{ role: string, toolResults?: boolean }} *
 // calls is marked `toolResults` (no turn of the person's: `isUserTurn`), as is what a Responses client's tools returned
 // beside their outputs (`carriesReturned`). `whole`: every call with its whole input, every result whole — where an
 // answer made only of calls is otherwise named by its tools alone.
-export function flattenMessages(format, body, { whole = false } = {}) {
+export function flattenMessages(format, body, { whole = false, authors = false } = {}) {
   const textOf = whole ? wholeTextOf : cutTextOf;
   const out = [];
   if (format === "anthropic") {
@@ -86,7 +108,7 @@ export function flattenMessages(format, body, { whole = false } = {}) {
       }
       if (m.role !== "assistant") {
         const sr = stripReminders(text);
-        out.push({ role: "user", text: sr.text, reminders: sr.removed, ...(answersCallsOnly(m.content) ? { toolResults: true } : {}) });
+        out.push({ role: "user", text: sr.text, reminders: sr.removed, ...(authors && m[AUTHORS] ? { authored: m[AUTHORS] } : {}), ...(answersCallsOnly(m.content) ? { toolResults: true } : {}) });
         continue;
       }
       out.push({ role: "assistant", text });

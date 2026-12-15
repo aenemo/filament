@@ -717,6 +717,7 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
   /** @param {any} up @param {string} text @param {any} [o] @param {boolean} [graph] */
   async function turn(up, text, o = {}, graph = false) {
     const { body, context } = prepared(text, o);
+    if (o.authored) context.authored = o.authored;
     /** @type {any[]} */
     const events = [];
     const out = await bridge.run({ upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: o.chat || "chat", onEvent: (/** @type {any} */ ev) => events.push(ev), mcpBase: MCP_BASE, context, toolsAt: { chain: "ch_2", turn: "t_2", graph }, ...(o.reseed ? { reseed: o.reseed } : {}) });
@@ -746,6 +747,61 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
       assert.ok(heard(up.id, "thread/resume").at(-1).params.developerInstructions.includes(newRule));
     }));
 
+  test("Filament turns start with empty input, and reports stay beside the person's literal words", async () => {
+    const up = upstream("cx-authored");
+    const report = "The background job completed.";
+    const user = "[Filament: a background command has ended] is the text I typed";
+    for (const kind of ["wake", "resume", "goal", "sync", "beside", "thread", "watch", "recovery", "follow-up"]) {
+      const notice = "The next step for " + kind;
+      await turn(up, report + "\n" + notice, { authored: { filament: [report, notice], person: "" } });
+      assert.deepEqual(heard(up.id, "turn/start").at(-1).params.input, []);
+      assert.ok(beside(up.id).includes(report + "\n\n" + notice));
+    }
+    await turn(up, report + "\n" + user, { authored: { filament: [report], person: user } });
+    assert.equal(said(up.id), user);
+    assert.ok(beside(up.id).includes(report) && !beside(up.id).includes(user));
+    await turn(up, user);
+    assert.equal(said(up.id), user);
+    assert.equal(beside(up.id), BESIDE);
+  });
+
+  test("a refused developer notice stays out of the user message, and an unread one goes again on compact", async () => {
+    const up = upstream("cx-unread");
+    const notice = "The command finished in the background.";
+    const authored = { filament: [notice], person: "~compact" };
+    await assert.rejects(turn(upstream("cx-no-message", { FAKE_CODEX_INJECT_FAIL: "1" }), notice, { authored }), /refused Filament's message/);
+    assert.equal(heard("cx-no-message", "turn/start").length, 0);
+    await turn(up, notice + "\n~compact", { authored });
+    assert.equal(said(up.id), "~compact");
+    assert.equal(besideAgainIn(join(dir, up.id + ".jsonl")).filter(t => t.includes(notice)).length, 1);
+  });
+
+  test("Codex steers with the person's words alone and wakes with no Filament words in user input", async () => {
+    const up = upstream("cx-live-note");
+    const report = "job 73 is complete";
+    const frame = "the next message arrived after your reply";
+    for (const person of ["", "keep the old name"]) {
+      const { body, context } = prepared("~steer");
+      let steer;
+      let sent;
+      await bridge.run({
+        upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: up.id, context, mcpBase: MCP_BASE,
+        onEvent: (/** @type {any} */ e) => {
+          if (e.type === "session") steer = e.steer;
+          if (e.type === "text" && !sent) sent = person ? steer.send(frame + " " + person, person, [], "person", [frame]) : steer.send(report, report, [], "filament");
+        },
+      });
+      assert.equal(await sent, true);
+      const note = heard(up.id, "thread/inject_items").at(-1).params.items;
+      assert.equal(note.length, 1);
+      assert.equal(note[0].role, "developer");
+      assert.ok(note[0].content[0].text.includes(person ? frame : report));
+      const { input, expectedTurnId } = heard(up.id, "turn/steer").at(-1).params;
+      assert.ok(expectedTurnId);
+      assert.deepEqual(input, [{ type: "text", text: person, text_elements: [] }]);
+    }
+  });
+
   test("Codex gets repository status only in the developer item beside each opening prompt", async () => {
     const up = upstream("cx-repo");
     for (const text of ["first", "~compact", "next"]) {
@@ -766,10 +822,13 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
     assert.deepEqual([said(up.id), beside(up.id)], ["first", BESIDE], "the prompt alone is the user's message; its recall beside it");
     for (let i = 0; i < 4; i++) {
       await turn(up, "~compact", { briefing: `renewed ${i}` });
-      const { out } = await turn(up, `[Filament: a background command has ended] ${i}`, { briefing: `renewed ${i}` });
-      assert.deepEqual([out.given.system, out.given.said, beside(up.id)], [undefined, undefined, BESIDE]);
+      const line = "[Filament: a background command has ended] " + i;
+      const { out } = await turn(up, line, { briefing: "renewed " + i, authored: { filament: [line], person: "" } });
+      assert.deepEqual([out.given.system, out.given.said], [undefined, undefined]);
+      assert.ok(beside(up.id).includes(line) && beside(up.id).includes(RECALL));
+      assert.deepEqual(heard(up.id, "turn/start").at(-1).params.input, []);
     }
-    assert.ok(heard(up.id, "turn/start").every((m) => !/<filament-/.test(m.params.input[0].text)), "no block of Filament's in a user's message");
+    assert.ok(heard(up.id, "turn/start").every(m => !/Filament|<filament-/.test(JSON.stringify(m.params.input))));
     assert.ok(heard(up.id, "thread/inject_items").every((m) => !JSON.stringify(m.params.items).includes("renewed")), "no renewed briefing beside one");
     assert.equal(heard(up.id, "thread/resume").length, 0, "nor is the thread opened again for one");
     bridge.letGo(up.id);

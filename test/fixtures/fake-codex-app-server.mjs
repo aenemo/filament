@@ -189,6 +189,10 @@ function persist(thread) {
  *  review, which takes none, whether its Stop hook runs now (`stopping`), and whether it refuses words steered then
  *  (`refusesAtStop`). @type {Map<string, { id: string, onInterrupt: (() => void) | null, onSteer?: ((text: string, pictures?: number) => void) | null, review?: boolean, stopping?: boolean, refusesAtStop?: boolean }>} */
 const running = new Map();
+/** The script can answer a notice too. The calls and observations always log the actual roles. @type {Map<string, string>} */
+const notices = new Map();
+const noticeHead = "Filament's message for this turn:\n\n";
+const steerHead = "Filament's note during this turn:\n\n";
 
 /**
  * What a turn's words say of how Codex's stream and hooks go, for that thread until the turn ends (`play`, `end`):
@@ -1532,7 +1536,20 @@ async function handle(msg) {
       const texts = (/** @type {any[]} */ items) => items.flatMap((i) => (Array.isArray(i?.content) ? i.content : []).map((/** @type {any} */ c) => String(c?.text ?? ""))).filter(Boolean).join("\n\n");
       const beside = (p.items || []).filter((/** @type {any} */ i) => i?.role === "developer" && /^Filament(?:,|'s context) /.test(texts([i])));
       // `again`: said again in the turn, after a compaction that came before its model read it.
-      if (beside.length) seen("beside", p.threadId, { text: texts(beside), ...(/^Filament's context that went with the message above, said again /.test(texts(beside)) ? { again: true } : {}) });
+      const during = (p.items || []).find((/** @type {any} */ i) => i?.role === "developer" && texts([i]).startsWith(steerHead));
+      if (during) {
+        const text = texts([during]);
+        seen("beside", p.threadId, { text, running: true });
+        notices.set(p.threadId, text.slice(steerHead.length));
+        return reply({});
+      }
+      if (beside.length) {
+        const text = texts(beside);
+        const again = /^Filament's context that went with the message above, said again /.test(text);
+        seen("beside", p.threadId, { text, ...(again ? { again: true } : {}) });
+        const at = text.indexOf(noticeHead);
+        if (!again && at >= 0) notices.set(p.threadId, text.slice(at + noticeHead.length));
+      }
       if (beside.length === (p.items || []).length) return reply({});
       if (threads.has(p.threadId)) threads.get(p.threadId).injected = true;
       if (env.FAKE_CODEX_LOG_ACTIONS === "1") {
@@ -1578,9 +1595,11 @@ async function handle(msg) {
     case "turn/start": {
       if (history && !threads.has(p.threadId)) return refuse(-32600, `thread not found: ${p.threadId}`);
       const turnId = `turn_${randomUUID().slice(0, 8)}`;
-      const text = personWords((p.input || []).filter((/** @type {any} */ i) => i.type === "text").map((/** @type {any} */ i) => i.text).join("\n"));
+      const user = (p.input || []).filter((/** @type {any} */ i) => i.type === "text").map((/** @type {any} */ i) => i.text).join("\n");
+      const text = personWords(user || notices.get(p.threadId) || "");
+      notices.delete(p.threadId);
       const busy = running.get(p.threadId);
-      seen("prompt", p.threadId, { text: (p.input || []).filter((/** @type {any} */ i) => i.type === "text").map((/** @type {any} */ i) => i.text).join("\n"), running: !!busy });
+      seen("prompt", p.threadId, { text: user, running: !!busy });
       if (busy) {
         reply({ turn: { id: turnId, status: "inProgress", items: [] } });
         return busy.onSteer?.(text);
@@ -1602,6 +1621,9 @@ async function handle(msg) {
       return play(p.threadId, turnId, text);
     }
     case "turn/steer": {
+      if (!p.input?.length) return refuse(-32602, "input must not be empty");
+      const note = notices.get(p.threadId);
+      notices.delete(p.threadId);
       // Codex's own precondition: the turn running must be the one named.
       const turn = running.get(p.threadId);
       if (!turn || turn.id !== p.expectedTurnId) return refuse(-32600, turn ? `expected active turn id ${p.expectedTurnId} but found ${turn.id}` : "no active turn to steer");
@@ -1611,7 +1633,7 @@ async function handle(msg) {
       seen("prompt", p.threadId, { text: words, running: true });
       const pictures = (p.input || []).filter((/** @type {any} */ i) => i.type === "image" && /^data:image\/[a-z]+;base64,/.test(String(i.url || ""))).length;
       reply({ turnId: turn.id });
-      return turn.onSteer?.(words, pictures);
+      return turn.onSteer?.(words || note || "", pictures);
     }
     case "turn/interrupt": {
       await boundary("interrupt");

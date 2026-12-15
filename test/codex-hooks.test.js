@@ -310,13 +310,18 @@ describe("a Codex turn with Filament's hooks (s4-midturn)", () => {
     await ran(t.runId);
     const vetoes = [await steer(t.runId, { kind: "veto", text: "no, keep the old name", from: "harness" }), await steer(t.runId, { kind: "veto", text: "and leave the tests be", from: "harness" })];
     done();
-    assert.match(await words(t.res), /^ran.*heard:\(objection, arrived after your reply\) no, keep the old name.*heard:\(objection, arrived after your reply\) and leave the tests be/s);
-    const steered = lines(logs.calls).slice(from.calls).filter((c) => c.method === "turn/steer");
-    assert.deepEqual(
-      steered.map((c) => c.params.input[0].text.split("\n")[0]),
-      ["(objection, arrived after your reply) no, keep the old name", "(objection, arrived after your reply) and leave the tests be"],
-      "each by its own steer, in the order sent, into the turn its Stop hook ran in",
-    );
+    assert.match(await words(t.res), /^ran.*heard:no, keep the old name.*heard:and leave the tests be/s);
+    const delivered = lines(logs.calls).slice(from.calls).filter(c => c.method === "turn/steer" || c.method === "thread/inject_items");
+    const steered = delivered.filter(c => c.method === "turn/steer");
+    assert.deepEqual(steered.map(c => c.params.input[0].text), ["no, keep the old name", "and leave the tests be"]);
+    for (const c of steered) {
+      const frame = delivered[delivered.indexOf(c) - 1];
+      assert.equal(frame.method, "thread/inject_items");
+      assert.equal(frame.params.threadId, c.params.threadId);
+      assert.equal(frame.params.items[0].role, "developer");
+      assert.match(frame.params.items[0].content[0].text, /\(objection, arrived after your reply\)/);
+      assert.doesNotMatch(frame.params.items[0].content[0].text, /keep the old name|leave the tests be/);
+    }
     assert.deepEqual(hooksSaid(from.seen).filter((s) => /keep the old name|leave the tests be/.test(s.text)), [], "never in a hook's words, which its model reads as Filament's");
     const evs = await runEvents(t.runId);
     for (const veto of vetoes) {

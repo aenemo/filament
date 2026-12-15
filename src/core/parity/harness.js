@@ -79,7 +79,7 @@ export const BOUNDARIES = Object.freeze({
   prompt: "Filament's blocks on the person's message as a turn starts, or beside it where the agent takes them there (Codex's developer item)",
   queued: "a prompt queued at the agent while it works",
   "carry-on": "the prompt Filament carries a coding agent's turn on with once it cancelled the turn at a step (Grok Build / Cursor from 2.0): each part under whose it says it is",
-  steer: "words steered into the agent's running turn (Codex's turn/steer)",
+  steer: "words sent into the running turn, including the developer item beside a Codex steer",
   "tool-tail": "words at the end of Filament's next tool answer to the agent",
   "tool-answer": "a tool's own answer",
   permission: "the answer to the agent's permission ask, with Filament's words beside it",
@@ -104,6 +104,7 @@ export const BOUNDARIES = Object.freeze({
  * @property {string} step The scripted step it was seen in.
  * @property {Boundary} boundary
  * @property {string} [text] The words handed over.
+ * @property {boolean} [developer] A developer item, recorded separately from user input.
  * @property {SessionKind} [session] The session it went to (default: the person's own chat).
  * @property {"filament" | "agent"} [by]
  * @property {string} [event] The hook a `hook` boundary answered (PreToolUse, PostToolUse, UserPromptSubmit, PreInvocation, Stop).
@@ -254,10 +255,10 @@ function inRelay(text, at) {
  * person's message but for the blocks Filament's bracket names as its own; and a tool's answer is Filament's but for
  * a message of the developer's it relays there.
  * @param {Boundary} boundary
- * @param {{ native: boolean, record: TraitRecord | null, event?: string, words?: { text: string, at: number } }} who
+ * @param {{ native: boolean, record: TraitRecord | null, event?: string, developer?: boolean, words?: { text: string, at: number } }} who
  * @returns {Reading}
  */
-export function readingOf(boundary, { native, record, event, words }) {
+export function readingOf(boundary, { native, record, event, developer, words }) {
   const as = (/** @type {Channel} */ channel, /** @type {Framing} */ framing = "filament") => ({ channel, framing, reaches: true });
   const dropped = (/** @type {Channel} */ channel, /** @type {string} */ why) => ({ channel, framing: /** @type {Framing} */ ("filament"), reaches: false, why });
   switch (boundary) {
@@ -271,6 +272,7 @@ export function readingOf(boundary, { native, record, event, words }) {
     case "queued":
     case "steer": {
       if (native) return as("round");
+      if (developer) return as("queued-prompt");
       // A prompt that reaches the agent mid-turn is its person's next message unless a probe saw it said otherwise: a
       // model that named no sender for it said nothing of how it reads it.
       const sentBy = trait(record, "queuedPrompt.sentBy");
@@ -303,7 +305,7 @@ export function readingOf(boundary, { native, record, event, words }) {
     case "round":
       return as("round");
     case "turn-end":
-      return as("turn-end", !native && words && !inFilamentBlock(words.text, words.at) ? "person" : "filament");
+      return as("turn-end", !native && !developer && words && !inFilamentBlock(words.text, words.at) ? "person" : "filament");
     case "own-turn":
       return as("wake");
     case "summary-ask":
@@ -427,7 +429,7 @@ function arrived(item, marker, seen, native, ctx) {
     const text = o.text || "";
     const at = whereHolds(marker, text);
     if (at < 0) continue;
-    const r = readingOf(o.boundary, { native, record: ctx.record, event: o.event, words: { text, at } });
+    const r = readingOf(o.boundary, { native, record: ctx.record, event: o.event, developer: o.developer, words: { text, at } });
     if (!r.reaches) instead.push(`at ${o.boundary}, but ${r.why}`);
     else if (!item.channels.includes(r.channel)) instead.push(`on ${r.channel}, which it may not ride`);
     // The native loop frames each of its blocks itself — Filament's bracketed, the developer's named as theirs.

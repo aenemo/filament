@@ -927,7 +927,10 @@ for (const scenario of [
   if (scenario.edit) assert.match(seen.find((row) => row.what === "actions").text, /amber\.txt/);
   else assert.match(history.text, /note amber/);
   assert.doesNotMatch(prompt.text, /start marigold|~fail-/);
-  assert.match(prompt.text, /do not repeat/i);
+  assert.equal(prompt.text, "");
+  const continuation = seen.filter(row => row.what === "beside" && /do not repeat/i.test(row.text));
+  assert.equal(continuation.length, 1);
+  assert.ok(seen.indexOf(history) < seen.indexOf(continuation[0]) && seen.indexOf(continuation[0]) < seen.indexOf(prompt));
   if (scenario.edit) {
     assert.deepEqual(archive.roundChanges(id, { turn: first.n }).flatMap((c) => c.own), ["amber.txt"]);
     assert.equal(readFileSync(join(project, "amber.txt"), "utf8"), "amber\n");
@@ -1067,7 +1070,10 @@ for (const catchUp of [true, false]) test("interrupted work on a held backup wit
   assert.match(history[0].text, /missed saffron[\s\S]*start marigold[\s\S]*note amber/);
   assert.doesNotMatch(history[0].text, /original gardenia/);
   assert.doesNotMatch(prompts[1].text, /~fail-read/);
-  assert.match(prompts[1].text, /do not repeat/i);
+  assert.equal(prompts[1].text, "");
+  const continuation = seen.filter(row => row.what === "beside" && /do not repeat/i.test(row.text));
+  assert.equal(continuation.length, 1);
+  assert.ok(seen.indexOf(history[0]) < seen.indexOf(continuation[0]) && seen.indexOf(continuation[0]) < seen.indexOf(prompts[1]));
 });
 
 test("a partial answer without tool evidence pauses even with recovery on", async (t) => {

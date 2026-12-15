@@ -17,7 +17,7 @@ import { errorBody } from "../core/wire/errors.js";
 import { summarizeBody } from "../core/body-summary.js";
 import { clientConversationId, chainRefOf } from "../core/conversation.js";
 import { estimateBodyTokens } from "../core/tokens.js";
-import { flattenMessages } from "../core/wire/flatten.js";
+import { authoredParts, flattenMessages } from "../core/wire/flatten.js";
 import { ClientToolset, extractToolResults, isActionId } from "../adapters/agents/client-bridge.js";
 import { loopCalls, preToolDecision, preToolRewritten } from "../adapters/agents/turn-bridge.js";
 import { upstreamServersOf } from "../adapters/agents/chat-servers.js";
@@ -83,7 +83,7 @@ import { agentTurnModel } from "./engine.js";
 import { sessionWindowFor } from "../core/model-families.js";
 import { REPORT_ASK, idleAtEndLine } from "../core/task-graph.js";
 import { routineActs } from "../core/routines.js";
-import { WATCHER, guideBlock, heardBlock } from "../core/watchers.js";
+import { WATCHER, guideBlock, guideBlocks, heardBlock } from "../core/watchers.js";
 import { openingPictures, readJudge } from "./agent/attach.js";
 import { createLaunchTurn } from "./agent-launch.js";
 import { BACKGROUND_COMMAND, COMMANDS_HELD_MS, attendCommands, commandsStillRun } from "./agent/commands.js";
@@ -155,6 +155,7 @@ import { UNREAD_DEVICE, fullControl, heldGrant } from "../services/devices.js";
  *   and is the agent's words and thoughts alone — the run's cards draw the rest
  * @property {boolean} [unattended]  a harness session's turn nobody is at the page for (Filament's replay of it in a
  *   copy): a request its mode asks about is refused at once (HarnessV4_Overnight_Plan OV-D34)
+ * @property {import("../core/wire/flatten.js").PersonBlocks | null} [personBlocks]  the person's words in a mixed message
  * @property {import("../core/turn-by.js").TurnBy | null} [by]  a harness session's turn: who began it, where it is not
  *   the person (core/turn-by.js)
  * @property {{ from: string, text: string, after?: number } | null} [handover]  what the agent the session moved to is
@@ -477,6 +478,7 @@ export function createAcpTurn(deps) {
     workerChoices = false,
     unattended = false,
     by: beganBy = null,
+    personBlocks = null,
     handover = null,
     session = false,
     ownCycle = null,
@@ -629,7 +631,8 @@ export function createAcpTurn(deps) {
       const blockAfter = deps.sessions?.blockAfterOwn ? (/** @type {number} */ toTurn, /** @type {any} */ cut) => /** @type {any} */ (deps.sessions).blockAfterOwn(at.chain, toTurn, cut) : null;
       const row = own.compacted ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, model: modelId, compacted: own.compacted, blockAfter }) : null;
       if (own.left) memory.archive.mergeTurnMeta(at.turn, { ownCompaction: { by: agentName, left: own.left } });
-      if (own.ends.length || own.commandEnds) memory.archive.mergeTurnMeta(at.turn, {
+      if (own.ends.length || own.commandEnds || own.filamentWork) memory.archive.mergeTurnMeta(at.turn, {
+        ...(own.filamentWork ? { filamentWork: own.filamentWork } : {}),
         ...(own.ends.length ? { keptMarks: own.ends } : {}),
         ...(own.commandEnds ? { commandEnds: own.commandEnds } : {}),
       });
@@ -829,6 +832,7 @@ export function createAcpTurn(deps) {
     const context = agentContext({
       format,
       body,
+      originalBlocks: personBlocks?.end,
       graph: graphOn,
       trailer: commitTrailer,
       // Its own Edit and Write drop the blanks that end each line they write (Claude Code's): how to keep a replacement's,
@@ -1593,14 +1597,15 @@ export function createAcpTurn(deps) {
           const said = host ? workerNote(m) : `${LATE_OBJECTION} ${m.text}`;
           const told = host ? null : noteBlocks(steer.at);
           const framed = told?.via === "hook";
-          const words = [said, told && !framed ? textOf(told.blocks) : ""].filter(Boolean).join("\n\n");
+          const frames = told && !framed ? [textOf(told.blocks)] : [];
+          const words = [said, ...frames].filter(Boolean).join("\n\n");
           const frameOwed = () => told && hookWords.owe(HOOKED, { text: textOf(told.blocks), said: told.said, dropped: told.unsaid });
           if (atStop) {
             // While it goes, no hook before a call hands it on again (`preToolOwn`): none is sent twice.
             /** @type {(v: void) => void} */
             let gone = () => {};
             atAgent.set(m.id, new Promise((r) => (gone = r)));
-            const took = await steer.send(words, m.text, [], host ? "filament" : "person").catch(() => /** @type {const} */ (false));
+            const took = await steer.send(words, m.text, [], host ? "filament" : "person", [LATE_OBJECTION, ...frames]).catch(() => /** @type {const} */ (false));
             gone();
             void (!took ? told?.unsaid() : framed ? frameOwed() : told?.said());
             // One it refused goes as their next message, with those after it.
@@ -1616,7 +1621,7 @@ export function createAcpTurn(deps) {
           atAgent.set(
             m.id,
             steer
-              .send(words, m.text, [], host ? "filament" : "person")
+              .send(words, m.text, [], host ? "filament" : "person", [LATE_OBJECTION, ...frames])
               .catch(() => /** @type {const} */ (false))
               .then((took) => {
                 const left = unplaced();
@@ -1660,7 +1665,8 @@ export function createAcpTurn(deps) {
      * block where its session runs Filament's (`how` "hook", `stopSaid`), else with the prompt its turn's end sends
      * ("prompt", `owed`), as the loop's next request would carry them. Each is marked as it goes: `heard` once it reached
      * the agent, `missed` where it did not, which leaves it to its next end.
-     * @typedef {{ text: string, heard: () => void, missed: () => void }} EndSaid
+     * @typedef {{ text: string, filament: string[], person: string[] }} MixedPrompt
+     * @typedef {{ text: string, heard: () => void, missed: () => void, authors?: Omit<MixedPrompt, "text"> }} EndSaid
      */
     /** How the record says they went. @param {"hook" | "prompt"} how */
     const endWith = (how) => (how === "hook" ? "with its Stop hook" : "with Filament's prompt as its turn ended");
@@ -1727,6 +1733,7 @@ export function createAcpTurn(deps) {
       const said = late.map((m) => (host ? workerNote(m) : `${LATE_OBJECTION} ${m.text}`)).join("\n\n");
       return {
         text: told ? `${said}\n\n${textOf(told.blocks)}` : said,
+        ...(!host ? { authors: { filament: [LATE_OBJECTION, ...(told ? [textOf(told.blocks)] : [])], person: late.map(m => m.text) } } : {}),
         heard: () => {
           const took = late.filter((m) => mb.took(m));
           if (!took.length) return told?.unsaid();
@@ -3760,7 +3767,7 @@ export function createAcpTurn(deps) {
       if (!steers || !steer) return void lost();
       const taken = back && doorTurn ? doorTurn.take({ seal: true }) : [];
       const text = [back?.text, ...taken, textOf(action.blocks)].filter(Boolean).join("\n\n");
-      const unplaced = steer.at === "queued" ? place(text, (after) => run.agent?.steered(text, [], !!after)) : () => true;
+      const unplaced = steer.at === "queued" ? place(text, (after) => run.agent?.steered(text, [], !!after, true)) : () => true;
       const took = await steer.send(text, text, [], "filament").catch(() => /** @type {const} */ (false));
       if (!took) {
         unplaced();
@@ -3768,7 +3775,7 @@ export function createAcpTurn(deps) {
         lost();
         return;
       }
-      if (unplaced()) run.agent?.steered(text, [], took === "after");
+      if (unplaced()) run.agent?.steered(text, [], took === "after", true);
       back?.heard(took, taken);
       remindHeard(reminded);
       said(took === "after" ? "after its turn's answer, as words of their own" : "at its next step", unplanned);
@@ -4342,7 +4349,7 @@ export function createAcpTurn(deps) {
         modelDoneRound = -1;
         saidInRound = -1;
         roundHadCall = -1;
-        run.agent?.steered(note.from === WATCHER ? guideBlock(note.title, [note.text]) : note.from === FILAMENT && !host && steerNow?.prompts ? filamentPrompt(note.text) : note.text, pictures, took === "after");
+        run.agent?.steered(note.from === WATCHER ? guideBlock(note.title, [note.text]) : note.from === FILAMENT && !host && steerNow?.prompts ? filamentPrompt(note.text) : note.text, pictures, took === "after", !!host || note.from === WATCHER || note.from === FILAMENT);
       }
       (rec.priorChanges ||= []).push(
         how === "next"
@@ -4445,7 +4452,8 @@ export function createAcpTurn(deps) {
           // as a prompt of their own, the frame goes with Filament's next tool answer to it once they went in (`waitingOf`).
           const frameWay = told && told.via !== "steer" && !interrupting && !relayed ? waitingOf(steer) : null;
           const framed = !!frameWay;
-          const words = host ? workerNote(note) : guided ? guideBlock(note.title, [note.text]) : [relayed ? workerNote(note) : note.text, told && !framed ? textOf(told.blocks) : ""].filter(Boolean).join("\n\n");
+          const frames = told && !framed ? [textOf(told.blocks)] : [];
+          const words = host ? workerNote(note) : guided ? guideBlock(note.title, [note.text]) : [relayed ? workerNote(note) : note.text, ...frames].filter(Boolean).join("\n\n");
           const frameOwed = () => told && frameWay?.owe({ text: textOf(told.blocks), said: told.said, dropped: told.unsaid });
           /** @param {unknown} took */
           const toldNow = (took) => void (!took ? told?.unsaid() : framed ? frameOwed() : told?.said());
@@ -4460,7 +4468,7 @@ export function createAcpTurn(deps) {
                 if (framed) frameOwed();
                 settled(mb, note, after ? "after" : true, "queued", pictures);
               });
-              return send(directWords, note.text, pictures, by)
+              return send(directWords, note.text, pictures, by, frames)
                 .catch(() => /** @type {const} */ (false))
                 .then((took) => {
                   const left = unplaced();
@@ -4473,7 +4481,7 @@ export function createAcpTurn(deps) {
             // answer to it goes in at that same step, after them, as Filament's — their frame with it (`byStep`): the step
             // comes first, and they are never ahead of the words.
             const along = steer.at === "next" && !interrupting && tailOnly(steer) ? tailWords : null;
-            const going = send(directWords, note.text, pictures, by).catch(() => /** @type {const} */ (false));
+            const going = send(directWords, note.text, pictures, by, frames).catch(() => /** @type {const} */ (false));
             if (along) {
               if (framed) frameOwed();
               along.byStep((text) => steer.send(text, text, [], "filament"));
@@ -4971,7 +4979,7 @@ export function createAcpTurn(deps) {
     /**
      * The words of the turn's next prompt, the change it follows from there taken as it goes (`takeSwitch`): the agent
      * hears what moved ahead of them, or, where the prompt before was cancelled for it, in their place (`owed`).
-     * @param {string} words
+     * @param {string | MixedPrompt} words
      */
     const followSwitch = (words) => {
       const o = switchOwed;
@@ -4989,7 +4997,9 @@ export function createAcpTurn(deps) {
         }
       }
       if (o.cancelled) return switchedInTurnLine(moved, true);
-      return moved ? `${switchedInTurnLine(moved, false)}\n\n${words}` : words;
+      if (!moved) return words;
+      const line = switchedInTurnLine(moved, false);
+      return typeof words === "string" ? line + "\n\n" + words : { ...words, text: line + "\n\n" + words.text, filament: [line, ...words.filament] };
     };
     /** The change last handed to a bridge that follows it at the agent's next step (`followHook`), and what it sends. */
     /** @type {{ s: import("./pipeline/context.js").TurnSwitchTo, side: { modelId: string, effort: string | null, windowName: string } } | null} */
@@ -5562,7 +5572,14 @@ export function createAcpTurn(deps) {
           const heardWords = notes.length ? [host ? notes.map(workerNote).join("\n\n") : heardBlock(notes)] : [];
           wakeWent = back ? () => back.heard(true, texts) : null;
           // The background items ahead of the door's, as its hook tells them (`hookSaid`).
-          return [...(back ? [back.text] : []), ...items.map((x) => x.text), ...texts, ...heardWords].join("\n\n");
+          const blocks = [...(back ? [back.text] : []), ...items.map(x => x.text), ...texts];
+          const text = [...blocks, ...heardWords].join("\n\n");
+          if (host || !notes.length) return text;
+          return {
+            text,
+            filament: [...blocks, ...guideBlocks(notes), ...notes.filter(m => m.from === FILAMENT).map(m => m.text)],
+            person: notes.filter(m => m.from !== WATCHER && m.from !== FILAMENT).map(m => m.text),
+          };
         }
         back?.keep();
         if (!owes) return null;
@@ -5594,7 +5611,7 @@ export function createAcpTurn(deps) {
      * ended at a call kept from running as a cancel of its own (`keptEnd`) among them —, never one stopped, cut, waiting
      * for the client or whose plan was sent back.
      * @param {any} r
-     * @returns {Promise<string | null>}
+     * @returns {Promise<string | MixedPrompt | null>}
      */
     const owed = async (r) => {
       // Nor one that ended for a move to another engine (`movedAway`): what it owes goes on there.
@@ -5656,7 +5673,8 @@ export function createAcpTurn(deps) {
         back?.heard("end", []);
         said.heard();
       };
-      return back ? `${back.text}\n\n${said.text}` : said.text;
+      const text = back ? back.text + "\n\n" + said.text : said.text;
+      return said.authors ? { text, filament: [...(back ? [back.text] : []), ...said.authors.filament], person: said.authors.person } : text;
     };
     /**
      * The reports of Filament's sub-agents into the agent's running turn as they land (AC6-4), where the agent takes
@@ -5719,7 +5737,7 @@ export function createAcpTurn(deps) {
               },
               said: (way) => {
                 // Gone at the agent's next step instead (`byStep`), the words are a prompt of the run's, as a steer's.
-                if (way) run.agent?.steered(text, [], false);
+                if (way) run.agent?.steered(text, [], false, true);
                 back?.heard(way ? true : waits.took, texts);
                 (rec.priorChanges ||= []).push(`acp: ${fromFilament(texts)} went to ${agentName} ${wentHow(waits, way)}`);
                 finish();
@@ -5749,7 +5767,7 @@ export function createAcpTurn(deps) {
         }
         const text = [...(back ? [back.text] : []), ...texts].join("\n\n");
         // Queued at the agent, the reports are read where it took them, at its echo.
-        const unplaced = steer.at === "queued" ? place(text, (after) => run.agent?.steered(text, [], !!after)) : () => true;
+        const unplaced = steer.at === "queued" ? place(text, (after) => run.agent?.steered(text, [], !!after, true)) : () => true;
         // Filament's words, said as Filament's where they wait for the agent's next step (the nudge map of 11-10).
         wordsGoing++;
         const took = await steer
@@ -5762,7 +5780,7 @@ export function createAcpTurn(deps) {
           back?.keep();
           return;
         }
-        if (unplaced()) run.agent?.steered(text, [], took === "after");
+        if (unplaced()) run.agent?.steered(text, [], took === "after", true);
         clearBgWait();
         modelDoneRound = -1;
         saidInRound = -1;
@@ -6398,7 +6416,7 @@ export function createAcpTurn(deps) {
           // One prompt of the turn's to the agent: a lead's workers' reports go into it as they land (AC6-4). Once it
           // has ended there is no way into it: what comes meanwhile waits for the next one. `ownTurns`: a later one's
           // count of the turn's own user turns before its words (`ownTurnsOf`), which the session holds.
-          const prompt = (/** @type {any} */ b, ownTurns = 0, /** @type {{pictures:boolean} | undefined} */ reserved = undefined) => {
+          const prompt = (/** @type {any} */ b, ownTurns = 0, /** @type {{pictures:boolean} | undefined} */ reserved = undefined, /** @type {import("../adapters/agents/context.js").AgentContext["authored"]} */ follow = undefined) => {
             if (side) side.ask = null;
             // The first carries memory's blocks for the person's words and the list of the envelopes still sealed; the rest
             // go without (EN-D6).
@@ -6416,7 +6434,9 @@ export function createAcpTurn(deps) {
             // and one that failed, which leaves what it carried to be said again (`reachedNow`).
             promptSaid.text = "";
             promptSaid.worked = false;
-            const p = orForced(bridge.run({ ...prompted, modelId, effort: effortSent, reserved, signal: AbortSignal.any([signal, step.signal]), tasksHeldMs, context: firstContext || laterContext, body: bodyWithDismiss(b, dismissOk), ...(ownTurns ? { ownTurns } : {}) })).then(
+            const sent = bodyWithDismiss(b, dismissOk);
+            const authored = follow || authoredParts(sent.messages?.at(-1)?.content, !!beganBy, personBlocks);
+            const p = orForced(bridge.run({ ...prompted, modelId, effort: effortSent, reserved, signal: AbortSignal.any([signal, step.signal]), tasksHeldMs, context: { ...(firstContext || laterContext), authored }, body: sent, ...(ownTurns ? { ownTurns } : {}) })).then(
               (r) => {
                 // Its one reply the agent's notice that its account's limit stops it, its prompt ended well with no call
                 // made (agy 1.5's "⚠ Individual quota reached. … Resets in 86h36m34s.", the owner's of 12-09): the
@@ -6480,13 +6500,17 @@ export function createAcpTurn(deps) {
           // request (AC6-1, AC6-D4), after the turn so far; the turn is the prompts' together.
           for (let owes = ownCycle ? null : await owed(result); owes; owes = await owed(result)) {
             // The change of the chat's model or effort the turn follows from here goes with it (`followSwitch`).
-            const words = followSwitch(owes);
+            const more = followSwitch(owes);
+            const { text: words, person, filament } = typeof more === "string" ? { text: more, person: [], filament: [more] } : more;
             const soFar = run.agent?.archive() || { work: [], final: [] };
             const held = /** @type {import("../adapters/agents/turn-bridge.js").FollowNotes | null} */ (promptNotes);
             const input = held ? carryOnPrompt([{ text: words, by: "filament" }, ...held.sent]) : words;
             const asked = followedBody(body, soFar, input, held?.images);
-            run.agent?.prompted(words);
-            const next = await prompt(asked, ownTurnsOf(format, soFar), held ? { pictures: !!held.images.length } : undefined);
+            run.agent?.prompted(words, typeof more === "string" ? undefined : more);
+            const next = await prompt(asked, ownTurnsOf(format, soFar), held ? { pictures: !!held.images.length } : undefined, {
+              filament: [...filament, ...(held?.sent || []).filter(m => m.by === "filament").map(m => m.text)].map(s => withDismiss(s, dismissOk)),
+              person: [...person, ...(held?.sent || []).filter(m => m.by === "person").map(m => m.text)].join("\n\n"),
+            });
             answered.push(next);
             result = joinTurns(result, next);
           }

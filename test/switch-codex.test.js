@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { besideIn } from "./helpers/fake-calls.js";
 import { startApp } from "./helpers/app.js";
 import { readEvents, removeDirs, until } from "./helpers/wait.js";
 import { agentFollowsInTurn } from "../src/core/catalogues.js";
@@ -316,7 +317,8 @@ describe("Codex follows a change of the chat's model or effort inside its runnin
     assert.deepEqual([first.model, first.effort], ["gpt-6-astra", "low"]);
     assert.deepEqual(cut, { interrupt: first.start }, "its turn interrupted once its call ended");
     assert.deepEqual([next.start, next.model, next.effort], [first.start, "gpt-6-astra", "high"], "the same thread, at the new level");
-    assert.ok(next.text.includes(line), next.text);
+    assert.equal(next.text, "");
+    assert.ok(besideIn(calls).at(-1)?.includes(line), "the switch instruction is a developer item");
     assert.deepEqual(more, [], "nothing more");
     assert.ok(words.includes(`Echo: ${line}`), "the turn goes on: Codex answers the words it was told");
     assert.ok(!/stopped this turn/.test(words), "no stop of anyone's");
@@ -360,7 +362,8 @@ describe("Codex follows a change of the chat's model or effort inside its runnin
     const line = switchedInTurnLine("the effort from low to high", true);
     const [first, cut, next, ...more] = asked(since);
     assert.deepEqual([first.effort, cut, next.start, next.effort, more], ["low", { interrupt: first.start }, first.start, "high", []]);
-    assert.ok(next.text.includes(line), next.text);
+    assert.equal(next.text, "");
+    assert.ok(besideIn(calls).at(-1)?.includes(line), "the switch instruction is a developer item");
     assert.ok(said().indexOf(heard) < said().indexOf(`Echo: ${line}`), said());
     assert.ok(!notesOf(await recordOf(runId)).some((n) => LATE_HOOK.test(n)));
   });

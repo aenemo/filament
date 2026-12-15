@@ -672,7 +672,7 @@ export async function openStage() {
         const begun = starts.filter((s) => s <= i).at(-1) ?? -1;
         const besideIt = l.what === "prompt" && !l.running ? beside.get(l.sessionId) : undefined;
         // One said again in its turn is the same words for the same prompt: read where the first went.
-        if (l.what === "beside" && !l.again) beside.set(l.sessionId, [beside.get(l.sessionId), String(l.text)].filter(Boolean).join("\n\n"));
+        if (l.what === "beside" && !l.again && !l.running) beside.set(l.sessionId, [beside.get(l.sessionId), String(l.text)].filter(Boolean).join("\n\n"));
         else if (l.what === "prompt" && !l.running) beside.delete(l.sessionId);
         // The prompt Filament carries a turn on with once it cancelled it at a step, known as the module that writes it
         // reads it back: whatever ended the turn before it, a prompt of another's is none.
@@ -686,13 +686,15 @@ export async function openStage() {
           if (l.system) out.push({ step, boundary: "system", text: String(l.system), session });
           if (l.mcpInstructions) out.push({ step, boundary: "mcp-instructions", text: String(l.mcpInstructions), session });
           out.push({ step, boundary: "options", session, facts: { cwd: l.cwd ?? null, dirs: l.dirs || [], offered: l.tools.map((/** @type {any} */ t) => t.name), upfront: l.tools.filter((/** @type {any} */ t) => t.upfront).map((/** @type {any} */ t) => t.name), descriptions: Object.fromEntries(l.tools.map((/** @type {any} */ t) => [t.name, t.description])), params: Object.fromEntries(l.tools.map((/** @type {any} */ t) => [t.name, t.params || {}])), claude: l.claude ?? null, servers: l.servers || [], disableBuiltInTools: !!l.disableBuiltInTools, config: l.config ?? null, ownServer: l.ownServer ?? null } });
+        } else if (l.what === "beside" && l.running) {
+          out.push({ step, boundary: "steer", developer: true, text: String(l.text), session });
         } else if (l.what === "prompt") {
           // A turn Filament started by itself: one begun past the wake's mark with no turn of the stage's since.
           const wake = how.wakeFrom;
           const woke = !!wake && i >= wake.seen && !sent.some((s) => s >= wake.seen && s <= i);
           const started = keeps ? "turn-end" : woke && session === "main" ? "own-turn" : "prompt";
           // What Filament said beside the prompt reads where the prompt's own blocks do.
-          for (const p of besideIt ? besideParts(besideIt) : []) out.push({ step, boundary: p.boundary !== "prompt" ? p.boundary : started, text: p.text, session });
+          for (const p of besideIt ? besideParts(besideIt) : []) out.push({ step, developer: true, boundary: p.boundary !== "prompt" ? p.boundary : started, text: p.text, session });
           if (l.running) out.push({ step, boundary: agent === "codex" ? "steer" : "queued", text: String(l.text), session });
           // Filament's own prompt between the turn's steps.
           else if (carried) out.push({ step, boundary: "carry-on", text: String(l.text), session });
