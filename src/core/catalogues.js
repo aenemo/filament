@@ -954,6 +954,7 @@ function currentAgent(u) {
   return (u?.type || "acp") === "acp" ? PROBED_AGENTS.find((p) => p.program === cmd) || null : null;
 }
 
+/** @typedef {{ project: string, epoch: string, after: number, at: number, page?: { from: number, since: number, id: number, max: number } }} BriefingCursor */
 /** The newest measured channel at this version. @param {any} upstream @param {string} [version] */
 export function memoryChannelFor(upstream, version) {
   const agent = currentAgent(upstream);

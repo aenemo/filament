@@ -78,6 +78,15 @@ test("in view: what a line shows at its head and what a memory call's results gi
   assert.deepEqual([...got].sort(), ["i12", "i45", "i88", "s:k3f9ab:7", "s:k3f9ab:9"]);
 });
 
+test("a multiline correction counts as a change notice and still permits full recall", () => {
+  const text = 'Memory correction: [i8] "Old\ntext with "quotes"" no longer holds — now [i91] "Current"';
+  for (const kind of ["changes", "turn", "rule", "tool"]) {
+    const replacements = new Set(/** @type {string[]} */ ([]));
+    assert.deepEqual([...idsInView([{ text, kind }], replacements)], []);
+    assert.deepEqual([...replacements], ["turn", "changes"].includes(kind) ? ["i91"] : []);
+  }
+});
+
 // (fails before: yes — reattachBlocks told nothing of what it placed again)
 test("reattachBlocks tells what it placed again, a message's results slot too, and nothing a kind it does not place", () => {
   const msgs = [{ role: "user", content: "which port?" }, { role: "assistant", content: "8080" }, { role: "user", content: "start it" }];

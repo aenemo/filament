@@ -3210,8 +3210,8 @@ each step. A request with tools of its own is never sent again: its tools are it
    to Claude Code and Copilot with the prompt, and to Antigravity through its hook before the model call.
    After compaction, Filament repeats changes made since the briefing the agent still holds. A renewed
    briefing starts a new change list, even when some items did not fit. You can still ask about them.
-   Copilot gets the current briefing again. Agents whose compaction behavior remains unmeasured keep Git status in
-   their briefing and continue to rely on recall and briefing renewal for new memories.
+   Copilot gets the current briefing again. Agents whose compaction behavior remains unmeasured
+   keep Git status in their briefing and rely on recall and briefing renewal for new memories.
    Codex keeps your messages through compaction. Filament sends reports and follow-up instructions
    as developer messages. Codex 0.177.1 can start a turn without user input. A notice while it works
    can leave a blank message in Codex. On versions where empty input is unverified or refused, the

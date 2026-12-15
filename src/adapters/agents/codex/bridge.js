@@ -2992,6 +2992,7 @@ export class CodexBridge extends TurnBridge {
           conv.placed = { at: userTurns, hash: contextFingerprint(authored.block).hash };
           this.#save();
         }
+        changes?.sent();
         changes?.mark();
         if (update) said(conv.given, standing, update);
       } catch (/** @type {any} */ e) {
@@ -2999,7 +3000,6 @@ export class CodexBridge extends TurnBridge {
         kept = promptBlocks(false);
         const fallback = withPromptBlocks(promptText, kept.blocks);
         promptText = ahead(update?.text || "", promptText ? fallback : fallback.trimStart());
-        context?.memory?.recordRecall?.();
         notes.push(`codex: Filament's context went in the user role (Codex refused it as a developer item: ${String(e.message).slice(0, 120)})`);
       }
     const given = givenRecord({ opened: opened ? opening : null, update, recall: kept.blocks, held: kept.held });
@@ -3265,6 +3265,8 @@ export class CodexBridge extends TurnBridge {
         throw e;
       });
       // The message is out: the turn says so until Codex's first word (HarnessV3-FailurePoints §5.1 item 2).
+      if (!beside) changes?.sent();
+      else if (!besideSaid) context?.memory?.recordRecall?.();
       onEvent({ type: "step", step: "sent" });
       const res = await starting;
       if (pictures) this.#pictures.delete(conv);

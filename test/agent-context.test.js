@@ -53,6 +53,31 @@ import { McpToolServer, serverInstructions } from "../src/http/mcp.js";
 import { limitsKey, toolLimitsAt } from "../src/core/tool-limits.js";
 import { WRITING_REFUSAL } from "../src/adapters/agents/turn-bridge.js";
 
+test("a saved session with no memory cursor keeps its first baseline through renewal and restart", () => {
+  const state = contextState();
+  const standing = [{ id: "briefing", text: "old", seated: true }];
+  openedWith(state, standing);
+  const start = { project: "p", epoch: "e", after: 3, at: 11 };
+  /** @type {import("../src/adapters/agents/context.js").AgentContext} */
+  const context = { standing, prompt: [], memory: {
+    ids: ["i2"], cursor: start,
+    changes(_prior, held, base) {
+      const due = (base?.after ?? 3) < 4 && !held.includes("i4");
+      return { text: due ? "queued rule" : "", said: due ? ["i4"] : [], record: () => {} };
+    }
+  } };
+  const resumed = stateOf(JSON.parse(JSON.stringify(state)));
+  assert.equal(memoryChanges(context, resumed, standing, null)?.blocks.length, 1);
+  // The turn failed before acknowledgement, then a different window renewed the briefing.
+  const saved = stateOf(JSON.parse(JSON.stringify(resumed)));
+  if (!context.memory) throw new Error("missing memory");
+  context.memory.cursor = { ...start, after: 6 };
+  context.memory.ids = ["i4"];
+  assert.deepEqual(memoryChanges(context, saved, standing, null)?.blocks, [{ id: "changes", text: "queued rule" }]);
+  assert.deepEqual(saved.sys.briefing.memoryCursor, start);
+  assert.deepEqual(saved.sys.briefing.memoryIds, ["i2"]);
+});
+
 test("only a delivered invocation in the current agent context acknowledges its memory changes", async () => {
   const state = contextState();
   const cursor = { project: "p", epoch: "e", after: 12, at: 21 };

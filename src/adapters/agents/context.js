@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { estimateTokens } from "../../core/tokens.js";
 import { isList } from "../../core/lists.js";
-/** @typedef {{ project: string, epoch: string, after: number, at: number }} BriefingCursor */
+/** @typedef {import("../../core/catalogues.js").BriefingCursor} BriefingCursor */
 
 /**
  * @typedef {object} ContextBlock  one thing Filament gives a session
@@ -58,7 +58,7 @@ import { isList } from "../../core/lists.js";
  * @property {ContextBlock[]} standing
  * @property {ContextBlock[]} prompt
  * @property {{ filament: string[], person: string, wakeOnly?: boolean }} [authored]  the prompt before its two authors' words are joined
- * @property {{ ids: string[], cursor?: BriefingCursor, recordRecall?: () => void, changes: (prior: string[], held: string[], cursor?: BriefingCursor) => { text: string, said: string[], turn?: { before: string, after: string }, record: () => void }, hook?: (text: string, mark: () => void) => void }} [memory]
+ * @property {{ ids: string[], cursor?: BriefingCursor, recordRecall?: () => void, changes: (prior: string[], held: string[], cursor?: BriefingCursor) => { text: string, said: string[], through?: BriefingCursor, carry?: string[], turn?: { before: string, after: string }, record: (recallOnly?: boolean) => void }, hook?: (text: string, mark: () => void) => void }} [memory]
  * @property {(text: string) => void} [repoHook]
  * @property {ContextBlock[]} [seeded]  the blocks for its prompt where that prompt opens a new session from Filament's
  *   copy of the chat (the bridge's seed), in place of `prompt`: what is said to a session that goes on may be untrue of
@@ -71,7 +71,8 @@ import { isList } from "../../core/lists.js";
  * @typedef {object} ContextState  what a session has of Filament's context, kept on its conversation
  * @property {Record<string, Had>} sys  what its system channel has carried since it opened
  * @property {Record<string, Had>} said  what was said ahead of its prompts since
- * @property {string[]} [changes]  item ids said since the last compaction
+ * @property {string[]} [changes]  item ids said on the current page of changes
+ * @property {BriefingCursor} [changeCursor]  where the last fully acknowledged page ended
  * @property {Record<string, Left>} [left]  the blocks its system channel carried that went since: the channel holds their
  *   words still, so their going is said again after each compaction of the agent's own (`compacted`)
  * @property {true} [anew]  the agent compacted its context since its prompt last said the context: what goes ahead of the
@@ -166,7 +167,7 @@ export function stateOf(v) {
   );
   const own = v?.own && typeof v.own === "object" ? pinOf(v.own) : null;
   const again = Array.isArray(v?.again) ? v.again.filter((/** @type {unknown} */ m) => m === "load" || m === "compact") : [];
-  return { sys: map(v?.sys), said: map(v?.said), ...(Array.isArray(v?.changes) ? { changes: v.changes } : {}), ...(Object.keys(left).length ? { left } : {}), ...(v?.anew === true ? { anew: /** @type {const} */ (true) } : {}), ...(own ? { own } : {}), ...(again.length ? { again } : {}) };
+  return { sys: map(v?.sys), said: map(v?.said), ...(Array.isArray(v?.changes) ? { changes: v.changes } : {}), ...(v?.changeCursor ? { changeCursor: v.changeCursor } : {}), ...(Object.keys(left).length ? { left } : {}), ...(v?.anew === true ? { anew: /** @type {const} */ (true) } : {}), ...(own ? { own } : {}), ...(again.length ? { again } : {}) };
 }
 
 /** A pin as it was kept, each file's name and hash. @param {any} v @returns {OwnPin} */
@@ -287,6 +288,7 @@ export function openedWith(state, blocks) {
   state.sys = Object.fromEntries(blocks.map((b) => [b.id, contextFingerprint(b)]));
   state.said = {};
   delete state.changes;
+  delete state.changeCursor;
   delete state.left;
   delete state.anew;
 }
@@ -300,6 +302,7 @@ export function openedWith(state, blocks) {
 export function compacted(state) {
   state.said = {};
   delete state.changes;
+  delete state.changeCursor;
   state.anew = true;
   for (const l of Object.values(state.left || {})) l.said = false;
 }
@@ -313,21 +316,30 @@ export function memoryChanges(context, state, standing, update, canHook = true) 
   if (!memory) return null;
   const briefing = standing.find(b => b.seated);
   const given = briefing && (update?.added.includes(briefing.id) ? contextFingerprint(briefing) : state.said[briefing.id] || state.sys[briefing.id]);
+  // A session opened without a saved baseline keeps the first one it can establish.
+  if (given) {
+    given.memoryCursor ??= memory.cursor;
+    given.memoryIds ??= memory.ids;
+  }
   const prior = state.changes;
   const window = state.said;
-  const next = memory.changes(prior || [], given?.memoryIds ?? memory.ids, given?.memoryCursor);
+  const next = memory.changes(prior || [], given?.memoryIds ?? memory.ids, state.changeCursor ?? given?.memoryCursor);
   const mark = () => {
     if (state.said !== window || state.changes !== prior) return;
-    state.changes = next.said;
-    next.record();
+    state.changes = next.through ? next.carry || [] : next.said;
+    if (next.through) state.changeCursor = next.through;
   };
   if (next.text && canHook && memory.hook) {
-    memory.hook(next.text, mark);
-    return { blocks: [], turn: next.turn, mark: () => {}, replayed: () => {} };
+    memory.hook(next.text, () => {
+      if (state.said !== window || state.changes !== prior) return;
+      next.record();
+      mark();
+    });
+    return { blocks: [], turn: next.turn, sent: () => next.record(true), mark: () => {}, replayed: () => {} };
   }
   // Only this message's lines survive a replay, even if earlier messages had changes too.
   const replayed = () => { state.changes = next.said.filter(id => !prior?.includes(id)); };
-  return { blocks: next.text ? [{ id: "changes", text: next.text }] : [], turn: next.turn, mark, replayed };
+  return { blocks: next.text ? [{ id: "changes", text: next.text }] : [], turn: next.turn, sent: next.record, mark, replayed };
 }
 
 /**

@@ -7469,6 +7469,7 @@ export class AcpBridge extends TurnBridge {
       const first = ask([{ type: "text", text: promptText }, ...att.blocks]);
       if (overtaken) overtaken.running = first;
       promptWent(true);
+      if (!command) changes?.sent();
       // The prompt is out: the turn says so until the agent's first word (HarnessV3-FailurePoints §5.1 item 2).
       onEvent({ type: "step", step: "sent" });
       const answer = await first;

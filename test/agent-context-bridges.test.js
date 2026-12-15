@@ -171,8 +171,39 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
     const context = o.context || preparedContext;
     /** @type {any[]} */
     const events = [];
-    const out = await bridge.run({ upstream: up, modelId: o.model || "fake-a", format: "anthropic", body, conversationId: o.chat || "chat", onEvent: (/** @type {any} */ ev) => events.push(ev), mcpBase: o.mcpBase || MCP_BASE, context, toolsAt: { chain: "ch_1", turn: "t_1", graph, ...(o.at || {}) }, ...(o.reseed ? { reseed: o.reseed } : {}) });
+    const out = await bridge.run({ upstream: up, modelId: o.model || "fake-a", format: "anthropic", body, conversationId: o.chat || "chat", signal: o.signal, onEvent: (/** @type {any} */ ev) => events.push(ev), mcpBase: o.mcpBase || MCP_BASE, context, toolsAt: { chain: "ch_1", turn: "t_1", graph, ...(o.at || {}) }, ...(o.reseed ? { reseed: o.reseed } : {}) });
     return { out, events, context };
+  }
+
+  for (const [what, cue] of [["compacts", "~compact"], ["fails", "~failonce recall"], ["is stopped", "~steerable"]]) {
+    test("Claude's recall stays on the record when the turn " + what + " after the prompt", () =>
+      world({}, async w => {
+        const up = upstream("claude-recall-" + what, { FAKE_ACP_CLAUDE: "1" });
+        const reader = w.session("reader", { memoryChannel: "prompt" });
+        const { prep: first } = await reader.send("hello");
+        await turn(up, "hello", { prep: first });
+        // Fill the change allowance so the answer has to come through recall.
+        for (let i = 0; i < 14; i++) w.svc.archive.items.add({ projectId: first.project, kind: "rule", origin: "person", status: "confirmed", text: "Check region " + i + " against the archive. " + "Always compare all receipts. ".repeat(5) });
+        const answer = "VermilionAster runs the onboarding queue synchronizer every forty seconds.";
+        const { item } = await w.session("writer").remember(answer, { kind: "rule" });
+        const question = cue + " When does VermilionAster run the onboarding queue synchronizer?";
+        const { prep, r, requestId } = await reader.send(question);
+        const context = agentContext({ format: "anthropic", body: r.body, graph: false, briefing: prep.briefingInForce, briefingIdentity: prep.briefingIdentity });
+        context.memory = prep.agentMemory;
+        const stop = new AbortController();
+        const run = turn(up, question, { context, signal: stop.signal });
+        if (what === "fails") await assert.rejects(run, /overloaded|Internal error/);
+        else if (what === "is stopped") {
+          try { await until(() => lines(join(dir, up.id + "-prompts.jsonl")).some(m => m.prompt.includes(cue)), "the prompt with recall"); }
+          finally { stop.abort(); }
+          assert.equal((await run).out.stopReason, "cancelled");
+        } else await run;
+        const prompt = lines(join(dir, up.id + "-prompts.jsonl")).at(-1).prompt;
+        assert.equal(prompt.split(answer).length, 2);
+        const log = w.svc.archive.injections.forRequest(requestId);
+        assert.deepEqual(log.filter((/** @type {any} */ e) => e.ids.includes(item.id)).map((/** @type {any} */ e) => e.kind), ["turn"]);
+        assert.ok(prep.injected > 0);
+      }));
   }
 
   test("Claude that compacts before acknowledging a changed rule still gets it in the next context", () =>

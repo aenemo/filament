@@ -745,9 +745,20 @@ export class Archive {
        */
       firstStandingAt: (projectId) =>
         Number(this.#q("SELECT MIN(created_at) AS at FROM items WHERE project_id IS ? AND status NOT IN ('dismissed', 'superseded')").get(projectId)?.at) || 0,
-      /** Recover a chat's cursor when its part of the feed has expired. @param {string} projectId @param {number} since */
-      changedIds: (projectId, since) =>
-        this.#q("SELECT id FROM items WHERE (project_id IS ? OR project_id IS NULL) AND updated_at >= ? ORDER BY id").all(projectId, since).map(r => Number(r.id)),
+      /** Page the affected items in a stable order even when the feed expires between reads.
+       * @param {string} projectId @param {number} since
+       * @param {{ from?: number, through?: number, id?: number, max?: number, limit?: number }} [o] */
+      changedIds: (projectId, since, { from, through, id = 0, max, limit = -1 } = {}) => {
+        const end = max ?? Number(this.#q("SELECT MAX(id) AS n FROM items").get()?.n || 0);
+        const rows = from == null
+          ? this.#q("SELECT id FROM items WHERE (project_id IS ? OR project_id IS NULL) AND updated_at >= ? AND id > ? AND id <= ? ORDER BY id LIMIT ?")
+            .all(projectId, since, id, end, limit)
+          : this.#q(`SELECT DISTINCT item_id AS id FROM claim_feed WHERE id > ? AND id <= ?
+              AND (project_id IS ? OR project_id IS NULL OR from_project IS ?) AND item_id > ? AND item_id <= ?
+              AND action IN ('created','moved','status','evidence','deleted') ORDER BY item_id LIMIT ?`)
+            .all(from, through, projectId, projectId, id, end, limit);
+        return { ids: rows.map(r => Number(r.id)), max: end };
+      },
       /**
        * The claims a dossier rendered from claims may show (HarnessV3-Memory M4-7, M4-D11): a project's standing facts,
        * conventions, decisions, preferences, rules, procedures (M5-6) and threads filed after `since` that earned a
