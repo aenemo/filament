@@ -43,11 +43,11 @@ ${hooksSaid}`] : [];
   const overlay = host ? "" : String(cfg?.agentLoop?.systemPrompt || "").trim();
   // Parallelize tasks, Settings › Experimental's for every chat (the owner's of 11-09), or the chat's own where it has
   // one (`subagents.parallelize`, its card's Always accept in this chat, the owner's of 11-16): the main agent's prompt
-  // says it once, the person's consent — a flip writes it anew at the next turn, and the New Task board weighs it the same.
+  // says it once. A warm chat hears a change on the new message until the prompt is rewritten.
   const own = doc?.subagents?.parallelize ?? null;
   const parallel = own == null ? (metaParallel || cfg?.experimental?.parallelizeTasks === true) : own === true;
   // Filament's co-author line on a commit, Settings › Agent loop's for every chat and on unless switched off (version
-  // 108): every prompt's git line says it, a sub-agent's too, and a flip writes it anew at the next turn.
+  // 108). A warm chat hears a change on the new message.
   const trailer = cfg?.sessions?.commitTrailer !== false;
   const env = environment ? environmentText(environment, { model, window }) : "";
   // A sub-agent's card's skills, read where it was launched (subagents.js `hostOf`): an On demand one is named to load
@@ -57,9 +57,11 @@ ${hooksSaid}`] : [];
   /** @param {readonly { name: string, tools?: number, door?: boolean, note?: string }[]} servers */
   const promptOf = (servers) => systemPromptFor({ root, delegateRead: !!readerModel, toolsOff: off, web, mcp: servers, overlay, subagent: !!host, attended: !!host?.asks, readOnly: !!host?.readOnly, card: host?.card || null, cardSkills, task: host?.task ? (host.task.review ? "review" : "work") : null, environment: env, graph, asks, noTools, added, browser, parallel, trailer });
   /** @param {string} p */
-  const textOf = (p) => [requestSystem, p, instr?.text || ""].filter((x) => x && String(x).trim()).join("\n\n");
+  const standingOf = (p) => [p, instr?.text || ""].filter((x) => x && String(x).trim()).join("\n\n");
   const prompt = promptOf(mcp);
-  const text = textOf(prompt);
-  const withoutMcp = mcp.length ? textOf(promptOf([])) : text;
-  return { skillSet, instr, overlay, prompt, environment: env, text, withoutMcp };
+  const standing = standingOf(prompt);
+  const request = requestSystem?.trim() ? requestSystem + (standing ? "\n\n" : "") : "";
+  const text = request + standing;
+  const withoutMcp = mcp.length ? request + standingOf(promptOf([])) : text;
+  return { skillSet, instr, overlay, parallel, trailer, prompt, environment: env, request, standing, text, withoutMcp };
 }

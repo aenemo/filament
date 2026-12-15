@@ -50,6 +50,7 @@ import { goalBlockText, goalDeliveryProblem, goalFitProblem } from "../../servic
 import { loopToolArgs, askOf, shownCommand, shownChange, madeChange } from "../agent/tools.js";
 import { browserOffered } from "../agent/browser-tool.js";
 import { agentPrint, loopPrint, printChanges } from "../agent/prefix.js";
+import { promptChoice } from "../agent/warm-prefix.js";
 import { markUndoable } from "../agent/subagents.js";
 import { adaptTurn, wireFormatOf } from "../../core/turn-adapter.js";
 import { toolsOfTurn, resultsOf, saidOf, workSteps, isModelMessage, kindOfName, WORK_PAGE } from "../../core/tool-vocab.js";
@@ -60,7 +61,7 @@ import { projectIdOf, projectNameOf } from "../../core/project-id.js";
 import { projectFolderOf, repositoryFolderOf } from "../../services/project-folder.js";
 import { openingsOf, standingOf } from "../agent/openings.js";
 import { compose, DEFAULT_WINDOW, personBlocksOf } from "./compose.js";
-import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, copyTurns, copyWindow, earlierOf, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownWriter, sessionsWentOn, summaryTranscript, usableWindow } from "./compaction.js";
+import { LINE_MAX, LINE_MIN, activeCompactions, afterOwnCompaction, compactionBases, compactionHead, copyTurns, copyWindow, earlierOf, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownWriter, sessionsWentOn, summaryTranscript, usableWindow } from "./compaction.js";
 import { ownCompactionRow } from "./agent-copy.js";
 import { ASSUMED_WINDOW, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, sameRouteModel } from "./compactor.js";
 import { afterSummaryCandidates, backAfterSummary, handoverFor } from "./reattach.js";
@@ -2201,19 +2202,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * @returns {{ from_turn: number, to_turn: number, kind: string, method?: string | null, text: string | null, attached: string | null, [k: string]: any }[]}
    */
   const compactionsOf = (id) => {
-    // A summary written before a rewind that took a turn it stands for stands no more: it, and what came back after it
-    // — the agent's reply that ended its turns among them — would tell the agent of work the person took back. The
-    // turns before the rewind come whole, or after an older summary; an Undo of the rewind brings it back. One written
-    // after the rewind read the turns that stood then, and stands.
     const rewound = archive().rewoundOf?.(id) || [];
-    const undone = (/** @type {any} */ c) => {
-      const from = Number(c.from_turn) || 1;
-      const to = Math.max(Number(c.to_turn) || 0, madeDuring(c) ?? 0);
-      return rewound.some((r) => r.n >= from && r.n <= to && r.at >= (Number(c.created_at) || 0));
-    };
-    return archive()
-      .getCompactions(id)
-      .filter((c) => c.detail?.door !== "now" && !undone(c))
+    return activeCompactions(archive().getCompactions(id), rewound)
       .map((c) => {
         /** A stored message's text, or null where the row names none. @param {string | null | undefined} hash */
         const textAt = (hash) => {
@@ -2614,8 +2604,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const up = agentUp ? findUpstream(cfg, agentUp) || null : null;
     const now = agentUp ? agentPrint(doc, { reopens: agentReopensOn?.(agentUp) || [], memory: memoryGives(), upstream: up, cwd: cwdOf(chain), own: ownPluginsFor(chain, up) }) : loopPrint(doc);
     const was = chain.meta?.[key] || null;
-    const changes = agent || Number(was?.head ?? 0) === newest ? printChanges(was, now) : [];
-    return { key, now, was, newest, changes };
+    const pin = !agent && chain.meta?.loopPrefix;
+    const held = pin && pin.head === newest && pin.build === now.build && was?.build === now.build && pin.choice === promptChoice(archive().chainSettings(chain.id));
+    const changes = !held && (agent || Number(was?.head ?? 0) === newest) ? printChanges(was, now) : [];
+    return { key, now, was, newest, changes, held };
   }
 
   /**
@@ -4743,7 +4735,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const printGoes = agentUp ? opens || input?.sendAsIs === true || updateFold || !print?.was : !answering;
       // Kept with the compaction the chat stands on as it sends: a compaction at the send, the newer one.
       const head = compacted?.ok && Number(compacted.id) > 0 ? Number(compacted.id) : print?.newest;
-      if (print && printGoes) archive().mergeMeta(chain.id, { [print.key]: { ...print.now, head, at: now() } });
+      if (print && printGoes && (!print.held || head !== print.newest)) archive().mergeMeta(chain.id, { [print.key]: { ...print.now, head, at: now() } });
       // A coding agent's print kept before its switches were (k13): they are kept on it as they stand, the rest of it as
       // it was — the session holds what it opened with, and a later flip asks first.
       else if (print && agentUp && print.was && !Array.isArray(print.was.opens)) archive().mergeMeta(chain.id, { [print.key]: { ...print.was, opens: print.now.opens || [] } });

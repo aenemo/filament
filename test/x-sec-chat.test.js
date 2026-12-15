@@ -211,9 +211,15 @@ describe("another machine's agents' chat", () => {
   test("where this machine keeps a machine for its own agents, the agents' chat's agent tool and bash_background take no machine; the person's chat's do", async () => {
     const remote = (/** @type {string} */ name, /** @type {string} */ scope) => ({ name, url: "https://127.0.0.1:1", token: `tok-${name}-${scope}`, machine: { id: `id-${name}`, name }, device: { id: `dev-${name}`, name: "Workstation", scope }, connectedAt: 1 });
     const file = join(there.dataDir, "remotes.json");
+    await personTurn(personChat, "MACHINES before");
     writeFileSync(file, `${JSON.stringify({ remotes: [remote("Studio", "full"), remote("Studio", "agent")] }, null, 2)}\n`);
     try {
-      await personTurn(personChat, "MACHINES person");
+      await personTurn(personChat, "MACHINES paired");
+      assert.deepEqual(offered("MACHINES paired"), offered("MACHINES before"), "pairing preserves a warm chat's tool list");
+      assert.match(calls.findLast(c => c.last.includes("MACHINES paired"))?.last || "", /paired machine is available for agents/);
+      const fresh = await there.api("/api/sessions", { method: "POST", body: { cwd: project, model: MODEL, preset: "plain" } });
+      assert.equal(fresh.status, 200, await fresh.clone().text());
+      await personTurn(String((await fresh.json()).id), "MACHINES person");
       const person = offered("MACHINES person");
       assert.ok("machine" in (person.find((t) => t.name === "agent")?.input_schema?.properties || {}), "the person's chat's agent tool takes machine");
       const id = await theirChat();

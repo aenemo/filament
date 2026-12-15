@@ -154,7 +154,7 @@ describe("instruction files held until a compaction", () => {
     const archive = /** @type {any} */ (shim.app.memory).archive;
     const read = archive.metaOf(id, ["instructionsRead"]).instructionsRead;
     const rules = join(ruled, ".claude", "rules");
-    archive.mergeMeta(id, { instructionsRead: { ...read, texts: Object.fromEntries(Object.entries(read.texts).filter(([p]) => !p.startsWith(rules))) }, instructionsTold: null });
+    archive.mergeMeta(id, { loopPrefix: undefined, instructionsRead: { ...read, texts: Object.fromEntries(Object.entries(read.texts).filter(([p]) => !p.startsWith(rules))) }, instructionsTold: null });
     await send("Rules three");
     writeFileSync(join(ruled, ".claude", "rules", "zz.md"), "Commit small.\n");
     writeFileSync(join(ruled, ".claude", "rules", "style.md"), "Use spaces.\n");

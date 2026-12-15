@@ -81,7 +81,7 @@ export function agentBuildPrint() {
 }
 
 /** The chat's MCP servers by name, each its shape. @param {any} doc @returns {Record<string, string>} */
-const mcpOf = (doc) => {
+export const mcpOf = (doc) => {
   /** @type {Record<string, string>} */
   const mcp = {};
   for (const m of Array.isArray(doc?.plugins?.mcp) ? doc.plugins.mcp : []) if (m && !mcpServerProblem(m)) mcp[String(m.name)] = mcpShape(m);

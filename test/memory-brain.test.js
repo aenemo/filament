@@ -774,6 +774,7 @@ test("a worker gets the repository reading at launch on its brief, stable across
     const chat = w.session("worker-git");
     const { prep } = await chat.send("hello");
     const before = archive.blocksFor(prep.chain);
+    const seat = archive.metaOf(prep.chain, ["briefingSeat"]).briefingSeat;
     const run = async (id, tail = []) => {
       const body = { model: "claude-x", max_tokens: 100, messages: [{ role: "user", content: "Read the project." }, ...tail] };
       const headers = { "user-agent": "node", "x-filament-cwd": process.cwd(), "x-filament-chain": prep.chain, "x-filament-memory": "tools", "x-filament-subagent": id, "x-filament-subagent-of": "owner" };
@@ -798,6 +799,7 @@ test("a worker gets the repository reading at launch on its brief, stable across
     assert.match(opening, /abcd222/);
     assert.equal(await fork([{ role: "assistant", content: "Read." }, { role: "user", content: "More." }]), opening);
     assert.deepEqual(archive.blocksFor(prep.chain), before);
+    assert.deepEqual(archive.metaOf(prep.chain, ["briefingSeat"]).briefingSeat, seat, "a worker does not seat another copy on the parent");
     archive.setBriefing(prep.chain, prep.briefingInForce + "\nPrevious format with embedded branch information");
     archive.mergeMeta(prep.chain, { briefingIdentity: undefined });
     assert.doesNotMatch(await run("sa_legacy"), /abcd222/);

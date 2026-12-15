@@ -38,8 +38,9 @@ if (process.env.MCP_FIXTURE_ECHO) record({ started: { echoed: process.env[proces
 if (args.includes("--stderr")) process.stderr.write("fixture: hello from stderr\n");
 if (crash) process.exit(3);
 
+const echo = args.includes("--echo-name") ? args[args.indexOf("--echo-name") + 1] : "echo";
 const TOOLS = [
-  { name: "echo", description: "Echo the text back.", inputSchema: { type: "object", required: ["text"], properties: { text: { type: "string" } } }, annotations: { readOnlyHint: true } },
+  { name: echo, description: "Echo the text back.", inputSchema: { type: "object", required: ["text"], properties: { text: { type: "string" } } }, annotations: { readOnlyHint: true } },
   { name: "write_note", description: "Write <name>.txt with the text in the working folder.", inputSchema: { type: "object", required: ["name", "text"], properties: { name: { type: "string" }, text: { type: "string" } } } },
   { name: "slow", description: "Answer after ms milliseconds.", inputSchema: { type: "object", properties: { ms: { type: "number" } } }, annotations: { readOnlyHint: true } },
   { name: "fail", description: "Report an error.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
@@ -80,7 +81,7 @@ async function handle(msg) {
   if (msg.method === "tools/call") {
     const { name, arguments: a = {} } = msg.params || {};
     switch (name) {
-      case "echo":
+      case echo:
         return { content: [{ type: "text", text: `echo: ${a.text}` }] };
       case "write_note":
         writeFileSync(join(process.cwd(), `${a.name}.txt`), String(a.text));

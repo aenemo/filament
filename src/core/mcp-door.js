@@ -151,16 +151,24 @@ const actionOf = (input) => String(input?.action ?? "").trim().toLowerCase();
  * (`aliases`) becomes its call by its own name; anything else stays as it is, for the door to answer.
  * @template {{ name: string, input?: any }} U
  * @param {U} u @param {DoorIndex | null | undefined} index
+ * @param {(name: string) => boolean} [unavailable] A retained name the current listing may no longer use.
  * @returns {U}
  */
-export function unwrapDoor(u, index) {
+export function unwrapDoor(u, index, unavailable) {
+  if (unavailable?.(u.name)) return u;
   const alias = index?.aliases?.get(u?.name);
   if (alias) return { ...u, name: alias.name };
   if (!index || u?.name !== MCP_DOOR || actionOf(u.input) !== "call") return u;
-  const r = resolveTool(index, u.input?.tool, u.input?.server);
-  if (!("tool" in r)) return u;
+  const name = typeof u.input?.tool === "string" ? u.input.tool.trim() : "";
+  const server = typeof u.input?.server === "string" ? u.input.server.trim() : "";
+  // A stale declaration must reach the same refusal as a direct call, before an alias can redirect it.
+  const blocked = unavailable && [name, PREFIX + name, ...(server ? [`${PREFIX}${server}__${name}`] : [])]
+    .find(n => n.startsWith(PREFIX) && unavailable(n));
+  const r = blocked ? null : resolveTool(index, name, server);
+  const target = blocked || (r && "tool" in r && r.tool.name);
+  if (!target) return u;
   const args = u.input?.args;
-  return { ...u, name: r.tool.name, input: args && typeof args === "object" && !Array.isArray(args) ? args : {} };
+  return { ...u, name: target, input: args && typeof args === "object" && !Array.isArray(args) ? args : {} };
 }
 
 /**

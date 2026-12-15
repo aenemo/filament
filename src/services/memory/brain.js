@@ -3315,7 +3315,7 @@ export class MemoryBrain {
         }
       }
       const standing = renewed || this.#briefingOf(sit, chain, meta);
-      const seated = keepBriefing && this.briefingSeated(sit, chain, meta, standing, !!carried);
+      const seated = !runStood && keepBriefing && this.briefingSeated(sit, chain, meta, standing, !!carried);
       const briefingHere = runStood ? runStood.briefing : seated && !carried ? standing : "";
       const placeBriefing = !!briefingHere;
       tr?.step("autopilot stops here", {

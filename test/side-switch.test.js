@@ -173,7 +173,7 @@ describe("the line, through a real Filament", () => {
 
   // (fails before: yes — k2: the switch reached no prompt; flipped, it is the person's own act, so no card asks first)
   // (fails before: yes — the owner's of 11-14: off, the prompt said nothing of the person's card)
-  test("turned off mid-chat: the next turn's prompt says the hold line in its place, and no card asks first — the chat's print is the same", async () => {
+  test("turned off globally mid-chat: the new message carries the hold rule once and the cached instructions stay put", async () => {
     const path = await chat();
     const id = decodeURIComponent(path.split("/").at(-1) || "");
     await send(path, { content: "Sketch the loader" });
@@ -184,12 +184,15 @@ describe("the line, through a real Filament", () => {
       assert.deepEqual((await shim.app.sessions.preview(id, {})).current.printChanged, [], "nothing in the print moved");
       await send(path, { content: "Then the saver" });
       const next = asked("Then the saver");
-      assert.equal(systemOf(next).includes(tg.PARALLEL_CONSENT), false);
-      assert.equal(
-        systemOf(next),
-        systemOf(asked("Sketch the loader")).replace(`${tg.PARALLEL_CONSENT}\n`, "").replace(`${PROMPT.agentRecipes}\n`, `${PROMPT.agentRecipes}\n${PROMPT.parallelOff}\n`),
-        "that line went, and the hold line stands after the three ways sub-agents pay",
-      );
+      assert.equal(systemOf(next), systemOf(asked("Sketch the loader")));
+      const tail = texts(next.messages.at(-1));
+      assert.equal(tail[0], "Then the saver");
+      assert.equal(tail.filter(t => t.includes(PROMPT.parallelOff)).length, 1);
+      assert.ok(!tail.join("\n").includes(tg.PARALLEL_CONSENT));
+      await send(path, { content: "Verify the loader" });
+      const later = asked("Verify the loader");
+      assert.deepEqual(texts(later.messages.at(-1)), ["Verify the loader"]);
+      assert.deepEqual(bare(later.messages.slice(0, next.messages.length)), bare(next.messages));
     } finally {
       await shim.api("/api/config/fields", { method: "PATCH", body: { set: { "experimental.parallelizeTasks": true } } });
     }

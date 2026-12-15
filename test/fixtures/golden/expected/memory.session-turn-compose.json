@@ -3727,7 +3727,7 @@
         "memory": {
           "briefing": 0,
           "chain": "<chain:1>",
-          "client": "node",
+          "client": "harness",
           "composition": {
             "briefing": 0,
             "goal": 0
@@ -3757,7 +3757,7 @@
             },
             {
               "at": "<n>",
-              "client": "node",
+              "client": "harness",
               "depth": 1,
               "name": "situated",
               "newest": "a person speaking",
@@ -4315,7 +4315,7 @@
         "memory": {
           "briefing": 0,
           "chain": "<chain:1>",
-          "client": "node",
+          "client": "harness",
           "composition": {
             "briefing": 0,
             "goal": 0
@@ -4345,7 +4345,7 @@
             },
             {
               "at": "<n>",
-              "client": "node",
+              "client": "harness",
               "depth": 1,
               "name": "situated",
               "newest": "a person speaking",

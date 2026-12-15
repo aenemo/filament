@@ -24,6 +24,7 @@ import { COME_BACK } from "./come-back.js";
 import { RUN_CHECK } from "./run-check.js";
 import { PROMPT_VERSION } from "./prompt.js";
 import { loopSystem } from "./system.js";
+import { warmPrefix } from "./warm-prefix.js";
 import { cacheLifetime, ttlMsOf } from "../sessions/cache-clock.js";
 import { forkBaseOf, profileFor } from "./profile.js";
 import { createEnvironmentKeeper } from "./environment.js";
@@ -64,7 +65,7 @@ import { clientConversationId, chainRefOf, CHAIN_HEADER, SESSION_HEADER, shellSe
 import { sendJson, replyLocally } from "../pipeline/respond.js";
 import { readRules, rulesFrom } from "./rules.js";
 import { keptNow } from "./chat-always.js";
-import { sideLineMostNow, sideLineOf, summaryHead, summaryLead, usableWindow, summarize as summarizeTranscript, summaryOfReply } from "../sessions/compaction.js";
+import { activeCompactions, sideLineMostNow, sideLineOf, summaryHead, summaryLead, usableWindow, summarize as summarizeTranscript, summaryOfReply } from "../sessions/compaction.js";
 import { afterSummaryRefusal, summaryMemory, chooseWriter, sameRouteModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, summarizeExchanges, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
 import { reattachBlock } from "../sessions/reattach.js";
 import { createStillOpen } from "./still-open.js";
@@ -262,7 +263,7 @@ const READER_MAX_CHARS = 200_000;
  * The keys of its chat's meta a turn reads as it starts (`chainMeta`), each read alone: the meta grows with the chat
  * (its helpers' threads, its letters). Its task graph is read where the turn has one.
  */
-const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves", "environment", "instructionsRead", "instructionsTold", "metaParallel", "routine"]);
+const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves", "environment", "instructionsRead", "instructionsTold", "metaParallel", "routine", "loopPrefix"]);
 
 /**
  * @typedef {object} AgentTurnArgs
@@ -1302,7 +1303,8 @@ export function createAgentLoopTurn(deps) {
     });
     const doorOn = mcpLine.some((s) => s.door);
     const extra = [...mcpDefs, ...(doorOn ? [DOOR_TOOL] : []), ...(resourcesOn ? [MCP_RESOURCES_TOOL] : []), ...(skillOn ? [SKILL_TOOL] : [])];
-    const tools = forked ? forked.tools : extra.length ? Object.freeze([...own, ...extra]) : own;
+    const availableTools = extra.length ? Object.freeze([...own, ...extra]) : own;
+    const tools = forked ? forked.tools : availableTools;
     if (wordsOnly)
       (rec.changes ||= []).push(`agent: ${model} takes no tools (${toolsSaid?.source === "operator" ? "its row on the Upstreams page says so" : "its provider's model list says so"}): the turn runs in words only — no tools offered, and its prompt says why`);
     else if (sessionOff.length) (rec.changes ||= []).push(`agent: ${sessionOff.length} tool${sessionOff.length === 1 ? "" : "s"} switched off by the session (loop.tools): ${sessionOff.join(", ")}`);
@@ -1545,10 +1547,6 @@ export function createAgentLoopTurn(deps) {
       messages = withNote(messages, promptSaid);
       said.tail.push(promptSaid);
     }
-    if (mcpNote) {
-      messages = withNote(messages, mcpNote.text);
-      said.tail.push(mcpNote.text);
-    }
     if (moved) {
       messages = withNote(messages, moved.text);
       said.tail.push(moved.text);
@@ -1580,7 +1578,10 @@ export function createAgentLoopTurn(deps) {
     const promptModel = readModelName(cfg, model).base;
     // One assembly for the loop and the New Task board (agent/system.js, HarnessV3-NewTask NT-D6).
     // The newest compaction the chat stands on: a skill its agent turned on since is held out of the list until a newer one.
-    const compactionHead = sessionChain && archiveOf?.getCompactions ? Math.max(0, ...archiveOf.getCompactions(sessionChain).filter((/** @type {any} */ c) => c.detail?.door !== "now").map((/** @type {any} */ c) => Number(c?.id) || 0)) : 0;
+    const headNow = () => sessionChain && archiveOf?.getCompactions
+      ? Math.max(0, ...activeCompactions(archiveOf.getCompactions(sessionChain), archiveOf.rewoundOf?.(sessionChain) || []).map(c => Number(c?.id) || 0))
+      : 0;
+    const compactionHead = headNow();
     // The instruction files as the chat's prompt was written with them, since its newest compaction: told as they were,
     // so an edit mid-chat moves no byte of the prompt (the owner's of 11-07) — the change rides the next message (below).
     const instrChain = !host && !forked && sessionChain && archiveOf?.mergeMeta ? sessionChain : null;
@@ -1654,9 +1655,36 @@ export function createAgentLoopTurn(deps) {
     for (const n of Array.isArray(doc?.plugins?.notes) ? doc.plugins.notes : []) (rec.changes ||= []).push(`agent: plugins — ${n}`);
     const { overlay } = sys;
     if (overlay) (rec.changes ||= []).push("agent: the operator's system prompt overlay is in force (agentLoop.systemPrompt)");
-    const fullSystem = forked ? forked.system : sys.text;
+    const native = instrChain && memState?.sit?.composed && archiveOf?.chainSettings && archiveOf?.putMessage && archiveOf?.newestCompactionId;
+    const memoryNow = wordsOnly ? [] : (body.tools || []).filter(t => isMemoryTool(t?.name || t?.function?.name));
+    const selectPrefix = (system, name, settings, tell = false, prior = chainMeta.loopPrefix, head = compactionHead) => {
+      if (!native) return null;
+      const route = findRoute(settings, name);
+      return warmPrefix({
+        archive: archiveOf, chain: instrChain, prior, root, model: readModelName(settings, name).base, tell,
+        head, system, tools, memory: memoryNow, names: mcpNames,
+        destination: [route?.upstream, route?.upstreamModel, routeWires(settings, name), wordsOnly],
+      });
+    };
+    let prefix = selectPrefix(sys, model, cfg, keepsSaid);
+    if (mcpNote && !prefix?.held) {
+      messages = withNote(messages, mcpNote.text);
+      said.tail.push(mcpNote.text);
+    }
+    if (prefix?.note) {
+      messages = withNote(messages, prefix.note);
+      said.tail.push(prefix.note);
+      if (!prefix.event) (rec.changes ||= []).push("agent: tool or instruction changes relayed on the new message. The cached descriptions stay in place.");
+    }
+    if (prefix?.event === "prefix missing") (rec.changes ||= []).push("agent: could not restore the stored system and tool descriptions. The current ones replace them.");
+    const shownTools = prefix?.tools ?? tools;
+    let declaredNames = prefix?.names ?? mcpNames;
+    let request = sys.request;
+    let standing = prefix?.system ?? sys.standing;
+    let read = sys.instr?.read ?? sysInput.instructionsKept;
+    const fullSystem = forked ? forked.system : prefix ? sys.request + prefix.system : sys.text;
     // Memory appends these to each tick after the loop builds it. The briefing is already in fullSystem.
-    const memoryTools = wordsOnly ? [] : (body.tools || []).filter((/** @type {any} */ t) => isMemoryTool(t?.name || t?.function?.name));
+    let memoryTools = prefix?.memory ?? memoryNow;
     // What the session's MCP servers add to every request — their tools and the prompt's sentence naming them: the
     // loop's furniture with them less without — kept on the session for `/autofit` (TL-D22), whose furniture
     // (`loopFixedOf`) counts it for the servers the session still has, each server's share in proportion to its
@@ -1692,7 +1720,7 @@ export function createAgentLoopTurn(deps) {
     try {
       // `messages` is the loop's own (anthropic-shaped, as its door takes them) — what the ticks actually send, a failed
       // try's work after them where the turn goes on with it.
-      const realComp = composition(goingOn ? [...messages, ...goingOn.work] : messages, "anthropic", { system: fullSystem, tools });
+      const realComp = composition(goingOn ? [...messages, ...goingOn.work] : messages, "anthropic", { system: fullSystem, tools: shownTools });
       rec.view = { ...(rec.view || {}), composition: realComp };
     } catch { /* a composition hiccup must never fail the turn */ }
 
@@ -1761,9 +1789,12 @@ export function createAgentLoopTurn(deps) {
       chain: !host && memState?.prep?.turn ? sessionChain : null,
       window: memState?.sit?.composed ? "harness" : memState?.sit?.window,
     });
+    if (prefix?.event) history.prefixChanged(prefix.event);
+    let refreshStanding = false;
     const onEvent = (evt) => {
       // Folding only this turn's rounds keeps the cached prefix through its opening message.
       if (evt.type === "compaction" && evt.toTurn) warmCache = null;
+      if (evt.type === "compaction" && evt.toTurn && instrChain && memState?.sit?.composed) refreshStanding = true;
       if (evt.type === "compaction" && evt.toRound) history.folded(turnUser + 1);
       if (evt.type === "round-cache" && lastCall) evt = { ...evt, ttlMs: lastCall.profile.cacheTtlMs };
       events.publish(topic, evt);
@@ -1852,8 +1883,12 @@ export function createAgentLoopTurn(deps) {
     let turnUser = -1;
     /** @returns {Record<string, string>} */
     const turnMarker = () => turnUser >= 0 ? { "x-filament-cache-turn": String(turnUser) } : {};
+    // A tick or a prefix fork reads the same briefing as the native turn, including its capture exclusions.
+    /** @type {Record<string, string>} */
+    const windowHeaders = !host && memState?.sit?.client === "harness" ? { "x-filament-client": "harness" } : {};
     const tickHeaders = {
       ...lineage,
+      ...windowHeaders,
       "x-filament-memory": "tools",
       "x-filament-answers-memory": "1",
       ...(conversationId ? { "x-filament-conversation": conversationId } : {}),
@@ -1873,7 +1908,7 @@ export function createAgentLoopTurn(deps) {
      * cache for this conversation, which Enhance forks. `prompt`: its own request's prompt as the provider counted it
      * (the reply's usage, its first round's: `heldOf`) — never its record's tokens, which add up every round of memory's
      * tools answered inside the call. `profile`: the one it was sent with (agent/profile.js), whose cache a fork reads.
-     * @type {{ body: any, reply: any[], sentAt: number, id: string | null, prompt: number | null, output: number, profile: import("./profile.js").TurnProfile, parent?: import("./subagents.js").CacheSnapshot["parent"] } | null}
+     * @type {{ body: any, reply: any[], sentAt: number, id: string | null, prompt: number | null, output: number, profile: import("./profile.js").TurnProfile, names: import("./subagents.js").SentNames, parent?: import("./subagents.js").CacheSnapshot["parent"] } | null}
      */
     let lastCall = null;
     /**
@@ -1924,10 +1959,30 @@ export function createAgentLoopTurn(deps) {
       }
       const connection = config();
       const cacheTtlMs = ttlMsOf(lifetime(host ? doc : docNow() || doc, profile.model, connection));
-      const sentOn = cacheTtlMs === profile.cacheTtlMs ? profile : Object.freeze({ ...profile, cacheTtlMs });
+      const refresh = refreshStanding;
+      if (refresh) {
+        refreshStanding = false;
+        renewPrefix();
+        b.system = profile.system;
+        if (profile.tools.length) b.tools = profile.tools;
+        else delete b.tools;
+      }
+      let sentOn = cacheTtlMs === profile.cacheTtlMs ? profile : Object.freeze({ ...profile, cacheTtlMs });
+      const onStanding = native ? (/** @type {any} */ prepared) => {
+        // Only the declarations stay fixed. The dispatch stage decides which memory calls can run.
+        const declared = (prepared.tools || []).filter(t => !isMemoryTool(t.name));
+        if (declared.length || memoryTools.length) prepared.tools = [...declared, ...memoryTools];
+        else delete prepared.tools;
+        const system = prepared.system;
+        if (!refresh || typeof system !== "string" || b.system === system) return;
+        if (system.endsWith(standing)) request = system.slice(0, system.length - standing.length);
+        b.system = system;
+        profile = withPrefix(system, sentOn.tools);
+        sentOn = Object.freeze({ ...profile, cacheTtlMs });
+      } : undefined;
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
       host?.reservation?.verify();
-      const r = await internalCall({ body: b, inspectPrompt: history.sending(b), reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
+      const r = await internalCall({ body: b, inspectPrompt: history.sending(b), onStanding, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
       if (r.id) tickIds.push(r.id);
       // What of the conversation was left out to get the call through the front door, said once on the turn's record.
       for (const n of r.notes || []) if (!(rec.changes ||= []).includes(n)) rec.changes.push(n);
@@ -1939,12 +1994,16 @@ export function createAgentLoopTurn(deps) {
       if (host) registry?.spent(host.id, pricedSum(ownSpend.costs));
       if (r.ok && Array.isArray(r.json?.content)) {
         history.accepted(r.id);
+        if (prefix) {
+          if (!prefix.keep()) (rec.changes ||= []).push("agent: could not save the tool list and instructions for this request.");
+          prefix = null;
+        }
         const parent = !host && r.upstream && !r.notes?.length && memState?.prep?.turn && archiveOf?.newestCompactionId && connection === config()
           ? { turn: Number(memState.prep.turn), compaction: archiveOf.newestCompactionId(memState.prep.chain), upstream: r.upstream, effort: sentOn.effort ?? null, window: sentOn.window, settings: new WeakRef(connection) }
           : undefined;
         warmedFor = sentOn.model;
         warmCache = { ttlMs: cacheTtlMs, until: sentAt + cacheTtlMs };
-        lastCall = { body: { ...b, messages: b.messages.slice() }, reply: r.json.content, sentAt, id: r.id, prompt: heldOf(r.json.usage), output: Number(r.json.usage?.output_tokens) || 0, profile: sentOn, parent };
+        lastCall = { body: { ...b, messages: b.messages.slice() }, reply: r.json.content, sentAt, id: r.id, prompt: heldOf(r.json.usage), output: Number(r.json.usage?.output_tokens) || 0, profile: sentOn, names: declaredNames, parent };
       }
       if (r.ok && !saidKept) keepSaid();
       // …and the agent has the changed files its first request named as they stand: their sightings move (`startTook`).
@@ -2355,7 +2414,25 @@ export function createAgentLoopTurn(deps) {
      * It moves only at a round's start, where the loop takes a switch the person chose (`takeSwitch`) just before it reads
      * the profile, so a round's call and what weighs it never see two profiles.
      */
-    let profile = profileFor(cfg, { model, system: fullSystem, tools, memoryTools, maxTokens, thinking, window: windowOf, chatTtl: lifetime(doc, model, cfg) });
+    let profile = profileFor(cfg, { model, system: fullSystem, tools: shownTools, memoryTools, maxTokens, thinking, window: windowOf, chatTtl: lifetime(doc, model, cfg) });
+    const withPrefix = (system, offered) => Object.freeze({
+      ...profile, system, tools: offered,
+      fixed: estimateTokens(system) + estimateTokens(JSON.stringify([...offered, ...memoryTools])),
+    });
+    const renewPrefix = () => {
+      const head = headNow();
+      const base = readModelName(config(), profile.model).base;
+      const parallel = parallelWriters(activeMeta);
+      const current = loopSystem({ ...sysInput, model: base, window: profile.window, instructionsKept: null, metaParallel: parallel });
+      read = current.instr?.read ?? null;
+      archiveOf.mergeMeta(instrChain, { metaParallel: { head, on: parallel }, ...(read && { instructionsRead: { head, root, texts: read }, instructionsTold: null }) });
+      prefix = selectPrefix(current, profile.model, config(), false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, head);
+      if (prefix?.event) history.prefixChanged(prefix.event);
+      standing = prefix?.system ?? current.standing;
+      declaredNames = prefix?.names ?? mcpNames;
+      memoryTools = prefix?.memory ?? memoryNow;
+      profile = withPrefix(request + standing, prefix?.tools ?? tools);
+    };
     /**
      * The profile the conversation the provider holds was sent with: the newest request's that came back whole, else
      * the turn's own. A fork of what was sent reads that one's cache.
@@ -2379,7 +2456,7 @@ export function createAgentLoopTurn(deps) {
       const takesNone = !!said && !said.available;
       if (takesNone !== wordsOnly) return takesNone ? `${name} takes no tools, and the turn runs with them` : `the turn runs in words alone, and ${name} takes tools, which a turn sets up as it starts`;
       const most = requestToolLimits(routeWires(cfgNow, name)).maxTools;
-      const held = profile.tools.length + (wordsOnly ? 0 : MEMORY_TOOLS_MOST);
+      const held = Math.max(tools.length, profile.tools.length) + (wordsOnly ? 0 : MEMORY_TOOLS_MOST);
       if (most != null && held > most) return `the turn holds up to ${held} tools with memory's, and a request to ${name} takes at most ${most}`;
       return null;
     };
@@ -2394,14 +2471,17 @@ export function createAgentLoopTurn(deps) {
     const profileOn = (cfgNow, name, to) => {
       const window = sessionWindowFor(cfgNow, name, to.window);
       const base = readModelName(cfgNow, name).base;
-      const system = loopSystem({ ...sysInput, model: base, window: window.tokens || 0, instructionsKept: sys.instr?.read ?? sysInput.instructionsKept }).text;
+      const current = loopSystem({ ...sysInput, model: base, window: window.tokens || 0, instructionsKept: read });
+      const selected = native ? selectPrefix(current, name, cfgNow, false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, headNow()) : null;
+      const system = request + (selected?.system ?? current.standing);
       const doc = compSettingsNow();
       const cap = Number(doc?.model?.maxTokens) > 0 ? Math.floor(Number(doc.model.maxTokens)) : outputCeiling(cfgNow, name);
       const budget = Number(doc?.model?.thinking?.budget) >= THINKING_MIN ? Math.floor(Number(doc.model.thinking.budget)) : 0;
       /** @type {{ max_tokens: number, thinking?: { type: string, budget_tokens: number } }} */
       const fit = { max_tokens: cap, ...(budget ? { thinking: { type: "enabled", budget_tokens: budget } } : {}) };
       lowerOutputTo(fit, cap);
-      return profileFor(cfgNow, { model: name, system, tools: profile.tools, memoryTools, maxTokens: cap, thinking: fit.thinking || null, window, chatTtl: lifetime(doc, name, cfgNow) });
+      const next = profileFor(cfgNow, { model: name, system, tools: selected?.tools ?? profile.tools, memoryTools: selected?.memory ?? memoryTools, maxTokens: cap, thinking: fit.thinking || null, window, chatTtl: lifetime(doc, name, cfgNow) });
+      return { next, selected };
     };
     /**
      * A change of the chat's model or effort the person chose to take while the turn runs (sessions/service.js
@@ -2432,12 +2512,17 @@ export function createAgentLoopTurn(deps) {
             if (switching.cannot(s.id, why) && !(rec.changes ||= []).includes(line)) rec.changes.push(line);
             return null;
           }
-          const next =
-            s.kind === "model"
-              ? profileOn(cfgNow, name, s.to)
-              : profileFor(cfgNow, { model: name, system: profile.system, tools: profile.tools, memoryTools, maxTokens: profile.maxTokens, thinking: profile.thinking, window: sessionWindowFor(cfgNow, name, s.to.window), chatTtl: lifetime(compSettingsNow(), name, cfgNow) });
+          const changed = s.kind === "model" ? profileOn(cfgNow, name, s.to) : null;
+          const next = changed?.next ?? profileFor(cfgNow, { model: name, system: profile.system, tools: profile.tools, memoryTools, maxTokens: profile.maxTokens, thinking: profile.thinking, window: sessionWindowFor(cfgNow, name, s.to.window), chatTtl: lifetime(compSettingsNow(), name, cfgNow) });
           // Taken once the server holds it as what the turn runs on: else it is handed again at the next step.
           if (!switching.switched(s.id)) return null;
+          if (changed?.selected) {
+            prefix = changed.selected;
+            standing = prefix.system;
+            declaredNames = prefix.names;
+            memoryTools = prefix.memory;
+            history.prefixChanged(prefix.event);
+          }
           profile = next;
           return { id: s.id, kind: s.kind, changed: s.changed, from: s.from, to: s.to, model: next.model };
         }
@@ -2667,6 +2752,7 @@ export function createAgentLoopTurn(deps) {
     // sub-agent's fork is background work, as its rounds are. Memory gives it the tools it gives the ticks, the recall
     // tool among them, so its prefix reads their cache.
     const forkHeaders = {
+      ...windowHeaders,
       "x-filament-cwd": sessionCwd,
       "x-filament-memory": "tools",
       ...(conversationId ? { "x-filament-conversation": conversationId } : {}),
@@ -2760,7 +2846,7 @@ export function createAgentLoopTurn(deps) {
         // Its own request's prompt where its reply said it: the record's tokens add up memory's rounds inside the call.
         tokens: lastCall.prompt ?? (t ? (Number(t.input) || 0) + read + write : 0),
         reply: t ? Number(t.output) || 0 : 0,
-        names: mcpNames,
+        names: lastCall.names,
       };
     };
     // The person's pictures this turn, as its agent's `attach` numbers them (attach.js): its message's, then those its
@@ -2787,7 +2873,7 @@ export function createAgentLoopTurn(deps) {
             thinking,
             runsNow,
             // The loop's request as it stands, on the profile its rounds are sent with now.
-            fork: () => (liveConvo ? { body: { ...forkBaseOf(profile), messages: structuredClone(liveConvo) }, headers: { ...forkHeaders, ...ttlHeaders(sentProfile()) }, ttlMs: sentProfile().cacheTtlMs, tokens: liveWeigh?.(true) ?? null, names: mcpNames } : null),
+            fork: () => (liveConvo ? { body: { ...forkBaseOf(profile), messages: structuredClone(liveConvo) }, headers: { ...forkHeaders, ...ttlHeaders(sentProfile()) }, ttlMs: sentProfile().cacheTtlMs, tokens: liveWeigh?.(true) ?? null, names: declaredNames } : null),
             cache: cacheSnapshot,
             // An event that carries the round it was launched in keeps it: a sub-agent reports at its call's.
             emit: (evt) => onEvent({ round: liveRound ? liveRound() : 0, ...evt }),
@@ -2873,6 +2959,11 @@ export function createAgentLoopTurn(deps) {
         // Its model, system prompt, tools, reply room and thinking, read at each round's start, after the switch the
         // person chose to take there.
         profile: () => profile,
+        availableTools,
+        changedTool: name => {
+          const sent = declaredNames[name], live = mcpNames[name];
+          return sent && (sent.server !== live?.server || sent.tool !== live?.tool);
+        },
         takeSwitch,
         reserved: switching?.reserved,
         // Where the turn's first round asks another level than the conversation was last sent at, its message is marked

@@ -223,6 +223,7 @@ export async function memoryPrepare(ctx, { config, memory, destination, agentPro
     if (recall && !memAgent && ctx.memory.session?.chain && !refusedHere() && !detectHousekeeping(format, body)) recallStandIn(ctx.memory.session.chain);
   }
   ctx.memory.prep = prep;
+  ctx.onStanding?.(body);
   // An ordinary message can proceed when memory misses a request. A goal round is only a prompt to continue.
   // Coding agents use the standing instructions directly. The native loop reads the blocks on this request.
   const error = pre?.checkGoal?.((memAgent ? prep?.goalInForce : prep?.goalPlaced) ?? null);

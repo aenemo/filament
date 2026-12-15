@@ -299,7 +299,7 @@ describe("the Environment through real loop turns", () => {
   });
 
   // (fails before: yes — a real turn's git line said nothing of Filament's line, and no field of the page could turn it)
-  test("a real turn's git line ends with Filament's co-author line; switched off on Settings › Agent loop, the next turn's is version 107's", async () => {
+  test("turning off the trailer in global settings corrects the next message and changes the system prompt of fresh chats", async () => {
     const shim = await startApp({ memory: true, configure });
     dirs.push(shim.dataDir);
     try {
@@ -311,7 +311,13 @@ describe("the Environment through real loop turns", () => {
       const flip = await shim.api("/api/config/fields", { method: "PATCH", body: { set: { "sessions.commitTrailer": false } } });
       assert.equal(flip.status, 200, await flip.clone().text());
       const off = await turn(shim, id, "and this one");
-      assert.ok(off.includes(PROMPT.care) && !off.includes("Co-authored-by"), "off: version 107's sentence");
+      assert.equal(off, on);
+      const body = up.received.filter(c => c.kind === "anthropic").at(-1)?.body;
+      assert.match(JSON.stringify(body.messages.at(-1)), /switched off the Filament co-author trailer\. Omit it on commits\./);
+      const fresh = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "brain-model", autoTitle: true } });
+      assert.equal(fresh.status, 200, await fresh.clone().text());
+      const next = await turn(shim, (await fresh.json()).id, "commit this too");
+      assert.ok(next.includes(PROMPT.care) && !next.includes("Co-authored-by"), "off: version 107's sentence");
     } finally {
       await shim.stop();
     }

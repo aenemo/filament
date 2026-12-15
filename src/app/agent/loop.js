@@ -217,6 +217,8 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * @property {(() => import("./profile.js").RoundProfile) | null} [profile]  what each round is sent with (the model, the
  *   system prompt, the tools, the reply's room and the thinking), read as each round begins: a switch the turn takes
  *   reaches the next round. Where none is given, `model`, `system`, `tools`, `maxTokens` and `thinking` are every round's
+ * @property {readonly any[]} [availableTools]  current capabilities when the wire retains an earlier description
+ * @property {(name: string) => boolean} [changedTool]  a declared connector name that now identifies a different tool
  * @property {(() => SwitchTaken | null) | null} [takeSwitch]  at each round's start, before the profile is read: takes a
  *   change of the chat's model or effort the person chose to take while the turn runs, moving the profile, and says what
  *   it took, or null
@@ -667,7 +669,10 @@ async function loopTurn(a, ctl) {
    * @type {string | null | undefined}
    */
   let levelBase = a.levelBefore;
-  let offered = new Set(tools.map((t) => t.name));
+  const callable = () => new Set((a.availableTools || tools).map((t) => t.name));
+  let offered = callable();
+  const unavailable = name => !!a.changedTool?.(name) || !!notCallable && Object.hasOwn(notCallable, name);
+  const unwrap = u => unwrapDoor(u, mcpDoor, unavailable);
   // A graph task's sub-agent is offered report (HarnessV3-TaskGraph G2-4): its run ends with one, which its result
   // carries, and it is asked for one once as it would end without. One that carries it refused in words — the main
   // agent whose forks inherit it, a fork that does no task — reports nothing (tools.js `REPORT_NOT_YOURS`).
@@ -692,7 +697,7 @@ async function loopTurn(a, ctl) {
     levelOn = p.levelOn ?? null;
     if (p.tools === tools) return;
     tools = p.tools;
-    offered = new Set(tools.map((t) => t.name));
+    offered = callable();
   };
   /** @type {import("../../core/task-graph.js").TaskReport | null} */
   let taskReport = null;
@@ -1271,6 +1276,7 @@ async function loopTurn(a, ctl) {
     // A call of memory's own tools the round's model call did not run (`toldAnswers` answers those it ran): none of them
     // was offered, said in the words the request says it in where the tick carried the recall tool alone.
     if (!isLoopTool(u.name)) return { result: errResult(u.id, isMemoryTool(u.name) ? MEMORY_TOOLS_OFF : "That tool is not available here; use the tools you were given or answer in text.") };
+    if (a.changedTool?.(u.name)) return { result: refusedCall(u, "This connector tool is no longer available under the name the request gave it.", null) };
     if (notCallable && Object.hasOwn(notCallable, u.name)) {
       notes.push(`agent: ${u.name} refused in words — the run carries it so its tools stay the bytes the provider caches (a fork's copy of the main agent's, or the main agent's own report beside its graph), and may not call it`);
       return { result: refusedCall(u, notCallable[u.name], null) };
@@ -3486,7 +3492,7 @@ async function loopTurn(a, ctl) {
    */
   const answerOpen = (cutText, stopped) => {
     const last = convo.at(-1);
-    const uses = last?.role === "assistant" && Array.isArray(last.content) ? last.content.filter((b) => b?.type === "tool_use").map((u) => unwrapDoor(u, mcpDoor)) : [];
+    const uses = last?.role === "assistant" && Array.isArray(last.content) ? last.content.filter((b) => b?.type === "tool_use").map(unwrap) : [];
     if (!uses.length) return;
     const got = new Map(roundResults.map((r) => [r?.tool_use_id, r]));
     convo.push({
@@ -4296,7 +4302,7 @@ async function loopTurn(a, ctl) {
       idleCut = ran ? null : { round, cut: c };
     }
     // A call through the mcp tool runs as the server's own tool's (E49); the conversation keeps the reply as made.
-    const uses = j.content.filter((b) => b?.type === "tool_use").map((u) => unwrapDoor(u, mcpDoor));
+    const uses = j.content.filter((b) => b?.type === "tool_use").map(unwrap);
     // A step of the stretch with no words to the person, or the words that end it (`quiet`).
     quiet.reply(!!fullText.trim() || uses.some((u) => SPEAKS.has(u.name)));
     if (cutSaid && !uses.length) {

@@ -246,7 +246,7 @@ describe("which engine a name reaches (NT-D8)", () => {
     // What the prompt is written from is kept (`sysInput`): a switch to another model the turn takes writes it again.
     assert.match(turn, /const sysInput = \{ cfg, doc: forked \? null : instrDoc, root, readerModel, off, web, mcp: mcpLine, host, requestSystem: sysText, environment: envSaid, model: promptModel, window: loopWindow, graph: graphOn, asks: asks\.length > 0, noTools: wordsOnly, added: wordsOnly \? \[\] : added\.folders, browser: browserOn, skillSet: forked \? null : skillsBase, hooksSaid: startSaid, instructionsKept, metaParallel \};/);
     assert.match(turn, /const sys = loopSystem\(sysInput\);/, "the loop assembles its prompt through loopSystem");
-    assert.match(turn, /const fullSystem = forked \? forked\.system : sys\.text;/);
+    assert.match(turn, /const fullSystem = forked \? forked\.system : prefix \? sys\.request \+ prefix\.system : sys\.text;/);
   });
 });
 

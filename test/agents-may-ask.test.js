@@ -703,13 +703,19 @@ describe("through the app", () => {
     // Nobody named, and the agent tool switched off: the message is the developer's alone.
     assert.deepEqual(await turn(await newSession(), "say hello"), { head: [null, null], words: ["say hello"] });
     assert.deepEqual(await turn(await newSession({ subagents: { ask: ["pm"] }, loop: { tools: { agent: false } } }), "say hello"), { head: [null, null], words: ["say hello"] });
-    // A card deleted since it was named is left out; with none left there is no line.
+    // A deleted card loses its ask line. The old tool list needs a correction just once.
     const copy = await shim.api("/api/agents", { method: "POST", body: { from: "pm", tag: "gone", name: "Gone" } });
     assert.equal(copy.status, 200, await copy.clone().text());
     const mixed = await newSession({ subagents: { ask: ["gone"] } });
     assert.deepEqual((await turn(mixed, "one")).words, [askLine(["gone"]), "one"]);
     assert.equal((await shim.api("/api/agents/gone", { method: "DELETE" })).status, 200);
-    assert.deepEqual(await turn(mixed, "two"), { head: [null, null], words: ["two"] });
+    const two = await turn(mixed, "two");
+    assert.deepEqual(two.head, [null, null]);
+    assert.equal(two.words?.length, 2);
+    assert.equal(two.words?.[0], "two");
+    assert.match(two.words?.[1] || "", /^Agents no longer available: gone$/m);
+    assert.equal(two.words?.some(isAskLine), false);
+    assert.deepEqual(await turn(mixed, "three"), { head: [null, null], words: ["three"] });
   });
 
   // (fails before: yes — HarnessV4_Tasks U12-D7: the launch route took no effort, so a thread from the Sub Agents tab

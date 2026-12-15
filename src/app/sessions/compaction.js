@@ -614,6 +614,18 @@ export const madeDuring = (c) => {
   return Number.isInteger(n) && n > 0 ? Number(n) : null;
 };
 
+/** A rewind invalidates an older summary of the removed turns. Undo brings it back.
+ * @param {{id: number, kind: string, detail?: any, from_turn: number, to_turn: number, created_at: number, [k: string]: any}[]} records
+ * @param {{n: number, at: number}[]} rewound */
+export function activeCompactions(records, rewound) {
+  return records.filter(c => {
+    if (c.detail?.door === "now") return false;
+    const from = Number(c.from_turn) || 1;
+    const to = Math.max(Number(c.to_turn) || 0, madeDuring(c) ?? 0);
+    return !rewound.some(r => r.n >= from && r.n <= to && r.at >= (Number(c.created_at) || 0));
+  });
+}
+
 /**
  * The turn whose end a coding agent kept whole outside the summary of a compaction (`detail.kept.turn`), where that is
  * a turn before the one it compacted in the middle of: one it made between turns, on request or at its line

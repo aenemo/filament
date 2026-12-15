@@ -557,6 +557,13 @@ describe("the lanes another chat's agent reads, where Memory settings leave a ch
     const project = String(archiveOf(h.shim).chainHead(other)?.project_id);
     const made = await h.shim.api(`/api/space/${encodeURIComponent(project)}`, { method: "POST", body: {} });
     assert.equal(made.status, 200, await made.clone().text());
+    // The Space was made outside the chat. Its warm list stays put until this chat switches the tool on.
+    await h.say(other, "what changed?");
+    const kept = (h.bodies.get("brain-in") || []).at(-1);
+    assert.ok(!toolsOf(kept).includes("space"));
+    assert.match(wordsOf(kept.messages.at(-1)), /next tool list:.*space/);
+    const on = await h.shim.api(`/api/sessions/${encodeURIComponent(other)}/settings`, { method: "PATCH", body: { patch: { loop: { tools: { space: true } } } } });
+    assert.equal(on.status, 200, await on.clone().text());
     /** What the Space tool's lanes told the other chat's agent. */
     const lanes = async () => {
       /** @type {string | null} */

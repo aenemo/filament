@@ -161,7 +161,7 @@ function first(a, b) {
 /** @typedef {{ at: string, before?: string, after?: string, event?: string }} Change */
 
 /** @returns {Change[]} */
-function compare(was, now, foldedFrom) {
+function compare(was, now, foldedFrom, prefixEvent) {
   if (!was) return [];
   /** @type {Change[]} */
   const changes = [];
@@ -170,7 +170,7 @@ function compare(was, now, foldedFrom) {
   for (const key of ["tools", "system"]) {
     const a = was[key].blocks, b = now[key].blocks;
     const i = first(a, b);
-    if (i !== -1) changes.push({ at: key + "." + i, before: kindOf(a[i]), after: kindOf(b[i]), event: route || (key === "system" ? compact : undefined) });
+    if (i !== -1) changes.push({ at: key + "." + i, before: kindOf(a[i]), after: kindOf(b[i]), event: route || prefixEvent || (key === "system" ? compact : undefined) });
   }
   for (const key of ["thinking", "tool_choice"]) {
     if (was[key] !== now[key]) changes.push({ at: key, event: route });
@@ -200,6 +200,7 @@ export function requestHistory({ archive, chain, window = "harness", parent }) {
   /** @type {any} */
   let pending = null;
   let foldedFrom = Infinity;
+  let prefixEvent = "";
   let generation = 0;
   const stored = chain && archive?.lastPrompt && archive?.keepPrompt;
   const missed = () => { parent.promptCheckFailed = true; };
@@ -211,6 +212,9 @@ export function requestHistory({ archive, chain, window = "harness", parent }) {
     }
   }
   return {
+    prefixChanged(event) {
+      prefixEvent = event;
+    },
     /** Only a completed fold can explain changes, and only in the part it replaced. */
     folded(from) {
       foldedFrom = Math.min(from, foldedFrom);
@@ -225,7 +229,7 @@ export function requestHistory({ archive, chain, window = "harness", parent }) {
         try {
           const head = stored ? archive.newestCompactionId(chain, window) : 0;
           const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...prompt(body, json, wire) };
-          const changes = compare(previous, now, foldedFrom);
+          const changes = compare(previous, now, foldedFrom, prefixEvent);
           const check = {
             previous: previous?.id || null, provider: now.provider, model: now.model, wire,
             messages: now.messages.length, systemChars: now.system.chars, toolsChars: now.tools.chars,
@@ -253,6 +257,7 @@ export function requestHistory({ archive, chain, window = "harness", parent }) {
       generation++;
       previous = pending.now;
       foldedFrom = Infinity;
+      prefixEvent = "";
       parent.lastPrompt = { id, ...pending.check };
       pending = null;
       if (stored) {
