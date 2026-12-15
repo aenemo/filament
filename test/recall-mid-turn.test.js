@@ -20,17 +20,15 @@ let brain = () => undefined;
 
 before(async () => {
   root = mkdtempSync(join(tmpdir(), "filament-recall-mid-"));
-  // Files whose reads come back at the read tool's cap, about 8K tokens each: two earlier turns hold two of them, and
-  // the third turn's first read takes the chat past its line at half of an 89K window, the earlier turns the bigger part.
-  // The tools and the system prompt weigh about 25K of it: the third turn opens near 41K and its read takes it near 49K,
-  // the line between with room on both sides (at 80K it stood under the turn's start once the thread tool came).
+  // The shorter tool descriptions put the third turn near 35K. Its first read adds about 8K.
+  // Half of 79K falls between those rounds so the fold must happen mid-turn.
   for (const name of ["one", "two", "three"]) writeFileSync(join(root, `${name}.txt`), Array.from({ length: 2400 }, (_, i) => `${name} line ${i}: some words to read`).join("\n"));
   up = await countedUpstream(async (call) => brain(call));
   shim = await startApp({
     memory: true,
     keep: true,
     configure: (cfg) => {
-      cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "brain-small": { input: 1, output: 1, contextTokens: 89_000 } } }];
+      cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "brain-small": { input: 1, output: 1, contextTokens: 79_000 } } }];
       cfg.routes = [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
       cfg.memory.autopilot = { enabled: false };
       cfg.memory.capture = { turns: true, learn: false };
