@@ -10,14 +10,14 @@
 // address is read; neither side runs a hook of the project's: a bundle carries none.
 import { removeTree } from "../../files/remove-tree.js";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, existsSync, lstatSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { lstat, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from "node:path";
 import { fewAtOnce } from "../../core/at-once.js";
 import { CREDENTIAL_FOLDERS, credentialFolderOf, privateKeyIn, secretFileOf } from "../../core/secret-files.js";
 import { firstLine, git, gitWithoutHooks, refNameOf, repoOf, snapshotTree } from "./snapshot.js";
-import { SKIP_LFS, gitBytes } from "./worktree.js";
+import { SKIP_LFS, gitBytes, guardCheckout } from "./worktree.js";
 
 /** Where this machine keeps the last commit it sent each machine for each project. */
 export const SENT_REF_PREFIX = "refs/filament/sent/";
@@ -697,6 +697,7 @@ export async function checkoutCopy(mirror, folder, commit, { pin, root = null, g
   for (const name of await readdir(indexes).catch(() => /** @type {string[]} */ ([]))) if (loose.some((n) => name.startsWith(`${n}.`))) await rm(join(indexes, name), { force: true }).catch(() => {});
   const dotGit = join(folder, ".git");
   try {
+    if (lstatSync(resolve(folder), { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("The copy folder is linked.");
     await removeTree(dotGit, { tries: 3 });
     mkdirSync(folder, { recursive: true });
   } catch (/** @type {any} */ e) {
@@ -713,12 +714,15 @@ export async function checkoutCopy(mirror, folder, commit, { pin, root = null, g
   if (twice) return { ok: false, error: `the copy holds two paths this machine's disk reads as one (${twice}): it is not checked out` };
   // A link an earlier launch left where the commit has a folder (`src` made a junction) goes first, the link alone:
   // Git for Windows writes a checkout's files through a junction (the swarm's review of 11-10).
-  const stray = await linksLeft(mirror, folder, commit);
-  if (stray) return { ok: false, error: `what an earlier launch left in the copy could not be cleared: ${stray}` };
+  try {
+    await guardCheckout(folder, commit, { clear: true });
+  } catch (/** @type {any} */ e) {
+    return { ok: false, error: `what an earlier launch left in the copy could not be cleared: ${e.message || e}` };
+  }
   // The files Git LFS keeps stay their pointers, as they came — their content was never sent —, no filter this
   // machine's configuration names runs on them (`filtersOff`), a path past Windows' 260 characters is written all the
   // same, and a path Windows or macOS would read as another (`.GIT~1`, a name's trailing dot) is refused on any system.
-  const here = [...SKIP_LFS, "-c", "core.longpaths=true", "-c", "core.protectNTFS=true", "-c", "core.protectHFS=true", `--git-dir=${dotGit}`, `--work-tree=${folder}`];
+  const here = [...SKIP_LFS, "-c", "submodule.recurse=false", "-c", "core.longpaths=true", "-c", "core.protectNTFS=true", "-c", "core.protectHFS=true", `--git-dir=${dotGit}`, `--work-tree=${folder}`];
   const env = { GIT_LFS_SKIP_SMUDGE: "1", ...(await filtersOff(mirror)) };
   const co = await gitWithoutHooks([...here, "checkout", "-q", "-f", "--detach", commit], { cwd: folder, env, timeoutMs: TAKE_MS });
   if (co.code !== 0) return { ok: false, error: `the copy could not be checked out: ${whyOf(co)}` };
@@ -775,24 +779,6 @@ const sameFolded = async (mirror, commit, besides = "") => {
   return "";
 };
 
-/**
- * The links in a copy's folder where `commit` has a folder, removed — the link alone, never what it leads to —, outer
- * first, so what lay through one is not looked for. → the first that could not be removed, in words, or "".
- * @param {string} mirror @param {string} folder @param {string} commit
- */
-const linksLeft = async (mirror, folder, commit) => {
-  const ls = await gitBytes([`--git-dir=${mirror}`, "ls-tree", "-r", "-d", "-z", "--name-only", commit], { cwd: dirname(mirror) });
-  if (ls.code !== 0) return `its folders could not be listed (${firstLine(ls.err)})`;
-  for (const row of rowsOf(ls.out)) {
-    const at = join(folder, row.toString("utf8"));
-    try {
-      if (lstatSync(at).isSymbolicLink()) unlinkSync(at);
-    } catch (/** @type {any} */ e) {
-      if (e?.code !== "ENOENT" && e?.code !== "ENOTDIR") return `${at}: ${e?.message || e}`;
-    }
-  }
-  return "";
-};
 
 /** Where a repository's git folder holds what comes back from a copy while it is checked (`importBack`). */
 const INCOMING = "filament-incoming";

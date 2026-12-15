@@ -21,9 +21,9 @@
 //   holds — `ask`: Grok's own prompt, which no turn then answers but with a refusal.
 // A hook that fails, or outlives its time, leaves the call to Grok's own rules, as Grok runs them (both versions): its
 // time is the person's to answer a card in (turn-bridge.js `hookTimeoutS`), and Filament's door answers before it ends.
-import { removeTreeSync } from "../../../files/remove-tree.js";
+import { tryRemoveTreeSync } from "../../../files/remove-tree.js";
 import { createHash, createHmac } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { hookTimeoutS } from "../turn-bridge.js";
 
@@ -188,18 +188,15 @@ export function pruneGrokAsk(root, keep) {
   /** @type {string[]} */
   const gone = [];
   const held = new Set([...keep].map((f) => dirname(f)));
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return gone;
   const at = grokAsksRoot(root);
-  if (existsSync(at))
+  if (lstatSync(at, { throwIfNoEntry: false })?.isDirectory())
     for (const name of readdirSync(at)) {
       const folder = join(at, name);
       if (held.has(folder)) continue;
-      removeTreeSync(folder);
-      gone.push(folder);
+      if (tryRemoveTreeSync(folder)) gone.push(folder);
     }
   const shared = grokAskShared(root);
-  if (existsSync(shared)) {
-    removeTreeSync(shared);
-    gone.push(shared);
-  }
+  if (existsSync(shared) && tryRemoveTreeSync(shared)) gone.push(shared);
   return gone;
 }

@@ -6,7 +6,7 @@
 // Each graph keeps its own — a new graph whose ids repeat an old one's starts with nothing — and a deleted chat takes
 // its with it. One folder a task: `<dir>/<chat>/<graph's start>/<task, or _graph>/`, its `index.json` saying what it
 // holds, its notes in `notes/`, its files in `files/`. Every write is whole or not at all.
-import { removeFileSync, removeTreeSync } from "../files/remove-tree.js";
+import { removeFileSync, tryRemoveFileSync, removeTreeSync } from "../files/remove-tree.js";
 import { constants, copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { toDisk } from "./on-disk.js";
@@ -148,7 +148,7 @@ export function createTaskNotes({ dir, now = Date.now, log = () => {} }) {
       writeFileSync(tmp, data, { flush: true });
       renameSync(tmp, path);
     } catch (e) {
-      removeFileSync(tmp);
+      tryRemoveFileSync(tmp);
       throw e;
     }
   };

@@ -9,7 +9,7 @@
 // nothing. The runner, the CLI and filament update share the data folder's service folder: runner.json (the runner's pid
 // and the Filament it runs), stop, server.log (Filament's output, its runs' lines), task.xml (the task as registered),
 // and on a Mac runner.log (what launchd's runner itself says) and the LaunchDaemon's plist that sudo installs.
-import { removeFileSync } from "../files/remove-tree.js";
+import { removeFileSync, tryRemoveFileSync } from "../files/remove-tree.js";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -374,7 +374,7 @@ export async function runRunner({ dataDir, launch, port = null, againMs = AGAIN_
     try {
       lock.release();
     } catch {}
-    removeFileSync(f.stop);
+    tryRemoveFileSync(f.stop);
   }
 }
 

@@ -7,7 +7,7 @@
 // desktop/lib/updates.js's; a server's build (`server`: the tarball scripts/dist-server.mjs makes for its machine, x64
 // or arm64, with the memory engine or without, by latest-server.yml or arm64's latest-server-arm64.yml) is updated by
 // `filament update` (src/cli/update.js). Plain Node.
-import { removeFileSync, removeTreeSync } from "../files/remove-tree.js";
+import { removeFileSync, tryRemoveFileSync, removeTree, cleanupWarning } from "../files/remove-tree.js";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -213,11 +213,11 @@ export async function fetchInstaller(update, dir, { fetchImpl = fetch, signal, o
       try {
         await pipeline(Readable.fromWeb(/** @type {any} */ (r.body)), through, createWriteStream(part, { flags: "wx", flush: true }));
       } catch (e) {
-        removeFileSync(part);
+        tryRemoveFileSync(part);
         throw e;
       }
       if (hash.digest("base64") !== update.sha512) {
-        removeFileSync(part);
+        tryRemoveFileSync(part);
         throw new Error(`the download of Filament ${update.version} does not match the SHA-512 its release gives: it was not kept`);
       }
       removeFileSync(file);
@@ -227,6 +227,13 @@ export async function fetchInstaller(update, dir, { fetchImpl = fetch, signal, o
     }
   }
   if (!lstatSync(dir).isDirectory()) throw new Error("The update folder changed during download.");
-  for (const n of readdirSync(dir)) if (n !== update.name && !writing.has(join(dir, n))) removeTreeSync(join(dir, n));
+  try {
+    for (const n of readdirSync(dir)) {
+      const path = join(dir, n);
+      if (n !== update.name && !writing.has(path)) await removeTree(path).catch(cleanupWarning);
+    }
+  } catch (e) {
+    cleanupWarning(e);
+  }
   return file;
 }

@@ -5210,6 +5210,10 @@ export class AcpBridge extends TurnBridge {
         const gone = pruneAgyHooks(this.hooksDir, new Set([folder, grokAsksRoot(this.hooksDir), ...[...this.convs.keys()].map((k) => agyHooksFolder(/** @type {string} */ (this.hooksDir), String(k)))]));
         if (gone.length) this.log("debug", `[acp] let go of ${gone.length} folder(s) of Filament's hooks no conversation holds`);
       }
+    } catch (/** @type {any} */ e) {
+      this.log("warn", `[acp] could not prune old Antigravity hooks (${e?.code || "unavailable"})`);
+    }
+    try {
       writeAgyHooks(folder, { address: mcpAddress(/** @type {string} */ (mcpBase), plan.mcpToken) });
       return folder;
     } catch (/** @type {any} */ e) {
@@ -5255,6 +5259,10 @@ export class AcpBridge extends TurnBridge {
         const gone = pruneGrokAsk(this.hooksDir, new Set([folder, ...[...this.convs.keys()].map((k) => grokAskFolder(/** @type {string} */ (this.hooksDir), String(k)))]));
         if (gone.length) this.log("debug", `[acp] let go of ${gone.length} folder(s) of Filament's hook for Grok Build no conversation holds`);
       }
+    } catch (/** @type {any} */ e) {
+      this.log("warn", `[acp] could not prune old Grok Build hooks (${e?.code || "unavailable"})`);
+    }
+    try {
       writeGrokAsk(folder, grokAskAddress(String(mcpBase), grokAskToken(this.#askSecret, convKey)));
       return folder;
     } catch (/** @type {any} */ e) {

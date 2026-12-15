@@ -17,7 +17,7 @@
 // program holds) throws, and the next start goes on where this one stopped. teams.json is left as it is, so an older
 // Filament reads it again. What moved and what could not are said in the log and kept for the left bar's card
 // (`ui.notices.teamsMoved`); a flow's box that names a team reads the same record (`movedTeams`).
-import { removeFileSync } from "../files/remove-tree.js";
+import { tryRemoveFileSync } from "../files/remove-tree.js";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -136,7 +136,7 @@ function keep(dataDir, moved) {
     writeFileSync(tmp, JSON.stringify(moved, null, 2), { flush: true });
     renameSync(tmp, file);
   } catch (e) {
-    removeFileSync(tmp);
+    tryRemoveFileSync(tmp);
     throw e;
   }
 }

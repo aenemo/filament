@@ -8,7 +8,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { removeDirs } from "./helpers/wait.js";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
@@ -58,7 +59,7 @@ const png = (size, seed) => {
 // files', the pictures' twice) and 300 statSync for 300 files, 5 of them past the retention)
 test("the sweep reads the run files' times off the event loop: on it, only a look at each file it removes", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-sweep-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeDirs(dir));
   const runsDir = join(dir, "runs");
   mkdirSync(runsDir, { recursive: true });
   const runs = createRunLog({ events: createEventBus(), dataDir: dir, config: knobs() });
@@ -87,7 +88,7 @@ test("the sweep reads the run files' times off the event loop: on it, only a loo
 // (2), and the run's start began a file anew; now the start lands while the sweep reads, as had it come just before it)
 test("what happens while the sweep reads is as it would be before or after it: a run that starts keeps its file, a second sweep removes nothing", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-sweep-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeDirs(dir));
   const bus = createEventBus();
   const runs = createRunLog({ events: bus, dataDir: dir, config: knobs({ retentionDays: 1 }) });
   t.after(() => runs.close());
@@ -112,7 +113,7 @@ test("what happens while the sweep reads is as it would be before or after it: a
 // picture: 10 readdirSync for 10 pictures)
 test("a picture kept at the cap reads no folder: the store's index has every picture's size and last use", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-pics-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeDirs(dir));
   const k = { persist: true, retentionDays: 7, imagesMaxMB: (5 * 1000 + 10) / 1048576 };
   const s = createRunImages({ dir, knobs: () => k });
   /** @type {string[]} */
@@ -137,7 +138,7 @@ test("a picture kept at the cap reads no folder: the store's index has every pic
 // and the use wrote it anew; now the use lands while the sweep reads, as had it come just before it)
 test("a picture used again while the sweep reads the folder stays; one past its retention goes", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-pics-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeDirs(dir));
   const k = { persist: true, retentionDays: 7, imagesMaxMB: 500 };
   const s = createRunImages({ dir, knobs: () => k });
   const [old, used, fresh] = [1, 2, 3].map((i) => s.keep([{ data: png(500, i).toString("base64") }]).images[0].ref);
@@ -155,7 +156,7 @@ test("a picture used again while the sweep reads the folder stays; one past its 
 // 1 here, and the picture on disk before keepImages returned)
 test("a call's picture is written off the thread: served from memory until it lands, the line naming it written after it; one whose write fails is no longer kept, no part of it left", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-pics-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeDirs(dir));
   const bus = createEventBus();
   const runs = createRunLog({ events: bus, dataDir: dir, config: knobs({ imagesMaxMB: 500 }) });
   const pics = join(dir, "runs", "images");

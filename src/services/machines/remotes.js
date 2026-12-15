@@ -10,7 +10,7 @@
 // machine it was paired with alone. Over the network it is https alone, the machine's certificate pinned by its
 // fingerprint (Part 2, pinned.js) — the link carries it — and plain http is for this machine itself (an SSH tunnel) or a
 // proxy here. Moved from cli/remotes.js, which says it still.
-import { removeFileSync } from "../../files/remove-tree.js";
+import { tryRemoveFileSync } from "../../files/remove-tree.js";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -228,7 +228,7 @@ function writeRemotes(dataDir, remotes, was) {
       now = readFileSync(file, "utf8");
     } catch {}
     if (now !== was) {
-      removeFileSync(tmp);
+      tryRemoveFileSync(tmp);
       return;
     }
   }

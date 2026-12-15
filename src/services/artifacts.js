@@ -7,7 +7,7 @@
 // read is skipped and said, never thrown over (AFC-60). One process writes its data folder, and its writes here are
 // synchronous, so two publishes at once are one after the other (AFC-30). The store also reads a project's folder for
 // a publish by its path (AFC-6), only from inside the folders it is given.
-import { removeFileSync, removeTreeSync } from "../files/remove-tree.js";
+import { cleanupWarning, tryRemoveTreeSync, tryRemoveFileSync, removeTreeSync } from "../files/remove-tree.js";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -164,7 +164,7 @@ export function createArtifactStore({ dataDir, log = () => {}, now = () => Date.
     } catch (e) {
       // What the file holds now is the disk's to say: the next read reads it.
       records.delete(a.name);
-      removeFileSync(tmp);
+      tryRemoveFileSync(tmp);
       throw e;
     }
     const back = shaped(a.name, JSON.parse(text));
@@ -188,7 +188,7 @@ export function createArtifactStore({ dataDir, log = () => {}, now = () => Date.
       removeTreeSync(target);
       renameSync(tmp, target);
     } catch (e) {
-      removeTreeSync(tmp);
+      tryRemoveTreeSync(tmp);
       throw e;
     }
   };
@@ -294,7 +294,7 @@ export function createArtifactStore({ dataDir, log = () => {}, now = () => Date.
       } catch (e) {
         records.delete(name);
         dirCache = null;
-        removeTreeSync(join(dir, name));
+        tryRemoveTreeSync(join(dir, name));
         throw e;
       }
       tell(a, version);
@@ -376,7 +376,9 @@ export function createArtifactStore({ dataDir, log = () => {}, now = () => Date.
       writeFileSync(tmp, JSON.stringify({ title: a === "broken" ? name : a.title, deletedAt: now() }), { flush: true });
       renameSync(tmp, note);
       try {
-        for (const e of readdirSync(home)) if (e !== GONE) removeTreeSync(join(home, e));
+        for (const e of readdirSync(home)) if (e !== GONE) tryRemoveTreeSync(join(home, e));
+      } catch (e) {
+        cleanupWarning(e);
       } finally {
         // Its record went with the rest — or, where a removal failed part way, is the disk's to say.
         records.delete(name);

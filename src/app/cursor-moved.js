@@ -18,7 +18,7 @@
 // A model's Grok Build name is its Cursor name without Cursor's `cursor-` (`cursor-grok-4.6-medium` is `grok-4.6-medium`,
 // read as grok-4.6 at medium effort); an effort or fast Grok Build does not offer is said where a turn asks for it.
 // What moved is said in the log and kept in the record.
-import { removeFileSync } from "../files/remove-tree.js";
+import { tryRemoveFileSync } from "../files/remove-tree.js";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { KNOWN_AGENTS, agentRoute, agentUpstream, entryOf } from "../core/catalogues.js";
@@ -77,7 +77,7 @@ function keep(dataDir, moved) {
     writeFileSync(tmp, JSON.stringify(moved, null, 2), { flush: true });
     renameSync(tmp, file);
   } catch (e) {
-    removeFileSync(tmp);
+    tryRemoveFileSync(tmp);
     throw e;
   }
 }

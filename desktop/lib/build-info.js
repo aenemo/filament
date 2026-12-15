@@ -3,7 +3,7 @@
 // — the version, the commit and its subject, whether changes not committed went in, and when — and leaves none in the
 // checkout. The app says its own in its log as it starts, so a report tells one rebuild of a version from another. A
 // run from the checkout has none: it is no build. Plain Node.
-import { removeFileSync } from "../../src/files/remove-tree.js";
+import { tryRemoveFileSync } from "../../src/files/remove-tree.js";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -81,7 +81,7 @@ export function withBuildFile(root, build, run) {
   try {
     return run();
   } finally {
-    removeFileSync(file);
+    tryRemoveFileSync(file);
   }
 }
 

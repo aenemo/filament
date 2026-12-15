@@ -12,7 +12,7 @@
 // every project's, made by the first write; the first start of this Filament sets each project's aside, its file renamed
 // whole, and making that project's Space brings its board's tasks back — only those (the owner: the tasks were the part
 // that worked). Deleting one renames its file too, and Bring back has it as it was for 30 days; then it goes for good.
-import { removeFileSync } from "../files/remove-tree.js";
+import { removeFileSync, tryRemoveFileSync } from "../files/remove-tree.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FILE_KINDS, SPACE_FILES, SPACE_FILE_ID, spaceFileName, OWN_LIMITS, ownName, ASK_WHATS, AUTHOR_KINDS, CHECKING_MAX, DRAFT_LIMITS, FEED_LIMITS, NEEDS_DONE_SHOWN_MS, NEED_KINDS, SPACE_LIMITS, askKey, askNow, askPress, askTitle, emptySpace, entryText, fedKey, isColumn, needsShown, noteFinished, openTasks, rankTasks, spaceable, taskFields, taskOrder, weekStart, weekWords, routineWhy, UNTITLED_CHAT, askPressParts, askTitleParts, namedText } from "../core/space.js";
@@ -969,7 +969,7 @@ export function createSpaceStore({ dir, events = null, log = () => {}, now = Dat
         writeFileSync(tmp, JSON.stringify(next), { flush: true });
         renameSync(tmp, file);
       } catch (e) {
-        removeFileSync(tmp);
+        tryRemoveFileSync(tmp);
         throw e;
       }
       // A project's first file is one more in the folder.
@@ -3154,7 +3154,7 @@ export function createSpaceStore({ dir, events = null, log = () => {}, now = Dat
             writeFileSync(tmp, JSON.stringify({ since: next, ...(who ? { by: who } : {}) }), { flush: true });
             renameSync(tmp, pauseFile());
           } catch (e) {
-            removeFileSync(tmp);
+            tryRemoveFileSync(tmp);
             throw e;
           }
         } else removeFileSync(pauseFile());
@@ -3188,7 +3188,7 @@ export function createSpaceStore({ dir, events = null, log = () => {}, now = Dat
           writeFileSync(tmp, JSON.stringify(got.settings), { flush: true });
           renameSync(tmp, file);
         } catch (e) {
-          removeFileSync(tmp);
+          tryRemoveFileSync(tmp);
           throw e;
         }
       }

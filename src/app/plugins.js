@@ -12,7 +12,7 @@
 // chat once it is turned on at a place (B3), its hooks only once switched on there (PL-D3).
 import { copyTreeSync } from "../files/copy-tree.js";
 import { plainPath } from "../files/plain-path.js";
-import { tryRemoveTreeSync } from "../files/remove-tree.js";
+import { tryRemoveTree, tryRemoveTreeSync } from "../files/remove-tree.js";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -309,10 +309,13 @@ const within = (root, p) => {
 /** @param {string} path */
 const pluginPath = (path) => !path.split(/[\\/]/).some((name) => /^(?:\.git|node_modules)$/i.test(name));
 
-/** Materialize internal links only. Excluded folders stay excluded through aliases.
- * @param {string} from @param {string} to */
-function copyTree(from, to) {
-  if (!plainPath(from) || !pluginPath(realpathSync.native(from))) throw refused(422, "The plugin folder must be outside dependencies and Git metadata, with no link in its path.");
+/** Materialize internal links only, inside the marketplace or the cloned repository.
+ * @param {string} from @param {string} to @param {string} [root] */
+function copyTree(from, to, root) {
+  const base = root && realpathSync.native(root);
+  const path = realpathSync.native(from);
+  if (!plainPath(from, root) || (base && !within(base, path)) || !pluginPath(base ? relative(base, path) : path))
+    throw refused(422, "The plugin folder must be outside dependencies and Git metadata, with no link in its path.");
   copyTreeSync(from, to, { links: "inside", filter: pluginPath });
 }
 
@@ -461,7 +464,7 @@ export function readPlugin(root, guess, fallback) {
 
 /**
  * The plugins installed, and the values they ask for per place.
- * @param {{ dataDir: string, sources: { entry: (id: string, name: string) => { market: { id: string, name: string, title: string }, entry: import("../core/plugins.js").MarketEntry } },
+ * @param {{ dataDir: string, sources: { entry: (id: string, name: string) => { market: { id: string, name: string, title: string, root?: string }, entry: import("../core/plugins.js").MarketEntry } },
  *   config?: { get: () => any }, git?: typeof runGit, now?: () => number, log?: (level: string, msg: string) => void, key?: () => Buffer | null,
  *   mcpLayers?: (where: { project: string | null, chat: string | null }) => { at: string, list: unknown }[], env?: Record<string, string | undefined>,
  *   spaceOf?: (projectId: string) => string | null }} o
@@ -589,24 +592,24 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
   // A version folder no record names any more — an update's old one Windows held open, a copy a stop cut short — goes.
   for (const p of all()) {
     const dir = join(installedDir, p.id);
-    if (!plainPath(dir)) continue;
+    if (!plainPath(dir, ownDir)) continue;
     for (const e of entriesOf(dir, false))
       if ((e.isDirectory() || e.isSymbolicLink()) && e.name !== p.folder && e.name !== p.pending?.folder) tryRemoveTreeSync(join(dir, e.name));
   }
   // Never thrown: a folder Windows holds stays until the next start, and Filament starts.
-  tryRemoveTreeSync(tmpRoot);
+  if (plainPath(tmpRoot, ownDir)) tryRemoveTreeSync(tmpRoot);
 
   /**
    * A plugin's files fetched into `dir` at its source's commit: a folder copied; a git repository fetched at the commit
    * or branch the marketplace names (its newest where it names none), the folder it names copied. → the commit ("" for
    * a folder). Refused in words for a source Filament does not install from.
-   * @param {import("../core/plugins.js").PluginSource} s @param {string} dir
+   * @param {import("../core/plugins.js").PluginSource} s @param {string} dir @param {string} [marketRoot]
    */
-  async function fetchInto(s, dir) {
-    if (!plainPath(tmpRoot)) throw refused(409, "The temporary plugin folder is linked.");
+  async function fetchInto(s, dir, marketRoot) {
+    if (!plainPath(tmpRoot, ownDir)) throw refused(409, "The temporary plugin folder is linked.");
     if (s.kind === "path") {
       if (!existsSync(s.path)) throw refused(404, `Its folder ${s.path} is not there.`);
-      copyTree(s.path, dir);
+      copyTree(s.path, dir, marketRoot);
       return "";
     }
     if (s.kind === "npm") throw refused(422, "It comes from npm, which Filament does not install from yet.");
@@ -646,17 +649,26 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
       const head = await run(["rev-parse", "--verify", "-q", `${at}^{commit}`]);
       const from = s.path ? join(repo, ...s.path.split("/")) : repo;
       if (!existsSync(from)) throw refused(404, `Its repository holds no folder ${s.path}.`);
-      if (!within(realpathSync.native(repo), realpathSync.native(from))) throw refused(422, "The plugin folder leads outside its repository.");
-      copyTree(from, dir);
-      tryRemoveTreeSync(join(dir, ".git"));
+      if (!plainPath(repo, ownDir)) throw refused(409, "The temporary plugin folder is linked.");
+      copyTree(from, dir, repo);
+      await tryRemoveTree(join(dir, ".git"), ownDir);
       return head.out.trim();
     } finally {
-      tryRemoveTreeSync(repo);
+      await tryRemoveTree(repo, ownDir);
     }
   }
 
   /** A fresh folder under tmp. */
   const tmpDir = () => join(tmpRoot, `p-${randomBytes(6).toString("hex")}`);
+
+  /** @param {string} tmp @param {string} id @param {string} folder */
+  async function installFolder(tmp, id, folder) {
+    const to = join(installedDir, id, folder);
+    if (!(await tryRemoveTree(to, ownDir))) throw refused(409, "The plugin's previous folder could not be removed.");
+    if (!plainPath(to, ownDir) || !plainPath(tmp, ownDir) || !plainPath(dataOf(id), ownDir)) throw refused(409, "The plugin folder or its data folder is linked.");
+    mkdirSync(dirname(to), { recursive: true });
+    renameSync(tmp, to);
+  }
 
   /**
    * A plugin as the page shows it: its record's words, where it stands, and what it holds — each MCP server with what it
@@ -850,7 +862,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
       const id = `${entry.name}@${market.name}`;
       const tmp = tmpDir();
       try {
-        const sha = await fetchInto(entry.source, tmp);
+        const sha = await fetchInto(entry.source, tmp, market.root);
         const got = readPlugin(tmp, market.id.startsWith("codex/") ? "codex" : "claude", entry);
         const names = new Map(namesInUse());
         reserveNames(names, [{ id, name: entry.name, servers: got.parts.servers }]);
@@ -881,7 +893,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
           weight: weightOf(entry.name, description, p),
         };
       } finally {
-        tryRemoveTreeSync(tmp);
+        await tryRemoveTree(tmp, ownDir);
       }
     },
 
@@ -918,6 +930,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
       const url = s.kind === "github" ? `https://github.com/${s.repo}.git` : s.url;
       const env = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
       const repo = join(tmpRoot, `look-${randomBytes(6).toString("hex")}`);
+      if (!plainPath(repo, ownDir)) throw refused(409, "The temporary plugin folder is linked.");
       mkdirSync(repo, { recursive: true });
       const run = async (/** @type {string[]} */ args) => git(args, { cwd: repo, env, timeoutMs: LOOK_MS });
       const words = (/** @type {{ code: number, err: string, error: string | null }} */ r) => (r.error || r.err.split(/\r?\n/).filter(Boolean).at(-1) || `git ended with ${r.code}`).slice(0, 240);
@@ -976,8 +989,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
         }
         return lookAt(root);
       } finally {
-        // What was read stands though its folder stays (tryRemoveTreeSync never throws): the next start removes it.
-        tryRemoveTreeSync(repo);
+        await tryRemoveTree(repo, ownDir);
       }
     },
 
@@ -1026,15 +1038,12 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
       busy.add(id);
       const tmp = tmpDir();
       try {
-        const sha = await fetchInto(entry.source, tmp);
+        const sha = await fetchInto(entry.source, tmp, market.root);
         const got = readPlugin(tmp, market.id.startsWith("codex/") ? "codex" : "claude", entry);
         const version = got.manifest.version || entry.version;
         const folder = versionFolder(sha ? `${version || "v"}-${sha.slice(0, 12)}` : version || `local-${treeKey(tmp).slice(0, 12)}`, entry.inline);
         const at = now();
-        if (!plainPath(join(installedDir, id)) || !plainPath(dataOf(id))) throw refused(409, "The plugin folder or its data folder is linked.");
-        mkdirSync(join(installedDir, id), { recursive: true });
-        tryRemoveTreeSync(join(installedDir, id, folder));
-        renameSync(tmp, join(installedDir, id, folder));
+        await installFolder(tmp, id, folder);
         mkdirSync(dataOf(id), { recursive: true });
         /** @type {InstalledPlugin} */
         const rec = {
@@ -1061,7 +1070,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
         log("info", `plugins: installed ${id}${version ? ` ${version}` : ""}${sha ? ` at ${sha.slice(0, 7)}` : ""}`);
         return view(rec);
       } finally {
-        tryRemoveTreeSync(tmp);
+        await tryRemoveTree(tmp, ownDir);
         busy.delete(id);
       }
     },
@@ -1076,15 +1085,15 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
      */
     async check(id) {
       const p = one(id);
-      if (!plainPath(rootOf(p))) throw refused(409, "The installed plugin folder is linked.");
+      if (!plainPath(rootOf(p), ownDir)) throw refused(409, "The installed plugin folder is linked.");
       if (busy.has(id)) throw refused(409, "It is being checked or updated now.");
       busy.add(id);
       const tmp = tmpDir();
       try {
-        const { entry } = sources.entry(p.from, p.name);
+        const { market, entry } = sources.entry(p.from, p.name);
         // The newest the source has: a git source at its branch's head unless the marketplace pins a commit.
         const src = entry.source.kind === "github" || entry.source.kind === "git" ? { ...entry.source, sha: entry.source.sha || "" } : entry.source;
-        const sha = await fetchInto(src, tmp);
+        const sha = await fetchInto(src, tmp, market.root);
         const at = now();
         const same = (sha ? sha === p.sha : treeKey(tmp) === treeKey(rootOf(p))) && inlineKey(entry.inline) === inlineKey(p.inline);
         if (same) {
@@ -1096,15 +1105,13 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
         const version = got.manifest.version || entry.version;
         const folder = versionFolder(sha ? `${version || "v"}-${sha.slice(0, 12)}` : `${version || "local"}-${treeKey(tmp).slice(0, 12)}`, entry.inline);
         if (folder === p.folder) return { newer: false, applied: false, words: "", plugin: view(p) };
-        if (!plainPath(join(installedDir, id))) throw refused(409, "The installed plugin folder is linked.");
-        tryRemoveTreeSync(join(installedDir, id, folder));
-        renameSync(tmp, join(installedDir, id, folder));
+        await installFolder(tmp, id, folder);
         const runs = runKeyOf(was) !== runKeyOf(got.parts);
         if (runs) {
           const words = runChangeWords(was, got.parts) || "what it runs changed";
           const pending = { folder, version, sha, words, at, inline: entry.inline || null };
           // An update waiting before this one is let go: the newest waits.
-          if (p.pending && p.pending.folder !== folder) tryRemoveTreeSync(join(installedDir, id, p.pending.folder));
+          if (p.pending && p.pending.folder !== folder) await tryRemoveTree(rootOf(p, p.pending.folder), ownDir);
           const rec = { ...p, pending, checked: at };
           writeAll(all().map((x) => (x.id === id ? rec : x)));
           log("info", `plugins: ${id} has a newer version that changes what runs (${words}); it waits for Update`);
@@ -1112,11 +1119,11 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
         }
         const rec = { ...p, folder, version, sha, source: sha ? /** @type {any} */ ({ ...p.source, sha }) : p.source, inline: entry.inline || null, description: got.manifest.description || p.description, updated: at, checked: at, pending: null };
         writeAll(all().map((x) => (x.id === id ? rec : x)), rec);
-        retire(p, p.folder);
+        await tryRemoveTree(retire(p), ownDir);
         log("info", `plugins: ${id} updated to ${version || sha.slice(0, 7) || "its newest"}: only its words changed`);
         return { newer: true, applied: true, words: "", plugin: view(rec) };
       } finally {
-        tryRemoveTreeSync(tmp);
+        await tryRemoveTree(tmp, ownDir);
         busy.delete(id);
       }
     },
@@ -1124,12 +1131,14 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
     /** The update that waits, taken: its version in use from now on; the one before goes. @param {string} id */
     update(id) {
       const p = one(id);
+      if (busy.has(id)) throw refused(409, "It is being checked or updated now.");
       if (!p.pending) throw refused(409, "No update waits: Check for updates looks for one.");
       const at = now();
+      if (!plainPath(rootOf(p, p.pending.folder), ownDir)) throw refused(409, "The installed plugin folder is linked.");
       const rec = { ...p, folder: p.pending.folder, version: p.pending.version, sha: p.pending.sha, source: p.pending.sha ? /** @type {any} */ ({ ...p.source, sha: p.pending.sha }) : p.source, inline: p.pending.inline || null, updated: at, pending: null };
       rec.description = readAt(rec).manifest.description || p.description;
       writeAll(all().map((x) => (x.id === id ? rec : x)), rec);
-      retire(p, p.folder);
+      tryRemoveTreeSync(retire(p), ownDir);
       log("info", `plugins: ${id} updated to ${rec.version || rec.sha.slice(0, 7)}, as you pressed`);
       return view(rec);
     },
@@ -1142,6 +1151,7 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
     uninstall(id, { data = false } = {}) {
       const p = one(id);
       if (busy.has(id)) throw refused(409, "It is being installed, checked or updated now.");
+      if (!plainPath(join(installedDir, id), ownDir) || (data && !plainPath(dataOf(id), ownDir))) throw refused(409, "The plugin folder or its data folder is linked.");
       writeAll(all().filter((x) => x.id !== id));
       const places = Object.fromEntries(
         Object.entries(valuesAll())
@@ -1436,11 +1446,12 @@ export function createPlugins({ dataDir, config, sources, git = runGit, now = Da
     },
   };
 
-  /** An old version folder removed; one Windows holds open goes at the next start. @param {InstalledPlugin} p @param {string} folder */
-  function retire(p, folder) {
-    read.delete(rootOf(p, folder));
-    agentsRead.delete(rootOf(p, folder));
-    if (!tryRemoveTreeSync(rootOf(p, folder))) log("warn", `plugins: ${p.id}'s old version was not removed yet (a program holds a file in it); it goes at the next start`);
+  /** Evict the old version before cleanup. Startup sweeps any files still held. @param {InstalledPlugin} p */
+  function retire(p) {
+    const dir = rootOf(p);
+    read.delete(dir);
+    agentsRead.delete(dir);
+    return dir;
   }
 
   return api;

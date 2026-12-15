@@ -14,7 +14,7 @@
 // a spinner until that chunk is loaded from disk"). A running run's ring is capped by the size of its events as well
 // as their count, and an ended run keeps none once its file holds them all; older events are read from the file a
 // page at a time, found by an index of where its lines start, never by parsing it whole and keeping the parse.
-import { removeFileSync, removeTreeSync } from "../files/remove-tree.js";
+import { removeFileSync, cleanupWarning, removeTree } from "../files/remove-tree.js";
 import { close as closeFd, closeSync, existsSync, fstat, mkdirSync, open as openFd, openSync, read as readFd, readdirSync, readFileSync, readSync, statSync, write as writeFd } from "node:fs";
 import { mkdir, open, readdir, stat, writeFile } from "node:fs/promises";
 import { fewAtOnce } from "../core/at-once.js";
@@ -1847,7 +1847,7 @@ export function createRunLog({ events, dataDir, config, log = () => {}, ops = nu
         try {
           for (const id of await readdir(bodiesDir)) {
             const live = runs.get(id);
-            if (!closed && !files.has(id) && !(live && live.meta.endedAt == null) && !writers.has(id)) removeTreeSync(join(bodiesDir, id));
+            if (!closed && !files.has(id) && !(live && live.meta.endedAt == null) && !writers.has(id)) await removeTree(join(bodiesDir, id)).catch(cleanupWarning);
           }
         } catch {}
       }

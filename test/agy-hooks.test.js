@@ -10,7 +10,8 @@ import { projectOf } from "../src/services/memory/brain.js";
 // (fixtures/fake-acp-agent.mjs `~agyfile`, `~agyrun`), through a program named agy.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -578,6 +579,33 @@ describe("Antigravity's hooks folder as its session opens again", () => {
       assert.equal(count(next.notes, ADDED), 0, "said once");
       assert.deepEqual(opens(calls).at(-1), open, "open as it was opened: not opened again");
     } finally {
+      await shim.stop();
+    }
+  });
+
+  test("a failed sweep still installs Antigravity's permission hooks", async () => {
+    const calls = join(root, "prune-calls.jsonl");
+    const shim = await start(calls);
+    const path = join(shim.dataDir, "agent-hooks");
+    const read = fs.readdirSync;
+    let failed = false;
+    mkdirSync(path, { recursive: true });
+    fs.readdirSync = /** @type {typeof read} */ ((...args) => {
+      if (args[0] === path && !failed) {
+        failed = true;
+        throw Object.assign(new Error("busy hook directory"), { code: "EBUSY" });
+      }
+      return Reflect.apply(read, fs, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const id = await session(shim);
+      await turn(shim, id, "hello");
+      assert.ok(failed);
+      assert.ok(hooksIn(opens(calls).at(-1), shim.dataDir));
+    } finally {
+      fs.readdirSync = read;
+      syncBuiltinESMExports();
       await shim.stop();
     }
   });

@@ -14,7 +14,7 @@
 // (AFC-90). The network's artifacts address (`artifactsDoor`,
 // `artifactsListener`, the owner's remote Filament of 11-06, Part 4) answers the devices paired with this machine too,
 // every artifact on one https origin under its name's path, on a port of its own beside the network's listener.
-import { removeFileSync } from "../files/remove-tree.js";
+import { tryRemoveFileSync } from "../files/remove-tree.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, statSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -836,8 +836,8 @@ export function passKeyIn(dataDir) {
     writeFileSync(tmp, key, { mode: 0o600, flush: true });
     renameSync(tmp, file);
   } catch {
-    // An unwritable folder: its passes end with this run, and no key is left lying beside it.
-    removeFileSync(tmp);
+    // An unwritable folder: its passes end with this run.
+    tryRemoveFileSync(tmp);
   }
   return key;
 }

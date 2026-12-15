@@ -4,7 +4,7 @@
 // and its version — and takes it away as it stops. `filament status` and every command that asks the server reads it,
 // so a port picked at start (`--port 0`) or changed since is found, never guessed from the config. A file whose process
 // is gone (Filament was killed) is no Filament.
-import { removeFileSync } from "../files/remove-tree.js";
+import { removeFileSync, tryRemoveFileSync } from "../files/remove-tree.js";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ export const writeWhole = (file, text) => {
     writeFileSync(part, text, { flush: true });
     renameSync(part, file);
   } catch {
-    removeFileSync(part);
+    tryRemoveFileSync(part);
     writeFileSync(file, text, { flush: true });
   }
 };

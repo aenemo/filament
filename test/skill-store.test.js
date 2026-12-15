@@ -4,6 +4,7 @@
 // chat's settings the files of the skills on there.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -177,6 +178,11 @@ describe("the skill store (S1-6)", () => {
           mkdirSync(join(dir, "skills", n), { recursive: true });
           writeFileSync(join(dir, "skills", n, "SKILL.md"), `---\nname: ${n}\n---\nx`);
         } else mkdirSync(dir, { recursive: true });
+        // Refresh checks the index and incoming tree with Git, even when transport is stubbed.
+        const local = (/** @type {string[]} */ ...args) => execFileSync("git", args, { cwd: dir, windowsHide: true });
+        local("init", "-q");
+        local("add", "-A");
+        writeFileSync(join(dir, ".git", "FETCH_HEAD"), local("write-tree"));
         return { code: 0, out: "", err: "", error: null };
       }
       if (args[0] === "rev-parse") return { code: 0, out: sha, err: "", error: null };

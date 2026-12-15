@@ -164,7 +164,7 @@ up says *Nothing to do*. Buttons: **Retry**, **Run in a terminal**.
 
 - Linux and Mac: `filament service uninstall`, `rm -rf ~/.local/share/filament`, `rm -f ~/.local/bin/filament`; to
   forget its chats, keys and settings too, `rm -rf ~/.config/filament` (on a Mac, the desktop app's data as well).
-- Windows (administrator): `filament service uninstall`, `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\filament"`,
+- Windows (administrator): `filament service uninstall`, `cmd /c rd /s /q "%LOCALAPPDATA%\filament"`,
   to forget everything `"$env:APPDATA\Filament"` too, and take `current\bin` off the user PATH.
 - Deleting data is the person's call alone: say the line, let them run it.
 

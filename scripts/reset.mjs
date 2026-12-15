@@ -130,7 +130,7 @@ const wipe = wipeList();
 
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const backupDir = arg("no-backup") ? null : resolve(String(arg("backup-dir") || join(dataDir, "reset-backups", stamp)));
-if (backupDir && !plainPath(join(backupDir, "data", "config.json"))) fail("refusing: the reset backup path contains a link");
+if (backupDir && !plainPath(join(backupDir, "data", "config.json"), arg("backup-dir") ? backupDir : join(dataDir, "reset-backups"))) fail("refusing: the reset backup path contains a link");
 const swallowed = backupDir && wipe.find((w) => inside(backupDir, w.path));
 if (swallowed) fail(`refusing: --backup-dir (${backupDir}) lies inside ${swallowed.path}, which the reset wipes`);
 
@@ -247,7 +247,7 @@ const moveAway = (item) => {
     // What a restarted server wrote again lands beside the first copy, never over it.
     let into = join(backupDir, item.into);
     for (let n = 2; lstatSync(into, { throwIfNoEntry: false }); n++) into = join(backupDir, `${item.into}~${n}`);
-    if (!plainPath(dirname(into))) throw new Error("The backup folder contains a link.");
+    if (!plainPath(dirname(into), backupDir)) throw new Error("The backup folder contains a link.");
     mkdirSync(dirname(into), { recursive: true });
     try {
       renameSync(item.path, into);

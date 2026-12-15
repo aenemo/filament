@@ -4,7 +4,7 @@
 // the servers whose registration turned Filament down (the owner's of 10-26: Figma), so a row says so after a restart.
 // The tokens and any client secret are sealed with `secret.key`, as the configuration's secrets are, unless
 // `server.encryptSecrets` is off; they are open only in memory, for the requests that carry them.
-import { removeFileSync } from "../files/remove-tree.js";
+import { tryRemoveFileSync } from "../files/remove-tree.js";
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { loadKey, seal, open, isSealed } from "./config/secrets.js";
@@ -104,7 +104,7 @@ export function createSignInStore({ dataDir, encrypt = () => true, log = () => {
         writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600, flush: true });
         renameSync(tmp, file);
       } catch (e) {
-        removeFileSync(tmp);
+        tryRemoveFileSync(tmp);
         throw e;
       }
     }

@@ -6,7 +6,8 @@
 // Codex keep is read where it stands, only when the Plugins page asks, and never written; a marketplace added is
 // cloned into Filament's own data folder (`plugins/marketplaces/<id>`) and brought up to date on Refresh. Nothing here
 // installs or runs a plugin: an install copies one at a fixed commit (B2).
-import { tryRemoveTreeSync } from "../files/remove-tree.js";
+import { plainPath as unlinked } from "../files/plain-path.js";
+import { tryRemoveTree, tryRemoveTreeSync } from "../files/remove-tree.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -20,6 +21,7 @@ import {
   PLUGIN_LIMITS, directoryOf, foundWords, manifestOf, marketplaceInput, marketplaceOf, pluginName, searchPlugins, sourceKey, sourceWords, textOf,
 } from "../core/plugins.js";
 import { git as runGit } from "../adapters/git/snapshot.js";
+import { guardCheckout } from "../adapters/git/worktree.js";
 
 /**
  * A marketplace as the page lists it: its id here — `claude/<name>`, `codex/<name>`, `added/<id>` —, where it was found,
@@ -172,12 +174,14 @@ export function createPluginSources({ dataDir, home = homedir(), codexHome = "",
    * A marketplace's view and its plugins: its list read from its folder, each plugin's relative folder made a folder of
    * this computer — one that leaves the marketplace's folder, or of a list read from an address alone, is said not to be
    * fetched.
-   * @param {{ id: string, from: MarketView["from"], root: string, origin: string, updated: string, name?: string, bare?: boolean }} m
+   * @param {{ id: string, from: MarketView["from"], root: string, origin: string, updated: string, name?: string, bare?: boolean, managed?: boolean }} m
    * @returns {{ view: MarketView, plugins: import("../core/plugins.js").MarketEntry[] }}
    */
   function marketAt(m) {
     const base = { id: m.id, from: m.from, name: m.name || "", title: m.name || "", description: "", owner: "", root: m.root, origin: m.origin, updated: m.updated, count: 0, error: "" };
+    if (m.managed && !unlinked(m.root, ownDir)) return { view: { ...base, error: "The marketplace folder is linked." }, plugins: [] };
     const file = listFileOf(m.root);
+    if (file && m.managed && !unlinked(file, ownDir)) return { view: { ...base, error: "The marketplace list is linked." }, plugins: [] };
     if (!file) return { view: { ...base, error: existsSync(m.root) ? "it holds no marketplace.json" : `its folder ${m.root} is not there` }, plugins: [] };
     const got = listAt(file);
     if (!got || !got.ok) return { view: { ...base, error: got ? got.error : "its marketplace.json could not be read" }, plugins: [] };
@@ -373,7 +377,7 @@ export function createPluginSources({ dataDir, home = homedir(), codexHome = "",
   const addedRoot = (r) => (r.source.kind === "path" ? r.source.path : join(addedDir, r.id));
   /** @param {AddedRecord} r */
   const addedMarket = (r) =>
-    marketAt({ id: `added/${r.id}`, from: "added", root: addedRoot(r), origin: sourceWords(r.source), updated: r.updated ? new Date(r.updated).toISOString() : "", name: r.name, bare: r.source.kind === "url" });
+    marketAt({ id: `added/${r.id}`, from: "added", root: addedRoot(r), origin: sourceWords(r.source), updated: r.updated ? new Date(r.updated).toISOString() : "", name: r.name, managed: r.source.kind !== "path", bare: r.source.kind === "url" });
 
   /** git's address for a source Filament clones. @param {import("../core/plugins.js").PluginSource} s */
   const cloneUrl = (s) => (s.kind === "github" ? `https://github.com/${s.repo}.git` : s.kind === "git" ? s.url : "");
@@ -385,10 +389,12 @@ export function createPluginSources({ dataDir, home = homedir(), codexHome = "",
    */
   async function bring(s, dir, again) {
     // A clone never stops to ask for a password: a private repository says so instead.
+    if (!unlinked(join(dir, ".git"), ownDir)) throw refused(409, "The marketplace folder is linked.");
     const env = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
     const gitSaid = (/** @type {{ code: number, err: string, error: string | null }} */ r) => (r.error || r.err.split(/\r?\n/).filter(Boolean).at(-1) || `git ended with ${r.code}`).slice(0, 240);
     if (s.kind === "url") {
       const text = await fetchText(s.url);
+      if (!unlinked(join(dir, "marketplace.json"), ownDir)) throw refused(409, "The marketplace folder or its list is linked.");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "marketplace.json"), text);
       return;
@@ -398,7 +404,9 @@ export function createPluginSources({ dataDir, home = homedir(), codexHome = "",
     if (again && existsSync(join(dir, ".git"))) {
       const f = await git(["fetch", "--depth", "1", "origin"], { cwd: dir, env, timeoutMs: CLONE_MS });
       if (f.code !== 0) throw refused(502, `It could not be brought up to date: ${gitSaid(f)}`);
-      const r = await git(["reset", "--hard", "FETCH_HEAD"], { cwd: dir, env, timeoutMs: CLONE_MS });
+      if (!unlinked(dir, ownDir)) throw refused(409, "The marketplace folder is linked.");
+      await guardCheckout(dir, "FETCH_HEAD", { clear: true });
+      const r = await git(["reset", "--hard", "--no-recurse-submodules", "FETCH_HEAD"], { cwd: dir, env, timeoutMs: CLONE_MS });
       if (r.code !== 0) throw refused(502, `It could not be brought up to date: ${gitSaid(r)}`);
       return;
     }
@@ -407,13 +415,6 @@ export function createPluginSources({ dataDir, home = homedir(), codexHome = "",
     if (r.code !== 0) throw refused(502, `It could not be cloned: ${gitSaid(r)}`);
   }
 
-  /** An added marketplace's copy removed: only a folder under Filament's own. @param {string} id */
-  function dropCopy(id) {
-    const dir = join(addedDir, id);
-    if (relative(addedDir, dir).startsWith("..")) return;
-    // A clone's packs are read-only: tryRemoveTreeSync makes them writable where Windows refuses them.
-    if (!tryRemoveTreeSync(dir)) log("warn", `plugins: the copy of marketplace ${id} was not removed (a program holds a file in it)`);
-  }
 
   /** A marketplace by its id, with its plugins; else its refusal. @param {string} id @param {Record<string, any>} [doc]  Codex's config, read already */
   function marketOf(id, doc = codexConfig().doc) {
@@ -439,7 +440,7 @@ export function createPluginSources({ dataDir, home = homedir(), codexHome = "",
      * folder made one of this computer, titled as the connectors' picker shows it. Anthropic's directory's (`directory`) installs at the commit Anthropic reviewed,
      * under the marketplace name Claude Desktop gives it.
      * @param {string} id @param {string} name
-     * @returns {{ market: { id: string, name: string, title: string }, entry: import("../core/plugins.js").MarketEntry }}
+     * @returns {{ market: { id: string, name: string, title: string, root?: string }, entry: import("../core/plugins.js").MarketEntry }}
      */
     entry(id, name) {
       if (id === "directory") {
@@ -456,7 +457,7 @@ export function createPluginSources({ dataDir, home = homedir(), codexHome = "",
       const m = marketOf(id);
       const entry = m.plugins.find((p) => p.name === name);
       if (!entry) throw refused(404, `${m.view.title} lists no plugin "${name}".`);
-      return { market: { id: m.view.id, name: m.view.name, title: m.view.title }, entry: titled(entry, directoryTitles()) };
+      return { market: { id: m.view.id, name: m.view.name, title: m.view.title, root: m.view.root }, entry: titled(entry, directoryTitles()) };
     },
 
     /**
@@ -577,24 +578,21 @@ export function createPluginSources({ dataDir, home = homedir(), codexHome = "",
       const id = createHash("sha1").update(key).digest("hex").slice(0, 10);
       try {
         if (s.kind !== "path") {
-          dropCopy(id);
+          if (!(await tryRemoveTree(join(addedDir, id), ownDir))) throw refused(409, "The marketplace folder could not be emptied.");
           await bring(s, join(addedDir, id), false);
         }
         const at = now();
         /** @type {AddedRecord} */
         const rec = { id, source: s, at, updated: at, name: "" };
         const m = addedMarket(rec);
-        if (m.view.error) {
-          if (s.kind !== "path") dropCopy(id);
-          throw refused(422, `It is not a marketplace: ${m.view.error}.`);
-        }
+        if (m.view.error) throw refused(422, `It is not a marketplace: ${m.view.error}.`);
         rec.name = m.view.name;
         addedWrite([...addedAll().filter((r) => r.id !== id), rec]);
         log("info", `plugins: added the marketplace ${m.view.name} (${sourceWords(s)})`);
         return m.view;
       } catch (e) {
         // A clone cut short, or one that holds no list: nothing of it stays.
-        if (s.kind !== "path") dropCopy(id);
+        if (s.kind !== "path") await tryRemoveTree(join(addedDir, id), ownDir);
         throw e;
       } finally {
         busy.delete(key);
@@ -624,7 +622,7 @@ export function createPluginSources({ dataDir, home = homedir(), codexHome = "",
       const r = list.find((x) => x.id === id);
       if (!r) throw refused(404, "There is no such marketplace of yours.");
       addedWrite(list.filter((x) => x.id !== id));
-      if (r.source.kind !== "path") dropCopy(id);
+      if (r.source.kind !== "path" && !tryRemoveTreeSync(join(addedDir, id), ownDir)) log("warn", `plugins: the copy of marketplace ${id} was not removed`);
       log("info", `plugins: removed the marketplace ${r.name || id}`);
       return { id: `added/${id}`, name: r.name, origin: sourceWords(r.source) };
     },

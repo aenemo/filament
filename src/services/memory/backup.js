@@ -3,7 +3,7 @@
 // Mnemosyne database through SQLite's online backup API (a plain file copy is wrong under WAL), plus memory.json,
 // gzipped with SHA-256 checksums, into `<destination>/filament-memory-<timestamp>/`. Daily at the configured hour,
 // rotation keeps the newest N. Restore stops the engine, replaces the two databases and restarts it.
-import { removeFileSync, removeTreeSync } from "../../files/remove-tree.js";
+import { removeFileSync, tryRemoveTree } from "../../files/remove-tree.js";
 import { createHash } from "node:crypto";
 import {
   createReadStream,
@@ -257,17 +257,12 @@ export class BackupManager {
         writeFileSync(join(dir, "manifest.json.tmp"), JSON.stringify(manifest, null, 2), { flush: true });
         renameSync(join(dir, "manifest.json.tmp"), join(dir, "manifest.json"));
       } catch (e) {
-        if (fresh)
-          try {
-            removeTreeSync(dir);
-          } catch {}
+        if (fresh) await tryRemoveTree(dir);
         throw e;
       } finally {
-        try {
-          removeTreeSync(tmp);
-        } catch {}
+        await tryRemoveTree(tmp, dir);
       }
-      this.rotate(folder);
+      await this.rotate(folder);
       this.service.noteBackup?.(manifest);
       this.log("info", `memory: backup written to ${dir} (${Math.round(bytes / 1024)} KB, ${reason})`);
       return { ...manifest, dir, name };
@@ -276,14 +271,10 @@ export class BackupManager {
     });
     return this.running;
   }
-  rotate(folder = this.cfg().folder) {
+  async rotate(folder = this.cfg().folder) {
     const keep = this.cfg().keep;
     const list = this.list(folder);
-    for (const b of list.slice(keep)) {
-      try {
-        removeTreeSync(b.dir);
-      } catch {}
-    }
+    for (const b of list.slice(keep)) await tryRemoveTree(b.dir);
     return Math.max(0, list.length - keep);
   }
 

@@ -13,7 +13,7 @@
 // Filament gave the post (`newPost`: its moment, then 64 random bits), which its event carries. They go with the
 // watcher, and one by one as its source says (`dropPosts`). The cost of keeping them as files: a post's body is read
 // by whoever reads this folder, as the Space's own files are.
-import { removeEmptyDirSync, removeFileSync, removeTreeSync } from "../files/remove-tree.js";
+import { removeEmptyDirSync, removeFileSync, tryRemoveFileSync, removeTreeSync } from "../files/remove-tree.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -149,7 +149,7 @@ export function createWatchHooks({ dataDir, encrypt = () => true, now = Date.now
       writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600, flush: true });
       renameSync(tmp, file);
     } catch (e) {
-      removeFileSync(tmp);
+      tryRemoveFileSync(tmp);
       throw e;
     }
   };
@@ -266,7 +266,7 @@ export function createWatchHooks({ dataDir, encrypt = () => true, now = Date.now
           writeFileSync(tmp, JSON.stringify(kept), { mode: 0o600, flush: true });
           renameSync(tmp, to);
         } catch (e) {
-          removeFileSync(tmp);
+          tryRemoveFileSync(tmp);
           throw e;
         }
       } else held.set(post, kept);

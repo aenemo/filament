@@ -29,7 +29,7 @@
 //     manifest.json     { format, platform, arch, builtAt, uv, python, mnemosyne, source, embeddings, model, files: { path: sha256 } },
 //                       and a Mac's `signed`: the Developer ID its programs were signed with before their hashes were taken,
 //                       with `signedInside` where those inside its wheels and Python archive were too
-import { removeFileSync, removeTree } from "../../files/remove-tree.js";
+import { cleanupWarning, removeFileSync, removeTree } from "../../files/remove-tree.js";
 import { copyTreeSync } from "../../files/copy-tree.js";
 import { plainPath } from "../../files/plain-path.js";
 import { spawn } from "node:child_process";
@@ -610,7 +610,7 @@ async function stepUv(c) {
     if (!WIN) chmodSync(uv, 0o755);
   } finally {
     // What an archive unpacked keeps its modes, read-only ones among them: the promise form, as electron's Node, the desktop app's, stops at a read-only file where the promise form does not (HarnessV3-Native NA1).
-    await removeTree(tmp);
+    await removeTree(tmp).catch(cleanupWarning);
   }
   c.uvVersion = await uvVersion(c, uv);
   c.report("uv", "done", `uv ${c.uvVersion} installed`);
@@ -742,7 +742,7 @@ async function stepModel(c, { venvPython, embeddings }) {
     return "";
   }
   const cache = join(c.dir, "cache", "fastembed");
-  if (!plainPath(join(c.dir, "cache"))) throw new Error("The model cache folder is linked.");
+  if (!plainPath(join(c.dir, "cache"), c.dir)) throw new Error("The model cache folder is linked.");
   // From the bundle: the cache is its alone — what an earlier install left goes first (another release's model, a copy
   // no write gets over) — then its cache copied in, left writable for the next release's install, then warmed with the
   // Hub told to stay offline, which proves it loads.
@@ -751,6 +751,7 @@ async function stepModel(c, { venvPython, embeddings }) {
   }
   mkdirSync(cache, { recursive: true });
   if (c.bundle) {
+    if (!plainPath(join(c.bundle.dir, "fastembed"), c.bundle.dir)) throw new Error("The model bundle folder is linked.");
     copyTreeSync(join(c.bundle.dir, "fastembed"), cache, { links: "skip" });
     writable(cache);
     c.report("model", "progress", "the embedding model copied from the bundle");
@@ -815,6 +816,7 @@ function failed(c, saved, e, step, touched) {
 // The steps in order, then engine.json: what both installs share. `embeddings`: the engine as it is built — a bundle's
 // says, a download's always has them. Skips what is already there (uv answering --version, on a download).
 async function runSteps(c, { spec, embeddings, saved }) {
+  if (!plainPath(c.dir)) throw new Error("The memory engine folder is linked.");
   mkdirSync(c.dir, { recursive: true });
   let step = "uv";
   let touched = false;

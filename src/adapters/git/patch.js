@@ -13,6 +13,7 @@
 // a hook) moves it to a worktree at the same place first: its work captured, the overlay set aside, a copy taken at the
 // capture, what git ignores in the overlay copied in (`promotePatch`). Launching one costs a ref and a folder.
 import { removeFileSync, removeTree, removeTreeSync } from "../../files/remove-tree.js";
+import { plainPath } from "../../files/plain-path.js";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
@@ -175,6 +176,11 @@ export function relOf(ws, abs) {
 /** The overlay's path of a path from the repository's top. @param {PatchWorkspace} ws @param {string} rel */
 const overlayPath = (ws, rel) => (rel ? join(ws.dest, ...rel.split("/")) : ws.dest);
 
+/** @param {PatchWorkspace} ws @param {string} abs */
+function checkOverlay(ws, abs) {
+  if (!plainPath(abs, ws.dest)) throw new Error("Cannot copy through a link in the patch workspace: " + abs);
+}
+
 /**
  * The entries of `readFrom` at the paths asked, by path: each one's mode, type, blob or tree, and size (a blob's).
  * `recursive`: every file under the paths, for a search or a listing.
@@ -231,24 +237,29 @@ export async function copyUp(ws, rel, depth = 0) {
   if (e.size > COPY_UP_MAX) return { kind: "big", size: e.size };
   const b = await gitBytes([...SKIP_LFS, "cat-file", "--filters", `--path=${rel}`, e.sha], { cwd: ws.repo });
   if (b.code !== 0) throw new Error(`git could not read ${rel} (${firstLine(b.err) || `exit ${b.code}`})`);
-  await place(abs, b.out, e.mode);
+  await place(ws, abs, b.out, e.mode);
   return { kind: "file", rel };
 }
 /**
  * A file copied up into the overlay — never over one already there: two reads of one file side by side, the second
  * finds the first's. Written off the thread in the file's turn (tools/file-turn.js), as the file tools' calls on it go.
- * @param {string} abs @param {Buffer} bytes @param {string} mode @returns {Promise<void>}
+ * @param {PatchWorkspace} ws @param {string} abs @param {Buffer} bytes @param {string} mode @returns {Promise<void>}
  */
-const place = (abs, bytes, mode) =>
+const place = (ws, abs, bytes, mode) =>
   inFileTurn(abs, async () => {
+    checkOverlay(ws, abs);
     await mkdir(dirname(abs), { recursive: true });
+    checkOverlay(ws, abs);
     try {
       await writeFile(abs, bytes, { flag: "wx" });
     } catch (/** @type {any} */ e) {
       if (e?.code !== "EEXIST") throw e;
       return;
     }
-    if (mode === "100755" && process.platform !== "win32") await chmod(abs, 0o755);
+    if (mode === "100755" && process.platform !== "win32") {
+      checkOverlay(ws, abs);
+      await chmod(abs, 0o755);
+    }
   });
 
 /**
@@ -275,6 +286,7 @@ export async function copyUpMany(ws, rels, entries, { signal = null } = {}) {
     });
     const ui = await gitBytes([...UNSPLIT, "update-index", "--add", "-z", "--index-info"], { cwd: ws.dest, env, input: Buffer.from(info.join(""), "utf8"), signal });
     if (ui.code !== 0) throw new Error(`git could not read the project's files (${firstLine(ui.err) || `exit ${ui.code}`})`);
+    for (const path of want) checkOverlay(ws, overlayPath(ws, path));
     // A file another read copied up meanwhile stays as it is: git says so and goes on with the rest.
     const co = await gitBytes([...SKIP_LFS, "checkout-index", "-z", "--stdin"], { cwd: ws.dest, env, input: Buffer.from(want.map((r) => `${r}\0`).join(""), "utf8"), signal });
     const up = want.filter((r) => fileAt(overlayPath(ws, r))).length;
@@ -691,11 +703,13 @@ async function settleMove(repo, home, id, { made = true } = {}) {
  * @param {string} from @param {string} to
  */
 async function copyInto(from, to) {
+  if (!plainPath(from) || !plainPath(to)) return;
   /** @type {string[]} */
   const fetched = [];
   for (const f of overlayFiles({ dest: from })) {
     const at = join(to, ...f.split("/"));
     const src = join(from, ...f.split("/"));
+    if (!plainPath(at, to) || !plainPath(src, from)) continue;
     if (existsSync(at)) {
       if (lfsPointerAt(at) && !lfsPointerAt(src)) fetched.push(f);
       continue;
@@ -712,7 +726,8 @@ async function copyInto(from, to) {
     const back = await gitBytes(["hash-object", `--path=${f}`, "--", src], { cwd: to });
     if (blob.code !== 0 || back.code !== 0 || back.out.toString("utf8").trim() !== blob.out) continue;
     try {
-      copyFileSync(src, join(to, ...f.split("/")));
+      const at = join(to, ...f.split("/"));
+      if (plainPath(at, to) && plainPath(src, from)) copyFileSync(src, at);
     } catch {}
   }
 }

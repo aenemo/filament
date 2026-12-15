@@ -5,7 +5,8 @@
 // address is cloned into `skills/git/<id>` and updated when you say; one Filament makes (its library, the crafter, Add
 // to skill) lives in `skills/made/<name>`; those Filament ships are in its own `src/skills`. Adding one turns nothing
 // on: `skills.on` at a place does (app/skill-places.js), and `into` hands a chat's settings the files of those on.
-import { tryRemoveTreeSync } from "../files/remove-tree.js";
+import { plainPath } from "../files/plain-path.js";
+import { tryRemoveTree, tryRemoveTreeSync } from "../files/remove-tree.js";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -13,6 +14,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { parseSkillFile } from "./agent/skills.js";
 import { SKILL_NAME_RE, SKILLS_ON_SHIPPED } from "../services/session-settings.js";
 import { git as runGit } from "../adapters/git/snapshot.js";
+import { guardCheckout } from "../adapters/git/worktree.js";
 import { DEVICE } from "../adapters/tools/read-only-commands.js";
 import { resolvedPath } from "../adapters/tools/fs-fence.js";
 import { keptReads, statKey, statStands } from "../services/kept-reads.js";
@@ -430,10 +432,13 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
   /** A git skill's repository fetched again and its skills moved with it (`update`). @param {any} r  its record */
   async function fetchAgain(r) {
     const dir = join(gitRoot, r.repo);
+    if (!plainPath(join(dir, ".git"), ownDir)) throw refused(409, "The skill's clone is linked.");
     // Its branch follows `--end-of-options`: a name the record holds is never read as one of git's options.
     const f = await git(["fetch", "-q", "--depth", "1", "--end-of-options", "origin", r.ref || "HEAD"], { cwd: dir, env: gitEnv, timeoutMs: GIT_MS });
     if (f.code !== 0) throw refused(502, `It could not be fetched: ${gitWords(f)}`);
-    const s = await git(["reset", "-q", "--hard", "FETCH_HEAD"], { cwd: dir, env: gitEnv });
+    if (!plainPath(dir, ownDir)) throw refused(409, "The skill's clone is linked.");
+    await guardCheckout(dir, "FETCH_HEAD", { clear: true });
+    const s = await git(["reset", "-q", "--hard", "--no-recurse-submodules", "FETCH_HEAD"], { cwd: dir, env: gitEnv });
     if (s.code !== 0) throw refused(502, `It could not be updated: ${gitWords(s)}`);
     const commit = (await git(["rev-parse", "HEAD"], { cwd: dir, env: gitEnv })).out.trim();
     writeAll(all().map((x) => (x.kind === "git" && x.repo === r.repo ? { ...x, sha: commit } : x)));
@@ -549,20 +554,21 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
       if (branch && !/^[A-Za-z0-9._/-]{1,120}$/.test(branch)) throw refused(400, "the branch is a name: letters, digits, . _ / and -");
       const id = `${slugOf(basename(address).replace(/\.git$/, "")).slice(0, 40)}-${randomBytes(3).toString("hex")}`;
       const dir = join(gitRoot, id);
+      if (!plainPath(gitRoot, ownDir)) throw refused(409, "The skill's Git folder is linked.");
       mkdirSync(gitRoot, { recursive: true });
       const c = await git(["clone", "-q", "--depth", "1", "-c", "core.autocrlf=false", ...(branch ? ["--branch", branch] : []), "--", address, dir], { cwd: gitRoot, env: gitEnv, timeoutMs: GIT_MS });
       if (c.code !== 0) {
-        tryRemoveTreeSync(dir);
+        await tryRemoveTree(dir, ownDir);
         throw refused(502, `It could not be cloned: ${gitWords(c)}`);
       }
       const head = await git(["rev-parse", "HEAD"], { cwd: dir, env: gitEnv });
       const dirs = skillFoldersUnder(dir, GIT_DEPTH);
       if (!dirs.length) {
-        tryRemoveTreeSync(dir);
+        await tryRemoveTree(dir, ownDir);
         throw refused(422, "It holds no SKILL.md: there is no skill in it.");
       }
       const r = addFolders(dirs, () => ({ kind: "git", from: "git", repo: id, url: address, ref: branch, sha: head.out.trim() }));
-      if (!r.added.length) tryRemoveTreeSync(dir);
+      if (!r.added.length) await tryRemoveTree(dir, ownDir);
       return r;
     },
 
@@ -598,6 +604,7 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
       if (all().length >= STORE_MAX) throw refused(409, `Filament keeps at most ${STORE_MAX} skills: remove one first.`);
       const words = clip(description, 300);
       const dir = join(madeRoot, n);
+      if (!plainPath(dir, ownDir)) throw refused(409, "The skill folder is linked.");
       if (existsSync(dir)) throw refused(409, `Filament's folder holds a skill folder named ${n} already: ${dir}`);
       mkdirSync(dir, { recursive: true });
       // Whole once it has its name (x92): a crash leaves no skill whose file was cut short.
@@ -625,9 +632,9 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
       // A made skill's folder is one inside `skills/made`, never that folder itself: it holds every made skill. And the
       // folder it is in lies inside it as the filesystem resolves it (`reallyInside`): through a link among its parents a
       // remove would reach outside, where a link that is the folder itself goes as a link, what it leads to left.
-      const ours = r.kind !== "made" || (inside(madeRoot, r.path) && pathKey(r.path) !== pathKey(madeRoot) && reallyInside(madeRoot, dirname(r.path)));
+      const ours = r.kind !== "made" || (plainPath(madeRoot, ownDir) && inside(madeRoot, r.path) && pathKey(r.path) !== pathKey(madeRoot) && reallyInside(madeRoot, dirname(r.path)));
       if (r.kind === "made" && ours) files = tryRemoveTreeSync(r.path);
-      if (r.kind === "git" && r.repo && !rest.some((x) => x.repo === r.repo)) files = tryRemoveTreeSync(join(gitRoot, r.repo));
+      if (r.kind === "git" && r.repo && !rest.some((x) => x.repo === r.repo)) files = plainPath(gitRoot, ownDir) && tryRemoveTreeSync(join(gitRoot, r.repo));
       if (!ours) log("warn", `skills: ${r.name}'s folder is not one of skills/made's own as the filesystem resolves it: it is left on disk`);
       else if (!files && r.kind !== "linked") log("warn", `skills: ${r.name}'s files were not removed yet (a program holds one)`);
       return { removed: r.name, files };
@@ -740,6 +747,7 @@ export function createSkillStore({ dataDir, shippedDir = null, git = runGit, now
       const r = record(name);
       if (!r) one(name);
       if (!r || r.kind !== "made") throw refused(409, "Only a skill made in Filament has a library here.");
+      if (!plainPath(r.path, ownDir)) throw refused(409, "The skill folder is linked.");
       return r.path;
     },
 

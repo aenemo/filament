@@ -9,7 +9,7 @@
 // Each one that writes or reads git's records of the repository's worktrees runs in the line of those records
 // (worktree-records.js), a new worktree's files written after it. No git, no repository: answered in words, never thrown.
 import { randomUUID } from "node:crypto";
-import { removeTree } from "../../files/remove-tree.js";
+import { cleanupWarning, removeTree } from "../../files/remove-tree.js";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { lstat, mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,7 +19,7 @@ import { firstLine, git, gitAbove, gitWithoutHooks, refNameOf, refusedWords, sna
 import { NO_LOCKS, noPlace, parsePorcelainV2, placeInfo } from "./inspect.js";
 import { blobsNow } from "./carry.js";
 import { TASK_HOME } from "./worktree.js";
-import { CHECKOUT_RESET, addThenCheckout, forgetWorktree, worktreeRecords } from "./worktree-records.js";
+import { CHECKOUT_RESET, addThenCheckout, checkoutId, folderId, forgetWorktree, interruptedRemoval, namesCopy, recordProblem, worktreeRecords } from "./worktree-records.js";
 
 /** What the sheet names of what git ignores in a place, at most; the rest are counted. */
 const GOES_MAX = 6;
@@ -160,13 +160,10 @@ function recordAt(path, common = null) {
     if (m) return resolve(path, m[1]);
   } catch {}
   if (!common) return null;
-  const want = normalizeCwd(join(path, ".git"));
   try {
     for (const n of readdirSync(join(common, "worktrees"))) {
       const record = join(common, "worktrees", n);
-      try {
-        if (normalizeCwd(resolve(record, readFileSync(join(record, "gitdir"), "utf8").trim())) === want) return record;
-      } catch {}
+      if (namesCopy(record, path)) return record;
     }
   } catch {}
   return null;
@@ -222,7 +219,8 @@ export async function readWorktree(w, { refused = null, into = null } = {}) {
   const folderStat = w.prunable !== null || refused ? null : await stat(w.path).catch(() => null);
   const missing = w.prunable !== null || (!refused && !folderStat);
   if (missing || refused) {
-    const unread = noPlace(w.path, missing ? "its folder is gone" : String(refused), { whole: true });
+    const interrupted = missing && !refused && await interruptedRemoval(w.path);
+    const unread = noPlace(w.path, interrupted || (missing ? "its folder is gone" : String(refused)), { whole: true });
     const listed = { place: w.path, worktree: !w.main, branch: w.branch, detached: w.detached, head: w.head ? w.head.slice(0, 8) : null };
     return { ...unread, ...listed, ...own, missing, submodules: false, refused: !missing, age: { commit: null, folder: null }, mergedInto: null, merged: null };
   }
@@ -272,7 +270,7 @@ async function mergedInto(w, base) {
  */
 export function heldBack(p, atWork, { branch = false } = {}) {
   if (p.main) return "the repository's main folder";
-  if (p.missing) return "its folder is gone";
+  if (p.missing) return p.error || "its folder is gone";
   if (p.refused || !p.ok) return p.error || "git could not read it";
   if (p.locked !== null) return p.locked ? `locked: ${p.locked}` : "locked";
   if (branch && !p.branch) return "it is on no branch";
@@ -313,24 +311,6 @@ export async function goesWith(place) {
   return { names, more: ignored.length - names.length };
 }
 
-/** @param {string} dir */
-function folderId(dir) {
-  const st = lstatSync(dir, { bigint: true });
-  if (!st.isDirectory() || relative(dir, realpathSync.native(dir))) throw new Error("The worktree folder changed: " + dir);
-  return st.dev + ":" + st.ino;
-}
-
-/** Pin both ends before a snapshot or a wait for the repository's turn.
- * @param {string} path */
-function checkoutId(path) {
-  try {
-    const folder = folderId(path);
-    const record = recordAt(path);
-    if (record && lstatSync(join(path, ".git")).isFile()) return { folder, record, id: folderId(record) };
-  } catch {}
-  return null;
-}
-
 /** Compare with a private index, even after Git has discarded its own. A partial cleanup may have removed files.
  * @param {string} common @param {string} path @param {string} commit @param {"fork" | "set"} kind */
 export async function checkDetachedFiles(common, path, commit, kind) {
@@ -345,7 +325,7 @@ export async function checkDetachedFiles(common, path, commit, kind) {
     const extra = await git([...local, "ls-files", "--others", "-z", ...(kind === "fork" ? ["--exclude-standard"] : [])], opts);
     if (diff.code !== 0 || extra.code !== 0 || extra.cut || extra.out) throw new Error("The detached checkout has changes or could not be verified: " + path);
   } finally {
-    await removeTree(dir);
+    await removeTree(dir).catch(cleanupWarning);
   }
 }
 
@@ -362,14 +342,15 @@ export async function removeWorktreeRecord(cwd, path, expected, { withoutHooks =
   try {
     const dir = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd });
     if (dir.code !== 0 || !dir.out) return "Could not check the worktree's repository.";
+    if (fork?.missing) {
+      const interrupted = await interruptedRemoval(path, expected.id);
+      if (interrupted) return interrupted;
+    }
     if (lstatSync(path, { throwIfNoEntry: false })) return "The worktree folder is occupied: " + path;
     const common = dir.out.split(/\r?\n/)[0];
-    const record = expected.record;
-    if (relative(dirname(record), join(common, "worktrees")) || folderId(record) !== expected.id || (fork && !sameFork(fork)) ||
-        relative(join(path, ".git"), resolve(record, readFileSync(join(record, "gitdir"), "utf8").trim()))) {
-      return "The worktree record changed: " + path;
-    }
-    if (lstatSync(join(record, "modules"), { throwIfNoEntry: false })) return "The worktree holds private submodule data: " + path;
+    const problem = recordProblem(common, path, expected);
+    if (problem) return problem;
+    if (fork && !sameFork(fork)) return "The worktree record changed: " + path;
     const run = withoutHooks ? gitWithoutHooks : git;
     const result = await run(["worktree", "remove", path], { cwd, ...(withoutHooks ? { timeoutMs: CHECKOUT_MS } : {}) });
     if (result.code === 0) return null;

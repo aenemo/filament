@@ -12,7 +12,7 @@
 // plan's sv-update), said again here as the app imports it; the kinds are this app's. As the download begins, the
 // agents' programs the release was tested with go to the app's own Filament, which installs them beside it. Plain Node
 // (NA-D13): main.js runs it.
-import { removeTreeSync } from "../../src/files/remove-tree.js";
+import { tryRemoveTreeSync } from "../../src/files/remove-tree.js";
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -149,7 +149,7 @@ export function updaterFetch(net) {
 export function clearUpdates(dir) {
   try {
     if (!lstatSync(dir).isDirectory()) return;
-    for (const n of readdirSync(dir)) removeTreeSync(join(dir, n));
+    for (const n of readdirSync(dir)) tryRemoveTreeSync(join(dir, n));
   } catch {}
 }
 

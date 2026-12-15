@@ -4,7 +4,7 @@
 // already holds returns at once; one that never holds fails at the deadline and says what it was waiting for. Every
 // deadline is its own times `FILAMENT_TEST_WAIT_SCALE` (`waitScale`), for a machine busy with more than this run.
 
-import { rmSync } from "node:fs";
+import { removeTreeSync } from "../../src/files/remove-tree.js";
 
 const POLL_MS = 5;
 
@@ -31,8 +31,7 @@ export const scaledMs = (ms) => Math.round(ms * waitScale());
  * server, a sub-agent's command) holds its working directory until it has exited, which can take a moment after the
  * kill; the removal is tried until it goes. A dir that still will not go fails at the deadline and names itself: a
  * leak — or a process that outlived its stop — fails the test that made it instead of piling up in %TEMP%
- * (HarnessV3-FixRound F1 item 1). (`rmSync`'s own `maxRetries` does not retry here: the synchronous form gave up at
- * once.)
+ * (HarnessV3-FixRound F1 item 1).
  * @param {...(string | null | undefined)} dirs
  */
 export async function removeDirs(...dirs) {
@@ -40,7 +39,7 @@ export async function removeDirs(...dirs) {
     if (!d) continue;
     await until(() => {
       try {
-        rmSync(d, { recursive: true, force: true });
+        removeTreeSync(d);
         return true;
       } catch {
         return false;

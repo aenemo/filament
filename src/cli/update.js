@@ -19,7 +19,7 @@
 // what systemd does here (service.js), and on a Mac launchd's, and its restart says "service". Before a version starts
 // on the data folder another wrote, the update says which stores' files it does not read and what it does with them
 // (`unreadOf`). A checkout updates with git pull; the Filament app updates itself.
-import { removeFileSync, removeTreeSync } from "../files/remove-tree.js";
+import { cleanupWarning, removeTree, removeFileSync, tryRemoveFileSync, removeTreeSync } from "../files/remove-tree.js";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -389,7 +389,7 @@ async function putInPlace(r, { base, version: from }, update, say) {
       throw refuse(`current could not be pointed at it (${whyNot(e)})`, left);
     }
   } finally {
-    removeTreeSync(work);
+    await removeTree(work).catch(cleanupWarning);
   }
   return dir;
 }
@@ -1118,7 +1118,7 @@ export function createSelfUpdate({ dataDir, supervisor, root = () => here.root, 
       try {
         pid = launch(node, ["-e", UPDATE_RUNNER, join(dir, "last"), node, join(base, "current", "bin", "filament.js"), ...words]);
       } catch (/** @type {any} */ e) {
-        removeFileSync(at("started"));
+        tryRemoveFileSync(at("started"));
         throw refusal(502, `The update could not be started: ${e?.message || e}`);
       }
       writeFileSync(at("started"), JSON.stringify({ version: asked, at: now(), pid }));
@@ -1134,7 +1134,7 @@ export function createSelfUpdate({ dataDir, supervisor, root = () => here.root, 
       ...["/bin/sh", "-c", UPDATE_SCRIPT, "sh", join(dir, "last"), cli, ...words].map(unexpanded),
     ]);
     if (p.code !== 0) {
-      removeFileSync(at("started"));
+      tryRemoveFileSync(at("started"));
       throw refusal(502, `systemd-run did not start the update: ${(p.err || p.out || `exit ${p.code}`).split("\n")[0].trim()}`);
     }
     return { ok: true, version: asked };

@@ -1,8 +1,7 @@
 // @ts-check
 import { execFileSync } from "node:child_process";
 import { constants, copyFileSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, statSync, symlinkSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { physical, plainPath } from "./plain-path.js";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /** @param {string} root @param {string} path */
 function inside(root, path) {
@@ -40,10 +39,8 @@ function keepLink(target, dest, dir) {
  * @param {{ links: "skip" | "keep" | "inside", filter?: (relativePath: string) => boolean }} options
  */
 export function copyTreeSync(from, to, { links, filter }) {
-  const source = resolve(from);
-  const dest = resolve(to);
-  if (!plainPath(dirname(source))) throw new Error("The copy source has a linked parent.");
-  if (!plainPath(dirname(dest))) throw new Error("The copy destination has a linked parent.");
+  const source = join(realpathSync.native(dirname(resolve(from))), basename(resolve(from)));
+  const requested = resolve(to);
   const st = lstatSync(source);
   if (st.isSymbolicLink()) {
     if (links === "skip") return;
@@ -51,17 +48,20 @@ export function copyTreeSync(from, to, { links, filter }) {
   }
 
   const root = st.isSymbolicLink() ? source : realpathSync.native(source);
-  const parent = physical(dirname(dest));
+  const parent = dirname(requested);
   let base = parent;
   while (!lstatSync(base, { throwIfNoEntry: false }) && dirname(base) !== base) base = dirname(base);
-  if (!lstatSync(base).isDirectory() || inside(root, realpathSync.native(base))) throw new Error("Unsafe copy destination.");
+  if (!statSync(base).isDirectory()) throw new Error("Unsafe copy destination.");
+  const physical = realpathSync.native(base);
+  if (inside(root, physical)) throw new Error("Unsafe copy destination.");
+  const dest = resolve(physical, relative(base, requested));
   const existing = lstatSync(dest, { throwIfNoEntry: false });
   if (existing && (!existing.isDirectory() || !st.isDirectory() || readdirSync(dest).length)) {
     throw new Error("A copy needs an empty destination.");
   }
-  mkdirSync(parent, { recursive: true });
+  mkdirSync(dirname(dest), { recursive: true });
 
-  const linked = new Set();
+  const copying = new Set();
   /** @type {Link[]} */
   const broken = [];
   /** @param {string} path @param {string} out */
@@ -86,18 +86,20 @@ export function copyTreeSync(from, to, { links, filter }) {
       }
       if (!inside(root, target) || (filter && !filter(relative(root, target)))) return;
       entry = lstatSync(target);
-      if (entry.isDirectory()) {
-        if (inside(target, dirname(path)) || linked.has(target)) return;
-        linked.add(target);
-      }
+      if (entry.isDirectory() && copying.has(target)) return;
       path = target;
     }
     if (entry.isFile()) return copyFileSync(path, out, constants.COPYFILE_EXCL);
     if (!entry.isDirectory()) throw new Error("Only regular files, folders and links can be copied.");
     if (out !== dest || !existing) mkdirSync(out, { mode: (entry.mode & 0o777) | 0o700 });
-    for (const name of readdirSync(path)) {
-      const child = join(path, name);
-      if (!filter || filter(relative(root, child))) copy(child, join(out, name));
+    copying.add(path);
+    try {
+      for (const name of readdirSync(path)) {
+        const child = join(path, name);
+        if (!filter || filter(relative(root, child))) copy(child, join(out, name));
+      }
+    } finally {
+      copying.delete(path);
     }
   }
   copy(root, dest);

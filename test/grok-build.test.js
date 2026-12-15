@@ -9,7 +9,9 @@
 // judged as the loop's own call it is.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { AGENT_CATALOGUE, KNOWN_AGENTS, agentHomeVar, agentKey, agentModeAliases, agentOwnAsk, agentUpstream, confirmedOf, entryOf, installCommand, versionArgsOf } from "../src/core/catalogues.js";
@@ -513,23 +515,27 @@ test("an agent that says no version over ACP has its program's, read beside its 
 // (fails before: yes — no version was read from a program; then, one kept by the file that started it said the version
 // a program behind a launcher had before it updated itself)
 test("a program's version is the first its output names, read at each start: one that updated itself behind what starts it says its new one", async () => {
-  const v = await programVersion(process.execPath, ["--version"]);
-  assert.equal(v, process.versions.node, "node prints v<its version>");
-  assert.equal(await programVersion(process.execPath, ["-e", ""]), null, "none printed");
+  // Agent processes drop ELECTRON_RUN_AS_NODE. Use the Node binary for the test program on either runtime.
+  const [node, version] = process.versions.electron
+    ? JSON.parse(execFileSync("node", ["-p", "JSON.stringify([process.execPath,process.versions.node])"], { encoding: "utf8", windowsHide: true }))
+    : [process.execPath, process.versions.node];
+  const v = await programVersion(node, ["--version"]);
+  assert.equal(v, version, "node prints v<its version>");
+  assert.equal(await programVersion(node, ["-e", ""]), null, "none printed");
   for (const [out, want] of /** @type {[string, string | null][]} */ ([["grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]", "2.0.15"], ["tool v1.2.3-beta.1\n", "1.2.3-beta.1"], ["build 10.0.19045.1 of 2.3.4", "2.3.4"], ["nothing here", null]])) {
-    const said = await programVersion(process.execPath, ["-e", `process.stdout.write(${JSON.stringify(out)})`]);
+    const said = await programVersion(node, ["-e", `process.stdout.write(${JSON.stringify(out)})`]);
     assert.equal(said, want, out);
   }
   assert.equal(await programVersion(join(tmpdir(), "no-such-program-here"), ["--version"]), null, "a program that is not there");
-  assert.equal(await programVersion(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {}, [], 300), null, "one that prints nothing in its time ends");
+  assert.equal(await programVersion(node, ["-e", "setTimeout(() => {}, 60000)"], {}, [], 300), null, "one that prints nothing in its time ends");
   // A program node starts (an npm shim's), which updates itself in place: node's file is as it was.
   const root = mkdtempSync(join(tmpdir(), "filament-program-version-"));
   try {
     const program = join(root, "agent.js");
     writeFileSync(program, `process.stdout.write("agent 1.0.96\\n")`);
-    assert.equal(await programVersion(process.execPath, [program]), "1.0.96");
+    assert.equal(await programVersion(node, [program]), "1.0.96");
     writeFileSync(program, `process.stdout.write("agent 2.0.15 [unified]\\n")`);
-    assert.equal(await programVersion(process.execPath, [program]), "2.0.15");
+    assert.equal(await programVersion(node, [program]), "2.0.15");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1533,6 +1539,32 @@ describe("Grok Build's plugin as its session opens again", () => {
   const opens = () => lines(calls).filter((c) => c.method === "session/new" || c.method === "session/resume");
   const urlIn = (/** @type {string} */ folder) => String(JSON.parse(readFileSync(join(folder, "hooks", "hooks.json"), "utf8")).hooks.PreToolUse[0].hooks[0].url);
   const escaped = (/** @type {string} */ s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  test("a failed sweep still installs Grok's permission hook", async () => {
+    const shim = await start();
+    const path = join(shim.dataDir, "agent-hooks", "grok");
+    const read = fs.readdirSync;
+    let failed = false;
+    mkdirSync(path, { recursive: true });
+    fs.readdirSync = /** @type {typeof read} */ ((...args) => {
+      if (args[0] === path && !failed) {
+        failed = true;
+        throw Object.assign(new Error("busy hook directory"), { code: "EBUSY" });
+      }
+      return Reflect.apply(read, fs, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "grokcli/grok-4.6", preset: "plain", settings: { loop: { permissions: "edit" } } } });
+      assert.equal(r.status, 200);
+      await turn(shim, (await r.json()).id, "hello");
+      assert.ok(failed);
+      assert.ok(opens().at(-1)?.pluginDirs?.[0]);
+    } finally {
+      fs.readdirSync = read;
+      syncBuiltinESMExports();
+      await shim.stop();
+    }
+  });
 
   // (fails before: yes — its record named the one folder an earlier Filament gave every session, which this one lets go
   // of: opened again with it, its hook stood at an address no conversation holds, then nowhere)

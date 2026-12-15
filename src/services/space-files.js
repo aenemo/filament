@@ -5,7 +5,7 @@
 // `SpaceFile`), so a deleted Space brought back has its files again; what no Space holds any more — its task removed,
 // by the person or an agent, its Space gone past its 30 days — goes at the next sweep (server.js: at the start, then
 // as the deleted Spaces are pruned).
-import { removeEmptyDirSync, removeFileSync } from "../files/remove-tree.js";
+import { removeEmptyDirSync, removeFileSync, tryRemoveFileSync } from "../files/remove-tree.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -60,7 +60,7 @@ export function createSpaceFiles({ dir, now = Date.now, log = () => {} }) {
         writeFileSync(tmp, data, { flush: true });
         renameSync(tmp, path);
       } catch (e) {
-        removeFileSync(tmp);
+        tryRemoveFileSync(tmp);
         throw e;
       }
       return id;
@@ -103,9 +103,13 @@ export function createSpaceFiles({ dir, now = Date.now, log = () => {} }) {
           const names = readdirSync(folder);
           for (const name of names) {
             const path = join(folder, name);
-            if (keep.has(name) || lstatSync(path).mtimeMs >= since) continue;
-            removeFileSync(path);
-            gone++;
+            try {
+              if (keep.has(name) || lstatSync(path).mtimeMs >= since) continue;
+              removeFileSync(path);
+              gone++;
+            } catch (/** @type {any} */ e) {
+              log("warn", `space files: could not remove an entry for ${project} (${e?.code || "unknown error"}), will retry at the next sweep`);
+            }
           }
           if (!readdirSync(folder).length) removeEmptyDirSync(folder);
         } catch (/** @type {any} */ e) {

@@ -6,7 +6,7 @@
 // git's record of it, and every git call that reads it is given the settings on its command line (`SPARSE_CONFIG`) —
 // the shared configuration's bytes never change. A capture of any sparse checkout keeps the files outside its cone as
 // its index has them (`skippedPaths`, `presentOf`: snapshot.js), never deleted.
-import { removeFileSync } from "../../files/remove-tree.js";
+import { tryRemoveFileSync } from "../../files/remove-tree.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { lstat, open, readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
@@ -241,7 +241,7 @@ export function writeCone(record, cone) {
     writeFileSync(tmp, conePatterns(cone), { flush: true });
     renameSync(tmp, file);
   } catch (e) {
-    removeFileSync(tmp);
+    tryRemoveFileSync(tmp);
     throw e;
   }
 }

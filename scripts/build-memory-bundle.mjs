@@ -331,7 +331,7 @@ export async function buildBundle({
   const stage = join(root, `.build-${machine}-${stamp}`);
   const dir = join(stage, machine);
   const made = !work;
-  if (!plainPath(stage) || (work && !plainPath(work))) throw new Error("A bundle workspace must not contain a link in its path.");
+  if (!plainPath(stage, root) || (work && !plainPath(work))) throw new Error("A bundle workspace must not contain a link in its path.");
   const at = work || mkdtempSync(join(tmpdir(), "filament-bundle-"));
   const say = (/** @type {any} */ ev) => log(`   ${ev.step} ${ev.status}${ev.message ? ` ${ev.message}` : ""}`);
   const uvEnv = { UV_CACHE_DIR: join(at, "uv-cache"), UV_NO_PROGRESS: "1", NO_COLOR: "1" };

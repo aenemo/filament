@@ -1,15 +1,15 @@
 // @ts-check
 // The plan for a coordinated checkout. Each member keeps its own base. No repository is asked to
 // reserve a branch or a folder until the name and the layout have been checked across the whole set.
-import { lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rmdir, stat, unlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readdir, readlink, rename, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fewAtOnce } from "../../core/at-once.js";
 import { folderKey, smallFile } from "./discover.js";
-import { removeTree } from "../../files/remove-tree.js";
+import { cleanupWarning, removeTree } from "../../files/remove-tree.js";
 import { badName, checkDetachedFiles, leftBehind, parseWorktrees, rememberBranch, removeWorktreeRecord, worktreeFolder } from "./places.js";
 import { firstLine, git, gitWithoutHooks, repoPlaceOf, snapshotTree } from "./snapshot.js";
 import { worktreeRecords, worktreeRecordsUnless } from "./worktree-records.js";
-import { SKIP_LFS, batchSnapshot, gitBytes } from "./worktree.js";
+import { SKIP_LFS, batchSnapshot, gitBytes, guardCheckout } from "./worktree.js";
 
 /**
  * @typedef {{ id: string, folder: string, common: string, identity: string, head: string, origins?: string[] }} Source
@@ -198,8 +198,8 @@ export async function planWorktreeSet(selection, { name, bases = {}, detached = 
 
 /** @param {string} dir */
 export async function directoryId(dir) {
-  const st = await lstat(dir, { bigint: true });
-  if (!st.isDirectory() || st.isSymbolicLink() || folderKey(await realpath(dir)) !== folderKey(dir)) throw new Error("The worktree folder changed: " + dir);
+  const st = await lstat(resolve(dir), { bigint: true });
+  if (!st.isDirectory() || st.isSymbolicLink()) throw new Error("The worktree folder changed: " + dir);
   return String(st.dev) + ":" + String(st.ino);
 }
 
@@ -485,6 +485,7 @@ async function fill(run, m, permit, pointers, seeded = false, files = m.commit) 
   if (!seeded) checked(await gitWithoutHooks([...local, "read-tree", m.commit], opts), "Could not prepare " + m.dest);
   await ownRecord(run, m);
   if (files === m.commit) {
+    await guardCheckout(m.dest, files);
     checked(await gitWithoutHooks([...local, ...(pointers ? SKIP_LFS : []), "checkout-index", "--all"], opts), "Could not check out " + m.dest);
   } else {
     // The real index stays at the developer's commit. Materialize the turn's files
@@ -495,10 +496,10 @@ async function fill(run, m, permit, pointers, seeded = false, files = m.commit) 
     try {
       checked(await gitWithoutHooks([...local, "read-tree", files], temp), "Could not read the snapshot for " + m.dest);
       await ownRecord(run, m);
+      await guardCheckout(m.dest, files);
       checked(await gitWithoutHooks([...local, "checkout-index", "--all"], temp), "Could not check out " + m.dest);
     } finally {
-      if (await present(index)) await unlink(index);
-      await rmdir(dir);
+      await removeTree(dir, { tries: 3 }).catch(cleanupWarning);
     }
   }
   m.checkedOut = true;

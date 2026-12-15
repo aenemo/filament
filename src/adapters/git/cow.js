@@ -9,7 +9,7 @@
 // snapshot read it — so neither Filament's git nor the builder's reads a file again —; then put back to the commit it
 // starts at, a file written while the clone ran with it. Filament's git runs there with git's minimal stat check: a
 // clone's inode and change time are its own. Nothing is written outside the clone and its record but the drive's answer.
-import { removeFileSync, removeTree } from "../../files/remove-tree.js";
+import { tryRemoveFileSync, removeTree } from "../../files/remove-tree.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, copyFileSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { copyFile, lstat, mkdir, readdir, readFile, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
@@ -80,8 +80,8 @@ async function probeCow(home) {
   } catch (/** @type {any} */ e) {
     return { cow: false, how: `the drive does not clone files (${e?.code || firstLine(e?.message)})`, verified: true };
   } finally {
-    removeFileSync(a);
-    removeFileSync(b);
+    tryRemoveFileSync(a);
+    tryRemoveFileSync(b);
   }
 }
 /** @type {CowProbe} */

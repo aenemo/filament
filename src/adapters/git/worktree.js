@@ -19,11 +19,13 @@
 // to the folder before — its work waiting again (HarnessV3-TaskGraph-v2 TG2-D55). A command task's lanes are such
 // worktrees too, each going back to its snapshot between two items (V2-3). No git, no repository: answered in words,
 // never thrown.
-import { checkParent, physical } from "../../files/plain-path.js";
-import { removeFileSync, removeTree, removeTreeSync } from "../../files/remove-tree.js";
+import { plainPath } from "../../files/plain-path.js";
+import { cleanupWarning, removeFileSync, removeTree, removeTreeSync } from "../../files/remove-tree.js";
 import { createHash, randomUUID } from "node:crypto";
+import { isUtf8 } from "node:buffer";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { lstat, readFile, realpath, rm, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, rm, stat, unlink } from "node:fs/promises";
 import { availableParallelism, homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { buildCaches, cowSupport, makeClone } from "./cow.js";
@@ -31,7 +33,7 @@ import { OWN_CONFIG, baseEnv, firstLine, git, gitProgramUnless, repoOf, repoPlac
 import { SPARSE_CONFIG, bigRepo, checkoutSparse, coneOf, coneTooWide, narrowest, readCone, repoPath, typesIn, widenCone, writeCone } from "./sparse.js";
 import { execFileOffThread } from "./spawn-pool.js";
 import { keepOrphanPatches, letGoPatch } from "./patch.js";
-import { CHECKOUT_RESET, worktreeRecords, worktreeRecordsUnless } from "./worktree-records.js";
+import { CHECKOUT_RESET, namesCopy, worktreeRecords, worktreeRecordsUnless } from "./worktree-records.js";
 import { writeInside } from "../tools/fs-fence.js";
 
 export const TASK_REF_PREFIX = "refs/filament/subagents/";
@@ -150,17 +152,6 @@ const realOr = (p) => {
     return resolve(p);
   }
 };
-/** A copy can rewrite its own .git file. The record has to point back at the same path.
- * @param {string} record @param {string} dest */
-function namesCopy(record, dest) {
-  try {
-    const file = join(record, "gitdir");
-    return lstatSync(record).isDirectory() && lstatSync(file).isFile() &&
-      samePath(physical(resolve(record, readFileSync(file, "utf8").trim())), physical(join(dest, ".git")));
-  } catch {
-    return false;
-  }
-}
 /**
  * Git's record of a copy, as its `.git` file names it — only one among the repository's records of worktrees, beside
  * the copies' home: a `.git` file that names anything else is never read as one, nor written to or removed. Null where
@@ -169,7 +160,7 @@ function namesCopy(record, dest) {
  */
 function gitDirOf(dest) {
   try {
-    if (!lstatSync(dest).isDirectory() || !lstatSync(join(dest, ".git")).isFile()) return null;
+    if (!lstatSync(dirname(dest)).isDirectory() || !lstatSync(dest).isDirectory() || !lstatSync(join(dest, ".git")).isFile()) return null;
     const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(join(dest, ".git"), "utf8"));
     const record = m ? resolve(dest, m[1]) : null;
     return record && sameFolder(dirname(record), join(dirname(dirname(dest)), "worktrees")) && namesCopy(record, dest) ? record : null;
@@ -188,7 +179,7 @@ async function recordOf(repo, dest) {
   if (own) return own;
   const common = await commonDirOf(repo);
   const home = common ? join(common, "worktrees") : "";
-  if (!home || !isDir(home)) return null;
+  if (!home || !lstatSync(home, { throwIfNoEntry: false })?.isDirectory()) return null;
   for (const n of readdirSync(home)) {
     const record = join(home, n);
     if (namesCopy(record, dest)) return record;
@@ -221,11 +212,12 @@ async function dropRecord(repo, record, dest) {
  * @param {string} repo @param {string} dest
  */
 export async function forgetTaskWorktree(repo, dest) {
+  if (!plainPath(dirname(dest))) return;
   const record = await recordOf(repo, dest);
   try {
     await removeTree(dest);
   } catch {}
-  if (!existsSync(dest)) await dropRecord(repo, record, dest);
+  if (!existsSync(dest)) await dropRecord(repo, record, dest).catch(cleanupWarning);
 }
 /** @param {string} p */
 const isDir = (p) => {
@@ -263,6 +255,112 @@ export async function gitBytes(args, { cwd, input = null, env = {}, signal = nul
     { input: input ?? NO_INPUT, signal },
   );
   return { code: e ? (typeof e.code === "number" ? e.code : -1) : 0, out: stdout, err: stderr.toString("utf8"), ...(e?.killed || e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? { cut: true } : {}) };
+}
+
+/**
+ * Git for Windows follows a junction at a tracked file as well as a tracked directory.
+ * Inspect both the incoming tree and the index it replaces, top down, without entering a link.
+ * @param {string} cwd @param {string} commit
+ * @param {{ clear?: boolean, signal?: AbortSignal | null, widen?: { had: string[], folders: string[] } }} [options]
+ */
+export async function guardCheckout(cwd, commit, { clear = false, signal = null, widen } = {}) {
+  const root = resolve(cwd);
+  if (!(await lstat(root)).isDirectory()) throw new Error("The checkout folder is a link or has changed: " + root);
+  if ((await lstat(join(root, ".git"))).isSymbolicLink()) throw new Error("Linked Git metadata in " + root);
+  const top = await git(["rev-parse", "--show-toplevel"], { cwd: root, signal });
+  if (top.code || !top.out || !sameFolder(top.out, root)) throw new Error("Git names a different checkout: " + root);
+  if ((await readdir(root)).every(name => name === ".git")) return;
+
+  // read-tree widens from the index. It materializes the new cone and its parents' own files.
+  const opts = { cwd: root, signal };
+  const lists = widen
+    ? [await gitBytes(["ls-files", "--cached", "-z", "--", ...new Set(widen.folders.map(f => ":(literal)" + f.split("/")[0]))], opts)]
+    : await Promise.all([
+      gitBytes(["ls-tree", "-r", "-z", "--name-only", commit, "--"], opts),
+      gitBytes(["ls-files", "--cached", "-z"], opts),
+    ]);
+  // Unix paths need not be UTF-8. Use a reversible byte mapping for both Git and directory entries.
+  const bytes = lists.some(list => !isUtf8(list.out));
+  if (bytes && process.platform === "win32") throw new Error("Unreadable checkout path in " + root);
+  const encoding = bytes ? "latin1" : "utf8";
+  const fileAt = name => bytes && name ? Buffer.concat([Buffer.from(root + "/"), Buffer.from(name, "latin1")]) : join(root, name);
+  /** @type {Map<string, Set<string>>} */
+  const children = new Map();
+  let count = 0, next = performance.now() + 5;
+  for (const list of lists) {
+    if (list.code !== 0 || list.cut) throw new Error("Cannot check paths before checkout: " + firstLine(list.err || root));
+    for (let start = 0; start < list.out.length;) {
+      if (++count % 1024 === 0 && performance.now() >= next) {
+        signal?.throwIfAborted();
+        await yieldTurn();
+        next = performance.now() + 5;
+      }
+      const end = list.out.indexOf(0, start);
+      if (end <= start) throw new Error("Incomplete checkout path in " + root);
+      const path = list.out.toString(encoding, start, end);
+      start = end + 1;
+      if (/(?:^|\/)\.{0,2}(?:\/|$)/.test(path) || (process.platform === "win32" && /[\\:]/.test(path)))
+        throw new Error("Unreadable checkout path in " + root);
+      if (widen) {
+        const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+        const display = bytes ? Buffer.from(folder, "latin1").toString("utf8") : folder;
+        if (!coneHolds(widen.folders, display) || coneHolds(widen.had, display)) continue;
+      }
+      for (let at = path; at;) {
+        const cut = at.lastIndexOf("/");
+        const parent = cut < 0 ? "" : at.slice(0, cut);
+        const names = children.get(parent);
+        if (names) {
+          names.add(at.slice(cut + 1));
+          break;
+        }
+        children.set(parent, new Set([at.slice(cut + 1)]));
+        at = parent;
+      }
+    }
+  }
+
+  const pending = [""];
+  const links = new Set();
+  while (pending.length) {
+    signal?.throwIfAborted();
+    await Promise.all(pending.splice(-8).map(async parent => {
+      const dir = fileAt(parent);
+      if (!(await lstat(dir)).isDirectory()) throw new Error("The checkout folder changed: " + dir);
+      const files = await readdir(dir, { withFileTypes: true, encoding });
+      if (!files.some(f => f.isDirectory() || f.isSymbolicLink())) return;
+      const exact = new Map(files.map(f => [f.name, f]));
+      for (const leaf of children.get(parent) || []) {
+        const name = parent ? parent + "/" + leaf : leaf;
+        const entry = exact.get(leaf);
+        // Let the filesystem match case variants and short names, and confirm reparse points.
+        const st = entry && !entry.isSymbolicLink() ? entry : await lstat(fileAt(name)).catch(e => {
+          if (e.code !== "ENOENT") throw e;
+          return null;
+        });
+        if (st?.isSymbolicLink()) {
+          if (!clear) throw new Error("A link appeared before checkout: " + name);
+          links.add(name);
+        } else if (st?.isDirectory() && children.has(name)) pending.push(name);
+      }
+    }));
+  }
+  for (const name of links) {
+    for (let slash = -1; ; ) {
+      const parent = fileAt(slash === -1 ? "" : name.slice(0, slash));
+      if (!(await lstat(parent)).isDirectory()) throw new Error("The checkout folder changed: " + parent);
+      slash = name.indexOf("/", slash + 1);
+      if (slash === -1) break;
+    }
+    const at = fileAt(name);
+    const st = await lstat(at).catch(e => {
+      if (e.code !== "ENOENT") throw e;
+      return null;
+    });
+    if (!st) continue; // One junction can occur in the index and the tree under two spellings.
+    if (!st.isSymbolicLink()) throw new Error("A link changed before checkout: " + at);
+    await unlink(at);
+  }
 }
 
 /** The repository's git folder shared by its worktrees. @param {string} repo */
@@ -496,7 +594,7 @@ const unlinkAll = (links, from, dest = from) => {
       const rel = relative(from, link);
       if (rel.startsWith("..") || isAbsolute(rel) || !DEPENDENCY_DIRS.includes(basename(rel))) continue;
       const at = join(dest, rel);
-      checkParent(dirname(at), realpathSync.native(dirname(at)));
+      if (!plainPath(dirname(at), dest)) continue;
       if (isLink(at)) unlinkSync(at);
     } catch {}
   }
@@ -754,7 +852,7 @@ const ASIDE = /^\.[^\\/]+\.letting-go-[0-9a-z]+$/;
  * @param {string} dest */
 function moveCopyAside(dest) {
   const home = dirname(dest);
-  checkParent(home, realpathSync.native(home));
+  if (!lstatSync(home).isDirectory()) throw new Error("The copy folder changed: " + home);
   const aside = join(home, `.${basename(dest)}.letting-go-${randomUUID().slice(0, 8)}`);
   renameSync(dest, aside);
   return aside;
@@ -787,8 +885,8 @@ async function dropCopy(repo, dest) {
   const record = await recordOf(repo, dest);
   try {
     const aside = lstatSync(dest, { throwIfNoEntry: false }) ? moveCopyAside(dest) : null;
-    await dropRecord(repo, record, dest);
-    if (aside) await removeTree(aside);
+    await dropRecord(repo, record, dest).catch(cleanupWarning);
+    if (aside) await removeTree(aside).catch(cleanupWarning);
   } catch (/** @type {any} */ e) {
     return { ok: false, error: `the worktree folder could not be removed (${firstLine(e?.message)})` };
   }
@@ -807,8 +905,13 @@ async function dropCopy(repo, dest) {
  * @returns {Promise<{ ok: true } | { ok: false, error: string }>}
  */
 async function resetCopy(dest, commit, links, { ignored = false, signal = null, sparse = false, lfs = "whole", was = "whole" } = {}) {
-  const quiet = ["-c", `core.hooksPath=${join(dirname(dest), ".no-hooks")}`, ...(sparse ? SPARSE_CONFIG : [])];
+  const quiet = ["-c", `core.hooksPath=${join(dirname(dest), ".no-hooks")}`, "-c", "submodule.recurse=false", ...(sparse ? SPARSE_CONFIG : [])];
   if (!ignored) unlinkAll(links, dest);
+  try {
+    await guardCheckout(dest, commit, { clear: true, signal });
+  } catch (/** @type {any} */ e) {
+    return { ok: false, error: String(e.message || e) };
+  }
   const how = checkoutFor(lfs);
   const co = await git([...quiet, ...how.args, "checkout", "--force", "--detach", "--quiet", commit], { cwd: dest, env: how.env, timeoutMs: 5 * 60_000, signal });
   if (co.code !== 0) return { ok: false, error: `git checkout failed: ${firstLine(co.err || co.out || co.error)}` };
@@ -848,14 +951,12 @@ async function trim(repo, home, keep) {
     .filter((c) => !keep.has(c.name) && !claimed(c.dest) && c.meta?.owner === OWNER && c.meta.state !== "busy")
     .sort(byUse);
   const out = idle.slice(0, Math.max(0, idle.length - KEPT_COPIES));
-  for (const c of out) claim(c.dest);
   let gone = 0;
-  for (const c of out) {
-    try {
-      if ((await dropCopy(repo, c.dest)).ok) gone++;
-    } finally {
-      unclaim(c.dest);
-    }
+  for (const c of out) claim(c.dest);
+  try {
+    for (const c of out) if ((await dropCopy(repo, c.dest)).ok) gone++;
+  } finally {
+    for (const c of out) unclaim(c.dest);
   }
   return gone;
 }
@@ -888,7 +989,11 @@ function dropStaleRecords(home) {
     const dest = dirname(resolve(record, named));
     if (!sameFolder(dirname(dest), home) || existsSync(dest) || claimed(dest) || existsSync(join(record, "locked"))) continue;
     if (othersLive(home, metaAt(record)?.owner)) continue;
-    rmRecord(record, dest);
+    try {
+      rmRecord(record, dest);
+    } catch (e) {
+      cleanupWarning(e);
+    }
   }
 }
 
@@ -916,20 +1021,20 @@ async function reconcile(repo, home, keep, signal = null) {
       !(c.meta?.owner === OWNER && c.meta.state !== "busy") &&
       !(others && !c.meta && changedLately(c.dest, now)),
   );
-  for (const c of mine) claim(c.dest);
-  await worktreeRecordsUnless(repo, { alone: true }, signal, async () => dropStaleRecords(home));
   let gone = 0;
-  for (const c of mine) {
-    try {
+  for (const c of mine) claim(c.dest);
+  try {
+    await worktreeRecordsUnless(repo, { alone: true }, signal, async () => dropStaleRecords(home));
+    for (const c of mine) {
       if (signal?.aborted) continue;
       const kept = !c.meta || c.meta.state === "busy" ? await keepOrphanWork(repo, c.dest, c.name).catch((/** @type {any} */ e) => ({ ok: false, error: String(e?.message || e) })) : { ok: true, error: "" };
       if (c.meta && c.whole && c.meta.state === "busy" && !kept.ok) writeMeta(c.dest, { ...c.meta, owner: OWNER, unsaved: { error: kept.error, at: c.meta.unsaved?.at || now } });
       else if (!c.whole || !c.meta) {
         if ((await dropCopy(repo, c.dest)).ok) gone++;
       } else writeMeta(c.dest, { ...saved(c.meta), owner: OWNER, state: c.meta.state === "free" ? "free" : "parked", at: c.meta.at || now });
-    } finally {
-      unclaim(c.dest);
     }
+  } finally {
+    for (const c of mine) unclaim(c.dest);
   }
   if (signal?.aborted) return gone;
   gone += await trim(repo, home, keep);
@@ -974,6 +1079,7 @@ export async function takeTaskWorktree(folder, { id, commit: asked, base, allowe
   if (!common) return copyFailed("git could not name the repository's git folder");
   const home = join(common, TASK_HOME);
   const dest = join(home, id);
+  if (!plainPath(home) || !plainPath(join(common, "worktrees"))) return copyFailed("The repository's copies folder is linked.");
   if (!allowed(dest)) return copyFailed(outsideWords(dest));
   if (signal?.aborted) return copyFailed(STOPPED_MAKING);
   // Its patch workspace stands at its place (patch.js): its work is moved aside before a copy is taken there, never
@@ -1226,7 +1332,13 @@ export async function widenTaskWorktree(folder, folders, { signal = null } = {})
   const missing = [...(await typesIn(dest, "HEAD", asked))].filter(([, type]) => !type).map(([p]) => p);
   if (missing.length) return { ok: false, error: `the copy's commit has no ${missing.join(", ")}` };
   const quiet = ["-c", `core.hooksPath=${join(dirname(dest), ".no-hooks")}`, ...checkoutFor(meta.lfs === "pointers" ? "pointers" : "whole").args];
-  const w = await widenCone(dest, record, await coneOf(dest, "HEAD", { paths: asked }), { config: quiet, signal });
+  const foldersHere = await coneOf(dest, "HEAD", { paths: asked });
+  try {
+    if (foldersHere.length) await guardCheckout(dest, "HEAD", { signal, widen: { had: readCone(record), folders: foldersHere } });
+  } catch (/** @type {any} */ e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+  const w = await widenCone(dest, record, foldersHere, { config: quiet, signal });
   if (!w.ok) return w;
   const latest = metaAt(record);
   if (w.added.length && latest) writeMeta(dest, { ...latest, cone: w.cone });
@@ -1567,7 +1679,13 @@ export async function openCheckTree(folder, { id, commit, allowed = () => true, 
  */
 export async function resetLane(wt, commit, { disposable = false } = {}) {
   const quiet = ["-c", `core.hooksPath=${join(dirname(wt.dest), ".no-hooks")}`];
-  const reset = await git([...quiet, ...CHECKOUT_WORKERS, "reset", "--hard", "--quiet", commit], { cwd: wt.dest, timeoutMs: 5 * 60_000 });
+  try {
+    if (!disposable && !gitDirOf(wt.dest)) throw new Error("The command lane no longer has its own Git record.");
+    await guardCheckout(wt.dest, commit, { clear: true });
+  } catch (/** @type {any} */ e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+  const reset = await git([...quiet, ...CHECKOUT_WORKERS, "reset", "--hard", "--quiet", "--no-recurse-submodules", commit], { cwd: wt.dest, timeoutMs: 5 * 60_000 });
   if (reset.code !== 0) return { ok: false, error: `git reset failed: ${firstLine(reset.err || reset.out || reset.error)}` };
   const clean = await git([...quiet, "clean", disposable ? "-fdx" : "-fd", "--quiet"], { cwd: wt.dest, timeoutMs: 5 * 60_000 });
   if (clean.code !== 0) return { ok: false, error: `git clean failed: ${firstLine(clean.err || clean.out || clean.error)}` };
@@ -2045,7 +2163,7 @@ export async function letGoCopy(repo, name, { keep = () => new Set(), at, homes 
       if (e?.code === "ENOENT") return { ok: false, error: "it was taken meanwhile" };
       return { ok: false, error: HELD.has(e?.code) ? `a program is using it (${e.code})` : `its folder could not be moved aside: ${firstLine(e?.message)}` };
     }
-    await dropRecord(repo, record, dest);
+    await dropRecord(repo, record, dest).catch(cleanupWarning);
     try {
       await removeTree(aside);
       return { ok: true, left: null };
@@ -2070,6 +2188,7 @@ export async function sweepAside(repo, name) {
   const common = await commonDirOf(repo);
   if (!common) return { ok: false, error: "git could not name the repository's git folder" };
   const dest = join(common, TASK_HOME, name);
+  if (!plainPath(dirname(dest))) return { ok: false, error: "The repository's copies folder is linked." };
   if (!existsSync(dest)) return { ok: false, error: "it is gone already" };
   try {
     await removeTree(dest);

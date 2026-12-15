@@ -9,9 +9,11 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPlugins } from "../src/app/plugins.js";
+import { createPluginSources } from "../src/app/plugin-sources.js";
 import { createSkillStore } from "../src/app/skill-store.js";
 import { createSkillLibrary } from "../src/app/skill-library.js";
 import { pruneAgyHooks } from "../src/adapters/agents/acp/agy-hooks.js";
+import { pruneGrokAsk } from "../src/adapters/agents/acp/grok-ask.js";
 import { checkProgram } from "../src/adapters/agents/vet/check.js";
 import { createProjectRepositories } from "../src/app/project-repositories.js";
 import { createWorktreeSets } from "../src/app/worktree-sets.js";
@@ -19,6 +21,7 @@ import { Archive } from "../src/services/memory/archive.js";
 import { gitFaultsHere } from "./helpers/git-fault.js";
 import { removeEmptyDirSync, removeFileSync, removeTree, removeTreeSync } from "../src/files/remove-tree.js";
 import { copyTreeSync } from "../src/files/copy-tree.js";
+import { directoryId } from "../src/adapters/git/worktree-set.js";
 import { holdFiles } from "./helpers/held-files.js";
 import { clearUpdates, fetchInstaller } from "../desktop/lib/updates.js";
 import { createSpaceFiles } from "../src/services/space-files.js";
@@ -139,7 +142,7 @@ test("a backup preserves both kinds of broken Windows link in one folder", { ski
   assert.equal(readFileSync(join(dest, "file"), "utf8"), "restored");
 });
 
-test("a copy never writes through a destination link or into itself", (t) => {
+test("a copy never replaces a linked destination or into itself", (t) => {
   const { root, link, kept } = fixture(t);
   const from = join(root, "tree");
   mkdirSync(from);
@@ -147,7 +150,7 @@ test("a copy never writes through a destination link or into itself", (t) => {
   const dest = join(root, "dest");
   link(dest);
   mkdirSync(join(root, "outside", "nested"));
-  for (const path of [dest, join(dest, "child"), join(dest, "nested", "new"), join(from, "child")]) {
+  for (const path of [dest, join(from, "child")]) {
     assert.throws(() => copyTreeSync(from, path, { links: "skip" }), /destination/);
     kept();
   }
@@ -161,15 +164,112 @@ test("macOS system temp paths reach the same directory through /private", { skip
   assert.equal(readFileSync(join(dest, "keep"), "utf8"), "original");
 });
 
-test("a link above the tree cannot redirect either removal or a copy", async (t) => {
+test("a link above a named tree is part of the folder layout", async t => {
   const { root, link, kept } = fixture(t);
   const alias = join(root, "alias");
   link(alias);
-  const nested = join(alias, "keep");
-  await assert.rejects(removeTree(nested), /link/);
-  assert.throws(() => removeTreeSync(nested), /link/);
-  assert.throws(() => copyTreeSync(nested, join(root, "out"), { links: "inside" }), /link/);
+  const nested = join(alias, "tree");
+  mkdirSync(nested);
+  writeFileSync(join(nested, "copy"), "mine");
+  link(join(nested, "back"));
+  const copy = join(alias, "other");
+  copyTreeSync(nested, copy, { links: "skip" });
+  assert.equal(readFileSync(join(copy, "copy"), "utf8"), "mine");
+  removeTreeSync(copy);
+  assert.equal(existsSync(join(root, "outside", "other")), false);
+  await removeTree(nested);
+  assert.equal(existsSync(join(root, "outside", "tree")), false);
+  assert.ok(lstatSync(alias).isSymbolicLink());
   kept();
+});
+
+test("both removals accept the system spelling of the temporary folder", async t => {
+  const root = mkdtempSync(join(tmpdir(), "filament-user-temp-"));
+  const real = realpathSync.native(root);
+  t.after(() => removeTree(real));
+  const inner = join(root, "inner");
+  mkdirSync(inner);
+  assert.equal(await directoryId(inner), await directoryId(realpathSync.native(inner)));
+  removeTreeSync(inner);
+  await removeTree(root);
+  assert.ok(!existsSync(real));
+});
+
+test("both removals work through a substituted Windows drive", { skip: !win }, async t => {
+  const { root, kept } = fixture(t);
+  const drive = [..."ZYXWVUTSRQP"].map(l => l + ":").find(d => !existsSync(d + "/") && !lstatSync(d + "/", { throwIfNoEntry: false }));
+  if (!drive || spawnSync("subst.exe", [drive, root], { windowsHide: true }).status !== 0)
+    return t.skip("no drive available for a temporary substitution");
+  try {
+    const tree = join(drive + "/", "inner");
+    mkdirSync(join(tree, "folder"), { recursive: true });
+    assert.equal(await directoryId(tree), await directoryId(join(root, "inner")));
+    removeTreeSync(join(tree, "folder"));
+    await removeTree(tree);
+    assert.ok(!existsSync(join(root, "inner")));
+    kept();
+  } finally {
+    execFileSync("subst.exe", [drive, "/d"], { windowsHide: true });
+  }
+});
+
+test("copying internal links follows two names for one directory and ignores cycles", t => {
+  const { root, kept } = fixture(t);
+  const from = join(root, "source");
+  const shared = join(from, "shared");
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(join(shared, "lib"), "ok");
+  for (const name of ["one", "two"]) symlinkSync(shared, join(from, name), win ? "junction" : "dir");
+  symlinkSync(from, join(shared, "loop"), win ? "junction" : "dir");
+  const dest = join(root, "dest");
+  copyTreeSync(from, dest, { links: "inside" });
+  for (const name of ["one", "two", "shared"]) {
+    assert.deepEqual(readdirSync(join(dest, name)), ["lib"]);
+    assert.equal(readFileSync(join(dest, name, "lib"), "utf8"), "ok");
+  }
+  kept();
+});
+
+test("a disappearing read only means success if the tree is gone", async t => {
+  const { root } = fixture(t);
+  const dir = join(root, "tree");
+  mkdirSync(dir);
+  const read = fs.promises.readdir;
+  const readSync = fs.readdirSync;
+  const disappeared = () => { throw Object.assign(new Error("missing"), { code: "ENOENT" }); };
+  fs.promises.readdir = /** @type {typeof read} */ (async path => path === dir ? disappeared() : read(path));
+  fs.readdirSync = /** @type {typeof readSync} */ (path => path === dir ? disappeared() : readSync(path));
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(removeTree(dir), { code: "ENOENT" });
+    assert.throws(() => removeTreeSync(dir), { code: "ENOENT" });
+    assert.ok(existsSync(dir));
+  } finally {
+    fs.promises.readdir = read;
+    fs.readdirSync = readSync;
+    syncBuiltinESMExports();
+  }
+});
+
+test("retrying a held file makes exactly the first pass and the requested retries", async t => {
+  const { root } = fixture(t);
+  const file = join(root, "held");
+  writeFileSync(file, "busy");
+  const remove = fs.promises.unlink;
+  let calls = 0;
+  fs.promises.unlink = async path => {
+    if (path !== file) return remove(path);
+    calls++;
+    throw Object.assign(new Error("held"), { code: "EBUSY" });
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(removeTree(file, { tries: 2, delayMs: 0 }), { code: "EBUSY" });
+    assert.equal(calls, 3);
+  } finally {
+    fs.promises.unlink = remove;
+    syncBuiltinESMExports();
+  }
 });
 
 test("a directory replaced by a link during enumeration cannot redirect queued deletions", async (t) => {
@@ -234,6 +334,81 @@ test("a held file fails a synchronous removal without sleeping", { skip: !win },
   kept();
 });
 
+test("old entries that are still in use do not block either update or hook cleanup", async t => {
+  const { root, kept } = fixture(t);
+  const update = join(root, "updates");
+  const hooks = join(root, "hooks");
+  const grok = join(hooks, "grok");
+  for (const dir of [update, hooks, grok]) {
+    mkdirSync(dir, { recursive: true });
+    for (const name of ["a", "b"]) writeFileSync(join(dir, name), "old");
+  }
+  const unlink = fs.unlinkSync;
+  const fail = new Set([update, hooks, grok].map(dir => join(dir, "a")));
+  fs.unlinkSync = path => {
+    if (fail.has(String(path))) throw Object.assign(new Error("in use"), { code: "EBUSY" });
+    unlink(path);
+  };
+  syncBuiltinESMExports();
+  try {
+    clearUpdates(update);
+    assert.deepEqual(readdirSync(update), ["a"]);
+    assert.deepEqual(pruneAgyHooks(hooks, new Set([grok])), [join(hooks, "b")]);
+    assert.deepEqual(pruneGrokAsk(hooks, new Set()), [join(grok, "b")]);
+    assert.deepEqual(readdirSync(grok), ["a"]);
+    kept();
+  } finally {
+    fs.unlinkSync = unlink;
+    syncBuiltinESMExports();
+  }
+});
+
+test("a held Space attachment leaves later entries sweepable", t => {
+  const { root } = fixture(t);
+  const dir = join(root, "files");
+  const folder = join(dir, "project");
+  mkdirSync(folder, { recursive: true });
+  for (const name of ["a", "b"]) writeFileSync(join(folder, name), "old");
+  const spaces = createSpaceFiles({ dir, now: () => Date.now() + 8_000_000 });
+  const unlink = fs.unlinkSync;
+  fs.unlinkSync = path => {
+    if (String(path) === join(folder, "a")) throw Object.assign(new Error("in use"), { code: "EBUSY" });
+    unlink(path);
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.equal(spaces.sweep(() => new Set()), 1);
+    assert.deepEqual(readdirSync(folder), ["a"]);
+  } finally {
+    fs.unlinkSync = unlink;
+    syncBuiltinESMExports();
+  }
+});
+
+test("the failure to remove a temporary attachment does not mask the write error", t => {
+  const { root } = fixture(t);
+  const dir = join(root, "files");
+  const spaces = createSpaceFiles({ dir });
+  const rename = fs.renameSync, unlink = fs.unlinkSync;
+  const writeError = new Error("could not rename");
+  fs.renameSync = (src, dest) => {
+    if (String(src).startsWith(dir)) throw writeError;
+    rename(src, dest);
+  };
+  fs.unlinkSync = path => {
+    if (String(path).startsWith(dir)) throw Object.assign(new Error("in use"), { code: "EBUSY" });
+    unlink(path);
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => spaces.keep("project", Buffer.from("data")), e => e === writeError);
+  } finally {
+    fs.renameSync = rename;
+    fs.unlinkSync = unlink;
+    syncBuiltinESMExports();
+  }
+});
+
 test("a sweep never opens a linked update or Space folder", async (t) => {
   const { root, link, kept } = fixture(t);
   const dir = join(root, "linked");
@@ -261,6 +436,90 @@ test("removing a made skill leaves a linked package alone", t => {
   kept();
 });
 
+test("a library under an aliased parent can rebuild, find and remove two books", async t => {
+  const { root, link, kept } = fixture(t);
+  const alias = join(root, "alias");
+  link(alias);
+  const skill = join(alias, "skill");
+  mkdirSync(skill);
+  const books = createSkillLibrary();
+  for (const name of ["manual", "guide"]) {
+    const file = join(root, name + ".md");
+    writeFileSync(file, "# " + name + "\nInstructions for " + name + " on how to start a project.\n");
+    await books.add(skill, "project", { paths: [file] });
+  }
+  removeFileSync(join(skill, ".library", "index.sqlite"));
+  assert.equal(books.find(skill, "guide")?.hits[0]?.book, "guide");
+  for (const name of ["manual", "guide"]) await books.remove(skill, "project", name);
+  assert.ok(!existsSync(join(skill, "references")));
+  kept();
+});
+
+test("a plugin can live under alias parents without copying a redirected marketplace subfolder", async t => {
+  const { root, link, kept } = fixture(t);
+  const alias = join(root, "alias");
+  link(alias);
+  const dataDir = join(alias, "data");
+  const market = join(alias, "market");
+  const folder = join(market, "pkg");
+  mkdirSync(join(folder, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(folder, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "test", version: "1" }));
+  const entry = { name: "test", title: "Test", description: "", version: "", category: "", author: "", homepage: "", source: { kind: /** @type {const} */ ("path"), path: folder } };
+  const sources = { entry: () => ({ market: { id: "claude/test", name: "test", title: "Test", root: market }, entry }) };
+  const p = createPlugins({ dataDir, sources });
+  const input = { from: "claude/test", name: "test" };
+  const v = await p.install(input);
+  assert.ok(existsSync(v.root));
+  assert.equal((await p.check(v.id)).newer, false);
+  p.uninstall(v.id, { data: true });
+  assert.ok(!existsSync(v.root));
+  const via = join(market, "via");
+  symlinkSync(market, via, win ? "junction" : "dir");
+  entry.source.path = join(via, "pkg");
+  await assert.rejects(p.install(input), { status: 422 });
+  kept();
+});
+
+test("a marketplace redirected during a fetch cannot write through the link or remove the target on failure", async t => {
+  const { root, link, kept } = fixture(t);
+  const added = join(root, "plugins", "marketplaces");
+  const sources = createPluginSources({
+    home: root, dataDir: root,
+    fetchText: async () => {
+      link(added);
+      return JSON.stringify({ name: "listed", plugins: [] });
+    },
+  });
+  await assert.rejects(sources.add("https://example.com/m/marketplace.json"), { status: 409 });
+  assert.deepEqual(readdirSync(join(root, "outside")), ["keep"]);
+  kept();
+});
+
+test("a linked marketplace container cannot supply another folder's plugins", async t => {
+  const { root, link, kept } = fixture(t);
+  const sources = createPluginSources({ home: root, dataDir: root, fetchText: async () => JSON.stringify({ name: "listed", plugins: [] }) });
+  const market = await sources.add("https://example.com/m/marketplace.json");
+  const added = join(root, "plugins", "marketplaces");
+  renameSync(market.root, join(root, "outside", market.id.slice("added/".length)));
+  rmdirSync(added);
+  link(added);
+  assert.match(sources.found().added[0].error, /linked/);
+  sources.remove(market.id.slice("added/".length));
+  assert.ok(existsSync(join(market.root, "marketplace.json")));
+  kept();
+});
+
+test("a link at plugins cannot redirect the sweep of its temp folder", t => {
+  const { root, link, kept } = fixture(t);
+  const dir = join(root, "outside", "tmp");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "file"), "outside");
+  link(join(root, "plugins"));
+  createPlugins({ dataDir: root, sources: { entry: () => assert.fail("startup needs no marketplace") } });
+  assert.equal(readFileSync(join(dir, "file"), "utf8"), "outside");
+  kept();
+});
+
 test("sweeping a plugin at startup removes its links only", t => {
   const { root, link, kept } = fixture(t);
   const pending = join(root, "plugins", "tmp");
@@ -278,6 +537,25 @@ test("pruning Antigravity hooks leaves the target of a linked folder alone", t =
   assert.deepEqual(pruneAgyHooks(dir, new Set()), [hook]);
   assert.ok(!existsSync(hook));
   kept();
+});
+
+test("removing a made skill while a book is being imported never recreates its folder", async t => {
+  const { root } = fixture(t);
+  const store = createSkillStore({ dataDir: join(root, "data"), home: root, shippedDir: join(root, "shipped"), env: {} });
+  const spec = { name: "guide", description: "Read the guide" };
+  store.make(spec);
+  const dir = store.madeFolder("guide");
+  const book = join(root, "manual.md");
+  writeFileSync(book, "# Project\nInstructions on how to start a project.\n");
+  const adding = createSkillLibrary().add(dir, "guide", { paths: [book] });
+  // Let the import enter the folder's queue and start its first file operation.
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.ok(store.remove("guide").files);
+  await assert.rejects(adding, /skill folder changed/i);
+  assert.ok(!existsSync(dir));
+  store.make(spec);
+  assert.ok(existsSync(join(dir, "SKILL.md")));
 });
 
 test("removing a book leaves a link target under its parts alone", async t => {

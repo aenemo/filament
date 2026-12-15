@@ -11,10 +11,79 @@
 // another. Each that runs alone is short: an add makes the record with nothing checked out, its files written after it
 // outside the line (`addThenCheckout`), a remove here takes a record whose folder was moved aside first, a move renames
 // a folder. The line is this Filament's: another program's git is no part of it.
-import { removeTree } from "../../files/remove-tree.js";
-import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { cleanupWarning, removeTree } from "../../files/remove-tree.js";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { normalizeCwd } from "../../core/project-id.js";
+
+/** Git may name a parent by its physical path. The checkout itself may have moved aside.
+ * @param {string} record @param {string} dest */
+export function namesCopy(record, dest) {
+  try {
+    const file = join(record, "gitdir");
+    if (!lstatSync(dirname(record)).isDirectory() || !lstatSync(record).isDirectory() || !lstatSync(file).isFile()) return false;
+    const dot = resolve(record, readFileSync(file, "utf8").trim());
+    const there = dirname(dot);
+    const expected = join(realpathSync.native(dirname(dest)), basename(dest), ".git");
+    const named = join(realpathSync.native(dirname(there)), basename(there), basename(dot));
+    return !relative(expected, named);
+  } catch {
+    return false;
+  }
+}
+
+/** @param {string} dir */
+export function folderId(dir) {
+  const st = lstatSync(resolve(dir), { bigint: true });
+  if (!st.isDirectory()) throw new Error("The worktree folder changed: " + dir);
+  return st.dev + ":" + st.ino;
+}
+
+/** A crash after rename leaves a checkout that may hold edits. Report only a matching Git record.
+ * @param {string} path @param {string} [id] */
+export async function interruptedRemoval(path, id) {
+  const prefix = "." + basename(path) + ".filament-removing-";
+  const parent = dirname(path);
+  let names;
+  try {
+    names = await readdir(parent);
+  } catch (/** @type {any} */ error) {
+    return error.code === "ENOENT" ? null : "Cannot check for an interrupted removal in " + parent;
+  }
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(name.slice(prefix.length))) continue;
+    const aside = join(parent, name);
+    const found = checkoutId(aside);
+    if (found && (!id || found.id === id) && namesCopy(found.record, path))
+      return "Removal was interrupted. The worktree is still at " + aside;
+  }
+  return null;
+}
+
+/** Pin both ends before a snapshot or a wait for the repository's turn.
+ * @param {string} path */
+export function checkoutId(path) {
+  try {
+    const folder = folderId(path);
+    const dot = join(path, ".git");
+    if (!lstatSync(dot).isFile()) return null;
+    const named = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dot, "utf8"))?.[1];
+    if (!named) return null;
+    const record = resolve(path, named);
+    return { folder, record, id: folderId(record) };
+  } catch {}
+  return null;
+}
+
+/** @param {string} common @param {string} path @param {{ record: string, id: string }} expected */
+export function recordProblem(common, path, { record, id }) {
+  if (folderId(dirname(record)) !== folderId(join(common, "worktrees")) || folderId(record) !== id || !namesCopy(record, path))
+    return "The worktree record changed: " + path;
+  if (lstatSync(join(record, "locked"), { throwIfNoEntry: false })) return "The worktree is locked: " + path;
+  if (lstatSync(join(record, "modules"), { throwIfNoEntry: false })) return "The worktree holds private submodule data: " + path;
+  return null;
+}
 
 /**
  * The git folder a repository's folders share, read from the disk as git finds it from a folder, as a key: a git
@@ -29,13 +98,15 @@ import { normalizeCwd } from "../../core/project-id.js";
  * @returns {Promise<string>}
  */
 export async function commonOf(at) {
-  const key = async (/** @type {string} */ p) =>
-    normalizeCwd(
-      await realpath(resolve(p)).then(
-        (real) => real.replace(/^\\\\\?\\(?=[A-Za-z]:)/, ""),
-        () => resolve(p),
-      ),
-    );
+  const dir = resolve((await commonPath(at)) || at);
+  return normalizeCwd(await realpath(dir).then(
+    (real) => real.replace(/^\\\\\?\\(?=[A-Za-z]:)/, ""),
+    () => dir,
+  ));
+}
+
+/** The path before case folding. Only a real repository can own a record. @param {string} at */
+async function commonPath(at) {
   try {
     const from = resolve(at);
     /** @type {string | null} */
@@ -46,21 +117,19 @@ export async function commonOf(at) {
       if (st?.isDirectory()) gitDir = dot;
       else if (st?.isFile()) {
         const named = /^gitdir:\s*(.+?)\s*$/m.exec(await readFile(dot, "utf8"))?.[1];
-        if (!named) return key(dir);
+        if (!named) return null;
         gitDir = resolve(dir, named);
       } else if (dir === from && (await stat(join(dir, "HEAD")).then((s) => s.isFile(), () => false))) gitDir = dir;
       if (gitDir || dirname(dir) === dir) break;
     }
-    if (!gitDir) return key(at);
+    if (!gitDir) return null;
     const dir = gitDir;
-    return key(
-      await readFile(join(dir, "commondir"), "utf8").then(
-        (s) => resolve(dir, s.trim()),
-        (/** @type {any} */ e) => (e?.code !== "ENOENT" && basename(dirname(dir)) === "worktrees" ? dirname(dirname(dir)) : dir),
-      ),
+    return await readFile(join(dir, "commondir"), "utf8").then(
+      (s) => resolve(dir, s.trim()),
+      (/** @type {any} */ e) => (e?.code !== "ENOENT" && basename(dirname(dir)) === "worktrees" ? dirname(dirname(dir)) : dir),
     );
   } catch {
-    return key(at);
+    return null;
   }
 }
 
@@ -166,11 +235,20 @@ export const CHECKOUT_RESET = Object.freeze(["reset", "--hard", "--no-recurse-su
  * @param {string} at  a folder of the repository's @param {string} dest
  */
 export async function forgetWorktree(at, dest) {
-  const named = await readFile(join(dest, ".git"), "utf8").then((s) => /^gitdir:\s*(.+?)\s*$/m.exec(s)?.[1] ?? null, () => null);
-  const record = named ? resolve(dest, named) : null;
-  await removeTree(dest).catch(() => {});
-  if (!record || basename(dirname(record)) !== "worktrees" || (await stat(dest).then(() => true, () => false))) return;
-  await worktreeRecords(at, { alone: true }, () => removeTree(record).catch(() => {}));
+  try {
+    const common = await commonPath(at);
+    const expected = checkoutId(dest);
+    if (!common || !expected) return;
+    const { record } = expected;
+    if (recordProblem(common, dest, expected)) return;
+    await removeTree(dest);
+    await worktreeRecords(at, { alone: true }, async () => {
+      if (lstatSync(dest, { throwIfNoEntry: false }) || recordProblem(common, dest, expected)) return;
+      await removeTree(record);
+    });
+  } catch (e) {
+    cleanupWarning(e);
+  }
 }
 
 /** How many repositories' lines hold a call now: none once every call has ended. */

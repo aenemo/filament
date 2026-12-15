@@ -2,7 +2,7 @@
 // Encryption at rest for secrets inside config.json (API keys, tokens, inbound keys). AES-256-GCM with a random
 // key kept in `secret.key` next to the config. Copying config.json alone to another machine leaves the secrets
 // unreadable, which is the point; copy secret.key along with it to move an installation.
-import { removeFileSync } from "../../files/remove-tree.js";
+import { tryRemoveFileSync } from "../../files/remove-tree.js";
 import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { writeFileSync, mkdirSync, chmodSync, constants as fsConstants, copyFileSync, linkSync } from "node:fs";
 import { join } from "node:path";
@@ -460,8 +460,8 @@ export function loadKey(dataDir, { create = true } = {}) {
       else throw e;
     }
   } finally {
-    // No key left lying beside it.
-    removeFileSync(tmp);
+    // The temp name may still share the named key's inode. Only unlink it.
+    tryRemoveFileSync(tmp);
   }
   return named ? key : /** @type {Buffer} */ (loadKey(dataDir, { create: false }));
 }

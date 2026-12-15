@@ -9,7 +9,7 @@
 // A skill's folder comes from anywhere — a plugin, a repository, a folder a person copied in —, and its manifest with
 // it: a book is listed only where its names are those the library makes (`notAsMade`, at the read), and a delete, a
 // write or a part's read lands in the skill's own `references` or `sources`, links followed (`under`), or is not done.
-import { removeEmptyDirSync, tryRemoveTreeSync } from "../files/remove-tree.js";
+import { removeEmptyDirSync, tryRemoveTree, tryRemoveTreeSync } from "../files/remove-tree.js";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { plainPath } from "../files/plain-path.js";
 import { randomBytes } from "node:crypto";
@@ -161,7 +161,7 @@ export function booksIn(dir, name = basename(dir)) {
 function under(dir, sub, rel) {
   try {
     const abs = resolveInside(dir, rel);
-    if (!plainPath(abs)) return null;
+    if (!plainPath(abs, dir)) return null;
     const below = relative(resolve(dir, sub), abs);
     return below && below !== ".." && !below.startsWith(`..${sep}`) && !isAbsolute(below) ? abs : null;
   } catch {
@@ -659,10 +659,20 @@ export function createSkillLibrary({ pdftotext = PDFTOTEXT, now = Date.now, log 
   leftOutLog = log;
   /** One change at a time per skill's folder: two imports never write its manifest at once. @type {Map<string, Promise<any>>} */
   const queues = new Map();
-  /** @template T @param {string} dir @param {() => Promise<T>} fn @returns {Promise<T>} */
+  /** @template T @param {string} dir @param {(check: () => void) => Promise<T>} fn @returns {Promise<T>} */
   const inTurn = (dir, fn) => {
     const key = resolve(dir).toLowerCase();
-    const run = (queues.get(key) || Promise.resolve()).catch(() => {}).then(fn);
+    // A skill can be removed and remade outside the book queue while a file operation is pending.
+    const held = lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+    const check = () => {
+      const now = lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+      if (!held?.isDirectory() || !now?.isDirectory() || held.dev !== now.dev || held.ino !== now.ino)
+        throw refused(409, "The skill folder changed. Reopen the skill and try again.");
+    };
+    const run = (queues.get(key) || Promise.resolve()).catch(() => {}).then(() => {
+      check();
+      return fn(check);
+    });
     queues.set(key, run);
     void run
       .finally(() => {
@@ -678,9 +688,10 @@ export function createSkillLibrary({ pdftotext = PDFTOTEXT, now = Date.now, log 
    * One book into the library: its text split, its parts written under `references/<id>/`, its original copied into
    * `sources/` — or why it was not taken.
    * @param {string} dir  the skill's folder @param {string} name  the skill's @param {Book[]} books @param {Given} given
+   * @param {() => void} check
    * @returns {Promise<{ book: Book } | { why: string }>}
    */
-  async function addOne(dir, name, books, given) {
+  async function addOne(dir, name, books, given, check) {
     if (books.some((b) => b.name.toLowerCase() === given.name.toLowerCase())) return { why: "it is in the books already: remove it first to add it again" };
     if (books.length >= BOOKS_MAX) return { why: `a skill carries at most ${BOOKS_MAX} books` };
     const ext = given.kind === "file" ? extname(given.name).toLowerCase() : "";
@@ -692,7 +703,7 @@ export function createSkillLibrary({ pdftotext = PDFTOTEXT, now = Date.now, log 
     for (let n = 2; taken.has(id); n++) id = `${slugOf(title, 36)}-${n}`;
     // Its parts' folder through the fence (`under`), before anything of it is read or written.
     const folder = under(dir, "references", join("references", id));
-    if (!folder || !plainPath(join(dir, "sources")) || !plainPath(libDir(dir))) return { why: linkedOut(name) };
+    if (!folder || !plainPath(join(dir, "sources"), dir) || !plainPath(libDir(dir), dir)) return { why: linkedOut(name) };
     /** @type {{ title: string, pages: [number, number] | null, body: string }[]} */
     let parts;
     /** @type {Book["split"]} */
@@ -745,6 +756,7 @@ export function createSkillLibrary({ pdftotext = PDFTOTEXT, now = Date.now, log 
     }
     parts = bySize(parts);
     // The original kept: a file as it came, a folder's text files under one folder of their own.
+    check();
     const sources = join(dir, "sources");
     mkdirSync(sources, { recursive: true });
     let source = given.kind === "file" ? `${id}${ext}` : id;
@@ -762,7 +774,8 @@ export function createSkillLibrary({ pdftotext = PDFTOTEXT, now = Date.now, log 
         copyFileSync(f, to);
         toDisk(to);
       }
-    if (!under(dir, "references", join("references", id)) || !tryRemoveTreeSync(folder)) throw refused(409, `Cannot replace the references for ${name}.`);
+    if (!under(dir, "references", join("references", id)) || !(await tryRemoveTree(folder, dir)) || !plainPath(folder, dir)) throw refused(409, `Cannot replace the references for ${name}.`);
+    check();
     mkdirSync(folder, { recursive: true });
     const width = Math.max(2, String(parts.length).length);
     /** @type {BookPart[]} */
@@ -812,8 +825,8 @@ export function createSkillLibrary({ pdftotext = PDFTOTEXT, now = Date.now, log 
      * @param {{ files?: unknown, paths?: unknown }} given
      */
     add(dir, name, { files, paths }) {
-      return inTurn(dir, async () => {
-        if (!plainPath(libDir(dir))) throw refused(409, `The library folder for ${name} is linked.`);
+      return inTurn(dir, async check => {
+        if (!plainPath(libDir(dir), dir)) throw refused(409, `The library folder for ${name} is linked.`);
         /** @type {Given[]} */
         const todo = [];
         /** @type {{ name: string, why: string }[]} */
@@ -862,7 +875,7 @@ export function createSkillLibrary({ pdftotext = PDFTOTEXT, now = Date.now, log 
         const added = [];
         try {
           for (const t of todo) {
-            const r = await addOne(dir, name, books, t);
+            const r = await addOne(dir, name, books, t, check);
             if ("why" in r) skipped.push({ name: t.name, why: r.why });
             else {
               books.push(r.book);
@@ -870,8 +883,10 @@ export function createSkillLibrary({ pdftotext = PDFTOTEXT, now = Date.now, log 
             }
           }
         } finally {
-          tryRemoveTreeSync(tmpDir);
+          check();
+          await tryRemoveTree(tmpDir, dir);
         }
+        check();
         if (added.length) settle(dir, name, books);
         return { added, skipped, books };
       });
@@ -882,7 +897,7 @@ export function createSkillLibrary({ pdftotext = PDFTOTEXT, now = Date.now, log 
      * @param {string} dir @param {string} name @param {string} id
      */
     remove(dir, name, id) {
-      return inTurn(dir, async () => {
+      return inTurn(dir, async check => {
         const books = booksIn(dir, name);
         const b = books.find((x) => x.id === id);
         if (!b) throw refused(404, `${name}'s books hold none called ${String(id).slice(0, 64)}.`);
@@ -890,10 +905,12 @@ export function createSkillLibrary({ pdftotext = PDFTOTEXT, now = Date.now, log 
         // the skill's folder, nothing is removed and the book stays listed.
         const parts = under(dir, "references", join("references", b.id));
         const copy = under(dir, "sources", b.source);
-        if (!parts || !copy || !plainPath(libDir(dir))) throw refused(409, `${b.name} was not removed: ${linkedOut(name)}.`);
+        if (!parts || !copy || !plainPath(libDir(dir), dir)) throw refused(409, `${b.name} was not removed: ${linkedOut(name)}.`);
         const rest = books.filter((x) => x !== b);
-        tryRemoveTreeSync(parts);
-        tryRemoveTreeSync(copy);
+        await tryRemoveTree(parts, dir);
+        check();
+        await tryRemoveTree(copy, dir);
+        check();
         settle(dir, name, rest);
         return { removed: b.name, books: rest };
       });

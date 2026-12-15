@@ -4,7 +4,7 @@
 // tokens are, unless `server.encryptSecrets` is off. Nothing here hands a value to a page or an agent: the runner takes
 // them for an app's commands' environment (services/dashboard-runner.js), a script watcher's source for the program
 // its person switched on (app/watchers/script.js), and the sheet learns only which are set.
-import { removeFileSync } from "../files/remove-tree.js";
+import { tryRemoveFileSync } from "../files/remove-tree.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isSealed, loadKey, open, seal } from "./config/secrets.js";
@@ -66,7 +66,7 @@ export function createAppSecrets({ dataDir, encrypt = () => true, now = Date.now
       writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600, flush: true });
       renameSync(tmp, file);
     } catch (e) {
-      removeFileSync(tmp);
+      tryRemoveFileSync(tmp);
       throw e;
     }
   };

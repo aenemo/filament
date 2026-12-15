@@ -10,14 +10,14 @@
 import { removeTree } from "../../files/remove-tree.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { lstat, mkdtemp, readdir, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join, resolve, basename, dirname, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { withoutOwnSwitch } from "../tools/own-programs.js";
 import { execFileOffThread } from "./spawn-pool.js";
 import { presentOf, skippedPaths, WHOLE_INDEX } from "./sparse.js";
-import { CHECKOUT_RESET, addThenCheckout } from "./worktree-records.js";
+import { CHECKOUT_RESET, addThenCheckout, folderId, interruptedRemoval, namesCopy, recordProblem } from "./worktree-records.js";
 
 export const SNAPSHOT_REF_PREFIX = "refs/filament/snapshots/";
 const GIT_TIMEOUT_MS = 60_000;
@@ -888,7 +888,8 @@ export async function addWorktree(folder, { ref, dest = null, suffix = "" }) {
     repo,
     path,
     async () => {
-      await dropStaleRecordOf(repo, path);
+      const problem = await dropStaleRecordOf(repo, path);
+      if (problem) return { code: 1, out: "", err: problem, error: null };
       return gitWithoutHooks(["worktree", "add", "--no-checkout", "--detach", path, rv.out], { cwd: repo, timeoutMs: 5 * 60_000 });
     },
     () => gitWithoutHooks([...CHECKOUT_RESET], { cwd: path, timeoutMs: 5 * 60_000 }),
@@ -910,22 +911,22 @@ async function dropStaleRecordOf(repo, path) {
   if (existsSync(path)) return;
   const r = await git(["rev-parse", "--git-common-dir"], { cwd: repo });
   if (r.code !== 0 || !r.out) return;
-  const records = join(resolve(repo, r.out.split(/\r?\n/)[0]), "worktrees");
-  const want = resolve(path, ".git");
-  const same = (/** @type {string} */ a) => (process.platform === "win32" ? a.toLowerCase() === want.toLowerCase() : a === want);
-  const stale = (/** @type {string} */ record) => {
-    try {
-      return same(resolve(record, readFileSync(join(record, "gitdir"), "utf8").trim())) && !existsSync(join(record, "locked"));
-    } catch {
-      return false;
-    }
-  };
-  /** @type {string[]} */
-  let names = [];
+  const common = resolve(repo, r.out.split(/\r?\n/)[0]);
+  const records = join(common, "worktrees");
   try {
-    names = readdirSync(records);
-  } catch {
-    return;
+    if (!lstatSync(records, { throwIfNoEntry: false })?.isDirectory()) return;
+    for (const name of readdirSync(records)) {
+      const record = join(records, name);
+      if (!namesCopy(record, path)) continue;
+      const expected = { record, id: folderId(record) };
+      const interrupted = await interruptedRemoval(path, expected.id);
+      if (interrupted) return interrupted;
+      const problem = recordProblem(common, path, expected);
+      if (problem) return problem;
+      if (lstatSync(path, { throwIfNoEntry: false })) return "The worktree folder reappeared: " + path;
+      await removeTree(record);
+    }
+  } catch (/** @type {any} */ error) {
+    return "Cannot clear the old worktree record: " + error.message;
   }
-  for (const record of names.map((n) => join(records, n)).filter(stale)) await removeTree(record).catch(() => {});
 }
