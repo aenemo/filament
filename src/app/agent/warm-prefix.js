@@ -1,6 +1,7 @@
 // @ts-check
 // Native turns keep the descriptions shown to the model. Execution still uses the current turn's tools and grants.
 import { sha256 } from "../../core/hash.js";
+import { namesBack } from "../../core/mcp-door.js";
 import { PARALLEL_CONSENT } from "../../core/task-graph.js";
 import { buildPrint } from "./prefix.js";
 import { PROMPT } from "./prompt.js";
@@ -14,14 +15,17 @@ const sentBytes = p => digest([p.request + p.system, [...p.tools, ...p.memory]])
 const toolNames = list => new Map(list.map(t => [t.name, JSON.stringify(t)]));
 const say = names => names.slice(0, 12).join(", ") + (names.length > 12 ? " and " + (names.length - 12) + " more" : "");
 
-function difference(held, current, overlay) {
+function difference(held, current, overlay, bindings) {
   const before = toolNames([...held.tools, ...held.memory]);
   const now = toolNames([...current.tools, ...current.memory]);
-  const gone = [...before.keys()].filter(n => !now.has(n));
+  const available = new Set(bindings.back.map(([name]) => name));
+  const gone = [...before.keys()].filter(n => Object.hasOwn(bindings.gone, n) || (!now.has(n) && !available.has(n)));
+  const retained = [...available].filter(n => !now.has(n));
   const added = [...now.keys()].filter(n => !before.has(n));
-  const edited = [...now.keys()].filter(n => before.has(n) &&
+  const edited = [...now.keys()].filter(n => before.has(n) && !Object.hasOwn(bindings.gone, n) &&
     (before.get(n) !== now.get(n) || held.names[n]?.tool !== current.names[n]?.tool || held.names[n]?.server !== current.names[n]?.server));
   const parts = [];
+  if (retained.length) parts.push("Still callable under the original names: " + say(retained));
   if (gone.length) parts.push("Unavailable now: " + say(gone));
   if (added.length) parts.push("New for the next tool list: " + say(added));
   if (added.some(n => n.startsWith("mcp__")) && before.has("mcp") && now.has("mcp"))
@@ -56,9 +60,9 @@ function difference(held, current, overlay) {
  * the provider saw, and only an accepted send advances the reference or acknowledges the notice.
  * @param {{ archive: any, chain: string, root: string, model: string, head: number, prior: any,
  *   system: ReturnType<typeof import("./system.js").loopSystem>, tools: readonly any[], memory: readonly any[], names: import("./subagents.js").SentNames,
- *   destination: unknown, remoteAccess?: "fenced" | "full", tell: boolean, notice?: { pin: string, hash: string } }} args
+ *   connectors: readonly import("../../core/mcp-door.js").DoorTool[], destination: unknown, remoteAccess?: "fenced" | "full", tell: boolean, notice?: { pin: string, hash: string } }} args
  */
-export function warmPrefix({ archive, chain, root, model, head, prior, system, tools, memory, names, destination, remoteAccess, tell, notice }) {
+export function warmPrefix({ archive, chain, root, model, head, prior, system, tools, memory, names, connectors, destination, remoteAccess, tell, notice }) {
   const choice = promptChoice(archive.chainSettings(chain));
   const build = buildPrint();
   const context = digest([root, model, destination]);
@@ -73,6 +77,7 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
   const noChange = (event === "settings" || event === "update") && prior.sent === sent;
   const told = notice && notice.pin === prior?.hash && notice.hash !== notice.pin ? notice.hash : null;
   let selected = current;
+  let bindings;
   let note = "";
   if (prior && !event && prior.hash !== hash) {
     let held;
@@ -82,14 +87,15 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
     } catch {}
     if (held && typeof held.request === "string" && typeof held.system === "string" && Array.isArray(held.tools) && Array.isArray(held.memory) && held.names && held.rules) {
       selected = held;
-      if (tell && told !== hash) note = difference(held, current, system.overlay);
+      bindings = namesBack({ sent: Object.keys(held.names), names: held.names, tools: connectors, door: held.tools.some(t => t.name === "mcp") });
+      if (tell && told !== hash) note = difference(held, current, system.overlay, bindings);
     } else {
       event = "prefix missing";
       if (tell) note = "Filament could not restore the previous tool list and instructions. This request uses their current versions.";
     }
   } else if (told && !event && tell) note = "Filament: the tools and instructions match the descriptions above again.";
   return {
-    ...selected, note, notice: note && !event ? { pin: prior.hash, hash } : undefined, event: noChange ? "" : event, held: selected !== current,
+    ...selected, bindings, note, notice: note && !event ? { pin: prior.hash, hash } : undefined, event: noChange ? "" : event, held: selected !== current,
     keep(request = selected.request) {
       if (selected === current && prior && !prior.unavailable && !event && !prior.seen && prior.hash === hash &&
           prior.choice === choice && request === current.request) return true;

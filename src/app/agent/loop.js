@@ -676,7 +676,18 @@ async function loopTurn(a, ctl) {
   const callable = () => new Set((a.availableTools || tools).map((t) => t.name));
   let offered = callable();
   const unavailable = name => !!a.changedTool?.(name) || !!notCallable && Object.hasOwn(notCallable, name);
-  const unwrap = u => unwrapDoor(u, mcpDoor, unavailable);
+  const unwrap = u => {
+    const call = unwrapDoor(u, mcpDoor, unavailable);
+    const tool = mcpDoor?.byName.get(call.name);
+    return tool ? { ...call, connector: { server: tool.server, tool: tool.tool } } : call;
+  };
+  // Calls parked for permission or queued behind one already use canonical names. Never resume them through aliases.
+  const changedConnector = call => {
+    if (a.changedTool?.(call.name)) return true;
+    if (!a.resume || !isMcpTool(call.name)) return false;
+    const tool = mcpDoor?.byName.get(call.name);
+    return !tool || (!!call.connector && (tool.server !== call.connector.server || tool.tool !== call.connector.tool));
+  };
   // A graph task's sub-agent is offered report (HarnessV3-TaskGraph G2-4): its run ends with one, which its result
   // carries, and it is asked for one once as it would end without. One that carries it refused in words — the main
   // agent whose forks inherit it, a fork that does no task — reports nothing (tools.js `REPORT_NOT_YOURS`).
@@ -1266,6 +1277,7 @@ async function loopTurn(a, ctl) {
     emit({ type: "tool-end", round, name: u.name, ok: false, ms: 0, id: u.id, chars: 0, declined: true });
     return errResult(u.id, text);
   };
+  const lostConnector = call => refusedCall(call, "This connector tool is no longer available under the name the request gave it.", null);
   /**
    * What happens to one call before it runs: answered at once (`result`: not a loop tool, refused, not offered), a
    * pause for the developer (`pause`), a wait in place for their answer (`ask`: a sub-agent's call), or cleared
@@ -1281,7 +1293,7 @@ async function loopTurn(a, ctl) {
     // A call of memory's own tools the round's model call did not run (`toldAnswers` answers those it ran): none of them
     // was offered, said in the words the request says it in where the tick carried the recall tool alone.
     if (!isLoopTool(u.name)) return { result: errResult(u.id, isMemoryTool(u.name) ? MEMORY_TOOLS_OFF : "That tool is not available here; use the tools you were given or answer in text.") };
-    if (a.changedTool?.(u.name)) return { result: refusedCall(u, "This connector tool is no longer available under the name the request gave it.", null) };
+    if (changedConnector(u)) return { result: lostConnector(u) };
     if (notCallable && Object.hasOwn(notCallable, u.name)) {
       notes.push(`agent: ${u.name} refused in words — the run carries it so its tools stay the bytes the provider caches (a fork's copy of the main agent's, or the main agent's own report beside its graph), and may not call it`);
       return { result: refusedCall(u, notCallable[u.name], null) };
@@ -1456,6 +1468,7 @@ async function loopTurn(a, ctl) {
       notes.push(`agent: ${who} declined ${p.name}`);
       return declinedCall(p, declinedWords(answer));
     }
+    if (changedConnector(p)) return lostConnector(p);
     const s = judgedAs(p);
     if (s.press && asked && !asked.includes(String(s.input?.press?.runs ?? ""))) {
       notes.push(`agent: ${who} allowed ${p.name}, but the row changed while it waited: what the button runs now was not asked`);

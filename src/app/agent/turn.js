@@ -1457,7 +1457,6 @@ export function createAgentLoopTurn(deps) {
     // works now, in this request alone, until a turn runs to its end.
     const moved = !host && anew && sessionChain ? moveNote(chainMeta) : null;
     if (moved) (rec.changes ||= []).push("agent: the chat moved to another folder since its last turn — the newest message carries the note in this request alone");
-    if (mcpNote) (rec.changes ||= []).push(`agent: the session's MCP servers changed since its last turn (${[mcpNote.gone.length ? `gone: ${mcpNote.gone.join(", ")}` : "", mcpNote.added.length ? `new: ${mcpNote.added.join(", ")}` : ""].filter(Boolean).join("; ")}) — the newest message carries the note in this request alone`);
     // Each tasks call goes through the runner, which keeps the graph with the session and sends it to the pages. While
     // the turn runs, the runner starts the graph's work: the agent's sub-agents.
     /**
@@ -1650,7 +1649,7 @@ export function createAgentLoopTurn(deps) {
       const route = findRoute(settings, name);
       return warmPrefix({
         archive: archiveOf, chain: instrChain, prior, root, model: readModelName(settings, name).base, tell,
-        head, system, tools, memory: memoryNow, names: mcpNames, remoteAccess, notice: openings?.notice,
+        head, system, tools, memory: memoryNow, names: mcpNames, connectors: mcpTools, remoteAccess, notice: openings?.notice,
         destination: [route?.upstream, route?.upstreamModel, routeWires(settings, name), wordsOnly],
       });
     };
@@ -1659,6 +1658,7 @@ export function createAgentLoopTurn(deps) {
     if (mcpNote && !prefix?.held) {
       messages = withNote(messages, mcpNote.text);
       said.tail.push(mcpNote.text);
+      (rec.changes ||= []).push(`agent: the session's MCP servers changed since its last turn (${[mcpNote.gone.length ? `gone: ${mcpNote.gone.join(", ")}` : "", mcpNote.added.length ? `new: ${mcpNote.added.join(", ")}` : ""].filter(Boolean).join("; ")}) — the newest message carries the note in this request alone`);
     }
     if (prefix?.note) {
       messages = withNote(messages, prefix.note);
@@ -1667,7 +1667,23 @@ export function createAgentLoopTurn(deps) {
     }
     if (prefix?.event === "prefix missing") (rec.changes ||= []).push("agent: could not restore the stored system and tool descriptions. The current ones replace them.");
     const shownTools = prefix?.tools ?? tools;
-    let declaredNames = prefix?.names ?? mcpNames;
+    const aliases = mcpIndex?.aliases;
+    let declaredNames = mcpNames;
+    let unavailable = {};
+    const bindNames = selected => {
+      declaredNames = selected?.names ?? mcpNames;
+      unavailable = selected?.bindings?.gone ?? {};
+      if (!mcpIndex) return;
+      const back = selected?.bindings?.back;
+      if (!back?.length) {
+        mcpIndex.aliases = aliases;
+        return;
+      }
+      const active = new Map(aliases);
+      for (const [name, tool] of back) if (name !== tool.name) active.set(name, tool);
+      mcpIndex.aliases = active;
+    };
+    bindNames(prefix);
     let request = prefix?.request ?? sys.request;
     let standing = prefix?.system ?? sys.standing;
     let read = sys.instr?.read ?? sysInput.instructionsKept;
@@ -2471,7 +2487,7 @@ export function createAgentLoopTurn(deps) {
       prefix = selectPrefix({ ...current, request }, profile.model, config(), false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, head);
       if (prefix?.event) history.prefixChanged(prefix.event, head);
       standing = prefix?.system ?? current.standing;
-      declaredNames = prefix?.names ?? mcpNames;
+      bindNames(prefix);
       memoryTools = prefix?.memory ?? memoryNow;
       profile = withPrefix(request + standing, prefix?.tools ?? tools);
     };
@@ -2563,7 +2579,7 @@ export function createAgentLoopTurn(deps) {
             prefix = changed.selected;
             request = prefix.request;
             standing = prefix.system;
-            declaredNames = prefix.names;
+            bindNames(prefix);
             memoryTools = prefix.memory;
             if (prefix.event) history.prefixChanged(prefix.event);
           }
@@ -3007,10 +3023,7 @@ export function createAgentLoopTurn(deps) {
         // person chose to take there.
         profile: () => profile,
         availableTools,
-        changedTool: name => {
-          const sent = declaredNames[name], live = mcpNames[name];
-          return sent && (sent.server !== live?.server || sent.tool !== live?.tool);
-        },
+        changedTool: name => Object.hasOwn(unavailable, name),
         takeSwitch,
         reserved: switching?.reserved,
         // Where the turn's first round asks another level than the conversation was last sent at, its message is marked
