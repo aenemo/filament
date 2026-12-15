@@ -346,7 +346,7 @@ describe("the session's stop and an outside client's coding-agent turn", () => {
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "acp", name: "acp", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_TOOL_GATE: gate }, cwdDefault: root, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "acp", name: "acp", type: "acp", acp: { command: process.versions.electron ? "node" : process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_TOOL_GATE: gate }, cwdDefault: root, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "acp-*", upstream: "acp", upstreamModel: "{1}", enabled: true }];
         cfg.memory.autopilot = { enabled: false };
         cfg.memory.capture = { turns: true, learn: false };
