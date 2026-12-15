@@ -405,8 +405,9 @@ describe("the agent loop in a chat Memory settings leave out", () => {
 
   // (fails before: yes — the note keyed on memory's turn number too: the first turn after a change carried none)
   test("the first turn after its MCP servers change carries the note", async () => {
-    const NOTES = { name: "notes", command: process.execPath, args: [MCP_FIXTURE], load: "core" };
-    const PAD = { name: "pad", command: process.execPath, args: [MCP_FIXTURE], load: "core" };
+    const command = process.versions.electron ? "node" : process.execPath;
+    const NOTES = { name: "notes", command, args: [MCP_FIXTURE], load: "core" };
+    const PAD = { name: "pad", command, args: [MCP_FIXTURE], load: "core" };
     const id = await h.chat("agent/brain-out", { plugins: { mcp: [NOTES] } });
     await h.say(id, "hello");
     const r = await h.shim.api(`/api/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { plugins: { mcp: [PAD] } } } });

@@ -489,6 +489,7 @@ describe("another machine's agents' chat", () => {
 });
 
 describe("a coding agent in another machine's agents' chat", () => {
+  const command = process.versions.electron ? "node" : process.execPath;
   /** The answer claude-agent-acp 0.93.0 gives `initialize`, as far as the profile reads it. */
   const claudeInit = {
     protocolVersion: 1,
@@ -542,7 +543,7 @@ describe("a coding agent in another machine's agents' chat", () => {
   // (fails before: yes — a session of their chat, opened again after a restart, was given its card's servers again)
   test("Claude Code's session there, opened again after a restart, is given none of its card's servers again", async () => {
     const calls = join(dir, "acp-calls.jsonl");
-    const up = { id: "keys", name: "keys", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], mcpServers: [KEYS], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: join(dir, "acp-prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete" }, cwdDefault: dir, permissions: "allow-all" } };
+    const up = { id: "keys", name: "keys", acp: { command, args: [FAKE_ACP_AGENT], mcpServers: [KEYS], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: join(dir, "acp-prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete" }, cwdDefault: dir, permissions: "allow-all" } };
     const file = join(dir, "acp-sessions.json");
     const opens = () => lines(calls).filter((c) => /^session\/(new|load|resume)$/.test(c.method));
     const first = new AcpBridge(/** @type {any} */ ({ log: () => {}, stateFile: file }));
@@ -568,7 +569,7 @@ describe("a coding agent in another machine's agents' chat", () => {
     mkdirSync(home, { recursive: true });
     writeFileSync(join(home, "config.toml"), '[mcp_servers.github]\ncommand = "gh-mcp"\nenv = { GITHUB_TOKEN = "s3cret-gh" }\n\n[mcp_servers.filament]\nurl = "http://127.0.0.1:7/mcp"\n');
     const calls = join(dir, "cx.jsonl");
-    const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], mcpServers: [KEYS], env: { FAKE_CODEX_CALLS: calls, CODEX_HOME: home }, cwdDefault: dir, permissions: "allow-all" } };
+    const up = { id: "cx", name: "cx", type: "codex", acp: { command, args: [join(FIXTURES, "fake-codex-app-server.mjs")], mcpServers: [KEYS], env: { FAKE_CODEX_CALLS: calls, CODEX_HOME: home }, cwdDefault: dir, permissions: "allow-all" } };
     const config = (/** @type {string} */ method) => lines(calls).filter((m) => m.method === method).at(-1)?.params?.config || {};
     const file = join(dir, "codex-sessions.json");
     const first = new CodexBridge({ log: () => {}, stateFile: file });
@@ -630,7 +631,7 @@ describe("a coding agent in another machine's agents' chat", () => {
     mkdirSync(home, { recursive: true });
     writeFileSync(join(home, "config.toml"), '[mcp_servers.github]\ncommand = "gh-mcp"\n');
     const calls = join(dir, "cx-full.jsonl");
-    const cx = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], mcpServers: [KEYS], env: { FAKE_CODEX_CALLS: calls, CODEX_HOME: home }, cwdDefault: dir, permissions: "allow-all" } };
+    const cx = { id: "cx", name: "cx", type: "codex", acp: { command, args: [join(FIXTURES, "fake-codex-app-server.mjs")], mcpServers: [KEYS], env: { FAKE_CODEX_CALLS: calls, CODEX_HOME: home }, cwdDefault: dir, permissions: "allow-all" } };
     const opened = () => lines(calls).filter((m) => m.method === "thread/start" || m.method === "thread/resume").map((m) => [m.method, m.params?.config?.["mcp_servers.keys"]?.command ?? null, m.params?.config?.["mcp_servers.github.enabled"] ?? null]);
     const codex = new CodexBridge({ log: () => {}, stateFile: join(dir, "codex-full.json") });
     try {
@@ -656,7 +657,7 @@ describe("a coding agent in another machine's agents' chat", () => {
     }
     // An ACP agent with no session options of Claude Code's: the card's servers alone go and come with the fence.
     const acpCalls = join(dir, "acp-full.jsonl");
-    const ag = { id: "keys", name: "keys", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], mcpServers: [KEYS], env: { FAKE_ACP_CALLS: acpCalls, FAKE_ACP_LOG: join(dir, "acp-full-prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete" }, cwdDefault: dir, permissions: "allow-all" } };
+    const ag = { id: "keys", name: "keys", acp: { command, args: [FAKE_ACP_AGENT], mcpServers: [KEYS], env: { FAKE_ACP_CALLS: acpCalls, FAKE_ACP_LOG: join(dir, "acp-full-prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete" }, cwdDefault: dir, permissions: "allow-all" } };
     const acp = new AcpBridge(/** @type {any} */ ({ log: () => {}, stateFile: join(dir, "acp-full.json") }));
     try {
       for (const [toolsAt, text] of /** @type {const} */ ([[THEIRS, "one"], [FULL, "two"], [THEIRS, "three"]])) await acp.run({ upstream: ag, modelId: "fake-a", conversationId: "full", toolsAt, ...asked(text) });
@@ -672,7 +673,7 @@ describe("a coding agent in another machine's agents' chat", () => {
   test("Full control switched off on an ACP agent that cannot open its session again: that session goes, and a new one opens fenced", async () => {
     const FULL = { chain: "c-theirs", turn: "t2", space: false, mcp: [] };
     const acpCalls = join(dir, "acp-noreopen.jsonl");
-    const ag = { id: "keys", name: "keys", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], mcpServers: [KEYS], env: { FAKE_ACP_CALLS: acpCalls, FAKE_ACP_LOG: join(dir, "acp-noreopen-prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "close", FAKE_ACP_NO_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const ag = { id: "keys", name: "keys", acp: { command, args: [FAKE_ACP_AGENT], mcpServers: [KEYS], env: { FAKE_ACP_CALLS: acpCalls, FAKE_ACP_LOG: join(dir, "acp-noreopen-prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "close", FAKE_ACP_NO_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     const acp = new AcpBridge(/** @type {any} */ ({ log: () => {}, stateFile: join(dir, "acp-noreopen.json") }));
     try {
       await acp.run({ upstream: ag, modelId: "fake-a", conversationId: "noreopen", toolsAt: FULL, ...asked("one") });
