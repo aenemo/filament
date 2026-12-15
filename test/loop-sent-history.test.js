@@ -1,0 +1,270 @@
+// @ts-check
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { messageHash } from "../src/services/memory/brain.js";
+import { sha256 } from "../src/core/hash.js";
+import { openingsOf } from "../src/app/agent/openings.js";
+import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
+import { openedText } from "../src/app/agent/envelopes.js";
+import { wireChat, text, use, signed, reply, plain, invalidAt, ticks } from "./helpers/loop-wire.js";
+import { gate, until } from "./helpers/wait.js";
+
+const key = (words) => messageHash({ role: "user", content: [text(words)] });
+const summarize = (archive, id, toTurn) => archive.addCompaction(id, { fromTurn: 1, toTurn, summaryText: "previous work", kind: "autofit", method: "summary", window: "harness" });
+
+test("a third continue after compaction cannot inherit a note stored for the second", () => wireChat({}, async ({ archive, id, send }) => {
+  await send("continue");
+  await send("continue");
+  archive.setBlock(id, key("continue"), "second only", 2, "turn");
+  summarize(archive, id, 2);
+  const sent = await send("continue");
+  const next = await send("next question");
+  const at = sent.messages.length - 1;
+  assert.deepEqual(plain(next.messages[at]), plain(sent.messages[at]));
+  assert.doesNotMatch(JSON.stringify(sent.messages[at]), /second only/);
+}));
+
+test("eight old wakes, a summary, then twenty rounds: the next person turn reads the same conversation", async () => {
+  let work = 0;
+  let awake = false;
+  const refused = /** @type {number[]} */ ([]);
+  await wireChat({
+    answer: ({ messages }) => {
+      const at = invalidAt(messages);
+      if (at >= 0) {
+        refused.push(at);
+        return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "messages." + at + ".content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation." } } };
+      }
+      return awake && ++work < 20 ? signed(messages, use("r" + work)) : signed(messages, text());
+    },
+  }, async chat => {
+    const { archive, id, rounds, send } = chat;
+    for (let i = 0; i < 8; i++) await send(LETTER_WAKE_LINE);
+    archive.setBlock(id, key(LETTER_WAKE_LINE), "previous wake only", 8, "turn");
+    summarize(archive, id, 8);
+    const from = rounds.length;
+    awake = true;
+    const last = await send(LETTER_WAKE_LINE);
+    awake = false;
+    const after = rounds.length;
+    await send("next question");
+    await send("once more");
+    assert.equal(work, 20);
+    assert.deepEqual(refused, []);
+    assert.deepEqual(ticks(chat).flatMap(r => r.promptChecks || []).filter(c => c.unexplained), []);
+    assert.deepEqual(rounds[after].messages.slice(0, last.messages.length).map(plain), last.messages.map(plain));
+    for (const b of rounds.slice(from)) assert.doesNotMatch(JSON.stringify(b.messages), /previous wake only/);
+  });
+});
+
+test("after a restart the original turn keeps its own recall even when the words and memory repeat", () => wireChat({}, async chat => {
+  const { id, send } = chat;
+  const content = "Second, the parser grammar";
+  await send("Plan the parser");
+  await chat.app.app.memory.store.remember({ content: "The parser grammar lives in grammar.peg and its lexer in lexer.js.", source: "fact", importance: 0.9, metadata: { kind: "fact" } });
+  const sent = await send(content);
+  const at = sent.messages.length - 1;
+  assert.match(JSON.stringify(sent.messages[at]), /grammar\.peg/);
+  chat.archive.setBlock(id, key(content), "new unrelated recall", 1, "turn");
+  await chat.restart();
+  const next = await send(content, { settingsPatch: { memory: { turnBlock: false } } });
+  assert.deepEqual(plain(next.messages[at]), plain(sent.messages[at]));
+  assert.doesNotMatch(JSON.stringify(next.messages.at(-1)), /new unrelated recall|grammar\.peg/);
+}));
+
+test("forking a moved chat keeps only the current project's recall, even after another fork", () => wireChat({}, async chat => {
+  const { id, archive, send } = chat;
+  const note = (n, words) => {
+    const memory = archive.putMessage("user", { role: "user", content: [{ kind: "turn", text: words }] }).hash;
+    archive.mergeTurnMeta(archive.getTurns(id)[n - 1].id, { opening: { v: 1, memory, project: archive.getChain(id).meta?.projectChange } });
+  };
+  await send("go on");
+  note(1, "old project only");
+  const dest = join(chat.root, "dest");
+  mkdirSync(dest);
+  const newProject = archive.ensureProject(dest).id;
+  assert.equal(archive.moveChain(id, newProject).to, newProject);
+  await send("go on");
+  note(2, "new project only");
+  let fork = id;
+  for (let i = 0; i < 2; i++) {
+    const made = await chat.app.api("/api/sessions/" + fork + "/fork", { method: "POST", body: { atTurn: 2 } });
+    assert.equal(made.status, 200);
+    fork = (await made.json()).chainId;
+    const next = await chat.app.api("/api/sessions/" + fork + "/turns", { method: "POST", body: { stream: false, content: "next" } });
+    assert.equal(next.status, 200);
+    const messages = chat.rounds.at(-1).messages;
+    assert.doesNotMatch(JSON.stringify(messages), /old project only/);
+    assert.match(JSON.stringify(messages[2]), /new project only/);
+  }
+}));
+
+test("a missing attachment leaves a gap at its turn, never a fresh lookup for identical words", () => wireChat({}, async chat => {
+  const { archive, id, send } = chat;
+  await send("first");
+  await send("again");
+  const lost = archive.getTurns(id)[1];
+  archive.mergeTurnMeta(lost.id, { opening: { v: 1, memory: "0".repeat(64) } });
+  archive.setBlock(id, key("again"), "not from this turn", 1, "turn");
+  const next = await send("again");
+  assert.doesNotMatch(JSON.stringify(next.messages), /not from this turn/);
+  const parent = chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf);
+  assert.deepEqual(parent?.historyGaps, [{ at: 2, turn: 2, part: "memory" }]);
+  assert.match(parent.changes.join("\n"), /turn 2.*messages\.2/);
+}));
+
+test("a local pair removed before delivery cannot transfer a note to its neighbour", () => {
+  const pair = () => [{ role: "user", content: "same" }, { role: "assistant", content: "reply" }];
+  const body = { messages: [...pair(), ...pair(), ...pair()] };
+  const note = { role: "user", content: [{ kind: "turn", text: "middle only" }] };
+  const memory = sha256(JSON.stringify(note));
+  const owners = [{ at: 2, turnId: 8, n: 2, opening: { v: 1, memory } }];
+  const c = /** @type {any} */ ({ body, openings: owners });
+  const history = openingsOf({ getMessage: () => ({ message: note }) }, {}, c);
+  body.messages.splice(0, 2);
+  assert.equal(history.restore(body, null, []), 1);
+  assert.match(body.messages[0].content, /middle only/);
+  assert.equal(body.messages[2].content, "same");
+  assert.equal(history.restore(body, null, []), 0);
+  assert.deepEqual(history.missing, []);
+});
+
+test("a fold keeps the opening's memory exclusion and leaves the summary writer's source turns alone", () => {
+  const make = () => {
+    const user = { role: "user", content: "original" };
+    const body = { messages: [user] };
+    const note = { role: "user", content: [{ kind: "turn", text: "memory only" }, { kind: "recall", text: "explicit recall" }] };
+    const said = { role: "user", content: [text("start only")] };
+    const hash = m => sha256(JSON.stringify(m));
+    const opening = { v: 1, memory: hash(note), said: true };
+    const owners = [{ at: 0, turnId: 1, n: 1, opening, said: { hash: hash(said), head: 1 } }];
+    const c = /** @type {any} */ ({ body, openings: owners });
+    const archive = { getMessage: id => ({ message: id === hash(note) ? note : said }) };
+    return { body, user, history: openingsOf(archive, {}, c) };
+  };
+  for (const allow of [new Set(["recall"]), new Set(), null]) {
+    const first = make();
+    first.history.restore(first.body, allow, []);
+    const folded = make();
+    folded.history.restore(folded.body, first.history.allow, []);
+    assert.deepEqual(folded.body, first.body);
+    assert.equal(first.user.content, "original");
+    assert.equal(folded.user.content, "original");
+    const sent = JSON.stringify(folded.body);
+    assert.ok(sent.includes("start only"));
+    assert.equal(sent.includes("memory only"), allow === null);
+    assert.equal(sent.includes("explicit recall"), !allow || allow.has("recall"));
+  }
+});
+
+test("a truncated or damaged record is never read as the turn's original additions", () => {
+  for (const getMessage of [
+    () => ({ message: { _filament_truncated: true, head: "a partial note" } }),
+    () => ({ message: { role: "user", content: [{ kind: "turn", text: "another note" }] } }),
+    () => { throw new Error("unreadable record"); },
+  ]) {
+    const body = { messages: [{ role: "user", content: "original" }] };
+    const memory = "a".repeat(64);
+    const c = /** @type {any} */ ({ body, openings: [{ at: 0, turnId: 6, n: 4, opening: { v: 1, memory }, said: { hash: memory, head: 0 } }] });
+    const history = openingsOf({ getMessage }, {}, c);
+    assert.equal(history.restore(body, null, []), 0);
+    assert.equal(body.messages[0].content, "original");
+    assert.deepEqual(history.missing, [{ at: 0, turn: 4, part: "memory" }, { at: 0, turn: 4, part: "start" }]);
+  }
+});
+
+test("a declined summary folds turns 4 and 5 with their start lines already present", async () => {
+  let file = "";
+  let step = 0;
+  await wireChat({
+    settings: { context: { compaction: { method: "summary", instantTokens: 0, writer: "session", mode: "auto", thresholdPercent: 50 } } },
+    configure: cfg => { cfg.upstreams[0].pricing["brain-model"].contextTokens = 81_000; },
+    answer: ({ messages }) => {
+      const result = messages.at(-1).content?.some?.(b => b.type === "tool_result");
+      step++;
+      if (file === "three" && step > 1 && !result) return reply([text("Unable to summarize.")], "refusal");
+      if (file === "three" && step < 9 && result) return reply([use("extra" + step)], "tool_use");
+      if (file === "three" && step === 9) return signed(messages, use("last"));
+      return result ? signed(messages, text()) : signed(messages, use("r-" + file, "read", { path: file + ".txt" }));
+    },
+  }, async ({ archive, id, root, rounds, send }) => {
+    for (const n of [1, 2, 3]) {
+      file = "prefix" + n;
+      await send("prefix " + n);
+    }
+    summarize(archive, id, 2);
+    archive.compactTurns(id, { turnIds: [archive.getTurns(id).at(-1).id], kind: "line", method: "fold", fromTurn: 3, toTurn: 3, window: "harness" });
+    for (const name of ["one", "two", "three"]) {
+      file = name;
+      if (name === "three") archive.setBlock(id, key("read two.txt"), "old note outside the prefix", 1, "turn");
+      step = 0;
+      writeFileSync(join(root, name + ".txt"), Array.from({ length: 2400 }, (_, i) => name + " line " + i + ": some words to read").join("\n"));
+      await send("read " + file + ".txt", name === "one" ? { settingsPatch: { loop: { permissions: "read-only" } } } : {});
+    }
+    const fold = archive.getCompactions(id).at(-1);
+    for (const [i, b] of rounds.entries()) assert.equal(JSON.stringify(b.messages).includes("old note outside the prefix"), false, "wrong note in request " + i);
+    assert.deepEqual([fold.from_turn, fold.to_turn, fold.method, !!fold.detail?.refusal], [4, 5, "fold", true]);
+    const before = rounds.at(-1);
+    const after = rounds.length;
+    file = "four";
+    await send("read four.txt");
+    const next = rounds[after];
+    assert.equal(invalidAt(next.messages), -1);
+    assert.deepEqual(next.messages.slice(0, before.messages.length).map(plain), before.messages.map(plain));
+    assert.equal(plain(before.messages[4]).content.length, 2, "the mode line rides the original opening at the fold");
+  });
+});
+
+test("a cold start keeps the letter recall line sent with a summary of rounds", async t => {
+  const clock = Date.now;
+  let skew = 0;
+  Date.now = () => clock() + skew;
+  t.after(() => { Date.now = clock; });
+  let step = 0;
+  const hold = gate();
+  const sender = 'the chat "Ops" (c_ops)';
+  const mail = openedText({ envelope: 3, sender, from: "c_ops", description: "Ops", wrote: false,
+    kind: "result", spentUsd: 0, toolCalls: 0, roundIds: [], text: "the build is green\n\n[Filament: letter lt_aa11, from " + sender + ". It asks for no reply.]" });
+  await wireChat({
+    configure: cfg => {
+      cfg.agentLoop.permissions = "allow-all";
+      cfg.experimental = { ...cfg.experimental, askCompaction: true };
+    },
+    answer: async ({ messages, system }) => {
+      const last = messages.at(-1).content?.filter?.(b => b.type === "text").map(b => b.text).join("\n") || "";
+      if (JSON.stringify(system).includes("compaction summaries") || last.includes("the developer asked to compact this turn now"))
+        return reply([text("<summary>\nRead the mail, then a.txt.\n</summary>")]);
+      step++;
+      if (step === 1) return reply([use("m1", "bash", { command: "cat mail.txt" })], "tool_use");
+      if (step === 3) await hold.promise;
+      if (step <= 5) return reply([use("r" + step)], "tool_use");
+      return signed(messages, step <= 114 ? use("r" + step) : text());
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "mail.txt"), mail + "\n");
+    writeFileSync(join(chat.root, "a.txt"), "word ".repeat(200));
+    const start = chat.send("read mail, then a");
+    try {
+      await until(() => step === 3, "third round");
+      const { runs } = await (await chat.app.api("/api/runs?kind=agent-turn")).json();
+      const live = runs.find(x => x.status === "running");
+      const ask = await chat.app.api("/api/runs/" + live.id + "/steer", { method: "POST", body: { kind: "compact", text: "", from: "harness" } });
+      assert.equal(ask.status, 200);
+    } finally {
+      hold.open();
+    }
+    const before = await start;
+    assert.match(before.messages[2].content[1].text, /lt_aa11.*filament_recall/);
+    skew = 120 * 60_000;
+    const cold = await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "continue", stream: false } });
+    assert.equal(cold.status, 409);
+    assert.equal((await cold.json()).resumeQuestion.why, "cold");
+    const next = await chat.send("continue", { sendAsIs: true });
+    assert.equal(next.messages.length, 229);
+    assert.equal(invalidAt(next.messages), -1);
+    assert.deepEqual(next.messages.slice(0, before.messages.length).map(plain), before.messages.map(plain));
+    assert.deepEqual(ticks(chat).flatMap(r => r.promptChecks || []).filter(c => c.unexplained), []);
+  });
+});

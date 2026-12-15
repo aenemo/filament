@@ -1986,6 +1986,7 @@ export class Archive {
         briefingListed: srcMeta.briefingListed,
         briefingTries: srcMeta.briefingTries,
         learnedThrough: learnedThrough || undefined,
+        openingOrigin: srcMeta.projectChange ?? srcMeta.openingOrigin,
         fork: { from: src.id, atTurn: at, at: t },
         tree: tree ? { snapshotRef: tree.snapshotRef, commit: tree.commit, turn: tree.turn } : { snapshotRef: null },
       };

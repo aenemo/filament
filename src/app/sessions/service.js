@@ -58,6 +58,7 @@ import { memoryToolDefs } from "../memory-tools.js";
 import { Archive, apartTurn, isRetired } from "../../services/memory/archive.js";
 import { projectIdOf, projectNameOf } from "../../core/project-id.js";
 import { projectFolderOf, repositoryFolderOf } from "../../services/project-folder.js";
+import { openingsOf, standingOf } from "../agent/openings.js";
 import { compose, DEFAULT_WINDOW, personBlocksOf } from "./compose.js";
 import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, copyTurns, copyWindow, earlierOf, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownWriter, sessionsWentOn, summaryTranscript, usableWindow } from "./compaction.js";
 import { ownCompactionRow } from "./agent-copy.js";
@@ -1450,22 +1451,24 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     return said && !said.available ? { recall: false } : {};
   };
   /** Reserve the same standing text in a preview, a compactor trial and the actual send.
-   * @param {any} chain @param {boolean} coding @param {boolean} briefing */
-  const weighStanding = (chain, coding, briefing) => {
+   * @param {any} chain @param {boolean} coding @param {boolean} briefing @param {any} [continued] */
+  const weighStanding = (chain, coding, briefing, continued) => {
     const goal = chain.meta?.goal;
-    if ((!goal && !briefing) || memory.chatLeftOut?.(chain.id)) return {};
+    if ((!goal && !briefing) || memory.chatLeftOut?.(chain.id)) return undefined;
     const pin = chain.meta?.goalPinned?.harness;
-    const blocks = coding ? null : archive().blocksFor(chain.id);
+
     // A compactor trial moves the system pin just as a real compaction will.
     const head = (/** @type {any[]} */ compactions) => {
       const current = archive().newestCompactionId(chain.id, "harness");
       return compactions.some(c => (!c.window || c.window === "harness") && (!c.id || c.id > current)) ? -1 : current;
     };
-    return {
-      goalTokens: goal ? (/** @type {any} */ body, /** @type {any[]} */ cs) =>
-        goalTokens(goal, blocks && pin && pin.head === head(cs) ? pin.text : null, blocks, body) : undefined,
-      briefingTokens: briefing ? (/** @type {any} */ body, /** @type {any[]} */ cs) =>
-        systemBriefingTokens(chain, head(cs), blocks, body) : undefined,
+    return (body, cs, openings) => {
+      const blocks = coding ? null : standingOf(archive(), chain, continued ? [...openings, { opening: continued }] : openings);
+      const current = head(cs);
+      return {
+        goalTokens: goal ? goalTokens(goal, blocks && pin?.head === current ? pin.text : null, blocks, body) : 0,
+        briefingTokens: briefing ? systemBriefingTokens(chain, current, blocks, body) : 0,
+      };
     };
   };
 
@@ -1479,9 +1482,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * `asks`: the turn's message asks before room is made, so a composition past the line says so (compose.js).
    * `seed`: the form a fresh agent session's start carries the earlier turns in (`seedOf`), null for every turn whole.
    * `answers`: the message answers the loop's pause the newest turn ended on (compose.js `answers`).
-   * @param {{ newUser: any, model: string, calib: string, window: number | null, maxTokens?: number, stream?: boolean, fixed?: number, agentHolds?: boolean, asks?: boolean, seed?: Formed | null, answers?: boolean, handover?: ReturnType<typeof transferBlock> | null }} o
+   * @param {{ newUser: any, continued?: any, model: string, calib: string, window: number | null, maxTokens?: number, stream?: boolean, fixed?: number, agentHolds?: boolean, asks?: boolean, seed?: Formed | null, answers?: boolean, handover?: ReturnType<typeof transferBlock> | null }} o
    */
-  const measuredCompose = (chain, eff, { newUser, model, calib, window, maxTokens = 0, stream = true, fixed = 0, agentHolds = false, asks = false, seed = null, answers = false, handover = null }) => {
+  const measuredCompose = (chain, eff, { newUser, continued, model, calib, window, maxTokens = 0, stream = true, fixed = 0, agentHolds = false, asks = false, seed = null, answers = false, handover = null }) => {
     const cfg = config.get();
     const media = mediaWeights(cfg, calib);
     const inner = parseAgentModel(model)?.model || model;
@@ -1489,14 +1492,14 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const route = !coding && findRoute(cfg, inner);
     const native = route ? { model: inner, upstream: route.upstream, thinking: thinkingOnWire(cfg, inner) } : null;
     const briefing = !!native && eff?.memory?.briefing !== false && !!(chain.briefing || chain.meta?.briefingSeat?.harness?.text);
-    const { goalTokens, briefingTokens } = weighStanding(chain, coding, briefing);
+    const standing = weighStanding(chain, coding, briefing, continued);
     const args = { settings: eff, ...(seed || recallOf(cfg, model)), newUser, model, factor: calibFactorFor(cfg, calib), media, ...(maxTokens > 0 ? { maxTokens } : {}), stream, window, fixed, agentHolds, asks, ...(answers ? { answers: true } : {}) };
     /** @param {any[]} turns @param {any[]} compactions @param {Formed | null} [carry] @param {import("./reattach.js").BroughtBack | null} [read] */
     const run = async (turns, compactions, carry = null, read = null) => {
       // The PDFs it carries read first: every composition weighs what is sent of them, and counts their pages.
       if (media) await readPdfs({ messages: [...turns.flatMap(rawMessages), newUser] });
       const block = handover?.((carry ?? seed)?.form ?? null, compactions, read) ?? null;
-      const c = await composeKept({ ...args, ...carry, turns, compactions, goalTokens, briefingTokens, native: block || answers ? null : native, fixed: fixed + (block?.tokens || 0) });
+      const c = await composeKept({ ...args, ...carry, turns, compactions, standing, native: block || answers ? null : native, fixed: fixed + (block?.tokens || 0) });
       return { ...c, handover: block };
     };
     return {
@@ -4442,6 +4445,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (driving) checkRound(roundProblem(goalNow, newUser));
       const composeWith = measuredCompose(chain, eff, {
         seed: seedOf(eff, settings, agentUp, form),
+        continued: goingOn ? newest.meta?.opening : null,
         newUser,
         model,
         calib: model,
@@ -4921,6 +4925,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         c = await composeWith.compose(adapted, compactions);
         const stamp = madeStamp(made);
         stamps.push(stamp);
+        const openings = openingsOf(archive(), chain, c, null, sent?.missing);
+        openings.restore(c.body, sent ? sent.allow : new Set(), []);
         // The composition ends with the turn's own message, which the loop holds as it was sent.
         const ahead = answersLoop ? aheadOf(c) : null;
         return { history: c.body.messages.slice(0, -1), ...(ahead ? { ahead } : {}), ...stamp, note: made.note, ...failedCall };
@@ -4969,9 +4975,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const startedGoal = driving ? { ...goalNow, drive: { ...driving, round: driving.round + 1 } } : null;
       if (startedGoal && !memory.setGoal(chain.id, startedGoal, goalNow))
         throw refusal(409, "the goal changed before this round could start", { wake: "told" });
+      const sent = agentUp ? undefined : openingsOf(archive(), chain, c, goingOn ? newest : null);
       /** @type {import("../pipeline/context.js").PreParsed} */
       const pre = {
         raw: JSON.stringify(c.body),
+        openings: sent,
         body: c.body,
         notes: [],
         api: "session",

@@ -26,6 +26,7 @@
  *   messages came from in `responsesBody.input`: what memory adds to them rides those items to a passthrough
  *   (Responses only)
  * @property {Record<string, string>} [headers]  headers the front door adds to the request's own (lower-case names)
+ * @property {ReturnType<typeof import("../agent/openings.js").openingsOf>} [openings]
  * @property {any} [composition]  a session turn's composer report (`api: "session"`): the view stage stamps it on the record
  * @property {import("../../core/tokens.js").BlockWeights | null} [weights]  a session turn's: the sessions' keeper of what
  *   the composed body's blocks weigh (`createBlockWeights`, by the archive's names for them), which the loop's turn

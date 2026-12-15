@@ -1100,6 +1100,7 @@ const goalWeight = (text) => text ? est(memoryBlock(GOAL_BLOCK_KIND, text)) : 0;
 
 /** @param {string} kind @param {any} blocks @param {any} body */
 function carriedBlocks(kind, blocks, body) {
+  if (Array.isArray(blocks)) return blocks.filter(b => b.kind === kind);
   /** @type {{kind: string, text: string}[]} */
   const placed = [];
   if (Object.values(blocks).some((b) => b.kind === kind)) {
@@ -3032,10 +3033,15 @@ export class MemoryBrain {
       o.ms = this.now() - t0;
       return o;
     };
-    if (apart && !leftOut) return keptApart(out);
-    // Re-attach what earlier turns received, always (cache stability), even when muted.
-    // A block is stored per message hash, uncapped: trimming it would change history the provider already cached.
-    const blocks = this.archive.blocksFor(chain.id);
+    const openings = sit.openings;
+    if (apart && !leftOut) {
+      openings?.restore(sit.body, new Set(), []);
+      return keptApart(out);
+    }
+
+    // The loop's ticks, forks and workers already have their composed messages.
+    const managed = !!openings || (sit.composed && sit.toolsOnly);
+    const blocks = managed ? {} : this.archive.blocksFor(chain.id);
     // Session-id rotation: a new chain over the same conversation bytes. The most recent sibling chain of this
     // project that has blocks lends them for RE-ATTACHMENT ONLY (nothing is written back), so the history the
     // provider already saw stays byte-identical (P2 of the 2026-09-19 cache audit). The briefing is NOT adopted —
@@ -3043,7 +3049,7 @@ export class MemoryBrain {
     // Nor does the harness's own chat (`native` — its forks, and an import the person goes on with there, among them;
     // `n:` a fork whose making has not marked it yet): no session is shared between a client and the harness, so none
     // is a client conversation's earlier self.
-    if (!leftOut && chain.isNew && !Object.keys(blocks).length && sit.project.id !== "none") {
+    if (!managed && !leftOut && chain.isNew && !Object.keys(blocks).length && sit.project.id !== "none") {
       for (const sib of this.archive.recentHeads(50)) {
         if (
           sib.id === chain.id ||
@@ -3081,10 +3087,14 @@ export class MemoryBrain {
     /** @param {string} h @param {string} [kind] */
     const nthHere = (h, kind = "turn") =>
       Math.max(1, sit.scan.nthOf(h, { legs: LEG_KINDS.has(kind) }));
-    // Kept under the message's hash: what stands, the results of memory calls and a load beside the message's own block
-    // (`standingSlot`, `toolSlot`, `loadSlot`), each placed after the ones its slot holds already, under a key of its own
-    // (`placementOf`).
+    const order = { own: 0, standing: 1, tool: 2, load: 3 };
+    // A native opening holds its own placements. Other clients still replay hash slots.
     const putBlock = (h, text, kind = "turn", once = false) => {
+      if (managed) {
+        const slot = kind === "load" ? "load" : kind === "tool" || kind === "recall" ? "tool" : STANDING_BLOCKS.has(kind) ? "standing" : "own";
+        openings?.add(placedKind(kind), text, order[slot]);
+        return;
+      }
       const nth = nthHere(h, kind);
       let key = once ? turnSlot(h, nth) : h;
       if (kind === "load" || kind === "tool" || kind === "recall" || STANDING_BLOCKS.has(kind)) {
@@ -3103,6 +3113,7 @@ export class MemoryBrain {
      * @param {string} h @param {"own" | "standing" | "tool"} placing
      */
     const laterBlock = (h, placing) => {
+      if (managed) return openings?.before(order[placing]) ?? null;
       const nth = nthHere(h, newestMsg ? "turn" : "tool");
       const later = [standingSlot(h, nth), toolSlot(h, nth), loadSlot(h, nth)];
       for (const key of later.slice(placing === "own" ? 0 : placing === "standing" ? 1 : 2)) {
@@ -3158,7 +3169,9 @@ export class MemoryBrain {
     const placing = leftOut ? RECALL_ONLY : null;
     /** @type {{ text: string, kind: string }[]} */
     const placedAgain = [];
-    const reattached = reattachBlocks(sit.format, sit.body, blocks, sit.scan || null, placing, placedAgain);
+    const reattached = openings
+      ? openings.restore(sit.body, placing, placedAgain)
+      : reattachBlocks(sit.format, sit.body, blocks, sit.scan || null, placing, placedAgain);
     const identityOf = (/** @type {string} */ text, /** @type {boolean} */ fresh) => {
       const seat = meta.briefingSeat?.[windowOf(sit)];
       if (!text) return undefined;
@@ -3645,7 +3658,7 @@ export class MemoryBrain {
         ? sit.scan.hashAt(sit.newestIndex)
         : messageHash(sit.body.messages[sit.newestIndex]);
       /** @type {{ text: string, nth: number, kind?: string } | undefined} */
-      const own = (reattached ? blocks[turnSlot(hash, nthHere(hash))] : undefined) ?? blocks[hash];
+      const own = managed ? undefined : (reattached ? blocks[turnSlot(hash, nthHere(hash))] : undefined) ?? blocks[hash];
       const stored = typeof own === "string" ? { text: own, nth: 1 } : own;
       let text = stored?.text;
       let fresh = false;
@@ -3801,10 +3814,11 @@ export class MemoryBrain {
           } else all();
         } else if (budget > 0 && !gone) notes.push("memory: nothing confident enough to add for this message");
       }
-      if (fresh && text) putBlock(hash, text, "turn", corrected);
+      if (!managed && fresh && text) putBlock(hash, text, "turn", corrected);
       // On a message the results of memory calls or a load rode already (a retry of the request they rode), a block made
       // now goes before them, where every later request puts the message's own block.
-      if (text) applyUserBlock(sit.body, newestNow(), text, stored?.kind || "turn", laterBlock(hash, "own"));
+      if (text && applyUserBlock(sit.body, newestNow(), text, stored?.kind || "turn", laterBlock(hash, "own")) && managed && fresh)
+        putBlock(hash, text, "turn", corrected);
       if (cursor && !sit.memoryChannel) {
         const updated = this.#changedItems(sit, chain, meta, cursor, briefingIds);
         // A correction replaces a change notice. Its short excerpt still leaves the full item available to recall.

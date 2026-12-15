@@ -9,7 +9,7 @@ import { countedUpstream } from "./counted-upstream.js";
 import { removeDirs } from "./wait.js";
 
 export const text = (words = "Done.") => ({ type: "text", text: words });
-export const use = (id, name = "read", input = { path: "a.txt" }) => ({ type: "tool_use", id, name, input });
+export const use = (id, name = "read", input = /** @type {Record<string, unknown>} */ ({ path: "a.txt" })) => ({ type: "tool_use", id, name, input });
 export const reply = (blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks });
 
 // Cache hints are transport metadata. A string and a single text block carry the same words.

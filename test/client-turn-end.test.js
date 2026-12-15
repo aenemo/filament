@@ -466,18 +466,24 @@ test("a harness turn whose memory failed after its turn was known carries filame
     await up.close();
     await removeDirs(folder);
   });
-  const archive = /** @type {any} */ (shim.app.memory).archive;
-  const blocksFor = archive.blocksFor;
+  const memory = /** @type {any} */ (shim.app.memory);
+  const prepare = memory.prepare;
   const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: folder, model: "m-1", preset: null } });
   assert.equal(made.status, 200, await made.clone().text());
   const id = String((await made.json()).id);
-  archive.blocksFor = () => {
-    archive.blocksFor = blocksFor;
-    throw new Error("database is locked");
+  let failedAfterTurn = false;
+  memory.prepare = (sit, opts) => {
+    memory.prepare = prepare;
+    // Native turns restore their own additions here, after beginTurn.
+    sit.openings.restore = () => {
+      failedAfterTurn = memory.archive.getTurns(id).length === 1;
+      throw new Error("database is locked");
+    };
+    return prepare.call(memory, sit, opts);
   };
   const r = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content: [{ type: "text", text: "summarise the notes" }], stream: false } });
   assert.equal(r.status, 200, await r.clone().text());
-  assert.equal(archive.blocksFor, blocksFor, "its prepare failed");
+  assert.equal(failedAfterTurn, true, "its prepare failed after its turn was known");
   assert.deepEqual(
     calls.map((c) => (c.body?.tools || []).some((/** @type {any} */ x) => x.name === "filament_recall")),
     [true],

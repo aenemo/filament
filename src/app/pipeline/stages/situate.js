@@ -105,7 +105,9 @@ export async function situate(ctx, { memory, config, plugins, skills }) {
   // commands act on (`ctx.memory.session`).
   /** @type {{ chain: string, composed: boolean } | null} */
   let session = null;
+  const openings = pre?.api === "session" && ctx.agent ? pre.openings : undefined;
   if (sit) {
+    sit.openings = openings;
     sit.ownCycle = ownCycle;
     // A session turn's send, by the page's own name for it: the turn keeps it.
     sit.send = pre?.api === "session" ? pre.send ?? null : null;
@@ -180,12 +182,12 @@ export async function situate(ctx, { memory, config, plugins, skills }) {
     const project = row?.project_id && row.project_id !== "none" ? String(row.project_id) : null;
     const withPlugins = doc && plugins ? plugins.into(doc, { upstream: ctx.route?.upstream, project, chat: chainRef ? String(chainRef) : null, cwd: String(headers["x-filament-cwd"] || "") }) : doc;
     const settings = withPlugins && skills ? skills.into(withPlugins) : withPlugins;
-    if (settings) settingsOnly = { settings, composed };
+    if (settings) settingsOnly = { settings, composed, ...(openings && { openings }) };
   }
   // What memory keeps of a chat it leaves out is the session's — its turn as the sessions service composed it, or a call
   // its machinery makes for it: under its document, the page's name for the send, a turn its coding agent began by
   // itself, and one that goes on after its failed try.
-  if (kept) Object.assign(kept, { ownCycle, send: pre?.send ?? null, brief: pre?.brief === true, by: pre?.by ?? null, personBlocks: pre?.personBlocks ?? null, goesOn: pre?.api === "session" && !!pre.goesOn, confined, composed: true, settings: settingsOnly?.settings ?? null });
+  if (kept) Object.assign(kept, { ownCycle, openings, send: pre?.send ?? null, brief: pre?.brief === true, by: pre?.by ?? null, personBlocks: pre?.personBlocks ?? null, goesOn: pre?.api === "session" && !!pre.goesOn, confined, composed: true, settings: settingsOnly?.settings ?? null });
   // Why Memory settings leave the request out, in their words, read as memory read it — asked only by what says why
   // (`leftOutOf`), once for the request: the folder it reads may walk the conversation. A kept turn's situate said it,
   // save one whose situate failed (`missed`).

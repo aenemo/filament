@@ -36,7 +36,8 @@ export function personBlocksOf(t) {
  *   head: { fromTurn: number, toTurn: number, kind: string } | null,
  *   overLine: boolean, needsCompaction: boolean, thinking: number | null,
  *   window: number, usable: number, notes: string[] }} ComposeReport
- * @typedef {{ body: any, report: ComposeReport, places: number[] }} Composition
+ * @typedef {{ at: number, turnId: number, n: number, opening?: any, said?: any }} Opening
+ * @typedef {{ body: any, report: ComposeReport, places: number[], openings: Opening[] }} Composition
  *   `places`: the turn each of the body's messages ahead of the new one is from, in their order.
  */
 
@@ -101,7 +102,7 @@ const lettersSaid = (msgs, recall) =>
  *   window?: number | null,
  *   factor?: number | null, native?: { model: string, upstream: string, thinking?: "all" | "signed" | "none" } | null,
  *   media?: ((messages: any[]) => (block: any) => string | null) | null,
- *   fixed?: number, briefingTokens?: (body: any, compactions: any[]) => number, goalTokens?: (body: any, compactions: any[]) => number,
+ *   fixed?: number, standing?: (body: any, compactions: any[], openings: Opening[]) => { goalTokens: number, briefingTokens: number },
  *   agentHolds?: boolean,
  *   asks?: boolean,
  *   weights?: import("../../core/tokens.js").BlockWeights | null,
@@ -249,10 +250,13 @@ export async function compose(args) {
   let deduped = 0;
   /** The turn each of the history's messages is from, as it was last assembled. @type {number[]} */
   let turnOf = [];
+  /** @type {Opening[]} */
+  const openings = [];
   const assemble = () => {
     /** @type {any[]} */
     const history = [];
     turnOf = [];
+    openings.length = 0;
     rendered.forEach((r, i) => {
       // The join (V6-11): an asking turn sent raw ends without its note when its answer goes raw too, and that answer
       // opens without the developer's message — the reply that asked follows the asking turn's own work.
@@ -261,6 +265,7 @@ export async function compose(args) {
       const t = inWindow[i];
       for (let j = from; j < to; j++) {
         const m = r.messages[j];
+        if (!j && m.role === "user" && !t.meta?.refused) openings.push({ at: headMsgs.length + history.length, turnId: t.turnId, n: t.n, opening: t.meta?.opening, said: t.meta?.said });
         // A fold joins the report blocks with the person's words. Read their boundary on the original message.
         const authored = !j && m.role === "user" ? authoredParts(r.kind === "raw" ? m.content : t.user.content, !TURN_BY[byOfTurn(t)].person || !!t.meta?.refused, t.meta?.refused ? null : personBlocksOf(t)) : undefined;
         history.push(authored ? { ...m, [AUTHORS]: authored } : m);
@@ -276,8 +281,7 @@ export async function compose(args) {
   };
   const history = assemble();
   const body = bodyOf(history);
-  const goalTokens = args.goalTokens?.(body, args.compactions || []) || 0;
-  const briefingTokens = args.briefingTokens?.(body, args.compactions || []) || 0;
+  const { goalTokens = 0, briefingTokens = 0 } = args.standing?.(body, args.compactions || [], openings) ?? {};
   const estimatedFixed = (Number(args.fixed) > 0 ? Math.round(Number(args.fixed)) : 0) + goalTokens + briefingTokens;
   const previous = turns.at(-1)?.meta?.facts?.context?.receipt;
   const lane = args.native && previous?.model === args.native.model && previous.upstream === args.native.upstream ? previous : null;
@@ -397,5 +401,5 @@ export async function compose(args) {
   // a turn of the window's.
   const headTurn = head ? (cutTurn(head) ?? Number(head.to_turn)) : 0;
   const places = [...(lead ? [headTurn, headTurn] : []), ...turnOf];
-  return { body, report, places };
+  return { body, report, places, openings };
 }

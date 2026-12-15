@@ -1,0 +1,137 @@
+// @ts-check
+// The composer knows which archived turn owns each opening, even when identical messages straddle a fold.
+import { hash as digest } from "node:crypto";
+import { applyUserBlock, memoryBlock } from "../../services/memory/brain.js";
+import { effortMark, isEffortMark } from "../../core/effort-marks.js";
+import { withSaid } from "./turn-said.js";
+
+/** @typedef {{ text: string, kind: string }} Addition */
+/** @typedef {{ at: number, turn: number, part: string }} Gap */
+
+/** Open just the visible references in one query. A damaged row must not hide the others. */
+function bodies(archive, owners) {
+  if (!archive.messageTexts) return null;
+  const hashes = [];
+  for (const { opening, said } of owners) {
+    if (opening?.memory) hashes.push(opening.memory);
+    if (said?.hash) hashes.push(said.hash);
+  }
+  try {
+    return archive.messageTexts(hashes);
+  } catch {
+    return null;
+  }
+}
+
+function contentOf(archive, hash, texts) {
+  if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return null;
+  try {
+    const raw = texts ? texts.get(hash) : JSON.stringify(archive.getMessage(hash)?.message);
+    if (!raw || digest("sha256", raw, "hex") !== hash) return null;
+    const m = JSON.parse(raw);
+    if (m?.role === "user" && Array.isArray(m.content)) return m.content;
+  } catch {}
+  return null;
+}
+
+/** A turn's start words, with the effort mark restored as a mark. */
+export function readSaid(archive, ref, rows = null) {
+  const content = contentOf(archive, ref.hash, rows);
+  if (!content?.length || !Number.isInteger(ref.head) || ref.head < 0) return null;
+  const mark = content.find(isEffortMark);
+  const blocks = mark ? content.slice(0, -1) : content;
+  if ((mark && mark !== content.at(-1)) || ref.head > blocks.length || blocks.some(b => b?.type !== "text" || typeof b.text !== "string")) return null;
+  const texts = blocks.map(b => b.text);
+  return { head: texts.slice(0, ref.head), tail: texts.slice(ref.head), ...(mark ? { mark: effortMark(mark.effort, mark.top, mark.on) } : {}) };
+}
+
+const originOf = chain => chain.meta?.projectChange ?? chain.meta?.openingOrigin;
+const standing = b => b.kind === "briefing" || b.kind === "goal";
+
+/** @returns {Addition[] | null} */
+function additions(archive, chain, ref, texts = null) {
+  if (!ref) return [];
+  if (ref.v !== 1) return null;
+  if (!("memory" in ref)) return [];
+  const blocks = contentOf(archive, ref.memory, texts);
+  if (!blocks?.length || !blocks.every(b => typeof b?.text === "string" && b.text && typeof b.kind === "string")) return null;
+  // Match the memory exclusions of moveChain, including for a fork of a moved chat.
+  return ref.project === originOf(chain) ? blocks : blocks.filter(b => ["goal", "load", "tool", "recall"].includes(b.kind));
+}
+
+/** Weigh the same visible openings, without reading records that cannot carry a goal or briefing. */
+export function standingOf(archive, chain, owners) {
+  return owners.flatMap(({ opening }) => opening?.standing ? (additions(archive, chain, opening) || []).filter(standing) : []);
+}
+
+/**
+ * Keep only additions. The archive already holds the original message, the work, and the answer.
+ * @param {any} archive @param {any} chain @param {import("../sessions/compose.js").Composition} c
+ * @param {any} [continued] the opening of a turn continued from its work
+ * @param {Gap[]} [missing]
+ */
+export function openingsOf(archive, chain, c, continued, missing = []) {
+  const owners = c.openings.slice();
+  if (continued) owners.push({ at: c.body.messages.length - 1, turnId: continued.turnId, n: continued.n, opening: continued.meta?.opening, said: continued.meta?.said });
+  const messages = owners.map(o => {
+    const m = c.body.messages[o.at];
+    // Keep start lines out of the raw turns a separate summary writer reads.
+    if (m && (o.opening || o.said)) c.body.messages[o.at] = { ...m };
+    return c.body.messages[o.at];
+  });
+  /** @type {(Addition & { order: number })[]} */
+  const fresh = [];
+  return {
+    missing,
+    allow: /** @type {Set<string> | null} */ (new Set()),
+    restored: false,
+    said: 0,
+    before(order) {
+      const next = fresh.find(b => b.order > order);
+      return next ? memoryBlock(next.kind, next.text) : null;
+    },
+    add(kind, text, order) {
+      const i = fresh.findIndex(b => b.order > order);
+      fresh.splice(i < 0 ? fresh.length : i, 0, { kind, text, order });
+    },
+    keep(said) {
+      const content = fresh.map(({ kind, text }) => ({ kind, text }));
+      const saved = content.length ? archive.putMessage("user", { role: "user", content }) : null;
+      return { v: 1, ...(saved && { memory: saved.hash, project: originOf(chain) }), ...(content.some(standing) && { standing: true }), ...(said && { said: true }) };
+    },
+    /** @param {any} body @param {Set<string> | null} allow @param {Addition[]} placed */
+    restore(body, allow, placed) {
+      if (this.restored) return 0;
+      this.restored = true;
+      this.allow = allow;
+      const texts = bodies(archive, owners);
+      for (const [i, { at, n, opening, said }] of owners.entries()) {
+        const m = messages[i];
+        if (!opening && !said) continue;
+        // A local command can remove a pair of messages. Never give the attachment to its neighbour.
+        const pos = body.messages[at] === m ? at : body.messages.indexOf(m);
+        if (pos < 0 || m?.role !== "user") {
+          missing.push({ at, turn: n, part: "message" });
+          continue;
+        }
+        const copy = { ...m, content: Array.isArray(m.content) ? m.content.slice() : m.content };
+        const blocks = allow?.size === 0 ? [] : additions(archive, chain, opening, texts);
+        if (!blocks) missing.push({ at: pos, turn: n, part: "memory" });
+        else for (const b of blocks) {
+          if (allow && !allow.has(b.kind)) continue;
+          if (applyUserBlock({ messages: [copy] }, 0, b.text, b.kind)) placed.push(b);
+        }
+        if (said || opening?.said) {
+          const start = said && readSaid(archive, said, texts);
+          if (start) {
+            copy.content = withSaid(copy, start).content;
+            this.said++;
+          } else missing.push({ at: pos, turn: n, part: "start" });
+        }
+        // A resumed turn shares this message object. Its archive content array stays untouched.
+        m.content = copy.content;
+      }
+      return placed.length;
+    },
+  };
+}

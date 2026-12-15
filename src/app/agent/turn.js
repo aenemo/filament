@@ -40,7 +40,7 @@ import { waitedCommands } from "./commands.js";
 import { runHand, RESULT_BUDGET_BYTES, createSightingsKeeper, attendShells, takeShellExits, peekShellExits, tellShellExits, untellShellExits, changedSightings, peekSightings, forgetSighting, runningShellsOf, wakes, comeBackOf } from "../../adapters/tools/hands.js";
 import { staleNote } from "./stale.js";
 import { putSaidBack } from "./turn-said.js";
-import { effortMark, isEffortMark } from "../../core/effort-marks.js";
+import { readSaid } from "./openings.js";
 import { runWebHand, isWebTool } from "../../adapters/tools/web-hands.js";
 import { callRoom, contextWindowForModel, findRoute, findUpstream, outputCeiling } from "../../core/routing.js";
 import { sessionWindowFor } from "../../core/model-families.js";
@@ -163,11 +163,8 @@ function saidEntries(archive, chain, self) {
   /** @type {Map<number, import("./turn-said.js").Said>} */
   const said = new Map();
   for (const s of archive.saidOf(chain)) {
-    const m = archive.getMessage(s.hash)?.message;
-    if (!m || m._filament_truncated || !Array.isArray(m.content)) continue;
-    const texts = m.content.filter((/** @type {any} */ b) => !isEffortMark(b)).map((/** @type {any} */ b) => String(b?.text ?? ""));
-    const mark = m.content.find(isEffortMark);
-    said.set(s.n, { head: texts.slice(0, s.head), tail: texts.slice(s.head), ...(mark ? { mark: effortMark(mark.effort, mark.top, mark.on) } : {}) });
+    const saved = readSaid(archive, s);
+    if (saved) said.set(s.n, saved);
   }
   const turns = said.size && archive.turnPinsOf ? archive.turnPinsOf(chain).filter((/** @type {any} */ t) => t.id !== String(self ?? "")) : [];
   return { said, turns };
@@ -1510,14 +1507,17 @@ export function createAgentLoopTurn(deps) {
     // the provider cached — a chat with an open task graph wrote its whole history again every turn. Each on its own
     // turn's message (turn-said.js `turnsOf`), before anything is put on it; a fork's messages hold them already.
     const saidChain = !host && !forked && sessionChain && archiveOf?.saidOf && archiveOf?.getMessage ? sessionChain : null;
-    if (saidChain) {
+    const openings = memState?.sit?.openings;
+    let restored = openings?.said || 0;
+    if (!openings?.restored && saidChain) {
       // A turn that goes on after its failed try sends that try's message with what its start said on it, as the try
       // sent it: its own row is matched as an earlier turn's is, its message the newest person's (`own`).
       const kept = saidEntries(archiveOf, saidChain, goingOn ? null : memState?.prep?.turn);
       const back = putSaidBack(messages, kept.said, kept.turns, { own: !!goingOn });
       messages = back.messages;
-      if (back.put) (rec.changes ||= []).push(`agent: what earlier turns' starts said on ${back.put} of the person's messages went back on them — the history is the bytes the provider cached`);
+      restored = back.put;
     }
+    if (restored) (rec.changes ||= []).push(`agent: what earlier turns' starts said on ${restored} of the person's messages went back on them — the history is the bytes the provider cached`);
     /** What this turn's start says on its message, kept with the turn once its first request went out. @type {import("./turn-said.js").Said} */
     const said = { head: [], tail: [] };
     /**
@@ -1883,10 +1883,14 @@ export function createAgentLoopTurn(deps) {
     let saidKept = false;
     const keepSaid = () => {
       saidKept = true;
-      if (!keepsSaid || (!said.head.length && !said.tail.length && !said.mark)) return;
       try {
-        const stored = archiveOf.putMessage("user", { role: "user", content: [...[...said.head, ...said.tail].map((text) => ({ type: "text", text })), ...(said.mark ? [said.mark] : [])] });
-        archiveOf.mergeTurnMeta(memState.prep.turn, { said: { head: said.head.length, hash: stored.hash } });
+        if (!memState?.prep?.turn) return;
+        const hasStart = keepsSaid && !!(said.head.length || said.tail.length || said.mark);
+        const opening = openings?.restored && anew ? openings.keep(hasStart) : null;
+        if (!opening && !hasStart) return;
+        const stored = hasStart && archiveOf.putMessage("user", { role: "user", content: [...[...said.head, ...said.tail].map((text) => ({ type: "text", text })), ...(said.mark ? [said.mark] : [])] });
+        archiveOf.mergeTurnMeta(memState.prep.turn, { ...(opening && { opening }), ...(stored && { said: { head: said.head.length, hash: stored.hash } }) });
+        if (!stored) return;
         for (const f of onSaidKept) f();
       } catch (e) {
         (rec.changes ||= []).push(`agent: what the turn's start said on its message could not be kept (${e instanceof Error ? e.message : String(e)}) — the next turn sends the message without it`);
@@ -1913,6 +1917,11 @@ export function createAgentLoopTurn(deps) {
       // The round's own: the turn's profile moves only at a round's start, before the loop reads it (`takeSwitch`), so
       // the one standing now is the one this body was built on.
       turnUser = at;
+      for (const gap of openings?.missing.splice(0) || []) {
+        if (rec.historyGaps?.some(g => g.turn === gap.turn && g.part === gap.part && g.at === gap.at)) continue;
+        (rec.historyGaps ||= []).push(gap);
+        (rec.changes ||= []).push(`agent: could not restore ${gap.part} of turn ${gap.turn} at messages.${gap.at} from the archive`);
+      }
       const connection = config();
       const cacheTtlMs = ttlMsOf(lifetime(host ? doc : docNow() || doc, profile.model, connection));
       const sentOn = cacheTtlMs === profile.cacheTtlMs ? profile : Object.freeze({ ...profile, cacheTtlMs });
@@ -2568,10 +2577,7 @@ export function createAgentLoopTurn(deps) {
       // this turn that ended too, by its door's list of them. The main agent's letters the folded rounds opened that asked
       // no reply, by this turn's number, which recall brings their words back by — none still owed a reply, which the
       // list names. Dismiss is named only to an agent whose envelope takes it (`dismiss` below): a side agent's does not.
-      // The main agent heard the list as it stood then. The block stays in the turn's work, which every later request
-      // reads, filament_recall the reader's or not: its letters' lines name no tool, and the composer says it to a
-      // reader that has it (sessions/reattach.js `withLettersRecall`; the owner's of 11-09, D6) — this turn's own words
-      // are not yet there for recall to bring back.
+      // Render a letter's recall hint as the composer will for the same reader.
       reattach: (/** @type {{ files: string[], plan: { text: string, status: string }[] | null, graph: string | null, room?: number | null, letters?: { id: string, from: string, subject: string, turn?: number }[], skills?: string[] | null }} */ o) => {
         const open = openNow();
         openFor?.heard(shellOwner.session, openFor.keys(shellOwner.session));
@@ -2589,7 +2595,7 @@ export function createAgentLoopTurn(deps) {
           window: compact.usable || profile.window || ASSUMED_WINDOW,
           open: open.lines,
           dismiss: !!openFor,
-          recall: false,
+          recall: !wordsOnly,
         });
       },
       // Room in the whole chat (HarnessV4_Tasks C33): the session's own turn has its earlier turns give way by the
