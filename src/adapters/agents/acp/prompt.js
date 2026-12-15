@@ -362,11 +362,11 @@ export function told(conv, { userTurns, command, skipped = false }) {
  * @template {boolean | "after"} T  how the agent took them: `"after"`, after its turn's answer (HarnessV3-FailurePoints
  *   §7.2)
  * @param {{ seenUserTurns?: number | null, within?: { after: number, texts: string[] } }} conv @param {number} at
- * @param {(text: string, images: SteerImage[], by: "person" | "filament" | undefined, words: string, frames: string[]) => Promise<T>} send
- * @returns {(text: string, words?: string, images?: SteerImage[], by?: "person" | "filament", frames?: string[]) => Promise<T>}
+ * @param {(text: string, images: SteerImage[], by: "person" | "filament" | undefined, words: string, frames: string[], framesSent?: () => void) => Promise<T>} send
+ * @returns {(text: string, words?: string, images?: SteerImage[], by?: "person" | "filament", frames?: string[], framesSent?: () => void) => Promise<T>}
  */
-export const countTaken = (conv, at, send) => async (text, words = text, images = [], by = undefined, frames = []) => {
-  const took = await send(text, images, by, words, frames);
+export const countTaken = (conv, at, send) => async (text, words = text, images = [], by = undefined, frames = [], framesSent) => {
+  const took = await send(text, images, by, words, frames, framesSent);
   if (took) tookWithin(conv, at, words, images.length > 0);
   return took;
 };

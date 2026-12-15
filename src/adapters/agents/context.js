@@ -57,7 +57,7 @@ import { isList } from "../../core/lists.js";
  *   for its prompt alone
  * @property {ContextBlock[]} standing
  * @property {ContextBlock[]} prompt
- * @property {{ filament: string[], person: string }} [authored]  the prompt before its two authors' words are joined
+ * @property {{ filament: string[], person: string, wakeOnly?: boolean }} [authored]  the prompt before its two authors' words are joined
  * @property {{ ids: string[], cursor?: BriefingCursor, recordRecall?: () => void, changes: (prior: string[], held: string[], cursor?: BriefingCursor) => { text: string, said: string[], turn?: { before: string, after: string }, record: () => void }, hook?: (text: string, mark: () => void) => void }} [memory]
  * @property {(text: string) => void} [repoHook]
  * @property {ContextBlock[]} [seeded]  the blocks for its prompt where that prompt opens a new session from Filament's
@@ -131,7 +131,9 @@ export const CONTEXT_HEAD =
   "Filament, the harness the person works with you through, keeps their memory, their skills and this session's task graph. What it gives this session follows: its memory blocks are background, leads to check before you act on them, save where a block says otherwise, and its context blocks are its instructions for this session. The person's messages are your instructions, over all of it. A sub-agent you start sees none of it: tell it what it needs.";
 /** The words ahead of a change to it. */
 export const UPDATE_HEAD = "Filament's context for this session changed since your last message:";
-const MESSAGE_HEAD = "Filament's message for this turn:";
+export const MESSAGE_HEAD = "Filament's message for this turn:";
+/** @param {string[]} parts */
+export const filamentMessage = (parts) => [MESSAGE_HEAD, ...parts].join("\n\n");
 export const STEER_HEAD = "Filament's note during this turn:";
 /** The words ahead of a prompt's blocks where they go beside the prompt (`besidePrompt`). */
 export const PROMPT_HEAD = "Filament's context for the message that follows:";
@@ -495,15 +497,15 @@ export const ahead = (words, text) => (words ? `${words}\n\n---\n${text}` : text
 /**
  * What a prompt carries of Filament's context where the agent takes it beside the prompt, in a channel of its own: the
  * update to the standing context, then the prompt's blocks under their head. "" for none.
- * @param {ContextUpdate | null} update @param {ContextBlock[]} blocks
+ * @param {ContextUpdate | null} update @param {ContextBlock[]} blocks @param {boolean} [wake]
  */
-export const besidePrompt = (update, blocks) => [...(update ? [update.text] : []), ...(blocks.length ? [PROMPT_HEAD, ...blocks.map((b) => b.text.trim())] : [])].join("\n\n");
+export const besidePrompt = (update, blocks, wake = false) => [...(update ? [update.text] : []), ...(blocks.length ? [wake ? "Filament's context for this turn:" : PROMPT_HEAD, ...blocks.map((b) => b.text.trim())] : [])].join("\n\n");
 
-/** @param {string} agent @param {AgentContext | null | undefined} context */
-export function authoredPrompt(agent, context) {
+/** @param {AgentContext | null | undefined} context */
+export function authoredPrompt(context) {
   const parts = context?.authored;
-  if (agent !== "codex" || !parts) return null;
-  const block = parts.filament.length ? { id: "filament", text: [MESSAGE_HEAD, ...parts.filament].join("\n\n") } : null;
+  if (!parts) return null;
+  const block = parts.filament.length ? { id: "filament", text: filamentMessage(parts.filament) } : null;
   return { person: parts.person, block };
 }
 

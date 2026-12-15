@@ -4,6 +4,7 @@
 // reads for every other request. Stamped here, right after the record exists, because an `agent/<model>` turn is
 // answered by the agent stage and never reaches the view stage.
 import { composition } from "../../../core/fold.js";
+import { AUTHORS } from "../../../core/wire/flatten.js";
 
 /** @type {import("../context.js").Stage} */
 export async function composed(ctx) {
@@ -42,6 +43,8 @@ export const compactionStamp = (c) => ({ id: c.id ?? null, fromTurn: c.fromTurn,
  * @param {string} format
  */
 export function stampComposed(rec, c, body, format) {
+  if (c.authoredMessages && Array.isArray(body.messages) && body.messages.filter(m => m[AUTHORS]).length < c.authoredMessages)
+    (rec.priorChanges ||= []).push("compose: message authorship was lost before dispatch. Some Filament messages may be read as the person's words.");
   // Memory reports its actual goal and briefing in a separate row.
   const fixed = Number(c.fixedTokens) - (c.goalTokens || 0) - (c.briefingTokens || 0);
   rec.view = {

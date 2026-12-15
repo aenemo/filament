@@ -43,7 +43,31 @@ export const FILAMENT_HEAD = "Word from Filament, which runs this session and an
  * Who sent words that wait for a coding agent's next step: the person, or Filament — its own words, or another's it
  * relays (the agent that launched a sub-agent or planned its task), which say whose inside them.
  * @typedef {"person" | "filament"} SentBy
+ * @typedef {string | { by: SentBy, text: string }} PromptPart
+ * @typedef {{ by: SentBy, start: number, end: number }} AuthorSpan
  */
+
+/** Keep relay formatting in the transcript. Mark only the words to send through separate roles.
+ * @param {readonly PromptPart[]} parts
+ */
+export function mixedPrompt(parts) {
+  let text = "";
+  /** @type {AuthorSpan[]} */
+  const spans = [];
+  const filament = [];
+  const person = [];
+  for (const part of parts) {
+    if (typeof part === "string") text += part;
+    else {
+      const start = text.length;
+      text += part.text;
+      spans.push({ by: part.by, start, end: text.length });
+      (part.by === "person" ? person : filament).push(part.text);
+    }
+  }
+  return { text, spans, filament, person };
+}
+
 /** Whose words a part of a carry-on prompt is, said ahead of them. @param {SentBy} by */
 const carriedFrom = (by) => (by === "filament" ? "Filament sent this" : "The person sent this");
 /**
@@ -155,9 +179,13 @@ function splitCarryOn(text) {
   return at === text.length ? parts : null;
 }
 
+/** @param {string} head @param {number} count */
+export const relayHead = (head, count) =>
+  `${head} (${count} message${count === 1 ? "" : "s"}). Acknowledge what you heard in your next reply before acting on it:`;
+
 /**
  * The messages relayed under `head`, a line each, as one block: how many came, and that the agent acknowledges what it
  * heard in its next reply before acting on it. @param {string} head @param {readonly string[]} lines
  */
 export const relayedWords = (head, lines) =>
-  `${head} (${lines.length} message${lines.length === 1 ? "" : "s"}). Acknowledge what you heard in your next reply before acting on it:\n${lines.map((l) => `- ${l}`).join("\n")}`;
+  `${relayHead(head, lines.length)}\n${lines.map((l) => `- ${l}`).join("\n")}`;

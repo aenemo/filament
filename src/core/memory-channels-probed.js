@@ -28,3 +28,11 @@ export const MEMORY_CHANNELS = Object.freeze({
     }
   ]
 });
+
+/** @type {Readonly<Record<string, { emptyStart: boolean, blankSteer: boolean }>>} */
+export const CODEX_WAKES = Object.freeze({
+  "0.177.1": {
+    "emptyStart": true,
+    "blankSteer": true
+  }
+});

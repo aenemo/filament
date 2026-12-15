@@ -894,6 +894,7 @@ export const COMMANDS = [
       "filament chats show <id>           check an active chat’s project, folder and move receipt",
       "filament chats tools <id> [turn]   inspect saved tool outcomes in a turn (latest by default), without inputs or output",
       "filament chats context <id> [retry]  show the count after compaction, writer, calls and price, or let the same model try again at the next compaction",
+      "  In Codex a blank message or “Continue.” can wake the agent for a report. Request details explain any fallback to the user role.",
       "filament chats recovery <id>       check the latest interruption or continuation and its original agent",
       "filament chats projects            list registered projects by id, name and folder",
       "filament chats stop <id> [--force] stops the turn that runs there, as its Stop does (--force: Force stop)",

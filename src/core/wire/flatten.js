@@ -69,15 +69,21 @@ export const AUTHORS = Symbol("authors");
 /**
  * The author comes from the session, never from what a message says.
  * @param {any} content @param {boolean} own @param {PersonBlocks | Set<number> | null} [parts]
+ * @param {Map<number, import("../relay-words.js").AuthorSpan[]>} [spans]
  */
-export function authoredParts(content, own, parts = null) {
+export function authoredParts(content, own, parts = null, spans) {
   if (!own && !parts) return undefined;
   const blocks = Array.isArray(content) ? content : [content];
   const filament = [];
   const person = [];
   for (const [i, b] of blocks.entries()) {
     const theirs = parts instanceof Set ? !parts.has(i) : parts && i >= parts.start && i < parts.end;
-    if (!theirs) filament.push(stripReminders(textOf([b])).text);
+    const mixed = spans?.get(i);
+    if (mixed?.length && b.type === "text") {
+      const words = [];
+      for (const { by, start, end } of mixed) (by === "person" ? words : filament).push(b.text.slice(start, end));
+      if (words.length) person.push(words.join("\n\n"));
+    } else if (!theirs) filament.push(stripReminders(textOf([b])).text);
     else if (!(parts instanceof Set) && parts?.skip && b.type === "text") person.push(b.text.slice(parts.skip));
     else person.push(b);
   }

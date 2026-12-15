@@ -31,7 +31,7 @@ export function personBlocksOf(t) {
  * @typedef {{ n: number, turnId: number, shape: string, compacted: boolean, tokens: number, stubs: number, fallback?: string, adapted?: "translated" | "folded" }} TurnReport
  * @typedef {{ form: string, results: string, version: number, turns: TurnReport[], historyTokens: number,
  *   sentTokens: number, fixedTokens: number, goalTokens?: number, briefingTokens?: number, earlierTokens: number, totalTurns: number, underSummary: number, foldedTurns: number, rawTurns: number,
- *   stubs: number, deduped: number, pointers: number, thinkingStripped: number, adapterVersion: number,
+ *   authoredMessages?: number, stubs: number, deduped: number, pointers: number, thinkingStripped: number, adapterVersion: number,
  *   factor: number | null, contextRatio?: number, receipt?: import("../../core/tokens.js").ContextReceipt,
  *   head: { fromTurn: number, toTurn: number, kind: string } | null,
  *   overLine: boolean, needsCompaction: boolean, thinking: number | null,
@@ -64,7 +64,11 @@ const lettersSaid = (msgs, recall) =>
       changed = true;
       return { ...b, text };
     });
-    return changed ? { ...m, content } : m;
+    if (!changed) return m;
+    const authors = m[AUTHORS];
+    if (!authors) return { ...m, content };
+    const filament = authors.filament.map((/** @type {string} */ text) => withLettersRecall(text, recall));
+    return { ...m, content, [AUTHORS]: { ...authors, filament } };
   });
 
 /**
@@ -189,20 +193,28 @@ export async function compose(args) {
     // save LINE_MIN_TOKENS or more.
     let ids = 0;
     if (sends && results === "line") ({ messages: msgs, ids } = lineResults(msgs, { recall: args.recall !== false }));
-    // A fold of the loop's in the turn's work keeps its letters' lines without the recall words: said to a reader that
-    // has filament_recall (reattach.js `withLettersRecall`; the owner's of 11-09, D6).
-    msgs = lettersSaid(msgs, args.recall !== false);
+    // Author offsets refer to the archived text, before adding or removing letter recall instructions.
     if (sends && t.meta?.filamentWork?.length) {
+      msgs = msgs.slice();
       const marks = new Set(t.meta.filamentWork);
       let at = 0;
       for (let j = msgs.length - 1; j > 0; j--) {
         const m = msgs[j];
         if (m.role !== "user" || !Array.isArray(m.content)) continue;
         const own = new Set();
-        for (let k = m.content.length - 1; k >= 0; k--) if (m.content[k]?.type === "text" && marks.has(at++)) own.add(k);
-        if (own.size) msgs[j] = { ...m, [AUTHORS]: authoredParts(m.content, false, own) };
+        const spans = new Map();
+        for (let k = m.content.length - 1; k >= 0; k--) if (m.content[k]?.type === "text") {
+          if (marks.has(at)) {
+            own.add(k);
+            const authors = t.meta.workAuthors?.[at];
+            if (authors) spans.set(k, authors);
+          }
+          at++;
+        }
+        if (own.size) msgs[j] = { ...m, [AUTHORS]: authoredParts(m.content, false, own, spans) };
       }
     }
+    msgs = lettersSaid(msgs, args.recall !== false);
     return { ...r, messages: msgs, tokens: estBody({ messages: msgs }), ids };
   };
   // Each turn's work is opened from the archive and weighed here, tens of thousands of messages in a long chat: the
@@ -224,8 +236,8 @@ export async function compose(args) {
   const from = Number(head?.from_turn) || 1;
   const stands = head && fromN - 1 >= from ? { from, to: fromN - 1 } : null;
   const headMsgs = lead ? summaryHead(lead, withRecall(head?.attached, args.recall === false ? null : stands) || null) : [];
-  /** @param {any[]} msgs */
   for (const m of headMsgs) if (m.role === "user") Object.assign(m, { [AUTHORS]: authoredParts(m.content, true) });
+  /** @param {any[]} msgs */
   const bodyOf = (msgs) => {
     const list = [...headMsgs, ...msgs, newUser];
     return {
@@ -355,7 +367,9 @@ export async function compose(args) {
   if (thinkingStripped) notes.push(`${thinkingStripped} thinking block${thinkingStripped === 1 ? "" : "s"} of earlier turns left out (model.thinking.keepInHistory is off)`);
 
   const count = (k) => perTurn.filter((p) => p.shape === k).length;
+  const authoredMessages = body.messages.filter(m => m[AUTHORS]).length;
   const report = {
+    ...(authoredMessages ? { authoredMessages } : {}),
     form, results, version: VIEW_VERSION, adapterVersion: ADAPTER_VERSION, turns: perTurn, historyTokens, sentTokens: sent, fixedTokens: fixed,
     ...(goalTokens ? { goalTokens } : {}),
     ...(briefingTokens ? { briefingTokens } : {}),

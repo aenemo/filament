@@ -28,12 +28,18 @@ export function channelTable(captures) {
 
 export function channelSource() {
   const dir = new URL("../test/fixtures/agent-traits/", import.meta.url);
-  const table = channelTable(readdirSync(dir).filter(n => n.endsWith(".json")).sort().map(name => JSON.parse(readFileSync(new URL(name, dir), "utf8"))));
+  const captures = readdirSync(dir).filter(n => n.endsWith(".json")).sort().map(name => JSON.parse(readFileSync(new URL(name, dir), "utf8")));
+  const table = channelTable(captures);
+  const wakes = Object.fromEntries(captures.filter(c => c.agent === "codex" && c.traits["wake.emptyStart"]).map(({ version, traits }) =>
+    [version, { emptyStart: traits["wake.emptyStart"].value === true, blankSteer: traits["wake.blankSteer"]?.value === true }]));
   return `// @ts-check
 // From the compaction captures in test/fixtures/agent-traits via node scripts/parity-retention.mjs --write.
 // Before the agent reports a version (including Codex on first open), use its newest capture. Null means none qualified.
 /** @type {Readonly<Record<string, readonly { version: string, channel: "developer" | "prompt" | "hook" | "renew" | null }[]>>} */
 export const MEMORY_CHANNELS = Object.freeze(${JSON.stringify(table, null, 2)});
+
+/** @type {Readonly<Record<string, { emptyStart: boolean, blankSteer: boolean }>>} */
+export const CODEX_WAKES = Object.freeze(${JSON.stringify(wakes, null, 2)});
 `;
 }
 

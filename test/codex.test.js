@@ -883,6 +883,23 @@ describe("Codex's bridge against a fake app-server", () => {
     assert.equal(sent("cx-tools", "turn/start").at(-1).params.input[0].text, "u2");
   });
 
+  test("a refused developer archive seed reaches one start with the person's message and does not block the next", async () => {
+    const up = fake("cx-noarch", {}, { FAKE_CODEX_INJECT_FAIL: "1" });
+    /** @type {any} */ (bridge).archivedTranscript = () => ({ text: "User: apple\n\nAssistant: received", view: "chat", turns: 1, tokens: 9, dropped: 0 });
+    try {
+      const { out } = await send(up, "citrus", { conversationId: up.id, history: echoed("apple") });
+      assert.match(out.notes.join("\n"), /user role.*Codex refused.*invalid items/);
+      const first = sent(up.id, "turn/start")[0].params.input[0].text;
+      assert.equal(first.split("User: apple").length, 2);
+      assert.match(first, /Latest user message:\n\ncitrus$/);
+      await send(up, "next", { conversationId: up.id, history: echoed("apple", "citrus") });
+      assert.equal(sent(up.id, "thread/inject_items").length, 1);
+      assert.equal(sent(up.id, "turn/start")[1].params.input[0].text, "next");
+    } finally {
+      /** @type {any} */ (bridge).archivedTranscript = null;
+    }
+  });
+
   test("history Codex will not take as items goes in the prompt instead", async () => {
     const up = fake("cx-noinject", {}, { FAKE_CODEX_INJECT_FAIL: "1" });
     const b = await send(up, "now", { conversationId: "c-noinject", history: [{ role: "user", content: "before" }, { role: "assistant", content: "earlier answer" }] });
@@ -891,7 +908,7 @@ describe("Codex's bridge against a fake app-server", () => {
       "Earlier conversation (from another assistant; continue it, do not repeat it):\n\n### User\nbefore\n\n### Assistant\nearlier answer\n\n---\nLatest user message:\n\nnow",
     );
     assert.ok(
-      b.out.notes.includes("codex: seeded with the client's 2 earlier message(s) (no archived turns for this chat), in the prompt (Codex refused them as history: invalid items)"),
+      b.out.notes.includes("codex: seeded with the client's 2 earlier message(s) (no archived turns for this chat), in the user role (Codex refused them as history: invalid items)"),
       b.out.notes.join("\n"),
     );
   });

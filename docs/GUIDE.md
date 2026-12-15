@@ -3212,13 +3212,14 @@ each step. A request with tools of its own is never sent again: its tools are it
    briefing starts a new change list, even when some items did not fit. You can still ask about them.
    Copilot gets the current briefing again. Agents whose compaction behavior remains unmeasured keep Git status in
    their briefing and continue to rely on recall and briefing renewal for new memories.
-   Codex keeps your messages through compaction. Filament sends wake notices, reports and follow-up
-   instructions as developer messages. When only Filament has something to say, it can start a turn
-   with no user input. A notice during a running turn can leave an empty message in Codex.
-   When replaying older history, Filament preserves messages with no recorded author as yours.
-   If Codex compacts before reading the developer message,
-   Filament repeats that message during the same turn. An agent's own command (`/compact`) goes as you
-   typed it. The request's record says what the session was given.
+   Codex keeps your messages through compaction. Filament sends reports and follow-up instructions
+   as developer messages. Codex 0.177.1 can start a turn without user input. A notice while it works
+   can leave a blank message in Codex. On versions where empty input is unverified or refused, the
+   short prompt “Continue.” wakes the agent. After an early compaction Filament repeats the unread
+   notice. If the turn has ended, only the wake is due.
+   If Codex refuses history or a developer message, Filament includes the refused text in the user
+   prompt and records why in the request details. Older messages without an author are treated as
+   yours. An agent's own command (`/compact`) goes as you typed it.
 6. *Offers the memory tools* to the model: `filament_memory_search`, `_grep`, `_load`, `_sessions`, `_remember`,
    `_correct`, `_confirm`, `_close`, `_forget`, and `filament_recall`. When the model calls one, Filament runs it and asks the model again before anything reaches
    your client, up to a few rounds. Coding agents get the same tools through Filament's own MCP server — Claude Code

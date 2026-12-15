@@ -19,7 +19,7 @@ import { clientConversationId, chainRefOf } from "../core/conversation.js";
 import { estimateBodyTokens } from "../core/tokens.js";
 import { authoredParts, flattenMessages } from "../core/wire/flatten.js";
 import { ClientToolset, extractToolResults, isActionId } from "../adapters/agents/client-bridge.js";
-import { loopCalls, preToolDecision, preToolRewritten } from "../adapters/agents/turn-bridge.js";
+import { WAKE_IMAGES, loopCalls, preToolDecision, preToolRewritten } from "../adapters/agents/turn-bridge.js";
 import { upstreamServersOf } from "../adapters/agents/chat-servers.js";
 import { answeredByPerson, cardHandedOver, checkAnswer, keeperOf, lapsedAnswer, nobodyAnswer } from "../adapters/agents/asks.js";
 import { cardWaitMs, unansweredText } from "../core/card-wait.js";
@@ -83,7 +83,7 @@ import { agentTurnModel } from "./engine.js";
 import { sessionWindowFor } from "../core/model-families.js";
 import { REPORT_ASK, idleAtEndLine } from "../core/task-graph.js";
 import { routineActs } from "../core/routines.js";
-import { WATCHER, guideBlock, guideBlocks, heardBlock } from "../core/watchers.js";
+import { WATCHER, guideBlock, heardParts } from "../core/watchers.js";
 import { openingPictures, readJudge } from "./agent/attach.js";
 import { createLaunchTurn } from "./agent-launch.js";
 import { BACKGROUND_COMMAND, COMMANDS_HELD_MS, attendCommands, commandsStillRun } from "./agent/commands.js";
@@ -92,7 +92,7 @@ import { CODEX_PATCH, callRewritten, claudeCall, filamentCalls, filamentResult, 
 import { CODER_CHECKLIST_TOOL, CODER_TASKS_TOOL, CODER_UNPLANNED_LINE, changesWhatFailed, keepsAgentsMachine, launchKey, plainSleepSeconds, SLEEP_REFUSAL, SLEEP_REFUSAL_REASON, SLEEP_REFUSE_SECONDS, cardOffTools } from "./agent/tools.js";
 import { callsCardOff, cardOffWords } from "../core/tools-off.js";
 import { LATE_OBJECTION, objectedWords, objectionPictures } from "../core/refusal-words.js";
-import { FILAMENT, FILAMENT_HEAD, carryOnPrompt, relayedWords, whoseStop } from "../core/relay-words.js";
+import { FILAMENT, FILAMENT_HEAD, carryOnPrompt, mixedPrompt, relayedWords, whoseStop } from "../core/relay-words.js";
 import { OPEN_BLOCK, RECALL_AFTER, WAITS_AGAIN, bodyWithDismiss, withDismiss } from "./agent/still-open.js";
 import { READERS, compose, textOf, viaOf } from "./agent/checkpoint.js";
 import { createToolTails, cutWords, tailOf } from "./agent/tool-tail.js";
@@ -632,7 +632,8 @@ export function createAcpTurn(deps) {
       const row = own.compacted ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, model: modelId, compacted: own.compacted, blockAfter }) : null;
       if (own.left) memory.archive.mergeTurnMeta(at.turn, { ownCompaction: { by: agentName, left: own.left } });
       if (own.ends.length || own.commandEnds || own.filamentWork) memory.archive.mergeTurnMeta(at.turn, {
-        ...(own.filamentWork ? { filamentWork: own.filamentWork } : {}),
+        filamentWork: own.filamentWork,
+        workAuthors: own.workAuthors,
         ...(own.ends.length ? { keptMarks: own.ends } : {}),
         ...(own.commandEnds ? { commandEnds: own.commandEnds } : {}),
       });
@@ -1604,9 +1605,10 @@ export function createAcpTurn(deps) {
             /** @type {(v: void) => void} */
             let gone = () => {};
             atAgent.set(m.id, new Promise((r) => (gone = r)));
-            const took = await steer.send(words, m.text, [], host ? "filament" : "person", [LATE_OBJECTION, ...frames]).catch(() => /** @type {const} */ (false));
+            let framedNow = false;
+            const took = await steer.send(words, m.text, [], host ? "filament" : "person", [LATE_OBJECTION, ...frames], () => { framedNow = true; }).catch(() => /** @type {const} */ (false));
             gone();
-            void (!took ? told?.unsaid() : framed ? frameOwed() : told?.said());
+            void (!took && !framedNow ? told?.unsaid() : framed ? frameOwed() : told?.said());
             // One it refused goes as their next message, with those after it.
             if (!settled(mb, m, took, "live", [])) break;
             went++;
@@ -1664,8 +1666,8 @@ export function createAcpTurn(deps) {
      * block where its session runs Filament's (`how` "hook", `stopSaid`), else with the prompt its turn's end sends
      * ("prompt", `owed`), as the loop's next request would carry them. Each is marked as it goes: `heard` once it reached
      * the agent, `missed` where it did not, which leaves it to its next end.
-     * @typedef {{ text: string, filament: string[], person: string[] }} MixedPrompt
-     * @typedef {{ text: string, heard: () => void, missed: () => void, authors?: Omit<MixedPrompt, "text"> }} EndSaid
+     * @typedef {import("../core/relay-words.js").PromptPart[]} MixedPrompt
+     * @typedef {{ text: string, heard: () => void, missed: () => void, authors?: MixedPrompt }} EndSaid
      */
     /** How the record says they went. @param {"hook" | "prompt"} how */
     const endWith = (how) => (how === "hook" ? "with its Stop hook" : "with Filament's prompt as its turn ended");
@@ -1729,10 +1731,17 @@ export function createAcpTurn(deps) {
       // A sub-agent's agent hears whose they are, as it does while it works. The prompt carries what Filament says with
       // their words itself: its prompt ended, and nothing else goes with them now.
       const told = host ? null : noteBlocks(null);
-      const said = late.map((m) => (host ? workerNote(m) : `${LATE_OBJECTION} ${m.text}`)).join("\n\n");
+      /** @type {MixedPrompt} */
+      const parts = [];
+      for (const m of late) {
+        if (parts.length) parts.push("\n\n");
+        if (host) parts.push(workerNote(m));
+        else parts.push(parts.length ? LATE_OBJECTION : { by: "filament", text: LATE_OBJECTION }, " ", { by: "person", text: m.text });
+      }
+      if (told) parts.push("\n\n", { by: "filament", text: textOf(told.blocks) });
       return {
-        text: told ? `${said}\n\n${textOf(told.blocks)}` : said,
-        ...(!host ? { authors: { filament: [LATE_OBJECTION, ...(told ? [textOf(told.blocks)] : [])], person: late.map(m => m.text) } } : {}),
+        text: mixedPrompt(parts).text,
+        ...(!host ? { authors: parts } : {}),
         heard: () => {
           const took = late.filter((m) => mb.took(m));
           if (!took.length) return told?.unsaid();
@@ -4438,8 +4447,8 @@ export function createAcpTurn(deps) {
           // and a watcher's guidance, which its agent reads under the watcher's heading with how to weigh it.
           const guided = note.from === WATCHER;
           const by = host || note.from === FILAMENT || guided ? "filament" : "person";
-          // The person's words, followed by whose answers they overrule and which task of its own they came during, and how
-          // to take them up first, as the loop's are (checkpoint.js "note") — each marked said once the words went in.
+          // The frame says whose answers the person's words overrule (checkpoint.js "note"). Codex without hooks
+          // takes the frame as a developer item just before those words. Other agents read it after them.
           const told = by === "person" && !host ? noteBlocks(steer.at) : null;
           // Where its way in takes none of their words (`none`), the person's ride Filament's next tool answer to it, as
           // Filament's own do, relayed under whose they are as the loop's results relay them (`workerNote`) — so its
@@ -4480,13 +4489,14 @@ export function createAcpTurn(deps) {
             // answer to it goes in at that same step, after them, as Filament's — their frame with it (`byStep`): the step
             // comes first, and they are never ahead of the words.
             const along = steer.at === "next" && !interrupting && tailOnly(steer) ? tailWords : null;
-            const going = send(directWords, note.text, pictures, by, frames).catch(() => /** @type {const} */ (false));
+            let framedNow = false;
+            const going = send(directWords, note.text, pictures, by, frames, () => { framedNow = true; }).catch(() => /** @type {const} */ (false));
             if (along) {
               if (framed) frameOwed();
               along.byStep((text) => steer.send(text, text, [], "filament"));
             }
             return going.then((took) => {
-              if (!along || !framed) toldNow(took);
+              if (!along || !framed) toldNow(took || framedNow);
               return settled(mb, note, took, interrupting ? "interrupt" : steer.at, pictures);
             });
           };
@@ -4978,7 +4988,7 @@ export function createAcpTurn(deps) {
     /**
      * The words of the turn's next prompt, the change it follows from there taken as it goes (`takeSwitch`): the agent
      * hears what moved ahead of them, or, where the prompt before was cancelled for it, in their place (`owed`).
-     * @param {string | MixedPrompt} words
+     * @param {string | MixedPrompt} words @returns {string | MixedPrompt}
      */
     const followSwitch = (words) => {
       const o = switchOwed;
@@ -4998,7 +5008,7 @@ export function createAcpTurn(deps) {
       if (o.cancelled) return switchedInTurnLine(moved, true);
       if (!moved) return words;
       const line = switchedInTurnLine(moved, false);
-      return typeof words === "string" ? line + "\n\n" + words : { ...words, text: line + "\n\n" + words.text, filament: [line, ...words.filament] };
+      return typeof words === "string" ? line + "\n\n" + words : [{ by: "filament", text: line }, "\n\n", ...words];
     };
     /** The change last handed to a bridge that follows it at the agent's next step (`followHook`), and what it sends. */
     /** @type {{ s: import("./pipeline/context.js").TurnSwitchTo, side: { modelId: string, effort: string | null, windowName: string } } | null} */
@@ -5567,18 +5577,14 @@ export function createAcpTurn(deps) {
         if (texts.length || notes.length || items.length) {
           const guided = notes.filter((m) => m.from === WATCHER).length;
           (rec.priorChanges ||= []).push(`acp: ${agentName} woken in the same turn: ${[fromFilament(texts), notes.length > guided && `${notes.length - guided} of the developer's`, guided && `${guided} a watcher's guidance`, items.length && `${items.length} background item${items.length === 1 ? "" : "s"} (a come-back, a command's end, a watch's lines)`].filter(Boolean).join(" and ")}`);
-          // A sub-agent's agent hears whose each message is, as it does while it works.
-          const heardWords = notes.length ? [host ? notes.map(workerNote).join("\n\n") : heardBlock(notes)] : [];
           wakeWent = back ? () => back.heard(true, texts) : null;
           // The background items ahead of the door's, as its hook tells them (`hookSaid`).
           const blocks = [...(back ? [back.text] : []), ...items.map(x => x.text), ...texts];
-          const text = [...blocks, ...heardWords].join("\n\n");
-          if (host || !notes.length) return text;
-          return {
-            text,
-            filament: [...blocks, ...guideBlocks(notes), ...notes.filter(m => m.from === FILAMENT).map(m => m.text)],
-            person: notes.filter(m => m.from !== WATCHER && m.from !== FILAMENT).map(m => m.text),
-          };
+          if (host || !notes.length) return [...blocks, ...notes.map(workerNote)].join("\n\n");
+          /** @type {MixedPrompt} */
+          const parts = [];
+          for (const text of blocks) parts.push({ by: "filament", text }, "\n\n");
+          return [...parts, ...heardParts(notes)];
         }
         back?.keep();
         if (!owes) return null;
@@ -5623,6 +5629,8 @@ export function createAcpTurn(deps) {
         switchOwed.cancelled = false;
       }
       if (r?.stopReason !== "end_turn" && !r?.keptEnd) return null;
+      // The thread already holds the report. Start one more sample without adding the report again.
+      if (r.wakeOwed) return [];
       // What comes back after its compaction, where nothing took it yet, goes first with either prompt below, as with a
       // wake's: a prompt goes anyway, and the block would else wait for a turn after it — heard once that prompt reached
       // the agent (`wakeWent`).
@@ -5664,7 +5672,7 @@ export function createAcpTurn(deps) {
     /**
      * The prompt that keeps the agent's turn going with what its Stop hook's block would have said (`owed`), what comes
      * back after its compaction ahead of it where nothing took that yet: each heard once the prompt reached the agent.
-     * @param {EndSaid} said
+     * @param {EndSaid} said @returns {string | MixedPrompt}
      */
     const endPrompt = (said) => {
       const back = backNow(null, { prompt: true });
@@ -5672,8 +5680,8 @@ export function createAcpTurn(deps) {
         back?.heard("end", []);
         said.heard();
       };
-      const text = back ? back.text + "\n\n" + said.text : said.text;
-      return said.authors ? { text, filament: [...(back ? [back.text] : []), ...said.authors.filament], person: said.authors.person } : text;
+      if (!said.authors) return back ? back.text + "\n\n" + said.text : said.text;
+      return back ? [{ by: "filament", text: back.text }, "\n\n", ...said.authors] : said.authors;
     };
     /**
      * The reports of Filament's sub-agents into the agent's running turn as they land (AC6-4), where the agent takes
@@ -6500,13 +6508,17 @@ export function createAcpTurn(deps) {
           for (let owes = ownCycle ? null : await owed(result); owes; owes = await owed(result)) {
             // The change of the chat's model or effort the turn follows from here goes with it (`followSwitch`).
             const more = followSwitch(owes);
-            const { text: words, person, filament } = typeof more === "string" ? { text: more, person: [], filament: [more] } : more;
+            const { text: words, person, filament, spans } = typeof more === "string"
+              ? { text: more, person: [], filament: [more], spans: undefined }
+              : mixedPrompt(more);
             const soFar = run.agent?.archive() || { work: [], final: [] };
             const held = /** @type {import("../adapters/agents/turn-bridge.js").FollowNotes | null} */ (promptNotes);
             const input = held ? carryOnPrompt([{ text: words, by: "filament" }, ...held.sent]) : words;
-            const asked = followedBody(body, soFar, input, held?.images);
-            run.agent?.prompted(words, typeof more === "string" ? undefined : more);
+            const pictures = [...(result[WAKE_IMAGES] || []), ...(held?.images || [])];
+            const asked = followedBody(body, soFar, input, pictures);
+            run.agent?.prompted(words, spans);
             const next = await prompt(asked, ownTurnsOf(format, soFar), held ? { pictures: !!held.images.length } : undefined, {
+              ...(!words && !held ? { wakeOnly: true } : {}),
               filament: [...filament, ...(held?.sent || []).filter(m => m.by === "filament").map(m => m.text)].map(s => withDismiss(s, dismissOk)),
               person: [...person, ...(held?.sent || []).filter(m => m.by === "person").map(m => m.text)].join("\n\n"),
             });

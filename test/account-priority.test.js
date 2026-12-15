@@ -115,10 +115,11 @@ async function chat(t, scenario) {
         writeFileSync(join(home, "fake-auth.json"), JSON.stringify(i && scenario.metered ? { OPENAI_API_KEY: "fixture" } : { email: slug + "@example.com" }));
         const env = {
           FAKE_CODEX_SIGNED_OUT: "home",
+          FAKE_CODEX_VERSION: "0.177.1",
           ...(scenario.blocked && i ? { CODEX_HOME: home } : {}),
           FAKE_CODEX_SEEN: logs[i],
           ...(scenario.speed ? {
-            FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_THREAD_TIER: "priority",
+            FAKE_CODEX_THREAD_TIER: "priority",
             ...(!i || !scenario.noFast ? { FAKE_CODEX_TIERS: "1" } : {}),
             ...(i ? { FAKE_CODEX_CALLS: calls } : {}),
           } : {}),

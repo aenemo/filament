@@ -23,6 +23,16 @@ test("the pinned Claude Code adapter has its own cache lifetime capture", () => 
   });
 });
 
+test("the tested Codex reaches its model with an empty start and a blank steer", () => {
+  const { version } = ownTested().agents.codex;
+  const file = join(TRAITS_DIR, `codex@${version}.json`);
+  const { traits } = JSON.parse(readFileSync(file, "utf8"));
+  for (const name of ["wake.emptyStart", "wake.blankSteer"]) {
+    assert.equal(traits[name]?.probe, "retention", "Run node scripts/parity-probe.mjs codex --only retention --offline --write");
+    assert.equal(traits[name].value, true, name);
+  }
+});
+
 test("versions compare as numbers", () => {
   assert.ok(versionOrder("0.93.0", "0.110.0") < 0);
   assert.ok(versionOrder("1.5.15", "1.5.2") > 0);

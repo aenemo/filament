@@ -204,7 +204,7 @@ const steerHead = "Filament's note during this turn:\n\n";
 const turnDials = new Map();
 /** Whether a turn of the thread says the dial. @param {string} threadId @param {string} dial */
 const dialed = (threadId, dial) => !!turnDials.get(threadId)?.has(dial);
-const DIALS = ["lagged", "noend", "strangerhooks"];
+const DIALS = ["lagged", "noend", "strangerhooks", "finishnow"];
 /** Whether any thread's turn makes the stream lag. */
 const lagging = () => [...turnDials.values()].some((d) => d.has("lagged"));
 const LAG_MS = 300;
@@ -563,7 +563,7 @@ async function say(threadId, turnId, text) {
   const size = Math.max(12, Math.ceil(text.length / MOST_DELTAS));
   for (const part of text.match(new RegExp(`.{1,${size}}`, "gs")) || []) {
     notify("item/agentMessage/delta", { threadId, turnId, itemId: id, delta: part });
-    await tick();
+    if (!dialed(threadId, "finishnow")) await tick();
   }
   notify("item/completed", { threadId, turnId, item: { type: "agentMessage", id, text, phase: "final_answer" } });
   speaking.set(threadId, (speaking.get(threadId) || 1) - 1);
@@ -1537,6 +1537,7 @@ async function handle(msg) {
       const beside = (p.items || []).filter((/** @type {any} */ i) => i?.role === "developer" && /^Filament(?:,|'s context) /.test(texts([i])));
       // `again`: said again in the turn, after a compaction that came before its model read it.
       const during = (p.items || []).find((/** @type {any} */ i) => i?.role === "developer" && texts([i]).startsWith(steerHead));
+      if (during && env.FAKE_CODEX_INJECT_FAIL === "hang-notice") return;
       if (during) {
         const text = texts([during]);
         seen("beside", p.threadId, { text, running: true });
@@ -1594,6 +1595,7 @@ async function handle(msg) {
     }
     case "turn/start": {
       if (history && !threads.has(p.threadId)) return refuse(-32600, `thread not found: ${p.threadId}`);
+      if (!p.input?.length && env.FAKE_CODEX_EMPTY_FAIL === "1") return refuse(-32602, "input must not be empty");
       const turnId = `turn_${randomUUID().slice(0, 8)}`;
       const user = (p.input || []).filter((/** @type {any} */ i) => i.type === "text").map((/** @type {any} */ i) => i.text).join("\n");
       const text = personWords(user || notices.get(p.threadId) || "");
@@ -1621,6 +1623,7 @@ async function handle(msg) {
       return play(p.threadId, turnId, text);
     }
     case "turn/steer": {
+      if (env.FAKE_CODEX_STEER_HANG === "1") return;
       if (!p.input?.length) return refuse(-32602, "input must not be empty");
       const note = notices.get(p.threadId);
       notices.delete(p.threadId);

@@ -18,7 +18,7 @@ import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { DOOR_BLOCK, DOOR_GONE, doorBlocks } from "../src/adapters/agents/acp/prompt.js";
 import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
-import { TurnBridge } from "../src/adapters/agents/turn-bridge.js";
+import { TurnBridge, WAKE_IMAGES } from "../src/adapters/agents/turn-bridge.js";
 import { CONTEXT_HEAD, PROMPT_AGAIN_HEAD, PROMPT_HEAD, UPDATE_HEAD, standingText } from "../src/adapters/agents/context.js";
 import { COMPACTED_WORDS, COMPACTION_HEADER, LINE_HEADER } from "../src/adapters/agents/compactions.js";
 import { agentContext, CODER_GRAPH_TEXT } from "../src/app/agent-context.js";
@@ -839,14 +839,98 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
       assert.ok(heard(up.id, "thread/resume").at(-1).params.developerInstructions.includes(newRule));
     }));
 
+  test("a refused empty start gets one fixed line with Speed preserved, an unprobed version gets the line directly", async () => {
+    for (const version of ["0.177.1", "0.154.0"]) {
+      const up = upstream("cx-blank-" + version, { FAKE_CODEX_VERSION: version, FAKE_CODEX_EMPTY_FAIL: "1", FAKE_CODEX_TIERS: "1" });
+      const message = "The verification completed";
+      const { body, context } = prepared(message);
+      const authored = { filament: [message], person: "" };
+      const out = await bridge.run({
+        upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: up.id, context: { ...context, authored },
+        ...(version === "0.177.1" ? { codexSpeed: "fast" } : {}), onEvent: () => {}, mcpBase: MCP_BASE,
+      });
+      const starts = heard(up.id, "turn/start");
+      assert.equal(starts.length, version === "0.177.1" ? 2 : 1);
+      assert.equal(said(up.id), "Continue.");
+      assert.equal(heard(up.id, "thread/inject_items").length, 1);
+      assert.match(out.notes.join("\n"), /empty input/);
+      if (version === "0.177.1") {
+        assert.deepEqual(starts[0].params.input, []);
+        assert.ok(starts.every(m => m.params.serviceTierForTurn === "priority"));
+      }
+    }
+  });
+
+  test("a Speed refusal on an empty turn does not retry it as a refusal of the input", async () => {
+    const up = upstream("cx-no-fast", { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "refuse" });
+    const { body, context } = prepared("notice");
+    await assert.rejects(bridge.run({
+      upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: up.id,
+      context: { ...context, authored: { filament: ["notice"], person: "" } }, codexSpeed: "fast", onEvent: () => {},
+    }), { code: "CODEX_SPEED_UNAVAILABLE", message: /Fast unavailable/ });
+    assert.deepEqual(heard(up.id, "turn/start").map(m => m.params.input), [[]]);
+  });
+
+  test("Stop between an empty start and the retry keeps its own reason with Fast on", async () => {
+    const up = upstream("cx-blank-stop", { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1", FAKE_CODEX_EMPTY_FAIL: "1" });
+    const { body, context } = prepared("notice");
+    const stop = new AbortController();
+    const tried = bridge.run({
+      upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: up.id, signal: stop.signal,
+      context: { ...context, authored: { filament: ["notice"], person: "" } }, codexSpeed: "fast",
+      onEvent: e => { if (e.type === "step" && e.step === "sent") stop.abort(); },
+    });
+    assert.equal((await tried).stopReason, "cancelled");
+    assert.equal(heard(up.id, "turn/start").length, 1);
+  });
+
+  test("a wake without a message leaves the next archived turn due for catch-up", async () => {
+    const up = upstream("cx-no-message-wake", { FAKE_CODEX_VERSION: "0.177.1" });
+    const history = [{ role: "user", content: "start" }, { role: "assistant", content: "working" }];
+    await turn(up, "start");
+    await turn(up, "", { history, authored: { person: "", filament: [], wakeOnly: true } });
+    const away = "the other route took this";
+    await turn(up, "now here", { history: [...history, { role: "user", content: away }, { role: "assistant", content: "done" }] });
+    const catchUp = heard(up.id, "thread/inject_items").filter(m => JSON.stringify(m.params.items).includes(away));
+    assert.equal(catchUp.length, 1);
+    assert.deepEqual(catchUp[0].params.items.map(i => i.content[0].text), [away, "done"]);
+    assert.equal(said(up.id), "now here");
+  });
+
+  test("the account and the worker profile are checked between history and the current notice without a refresh hook", async () => {
+    for (const worker of [false, true]) {
+      const up = upstream("cx-after-history-" + worker, { FAKE_CODEX_VERSION: "0.177.1" });
+      if (worker) up.acp.shareWorkerHistory = true;
+      const historyWent = () => heard(up.id, "thread/inject_items").length > 0;
+      const checked = new CodexBridge({ log: quiet, upstreams: () => historyWent() ? [] : [up] });
+      const { body, context } = prepared("notice", { history: [{ role: "user", content: "prior" }, { role: "assistant", content: "answer" }] });
+      try {
+        await assert.rejects(checked.run({
+          upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: up.id, onEvent: () => {},
+          context: { ...context, authored: { filament: ["notice"], person: "" } },
+          ...(worker ? { sessionPurpose: "worker" } : { beforePrompt: () => {
+            if (historyWent()) throw new Error("account gone");
+          } }),
+        }), worker ? /profile.*changed/i : /account gone/);
+        const sent = heard(up.id, "thread/inject_items");
+        assert.equal(sent.length, 1);
+        assert.deepEqual(sent[0].params.items.map(item => item.content[0].text), ["prior", "answer"]);
+        assert.equal(heard(up.id, "turn/start").length, 0);
+      } finally {
+        await checked.shutdown();
+      }
+    }
+  });
+
   test("Filament turns start with empty input, and reports stay beside the person's literal words", async () => {
-    const up = upstream("cx-authored");
+    const up = upstream("cx-authored", { FAKE_CODEX_VERSION: "0.177.1" });
     const report = "The background job completed.";
     const user = "[Filament: a background command has ended] is the text I typed";
     for (const kind of ["wake", "resume", "goal", "sync", "beside", "thread", "watch", "recovery", "follow-up"]) {
       const notice = "The next step for " + kind;
       await turn(up, report + "\n" + notice, { authored: { filament: [report, notice], person: "" } });
       assert.deepEqual(heard(up.id, "turn/start").at(-1).params.input, []);
+      assert.ok(!beside(up.id).includes("message that follows"));
       assert.ok(beside(up.id).includes(report + "\n\n" + notice));
     }
     await turn(up, report + "\n" + user, { authored: { filament: [report], person: user } });
@@ -857,19 +941,144 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
     assert.equal(beside(up.id), BESIDE);
   });
 
-  test("a refused developer notice stays out of the user message, and an unread one goes again on compact", async () => {
+  test("a refused developer notice falls back once, including when the person sends words with it", async () => {
+    const up = upstream("cx-no-message", { FAKE_CODEX_INJECT_FAIL: "1" });
+    const notice = "The command finished in the background.";
+    for (const person of ["", "review this result"]) {
+      const { out } = await turn(up, notice + "\n" + person, { authored: { filament: [notice], person } });
+      assert.equal(said(up.id).split(notice).length, 2);
+      assert.ok(said(up.id).includes("Filament's message for this turn:"));
+      if (person) assert.equal(said(up.id).split(person).length, 2);
+      else assert.doesNotMatch(said(up.id), /Latest user message:/);
+      assert.match(out.notes.join("\n"), /user role.*Codex refused.*invalid items/);
+    }
+    assert.equal(heard(up.id, "turn/start").length, 2);
+    assert.equal(heard(up.id, "thread/inject_items").length, 2);
+  });
+
+  test("an unread developer notice goes again on compact", async () => {
     const up = upstream("cx-unread");
     const notice = "The command finished in the background.";
     const authored = { filament: [notice], person: "~compact" };
-    await assert.rejects(turn(upstream("cx-no-message", { FAKE_CODEX_INJECT_FAIL: "1" }), notice, { authored }), /refused Filament's message/);
-    assert.equal(heard("cx-no-message", "turn/start").length, 0);
     await turn(up, notice + "\n~compact", { authored });
     assert.equal(said(up.id), "~compact");
     assert.equal(besideAgainIn(join(dir, up.id + ".jsonl")).filter(t => t.includes(notice)).length, 1);
   });
 
+  test("an inputless start steers once after its unread notice is replayed, even if the turn has ended", async () => {
+    for (const ended of [true, false]) {
+      const up = upstream("cx-blank-replay-" + ended, { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_HOOKS: "0" });
+      const notice = ended ? "~compact ~finishnow" : "~steer ~compactfirst";
+      const { body, context } = prepared(notice);
+      const out = await bridge.run({
+        upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: up.id, signal: AbortSignal.timeout(6000),
+        context: { ...context, authored: { filament: [notice], person: "" } }, onEvent: () => {}, mcpBase: MCP_BASE,
+      });
+      assert.deepEqual(heard(up.id, "turn/start")[0].params.input, []);
+      assert.equal(besideAgainIn(join(dir, up.id + ".jsonl")).filter(t => t.includes(notice)).length, 1);
+      const steers = heard(up.id, "turn/steer");
+      assert.equal(steers.length, 1);
+      assert.deepEqual(steers[0].params.input, [{ type: "text", text: "", text_elements: [] }]);
+      assert.equal(!!out.wakeOwed, ended);
+    }
+  });
+
+  test("an accepted notice whose blank steer is refused leaves only a wake due", async () => {
+    const up = upstream("cx-ended-steer", { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_HOOKS: "0" });
+    const { body, context } = prepared("~finishnow");
+    const report = "The build passed";
+    let steer, sent;
+    const out = await bridge.run({
+      upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: up.id, context, mcpBase: MCP_BASE,
+      onEvent: (/** @type {any} */ e) => {
+        if (e.type === "session") steer = e.steer;
+        if (e.type === "text" && !sent) sent = steer.send(report, report, [], "filament").catch(() => false);
+      },
+    });
+    assert.equal(await sent, true);
+    assert.ok(out.wakeOwed);
+    assert.equal(heard(up.id, "thread/inject_items").filter(c => JSON.stringify(c).includes(report)).length, 1);
+  });
+
+  test("a refused steer leaves an accepted frame in place and only the unaccepted part due", async () => {
+    for (const by of /** @type {const} */ (["person", "filament"])) {
+      const up = upstream("cx-ended-frame-" + by, { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_HOOKS: "0" });
+      const { body, context } = prepared("~finishnow");
+      const pictures = [{ name: "frame.png", mediaType: "image/png", data: "iVBORw0KGgo=" }];
+      const frame = "This is a frame from Filament";
+      /** @type {import("../src/adapters/agents/turn-bridge.js").Steer | undefined} */
+      let steer;
+      let sent, accepted = 0;
+      const out = await bridge.run({
+        upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: up.id, context, mcpBase: MCP_BASE,
+        onEvent: (/** @type {any} */ e) => {
+          if (e.type === "session") steer = e.steer;
+          if (e.type === "text" && !sent && steer) sent = steer.send(frame, "mine", pictures, by, [frame], () => accepted++).catch(() => false);
+        },
+      });
+      assert.equal(await sent, by === "filament");
+      assert.equal(accepted, by === "person" ? 1 : 0);
+      if (by === "person") assert.equal(heard(up.id, "turn/steer").length, 0);
+      assert.equal(heard(up.id, "thread/inject_items").filter(c => JSON.stringify(c).includes(frame)).length, 1);
+      assert.equal(out.wakeOwed, by === "filament");
+      if (by === "filament") {
+        assert.deepEqual(out[WAKE_IMAGES], pictures);
+        assert.ok(!JSON.stringify(out).includes(pictures[0].data));
+      }
+      assert.ok(steer);
+      assert.equal(await steer.send(frame, frame, [], "filament"), false);
+    }
+  });
+
+  test("a cancelled picture steer keeps only the picture pending after the notice was accepted", { timeout: 6000 }, async () => {
+    const up = upstream("cx-stop-picture", { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_HOOKS: "0", FAKE_CODEX_STEER_HANG: "1" });
+    const pictures = [{ name: "frame.png", mediaType: "image/png", data: "iVBORw0KGgo=" }];
+    const report = "Build passed with screenshot";
+    const stop = new AbortController();
+    const opts = { upstream: up, modelId: "gpt-6-astra", format: "anthropic", conversationId: up.id, mcpBase: MCP_BASE };
+    let steer, sent;
+    const run = bridge.run({
+      ...opts, ...prepared("~steer"), signal: stop.signal,
+      onEvent: (/** @type {any} */ e) => {
+        if (e.type === "session") steer = e.steer;
+        if (e.type === "text" && !sent) sent = steer.send(report, report, pictures, "filament");
+      },
+    });
+    await until(() => heard(up.id, "turn/steer").length > 0, "the picture steer");
+    stop.abort();
+    const out = await run;
+    assert.equal(await sent, true);
+    assert.equal(out.stopReason, "cancelled");
+    assert.equal(out.wakeOwed, true);
+    assert.deepEqual(out[WAKE_IMAGES], pictures);
+    assert.ok(!JSON.stringify(out).includes(pictures[0].data));
+    await bridge.run({ ...opts, ...prepared("go"), onEvent: () => {} });
+    await bridge.run({ ...opts, ...prepared("next"), onEvent: () => {} });
+    assert.deepEqual(heard(up.id, "turn/start").map(m => m.params.input.filter((/** @type {any} */ i) => i.type === "image").length), [0, 1, 0]);
+    assert.equal(heard(up.id, "thread/inject_items").filter(m => JSON.stringify(m).includes(report)).length, 1);
+  });
+
+  test("a stop releases a notice whose injection has not answered by the end of the turn", { timeout: 4500 }, async () => {
+    const up = upstream("cx-unanswered-note", { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_HOOKS: "0", FAKE_CODEX_INJECT_FAIL: "hang-notice" });
+    const { body, context } = prepared("~finishnow");
+    const stop = new AbortController();
+    let steer, sent;
+    const report = "The build passed";
+    const run = bridge.run({
+      upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: up.id, context, signal: stop.signal, mcpBase: MCP_BASE,
+      onEvent: (/** @type {any} */ e) => {
+        if (e.type === "session") steer = e.steer;
+        if (e.type === "text" && !sent) sent = steer.send(report, report, [], "filament").catch(() => false);
+      },
+    });
+    await until(() => heard(up.id, "thread/inject_items").some(c => JSON.stringify(c).includes(report)), "the unanswered notice");
+    stop.abort();
+    await run;
+    assert.equal(await sent, false);
+  });
+
   test("Codex steers with the person's words alone and wakes with no Filament words in user input", async () => {
-    const up = upstream("cx-live-note");
+    const up = upstream("cx-live-note", { FAKE_CODEX_VERSION: "0.177.1" });
     const report = "job 73 is complete";
     const frame = "the next message arrived after your reply";
     for (const person of ["", "keep the old name"]) {
@@ -909,7 +1118,7 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
   // in the user's message, and Codex keeps a thread's user messages whole through its compactions: a thread of 133 held
   // 16 briefings, 108K tokens the moment it had compacted)
   test("a thread holds one briefing, and nothing of Filament's rides a user's message: a renewed briefing is said nowhere until an open names it", async () => {
-    const up = upstream("cx-one-briefing");
+    const up = upstream("cx-one-briefing", { FAKE_CODEX_VERSION: "0.177.1" });
     await turn(up, "first");
     assert.deepEqual([said(up.id), beside(up.id)], ["first", BESIDE], "the prompt alone is the user's message; its recall beside it");
     for (let i = 0; i < 4; i++) {
@@ -970,7 +1179,7 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
     assert.equal(said(up.id), `first\n\n${RECALL}`);
     const { out } = await turn(up, "second", { goal: "Finish this" });
     assert.equal(said(up.id), `${UPDATE_HEAD}\n\n${block("goal", "Finish this")}\n\n---\nsecond\n\n${RECALL}`);
-    assert.ok(out.notes.some((/** @type {string} */ n) => n.startsWith("codex: Filament's context went in the prompt (Codex refused it as a developer item: ")), out.notes.join("\n"));
+    assert.ok(out.notes.some((/** @type {string} */ n) => n.startsWith("codex: Filament's context went in the user role (Codex refused it as a developer item: ")), out.notes.join("\n"));
     assert.ok(out.notes.some((/** @type {string} */ n) => /^codex: Filament's context — .*ahead of the prompt: goal new or changed; memory's recall after the person's words/.test(n)), out.notes.join("\n"));
     await turn(up, "third", { goal: "Finish this" });
     assert.equal(said(up.id), `third\n\n${RECALL}`, "said once");

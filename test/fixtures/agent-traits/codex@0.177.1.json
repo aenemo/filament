@@ -44,6 +44,18 @@
       },
       "probe": "retention",
       "at": "2026-12-15"
+    },
+    "wake.emptyStart": {
+      "value": true,
+      "probe": "retention",
+      "seen": "A developer item reached the provider with turn/start input [].",
+      "at": "2026-12-15"
+    },
+    "wake.blankSteer": {
+      "value": true,
+      "probe": "retention",
+      "seen": "A second developer item arrived on the next sample after turn/steer with one empty text item.",
+      "at": "2026-12-15"
     }
   },
   "partial": true

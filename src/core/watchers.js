@@ -16,7 +16,7 @@ import { shortHash } from "./hash.js";
 import { secretFileOf } from "./secret-files.js";
 import { namedText } from "./space.js";
 import { clip } from "./text.js";
-import { STEERING_HEAD, relayedWords } from "./relay-words.js";
+import { FILAMENT, STEERING_HEAD, mixedPrompt, relayHead } from "./relay-words.js";
 
 export const WAKES = Object.freeze(/** @type {const} */ (["new", "chat", "you"]));
 /**
@@ -1157,11 +1157,23 @@ export function guideBlocks(notes) {
  * prompt (app/acp-turn.js).
  * @param {readonly { text: string, from?: string, title?: string }[]} notes
  */
-export const heardBlock = (notes) => {
+export const heardParts = (notes) => {
   const typed = notes.filter((m) => m.from !== WATCHER);
-  const theirs = typed.length ? [relayedWords(STEERING_HEAD, typed.map((m) => m.text))] : [];
-  return [...theirs, ...guideBlocks(notes)].join("\n\n");
+  /** @type {import("./relay-words.js").PromptPart[]} */
+  const parts = [];
+  if (typed.length) {
+    parts.push(relayHead(STEERING_HEAD, typed.length));
+    for (const m of typed) parts.push("\n- ", { by: m.from === FILAMENT ? "filament" : "person", text: m.text });
+  }
+  for (const text of guideBlocks(notes)) {
+    if (parts.length) parts.push("\n\n");
+    parts.push({ by: "filament", text });
+  }
+  return parts;
 };
+
+/** @param {Parameters<typeof heardParts>[0]} notes */
+export const heardBlock = (notes) => mixedPrompt(heardParts(notes)).text;
 
 /**
  * The most a watcher wakes in an hour — a run, or a turn in the chat it wakes —, counted in wake-ups, never in money:

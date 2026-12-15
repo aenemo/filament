@@ -1122,6 +1122,36 @@ describe("the person's words the agent took into its running turn (HarnessV3-ACP
     assert.ok(!JSON.stringify(work).includes("filamentWork"));
   });
 
+  test("a wake with no message starts a fresh round without adding a user turn", async () => {
+    const t = make();
+    t.run.take({ type: "text", text: "Before" });
+    t.run.prompted("", []);
+    t.run.take({ type: "text", text: "After" });
+    await t.run.close({ status: "done" });
+    assert.deepEqual(t.of("round-text").map(e => [e.round, e.text]), [[1, "Before"], [2, "After"]]);
+    assert.equal(t.of("turn-state").filter(e => e.woke).length, 1);
+    assert.deepEqual(t.run.archive().work.map(said), ["assistant:Before"]);
+  });
+
+  test("the archive keeps a mixed prompt exactly as sent with the authors marked over it", async () => {
+    const t = make();
+    const words = "late one\n\nlate two\n\nframe";
+    /** @type {import("../src/core/relay-words.js").AuthorSpan[]} */
+    const spans = [
+      { by: "filament", start: 0, end: 4 }, { by: "person", start: 5, end: 8 },
+      { by: "person", start: 15, end: 18 }, { by: "filament", start: 20, end: 25 },
+    ];
+    t.run.take({ type: "text", text: "Done.", itemId: "i1" });
+    t.run.prompted(words, spans);
+    t.run.steered("after");
+    t.run.take({ type: "text", text: "Again.", itemId: "i2" });
+    await t.run.close({ status: "done" });
+    const { work, filamentWork, workAuthors } = t.run.archive();
+    assert.deepEqual(work.map(said), ["assistant:Done.", "user:" + words + "|after"]);
+    assert.deepEqual(filamentWork, [1]);
+    assert.deepEqual(workAuthors, { 1: spans });
+  });
+
   test("taken before the agent said anything, they come first; after a round's calls, with their results", async () => {
     const t = make();
     t.run.steered("short answers please");

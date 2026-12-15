@@ -14,7 +14,8 @@ description: Load it when the person asks what Filament remembers, why it did or
    briefing unless standing items or the dossier version changed. Git status goes with the first message at the start
    and after compaction. A coding agent holds one briefing until its instructions are replaced.
    Codex retains your messages through compaction. Filament sends reports, wake notices and follow-up
-   instructions as developer messages. A notice sent while Codex works can leave an empty user message.
+   instructions as developer messages. A wake can leave a blank message or “Continue.” in Codex.
+   If Codex refuses history or a developer item, the request record explains why it went in the user prompt.
    Other open chats in scope get new rules and claims once, about 300 tokens per turn beside recall.
    Your rules come first. After compaction, changes since the current briefing come again.
    A renewed briefing starts a new list. Recall can still find items that did not fit.

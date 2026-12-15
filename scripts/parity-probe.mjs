@@ -328,7 +328,7 @@ const probeServer = (called) => ({ name: "probe", command: process.execPath, arg
  * @typedef {{ cwd: string, meta?: any, mcpServers?: any[], onPermission?: (p: any) => Answer | Promise<Answer>, onUpdate?: (u: any) => void,
  *   home?: string, thread?: Record<string, unknown>, hooked?: boolean, args?: string[], env?: Record<string, string>, unset?: string[], auth?: string,
  *   params?: Record<string, unknown>, promptMs?: number, base?: string }} OpenOptions
- * @typedef {{ init: any, model: string, offered?: string[], asked: string[], prompt: (text: string) => Promise<any>, said: () => string, close: () => Promise<unknown>,
+ * @typedef {{ init: any, model: string, offered?: string[], asked: string[], prompt: (text: string, emptyInput?: boolean) => Promise<any>, said: () => string, close: () => Promise<unknown>,
  *   proc?: AcpProcess | CodexProcess, sessionId?: string, threadId?: string, hookTrust?: import("../src/adapters/agents/codex/hooks.js").HookTrust | { why: string },
  *   modes?: { opened: string | null, now: string | null } }} Session  `modes`: an ACP session's, the mode it opened in and the one it runs in
  */
@@ -425,15 +425,21 @@ async function openCodex(agent, { cwd, onPermission = () => ALLOW, onUpdate, hom
     asked,
     hookTrust,
     threadId,
-    async prompt(text) {
-      const input = [{ type: "text", text, text_elements: [] }];
+    async prompt(text, emptyInput = false) {
+      const input = emptyInput ? [] : [{ type: "text", text, text_elements: [] }];
       if (turnId) return proc.request("turn/steer", { threadId, input, expectedTurnId: turnId }, 60_000);
+      /** @type {ReturnType<typeof setTimeout> | undefined} */
+      let timer;
       const done = new Promise((resolve, reject) => {
         finished = () => resolve(null);
-        setTimeout(() => reject(new Error("the turn did not complete")), promptMs);
+        timer = setTimeout(() => reject(new Error("the turn did not complete")), promptMs);
       });
-      await proc.request("turn/start", { threadId, input }, 60_000);
-      return done;
+      try {
+        await Promise.all([proc.request("turn/start", { threadId, input }, 60_000), done]);
+      } finally {
+        clearTimeout(timer);
+        finished = null;
+      }
     },
     said: () => texts.join(""),
     close: () => ended(proc),
@@ -7346,6 +7352,8 @@ async function retentionProbe(id, { following = 0, largeTools = false, ends = fa
     return "extra request " + i + " " + "x".repeat(size);
   }) : [];
   const results = largeTools ? later.map((_, i) => ("tool-data-" + i + "\n").repeat(1150)) : [];
+  /** @type {(() => Promise<void>) | undefined} */
+  let duringWake;
   try {
     if (id === "claude-code") {
       stand = await claudeStandIn((body, n) => n === 1
@@ -7358,7 +7366,8 @@ async function retentionProbe(id, { following = 0, largeTools = false, ends = fa
       await session.prompt(prompt);
       await session.prompt("/compact");
     } else if (id === "codex") {
-      stand = await modelStandIn((body, n) => {
+      stand = await modelStandIn(async (body, n) => {
+        if (duringWake) await duringWake();
         if (compacting) return [standInSays(channelMarks.summary, n)];
         if (n === 1) return [standInCommand(body, n, process.platform === "win32" ? "Get-Content sample.txt" : "cat sample.txt")];
         return [standInSays("done", n)];
@@ -7447,7 +7456,33 @@ async function retentionProbe(id, { following = 0, largeTools = false, ends = fa
     const history = earlier.length ? retainedPrompts(stand.requests, [...earlier, prompt, ...later]) : null;
     const input = ends ? JSON.stringify(stand.requests.at(-1).input) : "";
     const stretches = ends ? { first: input.match(/P{10,}/)?.[0].length || 0, last: input.match(/T{10,}/)?.[0].length || 0 } : null;
-    return { version, model: session.model, value, history, stretches, extraToolChars: results.join("").length };
+    let wake;
+    if (id === "codex") {
+      const { proc, threadId, prompt } = session;
+      if (!proc || !threadId) throw new Error("Codex did not open a thread");
+      const inject = (text) => proc.request("thread/inject_items", { threadId, items: [{ type: "message", role: "developer", content: [{ type: "input_text", text }] }] }, timeout);
+      const first = stand.requests.length;
+      const start = "PROBE-WAKE-416C", steer = "PROBE-STEER-29CD";
+      await inject(start);
+      // Hold the first response until the blank steer is accepted. Check both samples at the provider.
+      let steered = false;
+      duringWake = async () => {
+        duringWake = undefined;
+        await inject(steer);
+        await prompt("");
+        steered = true;
+      };
+      let started = true;
+      try { await prompt("", true); }
+      catch (/** @type {any} */ e) {
+        if (typeof e.code !== "number") throw e;
+        started = false;
+        await prompt("Continue.");
+      }
+      const arrived = (n, mark) => stand.requests[first + n]?.input?.some((m) => m.role === "developer" && JSON.stringify(m).includes(mark));
+      wake = { emptyStart: started && !!arrived(0, start), blankSteer: steered && !!arrived(1, steer) };
+    }
+    return { version, model: session.model, value, history, stretches, extraToolChars: results.join("").length, wake };
   } finally {
     try {
       await session?.close();
@@ -7574,6 +7609,10 @@ async function main() {
       }
     }
     traits["compaction.channels"] = { value: result.value, probe: "retention" };
+    if (result.wake) {
+      traits["wake.emptyStart"] = { value: result.wake.emptyStart, probe: "retention", seen: "A developer item reached the provider with turn/start input []." };
+      traits["wake.blankSteer"] = { value: result.wake.blankSteer, probe: "retention", seen: "A second developer item arrived on the next sample after turn/steer with one empty text item." };
+    }
   } else try {
     const cwd = workFolder();
     const s = stand ? await agyOnStandIn(agent, stand.base, standHomes, { cwd }) : await open(agent, { cwd });

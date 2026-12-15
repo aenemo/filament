@@ -52,7 +52,7 @@ describe("a turn that would end keeps going for an agent with no Stop hook (s4-t
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "agycli", name: "Antigravity", type: "acp", acp: { command: programNamed("agy"), args: [], env: { FAKE_ACP_AGY: "1", FAKE_ACP_AGY_STEER: "1", FAKE_ACP_TICK_DIR: ticks, FAKE_ACP_LOG: logs.agy }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
-          { id: "plain", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: logs.codex, FAKE_CODEX_HOOKS: "0", FAKE_CODEX_TICK_DIR: ticks }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "plain", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_CALLS: logs.codex, FAKE_CODEX_HOOKS: "0", FAKE_CODEX_TICK_DIR: ticks }, cwdDefault: projDir, permissions: "allow-all" } },
         ];
         cfg.routes = ["agycli", "plain"].map((u) => ({ match: `${u}/*`, upstream: u, upstreamModel: "{1}", enabled: true }));
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
@@ -71,15 +71,15 @@ describe("a turn that would end keeps going for an agent with no Stop hook (s4-t
     assert.equal(r.status, 200, await r.clone().text());
     return String((await r.json()).id);
   };
-  /** A harness turn, as the page sends one: its run's id and its reply, to come. @param {string} id @param {string} content */
-  const turn = async (id, content) => {
-    const res = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content, stream: true, runEvents: true } });
-    assert.equal(res.status, 200);
+  /** A harness turn, as the page sends one: its run's id and its reply, to come. @param {string} id @param {string} content @param {string} [model] */
+  const turn = async (id, content, model) => {
+    const res = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content, ...(model ? { sendAsIs: true, settingsPatch: { model: { name: model } } } : {}), stream: true, runEvents: true } });
+    if (res.status !== 200) assert.fail(`${res.status}: ${await res.text()}`);
     return { runId: String(res.headers.get("x-filament-request-id")), body: res.text() };
   };
-  /** A turn that must end: its run's id, once it did. @param {string} id @param {string} content */
-  const ended = async (id, content) => {
-    const t = await turn(id, content);
+  /** A turn that must end: its run's id, once it did. @param {string} id @param {string} content @param {string} [model] */
+  const ended = async (id, content, model) => {
+    const t = await turn(id, content, model);
     await t.body;
     return t.runId;
   };
@@ -197,10 +197,31 @@ describe("a turn that would end keeps going for an agent with no Stop hook (s4-t
     assert.ok(before && before.includes(report) && before.includes(literal) && !before.includes(person));
     const verdict = "the second report";
     tell(verdict, true);
-    await until(() => codexPrompts(from).length >= 2, "the check's wake");
+    await until(() => codexPrompts(from).length >= 2 && !shim.app.sessions.running().includes(id), "the check's wake to finish");
     assert.deepEqual(codexPrompts(from), [person, ""]);
     const notice = besideIn(logs.codex).at(-1);
     assert.ok(notice && notice.indexOf(verdict) >= 0 && notice.indexOf(CHECK_WAKE_LINE) > notice.indexOf(verdict), notice);
+  });
+
+  test("when Codex ends before a replayed notice can wake it, the next sample gets no second notice", async () => {
+    const id = await session("plain/gpt-6-astra");
+    await ended(id, "begin");
+    const from = lines(logs.codex).length;
+    const text = "~compact ~finishnow the build is done";
+    /** @type {any} */ (shim.app).subagents.tell(id, {
+      text, from: "", description: "the task graph", spends: [], wrote: false, wakes: true, about: "check",
+    });
+    await until(() => codexPrompts(from).length >= 2 && !shim.app.sessions.running().includes(id), "the missing wake to finish");
+    const away = "a different agent handled this";
+    const other = await ended(id, away, "agycli/gemini-3.8-flash-high");
+    assert.ok(agyPrompts(0).some(prompt => prompt.includes(away)), other);
+    await ended(id, "continue with review", "plain/gpt-6-astra");
+    const calls = lines(logs.codex).slice(from);
+    const notices = calls.filter(c => c.method === "thread/inject_items" && JSON.stringify(c.params.items).includes(text));
+    assert.equal(notices.length, 2, "the original and the replay after compaction");
+    assert.deepEqual(codexPrompts(from), ["", "", "continue with review"]);
+    assert.equal(calls.filter(c => c.method === "turn/steer").length, 1);
+    assert.equal(calls.filter(c => c.method === "thread/inject_items" && JSON.stringify(c.params.items).includes(away)).length, 1, "the turn on another model is handed back once");
   });
 
   // (fails before: yes — TE-06: a Codex whose hooks are off heard nothing of the person's turn-end hooks)
