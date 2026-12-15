@@ -61,6 +61,52 @@ function fixture(t) {
   return { root, link, kept };
 }
 
+for (const change of ["removed", "redirected"]) test("a managed parent " + change + " during lookup", async t => {
+  const { root, kept } = fixture(t);
+  const home = join(root, "home");
+  const managed = join(home, "owned");
+  const target = join(managed, "drop");
+  const old = join(root, "old");
+  mkdirSync(old);
+  symlinkSync(old, home, win ? "junction" : "dir");
+  mkdirSync(managed);
+  if (change === "redirected") {
+    writeFileSync(target, "old");
+    const next = join(root, "outside", "owned");
+    mkdirSync(next);
+    writeFileSync(join(next, "drop"), "new");
+  }
+  const resolve = fs.promises.realpath;
+  let changed = false;
+  const lookup = t.mock.method(fs.promises, "realpath", async (path, ...args) => {
+    const result = await resolve(path, ...args);
+    if (path === managed && !changed) {
+      changed = true;
+      if (change === "removed") rmdirSync(managed);
+      else {
+        fs.unlinkSync(home);
+        symlinkSync(join(root, "outside"), home, win ? "junction" : "dir");
+      }
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  try {
+    const remove = removeTree(target, { within: managed });
+    if (change === "removed") await remove;
+    else {
+      await assert.rejects(remove, /Cannot remove through a linked folder/);
+      assert.equal(readFileSync(target, "utf8"), "new");
+      assert.equal(readFileSync(join(old, "owned", "drop"), "utf8"), "old");
+    }
+    assert.equal(changed, true);
+    kept();
+  } finally {
+    lookup.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 for (const via of ["a direct path", "a linked parent"]) {
   test(`async removeTree refuses deletion outside the managed folder via ${via}`, async t => {
     const { root, link } = fixture(t);

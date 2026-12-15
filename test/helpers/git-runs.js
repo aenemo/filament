@@ -17,18 +17,20 @@ const isGit = (file) => /^git(\.exe)?$/i.test(basename(String(file)));
 /**
  * What `go` gives, and the git commands it started, each by its words: those the pool's threads started, as the pool
  * tells them, and those started on this thread through execFile.
- * @template T @param {() => Promise<T>} go @returns {Promise<{ out: T, runs: string[][] }>}
+ * @template T @param {() => Promise<T>} go
+ * @param {(args: string[]) => string[]} [words]
+ * @returns {Promise<{ out: T, runs: string[][] }>}
  */
-export async function gitRuns(go) {
+export async function gitRuns(go, words = wordsOf) {
   /** @type {string[][]} */
   const runs = [];
   const execFile = cp.execFile;
   /** @type {any} */ (cp).execFile = function (/** @type {any} */ file, /** @type {any[]} */ ...rest) {
-    if (isGit(file)) runs.push(wordsOf(Array.isArray(rest[0]) ? rest[0].map(String) : []));
+    if (isGit(file)) runs.push(words(Array.isArray(rest[0]) ? rest[0].map(String) : []));
     return /** @type {any} */ (execFile).call(this, file, ...rest);
   };
   syncBuiltinESMExports();
-  const pooled = (/** @type {any} */ m) => void (m.event === "start" && isGit(m.file) && runs.push(wordsOf(m.args.map(String))));
+  const pooled = (/** @type {any} */ m) => void (m.event === "start" && isGit(m.file) && runs.push(words(m.args.map(String))));
   subscribe(SPAWN_CHANNEL, pooled);
   try {
     return { out: await go(), runs };

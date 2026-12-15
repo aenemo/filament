@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { copyMeta } from "./helpers/copies.js";
+import { checkoutSparse, widenCone } from "../src/adapters/git/sparse.js";
 import { gitRuns } from "./helpers/git-runs.js";
 import { checkDetachedFiles, removeWorktree, markFork, worktreesOf, heldBack, readWorktree, forksOf, removeFork } from "../src/adapters/git/places.js";
 import { forgetWorktree, worktreeRecords } from "../src/adapters/git/worktree-records.js";
@@ -246,6 +247,36 @@ test("a new lock while waiting to forget a failed checkout protects its record",
   });
   await finish;
   assert.equal(readFileSync(join(record, "locked"), "utf8"), "keep");
+});
+
+test("a checkout stops before unlinking anything when Git cannot list the incoming tree", async t => {
+  const { repo, replace, kept } = fixture(t, true);
+  replace(repo);
+  await assert.rejects(guardCheckout(repo, "missing-tree", { clear: true }), /Cannot check paths before checkout/);
+  assert.ok(lstatSync(join(repo, "tracked")).isSymbolicLink());
+  kept();
+});
+
+test("opening and widening a sparse copy keep submodules out of both checkouts", async t => {
+  const { root, git, repo } = fixture(t, true);
+  const dest = join(root, "copy");
+  mkdirSync(join(repo, "start"));
+  writeFileSync(join(repo, "start", "file"), "first");
+  git("add", "start");
+  git("commit", "-qm", "start");
+  git("worktree", "add", "--detach", "--no-checkout", dest, "HEAD");
+  const record = git("-C", dest, "rev-parse", "--absolute-git-dir");
+  const config = ["-c", "submodule.recurse=true"];
+  const { runs } = await gitRuns(async () => {
+    assert.deepEqual(await checkoutSparse(dest, ["start"], { config }), { ok: true });
+    assert.equal(existsSync(join(dest, "tracked")), false);
+    assert.equal((await widenCone(dest, record, ["tracked"], { config })).ok, true);
+    assert.equal(readFileSync(join(dest, "tracked", "keep"), "utf8"), "committed");
+  }, args => args);
+  const updates = runs.filter(args => args.includes("read-tree") && args.includes("-mu"));
+  assert.equal(updates.length, 2);
+  for (const args of updates)
+    assert.equal(args.filter(arg => arg.startsWith("submodule.recurse=")).at(-1), "submodule.recurse=false");
 });
 
 test("one checkout listing covers the incoming tree and the changed index", async t => {

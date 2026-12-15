@@ -17,7 +17,7 @@ import { firstLine, git, plainIndex } from "./snapshot.js";
  * one file (never a sparse one, whose `sdir` extension a capture cannot start from, nor a split one, whose `link` names
  * a shared part elsewhere), and the checkout's files written on every core.
  */
-export const SPARSE_CONFIG = Object.freeze(["-c", "core.sparseCheckout=true", "-c", "core.sparseCheckoutCone=true", "-c", "index.sparse=false", "-c", "core.splitIndex=false", "-c", "checkout.workers=0"]);
+export const SPARSE_CONFIG = Object.freeze(["-c", "core.sparseCheckout=true", "-c", "core.sparseCheckoutCone=true", "-c", "index.sparse=false", "-c", "core.splitIndex=false", "-c", "checkout.workers=0", "-c", "submodule.recurse=false"]);
 /**
  * git's own rewrite of an index — the one `GIT_INDEX_FILE` names, else the checkout's — into one whose bytes say it
  * all: a sparse index's folders expanded into their files, a split index's shared part taken in, every entry's flags
