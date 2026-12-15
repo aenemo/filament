@@ -18,7 +18,7 @@ import { TOOL_TEXT } from "../src/app/agent/prompt.js";
 import { AGENT_TOOL, agentToolFor, coderAgentToolFor, launchKinds, workerFor } from "../src/app/agent/tools.js";
 import * as agentCards from "../src/services/agent-cards.js";
 import { CARD_MAY, OWN_WORKERS, SHIPPED_CARDS, askablesOf, createAgentCardStore, mayLower } from "../src/services/agent-cards.js";
-import { TASK_REF_PREFIX } from "../src/adapters/git/worktree.js";
+import { linkDependencies, TASK_REF_PREFIX } from "../src/adapters/git/worktree.js";
 import { sweepVerificationCopies, verificationCopy, verificationSource } from "../src/adapters/git/verification-copy.js";
 import { folderVerdict } from "../src/app/agent/turn.js";
 import { repoPlaceOf } from "../src/adapters/git/snapshot.js";
@@ -553,6 +553,26 @@ describe("a card that runs in its own copy and keeps nothing", () => {
       assert.match(copy.warning, /1 dependency folder/);
       assert.match(copy.warning, /1 ignored path/);
     } finally { await copy.close(); }
+  });
+
+  test("verification shares no dependencies through a linked folder or one of its parents", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "filament-link-review-")));
+    made.push(dir);
+    const repo = join(dir, "project"), outside = join(dir, "outside"), dest = join(dir, "copy");
+    const app = join(repo, "app"), direct = join(repo, ".venv");
+    mkdirSync(repo);
+    mkdirSync(join(outside, "node_modules"), { recursive: true });
+    mkdirSync(dest);
+    const type = process.platform === "win32" ? "junction" : "dir";
+    symlinkSync(outside, app, type);
+    symlinkSync(outside, direct, type);
+    try {
+      assert.deepEqual(await linkDependencies(repo, app, dest, true), []);
+      assert.deepEqual(readdirSync(dest), []);
+    } finally {
+      await fs.unlink(direct);
+      await fs.unlink(app);
+    }
   });
 
   test("verification copies preserve a nested working folder and respect narrower roots", async () => {
