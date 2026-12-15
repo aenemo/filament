@@ -9,7 +9,7 @@
 // first request where they changed (core/meta-words.js), and its workers are sub-agents served here in host mode.
 import { statSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { STOP_CUT_WHY, StopCut, cutByStop, runAgentTurn, unbindThinking, unboundWords } from "./loop.js";
+import { STOP_CUT_WHY, StopCut, cutByStop, runAgentTurn, unboundWords } from "./loop.js";
 import { summaryIdleMs } from "../../core/summary-clock.js";
 import { withRetries } from "../../core/retry.js";
 import { QUIET_STEPS } from "../../core/quiet.js";
@@ -822,6 +822,7 @@ export function createAgentLoopTurn(deps) {
     const lapsedMs = press === "0" ? Math.max(0, Number(inboundHeaders["x-filament-lapsed"]) || 0) : 0;
     /** @type {{ paused: PausedTurn, answer: string, allow: boolean, modeSwitch: boolean, lapsed?: number } | null} */
     let resume = null;
+    let compactedPause = -1;
     /** The paused turn so far: the resumed turn waits on the background launches it made that still run, as it did
      *  (HarnessV3-Views V6-17), and counts what they spent as its own, with its runs (the bug report's L10). No
      *  sub-agent outlives the process, so a pause resumed from the archive has none.
@@ -842,7 +843,7 @@ export function createAgentLoopTurn(deps) {
       if (resumeAhead?.fresh && p.workFrom != null && p.convo[p.workFrom]) {
         const convo = [...resumeAhead.messages.map((m) => structuredClone(m)), ...p.convo.slice(p.workFrom)];
         const from = resumeAhead.messages.length;
-        unbindThinking(convo, from);
+        compactedPause = from;
         resume = { ...resume, paused: { ...p, convo, baseLen: from, workFrom: from } };
         (rec.changes ||= []).push("agent: the chat was compacted while the turn waited for your answer: it goes on from the compaction, the reply that asked and what followed it as they were, their thinking left out");
       }
@@ -867,24 +868,6 @@ export function createAgentLoopTurn(deps) {
           ...(lapsedMs && stored.kind === "permission" ? { lapsed: lapsedMs } : {}),
         };
         (rec.changes ||= []).push("agent: resumed from the archived pause (this process kept no paused turn of it)");
-      }
-    }
-    // The turn goes on on the model the chat names now, as every turn's start reads it: the person may have switched it
-    // while the question waited (the owner's of 12-05). A reply's thinking is bound to the model that wrote it, so on
-    // another model, or the same through another provider, the thinking of the one it paused on leaves, as it does when
-    // a switch the turn takes at its next step moves it; a level of the same model reads its own.
-    const pausedOn = resume?.paused.model || "";
-    const pausedThrough = resume?.paused.upstream ?? null;
-    const goesThrough = findRoute(cfg, model)?.upstream ?? null;
-    const sameBase = !!pausedOn && sameRouteModel(cfg, pausedOn, model);
-    if (resume && pausedOn && !(sameBase && pausedThrough === goesThrough)) {
-      const convo = resume.paused.convo.slice();
-      const left = unbindThinking(convo, 0);
-      if (left) {
-        resume = { ...resume, paused: { ...resume.paused, convo } };
-        const was = readModelName(cfg, pausedOn).base;
-        const where = sameBase ? `through ${pausedThrough || "no provider"} and goes on through ${goesThrough || "no provider"}` : `and goes on on ${readModelName(cfg, model).base}`;
-        (rec.changes ||= []).push(`agent: ${unboundWords(left)} of ${was}'s left out: the turn paused on it ${where}, which cannot read ${left === 1 ? "it" : "them"}`);
       }
     }
     // A turn that goes on after its failed try (`goesOn`, the person's Retry; sessions service `goingOn`): the try's start
@@ -1803,6 +1786,21 @@ export function createAgentLoopTurn(deps) {
         effort: doc?.model?.effort, budget: doc?.model?.thinking?.budget,
       } : null,
     });
+    // A pause may have crossed a compaction or a switch while the question waited.
+    const pausedOn = resume?.paused.model || "";
+    const pausedThrough = resume?.paused.upstream ?? null;
+    const goesThrough = findRoute(cfg, model)?.upstream ?? null;
+    const sameBase = !!pausedOn && sameRouteModel(cfg, pausedOn, model);
+    if (resume && pausedOn && !(sameBase && pausedThrough === goesThrough)) {
+      const convo = resume.paused.convo.slice();
+      const left = history.omit(convo, 0, "destination");
+      if (left) {
+        resume = { ...resume, paused: { ...resume.paused, convo } };
+        const was = readModelName(cfg, pausedOn).base;
+        const where = sameBase ? `through ${pausedThrough || "no provider"} and goes on through ${goesThrough || "no provider"}` : `and goes on on ${readModelName(cfg, model).base}`;
+        (rec.changes ||= []).push(`agent: ${unboundWords(left)} of ${was}'s left out: the turn paused on it ${where}, which cannot read ${left === 1 ? "it" : "them"}`);
+      }
+    } else if (resume && compactedPause >= 0) history.omit(resume.paused.convo, compactedPause, "compaction");
     if (prefix?.event) history.prefixChanged(prefix.event);
     else if (native && !chainMeta.loopPrefix && chainMeta.openingUpgrade) history.prefixChanged("update");
     let refreshStanding = false;
@@ -1956,7 +1954,7 @@ export function createAgentLoopTurn(deps) {
       }
     };
     /**
-     * What the loop took for the turn's first request, told once a request of the turn comes back whole (`saidKept`) —
+     * What the loop took for the turn's first request, told once the provider has started answering (`saidKept`) —
      * a request no reply comes to (a usage wall, a sign-in, a 4xx) told the model nothing. `exits`: its agent's
      * background shells' ends, the lines a watch caught, a come-back's note, as hands.js `tellShellExits` took them:
      * handed back at the turn's end where none came back (`untellShellExits`), for the agent's next turn. `files`: the
@@ -2011,9 +2009,27 @@ export function createAgentLoopTurn(deps) {
         }
         applyPrefix(prepared, sentOn);
       };
+      const accept = (/** @type {string | null} */ id) => {
+        for (const row of history.accepted(id)) {
+          const entry = { ...row, round, request: id, ...rewriteCost(id) };
+          (rec.promptRewrites ||= []).push(entry);
+          onEvent({ type: "prompt-rewrite", ...entry });
+        }
+        if (prefix) {
+          if (!prefix.keep(request)) (rec.changes ||= []).push("agent: could not save the tool list and instructions for this request.");
+          prefix = null;
+        }
+        if (!saidKept) keepSaid();
+      };
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
       host?.reservation?.verify();
-      const r = await internalCall({ body: tick, inspectPrompt: history.sending(b, at), onStanding, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
+      const r = await internalCall({
+        body: tick, inspectPrompt: history.sending(b, at), onStanding,
+        onInterrupted: id => { tickIds.push(id); accept(id); },
+        reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending,
+        headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() },
+        signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked,
+      });
       if (r.id) tickIds.push(r.id);
       // What of the conversation was left out to get the call through the front door, said once on the turn's record.
       for (const n of r.notes || []) if (!(rec.changes ||= []).includes(n)) rec.changes.push(n);
@@ -2024,15 +2040,7 @@ export function createAgentLoopTurn(deps) {
       // A sub-agent's run says what it has spent as it goes: the Team view's cards show it (HarnessV3-Views V3).
       if (host) registry?.spent(host.id, pricedSum(ownSpend.costs));
       if (r.ok && Array.isArray(r.json?.content) && !declinedOf(r.json)) {
-        for (const row of history.accepted(r.id)) {
-          const entry = { ...row, round, request: r.id, ...rewriteCost(r.id) };
-          (rec.promptRewrites ||= []).push(entry);
-          onEvent({ type: "prompt-rewrite", ...entry });
-        }
-        if (prefix) {
-          if (!prefix.keep(request)) (rec.changes ||= []).push("agent: could not save the tool list and instructions for this request.");
-          prefix = null;
-        }
+        accept(r.id);
         const parent = !host && r.upstream && !r.notes?.length && memState?.prep?.turn && archiveOf?.newestCompactionId && connection === config()
           ? { turn: Number(memState.prep.turn), compaction: archiveOf.newestCompactionId(memState.prep.chain), upstream: r.upstream, effort: sentOn.effort ?? null, window: sentOn.window, settings: new WeakRef(connection) }
           : undefined;

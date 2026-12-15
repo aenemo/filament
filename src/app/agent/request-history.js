@@ -3,7 +3,7 @@
 import { hash } from "node:crypto";
 import { pastEffort } from "../../core/effort-marks.js";
 import { mediaIn } from "../../core/media.js";
-import { bindingRefusal, restoreOmissions, unbindThinking } from "./bindings.js";
+import { bindingRefusal, restoreOmissions, unbindAt, unbindThinking } from "./bindings.js";
 
 const digest = (s) => hash("sha256", s, "base64url").slice(0, 24);
 const kinds = new Set(["thinking", "redacted_thinking", "text", "tool_use", "tool_result", "image", "document",
@@ -173,11 +173,15 @@ function thinkingLeft(a, b) {
 }
 
 // Only an unchanged prefix can carry reasoning the provider signed against it.
-function firstRewrite(was, now) {
+function firstRewrite(was, now, restored) {
   if (was.wire !== "anthropic" || first(was.tools.blocks, now.tools.blocks) !== -1 ||
       first(was.system.blocks, now.system.blocks) !== -1) return 0;
   for (let i = 0; i < Math.min(was.messages.length, now.messages.length); i++) {
-    if (first(was.messages[i], now.messages[i]) !== -1) return i;
+    const sent = was.messages[i], candidate = now.messages[i];
+    if (first(sent, candidate) === -1) continue;
+    // After an upgrade, reasoning disabled when these bytes went out can surface for the first time.
+    if (candidate.some(reasoning) && thinkingLeft(candidate, sent)) restored.push(i);
+    else return i;
   }
   return Infinity;
 }
@@ -313,7 +317,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
     },
     /** @param {string} event @param {number} [head] */
     prefixChanged(event, head = undefined) {
-      prefixEvent = event;
+      if (event) prefixEvent = event;
       if (scope && head != null) scope.head = head;
     },
     effort(level) {
@@ -399,16 +403,25 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         if (mine !== generation || !previous || !Array.isArray(body.messages)) return body;
         const start = performance.now();
         const value = prompt(body, json, "anthropic");
-        const from = firstRewrite(previous, value);
+        /** @type {number[]} */
+        const restored = [];
+        const from = firstRewrite(previous, value, restored);
         prepareMs += performance.now() - start;
-        if (from < Infinity) {
+        if (from < Infinity || restored.length) {
           const messages = body.messages.slice();
-          if (unbindThinking(messages, from)) {
+          for (const i of restored) unbindAt(messages, i);
+          const left = unbindThinking(messages, from);
+          if (left || restored.length) {
             const priorCommit = commit;
             commit = () => {
               priorCommit?.();
-              const at = original(from);
-              omit(draft.messages, at, prefixEvent || edits.get(at) || "unexplained");
+              for (const i of restored) unbindAt(draft.messages, original(i), (_, keys) => {
+                for (const key of keys) removed.add(key);
+              });
+              if (left) {
+                const at = original(from);
+                omit(draft.messages, at, prefixEvent || edits.get(at) || "unexplained");
+              }
             };
             return { ...body, messages };
           }
@@ -467,7 +480,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       };
       return inspect;
     },
-    /** Only a complete reply accepted by the loop advances the comparison, including after a stream error. */
+    /** Advance on a complete reply or a provider stream that began before Stop. */
     accepted(id) {
       if (!pending || pending.now.id !== id) {
         missed();

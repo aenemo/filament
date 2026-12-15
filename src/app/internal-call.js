@@ -31,6 +31,7 @@ import { mediaWithin, sizeWords } from "./pipeline/dispatch/pdfs.js";
  * @property {Record<string, string>} [headers]
  * @property {AbortSignal | null} [signal]
  * @property {(() => void) | null} [onBytes] received a chunk of the reply
+ * @property {(id: string) => void} [onInterrupted]   a reply began before a stop cut its stream
  * @property {((d: Delta) => void) | null} [onDelta]
  * @property {((c: CallPiece) => void) | null} [onCall]  with `onDelta`: each tool call's input as the model writes it, a
  *   piece at a time — the call itself still comes whole in the result
@@ -102,7 +103,7 @@ export async function withinFrontDoor(body, most) {
  * @returns {(args: InternalCallArgs) => Promise<InternalCallResult>}
  */
 export function createInternalCall({ config, log, selfBase = () => selfAddress(config().server) }) {
-  return async ({ body, headers = {}, signal = null, onDelta = null, onBytes = null, onCall = null, onQueue = null, onMemory = null, onAsked = null, weights = null, reservedUpstream = null, forkSettings, inspectPrompt, onStanding }) => {
+  return async ({ body, headers = {}, signal = null, onDelta = null, onBytes = null, onCall = null, onQueue = null, onMemory = null, onAsked = null, weights = null, reservedUpstream = null, forkSettings, inspectPrompt, onStanding, onInterrupted }) => {
     const callId = randomUUID();
     /** @type {import("../core/failure.js").FailedOn[]} */
     const failedBefore = [];
@@ -156,6 +157,7 @@ export function createInternalCall({ config, log, selfBase = () => selfAddress(c
       const calls = new Map();
       /** How long the reply's longest line past what Filament reads of one was (`LINE_MAX`): its event is lost. */
       let lost = 0;
+      let started = false;
       const reader = createSseDataReader((data) => {
         if (!data || data === "[DONE]") return;
         let j;
@@ -165,6 +167,7 @@ export function createInternalCall({ config, log, selfBase = () => selfAddress(c
           return;
         }
         fold.event(j);
+        if (j?.type === "message_start" && j.message?.role === "assistant") started = true;
         try {
           if (onCall && j?.type === "content_block_start" && j.content_block?.type === "tool_use") {
             const c = { id: String(j.content_block.id ?? ""), name: String(j.content_block.name ?? "") };
@@ -187,11 +190,16 @@ export function createInternalCall({ config, log, selfBase = () => selfAddress(c
       }, { onOver: (over) => void (lost = Math.max(lost, over.length)) });
       const decoder = new TextDecoder();
       const bodyReader = r.body.getReader();
-      for (;;) {
-        const { value, done } = await bodyReader.read();
-        if (done) break;
-        if (value?.length) onBytes?.();
-        reader.feed(decoder.decode(value, { stream: true }));
+      try {
+        for (;;) {
+          const { value, done } = await bodyReader.read();
+          if (done) break;
+          if (value?.length) onBytes?.();
+          reader.feed(decoder.decode(value, { stream: true }));
+        }
+      } catch (error) {
+        if (id && r.ok && started && signal?.aborted) onInterrupted?.(id);
+        throw error;
       }
       reader.end();
       // A reply with a line too long to read is missing what that line said: the call fails, in words.

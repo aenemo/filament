@@ -52,13 +52,16 @@ function keysOf(content) {
 export function unbindThinking(messages, from, remember) {
   if (from < 0) return 0;
   let n = 0;
-  for (let i = from; i < messages.length; i++) {
-    const m = messages[i];
-    if (m?.role !== "assistant" || !Array.isArray(m.content) || !m.content.some(thought)) continue;
-    remember?.(i, keysOf(m.content));
-    n += remove(messages, i);
-  }
+  for (let i = from; i < messages.length; i++) n += unbindAt(messages, i, remember);
   return n;
+}
+
+/** @param {any[]} messages @param {number} i @param {(i: number, keys: string[]) => void} [remember] */
+export function unbindAt(messages, i, remember) {
+  const m = messages[i];
+  if (m?.role !== "assistant" || !Array.isArray(m.content) || !m.content.some(thought)) return 0;
+  remember?.(i, keysOf(m.content));
+  return remove(messages, i);
 }
 
 function remove(messages, i) {

@@ -1,0 +1,117 @@
+// @ts-check
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { invalidAt, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+import { upstreamControls, readEvents, until } from "./helpers/wait.js";
+import { textOpen, textDelta } from "./helpers/sse.js";
+import { requestHistory } from "../src/app/agent/request-history.js";
+
+const thoughts = body => body.messages.flatMap((m, i) => m.content?.some?.(b => b.type === "thinking") ? [i] : []);
+const rewrites = chat => chat.app.app.usage.records.flatMap(r => r.promptRewrites || []);
+
+test("a switch that preserves the prompt cannot clear an earlier pending update", () => {
+  const history = requestHistory({ parent: {} });
+  history.prefixChanged("update");
+  history.prefixChanged("");
+  const body = { messages: [
+    { role: "user", content: "start" },
+    { role: "assistant", content: [{ type: "thinking", thinking: "one", signature: "previous" }, text()] },
+  ] };
+  history.sending(body)({ id: "attempt" }, body, "anthropic", JSON.stringify(body));
+  assert.deepEqual(thoughts(body), []);
+  assert.deepEqual(history.accepted("attempt").map(r => [r.event, r.removed]), [["update", 1]]);
+});
+
+test("turning reasoning back on after adoption preserves the later accepted tool round", () => wireChat({
+  settings: { model: { thinking: { keepInHistory: false } } },
+  answer: (b, n) => signed(b, n === 1 || n === 3 ? use("read" + n) : text()),
+}, async chat => {
+  const { archive, id } = chat;
+  await chat.send("first");
+  archive.db.prepare("DELETE FROM last_prompts WHERE chain_id = ?").run(id);
+  archive.mergeMeta(id, { loopPrefix: undefined, openingUpgrade: undefined });
+  for (const t of archive.getTurns(id)) archive.mergeTurnMeta(t.id, { opening: undefined });
+  await chat.restart();
+  const baseline = await chat.send("second");
+  assert.deepEqual(thoughts(baseline), [5]);
+  const next = await chat.send("third", { settingsPatch: { model: { thinking: { keepInHistory: true } } }, sendAsIs: true });
+  assert.deepEqual(thoughts(next), [5]);
+  assert.equal(invalidAt(next), -1);
+  assert.ok(ticks(chat).every(r => r.promptChecks.every(c => !c.unexplained)));
+}));
+
+for (const restart of [false, true]) test("a question answered on another model retires the previous model's reasoning" + (restart ? " after restart" : ""), () => wireChat({
+  answer: (b, n) => signed(b, n === 1 ? use("read") : n === 3 ? use("ask", "ask", { question: "Which approach?" }) : text()),
+}, async chat => {
+  await chat.send("read");
+  const paused = await chat.send("ask");
+  assert.deepEqual(thoughts(paused), [1]);
+  assert.equal(chat.archive.getChain(chat.id).meta.paused.kind, "ask");
+  if (restart) await chat.restart();
+  const resumed = await chat.send("first", { settingsPatch: { model: { name: "brain-other" } }, sendAsIs: true });
+  assert.equal(resumed.model, "brain-other");
+  assert.deepEqual(thoughts(resumed), []);
+  const pin = chat.archive.lastPrompt(chat.id, "harness");
+  const next = await chat.send("check");
+  assert.equal(invalidAt(next), -1);
+  assert.ok(!thoughts(next).some(i => i < resumed.messages.length));
+  assert.ok(rewrites(chat).some(r => r.event === "destination" && r.removed >= 1), "model change was recorded");
+  assert.ok(pin.omitted?.length >= 2, "the question's own reasoning was retired too");
+}));
+
+test("a compaction while a question waits retires reasoning from the reply that asked", () => wireChat({
+  answer: (b, n) => signed(b, n === 1 ? use("read") : n === 3 ? use("ask", "ask", { question: "Which approach?" }) : text()),
+}, async chat => {
+  await chat.send("read");
+  await chat.send("ask");
+  assert.equal(chat.archive.getChain(chat.id).meta.paused.kind, "ask");
+  chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: "Earlier work", kind: "autofit", method: "summary", window: "harness" });
+  const resumed = await chat.send("first", { sendAsIs: true });
+  assert.deepEqual(thoughts(resumed), []);
+  assert.ok(rewrites(chat).some(r => r.event === "compaction" && r.removed > 0));
+  assert.ok(chat.archive.lastPrompt(chat.id, "harness").omitted.length >= 2);
+  assert.equal(invalidAt(await chat.send("continue")), -1);
+}));
+
+for (const retrying of [true, false]) test("Stop while streaming preserves the " + (retrying ? "accepted retry" : "new prefix") + " and its omissions", async () => {
+  const { feed, letGo } = upstreamControls();
+  await wireChat({
+    answer: (body, n) => {
+      if (n === 1) return signed(body, use("one"));
+      if (retrying && n === 3) return { status: 400, json: { type: "error", error: {
+        type: "invalid_request_error", message: "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.",
+      } } };
+      if (n === (retrying ? 4 : 3)) return feed([...textOpen(), textDelta("Part of the answer")]);
+      return signed(body, text());
+    },
+  }, async chat => {
+    const { id, archive, rounds } = chat;
+    await chat.send("first");
+    const before = archive.getChain(id).meta.loopPrefix.hash;
+    const post = (path, body = {}) => chat.app.api(chat.api + path, { method: "POST", body });
+    try {
+      const response = await post("/turns", { content: "continue", stream: true,
+        ...(!retrying && { settingsPatch: { loop: { tools: { bash: false } } }, sendAsIs: true }),
+      });
+      assert.equal(response.status, 200);
+      const reading = readEvents(response);
+      await until(() => reading.ended || reading.events.some(e => e.data?.delta?.text?.includes("Part of")), "the retry started to answer");
+      assert.equal(reading.ended, false);
+      assert.equal((await (await post("/stop")).json()).stopped, "steered");
+      await until(() => reading.ended, "the stopped turn finished");
+    } finally { letGo(); }
+    if (retrying) assert.deepEqual(thoughts(rounds[2]), [1]);
+    assert.deepEqual(thoughts(rounds.at(-1)), []);
+    const sent = rounds.at(-1);
+    assert.equal(archive.getChain(id).meta.loopPrefix.hash === before, retrying);
+    const accepted = archive.lastPrompt(id, "harness");
+    const interrupted = ticks(chat).at(-1);
+    await chat.restart();
+    const next = await chat.send("continue");
+    assert.deepEqual(thoughts(next), []);
+    assert.equal(JSON.stringify(sent.tools) === JSON.stringify(next.tools), true);
+    assert.equal(accepted.id, interrupted.id);
+    assert.equal(accepted.omitted.length, 1);
+    assert.equal(invalidAt(next), -1);
+  });
+});
