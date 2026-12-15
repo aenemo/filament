@@ -1,0 +1,218 @@
+// @ts-check
+import { test } from "node:test";
+import { randomBytes } from "node:crypto";
+import { Archive } from "../src/services/memory/archive.js";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+
+const thoughts = b => b.messages.flatMap((m, i) => m.content?.some?.(v => v.type === "thinking") ? [i] : []);
+const rewrites = chat => chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites || [];
+const exchange = (b, n) => signed(b, n % 2 ? use("read" + n) : text());
+
+async function fork(chat, atTurn, id = chat.id) {
+  const r = await chat.app.api("/api/sessions/" + id + "/fork", { method: "POST", body: { atTurn } });
+  assert.equal(r.status, 200, await r.clone().text());
+  return (await r.json()).chainId;
+}
+
+async function next(chat, id) {
+  const start = chat.rounds.length;
+  const r = await chat.app.api("/api/sessions/" + id + "/turns", { method: "POST", body: { stream: false, content: "continue" } });
+  assert.equal(r.status, 200, await r.text());
+  return chat.rounds[start];
+}
+
+for (const at of [2, 3]) test("a fork of an upgraded chat keeps valid signatures through turn " + at, () => wireChat({ answer: exchange }, async chat => {
+  const { archive, id } = chat;
+  await chat.send("first");
+  archive.db.prepare("DELETE FROM last_prompts WHERE chain_id = ?").run(id);
+  archive.mergeMeta(id, { loopPrefix: undefined, openingUpgrade: undefined });
+  for (const t of archive.getTurns(id)) archive.mergeTurnMeta(t.id, { opening: undefined });
+  await chat.send("after the update");
+  const parent = await chat.send("a later turn");
+  assert.deepEqual(thoughts(parent), [5, 9]);
+  const child = await fork(chat, at);
+  const inherited = archive.lastPrompt(child, "harness");
+  const body = await next(chat, child);
+  assert.deepEqual(thoughts(body), at === 2 ? [5] : [5, 9]);
+  assert.deepEqual(body.messages.slice(0, Math.min(4 * at, parent.messages.length)).map(plain), parent.messages.slice(0, 4 * at).map(plain));
+  assert.equal(invalidAt(body), -1);
+  assert.deepEqual(rewrites(chat), []);
+  assert.ok(inherited);
+  assert.equal(inherited.messages.length, Math.min(4 * at, parent.messages.length));
+  assert.equal(inherited.scope.turn, archive.getTurns(child)[at - 1].id);
+  assert.equal(archive.lastPrompt(id, "harness").messages.length, parent.messages.length);
+}));
+
+test("a fork cannot resend a signature the provider rejected", () => wireChat({
+  answer: (b, n) => {
+    if (n === 1) return signed(b, use("first"));
+    if (n === 3) return { status: 400, json: { type: "error", error: {
+      type: "invalid_request_error", message: "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.",
+    } } };
+    return signed(b, text());
+  },
+}, async chat => {
+  await chat.send("read");
+  await chat.send("a retry");
+  assert.deepEqual(thoughts(chat.rounds[2]), [1]);
+  assert.deepEqual(thoughts(chat.rounds[3]), []);
+  const id = await fork(chat, 2);
+  await chat.restart();
+  const body = await next(chat, id);
+  assert.deepEqual(thoughts(body), []);
+  assert.equal(invalidAt(body), -1);
+  assert.ok(chat.archive.lastPrompt(id, "harness").omitted.length);
+}));
+
+for (const change of ["agent", "operator"]) test("rewinding the turn that carried an " + change + " change restores its notice once", () => wireChat({}, async chat => {
+  await chat.send("first");
+  if (change === "agent") {
+    const r = await chat.app.api("/api/agents/reviewer", { method: "PUT", body: { may: "copy" } });
+    assert.equal(r.status, 200);
+  } else {
+    const { config } = await (await chat.app.api("/api/state")).json();
+    const r = await chat.app.api("/api/config", { method: "PUT", body: { ...config, agentLoop: { ...config.agentLoop, systemPrompt: "use shorter paragraphs" } } });
+    assert.equal(r.status, 200);
+  }
+  const said = b => JSON.stringify(b.messages.at(-1)).includes(change === "agent" ? "Changed: agent" : "use shorter paragraphs");
+  assert.equal(said(await chat.send("second")), true);
+  assert.equal(said(await chat.send("already told")), false);
+  const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+  assert.equal(back.status, 200, await back.text());
+  assert.equal(said(await chat.send("replacement")), true);
+  assert.equal(said(await chat.send("third")), false);
+}));
+
+test("a fork after a summary owns its compaction and can fork again at an earlier effort", () => wireChat({
+  answer: exchange, model: "claude-fable-5-2",
+}, async chat => {
+  const { archive, id } = chat;
+  await chat.send("one");
+  archive.addCompaction(id, { fromTurn: 1, toTurn: 1, summaryText: "old work", kind: "autofit", method: "summary", window: "harness" });
+  for (const effort of ["low", "high", "medium"]) {
+    await chat.send("continue", { settingsPatch: { model: { effort } }, sendAsIs: true });
+  }
+  const parent = archive.lastPrompt(id, "harness");
+  const child = await fork(chat, 4);
+  const copy = archive.lastPrompt(child, "harness");
+  assert.notEqual(copy.head, parent.head);
+  assert.equal(copy.scope.head, archive.newestCompactionId(child, "harness"));
+  assert.equal(archive.getChain(child).meta.loopPrefix.head, copy.scope.head);
+  assert.deepEqual(copy.effortAfter, parent.effortAfter);
+  const grandchild = await fork(chat, 3, child);
+  const cut = archive.lastPrompt(grandchild, "harness");
+  assert.equal(cut.messages.length, parent.cuts.at(-1)[2]);
+  assert.deepEqual(cut.effortAfter, parent.effortAfter.filter((at, i) => at + i + 1 < cut.messages.length));
+  assert.equal(cut.scope.turn, archive.getTurns(grandchild)[2].id);
+  await chat.restart();
+  const b = await next(chat, grandchild);
+  assert.equal(invalidAt(b), -1);
+  assert.equal(thoughts(b).length, 2);
+  assert.deepEqual(rewrites(chat), []);
+}));
+
+test("forking before a tools notice restores it once, forking after keeps it in place", () => wireChat({}, async chat => {
+  await chat.send("one");
+  const r = await chat.app.api("/api/agents/reviewer", { method: "PUT", body: { may: "copy" } });
+  assert.equal(r.status, 200);
+  await chat.send("two");
+  await chat.send("three");
+  for (const at of [1, 2]) {
+    const child = await fork(chat, at);
+    const b = await next(chat, child);
+    assert.equal(invalidAt(b), -1);
+    assert.equal(JSON.stringify(b.messages.at(-1)).includes("Changed: agent"), at === 1);
+    assert.equal(JSON.stringify((await next(chat, child)).messages).split("Changed: agent").length, 2);
+  }
+}));
+
+for (const broken of ["unreadable", "invalid"]) test("a fork recovers before its first request when the fingerprint is " + broken, () => wireChat({ answer: exchange }, async chat => {
+  const { archive, id } = chat;
+  await chat.send("first");
+  await chat.send("second");
+  if (broken === "unreadable")
+    archive.db.prepare("UPDATE last_prompts SET fingerprint = ? WHERE chain_id = ?").run(Buffer.from("incomplete"), id);
+  else archive.keepPrompt(id, "harness", { ...archive.lastPrompt(id, "harness"), cuts: [[1, -1, -1]] });
+  const child = await fork(chat, 1);
+  assert.equal(archive.lastPrompt(child, "harness"), null);
+  const b = await next(chat, child);
+  assert.equal(invalidAt(b), -1);
+  assert.deepEqual(thoughts(b), []);
+  assert.ok(rewrites(chat).some(r => r.event === "history missing"));
+}));
+
+test("a fork keeps shared tools until the last chat releases them", () => wireChat({}, async chat => {
+  const { archive, id } = chat;
+  const hash = chatId => archive.getChain(chatId).meta.loopPrefix.hash;
+  const hashes = () => archive.db.prepare("SELECT hash FROM loop_prefixes ORDER BY hash").all().map(r => r.hash);
+  const first = await chat.send("one");
+  const original = hash(id);
+  const child = await fork(chat, 1);
+  let last;
+  for (const tool of ["bash", "write", "edit"]) {
+    await chat.send("next", { settingsPatch: { loop: { tools: { [tool]: false } } }, sendAsIs: true });
+    const current = hash(id);
+    assert.notEqual(current, original);
+    assert.notEqual(current, last);
+    last = current;
+    assert.equal(archive.getMessage(current), null);
+    assert.deepEqual(hashes(), [original, current].sort());
+  }
+  const r = await chat.app.api("/api/agents/reviewer", { method: "PUT", body: { may: "copy" } });
+  assert.equal(r.status, 200);
+  const b = await next(chat, child);
+  assert.deepEqual(b.tools, first.tools);
+  assert.match(JSON.stringify(b.messages.at(-1)), /Changed: agent/);
+  assert.equal(invalidAt(b), -1);
+  archive.deleteChain(child);
+  assert.deepEqual(hashes(), [last]);
+  archive.deleteChain(id);
+  assert.deepEqual(hashes(), []);
+}));
+
+test("saved tools are encrypted and bounded separately from shared messages", t => {
+  const archive = new Archive({ file: ":memory:", key: randomBytes(32), caps: { messageBytes: 200 } });
+  t.after(() => archive.close());
+  const id = archive.chainForKey("test", { client: "harness" }).id;
+  const legacy = { system: "old instructions" };
+  const { hash } = archive.putMessage("system", legacy);
+  assert.deepEqual(archive.readLoopPrefix(id, hash), legacy);
+  const body = { system: "personal instructions" };
+  archive.keepLoopPrefix(id, "first", body);
+  const rows = () => archive.db.prepare("SELECT body FROM loop_prefixes").all();
+  assert.equal(rows().length, 1);
+  const blob = rows()[0].body;
+  assert.ok(blob instanceof Uint8Array);
+  assert.equal(Buffer.from(blob).includes(body.system), false);
+  assert.deepEqual(archive.readLoopPrefix(id, "first"), body);
+  assert.equal(archive.keepLoopPrefix(id, "large", { system: "x".repeat(400) }), false);
+  assert.equal(rows().length, 0);
+  assert.deepEqual(archive.getMessage(hash)?.message, legacy);
+});
+
+test("fork and rewind restore a changed file's notice only where the model has not seen it", () => wireChat({}, async chat => {
+  const rules = join(chat.root, "AGENTS.md");
+  const count = body => JSON.stringify(body.messages).split("new wording").length - 1;
+  writeFileSync(rules, "old wording");
+  const first = await chat.send("first");
+  assert.match(JSON.stringify(first.system), /old wording/);
+  writeFileSync(rules, "new wording");
+  assert.equal(count(await chat.send("second")), 1);
+  await chat.send("third");
+  for (const at of [1, 2]) {
+    const child = await fork(chat, at);
+    const b = await next(chat, child);
+    assert.deepEqual(b.system, first.system);
+    assert.equal(count(b), 1);
+    assert.equal(JSON.stringify(b.messages.at(-1)).includes("new wording"), at === 1);
+    assert.equal(count(await next(chat, child)), 1);
+  }
+  const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+  assert.equal(back.status, 200, await back.text());
+  await chat.restart();
+  assert.equal(count(await chat.send("replacement")), 1);
+  assert.equal(count(await chat.send("third")), 1);
+}));

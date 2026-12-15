@@ -14,6 +14,7 @@ import { Worker } from "node:worker_threads";
 import { textOfMessage, messageKind, messagePieces, callLog, callsRead, withoutAskLine } from "../../core/messages.js";
 import { sha256 } from "../../core/hash.js";
 import { lazy } from "../../core/lazy.js";
+import { forkPrompt } from "./fork-prompt.js";
 import { listOf } from "../../core/lists.js";
 import { pinHashOf } from "../../core/fold.js";
 import { RESULT_PREVIEW_CHARS, tallyOfWork } from "../../core/tool-vocab.js";
@@ -80,6 +81,12 @@ CREATE TABLE IF NOT EXISTS worktree_retirements (set_id TEXT PRIMARY KEY REFEREN
 CREATE TABLE IF NOT EXISTS local_texts (chain_id TEXT, hash TEXT, kind TEXT, created_at INT, PRIMARY KEY (chain_id, hash)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS chains (id TEXT PRIMARY KEY, key TEXT UNIQUE, project_id TEXT, client TEXT, model TEXT, title TEXT, started_at INT, last_at INT, turns INT DEFAULT 0, parent_id TEXT, state_json TEXT, briefing TEXT, meta_json TEXT, kind TEXT DEFAULT 'interactive', preview TEXT, settings_json TEXT);
 CREATE TABLE IF NOT EXISTS last_prompts (chain_id TEXT REFERENCES chains(id) ON DELETE CASCADE, window TEXT, fingerprint BLOB NOT NULL, PRIMARY KEY (chain_id, window)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS loop_prefixes (hash TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS loop_pins (chain_id TEXT PRIMARY KEY REFERENCES chains(id) ON DELETE CASCADE, hash TEXT NOT NULL REFERENCES loop_prefixes(hash)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS loop_pins_by_hash ON loop_pins(hash);
+CREATE TRIGGER IF NOT EXISTS loop_pin_gone AFTER DELETE ON loop_pins BEGIN
+  DELETE FROM loop_prefixes WHERE hash = OLD.hash AND NOT EXISTS (SELECT 1 FROM loop_pins WHERE hash = OLD.hash);
+END;
 CREATE TABLE IF NOT EXISTS project_moves (chain_id TEXT PRIMARY KEY REFERENCES chains(id) ON DELETE CASCADE, previous TEXT REFERENCES projects(id) ON DELETE CASCADE, cwd TEXT NOT NULL, receipt TEXT, stamp TEXT, items_json TEXT, own_json TEXT, turns INTEGER) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS project_move_settings (chain_id TEXT REFERENCES project_moves(chain_id) ON DELETE CASCADE, n INTEGER, path TEXT NOT NULL, PRIMARY KEY(chain_id, n)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS learning_spans (chain_id TEXT REFERENCES chains(id) ON DELETE CASCADE, through_n INTEGER, learned_n INTEGER DEFAULT 0, project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, cwd TEXT, model TEXT, PRIMARY KEY(chain_id, through_n)) WITHOUT ROWID;
@@ -1987,7 +1994,6 @@ export class Archive {
         briefingTries: srcMeta.briefingTries,
         learnedThrough: learnedThrough || undefined,
         openingOrigin: srcMeta.projectChange ?? srcMeta.openingOrigin,
-        // A current fork has no saved prompt yet. False distinguishes it from a chat awaiting migration.
         openingUpgrade: srcMeta.openingUpgrade ?? (srcMeta.loopPrefix ? false : undefined),
         fork: { from: src.id, atTurn: at, at: t },
         tree: tree ? { snapshotRef: tree.snapshotRef, commit: tree.commit, turn: tree.turn } : { snapshotRef: null },
@@ -2019,6 +2025,7 @@ export class Archive {
         SELECT ?, MIN(through_n, ?), learned_n, project_id, cwd, model FROM learning_spans WHERE chain_id = ?
         AND through_n <= COALESCE((SELECT MIN(through_n) FROM learning_spans WHERE chain_id = ? AND through_n >= ?), ?)`)
         .run(id, at, src.id, src.id, at, at);
+      const turnIds = new Map();
       const ins = this.#q(
         "INSERT INTO turns (chain_id, n, started_at, ended_at, request_ids_json, model, upstream, user_hash, final_hash, work_json, input_chars, output_chars, summary, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       );
@@ -2051,6 +2058,7 @@ export class Archive {
           metaJson,
         );
         const turnId = Number(r.lastInsertRowid);
+        turnIds.set(x.id, turnId);
         for (const [hash, role] of [
           [x.user_hash, "user"],
           [x.final_hash, "assistant"],
@@ -2133,11 +2141,31 @@ export class Archive {
       for (const ft of this.#q("SELECT id, meta_json FROM turns WHERE chain_id = ?").all(id)) {
         const m = parseJson(ft.meta_json, null);
         const was = Number(m?.compacted?.id);
-        if (!rowIds.has(was)) continue;
-        const { under, ...mark } = m.compacted;
-        const below = under && rowIds.has(Number(under.id)) ? { under: { ...under, id: rowIds.get(Number(under.id)) } } : {};
-        m.compacted = { ...mark, id: rowIds.get(was), ...below };
+        const files = m?.said?.files;
+        if (!rowIds.has(was) && !rowIds.has(files?.head)) continue;
+        if (rowIds.has(files?.head)) files.head = rowIds.get(files.head);
+        if (rowIds.has(was)) {
+          const { under, ...mark } = m.compacted;
+          const below = under && rowIds.has(Number(under.id)) ? { under: { ...under, id: rowIds.get(Number(under.id)) } } : {};
+          m.compacted = { ...mark, id: rowIds.get(was), ...below };
+        }
         this.#q("UPDATE turns SET meta_json = ? WHERE id = ?").run(JSON.stringify(m), ft.id);
+      }
+      if (srcMeta.loopPrefix) {
+        const pin = srcMeta.loopPrefix;
+        const head = rowIds.get(pin.head) ?? pin.head;
+        const inherited = { loopPrefix: { ...pin, head } };
+        for (const key of ["instructionsRead", "metaParallel", "prefixSent"]) {
+          if (srcMeta[key]?.head === pin.head && (!pin.head || rowIds.has(pin.head))) inherited[key] = { ...srcMeta[key], head };
+        }
+        this.mergeMeta(id, inherited);
+        this.#q("INSERT INTO loop_pins SELECT ?, hash FROM loop_pins WHERE chain_id = ? AND hash = ?").run(id, src.id, pin.hash ?? null);
+        // A missing baseline makes the next request retire unverifiable reasoning.
+        let prompt;
+        try {
+          prompt = forkPrompt(this.lastPrompt(src.id, "harness"), turnIds, rowIds, srcMeta.projectChange);
+        } catch {}
+        if (prompt) this.keepPrompt(id, "harness", prompt);
       }
       this.link(id, src.id, "forked", 1);
       return {
@@ -3676,6 +3704,25 @@ export class Archive {
   }
   setParent(chainId, parentId) {
     this.#q("UPDATE chains SET parent_id = ? WHERE id = ?").run(parentId ?? null, chainId);
+  }
+
+  // Prefix bodies have their own owners. A message with identical bytes can still belong to a turn.
+  readLoopPrefix(chainId, hash) {
+    const row = this.#q("SELECT body FROM loop_pins JOIN loop_prefixes USING(hash) WHERE chain_id = ? AND hash = ?").get(chainId, hash);
+    if (row) return JSON.parse(this.#open(row.body, hash));
+    const old = this.getMessage(hash);
+    return old && !old.truncated ? old.message : null;
+  }
+  keepLoopPrefix(chainId, hash, prefix) {
+    const json = JSON.stringify(prefix);
+    const fits = Buffer.byteLength(json) <= this.caps.messageBytes;
+    return this.#tx(() => {
+      this.#q("DELETE FROM loop_pins WHERE chain_id = ?").run(chainId);
+      if (!fits) return false;
+      this.#q("INSERT OR IGNORE INTO loop_prefixes (hash, body) VALUES (?, ?)").run(hash, this.#seal(json));
+      this.#q("INSERT INTO loop_pins (chain_id, hash) VALUES (?, ?)").run(chainId, hash);
+      return true;
+    });
   }
 
   // One replaceable fingerprint per window. A fork gets a new chain, a deleted chat leaves no fingerprints.

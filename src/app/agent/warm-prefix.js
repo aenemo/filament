@@ -56,9 +56,9 @@ function difference(held, current, overlay) {
  * the provider saw, and only an accepted send advances the reference or acknowledges the notice.
  * @param {{ archive: any, chain: string, root: string, model: string, head: number, prior: any,
  *   system: ReturnType<typeof import("./system.js").loopSystem>, tools: readonly any[], memory: readonly any[], names: import("./subagents.js").SentNames,
- *   destination: unknown, remoteAccess?: "fenced" | "full", tell: boolean }} args
+ *   destination: unknown, remoteAccess?: "fenced" | "full", tell: boolean, notice?: { pin: string, hash: string } }} args
  */
-export function warmPrefix({ archive, chain, root, model, head, prior, system, tools, memory, names, destination, remoteAccess, tell }) {
+export function warmPrefix({ archive, chain, root, model, head, prior, system, tools, memory, names, destination, remoteAccess, tell, notice }) {
   const choice = promptChoice(archive.chainSettings(chain));
   const build = buildPrint();
   const context = digest([root, model, destination]);
@@ -71,43 +71,44 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
     : prior.context !== context ? "destination" : prior.remoteAccess !== remoteAccess ||
       (prior.choice !== choice && (prior.seen ?? prior.sent) !== sent) ? "settings" : "";
   const noChange = (event === "settings" || event === "update") && prior.sent === sent;
+  const told = notice && notice.pin === prior?.hash && notice.hash !== notice.pin ? notice.hash : null;
   let selected = current;
   let note = "";
   if (prior && !event && prior.hash !== hash) {
     let held;
     try {
-      const row = archive.getMessage(prior.hash);
-      if (row && !row.truncated && digest(row.message) === prior.hash) held = row.message;
+      const body = archive.readLoopPrefix(chain, prior.hash);
+      if (body && digest(body) === prior.hash) held = body;
     } catch {}
     if (held && typeof held.request === "string" && typeof held.system === "string" && Array.isArray(held.tools) && Array.isArray(held.memory) && held.names && held.rules) {
       selected = held;
-      if (tell && prior.told !== hash) note = difference(held, current, system.overlay);
+      if (tell && told !== hash) note = difference(held, current, system.overlay);
     } else {
       event = "prefix missing";
       if (tell) note = "Filament could not restore the previous tool list and instructions. This request uses their current versions.";
     }
-  } else if (prior?.told && !event && tell) note = "Filament: the tools and instructions match the descriptions above again.";
+  } else if (told && !event && tell) note = "Filament: the tools and instructions match the descriptions above again.";
   return {
-    ...selected, note, event: noChange ? "" : event, held: selected !== current,
+    ...selected, note, notice: note && !event ? { pin: prior.hash, hash } : undefined, event: noChange ? "" : event, held: selected !== current,
     keep(request = selected.request) {
-      if (selected === current && prior && !prior.unavailable && !event && !prior.told && !prior.seen && prior.hash === hash &&
+      if (selected === current && prior && !prior.unavailable && !event && !prior.seen && prior.hash === hash &&
           prior.choice === choice && request === current.request) return true;
-      if (selected !== current && !note && prior.choice === choice && prior.seen === sent) return true;
+      if (selected !== current && prior.choice === choice && prior.seen === sent) return true;
       const actual = request === current.request ? current : { ...current, request };
       let saved = selected !== current
-        ? { ...prior, choice, seen: sent, ...(note && { told: hash }) }
+        ? { ...prior, choice, seen: sent }
         : { choice, build, context, head, remoteAccess, hash: actual === current ? hash : digest(actual), sent: actual === current ? sent : sentBytes(actual) };
-      if (selected === current && (saved.hash !== prior?.hash || prior?.unavailable)) {
-        try {
-          if (archive.putMessage("system", actual).truncated) saved = { ...saved, unavailable: true };
-        } catch {
-          saved = { ...saved, unavailable: true };
-        }
-      }
+      const changed = selected === current && (saved.hash !== prior?.hash || prior?.unavailable);
       try {
-        archive.mergeMeta(chain, { loopPrefix: saved });
-        return !saved.unavailable;
+        return archive.transaction(() => {
+          if (changed && !archive.keepLoopPrefix(chain, saved.hash, actual)) saved = { ...saved, unavailable: true };
+          archive.mergeMeta(chain, { loopPrefix: saved });
+          return !saved.unavailable;
+        });
       } catch {
+        if (changed) {
+          try { archive.mergeMeta(chain, { loopPrefix: { ...saved, unavailable: true } }); } catch {}
+        }
         return false;
       }
     },

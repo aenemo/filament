@@ -1513,8 +1513,7 @@ export function createAgentLoopTurn(deps) {
      * One that cannot sends its message bare next time, so a block said for good (the chat's mode) is never said on it.
      */
     const keepsSaid = !!saidChain && anew && !!memState?.prep?.turn && !!archiveOf?.putMessage && !!archiveOf?.mergeTurnMeta;
-    /** What waits for those lines to be kept: a mark that they were told. @type {(() => void)[]} */
-    const onSaidKept = [];
+    let files;
     /**
      * The level the conversation's previous request went out at (loop.js `levelBefore`): the chat's newest turn's, its
      * row naming the model it ended on at its level, where that is the model this turn starts on through the same
@@ -1615,7 +1614,8 @@ export function createAgentLoopTurn(deps) {
         // kept from here on as it was read, so a later edit of it moves no byte either.
         const gained = chatKept ? Object.keys(instr.read).filter((p) => !Object.hasOwn(chatKept, p)) : [];
         if (gained.length) archiveOf.mergeMeta(instrChain, { instructionsRead: { head: compactionHead, root, remoteAccess, texts: { ...chatKept, ...Object.fromEntries(gained.map((p) => [p, instr.read[p]])) } } });
-        const toldNow = Number(chainMeta.instructionsTold?.head) === compactionHead && chainMeta.instructionsTold?.hashes ? chainMeta.instructionsTold.hashes : {};
+        const toldNow = openings?.restored ? openings.files.get(compactionHead) || {}
+          : Number(chainMeta.instructionsTold?.head) === compactionHead ? chainMeta.instructionsTold.hashes || {} : {};
         // A turn that goes on after its failed try sends no message of its own to tell them on: the next one does.
         const changed = goingOn ? [] : instructionsChanged(instructionsKept, instructionsBlock(instrDoc, root).read, toldNow);
         for (const c of changed) {
@@ -1623,9 +1623,8 @@ export function createAgentLoopTurn(deps) {
           said.tail.push(c.text);
         }
         if (changed.length) {
-          // Told once a request that carries it came back whole, as the turn's other lines are kept (`keepSaid`): a turn
-          // that failed first, or an answer to a paused turn, which sends none of them, leaves them for the next.
-          onSaidKept.push(() => archiveOf.mergeMeta(instrChain, { instructionsTold: { head: compactionHead, hashes: { ...toldNow, ...Object.fromEntries(changed.map((c) => [c.path, c.hash])) } } }));
+          files = { head: compactionHead, hashes: Object.fromEntries(changed.map(c => [c.path, c.hash])) };
+          if (!openings?.restored) files.hashes = { ...toldNow, ...files.hashes };
           (rec.changes ||= []).push(`agent: ${changed.length} instruction file${changed.length === 1 ? "" : "s"} changed since the chat's prompt was written — told on the message; the prompt keeps the old text until the next compaction`);
         }
       }
@@ -1651,11 +1650,12 @@ export function createAgentLoopTurn(deps) {
       const route = findRoute(settings, name);
       return warmPrefix({
         archive: archiveOf, chain: instrChain, prior, root, model: readModelName(settings, name).base, tell,
-        head, system, tools, memory: memoryNow, names: mcpNames, remoteAccess,
+        head, system, tools, memory: memoryNow, names: mcpNames, remoteAccess, notice: openings?.notice,
         destination: [route?.upstream, route?.upstreamModel, routeWires(settings, name), wordsOnly],
       });
     };
     let prefix = selectPrefix(sys, model, cfg, keepsSaid);
+    const notice = prefix?.notice;
     if (mcpNote && !prefix?.held) {
       messages = withNote(messages, mcpNote.text);
       said.tail.push(mcpNote.text);
@@ -1774,7 +1774,7 @@ export function createAgentLoopTurn(deps) {
     };
     const topic = `run:${rec.id}`;
     const history = requestHistory({
-      archive: archiveOf, parent: rec,
+      archive: archiveOf, parent: rec, positions: openings?.positions,
       chain: memState?.prep?.turn ? sessionChain : null, worker: !!host,
       expected: !!(native && chainMeta.loopPrefix),
       window: memState?.sit?.composed ? "harness" : memState?.sit?.window,
@@ -1946,9 +1946,8 @@ export function createAgentLoopTurn(deps) {
         const opening = openings?.restored && anew ? openings.keep(hasStart) : null;
         if (!opening && !hasStart) return;
         const stored = hasStart && archiveOf.putMessage("user", { role: "user", content: [...[...said.head, ...said.tail].map((text) => ({ type: "text", text })), ...(said.mark ? [said.mark] : [])] });
-        archiveOf.mergeTurnMeta(memState.prep.turn, { ...(opening && { opening }), ...(stored && { said: { head: said.head.length, hash: stored.hash } }) });
-        if (!stored) return;
-        for (const f of onSaidKept) f();
+        archiveOf.mergeTurnMeta(memState.prep.turn, { ...(opening && { opening }), ...(stored && { said: { head: said.head.length, hash: stored.hash, ...(notice && { notice }), ...(files && { files }) } }) });
+        if (stored && files && !openings?.restored) archiveOf.mergeMeta(instrChain, { instructionsTold: files });
       } catch (e) {
         (rec.changes ||= []).push(`agent: what the turn's start said on its message could not be kept (${e instanceof Error ? e.message : String(e)}) — the next turn sends the message without it`);
       }

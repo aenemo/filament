@@ -142,6 +142,9 @@ export function openingsOf(archive, chain, c, continued, missing = []) {
     allow: /** @type {Set<string> | null} */ (new Set()),
     restored: false,
     said: 0,
+    positions: owners.map(({ turnId, at }) => [turnId, at]),
+    notice: /** @type {{ pin: string, hash: string } | undefined} */ (undefined),
+    files: new Map(),
     before(order) {
       const next = fresh.find(b => b.order > order);
       return next ? memoryBlock(next.kind, next.text) : null;
@@ -180,6 +183,12 @@ export function openingsOf(archive, chain, c, continued, missing = []) {
           const start = said && readSaid(archive, said, texts);
           if (start) {
             copy.content = withSaid(copy, start).content;
+            if (said.files) {
+              const { head, hashes } = said.files;
+              const told = this.files.get(head) || Object.create(null);
+              this.files.set(head, Object.assign(told, hashes));
+            }
+            if (said.notice) this.notice = said.notice;
             this.said++;
           } else missing.push({ at: pos, turn: n, part: "start" });
         }

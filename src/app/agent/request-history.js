@@ -256,9 +256,9 @@ function substitutions(draft, sent, expanded) {
 
 /**
  * A turn's own model requests only. Forks, summaries and workers cannot replace a chat's last accepted request.
- * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean, scope?: any, expected?: boolean }} options
+ * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean, scope?: any, expected?: boolean, positions?: number[][] }} options
  */
-export function requestHistory({ archive, chain, window = "harness", parent, worker = false, scope = null, expected = false }) {
+export function requestHistory({ archive, chain, window = "harness", parent, worker = false, scope = null, expected = false, positions = [] }) {
   /** @type {any} */
   let previous = null;
   /** @type {any} */
@@ -364,6 +364,11 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const head = scope?.head ?? (stored ? archive.newestCompactionId(chain, window) : 0);
           const fingerprints = wire === "anthropic" && checked?.json === json ? checked.value : prompt(body, json, wire);
           const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...(scope && { scope: { ...scope, turnUser, sentUser: sentIndex(turnUser) } }), ...(effortAfter && { effortAfter }), ...fingerprints };
+          if (scope?.turn && turnUser >= 0) {
+            const starts = positions.filter(([turn, at]) => turn !== scope.turn && at < turnUser);
+            starts.push([scope.turn, turnUser]);
+            now.cuts = starts.map(([turn, at]) => [turn, at, sentIndex(at)]);
+          }
           if (parent.historyGaps?.length) now.gaps = parent.historyGaps.slice();
           if (media.size) now.media = [...media];
           const changes = compare(previous, now, sentIndex(foldedFrom), prefixEvent, sentIndex(turnUser), changed, dropped, original);

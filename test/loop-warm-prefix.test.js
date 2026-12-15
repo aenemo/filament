@@ -182,19 +182,16 @@ test("a connector cannot redirect a saved tool name to a different command on re
 
 test("an accepted round still completes if its tool list cannot be saved", () => wireChat({}, async chat => {
   const archive = chat.archive;
-  const save = archive.putMessage.bind(archive);
+  const save = archive.keepLoopPrefix.bind(archive);
   let attempts = 0;
-  archive.putMessage = (role, body) => {
-    if (role === "system" && Array.isArray(body?.tools)) {
-      attempts++;
-      throw new Error("simulated failure");
-    }
-    return save(role, body);
+  archive.keepLoopPrefix = () => {
+    attempts++;
+    throw new Error("simulated failure");
   };
   try {
     await chat.send("answer once");
   } finally {
-    archive.putMessage = save;
+    archive.keepLoopPrefix = save;
   }
   assert.equal(attempts, 1);
   assert.equal(chat.rounds.length, 1);
@@ -212,19 +209,18 @@ for (const fault of ["lost", "corrupt"]) test("a " + fault + " tool list disclos
   await chat.send("start");
   const archive = chat.archive;
   const pin = archive.getChain(chat.id).meta.loopPrefix;
-  const read = archive.getMessage.bind(archive);
-  archive.getMessage = hash => {
-    if (hash !== pin.hash) return read(hash);
+  const read = archive.readLoopPrefix.bind(archive);
+  archive.readLoopPrefix = (id, hash) => {
+    if (hash !== pin.hash) return read(id, hash);
     if (fault === "lost") return null;
-    const saved = read(hash);
-    return { ...saved, message: { ...saved.message, system: "modified in storage" } };
+    return { ...read(id, hash), system: "modified in storage" };
   };
   let changed;
   try {
     await change("read");
     changed = await chat.send("read");
   } finally {
-    archive.getMessage = read;
+    archive.readLoopPrefix = read;
   }
   const check = ticks(chat).at(-1).promptChecks[0];
   assert.match(check.changes[0].at, /^tools\./);
