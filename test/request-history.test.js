@@ -32,6 +32,51 @@ test("an appended note changes an earlier message even when all its original blo
   assert.equal(check.unexplained, 1);
 });
 
+const hasThinking = m => Array.isArray(m.content) && m.content.some(b => b.type === "thinking");
+
+test("the last send check protects signed reasoning even when no event predicted the change", () => {
+  for (const edit of ["tools", "system", "messages"]) {
+    const watch = requestHistory({ parent: {} });
+    send(watch, "one", sample());
+    const body = sample();
+    if (edit === "tools") body.tools[0].description += " changed";
+    if (edit === "system") body.system[0].text += " changed";
+    if (edit === "messages") body.messages[0].content += " changed";
+    const inspect = watch.sending(body);
+    const sent = inspect.protect?.(body, JSON.stringify(body)) ?? body;
+    assert.equal(hasThinking(sent.messages[1]), false, edit);
+    const row = /** @type {any} */ ({ id: "two", upstream: "local", upstreamModel: "test" });
+    inspect(row, sent, "anthropic", JSON.stringify(sent));
+    assert.ok(row.promptChecks[0].unexplained > 0);
+    assert.ok(hasThinking(body.messages[1]), "the attempt has yet to succeed");
+    watch.accepted(row.id);
+    assert.ok(!hasThinking(body.messages[1]));
+  }
+});
+
+test("an accepted omission follows its block across message positions and a restart", () => {
+  let saved;
+  const archive = {
+    newestCompactionId: () => 0, lastPrompt: () => saved,
+    keepPrompt: (_chain, _window, p) => { saved = structuredClone(p); },
+  };
+  const watch = () => requestHistory({ archive, chain: "c", parent: {} });
+  const before = watch();
+  const first = sample();
+  send(before, "one", first);
+  const next = sample();
+  before.omit(next.messages, 1, "media");
+  send(before, "two", next);
+  const shifted = sample();
+  shifted.messages.unshift({ role: "user", content: "handover" });
+  watch().sending(shifted);
+  assert.ok(!hasThinking(shifted.messages[2]));
+  const other = sample();
+  other.messages[1] = { role: "assistant", content: [{ type: "thinking", signature: "a different signature" }] };
+  watch().sending(other);
+  assert.ok(hasThinking(other.messages[1]));
+});
+
 test("each prompt check records how long it took, including failed attempts", () => {
   const parent = /** @type {any} */ ({});
   const watch = requestHistory({ parent });

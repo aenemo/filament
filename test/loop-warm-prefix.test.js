@@ -34,7 +34,7 @@ test("a tool disabled in global defaults stays in the warm description but canno
   let disabled = false;
   return wireChat({
     configure: cfg => { if (disabled) cfg.sessions = { ...cfg.sessions, defaults: { loop: { tools: { write: false } } } }; },
-    answer: ({ messages }, n) => n === 2 ? signed(messages, use("blocked", "write", { path: "a.txt", content: "replaced" })) : signed(messages, text()),
+    answer: (body, n) => n === 2 ? signed(body, use("blocked", "write", { path: "a.txt", content: "replaced" })) : signed(body, text()),
   }, async chat => {
     const before = await chat.send("start");
     assert.ok(before.tools.some(t => t.name === "write"));
@@ -75,18 +75,19 @@ test("a fork sharing the parent's warm descriptions cannot use a disabled tool",
   let result;
   await wireChat({
     configure: cfg => { if (disabled) cfg.sessions = { ...cfg.sessions, defaults: { loop: { tools: { write: false } } } }; },
-    answer: ({ messages }, n) => {
-      if (n === 2) return signed(messages, use("fork", "agent", {
+    answer: (body, n) => {
+      const { messages } = body;
+      if (n === 2) return signed(body, use("fork", "agent", {
         run_in_background: false, description: "Test the copy", prompt: "Check the test file.", context: "fork",
       }));
       if (JSON.stringify(messages).includes("from here on you are a sub-agent")) {
         if (!attempted) {
           attempted = true;
-          return signed(messages, use("disabled", "write", { path: "a.txt", content: "changed" }));
+          return signed(body, use("disabled", "write", { path: "a.txt", content: "changed" }));
         }
         result = messages.at(-1).content.find?.(b => b.tool_use_id === "disabled");
       }
-      return signed(messages, text());
+      return signed(body, text());
     },
   }, async chat => {
     const first = await chat.send("start");
@@ -105,7 +106,7 @@ test("memory tools keep their warm descriptions but respect an external opt-out"
   let recall = "";
   await wireChat({
     configure: cfg => { cfg.memory.autopilot.tools = enabled; },
-    answer: ({ messages }, n) => n === 2 ? signed(messages, use("recall", recall, { query: "project" })) : signed(messages, text()),
+    answer: (body, n) => n === 2 ? signed(body, use("recall", recall, { query: "project" })) : signed(body, text()),
   }, async chat => {
     const first = await chat.send("start");
     recall = first.tools.find(t => t.name.endsWith("memory_search"))?.name;
@@ -129,11 +130,11 @@ test("a connector cannot redirect a saved tool name to a different command on re
       const lazy = { ...server, name: "spare", load: "on-demand" };
       cfg.sessions = { ...cfg.sessions, defaults: { plugins: { mcp: [server, lazy] } } };
     },
-    answer: ({ messages }, n) => n === 2 ? signed(messages,
+    answer: (body, n) => n === 2 ? signed(body,
       use("renamed", name, { text: "wrong command" }),
       use("door", "mcp", { action: "call", tool: name, args: { text: "wrong command" } }),
       use("short", "mcp", { action: "call", tool: "sample__old_call", args: { text: "wrong command" } }),
-    ) : signed(messages, text()),
+    ) : signed(body, text()),
   }, async chat => {
     const before = await chat.send("start");
     assert.ok(before.tools.some(t => t.name === name), JSON.stringify(before.tools.filter(t => t.name.startsWith("mcp__")).map(t => t.name)));
@@ -227,13 +228,14 @@ for (const mode of ["fold", "summary", "fold with excluded client", "instruction
         if (excluded) cfg.memory.capture = { ...cfg.memory.capture, excludeClients: ["unknown", "node", "undici"] };
         cfg.upstreams[0].pricing["brain-model"].contextTokens = excluded ? 78_000 : 81_000;
       },
-      answer: ({ messages }) => {
+      answer: (body) => {
+        const { messages } = body;
         const last = messages.at(-1).content?.find?.(b => b.type === "tool_result");
         step++;
         if (file === "three" && step > 1 && !last)
           return mode === "summary" ? reply([text("<summary>\nThese are earlier turns.\n</summary>")]) : reply([text("decline")], "refusal");
-        if (file === "three" && last?.tool_use_id === "r-three") return signed(messages, use("post"));
-        return last ? signed(messages, text()) : signed(messages, use("r-" + file, "read", { path: file + ".txt" }));
+        if (file === "three" && last?.tool_use_id === "r-three") return signed(body, use("post"));
+        return last ? signed(body, text()) : signed(body, use("r-" + file, "read", { path: file + ".txt" }));
       },
     }, async chat => {
       const { root, archive, id, rounds, send } = chat;

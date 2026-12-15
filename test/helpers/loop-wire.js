@@ -17,17 +17,19 @@ export const plain = (message) => ({
   ...message,
   content: typeof message.content === "string" ? [text(message.content)] : message.content.map(({ cache_control: _, ...block }) => block),
 });
-const signature = (messages) => createHash("sha256").update(JSON.stringify(messages.map(plain))).digest("hex");
-export const signed = (messages, ...blocks) =>
-  reply([{ type: "thinking", thinking: "one", signature: signature(messages) }, ...blocks], blocks.some(b => b.type === "tool_use") ? "tool_use" : "end_turn");
-export const invalidAt = (messages) =>
-  messages.findIndex((m, i) => m.role === "assistant" && Array.isArray(m.content) && m.content.some(b => b.type === "thinking" && b.signature !== signature(messages.slice(0, i))));
+const unmarked = ({ cache_control: _, ...block }) => block;
+const signature = ({ tools = [], system, messages }, at = messages.length) =>
+  createHash("sha256").update(JSON.stringify([tools.map(unmarked), typeof system === "string" ? [text(system)] : (system || []).map(unmarked), messages.slice(0, at).map(plain)])).digest("hex");
+export const signed = (body, ...blocks) =>
+  reply([{ type: "thinking", thinking: "one", signature: signature(body) }, ...blocks], blocks.some(b => b.type === "tool_use") ? "tool_use" : "end_turn");
+export const invalidAt = body =>
+  body.messages.findIndex((m, i) => m.role === "assistant" && Array.isArray(m.content) && m.content.some(b => b.type === "thinking" && b.signature !== signature(body, i)));
 
 /** A real session with a local scripted provider. Only calls with tools are rounds of the loop or a fork of it.
  * @param {{ answer?: (body: any, n: number, headers: any) => any, configure?: (cfg: any) => void, settings?: any, model?: string }} opts
  * @param {(chat: { rounds: any[], app: Awaited<ReturnType<typeof startApp>>, root: string, archive: any, send: (content: any, extra?: any) => Promise<any>, id: string, api: string, restart: () => Promise<void> }) => Promise<void>} run
  */
-export async function wireChat({ answer = ({ messages }) => signed(messages, text()), configure, settings, model = "brain-model" }, run) {
+export async function wireChat({ answer = body => signed(body, text()), configure, settings, model = "brain-model" }, run) {
   const root = mkdtempSync(join(tmpdir(), "filament-wire-"));
   writeFileSync(join(root, "a.txt"), "alpha");
   /** @type {any[]} */

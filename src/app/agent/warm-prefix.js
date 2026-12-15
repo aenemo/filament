@@ -69,7 +69,7 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
   const rules = { overlay: digest(system.overlay), parallel: system.parallel, trailer: system.trailer };
   const current = { system: system.standing, tools, memory, names, rules };
   const hash = digest(current);
-  let event = !prior ? "" : prior.build !== build ? "update" : prior.head !== head ? "compaction"
+  let event = !prior ? "" : prior.head !== head ? "compaction" : prior.build !== build ? "update"
     : prior.context !== context ? "destination" : prior.choice !== choice || prior.remoteAccess !== remoteAccess ? "settings" : "";
   const noChange = (event === "settings" || event === "update") && prior.hash === hash;
   let selected = current;

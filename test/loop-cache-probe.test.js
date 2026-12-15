@@ -29,7 +29,7 @@ for (const issue of ["unsigned", "bad count", "extra tool"]) test("the cache pro
   await assert.rejects(cacheProbe("claude-sonnet-4-6", async body => {
     const { read, write } = cache(body);
     const n = ++calls;
-    const out = signed(body.messages, n <= 2 || (n === 3 && issue === "extra tool")
+    const out = signed(body, n <= 2 || (n === 3 && issue === "extra tool")
       ? use("probe" + n, "read", { path: n === 1 ? "three.txt" : "a.txt" }) : text());
     if (issue === "unsigned" && n === 2) out.json.content.shift();
     Object.assign(out.json.usage, { cache_creation_input_tokens: write, cache_read_input_tokens: issue === "bad count" && n === 3 ? "private" : read });
@@ -45,11 +45,11 @@ for (const miss of [false, true]) test(miss ? "a partial hit after restart fails
   const rows = [];
   const run = cacheProbe("claude-sonnet-4-6", async body => {
     assert.equal(body.model, "claude-sonnet-4-6");
-    assert.equal(invalidAt(body.messages), -1);
+    assert.equal(invalidAt(body), -1);
     assert.ok(["adaptive", "enabled"].includes(body.thinking?.type));
     const { read, write } = cache(body);
     const n = seen.push(body);
-    const out = signed(body.messages, n <= 2 ? use("probe" + n, "read", { path: n === 1 ? "three.txt" : "a.txt" }) : text());
+    const out = signed(body, n <= 2 ? use("probe" + n, "read", { path: n === 1 ? "three.txt" : "a.txt" }) : text());
     Object.assign(out.json.usage, { cache_creation_input_tokens: write, cache_read_input_tokens: read - Number(miss && n === 4) });
     return { status: 200, json: out.json };
   }, row => rows.push(row));

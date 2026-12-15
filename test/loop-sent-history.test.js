@@ -80,13 +80,13 @@ test("eight old wakes, a summary, then twenty rounds: the next person turn reads
   let awake = false;
   const refused = /** @type {number[]} */ ([]);
   await wireChat({
-    answer: ({ messages }) => {
-      const at = invalidAt(messages);
+    answer: (body) => {
+      const at = invalidAt(body);
       if (at >= 0) {
         refused.push(at);
         return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "messages." + at + ".content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation." } } };
       }
-      return awake && ++work < 20 ? signed(messages, use("r" + work)) : signed(messages, text());
+      return awake && ++work < 20 ? signed(body, use("r" + work)) : signed(body, text());
     },
   }, async chat => {
     const { archive, id, rounds, send } = chat;
@@ -267,13 +267,14 @@ for (const excluded of [false, true]) test("a declined summary folds turns 4 and
       cfg.upstreams[0].pricing["brain-model"].contextTokens = 81_000;
       if (excluded) cfg.memory.capture = { turns: true, learn: true, excludeModels: ["brain-model"] };
     },
-    answer: ({ messages }) => {
+    answer: (body) => {
+      const { messages } = body;
       const result = messages.at(-1).content?.some?.(b => b.type === "tool_result");
       step++;
       if (file === "three" && step > 1 && !result) return reply([text("Unable to summarize.")], "refusal");
       if (file === "three" && step < 9 && result) return reply([use("extra" + step)], "tool_use");
-      if (file === "three" && step === 9) return signed(messages, use("last"));
-      return result ? signed(messages, text()) : signed(messages, use("r-" + file, "read", { path: file + ".txt" }));
+      if (file === "three" && step === 9) return signed(body, use("last"));
+      return result ? signed(body, text()) : signed(body, use("r-" + file, "read", { path: file + ".txt" }));
     },
   }, async ({ archive, id, root, rounds, send }) => {
     for (const n of [1, 2, 3]) {
@@ -304,7 +305,7 @@ for (const excluded of [false, true]) test("a declined summary folds turns 4 and
     file = "four";
     await send("read four.txt");
     const next = rounds[after];
-    assert.equal(invalidAt(next.messages), -1);
+    assert.equal(invalidAt(next), -1);
     assert.deepEqual(next.messages.slice(0, before.messages.length).map(plain), before.messages.map(plain));
     assert.equal(plain(before.messages[4]).content.length, excluded ? 3 : 2, "the mode line rides the original opening at the fold");
     if (excluded) {
@@ -329,7 +330,8 @@ test("a cold start keeps the letter recall line sent with a summary of rounds", 
       cfg.agentLoop.permissions = "allow-all";
       cfg.experimental = { ...cfg.experimental, askCompaction: true };
     },
-    answer: async ({ messages, system }) => {
+    answer: async (body) => {
+      const { messages, system } = body;
       const last = messages.at(-1).content?.filter?.(b => b.type === "text").map(b => b.text).join("\n") || "";
       if (JSON.stringify(system).includes("compaction summaries") || last.includes("the developer asked to compact this turn now"))
         return reply([text("<summary>\nRead the mail, then a.txt.\n</summary>")]);
@@ -337,7 +339,7 @@ test("a cold start keeps the letter recall line sent with a summary of rounds", 
       if (step === 1) return reply([use("m1", "bash", { command: "cat mail.txt" })], "tool_use");
       if (step === 3) await hold.promise;
       if (step <= 5) return reply([use("r" + step)], "tool_use");
-      return signed(messages, step <= 114 ? use("r" + step) : text());
+      return signed(body, step <= 114 ? use("r" + step) : text());
     },
   }, async chat => {
     writeFileSync(join(chat.root, "mail.txt"), mail + "\n");
@@ -360,7 +362,7 @@ test("a cold start keeps the letter recall line sent with a summary of rounds", 
     assert.equal((await cold.json()).resumeQuestion.why, "cold");
     const next = await chat.send("continue", { sendAsIs: true });
     assert.equal(next.messages.length, 229);
-    assert.equal(invalidAt(next.messages), -1);
+    assert.equal(invalidAt(next), -1);
     assert.deepEqual(next.messages.slice(0, before.messages.length).map(plain), before.messages.map(plain));
     assert.deepEqual(ticks(chat).flatMap(r => r.promptChecks || []).filter(c => c.unexplained), []);
   });

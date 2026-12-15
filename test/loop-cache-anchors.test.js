@@ -137,7 +137,7 @@ for (const keep of [false, true]) test("the next turn reads the longest written 
     answer: (body, n) => {
       const usage = sample(body, n);
       reads.push(usage);
-      return report(signed(body.messages, n < 16 ? use("read" + n) : text()), usage);
+      return report(signed(body, n < 16 ? use("read" + n) : text()), usage);
     },
   }, async chat => {
     await chat.send("read in order");
@@ -145,7 +145,7 @@ for (const keep of [false, true]) test("the next turn reads the longest written 
     for (let i = 1; i < 16; i++) assert.equal(reads[i].read, reads[i - 1].total);
     await chat.restart();
     const sent = await chat.send("one more");
-    assert.equal(invalidAt(sent.messages), -1);
+    assert.equal(invalidAt(sent), -1);
     const after = reads[16];
     assert.equal(after.read, reads[keep ? 15 : 0].total, JSON.stringify(after));
     assert.equal(after.write, after.total - after.read);
@@ -164,7 +164,7 @@ test("a late refusal reaches the last valid earlier result despite a long change
         message: "messages.27.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Earlier content differs, first at messages.7.content.0." } } };
       const usage = sample(body, n);
       reads.push(usage);
-      return report(signed(body.messages, n < 16 ? use("read" + n) : text()), usage);
+      return report(signed(body, n < 16 ? use("read" + n) : text()), usage);
     },
   }, async chat => {
     await chat.send("run a long task");

@@ -21,7 +21,7 @@ test("three warm starts read the previous round after repeated wakes and a Revie
   let left = 0;
   await wireChat({
     answer: (body, n) => {
-      const at = invalidAt(body.messages);
+      const at = invalidAt(body);
       if (at >= 0) {
         refused.push(at);
         return { status: 400, json: { type: "error", error: { type: "invalid_request_error",
@@ -30,7 +30,7 @@ test("three warm starts read the previous round after repeated wakes and a Revie
       const { read, write, total } = cache(body, n);
       const cost = estimateCost("sample", { input: total - read - write, cacheRead: read, cacheWrite: write }, card);
       requests.push({ read, write, total, cost });
-      return signed(body.messages, --left > 0 ? use("r" + n) : text());
+      return signed(body, --left > 0 ? use("r" + n) : text());
     },
   }, async chat => {
     const change = async may => {
@@ -86,11 +86,12 @@ test("earlier request bytes change only at recorded events through a fold, retry
       model: { thinking: { keepInHistory: true } },
     },
     configure: cfg => { cfg.upstreams[0].pricing["brain-model"].contextTokens = 81_000; },
-    answer: async ({ messages }) => {
+    answer: async (body) => {
+      const { messages } = body;
       n++;
       const result = messages.at(-1).content?.some?.(b => b.type === "tool_result");
       if (phase === "three" && n > 1 && !result) return reply([text("No summary.")], "refusal");
-      const at = invalidAt(messages);
+      const at = invalidAt(body);
       if (at >= 0) invalid.push({ phase, n, at });
       if (phase === "stop") {
         stop.resolve(true);
@@ -100,8 +101,8 @@ test("earlier request bytes change only at recorded events through a fold, retry
         type: "invalid_request_error", message: "This model does not support image input.",
       } } };
       if (n === 1 && ["one", "two", "three", "picture"].includes(phase))
-        return signed(messages, use("read" + phase, "read", { path: phase === "picture" ? "shot.png" : phase + ".txt" }));
-      return signed(messages, phase === "three" && n === 2 || phase === "picture" && n === 3 ? use("more" + phase) : text());
+        return signed(body, use("read" + phase, "read", { path: phase === "picture" ? "shot.png" : phase + ".txt" }));
+      return signed(body, phase === "three" && n === 2 || phase === "picture" && n === 3 ? use("more" + phase) : text());
     },
   }, async chat => {
     const { id, archive, root } = chat;

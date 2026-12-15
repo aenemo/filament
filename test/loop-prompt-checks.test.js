@@ -35,12 +35,13 @@ for (const api of ["anthropic", "openai", "responses"]) {
 test("a rounds fold cannot explain a changed message before the current opening", async () => {
   let step = 0;
   await wireChat({
-    answer: ({ messages, system }) => {
+    answer: (body) => {
+      const { messages, system } = body;
       if (JSON.stringify(system).includes("compaction summaries") || JSON.stringify(messages.at(-1)).includes("this turn has reached the compaction line"))
-        return signed(messages, text("<summary>Read a.txt.</summary>"));
-      if (++step < 4) return signed(messages, use("read" + step));
+        return signed(body, text("<summary>Read a.txt.</summary>"));
+      if (++step < 4) return signed(body, use("read" + step));
       if (step === 4) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 99999 tokens > 5000 maximum" } } };
-      return signed(messages, text());
+      return signed(body, text());
     },
   }, async chat => {
     /** @type {any[]} */
@@ -63,9 +64,9 @@ test("a rounds fold cannot explain a changed message before the current opening"
 });
 
 test("a worker's round never replaces its parent's accepted prompt", () => wireChat({
-  answer: ({ messages }, n) => n === 1 ? signed(messages, use("worker", "agent", {
+  answer: (body, n) => n === 1 ? signed(body, use("worker", "agent", {
     description: "Check a fixture", prompt: "Summarize the sample", context: "fork", run_in_background: false,
-  })) : signed(messages, text()),
+  })) : signed(body, text()),
 }, async chat => {
   const { archive, id } = chat;
   const keep = archive.keepPrompt.bind(archive);
@@ -87,9 +88,9 @@ test("a worker's round never replaces its parent's accepted prompt", () => wireC
 }));
 
 test("every round is measured, including an unaccepted request that must never become the baseline", () => wireChat({
-  answer: ({ messages }, i) => i === 1 ? signed(messages, use("read1")) :
+  answer: (body, i) => i === 1 ? signed(body, use("read1")) :
     i === 2 ? { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation." } } } :
-      signed(messages, text()),
+      signed(body, text()),
 }, async chat => {
   await chat.send("read a.txt");
   const rows = ticks(chat);
@@ -105,9 +106,9 @@ test("a failed provider and the provider that answered each have a comparison on
     cfg.upstreams.push({ ...cfg.upstreams[0], id: "backup", name: "backup" });
     cfg.routes[0].fallbacks = [{ upstream: "backup", upstreamModel: "brain-backup" }];
   },
-  answer: ({ messages }, i) => i === 1
+  answer: (body, i) => i === 1
     ? { status: 503, json: { type: "error", error: { type: "overloaded_error", message: "overloaded" } } }
-    : signed(messages, text()),
+    : signed(body, text()),
 }, async chat => {
   await chat.send("answer on the second provider");
   const tick = ticks(chat).at(-1);

@@ -39,19 +39,15 @@ export function bindingRefusal(failure, messages, changes = []) {
   return { at, verified: !!bound, changed, reason, from };
 }
 
-// A setting can remove reasoning before composition. Match that omission from the accepted fingerprints too.
-export function thoughtKey(parts) {
-  return hash("sha256", parts.filter(p => /^(?:thinking|redacted_thinking):/.test(p)).join(","), "base64url").slice(0, 24);
-}
-
-function keyOf(content) {
-  return thoughtKey(content.filter(thought).map(({ cache_control: _, ...b }) =>
-    b.type + ":" + hash("sha256", JSON.stringify(b), "base64url").slice(0, 24)));
+// The provider's signature identifies the same reasoning even when the message moves.
+function keysOf(content) {
+  return content.filter(thought).map(({ cache_control: _, ...b }) =>
+    b.type + ":" + hash("sha256", JSON.stringify(b), "base64url").slice(0, 24));
 }
 
 /**
  * @param {any[]} messages @param {number} from
- * @param {(i: number, key: string) => void} [remember]
+ * @param {(i: number, keys: string[]) => void} [remember]
  */
 export function unbindThinking(messages, from, remember) {
   if (from < 0) return 0;
@@ -59,7 +55,7 @@ export function unbindThinking(messages, from, remember) {
   for (let i = from; i < messages.length; i++) {
     const m = messages[i];
     if (m?.role !== "assistant" || !Array.isArray(m.content) || !m.content.some(thought)) continue;
-    remember?.(i, keyOf(m.content));
+    remember?.(i, keysOf(m.content));
     n += remove(messages, i);
   }
   return n;
@@ -79,12 +75,10 @@ export function archivedWork(messages, previous) {
   return messages.map((m, i) => projected[i] !== previous[i] && isDeepStrictEqual(m, projected[i]) ? previous[i] : m);
 }
 
-export function restoreOmissions(messages, saved, stripped) {
-  for (const [i, key] of saved) {
+export function restoreOmissions(messages, saved) {
+  for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
-    if (stripped && m?.role === "assistant" && !m.content?.some?.(thought)) continue;
-    if (m?.role === "assistant" && Array.isArray(m.content) && m.content.some(thought) && keyOf(m.content) === key)
-      remove(messages, i);
-    else saved.delete(i);
+    if (m?.role !== "assistant" || !Array.isArray(m.content) || !m.content.some(thought)) continue;
+    if (keysOf(m.content).some(key => saved.has(key))) remove(messages, i);
   }
 }

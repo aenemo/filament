@@ -93,7 +93,7 @@ test("the first copy after a summary keeps its own slots when the first copy bef
 
 test("a pause answer hidden in the joined turn cannot take a later message's note on upgrade", () => wireChat({
   settings: { loop: { permissions: "edit" } },
-  answer: ({ messages }, n) => signed(messages, n === 1 ? use("check", "bash", { command: 'node -e "console.log(42)"' }) : text()),
+  answer: (body, n) => signed(body, n === 1 ? use("check", "bash", { command: 'node -e "console.log(42)"' }) : text()),
 }, async chat => {
   await chat.send("check");
   assert.equal(chat.archive.getChain(chat.id).meta.paused.kind, "permission");
@@ -126,7 +126,7 @@ test("Undo can recover an opening hidden by a rewind during upgrade", () => wire
 }));
 
 test("the first send after upgrade drops old signatures before sending and keeps new ones after restart", () => wireChat({
-  answer: ({ messages }, n) => signed(messages, n % 2 ? use("read" + n) : text()),
+  answer: (body, n) => signed(body, n % 2 ? use("read" + n) : text()),
 }, async chat => {
   await chat.send("read a file");
   const old = sources(chat);
@@ -134,14 +134,14 @@ test("the first send after upgrade drops old signatures before sending and keeps
   await chat.restart();
   await chat.send("next");
   assert.equal(hasThinking(chat.rounds[2].messages), false);
-  assert.equal(invalidAt(chat.rounds[3].messages), -1);
+  assert.equal(invalidAt(chat.rounds[3]), -1);
   assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), [["update", 1]]);
   assert.deepEqual(sources(chat).slice(0, 1), old);
   assert.ok(chat.archive.getChain(chat.id).meta.loopPrefix.hash);
   assert.equal(chat.rounds.length, 4);
   await chat.restart();
   await chat.send("again");
-  assert.equal(invalidAt(chat.rounds[4].messages), -1);
+  assert.equal(invalidAt(chat.rounds[4]), -1);
   assert.deepEqual(chat.rounds[4].messages.slice(0, chat.rounds[3].messages.length).map(plain), chat.rounds[3].messages.map(plain));
   assert.ok(hasThinking(chat.rounds[4].messages));
   assert.equal(ticks(chat)[0].promptChecks[0].changed, 0);
@@ -149,9 +149,9 @@ test("the first send after upgrade drops old signatures before sending and keeps
 }));
 
 test("retry after an upgrade restores a paused opening before continuing its last work", () => wireChat({
-  answer: ({ messages }, n) => n === 1 ? signed(messages, use("read1")) : n === 2
+  answer: (body, n) => n === 1 ? signed(body, use("read1")) : n === 2
     ? { status: 429, json: { type: "error", error: { type: "rate_limit_error", message: "Usage limit reached" } } }
-    : signed(messages, text()),
+    : signed(body, text()),
 }, async chat => {
   const words = "read the file";
   const failed = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: words } });
@@ -174,7 +174,7 @@ test("retry after an upgrade restores a paused opening before continuing its las
 }));
 
 test("a fork from an upgraded chat cannot bring back signatures bound to pre-update bytes", () => wireChat({
-  answer: ({ messages }) => signed(messages, messages.length === 1 ? use("read1") : text()),
+  answer: (body) => signed(body, body.messages.length === 1 ? use("read1") : text()),
 }, async chat => {
   await chat.send("read once");
   olderBuild(chat);
@@ -187,12 +187,12 @@ test("a fork from an upgraded chat cannot bring back signatures bound to pre-upd
   assert.equal(next.status, 200, await next.text());
   const messages = chat.rounds.at(-1).messages;
   assert.match(JSON.stringify(messages[0]), /old note/);
-  assert.equal(invalidAt(messages), -1);
+  assert.equal(invalidAt(chat.rounds.at(-1)), -1);
 }));
 
 test("a fork of a current chat with a joined permission answer needs no migration", () => wireChat({
   settings: { loop: { permissions: "edit" }, model: { thinking: { keepInHistory: true } } },
-  answer: ({ messages }, n) => signed(messages, n === 1 ? use("check", "bash", { command: 'node -e "console.log(42)"' }) : text()),
+  answer: (body, n) => signed(body, n === 1 ? use("check", "bash", { command: 'node -e "console.log(42)"' }) : text()),
 }, async chat => {
   await chat.send("check once");
   await chat.send("no");
@@ -205,12 +205,12 @@ test("a fork of a current chat with a joined permission answer needs no migratio
   const messages = chat.rounds[start].messages;
   assert.deepEqual(rewrites(chat), []);
   assert.equal(hasThinking(messages), true);
-  assert.equal(invalidAt(messages), -1);
+  assert.equal(invalidAt(chat.rounds[start]), -1);
 }));
 
 test("answering a permission after upgrade keeps the original turn and the pending call", () => wireChat({
   settings: { loop: { permissions: "edit" }, model: { thinking: { keepInHistory: true } } },
-  answer: ({ messages }, n) => signed(messages, n === 1 ? use("check", "bash", { command: 'node -e "console.log(42)"' }) : text()),
+  answer: (body, n) => signed(body, n === 1 ? use("check", "bash", { command: 'node -e "console.log(42)"' }) : text()),
 }, async chat => {
   await chat.send("run a check");
   assert.equal(chat.archive.getChain(chat.id).meta.paused.kind, "permission");
@@ -250,8 +250,8 @@ test("a note from a removed turn cannot move to a later copy on upgrade", () => 
 
 for (const retry of [false, true]) test(retry ? "a successful retry still owns the original opening" :
   "a declined turn's note cannot move to a later message", () => wireChat({
-  answer: ({ messages }, n) => {
-    const out = signed(messages, text());
+  answer: (body, n) => {
+    const out = signed(body, text());
     if (n === 2) out.json.stop_reason = "refusal";
     return out;
   },
@@ -273,9 +273,9 @@ for (const retry of [false, true]) test(retry ? "a successful retry still owns t
 }));
 
 test("an upgrade persists ownership before a request fails and retries the update until acceptance", () => wireChat({
-  answer: ({ messages }, n) => n === 2
+  answer: (body, n) => n === 2
     ? { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "test interruption" } } }
-    : signed(messages, text()),
+    : signed(body, text()),
 }, async chat => {
   await chat.send("start");
   olderBuild(chat);

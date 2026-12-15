@@ -268,6 +268,13 @@ export function createAttempt(
         if (c) (rec.changes ||= []).push(`concurrency: ${ceilingWords(c, Date.now())}`);
       }
       bodyString = JSON.stringify(shaped.body);
+      if (p.upstreamFormat === "anthropic" && ctx.inspectPrompt?.protect) {
+        const safe = ctx.inspectPrompt.protect(shaped.body, bodyString);
+        if (safe !== shaped.body) {
+          shaped.body = safe;
+          bodyString = JSON.stringify(safe);
+        }
+      }
       const store = cfg.observability.storeBodies;
       if (store !== "none") {
         rec.url = url;
