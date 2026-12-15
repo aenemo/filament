@@ -521,7 +521,7 @@ describe("the agent's sub-agents", () => {
   // (fails before: no — kept: the line is a message, an append in a longer one's place; no prompt or tool changed, so a
   // session's cached prompt is the same bytes)
   test("no prompt and no tool changed by it: version 30 stayed — 31 since TG2-D53's attempts, 32 since E4's no-tools line, 33 since V2-1's check", () => {
-    assert.equal(PROMPT_VERSION, 142);
+    assert.equal(PROMPT_VERSION, 143);
   });
 });
 

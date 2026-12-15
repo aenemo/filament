@@ -9,6 +9,7 @@
 // `loop.tools.thread` switch is on, which a thread at the deepest level is started with off (app/threads.js) — never to
 // a sub-agent, nor a chat of another machine's agents.
 import { THREAD_LIMITS } from "../../core/threads.js";
+import { GUIDE_ACTION } from "./tool-guides.js";
 import { inNotice } from "../../core/notices.js";
 import { SUBAGENT_EFFORTS } from "../../core/schema.js";
 import { fromJudged } from "../../adapters/agents/asks.js";
@@ -22,27 +23,19 @@ export const THREAD_SWITCHED_OFF = "Not run: the person switched the thread tool
 
 export const THREAD_TOOL = Object.freeze({
   name: THREAD,
-  description:
-    "Start a chat of its own linked to this one, for work that should stand apart and keep its own record: an advisor that reviews what you send it and remembers every earlier review, a worker that owns a part on another model, a project of its own in another folder. " +
-    "Its first message is your brief (brief): say who leads, what it does, and what it sends back and when. The two of you write each other letters with Filament's envelope tool, no tag needed; the person sees both chats and may write in either. " +
-    "as makes it an orchestrator, or one of the person's agents (a Custom agent, in this chat's mode); model, provider and effort pick what it runs on, as you would say them; each left out is its card's, else this chat's. " +
-    "It works on a branch of its own, in a git worktree made from this folder's last commit, so two threads never edit the same files and what is not committed here is not there; one that may only read works in this folder as it is. folder runs it in another folder, or in this one itself to share its files. " +
-    "notify sends its first finished reply back to you as a letter; otherwise nothing comes back unless it writes. " +
-    "For a workstream (work that needs its own sub-agents, this chat's full permissions, its own model, many steps, or the person's attention along the way), not for a bounded job that ends in one answer (agent: a review, a search, one build step). " +
-    `Start only as many as you can keep track of, ${THREAD_LIMITS.perMessage} per message of the person's at most. ` +
-    `Threads go ${THREAD_LIMITS.depth} levels deep: a thread may start threads of its own, and a thread's thread starts none. A thread the person has not written in counts its starts in its lead's ${THREAD_LIMITS.perMessage}; one they wrote in counts its own.`,
+  description: "Start a linked chat for an independent workstream. Read the guide once before starting. For one bounded job use agent. Editing threads start at the last commit by default. Exchange letters via envelope.",
   input_schema: {
     type: "object",
-    required: ["brief"],
     properties: {
-      title: { type: "string", description: `Its name in the left bar, ${THREAD_LIMITS.title} characters at most. Left out: the brief's first line.` },
-      brief: { type: "string", description: `Its first message, your words: its role, its task, who leads, what it sends back and when. ${THREAD_LIMITS.brief} characters at most.` },
-      as: { type: "string", description: "The agent it runs as, by its tag: an orchestrator (such as orchestrator or bughunter), or one of the person's agents, a Custom agent in this chat's mode. Left out: a standard agent." },
-      model: { type: "string", description: "The model it runs on (or an orchestrator when as is omitted, or its backing model when as is set), as you'd say it. Left out: its card's models, else this chat's model." },
-      provider: { type: "string", description: "Who serves that model (a provider or a coding agent), where several do. Left out: this chat's, where it serves the model." },
-      effort: { type: "string", enum: [...SUBAGENT_EFFORTS], description: "How hard it thinks (the highest level its model takes at or below it); model: its model's own. Left out: this chat's." },
-      folder: { type: "string", description: "The whole path of the folder it works in. Left out: a git worktree of its own beside this chat's folder, on the branch thread/<its title>, or this chat's folder where it is in no git repository. This chat's own folder: its files as they are, shared with this chat. Another folder is judged as a write there would be; one that is no project yet, or is not there, asks the person first, Full access aside." },
-      notify: { type: "boolean", description: "true: its first finished reply comes back to you as a letter." },
+      action: GUIDE_ACTION,
+      title: { type: "string", description: `Up to ${THREAD_LIMITS.title} characters. Default first line.` },
+      brief: { type: "string", description: `Required to start. Lead, scope and reporting, up to ${THREAD_LIMITS.brief} characters.` },
+      as: { type: "string", description: "Orchestrator or custom agent tag." },
+      model: { type: "string", description: "Model name. Default card then chat." },
+      provider: { type: "string", description: "Provider or coding agent. Default this chat's if available." },
+      effort: { type: "string", enum: [...SUBAGENT_EFFORTS], description: "Effort level. Default this chat's." },
+      folder: { type: "string", description: "Absolute path. This folder shares its files." },
+      notify: { type: "boolean", description: "Send the first reply back as a letter." },
     },
   },
 });
@@ -53,15 +46,11 @@ export const THREAD_TOOL = Object.freeze({
  */
 export const THREAD_TOOL_THERE = Object.freeze({
   ...THREAD_TOOL,
-  description:
-    `${THREAD_TOOL.description} ` +
-    "machine starts it on another machine (list_machines lists them), on the model named or this chat's where it answers there, in this chat's mode as that machine allows, kept to this chat's rules that refuse or ask. It works in a copy of this folder sent there (the person is asked before a project's first copy there), or in folder there.",
   input_schema: {
     ...THREAD_TOOL.input_schema,
     properties: {
       ...THREAD_TOOL.input_schema.properties,
-      folder: { ...THREAD_TOOL.input_schema.properties.folder, description: `${THREAD_TOOL.input_schema.properties.folder.description} With machine: a folder there, as that machine names it.` },
-      machine: { type: "string", description: "Another machine paired for Filament's agents, by its name or id: the thread runs there. Left out: this machine." },
+      machine: { type: "string", description: "Paired machine name or id. folder is there." },
     },
   },
 });

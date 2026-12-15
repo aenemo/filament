@@ -294,8 +294,9 @@ describe("memory's blocks, lifted out of an agent's request (AC4-2)", () => {
       assert.match(text, /never do work of more than one step with(out it| neither)/i, `${name}: never neither`);
       assert.match(text, /only a question you answer straight, or a single step, needs (none|neither)/i, `${name}: what needs none`);
     }
-    for (const text of [lines.planOnGraph, lines.coder, String(PROMPT.graph), CODER_TASKS_TOOL.description, CODER_CHECKLIST_TOOL.description, planAskLine()])
+    for (const text of [lines.planOnGraph, lines.coder, String(PROMPT.graph), CODER_CHECKLIST_TOOL.description, planAskLine()])
       assert.match(text, /work that branches \(a step with steps of its own\)|work that branches goes on it/i, `a tree goes on the graph: ${text.slice(0, 80)}`);
+    assert.match(CODER_TASKS_TOOL.description, /dependencies, sub-tasks under steps/);
     for (const text of [String(PROMPT.graph), CODER_GRAPH_TEXT]) assert.match(text, /Just do it skips planning first, never the checklist or the graph/);
     assert.match(CODER_CHECKLIST_TOOL.description, /publish it before you start any work of more than one step/);
     assert.doesNotMatch(JUST_DO_TEXT, /no plan\b/, "the card's go says no planning first, not no checklist");

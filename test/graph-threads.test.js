@@ -189,7 +189,7 @@ test("every planner's tasks tool has the thread field", () => {
   for (const tool of [TASKS_TOOL, CODER_TASKS_TOOL]) {
     const p = /** @type {any} */ (tool.input_schema.properties.tasks).items.properties.thread;
     assert.equal(p.type, "string");
-    assert.match(p.description, /^The open memory thread this task finishes, by its id \(i98\): once the task is done, Filament closes the thread with the task's summary\./);
+    assert.match(p.description, /Close this memory thread id with the task summary/);
   }
 });
 

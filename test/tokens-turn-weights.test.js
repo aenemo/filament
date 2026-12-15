@@ -116,14 +116,10 @@ after(async () => {
   await removeDirs(root);
 });
 
-/**
- * A chat of three finished turns of tool calls and results, the same words in every chat made: the archive keeps a
- * message once by its bytes, so every such chat's blocks have the same names. Its line, 38% of the 100,000-token
- * window, is under what the turn starts with (≈31,000, the loop's prompt and tools most of it) and past it once the turn
- * read both files: the loop folds its first round at its third.
- */
+// Repeat the same archive in each chat. At about 23k initially and 29k after one read,
+// the 32k line is crossed after the second read (about 35k).
 async function chat(model = "weigh-model") {
-  const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model, preset: "plain", settings: { context: { compaction: { thresholdPercent: 38, mode: "auto" } } } } });
+  const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model, preset: "plain", settings: { context: { compaction: { thresholdPercent: 32, mode: "auto" } } } } });
   assert.equal(made.status, 200, await made.clone().text());
   const id = String((await made.json()).id);
   const archive = /** @type {any} */ (shim.app.memory).archive;

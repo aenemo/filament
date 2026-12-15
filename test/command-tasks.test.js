@@ -3,6 +3,7 @@
 // its commands once for each of its items — `{item}` filled in — in copies of the folder, several at once on lanes of
 // their own (no model slot), and its result is one table: done when every run passed, failed naming those that did not.
 // A command that starts `! ` passes when it fails. The developer's Stop sets it aside; a start runs it whole again.
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -514,17 +515,18 @@ test("the tasks tool offers command tasks to the agent — by command, run and i
   const coder = /** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties.tasks.items.properties);
   assert.deepEqual(["by" in coder, "run" in coder, "items" in coder], [false, false, false]);
   assert.match(call(null, { action: "add", goal: "g", tasks: [{ ...MUT }] }, { at: T0, solo: true }).error ?? "", /by, run, items are no fields of a task/);
-  assert.equal(PROMPT_VERSION, 142);
+  assert.equal(PROMPT_VERSION, 143);
 });
 
 // (fails before: yes — V2-3's drive (TG2-D72): the tool's words named three who-does-its, by's field alone named command,
 // and the planner gave the mutation pass to itself, its tries in six background shells)
 test("the tasks tool's words and the graph's section say when a task is a command task — the agent's — and a coding agent's say nothing of one", () => {
-  assert.match(TASKS_TOOL.description, /or command, which Filament runs itself with no model, for mechanical work such as a mutation pass/);
-  assert.match(TASKS_TOOL.description, /A command task gives run \(one to five commands, in order\) and may give items \(up to 500 plain words, one run each, each filling \{item\} in run\)/);
-  assert.match(TASKS_TOOL.description, /its end names each run that did not pass, with the end of its output\./);
-  // And done takes a failed one as done (TG2-D73).
-  assert.match(TASKS_TOOL.description, /done — id and summary, what was done, and evidence where the task has acceptance and no check: what shows that holds \(a test's output, a command you ran, what you saw\) \(a failed command task too, taken as done when what did not pass is what it was run to find\), or tasks, each an id with its own summary and evidence, to mark several;/);
+  const guide = toolGuide("tasks", { coder: false, machines: false }) || "";
+  assert.match(guide, /by command runs 1-5 commands in order in a copy without a model for mechanical work such as mutation tests/);
+  assert.match(guide, /up to 500 words.*for \{item\}, one run each/);
+  assert.match(guide, /Failures name each run and include the end of its output/);
+  assert.match(guide, /failed command task can be marked done when failure was the intended finding/);
+  assert.doesNotMatch(toolGuide("tasks", { coder: true, machines: false }) || "", /by command|command task|mutation/);
   assert.doesNotMatch(CODER_TASKS_TOOL.description, /command task|or command|mutation/);
   const line = /^- Mechanical work — a mutation pass, test shards, a typecheck, builds — needs no model: give it to command\. .* When those are what you ran it to find — the mutants that survived, say — take it as done with tasks done, and the tasks that need it start\.$/m;
   assert.match(systemPromptFor({ root: "/p", delegateRead: false, graph: true }), line);

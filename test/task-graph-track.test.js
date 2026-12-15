@@ -6,6 +6,7 @@
 // already speaks, a tasks call's answer and "Where you are". A done proves its done-when (case 9); what each task changed
 // comes from git, not the agent's say (case 11, GX-D4); a long run with no checkpoint is said in the block alone
 // (case 13); a straight line of tasks is said once (case 14); a writer with no done-when is said once (case 15).
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -15,7 +16,7 @@ import { join } from "node:path";
 import { taskFolders } from "../src/adapters/git/changes.js";
 import { createGraphNotes } from "../src/app/agent/graph-notes.js";
 import { createGraphRunner } from "../src/app/agent/graph-runner.js";
-import { PROMPT, PROMPT_VERSION, TOOL_TEXT } from "../src/app/agent/prompt.js";
+import { PROMPT, PROMPT_VERSION } from "../src/app/agent/prompt.js";
 import { CODER_TASKS_TOOL, TASKS_TOOL } from "../src/app/agent/tools.js";
 import { CODER_GRAPH_TEXT } from "../src/app/agent-context.js";
 import { applyPlan, applyTasks, changedText, checkpointKept, restartCut, showText, spanClosed, spanOpened, turnBegun, whereText } from "../src/core/task-graph.js";
@@ -137,12 +138,12 @@ describe("a done proves its done-when (cases 9–10)", () => {
 
   // (fails before: yes — the tools said nothing of evidence)
   test("every planner's tool has evidence on done, in its field and its words; the graph's words say it; version 48", () => {
-    for (const tool of [TASKS_TOOL, CODER_TASKS_TOOL]) assert.match(String(/** @type {any} */ (tool.input_schema.properties).evidence?.description), /^done: what shows its acceptance holds/, tool.description.slice(0, 40));
-    assert.ok(TOOL_TEXT.tasks.includes("and evidence where the task has acceptance and no check: what shows that holds"), TOOL_TEXT.tasks.slice(0, 60));
-    // A coding agent's actions are said at its action field (the owner's tool plan of 11-08).
-    assert.ok(String(/** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties.action).description).includes("done: a finished task, with summary, and evidence where it has acceptance and no check."));
+    for (const tool of [TASKS_TOOL, CODER_TASKS_TOOL]) {
+      assert.match(String(/** @type {any} */ (tool.input_schema.properties).evidence?.description), /Proof for done with acceptance and no check/);
+      assert.match(toolGuide("tasks", { coder: tool === CODER_TASKS_TOOL, machines: false }) || "", /done takes id and summary plus evidence for acceptance without check/);
+    }
     assert.ok(PROMPT.graph.includes("with evidence where it has acceptance and no check") && CODER_GRAPH_TEXT.includes("with evidence where it has acceptance and no check"));
-    assert.equal(PROMPT_VERSION, 142);
+    assert.equal(PROMPT_VERSION, 143);
   });
 });
 

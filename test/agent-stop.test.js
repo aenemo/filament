@@ -7,13 +7,14 @@
 // started by itself, a flow's box. A graph task's sub-agent stopped this way sets its task aside, as the developer's Stop
 // does. Against a scripted registry (helpers/registry.js `watched`), a coding agent's turn and Filament's MCP door over it,
 // and the graph runner wired as server.js wires it.
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createAgentTurns } from "../src/app/agent-inbox.js";
 import { createLaunchTurn } from "../src/app/agent-launch.js";
 import { createAgentTools } from "../src/app/agent-tools.js";
 import { createGraphRunner } from "../src/app/agent/graph-runner.js";
-import { PROMPT_VERSION, TOOL_TEXT } from "../src/app/agent/prompt.js";
+import { PROMPT_VERSION } from "../src/app/agent/prompt.js";
 import { noSuchSubagent } from "../src/app/agent/subagents.js";
 import { AGENT_TOOL, agentToolFor, argSummary, coderAgentToolFor } from "../src/app/agent/tools.js";
 import { whoseStop } from "../src/core/relay-words.js";
@@ -26,10 +27,7 @@ import { watched } from "./helpers/registry.js";
 import { until } from "./helpers/wait.js";
 
 /** The `stop` field's words, on both agent tools. */
-const STOP_WORDS =
-  "With agent_id: stop that sub-agent now, alone (no prompt). It stops at once, as the developer's Stop does, whatever it is doing, and no message is sent to it. What it did stays: its report so far comes as its report would, its changes stay where it made them, and a follow-up takes it up again in the context it has. Asked to stop one, stop it: a message asking it to stop is read only at its next step.";
-/** The sentence both tools' texts carry, after the one on what agent_id continues. */
-const STOP_LINE = "agent_id with stop: true stops one still at work, at once: never ask one to stop by a message, which it reads only at its next step.";
+const STOP_WORDS = "With agent_id alone, stop immediately. Never send a stop message.";
 /** What a stop answers, by where its sub-agent's report so far goes. @param {string} who @param {string} id */
 const ANSWER = (who, id) => ({
   message: `Stopping ${who} now, with no message sent to it. Its report so far arrives as a message. To take it up again in the context it has, call agent with agent_id "${id}" and a prompt.`,
@@ -76,8 +74,8 @@ const others = async (w, n, spec) => {
 };
 
 // (fails before: yes — neither tool had the field, nor either tool's text the sentence)
-test("both agent tools take stop after agent_id, in the same words; agent_id says so, and each tool's text says to stop one rather than ask it; version 122", () => {
-  assert.equal(PROMPT_VERSION, 142);
+test("both agent tools keep Stop beside agent_id and explain its immediate effect", () => {
+  assert.equal(PROMPT_VERSION, 143);
   const loop = /** @type {any} */ (AGENT_TOOL.input_schema.properties);
   const coder = /** @type {any} */ (coderAgentToolFor({ asks: [] })).input_schema.properties;
   const machines = /** @type {any} */ (coderAgentToolFor({ asks: [], machines: true })).input_schema.properties;
@@ -85,11 +83,14 @@ test("both agent tools take stop after agent_id, in the same words; agent_id say
     assert.deepEqual(props.stop, { type: "boolean", description: STOP_WORDS });
     const keys = Object.keys(props);
     assert.equal(keys[keys.indexOf("agent_id") + 1], "stop", "after agent_id");
-    assert.ok(props.agent_id.description.endsWith(" one still at work reads it as a message at its next step. To stop it instead, stop: true. subagent_type and context are ignored."), props.agent_id.description);
+    assert.match(props.agent_id.description, /Use stop to halt it now/);
   }
   assert.equal(coder.stop, loop.stop, "one field, shared");
-  assert.ok(TOOL_TEXT.agent.includes(` agent_id continues a sub-agent you launched earlier in this session, in the context it already has ("check again"), with prompt as your follow-up. ${STOP_LINE} Use it for searches across many files`), TOOL_TEXT.agent);
-  assert.ok(TOOL_TEXT.coderAgent.includes(` agent_id continues a sub-agent you launched, in the context it already has. ${STOP_LINE} One that changes files may work in its own git worktree`), TOOL_TEXT.coderAgent);
+  for (const coder of [true, false]) {
+    const guide = toolGuide("agent", { coder, machines: false }) || "";
+    assert.match(guide, /busy one at its next step.*Kind and context are ignored.*stop: true alone with agent_id/);
+    assert.match(guide, /partial report and changes survive/);
+  }
   assert.ok(/** @type {any} */ (coderAgentToolFor({ asks: [], machines: true })).description.length < 2048, "a coding agent's, with the machines' sentence, stays whole where Claude Code cuts a description");
 });
 

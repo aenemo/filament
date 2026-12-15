@@ -5,6 +5,7 @@
 // for byte: the cache stays whole for everyone else (prompt version 96). c-tools does the same for bash_background and
 // a coding agent's background_command: machine and cwd, and one sentence (the same version); rt2a for the thread tool:
 // machine, and one sentence (version 134).
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -42,8 +43,8 @@ const COMMAND_MACHINE_KEYS = ["machine", "cwd"];
 const OWN_BASH_BACKGROUND = /** @type {any} */ (HAND_TOOLS.find((t) => t.name === "bash_background"));
 /** A tool as a coding agent's list gives it, in the shape the loop's are. @param {any} t */
 const asDefined = (t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema });
-const OWN_KEYS = ["description", "prompt", "subagent_type", "saved_agent", "model", "provider", "effort", "run_in_background", "agent_id", "stop", "apply_changes", "overlap", "reason", "mark_applied", "sync", "context", "changes", "attach", "check", "list_models"];
-const CODER_KEYS = ["description", "prompt", "subagent_type", "saved_agent", "model", "provider", "effort", "run_in_background", "agent_id", "stop", "apply_changes", "overlap", "reason", "mark_applied", "sync", "task", "context", "changes", "attach", "check", "list_models"];
+const OWN_KEYS = ["action", "description", "prompt", "subagent_type", "saved_agent", "model", "provider", "effort", "run_in_background", "agent_id", "stop", "apply_changes", "overlap", "reason", "mark_applied", "sync", "context", "changes", "attach", "check", "list_models"];
+const CODER_KEYS = ["action", "description", "prompt", "subagent_type", "saved_agent", "model", "provider", "effort", "run_in_background", "agent_id", "stop", "apply_changes", "overlap", "reason", "mark_applied", "sync", "task", "context", "changes", "attach", "check", "list_models"];
 const MACHINE_KEYS = ["machine", "cwd", "list_machines"];
 /** @type {import("../src/app/agent/tools.js").Askable[]} */
 const ASKS = [
@@ -59,7 +60,7 @@ const storeOf = (rows) => {
 };
 
 test("the version is 107", () => {
-  assert.equal(PROMPT_VERSION, 142);
+  assert.equal(PROMPT_VERSION, 143);
 });
 
 // (fails before: no — it guards that a Filament with no agents' machine sends the agent tool it always sent, byte for
@@ -119,17 +120,17 @@ describe("a machine kept for its agents: machine, list_machines and cwd", () => 
 
   test("a coding agent's copy: the same fields and sentence, under 2,048 characters, its session's word another", () => {
     const tool = coderAgentToolFor({ asks: [], machines: true });
-    assert.equal(tool.description, `${TOOL_TEXT.coderOwn} ${TOOL_TEXT.coderAgent} ${TOOL_TEXT.agentMachine}`);
+    assert.equal(tool.description, `${TOOL_TEXT.agent} ${TOOL_TEXT.agentMachine}`);
     assert.ok(tool.description.length < 2048, `${tool.description.length}: whole where a client cuts a long description (Claude Code: 2,048 characters)`);
     assert.deepEqual(Object.keys(tool.input_schema.properties), [...CODER_KEYS, ...MACHINE_KEYS]);
     assert.equal(tool.input_schema.properties.machine, loopToolArgs({ machines: true }).find((t) => t.name === "agent").input_schema.properties.machine);
     const named = coderAgentToolFor({ asks: ASKS, machines: true });
-    assert.ok(named.description.endsWith(`${TOOL_TEXT.coderAgent} ${TOOL_TEXT.agentMachine}`));
+    assert.ok(named.description.endsWith(`${TOOL_TEXT.agent} ${TOOL_TEXT.agentMachine}`));
     assert.ok(named.description.indexOf("`designer`") < 2048, "whom it may ask still stands inside what a client that cuts keeps");
     assert.notEqual(launchKey({ asks: [], machines: true }), CODER_LAUNCH_KEY, "a changed tool is a changed word: the session takes it as it opens");
     assert.notEqual(launchKey({ asks: ASKS, machines: true }), launchKey({ asks: ASKS }));
     const held = coderAgentToolFor({ asks: [], machines: true, held: true });
-    assert.equal(held.description, `${TOOL_TEXT.coderOwnHeld} ${TOOL_TEXT.coderAgent} ${TOOL_TEXT.agentMachine}`);
+    assert.equal(held.description, `${TOOL_TEXT.agent} ${TOOL_TEXT.agentMachine}`);
     assert.ok(held.description.length < 2048, `${held.description.length}: held back and on a machine, still whole`);
   });
 
@@ -137,10 +138,13 @@ describe("a machine kept for its agents: machine, list_machines and cwd", () => 
   // another machine refuses, and list_models with machine said nothing of what model and provider do there)
   // (fails before: yes — cp-back: the sentence said a sub-agent there was never applied here, its own copy's change too)
   test("its sentence says a sub-agent in its own copy there comes back to apply, one in a folder there stays there; its fields say how list_models reads there and that list_machines answers beside it", () => {
-    assert.match(TOOL_TEXT.agentMachine, /\(list_machines lists them\): with no cwd, in its own copy of this chat's folder there \(where this folder is in git\), what it changes coming back here as a local sub-agent's does, for apply_changes or mark_applied \(sync and send_back do not reach that copy; what git ignores, a secret's file or a file over 100 MB goes neither there nor back\); with cwd, or where that machine takes no copy, in that folder or its clone of this project there, what it changes staying there: have it commit its own change alone, on a branch of its own, and push that branch, then fetch it here\. Its report comes back here either way\./);
+    assert.match(TOOL_TEXT.agentMachine, /remote copy returns edits for apply.*With cwd, edits stay there/);
+    const guide = toolGuide("agent", { coder: false, machines: true }) || "";
+    assert.match(guide, /No sync or send_back for remote copies.*Ignored files, secret files and files over 100 MB never travel/);
+    assert.match(guide, /Without cwd.*changes return for apply.*With cwd or without a copy.*remote folder or clone.*own branch there, push it and fetch it here/);
     const p = /** @type {any} */ (loopToolArgs({ machines: true }).find((t) => t.name === "agent")).input_schema.properties;
-    assert.match(p.machine.description, /With list_models, the models that answer there, by name alone: model narrows them by name, provider not at all\.$/);
-    assert.match(p.list_machines.description, /With list_models, both lists\.$/);
+    assert.match(p.machine.description, /Remote models filter by name only/);
+    assert.match(p.list_machines.description, /Combine with list_models/);
     assert.doesNotMatch(TOOL_TEXT.agentMachine, /—|--/, "no dash pair in the tool's words");
   });
 
@@ -150,7 +154,7 @@ describe("a machine kept for its agents: machine, list_machines and cwd", () => 
     const tools = loopToolArgs({ machines: true });
     const launch = /** @type {any} */ (tools.find((t) => t.name === "agent")).input_schema.properties.cwd.description;
     const command = /** @type {any} */ (tools.find((t) => t.name === "bash_background")).input_schema.properties.cwd.description;
-    assert.equal(launch, "With machine: the folder there it works in. Left out: its own copy of this chat's folder there, or, where that machine makes none, its clone of this project there, found by its git remote.");
+    assert.equal(launch, "Path on machine. Default project copy or clone.");
     assert.equal(command, "With machine: the folder there it runs in. Left out: its clone of this project there, found by its git remote.");
     assert.doesNotMatch(TOOL_TEXT.agentMachine, /commit and push there, then pull here/);
   });

@@ -4,6 +4,7 @@
 // `picture N`, read once on the main agent's side as its own read is judged — the session's read rules, its folder's
 // fence —, redacted, and refused whole in words before anything is sent; some places are kept whoever asks (Filament's
 // data folder, a .git folder, a secret's file, a credentials folder, a private key). attach.js alone here.
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -240,13 +241,13 @@ test("the pictures of a request's newest user message: its own blocks, an Anthro
 
 // (fails before: yes — neither agent tool took attach)
 test("both agent tools take attach after changes, one field in the same words, on every copy; version 127", () => {
-  assert.equal(PROMPT_VERSION, 142);
+  assert.equal(PROMPT_VERSION, 143);
   const field = /** @type {any} */ (AGENT_TOOL.input_schema.properties).attach;
   assert.deepEqual(field, { type: "array", items: { type: "string" }, description: TOOL_TEXT.agentAttach });
-  assert.equal(
-    TOOL_TEXT.agentAttach,
-    "Files and pictures to hand it with a launch or a follow-up, so it need not read them itself: each a path, read now as your own read of it would be (your folder, your read rules), or picture N, the Nth picture the person sent this turn (their message's first, then those sent while you worked). Text follows your prompt under its name; a picture goes as a picture. At most 8 items, 200,000 characters of text and 3.75 MB a picture. A PDF, a binary file, a secret's file, a .git folder and Filament's data folder are refused, and the whole call with them, nothing sent.",
-  );
+  assert.match(TOOL_TEXT.agentAttach, /Paths or picture N from this turn.*8 items/);
+  const guide = toolGuide("agent", { coder: false, machines: false }) || "";
+  assert.match(guide, /8 paths or picture N.*starting at 1.*200,000 text characters total, 3.75 MB per image/);
+  assert.match(guide, /your own read rules.*binary, PDF, secret file, .git or Filament data path refuses the whole call/);
   for (const tool of [AGENT_TOOL, agentToolFor([], [], true), coderAgentToolFor({ asks: [] }), coderAgentToolFor({ asks: [], held: true, machines: true })]) {
     const props = /** @type {any} */ (tool).input_schema.properties;
     assert.equal(props.attach, field, "one field, shared");

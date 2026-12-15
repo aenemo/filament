@@ -24,6 +24,7 @@ import { OWN_WORKERS, SHIPPED_CARDS } from "../../services/agent-cards.js";
 import { TOOL_TEXT, PERMISSION_MODES } from "./prompt.js";
 import { commandSegments, describeRule, denialText, grammarOf, ruleFor, rulesFrom, searchesOf, uncoverable } from "./rules.js";
 import { CHECK_MAX } from "./grants.js";
+import { GUIDE_ACTION, asksGuide } from "./tool-guides.js";
 import { capPatch, lineDiff, unifiedPatch } from "../acp-render.js";
 import { envelopeSummary } from "./envelopes.js";
 import { canonicalOf, lspSubject } from "../../core/tool-vocab.js";
@@ -190,113 +191,97 @@ export function checklistOf(input) {
   const list = items.map((it) => ({ text: String(it?.text || ""), status: CHECKLIST_STATUSES.has(String(it?.status)) ? String(it.status) : "pending" }));
   return { ok: true, items: list, task: stepsTaskOf(input), text: `Checklist recorded: ${list.length} item${list.length === 1 ? "" : "s"} (${list.filter((p) => p.status === "done").length} done).` };
 }
-/** A coding agent's tasks actions, said at its action field, where it picks one (the owner's tool plan of 11-08). */
-const CODER_ACTIONS =
-  "add: new tasks, with goal when the add starts a graph. start: tasks whose needs are done, as work on each begins; several at once only where sub-agents or commands work them meanwhile. pause: leave a running task with a checkpoint, handed back whole when you start it again. done: a finished task, with summary, and evidence where it has acceptance and no check. change: fields of tasks not yet finished, or the goal. drop: tasks, with the reason. close: the graph, with its outcome. show: the graph, or one task. keep: a note, files or a picture kept on disk behind a task or the graph, so a compaction loses none; forget takes them away. read: what is kept: a note or a text file in parts, an image as an image. find: the lines of the tasks and of what is kept behind them that hold every word. offer: a card asking the person whether to plan first; then end your reply. parallel: two or more ready tasks you judge truly independent, suggested to the person on a card whose Accept starts each on a sub-agent.";
+
 /**
  * The task graph's tool (HarnessV3-TaskGraph), offered to the session's own agent: its tasks name who does each — the
  * agent, a sub-agent or an explorer — with its goal and steps, and a send-back its note and whether a new worker takes
- * it (G2, HarnessV3-FailurePoints §6). A coding agent's (`solo`, HarnessV3-ACP AC4-5) are all its own: who does a task, its goal and steps,
- * and a send-back's note are none of its fields. A task may be Filament's own (V2-3):
+ * it (G2, HarnessV3-FailurePoints §6). A coding agent's (`solo`, HarnessV3-ACP AC4-5) are all its own, with goal
+ * and steps for parallel work, but no send-back note. A task may be Filament's own (V2-3):
  * by command, with its run and items — never a coding agent's. Under every planner a task may name the open thread of
  * memory it finishes (HarnessV4_GraphThreads E28): its done closes it; and the Hunter whose finding it takes up
  * (`found_by`, 11-02): it hangs off the task the hunt was fired from.
- * @param {string} description @param {boolean} [solo]
+ * @param {boolean} [solo]
  */
-const tasksTool = (description, solo = false) => {
+const tasksTool = (solo = false) => {
   return Object.freeze({
     name: "tasks",
-    description,
+    description: TOOL_TEXT.tasks,
     input_schema: {
       type: "object",
       required: ["action"],
       properties: {
-        // A coding agent's actions are said here, where it picks one (the owner's tool plan of 11-08); the agent's tool
-        // text says them.
-        action: { type: "string", enum: [...TASK_ACTIONS], ...(solo ? { description: CODER_ACTIONS } : {}) },
-        goal: { type: "string", description: "add: what the work is for, in a sentence; required when the add starts a graph. change: the goal restated." },
+        action: { type: "string", enum: ["guide", ...TASK_ACTIONS], description: "offer asks whether to plan first, then end your reply." },
+        goal: { type: "string", description: "Required to start a graph. change revises it." },
         tasks: {
           type: "array",
-          description: solo ? "add: the new tasks. change: each an id and the fields that change; a running task's needs too. done, start and drop: several in one call, each an id with its own summary and evidence, note or reason." : "add: the new tasks. change: each an id and the fields that change. done, start and drop: several in one call, each an id with its own summary and evidence, note or reason.",
+          description: "Add tasks or change fields by id. Batch start, done or drop.",
           items: {
             type: "object",
             required: ["id"],
             properties: {
-              id: { type: "string", description: "Your own short id: a letter, then letters, digits, - or _ (t1, parser-fix)." },
-              name: { type: "string", description: "A few words naming the task." },
-              needs: { type: "array", items: { type: "string" }, description: "The ids of the tasks it builds on: it starts once they are done." },
+              id: { type: "string", description: "Short id starting with a letter." },
+              name: { type: "string", description: "Task name." },
+              needs: { type: "array", items: { type: "string" }, description: "Prerequisite ids." },
               writes: {
                 type: "array",
                 items: { type: "string" },
-                description: solo
-                  ? "The files or globs it changes, relative to the working folder. Two tasks that could run at once may write the same file."
-                  : "The files or globs it changes, relative to the working folder.",
+                description: "Relative paths or globs.",
               },
               // An add's new task's (g1): the existing tasks that need it from now, checked with the add as one graph.
-              needed_by: { type: "array", items: { type: "string" }, description: "add: the ids of existing tasks that then need this new one." },
-              acceptance: { type: "string", description: "What shows it done." },
+              needed_by: { type: "array", items: { type: "string" }, description: "Existing ids that need this new task." },
+              acceptance: { type: "string", description: "Completion criteria." },
               check: {
                 type: "array",
                 items: { type: "string" },
                 maxItems: 5,
-                description: solo
-                  ? "One to five commands that prove it done; Filament runs them in a copy of the folder once you mark it done, so done means they passed. [] takes it away."
-                  : "One to five commands that prove it done, which Filament runs itself: a sub-agent's in its worktree once it reports, before its change goes in; yours in a copy of your folder once you mark it done. Only for a task whose change is kept (yours or a sub-agent's); [] takes it away.",
+                description: "1-5 commands Filament verifies. [] clears.",
               },
-              ...(solo
-                ? {
-                    // Its own task's brief, should the person run it side by side (FabeleHelper's of 11-10).
-                    goal: { type: "string", description: "What must be true when it is done: with steps, the brief of a sub-agent should it run side by side." },
-                    steps: { type: "array", items: { type: "string" }, description: "What to do, in order: one step per item, at most 20. A task you suggest to run side by side (parallel) needs them." },
-                  }
-                : {
-                    by: { type: "string", enum: [...TASK_BY, COMMAND], description: "Who does it: you (the default), a sub-agent (it changes the files in writes), an explorer (it reads and reports, with no tests and no builds, and names no writes), or command: Filament runs its run itself (no model) once for each item, several at once; for mechanical work such as a mutation pass, test shards, a typecheck or builds." },
-                    goal: { type: "string", description: "A sub-agent's or an explorer's task: what must be true when it is done." },
-                    steps: { type: "array", items: { type: "string" }, description: "A sub-agent's or an explorer's task: what to do, in order: one step per item, at most 20." },
-                  }),
+              ...(solo ? {} : { by: { type: "string", enum: [...TASK_BY, COMMAND], description: "Self, editing sub-agent, read-only explorer or command." } }),
+              goal: { type: "string", description: "Worker's objective." },
+              steps: { type: "array", items: { type: "string" }, description: "Up to 20 ordered steps. Required for parallel." },
               ...(solo
                 ? {}
                 : {
-                    run: { type: "array", items: { type: "string" }, maxItems: 5, description: "by command: one to five commands, in order, which Filament runs itself in a copy of the folder, once for each item, {item} filled in. A run passes when each command exits 0; one that starts \"! \" passes when it fails. Filament puts no clock on a run: a command that may hang carries its own limit." },
-                    items: { type: "array", items: { type: "string" }, maxItems: MAX_ITEMS, description: "by command: what fills {item} in run, one run each, up to 500, each one plain word (letters, digits and . _ - / : @ + = ,): mutant ids, test files, build targets." },
+                    run: { type: "array", items: { type: "string" }, maxItems: 5, description: "Command task. 1-5 commands, optionally using {item}." },
+                    items: { type: "array", items: { type: "string" }, maxItems: MAX_ITEMS, description: "Command task. One run per word." },
                   }),
-              thread: { type: "string", description: "The open memory thread this task finishes, by its id (i98): once the task is done, Filament closes the thread with the task's summary. \"\" takes it away." },
-              found_by: { type: "string", description: "The bug hunt whose finding this task takes up, by the id its report gives (sa_4ff20533): the task then needs the task the hunt was sent from, and the Plan page marks it as that hunt's finding. \"\" takes the mark away." },
+              thread: { type: "string", description: "Close this memory thread id with the task summary." },
+              found_by: { type: "string", description: "Hunt agent id. Links the finding and adds its origin as a dependency." },
               // A step's sub-task (the owner's plan mode of 11-06): the agent's and a coding agent's.
-              under: { type: "string", description: "The step this task is a sub-task of, by its id (one level): it starts after the step's needs; the step takes no check and is done once its sub-tasks are. Lay out steps first, then add each step's sub-tasks as you reach it. \"\" takes it out." },
+              under: { type: "string", description: "Parent step id. One level only." },
             },
           },
         },
-        ids: { type: "array", items: { type: "string" }, description: solo ? "start: tasks whose needs are done, as work on each begins (several at once only where sub-agents or commands work them meanwhile), or done ones to reopen. drop: the tasks; one another needs loses that need. parallel: the ready tasks you suggest to run at once." : "start, drop, parallel: the tasks." },
-        id: { type: "string", description: solo ? "pause: the running task you leave on purpose. done: the task that is done. show: one task whole (left out: the graph). keep, read: the task it is kept behind (left out: the graph itself). find: the one task to look in (left out: all)." : `pause: your running task you leave on purpose. done: the task that is done. show: one task whole (leave it out for the whole graph). keep, read: the task it is kept behind (leave it out for the graph itself). find: the one task to look in (leave it out for all).` },
-        words: { type: "string", description: "find: what to look for; each line found holds every word and says where it is." },
+        ids: { type: "array", items: { type: "string" }, description: "Start ready tasks, reopen completed ones, drop or suggest in parallel." },
+        id: { type: "string", description: "Task to pause or finish. Optional for show, keep, read or find." },
+        words: { type: "string", description: "find matches every word." },
         // A plan offered on a card under the reply (the owner's plan mode of 11-06): the agent's and a coding agent's.
-        depth: { type: "string", enum: [...PLAN_DEPTHS], description: "offer: the plan you suggest: light (a few tasks, a line each), standard (each task with its needs, writes and check) or deep (the code mapped widely first, the ways weighed). The person chooses on the card." },
-        side_by_side: { type: "boolean", description: "offer: whether you suggest its tasks run in parallel, each on a sub-agent." },
-        title: { type: "string", description: "keep: the note's title, which you read it back by; a note of the same title is replaced. read: a note's title or a file's name (left out: the list of what is kept)." },
-        text: { type: "string", description: "keep: the note's words, whole, up to 200,000 characters." },
-        files: { type: "array", items: { type: "string" }, maxItems: 20, description: "keep: paths of files to copy in (a screenshot, a document, any file up to 10 MB) from your folder or the folders you may work in." },
-        picture: { type: "string", description: "keep: a picture an agent of this chat drew, by its name as its report gives it: its code is kept as a file." },
-        forget: { type: "array", items: { type: "string" }, description: "keep: the titles of notes, or the names of files, to take away." },
-        from: { type: "integer", minimum: 0, description: "read: where a long note's or text file's next part starts, as its last part said." },
-        summary: { type: "string", description: "done: what was done, in a line or two." },
-        evidence: { type: "string", description: "done: what shows its acceptance holds (a test's output, a command you ran, what you saw). Needed where the task has acceptance and no check." },
-        checkpoint: { type: "string", description: "pause: where the task stands (what is done, what is next, what to re-read on the way back), kept behind it and handed back whole when you start it again. Up to 200,000 characters." },
-        reason: { type: "string", description: "drop: why the tasks go. close: the outcome, in a sentence." },
+        depth: { type: "string", enum: [...PLAN_DEPTHS], description: "Plan depth to offer." },
+        side_by_side: { type: "boolean", description: "Offer parallel agents." },
+        title: { type: "string", description: "Note title or file name to read. keep replaces by title." },
+        text: { type: "string", description: "Note to keep." },
+        files: { type: "array", items: { type: "string" }, maxItems: 20, description: "File paths to keep." },
+        picture: { type: "string", description: "Picture name to keep." },
+        forget: { type: "array", items: { type: "string" }, description: "Stored names to remove." },
+        from: { type: "integer", minimum: 0, description: "Next offset for read." },
+        summary: { type: "string", description: "Required on done." },
+        evidence: { type: "string", description: "Proof for done with acceptance and no check." },
+        checkpoint: { type: "string", description: "Required on pause. Returned on restart." },
+        reason: { type: "string", description: "Why drop, or outcome on close." },
         ...(solo
           ? {}
           : {
-              note: { type: "string", description: "start, sending a failed sub-agent's task back or starting one the developer stopped again: a note for its sub-agent, what to do differently." },
-              fresh: { type: "boolean", description: "start, sending a failed sub-agent's task back or starting one the developer stopped again: true for a new sub-agent, which starts from your folder as it stands with the earlier try in its brief. Left out, the task's last sub-agent goes on where it stopped, in its own conversation." },
+              note: { type: "string", description: "Worker retry instructions." },
+              fresh: { type: "boolean", description: "Retry with a new worker. Default continues the previous one." },
             }),
       },
     },
   });
 };
 /** The agent's tasks: who does each task, the agent or a sub-agent Filament starts (G2). */
-export const TASKS_TOOL = tasksTool(TOOL_TEXT.tasks);
+export const TASKS_TOOL = tasksTool();
 /** A coding agent's tasks, over Filament's MCP server (HarnessV3-ACP AC4-5): all its own. */
-export const CODER_TASKS_TOOL = tasksTool(TOOL_TEXT.coderTasks, true);
+export const CODER_TASKS_TOOL = tasksTool(true);
 /** The report that ends a graph task's sub-agent (HarnessV3-TaskGraph G2-4) — a team's worker, a reviewer (G3) —
  *  offered to that sub-agent alone. */
 export const REPORT_TOOL = Object.freeze({
@@ -422,46 +407,7 @@ export const FORK_REFUSALS = Object.freeze({
   [SECRET]: "Not asked: a secret is the main agent's to ask the person for. As its fork, carry on, and put what you need in your report.",
   // The browser is not among them: a fork drives the chat's browser in tabs of its own (HarnessV4_AgentTools_Plan AT-D6).
 });
-/**
- * The fields that name a sub-agent's model (HarnessV4_Tasks E23): as a person says it or as Filament lists it, who runs
- * it and how hard it thinks — and the models there are, as a call's answer: in a tool's text, that list would change
- * every session's prefix at each refresh (E23-D4). Every seat's agent tool takes them — the loop's, a coding agent's
- * and a lead's (D8, D9) — each in its own words.
- * `bound`: the main agent's seats, whose launch keeps to the list the person set (the owner's of 11-19,
- * subagents.js `agentChoice`): the model and the effort are left out unless the person asks for one, and a model named
- * picks a row of that list, at its effort, in its order — for a launch here: one on another machine runs on a model that
- * answers there.
- * @param {{ who: string, left: string, list: string, self?: string, first?: string, effortLeft?: string, bound?: boolean }} w
- *   whom a launch starts; what one that names no model runs on; whom the list is for; whose effort one that names none
- *   runs at last (the main agent's, or a coding agent's own); who of several serving a model runs it where the launch names
- *   none; and what effort one that names none runs at, where a seat says it in its own words
- */
-const modelFields = ({ who, left, list, self = "the main agent's", first = "the first of them, in the developer's order, that can run it now", effortLeft = "", bound = false }) =>
-  Object.freeze({
-    model: {
-      type: "string",
-      description: bound
-        ? `The model ${who} runs on: leave it out unless the person asks for a model. Left out: ${left}. Where the person set that list, a model named for a launch here only picks one of its rows, on that row's account at its effort, and one off it is refused. Name it as you'd say it (Kimi K3, GPT Sol) or as list_models names it; a name two models match, or one that cannot run now, is refused with the reason.`
-        : `The model ${who} runs on, as you'd say it (Kimi K3, GPT Sol) or as list_models names it. Left out: ${left}. A name two models match, or one that cannot run now, is refused with the reason.`,
-    },
-    provider: {
-      type: "string",
-      description: `Who runs that model where several serve it: a provider (OpenRouter, Moonshot) or a coding agent (Codex, Claude Code). Left out: ${first}; the launch's answer names the others.${bound ? " For a launch here on a list the person set, its order decides instead." : ""}`,
-    },
-    effort: {
-      type: "string",
-      enum: [...SUBAGENT_EFFORTS],
-      description: `How hard ${who} thinks: low to max (it runs at the highest level its model takes at or below the one named; the launch's answer says which), or model for its model's own default. Left out: ${effortLeft || `the one set for that model in the list it runs from, else ${self} effort`}.${bound ? " Where the person set an effort on the list's rows, a launch here runs at it: leave effort out, as another is refused." : ""}`,
-    },
-    list_models: {
-      type: "boolean",
-      description: `true, instead of a launch: the models ${list} can run on now, by provider and coding agent, each with whether it can run and why not, its efforts, its price or plan, and its free seats. model and provider narrow the list.`,
-    },
-  });
-/** The loop's: a sub-agent of the session's. */
-const SUBAGENT_MODEL_FIELDS = modelFields({ who: "it", left: "this chat's models for its kind where it sets any, else its card's where its kind names them, else this chat's list for agents, which is the main agent's model where the chat sets none; of that one list, the first that can run and has room", list: "a sub-agent", bound: true });
-/** A coding agent's: what this chat or its card sets, its own model last, as the loop's main agent's (the owner's of 11-06). */
-const CODER_MODEL_FIELDS = modelFields({ who: "it", left: "what this chat sets for its kind on its Agents tab, else its card's models, else this chat's list for agents, which is your own model and account where it sets none", list: "a sub-agent", self: "your own", first: "the account you run on where it serves that model, else the first that can run it now", effortLeft: "what this chat sets for that model, else your own effort", bound: true });
+
 /**
  * A saved agent the developer's newest message names in plain words (the owner's 10-19 list: "the main agent spawns
  * these when asked in plain words"), by its name or tag: one field of the agent tool, the same bytes in every session —
@@ -492,13 +438,12 @@ const CHECK_FIELD = Object.freeze({
   items: { type: "string" },
   minItems: 1,
   maxItems: CHECK_MAX,
-  description:
-    "One to five commands that prove the task done, as they run in the sub-agent's worktree (npm test, node test/money.test.js). Only for a sub-agent that edits files. It may run them without asking, and Filament runs them itself once it reports: a failing check goes back to the sub-agent, twice at most, before you hear.",
+  description: "Editing workers only. Filament runs these after the report.",
 });
 /** Why a change whose check Filament saw fail is applied anyway. Shared by both agent tools. */
 const REASON_FIELD = Object.freeze({
   type: "string",
-  description: "With apply_changes, for a change whose check Filament saw fail: why it goes in anyway.",
+  description: "Why apply despite a failed check.",
 });
 /**
  * What an apply does with the files where a sub-agent's change overlaps edits in the folder (the owner's of 11-09: an
@@ -507,54 +452,50 @@ const REASON_FIELD = Object.freeze({
 const OVERLAP_FIELD = Object.freeze({
   type: "string",
   enum: ["markers", "mine", "send_back"],
-  description:
-    "With apply_changes: what to do with the files where its change overlaps edits in your folder, which otherwise stop the whole apply. markers: apply it all, each of those files written with git's conflict markers for you to resolve. mine: apply the rest and keep your version of those files; the result says how to read its change to them. send_back: apply nothing, and it redoes its change on your folder as it stands, its report coming again. A task graph's change takes them too; given none, it goes back by itself, twice at most.",
+  description: "Resolve file conflicts on apply. Default abort.",
 });
 export const AGENT_TOOL = Object.freeze({
   name: "agent",
   description: TOOL_TEXT.agent,
   input_schema: {
     type: "object",
-    required: ["description"],
     properties: {
-      description: { type: "string", description: "A short (3-5 word) description of the task, shown to the developer." },
-      prompt: {
-        type: "string",
-        description: "The whole task for the sub-agent (a launch and a follow-up need it): what to do, where to look, and what to report back, naming files relative to the project's folder (it may work in a copy of it). It sees nothing of your conversation unless context says otherwise.",
-      },
+      action: GUIDE_ACTION,
+      description: { type: "string", description: "Launch title, 3-5 words." },
+      prompt: { type: "string", description: "Required for launch or follow-up. Goal, paths and expected report." },
       subagent_type: {
         type: "string",
         enum: launchKinds().own.map((o) => o.tag),
         description: ownWords(launchKinds().own, "your tools"),
       },
       saved_agent: SAVED_AGENT_FIELD,
-      model: SUBAGENT_MODEL_FIELDS.model,
-      provider: SUBAGENT_MODEL_FIELDS.provider,
-      effort: SUBAGENT_MODEL_FIELDS.effort,
+      model: { type: "string", description: "Omit unless requested. Use a name from list_models." },
+      provider: { type: "string", description: "Provider or coding agent for model." },
+      effort: { type: "string", enum: [...SUBAGENT_EFFORTS], description: "Omit for configured rows. model uses the model default." },
       run_in_background: {
         type: "boolean",
-        description: "true (the default): launch it and keep working; its report reaches you as a message when it finishes, or waits sealed for the envelope tool where Filament's line says so, and this turn does not end before it does — to wait for it, call wait. false: wait for the report as this tool's result.",
+        description: "True by default. False waits for the report.",
       },
       agent_id: {
         type: "string",
-        description: "Continue a sub-agent you launched earlier in this session instead of starting a new one: prompt is your follow-up, and it keeps everything it already read and did; one still at work reads it as a message at its next step. To stop it instead, stop: true. subagent_type and context are ignored.",
+        description: "Follow up with prompt or manage this worker. Use stop to halt it now.",
       },
       stop: STOP_FIELD,
       apply_changes: {
         type: "boolean",
-        description: "With agent_id: apply the changes that sub-agent made in its own git worktree to your folder, instead of a follow-up (no prompt needed). A file changed here meanwhile is merged with its change; where changes overlap, overlap says what happens, and left out nothing is applied and the result names the files. A task graph's sub-agent's work waits for this apply — Filament never writes it into your folder itself — and the tasks that need it wait too: the call answers once the change is in, and Filament's check of your folder with it reaches you as a message.",
+        description: "With agent_id alone, merge its worktree into yours.",
       },
       overlap: OVERLAP_FIELD,
       reason: REASON_FIELD,
       mark_applied: {
         type: "boolean",
-        description: "With agent_id: say that sub-agent's changes are in your folder already — you brought them in yourself, as after an apply that was refused — so they no longer wait to be applied. Nothing is written; the developer sees the mark, and can undo it.",
+        description: "With agent_id, record a manual merge without writing.",
       },
       sync: SYNC_FIELD,
       context: {
         type: "string",
         enum: Object.keys(SUBAGENT_VIEWS),
-        description: "What it sees of this session, from its last compaction on. Left out: none — the task alone, the default and almost always right: a sub-agent handed your conversation takes on your view of it, while one handed only its task answers apart from you and costs nothing to brief, so put the facts it needs in the prompt instead. Only where the task is about the conversation itself: folded — every turn folded to its words with one line per tool call · window — your context window as it stands, this turn to its newest round included · fork — a copy of you: this whole conversation as it stands, this turn included, on your model (read from the provider's cache, but carried on each of its rounds). Except window and fork, the current turn's work is never included.",
+        description: "Default none for an independent answer. window and fork include this turn.",
       },
       changes: {
         type: "string",
@@ -562,7 +503,7 @@ export const AGENT_TOOL = Object.freeze({
       },
       attach: ATTACH_FIELD,
       check: CHECK_FIELD,
-      list_models: SUBAGENT_MODEL_FIELDS.list_models,
+      list_models: { type: "boolean", description: "List available models and capacity instead of launching." },
     },
   },
 });
@@ -571,9 +512,9 @@ export const AGENT_TOOL = Object.freeze({
  * only where this Filament keeps a machine for its agents, so a Filament with none sends the tool it always sent.
  */
 export const AGENT_MACHINE_FIELDS = Object.freeze({
-  machine: { type: "string", description: "Another machine paired for Filament's agents, by its name or id: the sub-agent runs there. With list_models, the models that answer there, by name alone: model narrows them by name, provider not at all." },
-  cwd: { type: "string", description: "With machine: the folder there it works in. Left out: its own copy of this chat's folder there, or, where that machine makes none, its clone of this project there, found by its git remote." },
-  list_machines: { type: "boolean", description: "true, instead of a launch: list the machines paired for Filament's agents, each with whether it answers now, what it has to work with (system, CPUs and load, memory, GPU, coding agents, models) and its clones of this project. With list_models, both lists." },
+  machine: { type: "string", description: "Paired machine name or id. Remote models filter by name only." },
+  cwd: { type: "string", description: "Path on machine. Default project copy or clone." },
+  list_machines: { type: "boolean", description: "List machines, load, CPU, memory, GPU, agents, models and clones. Combine with list_models." },
 });
 /**
  * A background command's fields for one on another machine (the remote-agents plan's c-tools), after its own —
@@ -716,9 +657,7 @@ export const WEIGH_REFUSALS = Object.freeze({
  * What a session gives its coding agent of Filament's sub-agents (HarnessV4_Tasks E12 step 2, E15 step 3): the saved
  * agents its agent may ask, and Builder and Reviewer where what they may do is set on them (`places`,
  * HarnessV4_ShippedAgents_Plan SA1). No model: a launch's falls back to the agent's own (the owner's of 11-06), so a
- * change to the chat's list changes neither the tool nor the session's words. `held`: the session's own sub-agent tool
- * is held back beside it (Claude Code's, toolset.js `CLAUDE_OWN_AGENTS`), which its words say plainly; it is the
- * agent's, so a chat keeps it while its session does and `launchKey` leaves it out. `machines`: this Filament keeps a
+ * change to the chat's list changes neither the tool nor the session's words. The system prompt distinguishes a client's own helper. `machines`: this Filament keeps a
  * machine for its agents (`keepsAgentsMachine`), and the tool takes `machine`.
  * @typedef {{ asks: readonly Askable[], places?: readonly Askable[], held?: boolean, machines?: boolean }} LaunchOffer
  */
@@ -734,50 +673,49 @@ export const launchKey = ({ asks, places = [], machines = false }) => createHash
  * copy) — and the named agents' tags beside them.
  * @param {LaunchOffer} o
  */
-export function coderAgentToolFor({ asks, places = [], held = false, machines = false }) {
-  const key = `coder${held ? "-held" : ""}${machines ? "+m" : ""}|\u0003${askKey(asks)}${places.length ? `\u0003${askKey(places)}` : ""}`;
+export function coderAgentToolFor({ asks, places = [], machines = false }) {
+  const key = `coder${machines ? "+m" : ""}|\u0003${askKey(asks)}${places.length ? `\u0003${askKey(places)}` : ""}`;
   let tool = ASK_TOOLS.get(key);
   if (!tool) {
     const props = AGENT_TOOL.input_schema.properties;
     const kinds = launchKinds(asks, places);
-    const named = namedLines(kinds, TOOL_TEXT.coderAsk);
-    const fields = CODER_MODEL_FIELDS;
+    const named = namedLines(kinds, TOOL_TEXT.agentAsk);
     tool = Object.freeze({
       name: AGENT_TOOL.name,
       // The tool's own words, the same whoever the session names (the owner's tool plan of 11-08): the saved agents it
       // may ask are said at subagent_type, where one is picked.
-      description: `${held ? TOOL_TEXT.coderOwnHeld : TOOL_TEXT.coderOwn} ${TOOL_TEXT.coderAgent}${machines ? ` ${TOOL_TEXT.agentMachine}` : ""}`,
+      description: `${TOOL_TEXT.agent}${machines ? ` ${TOOL_TEXT.agentMachine}` : ""}`,
       input_schema: {
         type: "object",
-        required: ["description"],
         properties: {
+          action: GUIDE_ACTION,
           description: props.description,
-          prompt: CODER_FIELDS.prompt,
+          prompt: props.prompt,
           subagent_type: {
             type: "string",
             enum: [...kinds.own, ...kinds.named].map((a) => a.tag),
             description: `${ownWords(kinds.own, "Filament's file and shell tools")}${named.length ? ` ${named.join(" ")}` : ""}`,
           },
           saved_agent: SAVED_AGENT_FIELD,
-          model: fields.model,
-          provider: fields.provider,
-          effort: fields.effort,
-          run_in_background: CODER_FIELDS.run_in_background,
+          model: props.model,
+          provider: props.provider,
+          effort: props.effort,
+          run_in_background: { type: "boolean", description: "True for concurrent launches in one reply. Default false waits for report." },
           agent_id: props.agent_id,
           stop: STOP_FIELD,
-          apply_changes: CODER_FIELDS.apply_changes,
+          apply_changes: props.apply_changes,
           overlap: OVERLAP_FIELD,
           reason: REASON_FIELD,
-          mark_applied: CODER_FIELDS.mark_applied,
+          mark_applied: props.mark_applied,
           sync: SYNC_FIELD,
           // The graph task a launch is for (the Designer's of 10-27, built 10-28), or a follow-up's (11-09): its box on the Plan page shows who works on it.
-          task: CODER_FIELDS.task,
+          task: { type: "string", description: "Your ready graph task id for launch or follow-up. You apply and finish." },
           // A coding agent never forks: its request is not Filament's to copy.
-          context: { type: "string", enum: Object.keys(SUBAGENT_VIEWS).filter((v) => v !== "fork"), description: CODER_FIELDS.context },
+          context: { type: "string", enum: Object.keys(SUBAGENT_VIEWS).filter((v) => v !== "fork"), description: "Conversation view. Default none. Only window includes this turn." },
           changes: props.changes,
           attach: ATTACH_FIELD,
           check: CHECK_FIELD,
-          list_models: fields.list_models,
+          list_models: props.list_models,
           ...(machines ? AGENT_MACHINE_FIELDS : {}),
         },
       },
@@ -786,25 +724,6 @@ export function coderAgentToolFor({ asks, places = [], held = false, machines = 
   }
   return tool;
 }
-/**
- * A coding agent's agent tool's own fields (the owner's tool plan of 11-08): how the report comes back, the brief, an
- * apply, the graph task a launch is for (10-28) and what it sees, each said once here rather than in the tool's text.
- */
-const CODER_FIELDS = Object.freeze({
-  prompt: { type: "string", description: "The whole task (a launch and a follow-up need it): the goal, where to look, and what to report back, naming files relative to the project's folder (it may work in a copy of it). The sub-agent cannot ask anyone anything and sees nothing of your conversation beyond context, so give it everything it needs." },
-  run_in_background: {
-    type: "boolean",
-    description: "true: the call answers at once, and the report reaches you as a message from Filament when it finishes, or waits sealed for the envelope tool where Filament's line says so; your turn does not end before it does. Use it on each launch when you start several in one reply. false (the default): the report is this call's result, unless the job outlasts the call, which then answers that it runs on.",
-  },
-  apply_changes: {
-    type: "boolean",
-    description: "With agent_id and no prompt: apply the changes that sub-agent made in its own git worktree to your folder. A file changed here meanwhile is merged with its change; where changes overlap, overlap says what happens, and left out nothing is applied and the result names the files. A task graph's sub-agent's change waits for this apply, as do the tasks that need it. The call answers once the change is in, and Filament's check of your folder with it reaches you as a message.",
-  },
-  mark_applied: { type: "boolean", description: "With agent_id: that sub-agent's changes are already in your folder (you brought them in yourself, as after a refused apply), so they stop waiting to be applied. Nothing is written; the person sees the mark and can undo it." },
-  task: { type: "string", description: "With a task graph: the id of your task this launch or follow-up works on, one whose needs are done. The task stays yours (you apply its change and mark it done); its box on the Plan page shows who works on it, on which model and where, and a task that waited to start runs from now." },
-  context:
-    "What it sees of this session ahead of its brief, from its last compaction on. Left out: none, the brief alone (the default, and almost always right: put the facts it needs in the brief). Only for a task about the conversation itself: folded (every turn folded to its words, one line per tool call) or window (your context window as it stands, the running turn included). Only window includes the current turn's work.",
-});
 /** A coding agent's wait for Filament's sub-agents: it answers with their reports, since nothing else hands them over meanwhile. */
 export const CODER_WAIT_TOOL = Object.freeze({ name: "wait", description: TOOL_TEXT.coderWait, input_schema: WAIT_TOOL.input_schema });
 
@@ -1504,6 +1423,7 @@ export const isAllowCommand = (text) => String(text || "").trim().toLowerCase() 
  * @param {string} name @param {any} input
  */
 export function argSummary(name, input) {
+  if (asksGuide(name, input)) return "guide";
   const inp = input || {};
   // An MCP tool's arguments are whatever its server defined: the JSON, clipped and redacted.
   if (isMcpTool(name)) return redactSecrets(clip(Object.keys(inp).length ? JSON.stringify(inp) : "", 160));

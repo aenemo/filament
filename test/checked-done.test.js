@@ -6,6 +6,7 @@
 // at close, each distinct command once more on the folder as it stands. A check is read at the call as a brief's is
 // (TG2-D44). A task with no check is done, unchecked, and says so. A worker that stopped on its provider says so in one
 // line with the provider's choices (TG2-D54's rule). The cases of §14.1, in order.
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -16,7 +17,7 @@ import * as tg from "../src/core/task-graph.js";
 import { createGraphRunner } from "../src/app/agent/graph-runner.js";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { TASKS_TOOL, CODER_TASKS_TOOL } from "../src/app/agent/tools.js";
-import { PROMPT_VERSION, TOOL_TEXT } from "../src/app/agent/prompt.js";
+import { PROMPT_VERSION } from "../src/app/agent/prompt.js";
 import { drawGraph } from "../src/ui/harness/views/task-graph.js";
 import { copiesOf } from "./helpers/copies.js";
 import { fakeH, textOf } from "./helpers/fake-dom.js";
@@ -720,10 +721,10 @@ test("every tasks tool has check, its words say it, and the prompt is version 33
     assert.deepEqual(props.check.type, "array", tool.name);
     assert.equal(props.check.maxItems, 5);
   }
-  assert.match(TOOL_TEXT.tasks, /check \(one to five commands that prove it done, which Filament runs itself in a copy of the folder/);
-  // A coding agent's tool text names check in short (the owner's tool plan of 11-08); its field says one to five.
-  assert.match(TOOL_TEXT.coderTasks, /check \(commands Filament runs itself in a copy of the folder once you mark the task done, so done means they passed\)/);
-  assert.match(/** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties.tasks).items.properties.check.description, /^One to five commands that prove it done; Filament runs them in a copy of the folder/);
-  assert.equal(PROMPT_VERSION, 142);
+  for (const coder of [false, true]) {
+    assert.match(toolGuide("tasks", { coder, machines: false }) || "", /Filament runs 1-5 check commands in a copy at completion. Only passing checks finish the task/);
+  }
+  assert.match(/** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties.tasks).items.properties.check.description, /1-5 commands Filament verifies/);
+  assert.equal(PROMPT_VERSION, 143);
   assert.ok(readFileSync(new URL("../src/core/task-graph.js", import.meta.url), "utf8").includes('"checking"'));
 });

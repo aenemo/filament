@@ -125,8 +125,9 @@ describe("an app: its page, and what it reads and runs beside it", () => {
     // (fails before: yes — the plan of 10-29: an app had no database of its own)
     for (const said of ['filament.sql("SELECT title, n FROM runs WHERE n > ?", [3])', "{ rows, columns, changes, lastId, more }", "10 s a statement", "5000 rows an answer", "1024 MB in all", "1 MB with them (big data goes in several)", "no ATTACH, no VACUUM, no PRAGMA", "CREATE TABLE IF NOT EXISTS"]) assert.ok(g.includes(said), said);
     assert.ok(/** @type {any} */ (ARTIFACT_TOOL.input_schema.properties.type).enum.includes("app"));
-    assert.match(/** @type {any} */ (ARTIFACT_TOOL.input_schema.properties.type).description, /or app \(you write the page, with the commands it reads and the buttons it runs/);
-    assert.match(ARTIFACT_TOOL.description, /^Make a page, doc, slides, dashboard, design or app the person keeps/);
+    assert.match(ARTIFACT_TOOL.description, /Read guide once per type before publishing/);
+    assert.match(/** @type {any} */ (ARTIFACT_TOOL.input_schema.properties.html).description, /Page or app HTML/);
+    assert.match(g, /An app is a page you write whole .*sources, watches and buttons.*the commands it reads, and the buttons it runs/);
   });
 });
 

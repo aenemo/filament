@@ -154,10 +154,15 @@ device.
 ### Command line
 
 The installed app puts `filament` on your PATH (its `bin` folder: a terminal opened after the install finds it; the
-uninstall takes it away). From a checkout it is `node bin/filament.js`. Past `start`, every command drives the
+uninstall takes it away). From a checkout it is `node bin/filament.js`. Commands that need the running app drive the
 Filament that runs — found by the `listening.json` it writes in its data folder as it starts, else at its config's
 port, each call with the owner key it keeps there (`owner.key`, [Security](#15-security)) — and asks nothing of it you
 did not type.
+
+Use `filament tool-guide agent` to read worker rules offline. Also available are `tasks`, `thread`, `browser`
+and `artifact` with an optional type, such as `filament tool-guide artifact slides`. Add `--engine loop` for
+the native loop or `--json` for scripts. An agent reads the guide directly with `{"action":"guide"}` on the
+tool. This explains its options without starting work. Artifact guides cover one type at a time.
 
 | Command | What it does |
 |---|---|

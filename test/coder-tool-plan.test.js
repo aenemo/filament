@@ -82,7 +82,7 @@ describe("a coding agent's tool texts (the owner's tool plan of 11-08)", () => {
     assert.match(kind.description, /`product` \(Product\): Weighs a plan against the product \(reads only\)\./);
     assert.doesNotMatch(none.input_schema.properties.subagent_type.description, /saved agents/i);
     // A task whose needs are not done is refused (core/task-graph.js `helperRefusal`): its field says which it takes.
-    assert.match(none.input_schema.properties.task.description, /^With a task graph: the id of your task this launch or follow-up works on, one whose needs are done\. /);
+    assert.match(none.input_schema.properties.task.description, /ready graph task id for launch or follow-up/);
   });
 });
 

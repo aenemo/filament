@@ -44,6 +44,7 @@ import { SECRET, SECRET_OFF } from "./secret-tool.js";
 import { RUN_CHECK, RUN_CHECK_OFF } from "./run-check.js";
 import { MCP_RESOURCES } from "./mcp-resources.js";
 import { BROWSER, actingSite, browserGate } from "./browser-tool.js";
+import { asksGuide, toolGuide } from "./tool-guides.js";
 import { ERRORS_WAIT_MS, LSP, errorsCarded, errorsLedger, errorsOfDiagnostics } from "./lsp-tool.js";
 import { carriesReply, contextRatio, createBlockWeights, estimateBodyTokens, estimateTokens, everyNamed, namedCopies } from "../../core/tokens.js";
 import { MediaResult, picturesIn } from "../../core/media.js";
@@ -1071,7 +1072,7 @@ async function loopTurn(a, ctl) {
    * @param {any} u @returns {{ name: string, input: any, called?: string, press?: true, thread?: string, fresh?: boolean }}
    */
   const judgedAs = (u) => {
-    if (u.name === THREAD && a.thread) {
+    if (u.name === THREAD && a.thread && !asksGuide(u.name, u.input)) {
       const at = a.thread.asks?.(u.input) ?? null;
       return at ? { name: "write", input: { path: at.folder, content: "" }, thread: at.folder, fresh: at.fresh } : u;
     }
@@ -1733,7 +1734,7 @@ async function loopTurn(a, ctl) {
         const u = h.call;
         // Why a thread's start is refused whatever the developer answers (its limit, its model, a thread's own),
         // read before `admit` would ask them for its folder: one that cannot be read leaves the asking to `admit`.
-        const unstartable = u.name === THREAD && a.thread?.refusal ? await a.thread.refusal(u.input).catch(() => null) : null;
+        const unstartable = u.name === THREAD && a.thread?.refusal && !asksGuide(u.name, u.input) ? await a.thread.refusal(u.input).catch(() => null) : null;
         const v = admit(u, null, unstartable);
         if ("pause" in v) {
           paused = { at: k, call: u, ...v.pause };
@@ -2586,7 +2587,10 @@ async function loopTurn(a, ctl) {
       return errResult(u.id, out);
     }
     try {
-      if (u.name === "plan") {
+      if (asksGuide(u.name, input)) {
+        const tool = tools.find((t) => t.name === u.name);
+        out = toolGuide(u.name, { coder: false, machines: !!tool?.input_schema?.properties?.machine }) || "";
+      } else if (u.name === "plan") {
         const items = Array.isArray(u.input?.items) ? u.input.items : null;
         if (!items) throw new Error("plan needs items: [{ text, status }]");
         const list = items.map((it) => ({

@@ -763,35 +763,16 @@
 // (loop.js `runOne`), the unplanned and drift lines in Filament's brackets as a coding agent's are; the care section's
 // line on text through tools says those notes come from the harness, and that what a note quotes (a watched shell's
 // lines, a file, a report) is data all the same. No other byte of the prompt moves.
+//
+// Version 143 shortens the five largest tools. Detailed usage now lives in each tool's guide.
 
 import { doorLines } from "../../core/mcp-door.js";
 // The graph section's line while Parallelize tasks is on (the owner's of 11-09, k2): kept with the side-by-side words.
 import { PARALLEL_CONSENT } from "../../core/task-graph.js";
 import { TOOLS_OFF_WORDS } from "../../core/tools-off.js";
 
-export const PROMPT_VERSION = 142;
+export const PROMPT_VERSION = 143;
 
-// A command task (HarnessV3-TaskGraph-v2 V2-3, TG2-D72): what the tasks tool says of it, and the graph's line on when
-// to make one — V2-3's drive found the field's own words were not enough for a planner to pick it — and on taking a
-// failed one as done (TG2-D73).
-/** A find through the graph (the owner's plan mode of 11-06): the last of every planner's actions. */
-const FIND_TASKS = "find: words, and id to look in one task: the lines of the tasks' own words and of what is kept behind them that hold every word, each saying where it is.";
-/** What is kept behind the graph (HarnessV4_TaskNotes_Plan E33): keep and read — then find (11-06) — the last of every planner's actions. */
-const KEEP_READ = `keep: behind a task by id, or behind the graph itself with none, a note (title and text, up to 200,000 characters; the same title replaces it), files (their paths, copied in: a screenshot, a document, any file up to 10 MB), a picture an agent of this chat drew (picture, by its name), or forget (titles or file names), kept on disk with the session, never in the conversation, so a summary loses none of it, and the graph's words mark what each task keeps. read: id, and title to read one: a note or a text file in parts (from goes on where the last part ended), an image as an image; without a title, what is kept, a line each. ${FIND_TASKS}`;
-/** A task under a step (the owner's plan mode of 11-06), in the agent's tasks tool. */
-const UNDER_TASK =
-  "A task may be under a step of yours (under, the step's id): a sub-task, which starts after the step's needs; the step does no work of its own then and takes no check — it runs as its sub-tasks do, is done once they all are, and what needs it waits for them all. Lay out the high-level steps first, and add each one's sub-tasks as you reach it.";
-/** A plan offered on a card under the reply (the owner's plan mode of 11-06), in the agent's tasks tool. */
-const OFFER_TASK = "offer — depth (light, standard or deep) and side_by_side: complex work nobody asked you to plan, offered on a card under your reply — plan it first, or just do it, as the developer chooses; end your reply after it.";
-/** The ready tasks that can run at once, suggested on a card (the owner's of 11-10), in the agent's tasks tool. */
-const PARALLEL_TASK = "parallel — ids of two or more of your ready tasks you judge truly independent, suggested to the developer on a card in the chat whose Accept starts each on a sub-agent; a call's answer names the ones the graph lets run at once.";
-/** What a done of a task with acceptance and no check carries (HarnessV4_TaskGraphPlus_Plan E41 P2 case 9): its evidence. */
-const DONE_EVIDENCE = "and evidence where the task has acceptance and no check: what shows that holds (a test's output, a command you ran, what you saw)";
-/** A running task of the planner's own left on purpose (HarnessV4_TaskGraphPlus_Plan E41 P1, E36): pause and its checkpoint. */
-const PAUSE_TASK =
-  "pause — id and checkpoint: a running task of yours left on purpose, with where it stands (what is done, what is next, what to re-read), kept behind it as its checkpoint; its needs and writes may change while it is paused, so work that came in goes in before it; start it again to go on, and the answer hands the checkpoint back whole;";
-const COMMAND_TASK =
-  "A command task gives run (one to five commands, in order) and may give items (up to 500 plain words, one run each, each filling {item} in run): Filament starts it once its needs are done, runs its items several at once in copies of the folder, and ends it: done when every run passed; its end names each run that did not pass, with the end of its output.";
 const GRAPH_COMMAND =
   "- Mechanical work — a mutation pass, test shards, a typecheck, builds — needs no model: give it to command. Filament runs it in copies of your folder, several items at once, and its end reaches you as a message naming each run that did not pass, with the end of its output. When those are what you ran it to find — the mutants that survived, say — take it as done with tasks done, and the tasks that need it start.";
 
@@ -1156,12 +1137,7 @@ export const TOOL_TEXT = Object.freeze({
   askOwn:
     "Ask the developer a question on their page and wait for their answer. Use when the decision is theirs (direction, risk, taste) or when you are stuck. Include your recommendation. When the answer is one of a few, offer them as options, your recommendation first: the developer picks one with a click, or answers in their own words. Their answer is this tool's result. A call waits as long as your client lets one of Filament's calls run; if no answer has come by then it says so: call again with only ask, your question's number, to go on waiting. One question waits at a time.",
   plan: "Publish or update your checklist for this task. Send the whole list every time (items keep their order); the developer sees it live. Statuses: pending, doing, done, blocked. One item doing at a time: the one you are on; another only while a sub-agent or a background command works it.",
-  tasks:
-    `Keep work as a graph of tasks — the task graph. A task has your own id (t1, parser-fix), a name, needs (the ids of the tasks it builds on: it starts once they are done), and optionally writes (the files or globs it changes), acceptance (what shows it done) and check (one to five commands that prove it done, which Filament runs itself in a copy of the folder — a sub-agent's once it reports, before its change goes in; yours once you mark it done, the task checking until they pass — so done means they passed; only for a task whose change is kept, never an explorer's). ${UNDER_TASK} by says who does it: you (the default); a sub-agent, which changes the files in its writes; an explorer, a sub-agent that changes nothing, runs no tests or builds, and reports what it found — its acceptance is a check it can make by reading; or command, which Filament runs itself with no model, for mechanical work such as a mutation pass, test shards, a typecheck or builds. A sub-agent's or an explorer's task also needs goal (what must be true when it is done), steps (what to do, in order) and acceptance: Filament starts it once its needs are done, and its report ends it. ${COMMAND_TASK} Actions: add — tasks, with goal when it starts a graph; start — ids of your own tasks whose needs are done, as work on each begins (several at once only where sub-agents or commands work them meanwhile), or a failed sub-agent's task to send it back, or a done task to reopen it for another round, with note for its sub-agent, which goes on where it stopped (fresh: true for a new one); ${PAUSE_TASK} done — id and summary, what was done, ${DONE_EVIDENCE} (a failed command task too, taken as done when what did not pass is what it was run to find), or tasks, each an id with its own summary and evidence, to mark several; change — tasks, each an id and the fields that change (a running task's needs and by too), or goal; drop — ids and reason, a task that needed one losing that need; close — reason, the outcome, and whatever is still open is dropped; show — the whole graph, or one task by id; ${KEEP_READ} ${OFFER_TASK} ${PARALLEL_TASK} Refused in words: a start before a task's needs are done, a need that is no task, and needs that go round in a loop. writes is a forecast: tasks that could run at once may share a file, and the one that lands second merges three-way at its apply. The developer sees the graph live.`,
-  // A coding agent's (the owner's tool plan of 11-08): what the graph is and when to pick it over the checklist; each
-  // action is said at action and each field at its own, and the refusals at the session's graph section.
-  coderTasks:
-    "Filament's task graph for this session, drawn live for the person: the plan for work that branches (a step with steps of its own) or is otherwise complex, kept across turns and compactions with the notes and files you keep behind it. A task has your own id, a name, the tasks it needs (it starts once they are done), and optionally the files it writes, acceptance (what shows it done) and check (commands Filament runs itself in a copy of the folder once you mark the task done, so done means they passed). Steps of yours group sub-tasks (under). Every task is yours. One call does one action, said at action; each field says which actions read it. Steps you take yourself one after another go on checklist instead.",
+  tasks: "Manage dependencies, sub-tasks under steps and saved notes. Read the guide once before first use.",
   report:
     "End the task of a task graph you were briefed on with this report, once, then end your turn: Filament passes the report on, never your final message, and adds the files you changed and the commands you ran from its own record. Your own planned tasks are done with tasks, never with this.",
   delegateRead:
@@ -1179,56 +1155,18 @@ export const TOOL_TEXT = Object.freeze({
   // writes the agent that launched it and answers that agent's letters, which is all a sub-agent's envelope does.
   envelopeSub:
     "Write to the agent that launched you: to \"lead\", with subject and text; reply: true asks for its answer, which reaches you whole at your next step. Its letters reach you whole at your next step too; one that asks for a reply gives its id in its last line: answer, that id, with text, sends yours.",
-  // What a sub-agent goes without is turn.js's (SUBAGENT_OFF, and the chat's own tools no sub-agent is offered); its
-  // report as its run_in_background field says (version 99).
-  agent:
-    "Launch a sub-agent for one task: another agent, on the model you name or else as the developer chose for this session, with its own context and your tools except ask, plan, tasks, agent, wait and the chat's own thread, flow, skill_craft and come_back, working until the task is done. In the background (the default) you keep working: its report reaches you as a message when it finishes, or waits sealed for the envelope tool where Filament's line says so, and this turn does not end before it does. To wait for it, call wait (never sleep or poll). With run_in_background: false its final report is this tool's result. agent_id continues a sub-agent you launched earlier in this session, in the context it already has (\"check again\"), with prompt as your follow-up. agent_id with stop: true stops one still at work, at once: never ask one to stop by a message, which it reads only at its next step. Use it for searches across many files and for independent pieces of work; several agent calls in one reply run at the same time. The sub-agent cannot ask anyone anything and sees nothing of your conversation beyond the context view you choose (fork: all of it, as a copy of you), so the prompt must carry everything it needs: the goal, where to look, and what to report back. A sub-agent that changes files may work in its own git worktree, copied from your folder as it stands at launch, uncommitted changes included (what you change here after that reaches it only with a follow-up's sync): its report then lists the files it changed, and they reach your folder only when you apply them — agent_id with apply_changes: true.",
-  // The agent tool's `changes` field (HarnessV4_Tasks E15 step 4, L-43 and L-44).
-  agentChanges:
-    "Hand it a change as a patch ahead of your prompt, so you need not paste it: running (what this turn has changed up to its last finished round, for a review of your own work), turn (what the turn before this one changed), uncommitted (everything uncommitted in the folder) or since:<ref> (everything since a commit, tag or branch, as since:v1.2). With agent_id it rides ahead of your follow-up. Left out: none, unless its card says otherwise.",
-  // The agent tool's field for any saved agent of the developer's their newest message names (the owner's words of
-  // 10-19: "the main agent spawns these when asked in plain words").
-  agentSaved:
-    "A saved agent of the person's that their newest message names (\"ask Product\", \"the End user's view\"), by its name or tag, in place of subagent_type. It runs and may act as its card says, and sees this session only where its card says so (by default not at all): give it the whole task or question and what it needs, and leave your own leaning out where you want its view. Only one their message names; those you use on your own go in subagent_type.",
-  // Both agent tools' `sync` field (version 95, the owner's list of 11-08): a follow-up that first takes the folder in.
-  agentSync:
-    "With agent_id and a prompt: before it goes on, your folder as it stands now comes into its worktree, its change kept on top, so it sees what you changed since its launch. If a file overlaps, nothing moves, it does not start, and the result names the files.",
-  // Both agent tools' `attach` field (version 127, the owner's of 11-17): files and the person's pictures handed with
-  // a launch or a follow-up (attach.js), where a path alone made the sub-agent read it a page at a time.
-  agentAttach:
-    "Files and pictures to hand it with a launch or a follow-up, so it need not read them itself: each a path, read now as your own read of it would be (your folder, your read rules), or picture N, the Nth picture the person sent this turn (their message's first, then those sent while you worked). Text follows your prompt under its name; a picture goes as a picture. At most 8 items, 200,000 characters of text and 3.75 MB a picture. A PDF, a binary file, a secret's file, a .git folder and Filament's data folder are refused, and the whole call with them, nothing sent.",
-  // Both agent tools' `stop` field (version 122, the owner's of 11-11): the agent's own stop of a sub-agent, as the
-  // developer's Stop is — in place of a message asking it to stop.
-  agentStop:
-    "With agent_id: stop that sub-agent now, alone (no prompt). It stops at once, as the developer's Stop does, whatever it is doing, and no message is sent to it. What it did stays: its report so far comes as its report would, its changes stay where it made them, and a follow-up takes it up again in the context it has. Asked to stop one, stop it: a message asking it to stop is read only at its next step.",
-  // After the agent tool's own text, where the session names saved agents its agent may ask; who they are follows,
-  // each with what it may do (one kind of agent, HarnessV4_OneAgent_Plan OA1).
-  agentAsk:
-    "Saved agents the developer named for this session: set subagent_type to one's tag and prompt to your question or the whole task. Each runs as its card says: it sees of this session only what its card says (by default nothing; context does not apply), may do what its level says (after its line), and answers short, its verdict or its result first. Give it what it needs (the plan or the change, the facts, where to look) and leave your own leaning out where you want its view. Its answer comes back as a launch's report does (this tool's result in the foreground, a message in the background); what it changed waits in its own copy for apply_changes. They are:",
-  // The same, said at a coding agent's subagent_type (the owner's tool plan of 11-08), where one is picked: the tool's own
-  // text stays the same whoever the session names.
-  coderAsk:
-    "The saved agents the person named for this session, each asked by its tag here with prompt as your question or the whole task. Each runs as its card says: it sees of this session only what its card says (by default nothing; context does not apply), may do what its level says (after its line), and answers short, its verdict or its result first. Give it what it needs and leave your own leaning out where you want its view; what it changed waits in its own copy for apply_changes. They are:",
-  // After the agent tool's own text, the loop's and a coding agent's alike, where this Filament keeps a machine for its
-  // agents (the remote-agents plan's s-tools): its fields machine, cwd and list_machines (tools.js AGENT_MACHINE_FIELDS), and
-  // which machine to choose (p-caps) — list_machines says what each has. A coding agent's copy stays under 2,048
-  // characters, where Claude Code cuts a description.
-  agentMachine:
-    "machine runs it on another of the machines paired for Filament's agents (list_machines lists them): with no cwd, in its own copy of this chat's folder there (where this folder is in git), what it changes coming back here as a local sub-agent's does, for apply_changes or mark_applied (sync and send_back do not reach that copy; what git ignores, a secret's file or a file over 100 MB goes neither there nor back); with cwd, or where that machine takes no copy, in that folder or its clone of this project there, what it changes staying there: have it commit its own change alone, on a branch of its own, and push that branch, then fetch it here. Its report comes back here either way. Choose the machine by what the work needs (macOS for a Mac build, a GPU for training or local models, the idle one for a long suite), calling list_machines first when unsure.",
+  agent: "Launch or manage a Filament sub-agent for a bounded task. Read the guide once with action=\"guide\".",
+  agentChanges: "Patch before prompt. running (this turn), turn (previous), uncommitted (working tree) or since:<ref> (Git).",
+  agentSaved: "Name or tag from the user's latest message instead of subagent_type.",
+  agentSync: "With agent_id and prompt, merge local edits into its worktree first.",
+  agentAttach: "Paths or picture N from this turn. Up to 8 items.",
+  agentStop: "With agent_id alone, stop immediately. Never send a stop message.",
+  agentAsk: "Saved agents by tag and access level.",
+  agentMachine: "A remote copy returns edits for apply. With cwd, edits stay there.",
   // After bash_background's text and a coding agent's background_command's, where this Filament keeps a machine for its
   // agents (the remote-agents plan's c-tools): their fields machine and cwd (tools.js COMMAND_MACHINE_FIELDS).
   commandMachine:
     "machine runs it on another of the machines paired for Filament's agents, in its clone of this project or in cwd there: this chat's mode judges it there, as far as that machine allows, an ask there waits for the person's answer here, and its output and its end come back here as a local command's.",
-  // A coding agent's own chat (HarnessV4_Tasks E12 step 2): the agent tool, and what a launch that names no model runs
-  // on — this chat's and its card's models, else the agent's own (the owner's of 11-06). It opens with whose tool it is
-  // (`coderOwn`, AG-75): an agent's own helper tool can be named Agent and take a subagent_type too, and one took this
-  // tool's name for an agent type of its own.
-  coderOwn: "Filament's own sub-agent tool: call it directly, by this name; it is not a sub-agent tool of your client's own, and this name is never an agent type for one.",
-  coderOwnHeld: "Filament's own sub-agent tool, the one this session has: call it directly, by this name.",
-  // How the report comes back is said at run_in_background, the brief at prompt, the model's order at model, and the
-  // wait at wait (the owner's tool plan of 11-08: each fact once, where it is used).
-  coderAgent:
-    "It launches one of Filament's sub-agents for one task, with a context of its own and Filament's file and shell tools under this session's permission mode. Use it for searches across many files and for independent pieces of work, not for what is quicker done here. To run several at once, launch each with run_in_background: true in one reply. agent_id continues a sub-agent you launched, in the context it already has. agent_id with stop: true stops one still at work, at once: never ask one to stop by a message, which it reads only at its next step. One that changes files may work in its own git worktree, copied from your folder as it stands at launch, uncommitted changes included (what you change here after that reaches it only with a follow-up's sync): its report lists the files it changed, and they reach your folder only when you apply them (agent_id with apply_changes: true).",
   coderWait:
     "Wait inside your turn for Filament's sub-agents you launched, the saved agents you asked and your background commands, instead of sleeping or polling: it returns the moment one of them reports or ends (with its report or its result), the person sends you a message, or the seconds pass (default 300, at most 600), never past the time one of your calls may run. With none running it returns at once. When only waiting is left, end your turn instead: Filament wakes you with the report or the result.",
   // Filament's checklist as a coding agent is offered it (the owner's tool plan of 11-08): the loop's plan tool under a

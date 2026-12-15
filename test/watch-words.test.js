@@ -117,7 +117,7 @@ describe("the words that say what a watcher hears", () => {
     assert.ok(!/it runs nothing, and takes no/.test(routine));
     // Versioned with the prompt, and moved with it (121): the description names the places the guide's index does.
     // (fails before: yes — it named a chat's turn, a commit and a connection alone)
-    assert.equal(PROMPT_VERSION, 142);
+    assert.equal(PROMPT_VERSION, 143);
     const places = "in a chat, in the project's files or its repository, in a connection, or where a program posts or prints";
     assert.ok(index.includes(`when something happens — ${places} —,`), "the guide's index, in its own words");
     assert.ok(SPACE_TOOL.description.endsWith(`routine: work an agent does by itself at a time, or as a watcher when something happens (${places}).`), SPACE_TOOL.description.slice(-200));

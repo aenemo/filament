@@ -8,6 +8,7 @@
 // through the tasks' own words and what is kept behind them for the lines that hold every word given.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
+import { CODER_GRAPH_TEXT } from "../src/app/agent-context.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -481,12 +482,13 @@ describe("the tool", () => {
       assert.ok(p.tasks.items.properties.under, tool.description.slice(0, 40));
       assert.ok(p.action.enum.includes("find") && p.words);
       assert.match(tool.description, /under/);
-      // A coding agent's actions are said at its action field (the owner's tool plan of 11-08).
-      assert.match(tool === CODER_TASKS_TOOL ? p.action.description : tool.description, tool === CODER_TASKS_TOOL ? /find: the lines of the tasks and of what is kept behind them that hold every word\./ : /find: words, and id to look in one task/);
+      assert.match(p.words.description, /find matches every word/);
+      assert.match(p.id.description, /Optional for show, keep, read or find/);
     }
     assert.ok(CODER_TASKS_TOOL.description.length < 2048, `${CODER_TASKS_TOOL.description.length} characters`);
     // Its refusals left the tool's text for the session's graph section (the owner's tool plan of 11-08): its end is whole.
-    assert.match(CODER_TASKS_TOOL.description, /Steps you take yourself one after another go on checklist instead\.$/);
+    assert.match(CODER_TASKS_TOOL.description, /guide once before first use/);
+    assert.match(CODER_GRAPH_TEXT, /checklist/);
     assert.doesNotMatch(CODER_TASKS_TOOL.description, /Refused in words/);
   });
 });

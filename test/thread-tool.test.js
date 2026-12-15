@@ -6,6 +6,7 @@
 // as a letter, owed across a restart. At most THREAD_LIMITS.perMessage per message of the person's, a thread they never
 // wrote in counting its starts on its lead's; threads two levels deep, a thread of a thread starting none; none from a
 // routine's run, a team's chat or another machine's agents'.
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -205,29 +206,33 @@ const sentOf = (r) => [...r.sent];
 
 describe("the thread tool", () => {
   // (fails before: yes — no agent could start a chat of its own)
-  test("its words: one linked chat, its brief first, letters both ways, notify, and its limit; brief alone is required", () => {
+  test("its words: one linked chat, its brief first, letters both ways, notify, and its limit; only launch requires brief", () => {
     assert.equal(THREAD_TOOL.name, "thread");
-    assert.deepEqual(THREAD_TOOL.input_schema.required, ["brief"]);
-    assert.deepEqual(Object.keys(THREAD_TOOL.input_schema.properties), ["title", "brief", "as", "model", "provider", "effort", "folder", "notify"]);
-    assert.match(THREAD_TOOL.description, /envelope tool, no tag needed/);
+    assert.ok(!("required" in THREAD_TOOL.input_schema), "guide needs no brief");
+    assert.match(THREAD_TOOL.input_schema.properties.brief.description, /Required to start/);
+    const guide = toolGuide("thread", { coder: false, machines: false }) || "";
+    assert.deepEqual(Object.keys(THREAD_TOOL.input_schema.properties), ["action", "title", "brief", "as", "model", "provider", "effort", "folder", "notify"]);
+    assert.match(guide, /envelope without tagging/);
     // (fails before: yes — th-prompt: the words said it was not for a quick piece of work, and nothing of a workstream)
-    assert.match(THREAD_TOOL.description, / For a workstream \(work that needs its own sub-agents, this chat's full permissions, its own model, many steps, or the person's attention along the way\), not for a bounded job that ends in one answer \(agent: a review, a search, one build step\)\. Start only as many as you can keep track of, 5 per message of the person's at most\. /);
+    assert.match(THREAD_TOOL.description, /independent workstream.*one bounded job use agent/);
+    assert.match(guide, /own model, sub-agents, permissions or input along the way/);
     // (fails before: yes — the words said nothing of a thread's own threads: a thread was refused any start until its
     // person wrote in it, and there was no depth)
-    assert.match(THREAD_TOOL.description, / Threads go 2 levels deep: a thread may start threads of its own, and a thread's thread starts none\. A thread the person has not written in counts its starts in its lead's 5; one they wrote in counts its own\.$/);
+    assert.match(guide, /5 per user message, 2 levels deep.*without a user message counts its starts against its lead's allowance/);
     assert.equal(THREAD_LIMITS.depth, 2);
-    assert.match(THREAD_TOOL.description, /your brief \(brief\): say who leads, what it does, and what it sends back and when\./);
+    assert.match(guide, /brief is the first message and names the lead, scope and what to send back when/);
     // (fails before: yes — version 136, the owner's of 12-02: the words said only that a model left out is this chat's)
-    assert.match(THREAD_TOOL.description, / as makes it an orchestrator, or one of the person's agents \(a Custom agent, in this chat's mode\); model, provider and effort pick what it runs on, as you would say them; each left out is its card's, else this chat's\. /);
-    assert.match(THREAD_TOOL.input_schema.properties.provider.description, /Left out: this chat's, where it serves the model\.$/);
-    assert.match(THREAD_TOOL.input_schema.properties.effort.description, /Left out: this chat's\.$/);
+    assert.match(guide, /orchestrator or custom agent.*backing model.*Defaults follow its card then this chat/);
+    assert.match(THREAD_TOOL.input_schema.properties.provider.description, /Default this chat's if available/);
+    assert.match(THREAD_TOOL.input_schema.properties.effort.description, /Default this chat's/);
     assert.equal(THREAD_LIMITS.perMessage, 5);
     assert.doesNotMatch(THREAD_TOOL.description, /—|--/, "a tool's words keep to plain punctuation");
     // (fails before: yes — version 120: the words had a folder that is no project yet wait for the person in every mode,
     // where Full access makes it unasked, and said nothing of another project's folder, which asks as a write there does;
     // and, before th-worktree, a thread shared this chat's files whatever it did)
-    assert.match(THREAD_TOOL.description, / It works on a branch of its own, in a git worktree made from this folder's last commit, so two threads never edit the same files and what is not committed here is not there; one that may only read works in this folder as it is\. folder runs it in another folder, or in this one itself to share its files\. notify /);
-    assert.equal(THREAD_TOOL.input_schema.properties.folder.description, "The whole path of the folder it works in. Left out: a git worktree of its own beside this chat's folder, on the branch thread/<its title>, or this chat's folder where it is in no git repository. This chat's own folder: its files as they are, shared with this chat. Another folder is judged as a write there would be; one that is no project yet, or is not there, asks the person first, Full access aside.");
+    assert.match(guide, /editing thread gets a branch thread.*last commit. Uncommitted edits stay here.*read-only thread or a non-Git project shares the folder/);
+    assert.match(guide, /Another folder is judged like a write there. Outside Full access a new folder or non-project needs approval/);
+    assert.match(THREAD_TOOL.input_schema.properties.folder.description, /Absolute path. This folder shares its files/);
   });
 
   // (fails before: yes — th-prompt: a coding agent read nothing of when a thread and when a sub-agent)
@@ -921,7 +926,7 @@ describe("the thread tool", () => {
     assert.equal(THREAD_TOOL_THERE.name, THREAD_TOOL.name);
     assert.equal(/** @type {any} */ (THREAD_TOOL_THERE.input_schema.properties).machine?.type, "string");
     assert.equal(/** @type {any} */ (THREAD_TOOL.input_schema.properties).machine, undefined, "the tool it always was elsewhere");
-    assert.match(THREAD_TOOL_THERE.input_schema.properties.folder.description, /With machine: a folder there, as that machine names it\.$/);
+    assert.match(THREAD_TOOL_THERE.input_schema.properties.machine.description, /folder is there/);
     assert.ok(THREAD_TOOL_THERE.description.startsWith(THREAD_TOOL.description));
     assert.doesNotMatch(THREAD_TOOL_THERE.description + JSON.stringify(THREAD_TOOL_THERE.input_schema), /—|--/);
   });

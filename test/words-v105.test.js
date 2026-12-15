@@ -5,6 +5,7 @@
 // arrives as a message while one that lands as it works waits sealed; the envelope tool said every result waits sealed,
 // false under the chat's Whole; and a fork kept the main agent's planning rule beside "the checklist is the main
 // agent's". A team's lead read the same rule and the same sealed words, until Teams went (the plan's p8).
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CODER_GRAPH_TEXT } from "../src/app/agent-context.js";
@@ -32,7 +33,7 @@ test("a coding agent's graph words send straight steps to Filament's checklist, 
 
 // (fails before: yes — each said the report arrives as a message, nothing of the envelope)
 test("the agent tool says a sub-agent's report waits sealed where Filament's line says so", () => {
-  assert.ok(TOOL_TEXT.agent.includes("its report reaches you as a message when it finishes, or waits sealed for the envelope tool where Filament's line says so, and this turn"));
+  assert.match(toolGuide("agent", { coder: false, machines: false }) || "", /Background reports arrive as messages or sealed envelopes. The turn waits for them/);
 });
 
 // (fails before: yes — "A result that lands while you work shows as one line … and waits sealed", whatever the switch)

@@ -479,6 +479,30 @@ export function pairLinkWords(p) {
 /** @type {Command[]} */
 export const COMMANDS = [
   {
+    name: "tool-guide",
+    usage: "tool-guide <tool> [type] [--engine loop|coding] [--json]",
+    summary: "Read a local tool guide without starting a chat",
+    more: "Choose agent, tasks, thread, browser or artifact. Only artifact takes a type (default page). The default engine is coding. Machine options require a paired machine.",
+    async run(r) {
+      const [name, type, ...rest] = r.words;
+      const engine = r.flags.engine ?? "coding";
+      if (rest.length || (type && name !== "artifact") || (engine !== "coding" && engine !== "loop"))
+        throw new CliError("Use tool-guide <tool> [artifact type] [--engine loop|coding]", EXIT.usage);
+      let text;
+      if (name === "artifact") {
+        const { ARTIFACT_GUIDE } = await import("../app/agent/artifacts.js");
+        const key = type || "page";
+        if (!Object.hasOwn(ARTIFACT_GUIDE, key)) throw new CliError(`Choose an artifact type from ${Object.keys(ARTIFACT_GUIDE).join(", ")}`, EXIT.usage);
+        text = ARTIFACT_GUIDE[/** @type {keyof typeof ARTIFACT_GUIDE} */ (key)];
+      } else {
+        const { toolGuide } = await import("../app/agent/tool-guides.js");
+        text = toolGuide(name, { coder: engine === "coding", machines: true });
+        if (!text) throw new CliError("Choose agent, tasks, thread, browser or artifact", EXIT.usage);
+      }
+      if (!json(r, { tool: name, text })) r.out(text);
+    },
+  },
+  {
     name: "setup",
     usage: "setup",
     summary: "Set up coding agents, optional API keys and Memory, then open Filament",

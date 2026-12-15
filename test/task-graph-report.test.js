@@ -5,6 +5,7 @@
 // so in place of a sub-agent's report line; the loop keeps the report for the run's result, answers one that does not
 // read in its words, and asks once for one the run would end without. Version 16. A team's lead's graph was G3's, which
 // made version 17, gone with Teams (the plan's p8).
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -36,16 +37,17 @@ describe("who does a task", () => {
     assert.equal(props.note.type, "string");
     // (fails before: yes — HarnessV3-FailurePoints §6 item 2: a send-back always went to a new sub-agent)
     assert.equal(props.fresh.type, "boolean");
-    assert.match(props.fresh.description, /Left out, the task's last sub-agent goes on where it stopped, in its own conversation\.$/);
+    assert.match(props.fresh.description, /Default continues the previous one/);
     assert.equal(TASKS_TOOL.description, TOOL_TEXT.tasks);
     // (fails before: yes — the G2 drive's agent gave its explorer a `node --test` check, which an explorer, running only
     // what reads, could not run)
     // (and a fourth, a command task: HarnessV3-TaskGraph-v2 V2-3, TG2-D72)
-    assert.match(TOOL_TEXT.tasks, /by says who does it: you \(the default\); a sub-agent, which changes the files in its writes; an explorer, a sub-agent that changes nothing, runs no tests or builds, and reports what it found — its acceptance is a check it can make by reading; or command, which Filament runs itself with no model/);
-    assert.match(item.by.description, /an explorer \(it reads and reports, with no tests and no builds, and names no writes\)/);
-    assert.match(TOOL_TEXT.tasks, /Filament starts it once its needs are done, and its report ends it/);
+    const guide = toolGuide("tasks", { coder: false, machines: false }) || "";
+    assert.match(guide, /by defaults to you.*sub-agent needs goal, steps, acceptance and writes.*explorer only reads and reports, without writes, tests, builds or checks/);
+    assert.match(item.by.description, /editing sub-agent, read-only explorer or command/);
+    assert.match(guide, /Workers start when ready and finish by reporting/);
     // (and since version 104, a done task reopened by the same start)
-    assert.match(TOOL_TEXT.tasks, /or a failed sub-agent's task to send it back, or a done task to reopen it for another round, with note for its sub-agent, which goes on where it stopped \(fresh: true for a new one\)/);
+    assert.match(guide, /Retry a failed or stopped worker with start and note, using fresh for a new worker.*By default the same worker continues/);
     // The agent's sets carry it.
     assert.equal(loopToolArgs({ graph: true }).find((t) => t.name === "tasks"), TASKS_TOOL);
   });
@@ -91,7 +93,7 @@ describe("the report tool", () => {
 
   // (fails before: yes — PROMPT_VERSION was 15, and a task's sub-agent had a sub-agent's report line)
   test("a task's sub-agent's prompt: its report line in place of a sub-agent's, and nothing else moves; version 16, 17 since G3, 18 since FailurePoints step 5, 24 since the lead reads along, 25 since it answers a worker's call, 27 since a reading lead's worker asks it, 29 since every worker of a team asks it, 30 since a sub-agent whose agent reads along is told its thinking is its own, 31 since a lead may launch a brief as attempts, 32 since a model that takes no tools told why it has none (HarnessV4_Tasks E4), 33 since a task's check Filament runs itself (V2-1)", () => {
-    assert.equal(PROMPT_VERSION, 142);
+    assert.equal(PROMPT_VERSION, 143);
     for (const card of [SHIPPED_CARDS.builder, SHIPPED_CARDS.reviewer]) {
       const plain = systemPromptFor({ root: "/p", delegateRead: false, toolsOff: SUBAGENT_OFF, subagent: true, card });
       assert.equal(systemPromptFor({ root: "/p", delegateRead: false, toolsOff: SUBAGENT_OFF, subagent: true, card, task: "work" }), plain.replace(PROMPT.subagentReport, PROMPT.taskReport));

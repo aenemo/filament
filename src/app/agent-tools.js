@@ -32,6 +32,7 @@ import { SPACE_TOOL, spaceOffFor, spaceProjectOf, spaceRun } from "./agent/space
 import { THREAD_OFF, THREAD_TOOL, THREAD_TOOL_THERE, threadAtOf, threadCall, threadCtxOf } from "./agent/thread-tool.js";
 import { FLOW_OFF, FLOW_TOOL, flowAtOf, flowCall } from "./agent/flow-tool.js";
 import { BROWSER, BROWSER_READ_ONLY, BROWSER_TOOL, actingSite } from "./agent/browser-tool.js";
+import { asksGuide, toolGuide } from "./agent/tool-guides.js";
 import { BACKGROUND_COMMAND_MACHINE_TOOL, BACKGROUND_COMMAND_TOOL } from "./agent/commands.js";
 import { RUN_CHECK_OFF, RUN_CHECK_TOOL } from "./agent/run-check.js";
 import { COME_BACK_OFF, COME_BACK_SWITCHED_OFF, COME_BACK_TOOL, comeBackCall } from "./agent/come-back.js";
@@ -445,6 +446,12 @@ export function createAgentTools({ memory, memoryToolsOn, graphs, turns, subagen
       // background commands and its check are its shell's (the review of 12-07).
       const cardOff = ctx.cardOff?.() ?? null;
       if (toolCardOff(cardOff, name)) return { text: String(cardOff?.words), isError: true };
+      if (asksGuide(name, args)) {
+        const tool = tools.list(ctx).find((t) => t.name === name);
+        if (!tool) return { text: `Not run: ${name} is not available in this session.`, isError: true };
+        const guide = toolGuide(name, { coder: true, machines: !!tool.inputSchema.properties?.machine });
+        if (guide) return { text: guide };
+      }
       if (isRecallTool(name)) {
         // A pointer reads back what Filament kept whole for the session (s6 g-results) before the chat's record, a part at
         // a time within what the agent's program hands its model whole.

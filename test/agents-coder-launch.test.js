@@ -7,6 +7,7 @@
 // loop's own door in the registry; one that outlasts the agent's call runs on, and its report comes as a message
 // (AG-68), into the running turn or as the wake within the same harness turn (AG-69). A changed offer is a changed
 // tool, which the agent's session takes as it opens again (AG-70). An outside client's session is given none.
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -67,29 +68,27 @@ describe("Filament's agent tool for a coding agent's own chat", () => {
     assert.equal(coderAgentToolFor({ asks: [] }), tool, "the same offer sends the same tool");
     assert.ok(Object.isFrozen(tool));
     assert.equal(tool.name, "agent");
-    assert.equal(tool.description, `${TOOL_TEXT.coderOwn} ${TOOL_TEXT.coderAgent}`);
-    // (fails before: yes — on Claude Code, whose own helper tool is named Agent and takes a subagent_type too, Haiku
-    // passed this tool's name to that one as an agent type: the tool's first words now say whose it is, AG-75)
-    assert.match(tool.description, /^Filament's own sub-agent tool: call it directly, by this name; it is not a sub-agent tool of your client's own, and this name is never an agent type for one\. It launches one of Filament's sub-agents for one task,/);
-    // (fails before: yes — the owner's prompt pass of 11-08: where Claude Code's own sub-agent tool is held back, the
-    // tool still told it apart from a helper the session does not have)
-    const held = /** @type {any} */ (coderAgentToolFor({ asks: [], held: true }));
-    assert.equal(held.description, `${TOOL_TEXT.coderOwnHeld} ${TOOL_TEXT.coderAgent}`);
-    assert.notEqual(held, tool, "a frozen tool of its own");
-    assert.deepEqual(held.input_schema, tool.input_schema, "the same fields: only whose words differ");
+    assert.equal(tool.description, TOOL_TEXT.agent);
+    // The standing prompt distinguishes the client's own helper. The tool speaks only for Filament.
+    assert.match(PROMPT.coderAgent, /never pass that name to your own tool as an agent type/);
+    assert.match(tool.description, /Filament sub-agent/);
+    const held = coderAgentToolFor({ asks: [], held: true });
+    assert.equal(held, tool, "the client's helper changes only its instructions");
     assert.deepEqual(tool.input_schema.properties.subagent_type.enum, ["builder", "reviewer"]);
     // (fails before: yes — the owner's words of 10-19: there was no context window) Its window is rebuilt, never copied.
     assert.deepEqual(tool.input_schema.properties.context.enum, ["none", "folded", "window"], "its request is not Filament's to copy");
     // (fails before: yes — HarnessV4_Tasks E23: no launch could name its model, its provider or its effort, nor list them)
-    assert.deepEqual(Object.keys(tool.input_schema.properties), ["description", "prompt", "subagent_type", "saved_agent", "model", "provider", "effort", "run_in_background", "agent_id", "stop", "apply_changes", "overlap", "reason", "mark_applied", "sync", "task", "context", "changes", "attach", "check", "list_models"]);
+    assert.deepEqual(Object.keys(tool.input_schema.properties), ["action", "description", "prompt", "subagent_type", "saved_agent", "model", "provider", "effort", "run_in_background", "agent_id", "stop", "apply_changes", "overlap", "reason", "mark_applied", "sync", "task", "context", "changes", "attach", "check", "list_models"]);
     // (fails before: yes — the owner's of 11-09: an apply that overlapped the folder's edits was refused with no way on)
     assert.deepEqual(tool.input_schema.properties.overlap, AGENT_TOOL.input_schema.properties.overlap, "the loop's field, in the same words");
     assert.deepEqual(tool.input_schema.properties.overlap.enum, ["markers", "mine", "send_back"]);
     assert.deepEqual(tool.input_schema.properties.effort.enum, ["model", "low", "medium", "high", "xhigh", "max"]);
     // (fails before: yes — the owner's of 11-06: a launch that named no model, in a chat whose Agents tab set none,
     // was refused, though the Reviewer's card said "Same as the main agent")
-    assert.match(tool.input_schema.properties.model.description, /Left out: what this chat sets for its kind on its Agents tab, else its card's models, else this chat's list for agents, which is your own model and account where it sets none\./);
-    assert.match(tool.input_schema.properties.provider.description, /Left out: the account you run on where it serves that model, else the first that can run it now;/);
+    assert.match(tool.input_schema.properties.model.description, /Omit unless requested/);
+    const guide = toolGuide("agent", { coder: true, machines: false }) || "";
+    assert.match(guide, /kind's settings, card, then chat agent list, falling back to your model/);
+    assert.match(guide, /current account is preferred where available, then the first available/);
     assert.ok(tool.description.length < 2048, "whole where a client cuts a long description (Claude Code: 2,048 characters)");
     assert.notEqual(tool, AGENT_TOOL, "never the loop's own tool");
   });
@@ -99,11 +98,11 @@ describe("Filament's agent tool for a coding agent's own chat", () => {
     // (fails before: yes — whom it may ask stood last, and Claude Code cuts a tool's description at 2,048 characters:
     // with five agents named the list lost its end) The owner's tool plan of 11-08: the tool's own words stay the same
     // whoever the session names, and whom it may ask is said at subagent_type, where one is picked.
-    assert.equal(tool.description, `${TOOL_TEXT.coderOwn} ${TOOL_TEXT.coderAgent}`);
+    assert.equal(tool.description, TOOL_TEXT.agent);
     assert.equal(tool.description, /** @type {any} */ (coderAgentToolFor({ asks: [] })).description, "the same words whoever is named");
     assert.ok(tool.description.length < 2048, "whole where a client cuts a long description");
     assert.deepEqual(tool.input_schema.properties.subagent_type.enum, ["builder", "reviewer", "pm", "designer"]);
-    assert.ok(tool.input_schema.properties.subagent_type.description.endsWith(` ${TOOL_TEXT.coderAsk} ${LINES}`), "the field lists every agent named, each with its line");
+    assert.ok(tool.input_schema.properties.subagent_type.description.endsWith(` ${TOOL_TEXT.agentAsk} ${LINES}`), "the field lists every agent named, each with its line");
     assert.notEqual(tool, agentToolFor(ASKS), "the loop's and the coding agent's are two tools");
   });
 
@@ -142,7 +141,8 @@ describe("the words that stand in the agent's session", () => {
     // (fails before: yes — the review of 11-08: "as the envelope tool says" pointed at a tool whose words say a result
     // waits sealed, false in a chat that takes results whole, subagents.envelopes)
     assert.match(PROMPT.coderAgentRules, /^A report or an answer reaches you as a message from Filament, or waits sealed for its envelope tool where Filament's line says so\./);
-    assert.match(/** @type {any} */ (coderAgentToolFor({ asks: [] })).input_schema.properties.run_in_background.description, /^true: the call answers at once, and the report reaches you as a message from Filament when it finishes, or waits sealed for the envelope tool where Filament's line says so;/);
+    assert.match(/** @type {any} */ (coderAgentToolFor({ asks: [] })).input_schema.properties.run_in_background.description, /True for concurrent launches.*Default false waits for report/);
+    assert.match(toolGuide("agent", { coder: true, machines: false }) || "", /Background reports arrive as messages or sealed envelopes/);
     const model = launchWords({ asks: [] });
     assert.ok(!model.includes(PROMPT.agentAsk) && !model.includes(PROMPT.askFirst));
     // (fails before: yes — HarnessV4_Tasks E15 step 4, L-85: a coding agent was told what the tool is, never when its
@@ -684,7 +684,7 @@ describe("through the app", () => {
     const listed = await toolsAt(first.mcpUrl);
     const names = listed.map((/** @type {any} */ x) => x.name);
     assert.ok(names.includes("agent") && names.includes("wait") && !names.includes("worker"), names.join(", "));
-    assert.equal(listed.find((/** @type {any} */ x) => x.name === "agent").description, `${TOOL_TEXT.coderOwnHeld} ${TOOL_TEXT.coderAgent}`, "its tool says the same");
+    assert.equal(listed.find((/** @type {any} */ x) => x.name === "agent").description, TOOL_TEXT.agent, "its tool identifies Filament without repeating the client rule");
     // (fails before: yes — Claude Code holds a server's tools by name until the model looks one up, and held these so)
     // Every tool of Filament's loads whole, in the words that client reads (n7, k4: TL-03), as the loop offers every tool
     // in its requests: the visuals, the artifact, the Space, the team, thread and flow tools and the browser too (k4).

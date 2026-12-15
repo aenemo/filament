@@ -72,67 +72,60 @@ export const ARTIFACTS_OFF = "Not run: artifacts are off in this session.";
 
 export const ARTIFACT_TOOL = Object.freeze({
   name: ARTIFACT,
-  description:
-    "Make a page, doc, slides, dashboard, design or app the person keeps: it lives outside the chat, in their Artifacts list, under an address of its own on this machine, with every version kept. Make one for something they will use again (a tracker, a calculator, a report, a small tool), not for a picture inside your answer (show_visual draws that). " +
-    "Actions: guide gives Filament's rules for a type; read it before your first publish of that type in a session. " +
-    "publish makes a new artifact, or the next version of one by its id, whole: html (or folder, with files beside it) for a page or an app, markdown for a doc or slides, tiles and tables for a dashboard, screens and style for a design, as the guides say. " +
-    "read gives one whole, its page and files. list gives each one's title, name and address. " +
-    "read_db reads what a page keeps in filament.db; write_db changes one collection, all or nothing, with set, update and delete. " +
-    "To change an artifact, read it, then publish it whole with its id: a publish over a version this session has not read is refused and hands you the newest to build on. The person sees each publish in the chat and can open it; you are told only that it was published.",
+  description: "Publish a lasting artifact. For inline pictures use show_visual. Read guide once per type before publishing. To revise, read then publish the whole artifact with its id.",
   input_schema: {
     type: "object",
     required: ["action"],
     properties: {
-      action: { type: "string", enum: [...ARTIFACT_ACTIONS], description: "guide, publish, read, list, read_db or write_db." },
+      action: { type: "string", enum: [...ARTIFACT_ACTIONS], description: "Operation." },
       type: {
         type: "string",
         enum: [...ARTIFACT_TYPES],
-        description:
-          "guide: the type whose rules to give. publish: what a new artifact is: page (the default; you write the HTML), doc or slides (you write Markdown; Filament draws a document or a deck), dashboard (you write tiles and the tables they read; Filament draws numbers, charts and tables), design (you write screens in HTML; Filament lays them on a canvas at a phone's, a tablet's or a desktop's size) or app (you write the page, with the commands it reads and the buttons it runs, which run in a project's Space once the person keeps it there). A next version keeps its type.",
+        description: "For guide or new publish. Default page.",
       },
-      id: { type: "string", description: "publish (a next version), read, read_db and write_db: the artifact's name, as list and its address give it (expense-tracker-k3f9), or its address." },
-      title: { type: "string", description: `publish: two to four words, sentence case (Expense tracker); ${ARTIFACT_TITLE_MAX} characters at most. A new artifact needs one; a next version keeps its title unless you give another.` },
-      description: { type: "string", description: "publish: one line, what it does." },
-      icon: { type: "string", description: `publish: one word for its mark: ${ARTIFACT_ICONS.join(", ")}.` },
-      html: { type: "string", description: "publish, a page or an app: the page, a whole HTML document or what goes inside its <body>." },
-      markdown: { type: "string", description: "publish, a doc or slides: the whole of it in Markdown, which Filament draws (in place of html)." },
+      id: { type: "string", description: "Artifact name or address." },
+      title: { type: "string", description: `Required for new artifacts. Up to ${ARTIFACT_TITLE_MAX} characters.` },
+      description: { type: "string", description: "One-line purpose." },
+      icon: { type: "string", description: `Icon name. ${ARTIFACT_ICONS.join(", ")}.` },
+      html: { type: "string", description: "Page or app HTML." },
+      markdown: { type: "string", description: "Doc or slides." },
       files: {
         type: "array",
-        description: "publish, a page or an app: text files beside it, which it loads by relative paths (app.js, css/style.css, data.json).",
+        description: "Relative text files beside HTML.",
         items: { type: "object", required: ["path", "content"], properties: { path: { type: "string" }, content: { type: "string" } } },
       },
-      folder: { type: "string", description: "publish, a page or an app: a folder in the project whose index.html is the page, published with every file beside it, in place of html and files." },
+      folder: { type: "string", description: "Project folder with index.html instead of html and files." },
       tiles: {
         type: "array",
-        description: `publish, a dashboard: its tiles in their order, each with kind (${TILE_KINDS.join(", ")}) and title, and what it reads; its guide says how.`,
+        description: "Ordered dashboard tiles.",
         items: { type: "object", required: ["kind", "title"], properties: { kind: { type: "string", enum: [...TILE_KINDS] }, title: { type: "string" } } },
       },
-      tables: { type: "object", description: 'publish, a dashboard: the tables its tiles read, each by its name, a list of rows: {"weeks":[{"week":"W1","signups":12}]}.' },
-      sources: { type: "object", description: "publish, a dashboard or an app for a project's Space: what it reads by itself once the developer keeps it, each by its name (a command or a connection's tool, and how its answer reads); its guide says how." },
-      watch: { type: "array", description: "publish, a dashboard or an app for a project's Space: rules over its sources that write a line in the Space's What happened, or a row in its Needs you; its guide says how.", items: { type: "object" } },
-      actions: { type: "object", description: "publish, a dashboard or an app for a project's Space: buttons on its sources' rows, each by its name (a command or a connection's tool the developer runs from Filament's own sheet); its guide says how." },
-      lanes: { type: "object", description: "publish, a dashboard for a project's Space: a line on each lane whose branch a row of one of its sources names (a pull request and its checks); its guide says how." },
-      tasks: { type: "object", description: "publish, a dashboard for a project's Space: a card on the Space's board for each row of one of its sources (an issue); its guide says how." },
+      tables: { type: "object", description: "Dashboard rows by table name." },
+      sources: { type: "object", description: "Named data sources in Space." },
+      watch: { type: "array", description: "Space source rules.", items: { type: "object" } },
+      actions: { type: "object", description: "Space actions by name." },
+      lanes: { type: "object", description: "Dashboard branch lanes." },
+      tasks: { type: "object", description: "Dashboard board mappings." },
       screens: {
         type: "array",
-        description: `publish, a design: its screens, left to right, each with its title, size (${Object.keys(SCREEN_SIZES).join(", ")}) and html.`,
+        description: "Ordered design screens.",
         items: {
           type: "object",
           required: ["title", "html"],
           properties: { title: { type: "string" }, size: { type: "string", enum: Object.keys(SCREEN_SIZES) }, height: { type: "integer" }, html: { type: "string" } },
         },
       },
-      style: { type: "string", description: "publish, a design: the CSS every screen shares." },
-      version: { type: "integer", minimum: 1, description: "read: an older version; the newest when left out." },
-      query: { type: "string", description: "list: words a title or description holds." },
-      collection: { type: "string", description: "read_db: the collection whose records to give; its collections when left out. write_db: the one to change." },
-      set: { type: "array", description: "write_db: records to keep, each a JSON object; one with an id replaces that record whole, one without is added with an id Filament gives it.", items: { type: "object" } },
+      style: { type: "string", description: "Shared design CSS." },
+      version: { type: "integer", minimum: 1, description: "Read version. Default latest." },
+      query: { type: "string", description: "List filter." },
+      collection: { type: "string", description: "Database collection. Required for writes." },
+      set: { type: "array", description: "Insert records or replace by id.", items: { type: "object" } },
       update: {
         type: "array",
-        description: "write_db: each a record's id with the fields to change; the rest of the record stays.",
+        description: "Partial records with id.",
         items: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
       },
-      delete: { type: "array", description: "write_db: the ids of the records to remove.", items: { type: "string" } },
+      delete: { type: "array", description: "Record ids to remove.", items: { type: "string" } },
     },
   },
 });

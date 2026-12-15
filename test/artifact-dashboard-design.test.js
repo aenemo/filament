@@ -243,9 +243,13 @@ describe("a Dashboard and a Design from the tool (AFC-122, AFC-135, AFC-142)", (
     assert.ok(design.includes("phone (390 × 844), tablet (820 × 1180), desktop (1440 × 900, when it names none)"));
     assert.ok(design.includes("`height` (120 to 10000 pixels)"));
     const props = /** @type {any} */ (ARTIFACT_TOOL.input_schema.properties);
-    // What each type is rides the type field (the tool plan); the description says what a publish of each takes.
-    assert.match(props.type.description, /dashboard \(you write tiles and the tables they read; Filament draws numbers, charts and tables\), design \(you write screens in HTML;/);
-    assert.match(ARTIFACT_TOOL.description, /tiles and tables for a dashboard, screens and style for a design/);
+    assert.match(ARTIFACT_TOOL.description, /Read guide once per type before publishing/);
+    assert.match(props.tiles.description, /dashboard tiles/);
+    assert.match(props.tables.description, /Dashboard rows by table name/);
+    assert.match(dash, /tiles, and the tables they read .*large numbers, bar and line charts, tables/);
+    assert.match(props.screens.description, /design screens/);
+    assert.match(props.style.description, /design/i);
+    assert.match(design, /screens .*each one HTML.*side by side on a canvas/);
     assert.deepEqual([props.tiles.type, props.tables.type, props.screens.type, props.style.type], ["array", "object", "array", "string"]);
   });
 });

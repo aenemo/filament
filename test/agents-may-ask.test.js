@@ -85,7 +85,7 @@ describe("the agent tool of a session that names agents", () => {
 describe("the instructions", () => {
   const base = { root: "R", delegateRead: false };
   test("say when to ask only where agents are named, the agent tool is on, and the run is the session's own agent", () => {
-    assert.equal(PROMPT_VERSION, 142);
+    assert.equal(PROMPT_VERSION, 143);
     const named = systemPromptFor({ ...base, asks: true });
     // (the owner's of 11-14: while Parallelize tasks is off, the line on the person's card stands between them)
     assert.ok(named.includes(`${PROMPT.agent}\n${PROMPT.agentRecipes}\n${PROMPT.parallelOff}\n${PROMPT.agentAsk}`), "what an answer is worth: after the agent tool's own line, its three recipes and the hold");

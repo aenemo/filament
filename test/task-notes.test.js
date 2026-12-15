@@ -6,6 +6,7 @@
 // conversation; it reads them on demand: a list, a note or a text file in parts an answer can carry, an image as an
 // image. The graph's words and its page mark what each task keeps; a compaction and a restart lose none of it; a new
 // graph starts with nothing; a deleted chat takes its notes with it.
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -126,15 +127,12 @@ describe("the call, checked as every tasks call is", () => {
       const p = /** @type {any} */ (tool.input_schema.properties);
       assert.ok(p.action.enum.includes("keep") && p.action.enum.includes("read"), tool.description.slice(0, 40));
       for (const f of ["title", "text", "files", "picture", "forget", "from"]) assert.ok(p[f], f);
-      // A coding agent's actions are said at its action field, and its id says what keep and read name (the owner's tool
-      // plan of 11-08).
-      if (tool === CODER_TASKS_TOOL) {
-        assert.match(p.action.description, /keep: a note, files or a picture kept on disk behind a task or the graph, so a compaction loses none; forget takes them away\./);
-        assert.match(p.id.description, /keep, read: the task it is kept behind \(left out: the graph itself\)\./);
-      } else assert.match(tool.description, /keep: behind a task by id, or behind the graph itself with none/);
+      const guide = toolGuide("tasks", { coder: tool === CODER_TASKS_TOOL, machines: false }) || "";
+      assert.match(guide, /keep saves on disk through compaction.*note.*picture by name.*files.*Omit id to store on the graph.*forget removes by name/);
+      assert.match(p.id.description, /Optional for show, keep, read or find/);
     }
-    assert.match(/** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties.action).description, /read: what is kept: a note or a text file in parts, an image as an image\./);
-    assert.match(/** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties.from).description, /^read: where a long note's or text file's next part starts, as its last part said\.$/);
+    assert.match(toolGuide("tasks", { coder: true, machines: false }) || "", /read lists them, title opens one, from continues text. Images return as images/);
+    assert.match(/** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties.from).description, /Next offset for read/);
     assert.deepEqual([argSummary("tasks", { action: "keep", id: "t1", title: "Review", files: ["a", "b"] }), argSummary("tasks", { action: "read" }), argSummary("tasks", { action: "keep", picture: "login", forget: ["x"] })], ['keep t1 "Review" +2 files', "read the graph", "keep the graph +picture login −1"]);
   });
 

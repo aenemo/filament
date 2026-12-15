@@ -21,12 +21,14 @@ description: Load it when the person asks to run agents side by side, to make or
 
 ## Sub-agents: the `agent` tool
 
+Read `{"action":"guide"}` once before using `agent` or `tasks`. Offline, see `filament tool-guide`.
+
 Workers stay out of personal Codex Recents by default. Check `filament chats workers <id> --json`.
 See **filament-coding-agents** for a separate profile or another model. Share only on explicit request.
 
 | Field | What it does |
 | --- | --- |
-| `description` (required), `prompt` | a few words for the person; the whole task |
+| `description`, `prompt` | launch title and full task |
 | `subagent_type` | `builder` (the default) or `reviewer`, or a card's tag |
 | `saved_agent` | a saved agent the person's newest message names |
 | `model`, `provider`, `effort` | only where the person asks; `list_models: true` lists them (`effort`: model, low … max) |
@@ -220,11 +222,10 @@ the person's **Start** runs it. Drafting, boxes and gates, Start beside or In pl
   `find`, `offer`, `parallel`. A task: `id`, `name`, `needs`, `writes` (files it changes), `acceptance` (done-when),
   `check` (1–5 commands Filament runs itself once you mark it done: red reopens it, fail-then-pass is **flaky**),
   `under` (a sub-task of a step), `thread` (a memory thread it finishes), `found_by` (a hunt's finding).
-- `done` takes `summary`, and `evidence` where there is acceptance and no check; where none of yours is at work, its
-  answer names *Next of yours*, the ready task nearest the work just ended. `pause` takes a `checkpoint`, handed
-  back whole on `start`. `keep` saves notes and files behind a task (they survive compaction); `read` and `find`
-  them. `offer` asks the person whether to plan first (Light, Standard, Deep, Just do it); `parallel` suggests ready,
-  independent tasks for sub-agents on a card.
+- `done` needs `summary`, plus `evidence` for acceptance without a check. When idle, *Next of yours* names
+  the nearest ready task. `pause` saves a `checkpoint` for `start`. Use `keep`, `read` and `find` for notes
+  and files across compactions. `offer` asks whether to plan first (Light, Standard, Deep, Just do it).
+  `parallel` suggests independent ready tasks for sub-agents.
 - The graph is always on, up to 400 tasks; the **Plan** tab draws it live, and `/graph` shows it as text, as its
   planner reads it. `/plan` runs a read-only
   turn that ends with **View the plan**, **Approve**, **Amend**. **Hunt for bugs** on a done task sends a reviewer.

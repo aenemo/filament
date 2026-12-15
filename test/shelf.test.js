@@ -92,6 +92,6 @@ describe("the shelf", () => {
     for (const l of libs) assert.ok(ARTIFACT_GUIDE.page.includes(`import … from "${SHELF_AT}${l.module}"`), l.name);
     assert.ok(ARTIFACT_GUIDE.page.indexOf("Filament's shelf") < ARTIFACT_GUIDE.page.indexOf("Any other library loads at an exact version"));
     assert.match(ARTIFACT_GUIDE.page, /Filament fetches it once as you publish — with what it imports, and a font sheet's fonts — and keeps it in that version, so the page draws offline too/);
-    assert.equal(PROMPT_VERSION, 142);
+    assert.equal(PROMPT_VERSION, 143);
   });
 });

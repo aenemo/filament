@@ -214,10 +214,9 @@ describe("the tools' and the prompt's words", () => {
       assert.deepEqual(p.depth.enum, ["light", "standard", "deep"]);
       assert.equal(p.side_by_side.type, "boolean");
       // A coding agent's says each action at action (the owner's tool plan of 11-08); the loop's say it in their text.
-      if (t === CODER_TASKS_TOOL) assert.match(p.action.description, /offer: a card asking the person whether to plan first; then end your reply\./);
-      else assert.match(t.description, /offer — /);
+      assert.match(p.action.description, /offer asks whether to plan first, then end your reply/);
     }
-    assert.ok(TOOL_TEXT.coderTasks.length < 2048, String(TOOL_TEXT.coderTasks.length));
+    assert.ok(TOOL_TEXT.tasks.length < 2048, String(TOOL_TEXT.tasks.length));
     assert.match(PROMPT.graph, /\n- Complex work nobody asked you to plan .* you offer to plan first, before you change anything: tasks offer, .* Just do it skips planning first, never the checklist or the graph: the work goes on them as you do it\. Small work you just do, on the checklist where it takes more than one step\. While you plan, the turn is read-only/);
     assert.match(CODER_GRAPH_TEXT, /\n- Complex work nobody asked you to plan: offer to plan it first, .* Plan with Filament's tasks tool, never a plan mode of your own\./);
   });

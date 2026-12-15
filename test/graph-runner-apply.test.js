@@ -333,7 +333,7 @@ test("a merge pass whose end the session could not keep is tried again by itself
 
 // (fails before: yes — both graph sections said every end waited for the graph's workers to be done)
 test("the prompt says it: the agent applies a ready change when it chooses, and an end another task waits on comes at once — static words, version 77", () => {
-  assert.equal(PROMPT_VERSION, 142);
+  assert.equal(PROMPT_VERSION, 143);
   const section = [PROMPT.graphSubagents].flat().join("\n");
   assert.match(section, / Apply it when you choose — agent with its agent_id and apply_changes: true\. .*The call answers once the change is in your folder;/);
   assert.ok(!section.includes("Validate"), "no mode holds the apply");

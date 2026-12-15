@@ -67,7 +67,7 @@ describe("the workers that ship, and the cards a developer makes", () => {
   test("the launch tool offers nothing, folded, the context window and a live copy, and says why nothing is the default", () => {
     const context = /** @type {any} */ (AGENT_TOOL.input_schema.properties).context;
     assert.deepEqual(context.enum, ["none", "folded", "window", "fork"]);
-    assert.match(context.description, /Left out: none — the task alone, the default and almost always right: a sub-agent handed your conversation takes on your view of it, while one handed only its task answers apart from you/);
+    assert.match(context.description, /Default none for an independent answer/);
   });
 
   test("a call may run a card at its own level or a lower one", () => {

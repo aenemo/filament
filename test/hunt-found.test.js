@@ -7,6 +7,7 @@
 // `found_by` on tasks add and change hangs the new task off it — refused in words where the id is no such hunt, or its
 // task is gone; every reading of the graph says which hunt found a task; the Plan holds it in the box of the task its
 // hunt was fired from (the redesign of 11-05), and its tooltip and its card say which hunt.
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
@@ -117,7 +118,8 @@ describe("found_by on the graph", () => {
     for (const tool of [TASKS_TOOL, CODER_TASKS_TOOL]) {
       const p = /** @type {any} */ (tool.input_schema.properties.tasks.items.properties).found_by;
       assert.equal(p?.type, "string", tool.description.slice(0, 40));
-      assert.match(p.description, /^The bug hunt whose finding this task takes up, by the id its report gives \(sa_4ff20533\): the task then needs the task the hunt was sent from, and the Plan page marks it as that hunt's finding\./);
+      assert.match(p.description, /Hunt agent id.*finding.*origin as a dependency/);
+      assert.match(toolGuide("tasks", { coder: tool === CODER_TASKS_TOOL, machines: false }) || "", /found_by marks a hunt's finding on the Plan page/);
     }
   });
 });

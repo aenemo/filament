@@ -5,6 +5,7 @@
 // list_machines says it per machine, with how many models answer there and its clones of this chat's project; the agent
 // tool's sentence says to choose the machine by what the work needs, only where a machine is kept for the agents: a
 // Filament with none sends the tools it always sent, byte for byte (prompt version 96, which p-caps shares).
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -358,7 +359,7 @@ test("list_machines' lines, as said for each kind of machine: one with a clone, 
 describe("the tool text", () => {
   // (fails before: no — it guards that a Filament with no agents' machine sends the tools it always sent, byte for byte)
   test("no machine kept for the agents: the agent tool, a coding agent's and bash_background as they were", () => {
-    assert.equal(PROMPT_VERSION, 142, "p-caps shares the remote-agents plan's release (106); 107 to 116 move none of these tools, 117 the agent tool's line on what a sub-agent goes without alone (asV116Tools), and 118 none of them either (a running task's checklist as its steps), nor 119; 120 a coding agent's task field alone (asV119Tools); 123 bash_background's sentence on the filtered environment alone (asV122Tools); 134 the thread tool's machine alone, none of these, nor 135 (the thread tool's sentence on a thread there), nor 136 (its defaults: this chat's model, provider and effort), nor 137 (a thread started from the command line, told to its lead), nor 138 (a thread there's branch, in its start's answer), nor 139 (a letter to a thread there held while it is archived here), nor 140 (a team lead's tasks tool, its actions said at action), nor 142 (Filament's notes at a call, after the results)");
+    assert.equal(PROMPT_VERSION, 143, "p-caps shares the remote-agents plan's release (106); 107 to 116 move none of these tools, 117 the agent tool's line on what a sub-agent goes without alone (asV116Tools), and 118 none of them either (a running task's checklist as its steps), nor 119; 120 a coding agent's task field alone (asV119Tools); 123 bash_background's sentence on the filtered environment alone (asV122Tools); 134 the thread tool's machine alone, none of these, nor 135 (the thread tool's sentence on a thread there), nor 136 (its defaults: this chat's model, provider and effort), nor 137 (a thread started from the command line, told to its lead), nor 138 (a thread there's branch, in its start's answer), nor 139 (a letter to a thread there held while it is archived here), nor 140 (a team lead's tasks tool, its actions said at action), nor 142 (Filament's notes at a call, after the results)");
     assert.equal(sha(asV116Tools(AGENT_TOOL)), LOOP_AGENT_TOOL_SHA);
     assert.equal(loopToolArgs({}).find((t) => t.name === "agent"), AGENT_TOOL);
     assert.equal(sha(asV119Tools(coderAgentToolFor({ asks: [] }))), CODER_AGENT_TOOL_SHA);
@@ -370,10 +371,10 @@ describe("the tool text", () => {
   // (fails before: yes — the machine sentence said where a sub-agent there runs, never which machine to choose or that
   // list_machines says what each has)
   test("a machine kept: the agent tool says to choose the machine by what the work needs, list_machines first when unsure; a coding agent's copy stays whole", () => {
-    assert.match(TOOL_TEXT.agentMachine, /Choose the machine by what the work needs \(macOS for a Mac build, a GPU for training or local models, the idle one for a long suite\), calling list_machines first when unsure\.$/);
+    assert.match(toolGuide("agent", { coder: false, machines: true }) || "", /Choose a machine for the work, using list_machines first when unsure/);
     const agent = /** @type {any} */ (loopToolArgs({ machines: true }).find((t) => t.name === "agent"));
     assert.ok(agent.description.endsWith(TOOL_TEXT.agentMachine));
-    assert.match(agent.input_schema.properties.list_machines.description, /what it has to work with \(system, CPUs and load, memory, GPU, coding agents, models\) and its clones of this project/);
+    assert.match(agent.input_schema.properties.list_machines.description, /load, CPU, memory, GPU, agents, models and clones/);
     const coder = coderAgentToolFor({ asks: [], machines: true });
     assert.ok(coder.description.length < 2048, `${coder.description.length}: whole where Claude Code cuts a description at 2,048 characters`);
   });

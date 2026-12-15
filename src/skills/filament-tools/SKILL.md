@@ -24,6 +24,13 @@ description: Load it when the person asks what an agent can do in Filament, why 
    it is off, and a coding agent's own tool of the kind goes with it where Filament can hold it back (Codex by its
    thread's config, Grok Build refused at the call, Copilot CLI in a process started without it).
 
+## Tool guides
+
+Before first use, call `agent`, `tasks`, `thread` or `browser` with just `{"action":"guide"}`.
+For `artifact`, include the type and read its guide before the first publish of that type.
+Read the same rules offline with `filament tool-guide agent`, `filament tool-guide tasks --engine loop`
+or `filament tool-guide artifact dashboard`. Machine options require a paired machine.
+
 ## The loop's tools
 
 | Tool | Key fields |

@@ -6,6 +6,7 @@
 // what was next — kept behind it, "so that next time when you come back to that node you have all the information
 // ready for you"; and what lands mid-turn names the task it came during, and how to pause it first. Nothing pauses by
 // itself, and nothing nudges mid-work (GX-D1): Filament only says where things stand where it already speaks.
+import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +19,7 @@ import { createLaunchTurn } from "../src/app/agent-launch.js";
 import { createGraphNotes } from "../src/app/agent/graph-notes.js";
 import { createGraphRunner } from "../src/app/agent/graph-runner.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
-import { PROMPT, TOOL_TEXT } from "../src/app/agent/prompt.js";
+import { PROMPT } from "../src/app/agent/prompt.js";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { CODER_TASKS_TOOL, TASKS_TOOL, toolSetFor } from "../src/app/agent/tools.js";
 import { summaryHead, summaryLead } from "../src/app/sessions/compaction.js";
@@ -125,12 +126,11 @@ describe("a task paused with its checkpoint, and started again (E36 cases 1–6,
     assert.equal(JSON.parse(TASK_CALLS.pause).action, "pause");
     for (const tool of [TASKS_TOOL, CODER_TASKS_TOOL]) {
       assert.ok(tool.input_schema.properties.action.enum.includes("pause"));
-      assert.match(String(/** @type {any} */ (tool.input_schema.properties).checkpoint?.description), /^pause: where the task stands/);
+      assert.match(String(/** @type {any} */ (tool.input_schema.properties).checkpoint?.description), /Required on pause. Returned on restart/);
     }
-    assert.ok(TASKS_TOOL.description.includes("pause — id and checkpoint: a running task of yours left on purpose"));
-    // A coding agent's in fewer words, said at its action field and its checkpoint (the owner's tool plan of 11-08).
-    assert.ok(String(/** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties.action).description).includes("pause: leave a running task with a checkpoint, handed back whole when you start it again."));
-    assert.ok(String(/** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties).checkpoint.description).includes("(what is done, what is next, what to re-read on the way back), kept behind it and handed back whole when you start it again."));
+    for (const coder of [true, false]) {
+      assert.match(toolGuide("tasks", { coder, machines: false }) || "", /pause with id and checkpoint .*progress, next step and references/);
+    }
     assert.ok(String(PROMPT.graph).includes("pause the task with its checkpoint") && String(PROMPT.graph).includes("Filament says where you stand on the graph at each turn's start and after a compaction"));
   });
 });
@@ -600,7 +600,7 @@ describe("through the app, on a coding agent over the bridge", () => {
 });
 
 test("the tool's words for both kinds of agent say pause, and what a resume hands back", () => {
-  assert.ok(TOOL_TEXT.tasks.includes("start it again to go on, and the answer hands the checkpoint back whole;"), TOOL_TEXT.tasks.slice(0, 100));
-  // A coding agent's actions are said at its action field (the owner's tool plan of 11-08).
-  assert.ok(String(/** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties.action).description).includes("pause: leave a running task with a checkpoint, handed back whole when you start it again."));
+  for (const coder of [true, false]) {
+    assert.match(toolGuide("tasks", { coder, machines: false }) || "", /pause with id and checkpoint.*Starting again returns the entire checkpoint/);
+  }
 });

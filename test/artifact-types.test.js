@@ -252,11 +252,11 @@ describe("a Doc and a deck from the tool (AFC-106 to AFC-108, AFC-119, AFC-120)"
     assert.match(ARTIFACT_GUIDE.slides, /A line of `---` alone between slides/);
     const props = /** @type {any} */ (ARTIFACT_TOOL.input_schema.properties);
     assert.deepEqual(props.type.enum, ["page", "doc", "slides", "dashboard", "design", "app"]);
-    assert.match(props.markdown.description, /^publish, a doc or slides:/);
-    // The tool names the types; what each is rides its type field (the tool plan).
-    assert.match(ARTIFACT_TOOL.description, /^Make a page, doc, slides, dashboard, design or app the person keeps/);
-    assert.match(ARTIFACT_TOOL.description, /markdown for a doc or slides/);
-    assert.match(props.type.description, /doc or slides \(you write Markdown; Filament draws a document or a deck\)/);
+    assert.match(ARTIFACT_TOOL.description, /^Publish a lasting artifact/);
+    assert.match(props.type.description, /For guide or new publish/);
+    assert.match(props.markdown.description, /Doc or slides/);
+    assert.match(ARTIFACT_GUIDE.doc, /write in Markdown, which Filament draws as a document/);
+    assert.match(ARTIFACT_GUIDE.slides, /write in Markdown, which Filament draws as a deck/);
   });
 });
 
