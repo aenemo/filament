@@ -52,6 +52,9 @@ export async function memoryPrepare(ctx, { config, memory, destination, agentPro
   // What memory prepares: the request memory situated, or the session turn of a chat Memory settings leave out
   // (`kept`), whose turn alone it keeps — its prepare places nothing and offers no tool (brain.js `prepare`).
   const at = sit || kept;
+  // A disabled primary can send a composed turn straight to its fallback, without a loop.
+  const plain = pre?.api === "session" && !ctx.agent && !memAgent ? pre.openings : undefined;
+  if (plain && at) at.openings = plain;
   // A request that carries no tools of its own gets memory's only while its model takes them (HarnessV3-AtHome
   // AH-D1): one that refused them is remembered (dispatch/verdict.js), and memory's settings read the refusal. A
   // model whose row or listing says it takes none (HarnessV4_Tasks E4) is offered none before it can refuse, the
@@ -231,6 +234,13 @@ export async function memoryPrepare(ctx, { config, memory, destination, agentPro
     const httpStatus = sendFailure(ctx.res, format, 409, errorBody(format, 409, error), error, { "x-filament-request-id": rec.id });
     finish(rec, { status: "error", httpStatus, error });
     return "replied";
+  }
+  if (plain?.restored && prep?.newTurn && prep.turn) {
+    try {
+      memory.archive.mergeTurnMeta(prep.turn, { opening: plain.keep(false) });
+    } catch {
+      (rec.changes ||= []).push("memory: could not save the additions sent with this turn");
+    }
   }
   return "continue";
 }

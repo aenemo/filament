@@ -1015,13 +1015,24 @@ export function storedBlocks(blocksByHash) {
     const v = typeof blocksByHash.get === "function" ? blocksByHash.get(h) : blocksByHash[h];
     return typeof v === "string" ? { text: v, nth: 1 } : v;
   };
+  // Moving a chat can remove an earlier briefing and leave its goal in a later placement.
+  const later = new Map();
+  for (const key of typeof blocksByHash.keys === "function" ? blocksByHash.keys() : Object.keys(blocksByHash)) {
+    const i = key.lastIndexOf(".");
+    if (i < 0) continue;
+    const slot = key.slice(0, i);
+    const k = Number(key.slice(i + 1));
+    if (k <= 1 || !Number.isSafeInteger(k) || placementOf(slot, k) !== key) continue;
+    if (!later.has(slot)) later.set(slot, []);
+    later.get(slot).push(k);
+  }
+  for (const order of later.values()) order.sort((a, b) => a - b);
   return (h, nth, exact, visit) => {
     const own = at(h);
     if (appliesAt(own, nth, exact)) visit(own, placedKind(own.kind || "turn"));
     for (const [slot, kind] of [[turnSlot(h, nth), "turn"], [standingSlot(h, nth), GOAL_BLOCK_KIND], [toolSlot(h, nth), "tool"], [loadSlot(h, nth), "load"]])
-      for (let k = 1; ; k++) {
+      for (const k of [1, ...(later.get(slot) || [])]) {
         const b = at(placementOf(slot, k));
-        if (!b) break;
         if (appliesAt(b, nth, true)) visit(b, placedKind(b.kind || kind));
       }
   };

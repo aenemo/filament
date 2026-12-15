@@ -1820,7 +1820,7 @@ export function createAgentLoopTurn(deps) {
       }
     } else if (resume && compactedPause >= 0) history.omit(resume.paused.convo, compactedPause, "compaction");
     if (prefix?.event) history.prefixChanged(prefix.event);
-    else if (native && !chainMeta.loopPrefix && chainMeta.openingUpgrade) history.prefixChanged("update");
+    else if (native && !chainMeta.loopPrefix && chainMeta.openingUpgrade) history.prefixChanged("prefix missing");
     let refreshStanding = false;
     const onEvent = (evt) => {
       // Folding only this turn's rounds keeps the cached prefix through its opening message.

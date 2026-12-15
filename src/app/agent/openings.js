@@ -70,23 +70,53 @@ function keepOpening(archive, chain, content, said) {
   return { v: 1, ...(saved && { memory: saved.hash, project: originOf(chain) }), ...(content.some(standing) && { standing: true }), ...(said && { said: true }) };
 }
 
+/** A clock correction can put a later turn before an earlier one. Keep the last possible owner at each time. */
+function ownersByTime(turns) {
+  const starts = [];
+  for (const [i, turn] of turns.entries()) {
+    const at = turn.startedAt;
+    while (starts.length && starts[starts.length - 1].at > at) starts.pop();
+    const prev = starts.at(-1);
+    if (prev && prev.at === at && prev.last === i - 1) prev.last = i;
+    else starts.push({ at, first: i, last: i });
+  }
+  return (nth, created) => {
+    if (!created) return nth - 1;
+    let lo = 0;
+    let hi = starts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (starts[mid].at <= created) lo = mid + 1;
+      else hi = mid;
+    }
+    const group = starts[lo - 1];
+    return group ? Math.min(group.last, Math.max(group.first, nth - 1)) : -1;
+  };
+}
+
 /** A summary or a joined pause can restart the old count. Use each slot's write time to disambiguate. */
-function legacyAdditions(owners, blocks) {
+function legacyAdditions(archive, owners, blocks) {
   const content = new Map();
-  if (!Object.keys(blocks).length) return content;
+  const wanted = new Set(Object.keys(blocks).map(key => key.split("#", 1)[0]));
+  if (!wanted.size) return content;
   const copies = new Map();
+  const keys = new Map();
+  for (const [hash, raw] of archive.messageTexts(owners.map(t => t.userHash))) {
+    const user = JSON.parse(raw);
+    if (isBlockEligibleUser(user, "anthropic")) keys.set(hash, messageHash(user));
+  }
   for (const t of owners) {
-    const user = t.user;
-    if (!isBlockEligibleUser(user, "anthropic")) continue;
-    const h = messageHash(user);
+    const h = keys.get(t.userHash);
+    if (!wanted.has(h)) continue;
     if (!copies.has(h)) copies.set(h, []);
     copies.get(h).push(t);
   }
   const read = storedBlocks(blocks);
   for (const [h, turns] of copies) {
+    const ownerAt = ownersByTime(turns);
     for (let nth = 1; nth <= turns.length; nth++) {
       read(h, nth, true, (b, kind) => {
-        const i = turns.findLastIndex(t => t.startedAt <= b.created);
+        const i = ownerAt(nth, b.created);
         if (i < nth - 1 || !b.text) return;
         const t = turns[i];
         if (!content.has(t)) content.set(t, []);
@@ -101,14 +131,15 @@ function legacyAdditions(owners, blocks) {
 export function adoptOpenings(archive, chain, turns, viewed = turns) {
   if (chain.meta?.loopPrefix || chain.meta?.openingUpgrade != null) return;
   const owners = turns.filter(t => !t.meta?.command);
-  if (!owners.some(t => !t.meta?.opening)) return;
+  const imported = Number(chain.meta?.importedThrough) || 0;
+  if (!owners.some(t => !t.meta?.opening && t.n > imported && typeof t.meta?.facts?.agentSession !== "boolean")) return;
   const blocks = archive.blocksFor(chain.id, { dated: true });
   if (!Object.keys(blocks).length && !owners.some(t => !t.meta?.opening && (t.finished || t.workCount))) return;
-  const content = legacyAdditions(owners, blocks);
+  const content = legacyAdditions(archive, owners, blocks);
   const updated = new Map();
   archive.transaction(() => {
     for (const t of owners) {
-      if (t.meta?.opening || refusedTurn(t)) continue;
+      if (t.meta?.opening || refusedTurn(t) || (!content.has(t) && !t.meta?.said)) continue;
       const opening = keepOpening(archive, chain, content.get(t) || [], t.meta?.said);
       archive.mergeTurnMeta(t.turnId, { opening });
       updated.set(t.turnId, opening);

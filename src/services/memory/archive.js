@@ -4468,6 +4468,7 @@ export class Archive {
         finished: t.final_hash != null,
         workCount: /** @type {number} */ (t.work.length),
       };
+      Object.defineProperty(body, "userHash", { value: t.user_hash });
       const userOf = () => named(texts ? opened(texts, t.user_hash) : this.getMessage(t.user_hash)?.message, t.user_hash) ?? null;
       const workOf = () => {
         // A turn's work read whole is opened in one read of its messages, not a query a message.

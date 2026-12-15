@@ -1,6 +1,11 @@
 // @ts-check
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { Archive } from "../src/services/memory/archive.js";
+import { adoptOpenings } from "../src/app/agent/openings.js";
 import { messageHash } from "../src/services/memory/brain.js";
 import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
 import { invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
@@ -16,6 +21,145 @@ const prefix = words => messageHash({ role: "user", content: [text(words)] });
 const sources = ({ archive, id }) => archive.getTurns(id).map(({ user_hash, work, final_hash, meta }) => [user_hash, work, final_hash, meta?.said]);
 const rewrites = chat => chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites || [];
 const hasThinking = messages => messages.some(m => m.content?.some?.(b => b.type === "thinking" || b.type === "redacted_thinking"));
+
+test("an upgrade batches user messages and writes only changed openings across 2,000 turns", t => {
+  let clock = 100;
+  const a = new Archive({ file: ":memory:", index: false, key: randomBytes(32), now: () => clock++, blockKeyOf: messageHash });
+  t.after(() => a.close());
+  const { id } = a.chainForKey("example", { client: "harness", model: "agent/model" });
+  a.transaction(() => {
+    for (let n = 1; n <= 2000; n++) {
+      const userMessage = { role: "user", content: [text(n % 4 === 0 ? "continue" : "note " + n + " " + "a".repeat(512))] };
+      const { turnId } = a.beginTurn(id, { window: "harness", client: "harness", userMessage, engine: { kind: "loop" } });
+      if (n % 20 === 0) a.setBlock(id, messageHash(userMessage) + "#turn" + n / 4, "marker " + n, n / 4, "turn");
+      if (n % 20 === 1) a.setBlock(id, messageHash(userMessage), "marker " + n, 1, "turn");
+      a.finishTurn(turnId, { finalMessage: { role: "assistant", content: [text("done")] } });
+    }
+  });
+  const turns = a.turnBodies(id);
+  const counts = (/** @type {const} */ (["getMessage", "messageTexts", "mergeTurnMeta"])).map(name => t.mock.method(a, name).mock);
+  adoptOpenings(a, a.getChain(id), turns);
+  assert.deepEqual(counts.map(m => m.callCount()), [0, 1, 200]);
+  const held = a.turnBodies(id).filter(turn => turn.meta.opening);
+  assert.equal(held.length, 200);
+  for (const turn of held) {
+    assert.ok(turn.n % 20 === 0 || turn.n % 20 === 1);
+    assert.deepEqual(a.getMessage(turn.meta.opening.memory)?.message.content, [{ text: "marker " + turn.n, kind: "turn" }]);
+  }
+});
+
+test("a clock correction cannot detach a note from a later occurrence", t => {
+  const a = new Archive({ file: ":memory:", index: false });
+  t.after(() => a.close());
+  const { id } = a.chainForKey("example", { client: "harness", model: "agent/model" });
+  const userMessage = { role: "user", content: [text("continue")] };
+  for (const startedAt of [1000, 3000, 2000]) {
+    const { turnId } = a.beginTurn(id, { window: "harness", client: "harness", startedAt, userMessage, engine: { kind: "loop" } });
+    a.finishTurn(turnId, { finalMessage: { role: "assistant", content: [text("done")] } });
+  }
+  a.setBlock(id, messageHash(userMessage) + "#turn3", "last", 3, "turn");
+  a.db.prepare("UPDATE blocks SET created_at = 2500 WHERE chain_id = ?").run(id);
+  const turns = a.turnBodies(id);
+  adoptOpenings(a, a.getChain(id), turns);
+  assert.deepEqual(turns.map(t => !!t.meta.opening), [false, false, true]);
+});
+
+for (const resumed of [true, false, null]) test("the first loop request after coding-agent work preserves the history with agentSession=" + resumed, () => wireChat({}, async chat => {
+  const { id, archive } = chat;
+  const { turnId } = archive.beginTurn(id, {
+    model: "claude-code/test", upstream: "claude-code", client: "harness", window: "harness", format: "anthropic",
+    userMessage: { role: "user", content: [text("earlier")] },
+  });
+  archive.finishTurn(turnId, { finalMessage: { role: "assistant", content: [text("earlier answer")] } });
+  if (resumed === null) archive.mergeMeta(id, { importedThrough: 1 });
+  else archive.mergeTurnMeta(turnId, { facts: { upstream: "claude-code", agentSession: resumed } });
+  const body = await chat.send("switch", { sendAsIs: true, modeSwitch: true });
+  assert.match(JSON.stringify(body.messages), /earlier answer/);
+  assert.deepEqual(rewrites(chat), []);
+  assert.ok(archive.getChain(id).meta.loopPrefix);
+}));
+
+test("a move keeps a goal after a gap in the old message's placements on upgrade", () => wireChat({}, async chat => {
+  const { id, archive } = chat;
+  await chat.send("work");
+  olderBuild(chat);
+  const slot = prefix("work") + "#standing";
+  archive.setBlock(id, slot, "private to the first project", 1, "briefing");
+  archive.setBlock(id, slot + ".2", "keep this goal", 1, "goal");
+  const dest = join(chat.root, "other");
+  mkdirSync(dest);
+  const target = archive.ensureProject(dest).id;
+  assert.equal(archive.moveChain(id, target).to, target);
+  assert.equal(archive.blocksFor(id)[slot], undefined);
+  const after = await chat.send("next", { sendAsIs: true });
+  assert.match(JSON.stringify(after.messages[0]), /keep this goal/);
+  assert.doesNotMatch(JSON.stringify(after.messages), /private to the first project/);
+  await chat.restart();
+  const again = await chat.send("later");
+  assert.deepEqual(plain(again.messages[0]), plain(after.messages[0]));
+}));
+
+test("a plain model fallback keeps the turn's opening without starting a loop", () => wireChat({
+  configure: cfg => {
+    cfg.rules.resilience.failover = true;
+    cfg.upstreams.push({ ...cfg.upstreams[0], id: "off", enabled: false });
+    cfg.routes.unshift({ match: "brain-away", upstream: "off", upstreamModel: "brain-model",
+      fallbacks: [{ upstream: "m", upstreamModel: "brain-model" }], enabled: true });
+  },
+}, async chat => {
+  const { archive, id } = chat;
+  await chat.send("work");
+  olderBuild(chat);
+  archive.setBlock(id, prefix("work"), "earlier note", 1, "turn");
+  assert.ok(chat.app.app.memory.brain);
+  chat.app.app.memory.brain.buildTurnBlock = async () => ({ text: "note during failover", count: 0, ids: [], tokens: 3 });
+  const during = await chat.send("tell me about branch history", { settingsPatch: { model: { name: "brain-away" } }, sendAsIs: true });
+  assert.match(JSON.stringify(during.messages.at(-1)), /note during failover/);
+  const meta = archive.getTurns(id).at(-1).meta;
+  assert.equal(meta.engine?.kind, undefined);
+  assert.match(JSON.stringify(during.messages[0]), /earlier note/);
+  assert.ok(!during.tools.some(t => t.name === "read"), "the fallback remains a plain model");
+  assert.ok(meta.opening?.memory);
+  assert.equal(Object.keys(archive.blocksFor(id)).length, 1);
+  const after = await chat.send("next", { settingsPatch: { model: { name: "brain-model" } }, sendAsIs: true });
+  assert.match(JSON.stringify(after.messages[0]), /earlier note/);
+  assert.deepEqual(plain(after.messages[2]), plain(during.messages.at(-1)));
+  const fork = await chat.app.api(chat.api + "/fork", { method: "POST", body: { atTurn: 2 } });
+  assert.equal(fork.status, 200);
+  const child = (await fork.json()).chainId;
+  const r = await chat.app.api("/api/sessions/" + child + "/turns", { method: "POST", body: {
+    stream: false, content: "again", settingsPatch: { model: { name: "brain-model" } }, sendAsIs: true,
+  } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(plain(chat.rounds.at(-1).messages[2]), plain(during.messages.at(-1)));
+}));
+
+for (const same of [true, false]) test("repeated messages match their own notes with " + (same ? "tied" : "missing") + " write times", () => wireChat({}, async chat => {
+  const { id, archive } = chat;
+  const h = prefix("continue");
+  await chat.send("continue");
+  archive.setBlock(id, h, "saved first", 1, "turn");
+  await chat.send("continue");
+  archive.setBlock(id, h + "#turn2", "saved second", 2, "turn");
+  olderBuild(chat);
+  archive.db.prepare("UPDATE turns SET started_at = 10000 WHERE chain_id = ?").run(id);
+  archive.db.prepare("UPDATE blocks SET created_at = ? WHERE chain_id = ?").run(same ? 10000 : null, id);
+  const next = await chat.send("next");
+  const matches = next.messages.filter(m => m.role === "user").map(m => JSON.stringify(m).match(/saved (first|second)/g));
+  assert.deepEqual(matches, [["saved first"], ["saved second"], null]);
+}));
+
+test("a legacy note saved before its occurrence existed cannot attach to an earlier copy", () => wireChat({}, async chat => {
+  const { id, archive } = chat;
+  await chat.send("continue");
+  archive.setBlock(id, prefix("continue") + "#turn2", "never sent again", 2, "turn");
+  await chat.send("continue");
+  olderBuild(chat);
+  archive.db.prepare("UPDATE turns SET started_at = n * 1000 WHERE chain_id = ?").run(id);
+  archive.db.prepare("UPDATE blocks SET created_at = 1500 WHERE chain_id = ?").run(id);
+  const next = await chat.send("next");
+  assert.doesNotMatch(JSON.stringify(next.messages), /never sent again/);
+}));
 
 test("an upgrade places the eighth wake's notes once across a summary and never reads the old table again", () => wireChat({}, async chat => {
   const { id, archive, send } = chat;
@@ -40,7 +184,7 @@ test("an upgrade places the eighth wake's notes once across a summary and never 
   assert.match(JSON.stringify(found[0]), /note eight.*standing eight.*lookup eight.*load eight.*more eight/);
   assert.doesNotMatch(JSON.stringify(first.messages.at(-1)), /eight|no such turn yet/);
   assert.deepEqual(sources(chat).slice(0, 8), before);
-  assert.deepEqual(rewrites(chat).map(r => r.event), ["update"]);
+  assert.deepEqual(rewrites(chat).map(r => r.event), ["prefix missing"]);
   const owner = chat.archive.getTurns(id)[7].meta.opening;
   assert.ok(owner.memory);
   await chat.restart();
@@ -103,7 +247,7 @@ test("a pause answer hidden in the joined turn cannot take a later message's not
   olderBuild(chat);
   const after = await chat.send("new build");
   const turns = chat.archive.getTurns(chat.id);
-  assert.ok(!turns[1].meta.opening.memory);
+  assert.equal(turns[1].meta.opening?.memory, undefined);
   assert.ok(turns[2].meta.opening.memory);
   assert.match(JSON.stringify(after.messages.at(-3)), /last answer only/);
 }));
@@ -135,7 +279,7 @@ test("the first send after upgrade drops old signatures before sending and keeps
   await chat.send("next");
   assert.equal(hasThinking(chat.rounds[2].messages), false);
   assert.equal(invalidAt(chat.rounds[3]), -1);
-  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), [["update", 1]]);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), [["prefix missing", 1]]);
   assert.deepEqual(sources(chat).slice(0, 1), old);
   assert.ok(chat.archive.getChain(chat.id).meta.loopPrefix.hash);
   assert.equal(chat.rounds.length, 4);
@@ -222,7 +366,7 @@ test("answering a permission after upgrade keeps the original turn and the pendi
   assert.match(JSON.stringify(after.messages[0]), /check once/);
   assert.equal(after.messages.at(-1).content[0].tool_use_id, "check");
   assert.equal(hasThinking(after.messages), false);
-  assert.deepEqual(rewrites(chat).map(r => r.event), ["update"]);
+  assert.deepEqual(rewrites(chat).map(r => r.event), ["prefix missing"]);
   await chat.restart();
   const next = await chat.send("another request");
   assert.deepEqual(next.messages.slice(0, after.messages.length).map(plain), after.messages.map(plain));
@@ -272,7 +416,7 @@ for (const retry of [false, true]) test(retry ? "a successful retry still owns t
   assert.deepEqual(chat.archive.getTurns(chat.id).filter(t => t.meta.opening?.memory).map(t => t.n), retry ? [2] : []);
 }));
 
-test("an upgrade persists ownership before a request fails and retries the update until acceptance", () => wireChat({
+test("an upgrade persists ownership before a request fails and reports the missing prefix until acceptance", () => wireChat({
   answer: (body, n) => n === 2
     ? { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "test interruption" } } }
     : signed(body, text()),
@@ -288,7 +432,7 @@ test("an upgrade persists ownership before a request fails and retries the updat
   const accepted = await chat.send("again");
   assert.match(JSON.stringify(accepted.messages[0]), /first note/);
   assert.doesNotMatch(JSON.stringify(accepted.messages[0]), /wrong note/);
-  assert.deepEqual(rewrites(chat).map(r => r.event), ["update"]);
+  assert.deepEqual(rewrites(chat).map(r => r.event), ["prefix missing"]);
   await chat.send("after");
   assert.deepEqual(rewrites(chat), []);
 }));
