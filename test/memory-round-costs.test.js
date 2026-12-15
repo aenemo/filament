@@ -178,6 +178,11 @@ test("re-attaching blocks hashes the person messages alone when no block of the 
   const legacy = body();
   assert.equal(reattachBlocks("anthropic", legacy, turnOnly), n1, "the walk without a scan agrees");
   assert.deepEqual(legacy, ref1);
+  const withRepo = body();
+  const cheap = createConversationScan("anthropic", withRepo);
+  const firstRepo = { [dup + "#standing"]: { text: "On the main branch", nth: 1, kind: "repo" } };
+  assert.equal(reattachBlocks("anthropic", withRepo, firstRepo, /** @type {any} */ (cheap)), 1);
+  assert.equal(cheap.stats.hashes, persons, "the repository note on the opening user message requires no tool hashes");
   // A block on a tool result (`rule`, `tool`): the legs are walked, as before.
   const onLeg = { ...turnOnly, [messageHash(messages[6])]: { text: "a rule on the call", nth: 1, kind: "rule" } };
   const b2 = body();

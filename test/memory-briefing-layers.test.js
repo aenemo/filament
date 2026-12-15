@@ -60,6 +60,26 @@ const world = (name) => {
 };
 const LEARNED = "The flaky archive test passes once the lint cache is cleared first.";
 
+test("standing identity covers candidates before the task, room and display select the lines", async () => {
+  const w = world("standing");
+  const task = "Investigate the server archive and reset compatibility";
+  const first = await w.brief();
+  const other = await w.brief({ newest: task });
+  const again = await w.brief();
+  const tight = await w.brief({ briefingTokens: 600 });
+  assert.notDeepEqual(first.ids, tight.ids);
+  assert.equal(new Set([first, other, again, tight].map(b => b.identity)).size, 1);
+  assert.notEqual((await w.brief({ store: {} })).identity, first.identity, "whether memory tools are named is part of the briefing");
+  const item = w.archive.items.add({ projectId: w.pid, kind: "decision", text: "Use a durable ledger.", status: "confirmed" });
+  const changed = await w.brief();
+  assert.notEqual(changed.identity, first.identity);
+  w.archive.db.prepare("UPDATE items SET text = ? WHERE id = ?").run("Use a local ledger.", item.id);
+  const corrected = await w.brief();
+  assert.notEqual(corrected.identity, changed.identity);
+  w.archive.items.setStatus(item.id, "dismissed", { by: "person" });
+  assert.equal((await w.brief()).identity, first.identity);
+});
+
 test("the dossier version changes the standing identity even with the same cited items", async () => {
   const w = world("versions");
   const add = () => w.archive.dossiers.add({

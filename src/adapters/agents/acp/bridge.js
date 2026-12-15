@@ -6758,8 +6758,14 @@ export class AcpBridge extends TurnBridge {
     // the chat's servers, and only it is given Filament's context. Claude Code names their tools as the loop does.
     const mcpNote = context && conv.mcpHeard ? mcpChangeNote(conv.mcpHeard, conv.toolsMcpNames || [], [], agentKey(upstream) === "claude-code" ? LOOP_TOOLS_OF : () => "its tools") : null;
     const update = context ? contextUpdate(conv.given, standing) : null;
-    const changes = memoryChanges(context, conv.given, standing, update);
-    const recall = [...(changes?.blocks || []), ...promptFor(context, has, seeded), ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : [])];
+    const canHook = hooksHeld(conv.opened, hooksAt) && typeof turn.toolsAt?.hookAnswer === "function";
+    const changes = memoryChanges(context, conv.given, standing, update, canHook);
+    let prompt = promptFor(context, has, seeded);
+    if (canHook && context?.repoHook) {
+      context.repoHook(prompt.filter(b => b.id === "repo").map(b => b.text).join("\n\n"));
+      prompt = prompt.filter(b => b.id !== "repo");
+    }
+    const recall = [...(changes?.blocks || []), ...prompt, ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : [])];
     const commands = await this.#commandsFor({ proc, conv, upstream, words: last.text, was: commandsWas, offeredNow, signal, notes, onEvent });
     let { promptText, userTurns, command, steered, skipped, carried: carriedHistory, held: heldIds } = composePrompt({
       acp,

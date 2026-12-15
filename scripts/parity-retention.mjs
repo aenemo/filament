@@ -16,18 +16,23 @@ export function memoryChannel(traits) {
 
 export const CHANNELS = new URL("../src/core/memory-channels-probed.js", import.meta.url);
 
-export function channelSource() {
-  const dir = new URL("../test/fixtures/agent-traits/", import.meta.url);
+export function channelTable(captures) {
+  /** @type {Record<string, { version: string, channel: ReturnType<typeof memoryChannel> }[]>} */
   const table = {};
-  for (const name of readdirSync(dir).filter(n => n.endsWith(".json")).sort()) {
-    const { agent, version, traits } = JSON.parse(readFileSync(new URL(name, dir), "utf8"));
-    const channel = memoryChannel(traits);
-    if (channel) (table[agent] ||= []).push({ version, channel });
+  for (const { agent, version, traits } of captures) {
+    if (traits["compaction.channels"]?.value) (table[agent] ||= []).push({ version, channel: memoryChannel(traits) });
   }
   for (const rows of Object.values(table)) rows.sort((a, b) => versionOrder(a.version, b.version));
+  return table;
+}
+
+export function channelSource() {
+  const dir = new URL("../test/fixtures/agent-traits/", import.meta.url);
+  const table = channelTable(readdirSync(dir).filter(n => n.endsWith(".json")).sort().map(name => JSON.parse(readFileSync(new URL(name, dir), "utf8"))));
   return `// @ts-check
 // From the compaction captures in test/fixtures/agent-traits via node scripts/parity-retention.mjs --write.
-/** @type {Readonly<Record<string, readonly { version: string, channel: "developer" | "prompt" | "hook" | "renew" }[]>>} */
+// Before the agent reports a version (including Codex on first open), use its newest capture. Null means none qualified.
+/** @type {Readonly<Record<string, readonly { version: string, channel: "developer" | "prompt" | "hook" | "renew" | null }[]>>} */
 export const MEMORY_CHANNELS = Object.freeze(${JSON.stringify(table, null, 2)});
 `;
 }

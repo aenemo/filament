@@ -350,6 +350,43 @@ describe("an ACP agent: Claude Code's /compact", () => {
   });
 });
 
+test("after Codex compacts its own thread the next prompt gets one fresh repository reading from memory", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "filament-codex-repo-"));
+  const log = join(cwd, "calls.jsonl");
+  const app = await startApp({ memory: true, configure: cfg => {
+    cfg.memory.autopilot = { enabled: true };
+    cfg.upstreams = [{ id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: log, FAKE_CODEX_VERSION: "0.177.1" }, cwdDefault: cwd, permissions: "allow-all" } }];
+    cfg.routes = [{ match: "cx/*", upstream: "cx", upstreamModel: "{1}", enabled: true }];
+    cfg.agentLoop = { enabled: true, permissions: "auto", roots: [cwd], readerModel: "" };
+  } });
+  t.after(async () => { await app.stop(); await removeDirs(cwd); });
+  let head = "abcdef1";
+  const memory = /** @type {any} */ (app.app.memory);
+  memory.brain.repoState = async place => ({ place, head, branch: "main", onBase: true, worktrees: [], own: [], commits: [], uncommitted: { files: 0, added: 0, removed: 0 } });
+  const chat = await app.post("/api/sessions", { cwd, model: "cx/gpt-6-astra", preset: "plain" });
+  assert.equal(chat.status, 200, await chat.clone().text());
+  const path = "/api/sessions/" + (await chat.json()).id;
+  const say = async content => {
+    const res = await app.post(path + "/turns", { content, stream: false });
+    assert.equal(res.status, 200, await res.text());
+  };
+  await say("Read the project.");
+  await say("Continue.");
+  const fold = await app.post(path + "/compact", { way: "own" });
+  assert.equal(fold.status, 200, await fold.clone().text());
+  assert.equal((await fold.json()).compaction.method, "own");
+  head = "abcdef2";
+  const start = lines(log).length;
+  await say("Read it again.");
+  const calls = lines(log).slice(start);
+  const turn = calls.findIndex(c => c.method === "turn/start");
+  assert.ok(turn > 0);
+  const items = calls.slice(0, turn).filter(c => c.method === "thread/inject_items").flatMap(c => c.params.items);
+  assert.equal(items.filter(i => i.role === "developer" && JSON.stringify(i).includes(head)).length, 1);
+  assert.ok(!JSON.stringify(calls).includes("abcdef1"));
+  assert.equal(calls[turn].params.input[0].text, "Read it again.");
+});
+
 describe("Codex: thread/compact/start", () => {
   /** @type {CodexBridge} */ let bridge;
   before(() => {

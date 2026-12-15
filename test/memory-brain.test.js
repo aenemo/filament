@@ -746,6 +746,8 @@ test("briefing: git rides only the opening message at each head, unchanged stand
     fold(2);
     const same = await chat.send("hello again");
     assert.ok(first.prep.briefingIdentity);
+    const fork = archive.forkChain(chain, { atTurn: 1, key: "h:fork-git" });
+    assert.equal(archive.metaOf(fork.id, ["briefingIdentity"]).briefingIdentity, first.prep.briefingIdentity);
     assert.equal(same.prep.briefingIdentity, first.prep.briefingIdentity);
     assert.equal(same.r.body.system, system);
     assert.match(tip(same), /abcdef2/);
@@ -761,6 +763,63 @@ test("briefing: git rides only the opening message at each head, unchanged stand
     assert.match(changed.r.body.system, /Always check the lexer/);
     assert.equal(archive.injections.forRequest(changed.requestId).filter(i => i.kind === "briefing").length, 1);
     assert.equal((await chat.send("one more")).r.body.system, changed.r.body.system);
+  });
+});
+
+test("a worker gets the repository reading at launch on its brief, stable across calls and separate from the chat", async () => {
+  await world({}, async w => {
+    const { brain, archive } = w.svc;
+    let head = "abcd000";
+    brain.repoState = async place => ({ place, head, branch: "main", onBase: true, worktrees: [], own: [], commits: [], uncommitted: { files: 0, added: 0, removed: 0 } });
+    const chat = w.session("worker-git");
+    const { prep } = await chat.send("hello");
+    const before = archive.blocksFor(prep.chain);
+    const run = async (id, tail = []) => {
+      const body = { model: "claude-x", max_tokens: 100, messages: [{ role: "user", content: "Read the project." }, ...tail] };
+      const headers = { "user-agent": "node", "x-filament-cwd": process.cwd(), "x-filament-chain": prep.chain, "x-filament-memory": "tools", "x-filament-subagent": id, "x-filament-subagent-of": "owner" };
+      await w.svc.prepare(w.svc.situate({ format: "anthropic", body, model: body.model, headers, cwdHint: headers["x-filament-cwd"] }), { requestId: id, upstream: "anthropic" });
+      return body.messages[0].content;
+    };
+    head = "abcd111";
+    const first = await run("sa_1");
+    assert.match(first, /abcd111/);
+    head = "abcd222";
+    assert.equal(await run("sa_1", [{ role: "assistant", content: "Read." }, { role: "user", content: "Continue." }]), first);
+    assert.match(await run("sa_2"), /abcd222/);
+    const inherited = [{ role: "user", content: "An earlier task" }, { role: "assistant", content: "Done." }];
+    const fork = async (tail = []) => {
+      const body = { model: "claude-x", messages: [...structuredClone(inherited), { role: "user", content: "Read the checkout." }, ...tail] };
+      const headers = { "x-filament-chain": prep.chain, "x-filament-memory": "tools", "x-filament-subagent": "sa_fork", "x-filament-subagent-of": "owner" };
+      await w.svc.prepare(w.svc.situate({ format: "anthropic", body, model: body.model, headers, cwdHint: process.cwd() }), { requestId: "fork", upstream: "anthropic" });
+      assert.deepEqual(body.messages.slice(0, 2), inherited);
+      return body.messages[2].content;
+    };
+    const opening = await fork();
+    assert.match(opening, /abcd222/);
+    assert.equal(await fork([{ role: "assistant", content: "Read." }, { role: "user", content: "More." }]), opening);
+    assert.deepEqual(archive.blocksFor(prep.chain), before);
+  });
+});
+
+test("a mid-turn OpenAI chat compaction puts the new git reading on the tool reply and replays it", async () => {
+  await world({}, async w => {
+    const { brain, archive } = w.svc;
+    let head = "abcd123";
+    brain.repoState = async place => ({ place, head, branch: "main", onBase: true, worktrees: [], own: [], commits: [], uncommitted: { files: 0, added: 0, removed: 0 } });
+    const { prep, requestId } = await w.session("chat-tool").send("please check the index");
+    archive.addCompaction(prep.chain, { fromTurn: 1, toTurn: 1, summaryText: "prior work", kind: "client", method: "summary" });
+    head = "abcd456";
+    const tick = async () => {
+      const body = { model: "gpt-x", messages: [{ role: "user", content: "please check the index" },
+        { role: "assistant", tool_calls: [{ id: "t", type: "function", function: { name: "bash", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "t", content: "result" }] };
+      const headers = { "x-session-id": "chat-tool", "x-filament-cwd": process.cwd(), "x-filament-chain": prep.chain, "x-filament-memory": "tools", "x-filament-agent-of": requestId };
+      await w.svc.prepare(w.svc.situate({ format: "openai", model: body.model, headers, body, cwdHint: headers["x-filament-cwd"] }), { requestId: "leg", upstream: "openai" });
+      return body.messages.at(-1).content;
+    };
+    const sent = await tick();
+    assert.match(sent, /abcd456/);
+    assert.equal(await tick(), sent);
   });
 });
 

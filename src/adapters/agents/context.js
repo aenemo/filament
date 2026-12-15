@@ -57,6 +57,7 @@ import { isList } from "../../core/lists.js";
  * @property {ContextBlock[]} prompt
  * @property {{ filament: string[], person: string }} [authored]  the prompt before its two authors' words are joined
  * @property {{ ids: string[], changes: (prior: string[], held: string[]) => { text: string, said: string[], record: () => void }, hook?: (text: string, mark: () => void) => void }} [memory]
+ * @property {(text: string) => void} [repoHook]
  * @property {ContextBlock[]} [seeded]  the blocks for its prompt where that prompt opens a new session from Filament's
  *   copy of the chat (the bridge's seed), in place of `prompt`: what is said to a session that goes on may be untrue of
  *   one that begins — that it compacted its context —, and the seed may say the rest already (`promptFor`)
@@ -298,7 +299,7 @@ export function compacted(state) {
  * @param {AgentContext | null | undefined} context @param {ContextState} state
  * @param {ContextBlock[]} standing @param {ContextUpdate | null} update
  */
-export function memoryChanges(context, state, standing, update) {
+export function memoryChanges(context, state, standing, update, canHook = true) {
   const memory = context?.memory;
   if (!memory) return null;
   const briefing = standing.find(b => b.seated);
@@ -310,7 +311,7 @@ export function memoryChanges(context, state, standing, update) {
     state.changes = next.said;
     next.record();
   };
-  if (next.text && memory.hook) {
+  if (next.text && canHook && memory.hook) {
     memory.hook(next.text, mark);
     return null;
   }

@@ -880,8 +880,7 @@ export function createAcpTurn(deps) {
     if (!host && !ownCall && channel && mem?.prep?.agentMemory) context.memory = { ...mem.prep.agentMemory };
     if (channel === "hook") {
       if (context.memory) context.memory.hook = (text, mark) => { changesAtInvocation = { text, mark }; };
-      repoAtInvocation = context.prompt.filter(b => b.id === "repo").map(b => b.text).join("\n\n");
-      context.prompt = context.prompt.filter(b => b.id !== "repo");
+      context.repoHook = text => { repoAtInvocation = text; };
     }
     // The envelopes still sealed (HarnessV4_Envelopes_Plan case 12, EN-D6): the turn's first prompt carries a line each
     // after the developer's words — none opened for it — where its session was given the envelope tool; its later

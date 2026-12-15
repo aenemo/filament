@@ -578,8 +578,8 @@ export const isBlockAttachable = (m, format) => isBlockEligibleUser(m, format) |
 // The kinds of block that may live on a tool-result leg (prepare's `putBlock`): the results of the model's memory tools
 // a mixed reply left (`tool`, on the newest message, a leg or the person's) — in a chat Memory settings leave out, the
 // results of its filament_recall calls (`recall`), the only blocks placed there — and memory at the moment of action
-// (`rule`, on the leg that answers the calls). Every other kind is placed on a person message.
-const LEG_KINDS = new Set(["tool", "recall", "rule", "repo"]);
+// (`rule`, on the leg that answers the calls). Only a mid-turn Git reading (`repo-leg`) needs the same walk.
+const LEG_KINDS = new Set(["tool", "recall", "rule", "repo-leg"]);
 // The kinds of block a chat Memory settings leave out has placed again (`reattachBlocks`' `kinds`): the results of its
 // filament_recall calls, the only blocks placed there.
 const RECALL_ONLY = new Set(["recall"]);
@@ -609,7 +609,7 @@ const STANDING_SLOT = "#standing";
 /** Where what stands that the nth copy of a message's words rode is kept, each copy its own. @param {string} h @param {number} nth */
 const standingSlot = (h, nth) => (nth > 1 ? `${h}${STANDING_SLOT}${nth}` : h + STANDING_SLOT);
 // The kinds of block kept in that slot.
-const STANDING_BLOCKS = new Set(["briefing", "repo", "changes", GOAL_BLOCK_KIND]);
+const STANDING_BLOCKS = new Set(["briefing", "repo", "repo-leg", "changes", GOAL_BLOCK_KIND]);
 // Where a chain's briefing seat and goal pin are kept: for each window of the chain (a client's conversation, the
 // harness's), as each sends a history of its own and has compactions of its own (`newestCompactionId`).
 const windowOf = (/** @type {any} */ sit) => String(sit.window || "-");
@@ -1023,6 +1023,7 @@ export function reattachBlocks(format, body, blocksByHash, scan = null, kinds = 
   };
   const at = (h) => {
     const v = typeof blocksByHash.get === "function" ? blocksByHash.get(h) : blocksByHash[h];
+    if (v?.kind === "repo-leg") return { ...v, kind: "repo" };
     return v == null ? null : typeof v === "string" ? { text: v, nth: 1 } : v;
   };
   /** Whether a block of this kind is placed again. @param {string} kind */
@@ -3088,7 +3089,8 @@ export class MemoryBrain {
      * @param {string} h @param {"own" | "standing" | "tool"} placing
      */
     const laterBlock = (h, placing) => {
-      const later = [standingSlot(h, nthHere(h, GOAL_BLOCK_KIND)), toolSlot(h, nthHere(h, "tool")), loadSlot(h, nthHere(h, "load"))];
+      const nth = nthHere(h, newestMsg ? "turn" : "tool");
+      const later = [standingSlot(h, nth), toolSlot(h, nth), loadSlot(h, nth)];
       for (const key of later.slice(placing === "own" ? 0 : placing === "standing" ? 1 : 2)) {
         const b = blocks[key];
         if (b) return memoryBlock(b.kind || (key.includes(TOOL_SLOT) ? "tool" : key.includes(STANDING_SLOT) ? GOAL_BLOCK_KIND : "load"), b.text);
@@ -3152,10 +3154,11 @@ export class MemoryBrain {
     };
     const tellRepo = (/** @type {string} */ text) => {
       const i = newestMsg ? newestNow() : sit.body.messages.length - 1;
-      if (!text || i < 0 || sit.body.messages[i]?.role !== "user") return;
-      const h = sit.scan ? sit.scan.hashAt(i) : messageHash(sit.body.messages[i]);
+      const m = sit.body.messages[i];
+      if (!text || !isBlockAttachable(m, sit.format)) return;
+      const h = sit.scan ? sit.scan.hashAt(newestMsg ? sit.newestIndex : i) : messageHash(m);
       if (!applyUserBlock(sit.body, i, text, "repo", laterBlock(h, "standing"))) return;
-      putBlock(h, text, "repo");
+      putBlock(h, text, newestMsg ? "repo" : "repo-leg");
       out.tokens += est(text);
     };
     // What the session has in view already — the memories its earlier turn blocks, reminders and memory calls showed, on
@@ -3253,6 +3256,15 @@ export class MemoryBrain {
       // given what stands as its first request found it (`runStanding`).
       const subagent = sit.headers?.["x-filament-subagent"] || run?.subagent || null;
       const runStood = subagent && !captureOnly ? this.runStanding(chain.id, String(subagent), meta, keepBriefing ? chain.briefing : "") : null;
+      // The worker can have its own checkout. Keep its opening reading with the run, out of the launching chat's blocks.
+      const brief = runStood?.repo ? sit.scan.eligibleIdx[runStood.repo.at] : sit.newestIndex;
+      if (runStood && brief >= 0 && !meta.muted && auto.enabled !== false && !(session && !session.briefing) && !sit.legacyBriefing && !runStood.briefing.includes("Where things stand (git,")) {
+        const hash = sit.scan.hashAt(brief);
+        const room = Math.max(300, auto.briefingTokens || BRIEFING_TOKENS) * 4 * BRIEFING_SHARES.task.standing;
+        runStood.repo ??= { at: sit.scan.eligibleIdx.indexOf(brief), hash, reading: this.#standingOf(sit).then(s => s ? standingBlock(s, room, dateOf(this.now())).text : "") };
+        const text = runStood.repo.hash === hash ? await runStood.repo.reading : "";
+        if (text && applyUserBlock(sit.body, brief, text, "repo")) out.tokens += est(text);
+      }
       // One a message of the history carries already stays there alone (`carriedBriefing`).
       const carried = carriedBriefing(placedAgain);
       // A loop's tick that a compaction's head first goes out with — the loop compacted mid-turn — renews the briefing
@@ -3469,9 +3481,7 @@ export class MemoryBrain {
           ? "built on this session's first turn; placed byte-identically at the end of the system prompt"
           : "built after the system prompt went out; it rides the message it was built on, placed again with the history",
       });
-      // Its reply is judged against what the briefing showed too (f3), as the first was: in part or whole.
-    }
-    else if (carried) tr?.step("briefing carried", { note: "a message of the history carries one already (a sibling's, borrowed with its blocks): none is built" });
+    } else if (carried) tr?.step("briefing carried", { note: "a message of the history carries one already (a sibling's, borrowed with its blocks): none is built" });
     else if (goesOn) tr?.step("no briefing", { why: "the turn goes on after its failed try: its message goes as the try sent it, and the chat's next message builds one" });
     else if (!(briefingTries < 3 && sit.newestIndex >= 0))
       tr?.step("no briefing", {
@@ -3535,6 +3545,7 @@ export class MemoryBrain {
       } else if (!renews) this.#changeMeta(chain.id, meta, "briefingTries", (/** @type {unknown} */ n) => (Number(n) || 0) + 1);
     }
     if (briefing && !briefedNow && requestId) {
+      // Credit the stored briefing's items on a reused request too.
       const briefed = [...(meta.briefingIds || []), ...(meta.briefingListed || [])];
       if (briefed.length) {
         this.#briefingDue.set(requestId, { chainId: chain.id, ids: briefed });
@@ -4518,11 +4529,11 @@ export class MemoryBrain {
    * silence (the count can include one not looked at that would be held back). Learned ones stay in recall, where
    * confidence ranks them. `except`: the ids a briefing riding beside it already shows (a brief's, M7-D9), neither
    * shown again nor counted as more.
-   * @param {any} sit @param {number} room @param {Set<string> | null} [except]
+   * @param {any} sit @param {number} room @param {Set<string> | null} [except] @param {any[]} [candidates]
    * @returns {{ text: string, shown: { kind: string, id: string, text: string, flags: string[] }[], rules: number, held: number }}
    */
-  #constitution(sit, room, except = null) {
-    const rules = this.archive.items.usersWord(sit.project.id, [...STANDING_KINDS]);
+  #constitution(sit, room, except = null, candidates) {
+    const rules = candidates ? { count: candidates.length, rows: () => candidates } : this.archive.items.usersWord(sit.project.id, [...STANDING_KINDS]);
     const shown = [];
     const lines = [];
     let used = 0;
@@ -4550,6 +4561,14 @@ export class MemoryBrain {
     const text = lines.length ? ["The user's rules and preferences (their own word):", ...lines, ...(more ? [`…and ${more} more; filament_memory_search finds them.`] : [])].join("\n") : "";
     return { text, shown, rules: rules.count, held };
   }
+
+  /** Read the dossier and its candidates once for both identity and rendering. @param {string} pid */
+  #dossierInput(pid) {
+    if (!pid || pid === NO_PROJECT_ID) return { d: null, citedItems: [], pool: [] };
+    const d = this.archive.dossiers.latest(pid);
+    const citedItems = d ? [...new Set(d.cites)].map((id) => this.archive.items.get(Number(id))).filter(Boolean) : [];
+    return { d, citedItems, pool: this.archive.items.dossierPool(pid, { since: d?.created_at || 0 }) };
+  }
   /**
    * L1, the project's dossier (M4-7, MD-13): what a session should know of the project before it starts, after the
    * user's rules, in `room` characters (its first line always shows). The curator's latest version when there is one: a
@@ -4567,21 +4586,20 @@ export class MemoryBrain {
    * its place since, or a dossier rendered from claims), and not where a curator's line only cites it in the curator's
    * words, or a procedure is listed by its goal: recall may still serve such a claim whole. Its `text` is the claim's
    * own, what its use is judged by.
-   * @param {any} sit @param {number} room @param {{ except?: Set<string> | null, pitfalls?: boolean }} [o]
+   * @param {any} sit @param {number} room @param {{ except?: Set<string> | null, pitfalls?: boolean, input?: { d: any, citedItems: any[], pool: any[] } }} [o]
    * @returns {{ text: string, version: number | null, shown: { id: string, text: string, flags: string[], whole: boolean, byGoal?: boolean }[], lines: number, hidden: number, lapsed: number, more: number,
    *   placed: { section: string, text: string, flags: string[], line: string, cites: { id: string, text: string, flags: string[], whole: boolean, byGoal?: boolean }[], page?: string }[] }}
    */
-  #dossierBlock(sit, room, { except = null, pitfalls = true } = {}) {
+  #dossierBlock(sit, room, { except = null, pitfalls = true, input } = {}) {
     const pid = sit.project.id;
     if (!pid || pid === NO_PROJECT_ID) return { text: "", version: null, shown: [], placed: [], lines: 0, hidden: 0, lapsed: 0, more: 0 };
-    const d = this.archive.dossiers.latest(pid);
+    const { d, citedItems, pool } = input ?? this.#dossierInput(pid);
     /** @type {{ section: string, text: string, flags: string[], line: string, cites: { id: string, text: string, flags: string[], whole: boolean, byGoal?: boolean }[] }[]} */
     const rows = [];
     let hidden = 0;
     let unused = 0;
     /** @type {Map<string, boolean>} */
     const keptAside = new Map();
-    const citedItems = d ? [...new Set(d.cites)].map((id) => this.archive.items.get(Number(id))).filter(Boolean) : [];
     const use = citedItems.length ? this.dossierUse(citedItems, (it) => this.archive.triggers.of(it.id).length > 0) : new Map();
     // When each claim a line cites was last renewed, read once for the version: a line's date is its newest basis's.
     const claimIds = d ? d.sections.flatMap((/** @type {any} */ s) => s.lines.flatMap((/** @type {any} */ l) => l.cites.filter((/** @type {string} */ c) => /^i\d+$/.test(c)).map((/** @type {string} */ c) => Number(c.slice(1))))) : [];
@@ -4634,7 +4652,7 @@ export class MemoryBrain {
         }
     const cited = new Set(d ? d.cites : []);
     for (const ref of except || []) if (/^i\d+$/.test(ref)) cited.add(Number(ref.slice(1)));
-    const fresh = this.#dossierClaims(sit, { since: d ? d.created_at : 0, skip: cited, pitfalls });
+    const fresh = this.#dossierClaims(sit, { pool, skip: cited, pitfalls });
     // A procedure is listed by its goal (M5-6): its steps come with a task that names it.
     for (const r of fresh.rows) {
       const byGoal = r.kind === "procedure";
@@ -4831,10 +4849,9 @@ export class MemoryBrain {
    * `SECTION_LINES` a section (`capped`: how many more), each under its section (`sectionOf`: a pitfall under Pitfalls,
    * M5-7). A fragment of code or markup filed before the learner's filter never shows, confirmed or not (HarnessV2
    * F11); a procedure and a pitfall are not taken for one. `pitfalls: false` leaves the pitfalls out (a brief's).
-   * @param {any} sit @param {{ since: number, skip: Set<number>, pitfalls?: boolean, ids?: number[] }} o @returns {{ rows: any[], capped: number }}
+   * @param {any} sit @param {{ pool?: any[], skip: Set<number>, pitfalls?: boolean, ids?: number[] }} o @returns {{ rows: any[], capped: number }}
    */
-  #dossierClaims(sit, { since, skip, pitfalls = true, ids }) {
-    const pool = this.archive.items.dossierPool(sit.project.id, { since, ...(ids ? { ids, limit: ids.length } : {}) });
+  #dossierClaims(sit, { skip, pitfalls = true, ids, pool = this.archive.items.dossierPool(sit.project.id, { ids, limit: ids?.length }) }) {
     const counts = this.archive.items.eventCounts(pool.map((it) => it.id));
     const use = this.dossierUse(pool, (it) => !!it.triggered);
     const now = this.now();
@@ -4909,7 +4926,7 @@ export class MemoryBrain {
         if (it.origin === "correction") corrected.add(itemRef(id));
       }
     }
-    if (claims.length) for (const row of this.#dossierClaims(sit, { since: 0, skip: new Set(), ids: claims }).rows)
+    if (claims.length) for (const row of this.#dossierClaims(sit, { skip: new Set(), ids: claims }).rows)
       (corrected.has(row.id) ? rules : other).push(row);
     return [...rules, ...other];
   }
@@ -4968,12 +4985,11 @@ export class MemoryBrain {
   /**
    * The project's procedures whole, for a briefing with no task yet (M5-6 lists them by goal for a task to name): the
    * ones memory is sure of and that are not held back, most sure and important first, each as recall would serve it, in
-   * `room` characters.
+   * `room` characters. @param {any[]} pool
    * @param {any} sit @param {number} room
    * @returns {{ text: string, shown: { kind: string, id: string, text: string, when: string, trust: string, flags: string[] }[] }}
    */
-  #proceduresWhole(sit, room) {
-    const pool = this.archive.items.procedures(sit.project.id);
+  #proceduresWhole(sit, room, pool) {
     const counts = this.archive.items.eventCounts(pool.map((/** @type {any} */ it) => it.id));
     const now = this.now();
     const ranked = [];
@@ -5027,10 +5043,9 @@ export class MemoryBrain {
    * What holds in every project (the memory plan's f5): the user's own word of no project — the facts and decisions they
    * said, corrected or confirmed: kept everywhere from a project's (memory's question `everywhere`), set on the Memory
    * page, or said outside any — in `room` characters, IDENTITY_LINES at most, one in a slot about them first. What does
-   * not fit is counted. @param {any} sit @param {number} room
+   * not fit is counted. @param {any} sit @param {number} room @param {any[]} rows
    */
-  #everywhereLines(sit, room) {
-    const rows = [...this.archive.items.usersWord(null, EVERYWHERE_KINDS).rows()];
+  #everywhereLines(sit, room, rows) {
     const aboutThem = (/** @type {any} */ it) => aboutUser(it.slot);
     const shown = [];
     const lines = [];
@@ -5092,11 +5107,8 @@ export class MemoryBrain {
    * The session's briefing (once per chain and compaction, kept byte-stable between them): the user's rules (L0) and
    * identity first, then each block in its share of the room left (`BRIEFING_SHARES`), so none starves another (the
    * owner's of 10-29: the recent sessions, which said the perf work was merged, never fit behind a full dossier while
-   * recall on "hello" took the rest) — the dossier (L1), the procedures whole where there is no task yet, where the
-   * repository stands (read by git as the briefing is built, never from memory, and said with its day), the effort's
-   * arc and the project's recent sessions, and recall on the person's newest message where it holds a task — `words`,
-   * for a loop's tick that renews it, the person's words its turn works on. `pool`: the request's asks of memory, which
-   * that recall shares (`retrieve`).
+   * recall on "hello" took the rest). Git status is read separately for the opening message. Recall shares the request's
+   * `pool` and uses the latest task (`words` on a loop tick).
    * @param {{ chain: any, sit: any, signals: any, words?: string | null, pool?: Map<string, Promise<Gathered>> | null, previous?: string | null }} o
    */
   async buildBriefing({ chain, sit, signals, words = null, pool = null, previous = null }) {
@@ -5116,7 +5128,19 @@ export class MemoryBrain {
     const sourcesSet = new Set();
     const tr = currentTrace();
     // L0 (M3-6): the user's own rules and preferences open the briefing, in a quarter of its budget.
-    const rules = this.#constitution(sit, budget * 0.25);
+    const project = sit.project;
+    const toolsNamed = auto.tools !== false && this.storeReady();
+    const user = [...this.archive.items.usersWord(project.id, [...STANDING_KINDS]).rows()];
+    const everywhere = [...this.archive.items.usersWord(null, EVERYWHERE_KINDS).rows()];
+    const procedures = project.id === NO_PROJECT_ID ? [] : this.archive.items.procedures(project.id);
+    const input = this.#dossierInput(project.id);
+    // The candidate set is independent of the opening message, shares, line caps and rendered flags.
+    const versions = new Map();
+    for (const it of [...user, ...everywhere, ...procedures, ...input.citedItems, ...input.pool])
+      if (!isRetired(it.status)) versions.set(it.id, sha256(it.text));
+    const identity = sit.legacyBriefing ? undefined : sha256(JSON.stringify([project.id, input.d?.version, toolsNamed, [...versions].sort(([a], [b]) => a - b)]));
+
+    const rules = this.#constitution(sit, budget * 0.25, null, user);
     if (rules.text) lines.push(rules.text);
     for (const it of rules.shown) {
       ids.push(it.id);
@@ -5131,7 +5155,7 @@ export class MemoryBrain {
       note: "L0: the user's own rules and preferences, first, in a quarter of the briefing",
     });
     // What holds in every project (the memory plan's f5): the user's word of no project, after their rules.
-    const about = this.#everywhereLines(sit, budget * IDENTITY_SHARE);
+    const about = this.#everywhereLines(sit, budget * IDENTITY_SHARE, everywhere);
     if (about.text) lines.push(about.text);
     for (const it of about.shown) {
       ids.push(it.id);
@@ -5144,11 +5168,9 @@ export class MemoryBrain {
       shown: about.shown.length,
       note: `the user's word that holds in every project: ${IDENTITY_LINES} at most, in a tenth of the briefing`,
     });
-    const project = sit.project;
     if (project.cwd) lines.push(`Project: ${project.name} (${project.cwd}).`);
     // Memory's tools are named only where they are offered (the owner's of 10-28): a model told of one it was not given
     // calls it all the same, and the call is answered as a tool it does not have.
-    const toolsNamed = auto.tools !== false && this.storeReady();
     const head = briefingHead(toolsNamed);
     // Each block below has its share of what the rules and identity left, whatever the others place. The header and the
     // tools' line are the briefing's too (d2): counted in its budget, as the legends are below.
@@ -5164,7 +5186,7 @@ export class MemoryBrain {
     /** @type {any[]} */
     const wholeShown = [];
     if (!task && project.id !== NO_PROJECT_ID) {
-      const howTo = this.#proceduresWhole(sit, roomOf("howTo"));
+      const howTo = this.#proceduresWhole(sit, roomOf("howTo"), procedures);
       if (howTo.text) {
         blocks.howTo = howTo.text;
         used += howTo.text.length + 1;
@@ -5180,7 +5202,7 @@ export class MemoryBrain {
     }
     // L1 (M4-7): the project's dossier, after the user's rules, in its share (more where recall has none). The claims it
     // cites are recorded as shown, so errata follow them, each judged used by its own words.
-    const dossier = this.#dossierBlock(sit, roomOf("dossier"), { except: wholeShown.length ? new Set(wholeShown.map((r) => r.id)) : null });
+    const dossier = this.#dossierBlock(sit, roomOf("dossier"), { input, except: wholeShown.length ? new Set(wholeShown.map((r) => r.id)) : null });
     if (dossier.text) {
       blocks.dossier = dossier.text;
       used += dossier.text.length + 1;
@@ -5207,12 +5229,6 @@ export class MemoryBrain {
           ? "L1: the curator's latest version; a line whose claims no longer all stand is hidden"
           : "L1: no version written yet, so rendered from the project's claims by kind",
     });
-    // The effort's arc: parent sessions joined by continues links, oldest first, with their end
-    // states. Members of the arc are named here, so they need not appear again as "recent". Its line comes out of the
-    // recent sessions' share. Neither names a chat Memory settings leave out (`keptToItself`).
-    // Situation and rendering (dates, flags, ordering) don't change the standing memory a chat holds.
-    const versions = new Set(pairs.map(([id, text]) => JSON.stringify([id, sha256(text)])));
-    const identity = sit.legacyBriefing ? undefined : sha256(JSON.stringify([project.id, dossier.version, [...versions].sort()]));
     const repoText = reading.then(standing => {
       if (!standing) return "";
       const st = standingBlock(standing, roomOf("standing"), dateOf(this.now()));
@@ -5220,6 +5236,7 @@ export class MemoryBrain {
       return st.text;
     });
     if (identity && identity === previous) return { text: "", reused: true, identity, repo: await repoText, ids: [], listed: [], count: 0, tokens: 0, sources: "" };
+    // Parent sessions share the recent sessions budget and appear only once.
     const related = [];
     let sessionsRoom = roomOf("sessions");
     /** @type {Map<string, boolean>} */
@@ -5622,14 +5639,13 @@ export class MemoryBrain {
     return out;
   }
 
-  /** @type {Map<string, { goal: string, briefing: string }>} */
+  /** @type {Map<string, { goal: string, briefing: string, repo?: { at: number, hash: string, reading: Promise<string> } }>} */
   #runStood = new Map();
   /**
    * What stands in a sub-agent's run, kept as its first request found it: the run is a conversation of its own, which
    * the person's messages never reach, so its system prompt carries the briefing and the goal in force, and each of its
    * requests sends the system prompt its first did. Kept for the runs of this process, the newest 200.
    * @param {string} chainId @param {string} run  the sub-agent's id @param {any} meta @param {string} briefing
-   * @returns {{ goal: string, briefing: string }}
    */
   runStanding(chainId, run, meta, briefing) {
     const key = `${chainId}/${run}`;
@@ -5731,11 +5747,13 @@ export class MemoryBrain {
     // The briefing and the seats as they stand now: another window's renewal may have replaced the one this request read.
     const was = this.archive.briefingNow(chain.id) ?? "";
     const w = windowOf(sit);
-    if (was)
+    if (was) {
+      const identity = this.archive.metaOf(chain.id, ["briefingIdentity"])?.briefingIdentity;
       this.#changeMeta(chain.id, meta, "briefingSeat", (/** @type {any} */ seats) => {
         const others = Object.keys(seats || {}).filter((k) => k !== w && seats[k]?.system && typeof seats[k].text !== "string");
-        return others.length ? { ...seats, ...Object.fromEntries(others.map((k) => [k, { ...seats[k], text: was, identity: meta.briefingIdentity }])) } : seats;
+        return others.length ? { ...seats, ...Object.fromEntries(others.map((k) => [k, { ...seats[k], text: was, identity }])) } : seats;
       });
+    }
     this.noteInjected(requestId, b.pairs);
     this.#briefingPairs.set(chain.id, b.pairs);
     if (this.#briefingPairs.size > 200) this.#briefingPairs.delete(this.#briefingPairs.keys().next().value);

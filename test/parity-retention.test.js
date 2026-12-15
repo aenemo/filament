@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CHANNELS, channelSource, marks, memoryChannel, retention, retainedPrompts } from "../scripts/parity-retention.mjs";
+import { CHANNELS, channelSource, channelTable, marks, memoryChannel, retention, retainedPrompts } from "../scripts/parity-retention.mjs";
+import { recordAt } from "../src/core/parity/traits.js";
 import { memoryChannelFor } from "../src/core/catalogues.js";
 
 test("a measured memory channel follows the agent, version and observed retention", () => {
@@ -21,6 +22,14 @@ test("a measured memory channel follows the agent, version and observed retentio
   assert.equal(withHook(dropped), "prompt");
   assert.equal(withHook(kept), "hook");
   assert.equal(memoryChannel({ "compaction.channels": { value: { prompt: kept } } }), null);
+});
+
+test("a measured absence supersedes the older memory channel, an unmeasured version does not", () => {
+  const capture = (version, after) => ({ agent: "tester", version, traits: { "compaction.channels": { value: { prompt: { before: ["user"], after } } } } });
+  const { tester } = channelTable([capture("1.2", ["user"]), { agent: "tester", version: "1.1", traits: {} }, capture("1.0", [])]);
+  assert.equal(recordAt(tester, "1.1")?.channel, "prompt");
+  assert.equal(recordAt(tester, "1.2")?.channel, null);
+  assert.equal(recordAt(tester)?.channel, null);
 });
 
 const prompt = (text) => ({ role: "user", content: text });

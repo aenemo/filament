@@ -1,6 +1,7 @@
 // @ts-check
 // From the compaction captures in test/fixtures/agent-traits via node scripts/parity-retention.mjs --write.
-/** @type {Readonly<Record<string, readonly { version: string, channel: "developer" | "prompt" | "hook" | "renew" }[]>>} */
+// Before the agent reports a version (including Codex on first open), use its newest capture. Null means none qualified.
+/** @type {Readonly<Record<string, readonly { version: string, channel: "developer" | "prompt" | "hook" | "renew" | null }[]>>} */
 export const MEMORY_CHANNELS = Object.freeze({
   "antigravity-acp": [
     {

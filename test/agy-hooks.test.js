@@ -649,7 +649,7 @@ describe("Antigravity's hooks folder as its session opens again", () => {
   }
 });
 
-test("repository status reaches Antigravity only on the first PreInvocation at a head", async t => {
+for (const hooks of [true, false]) test(hooks ? "repository status reaches Antigravity only on the first PreInvocation at a head" : "repository status reaches Antigravity through the prompt without hooks", async t => {
   const root = mkdtempSync(join(tmpdir(), "filament-agy-repo-"));
   const cwd = join(root, "project");
   const seen = join(root, "seen.jsonl"), prompts = join(root, "prompts.jsonl"), calls = join(root, "calls.jsonl");
@@ -661,7 +661,7 @@ test("repository status reaches Antigravity only on the first PreInvocation at a
   const shim = await startApp({ memory: true, configure: cfg => {
     cfg.memory.autopilot = { enabled: true };
     const env = { FAKE_ACP_AGY: "1", FAKE_ACP_AGY_VERSION: "1.5.29", FAKE_ACP_AGY_STEER: "1", FAKE_ACP_AGY_HOOKS: "1",
-      FAKE_ACP_SESSION_CAPS: "additionalDirectories,close,list,resume", FAKE_ACP_LOG: prompts, FAKE_ACP_SEEN: seen, FAKE_ACP_CALLS: calls };
+      FAKE_ACP_SESSION_CAPS: hooks ? "additionalDirectories,close,list,resume" : "close,list,resume", FAKE_ACP_LOG: prompts, FAKE_ACP_SEEN: seen, FAKE_ACP_CALLS: calls };
     cfg.upstreams = [{ id: "agycli", name: "Antigravity", type: "acp", acp: { command: programNamed(root, "agy"), args: [], env, cwdDefault: cwd, permissions: "allow-all", hints: false } }];
     cfg.upstreams.push({ id: "writer", name: "writer", type: "anthropic", baseUrl: writer.url, apiKey: "s", enabled: true });
     cfg.routes = [{ match: "agycli/*", upstream: "agycli", upstreamModel: "{1}", enabled: true }];
@@ -678,6 +678,11 @@ test("repository status reaches Antigravity only on the first PreInvocation at a
   };
   const count = () => lines(seen).filter(e => e.what === "hook" && e.event === "PreInvocation" && e.text.includes("Where things stand")).length;
   await send("Read the project. " + "words ".repeat(2400));
+  if (!hooks) {
+    assert.ok(JSON.stringify(lines(prompts)).includes("Where things stand"));
+    assert.equal(count(), 0);
+    return;
+  }
   assert.equal(count(), 1);
   const memory = /** @type {any} */ (shim.app.memory);
   const rule = "Always collect the cerulean smoke test results before shipping.";
