@@ -4,7 +4,7 @@
 import { EFFORT_LEVELS, RULES, defaultsOf } from "./schema.js";
 import { builtinEffortsOf, traitsOf } from "./model-traits.js";
 import { ownUserAgent } from "./headers.js";
-import { hasMarks, holdsOn, isEffortMark, marksOf, withoutMarks } from "./effort-marks.js";
+import { hasMarks, holdsOn, isEffortMark, marksOf, pastEffort, withoutMarks } from "./effort-marks.js";
 
 const EFFORT_RANK = Object.fromEntries(EFFORT_LEVELS.map((l, i) => [l, i]));
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -237,6 +237,7 @@ function applyEffortMarks(body, { rules, model, inPlace, thinkingDisabled, chang
   if (rules.effort.inPlaceBeta) extraBetas.push(rules.effort.inPlaceBeta);
   const now = fit(marks[marks.length - 1].effort);
   changes.push(`effort ${now} from the conversation's newest mark, ${marks.length} change${marks.length === 1 ? "" : "s"} of level sent where ${marks.length === 1 ? "it" : "they"} came; the request's own level stays ${level || "the model's default"}, as its cache was written`);
+  return marks.map(m => m.at);
 }
 
 /**
@@ -303,6 +304,8 @@ function dropEffort(body) {
   else delete body.output_config;
 }
 
+const canMark = b => b && typeof b === "object" && !b.cache_control &&
+  b.type !== "thinking" && b.type !== "redacted_thinking" && (b.type !== "text" || !!b.text);
 /** A block with the cache marker on it, as a copy. @param {any} b @param {any} marker */
 const marked = (b, marker) => Object.assign(Array.isArray(b) ? [...b] : { ...b }, { cache_control: { ...marker } });
 
@@ -316,7 +319,7 @@ function applyCache(body, rules, changes, turnUser, cacheBefore, previousTurn) {
   if (body.system && allows(-1) && textLength(body.system) >= (rules.cache.minSystemChars || 0)) {
     const system = typeof body.system === "string" ? [{ type: "text", text: body.system }] : body.system;
     const last = system[system.length - 1];
-    if (last && typeof last === "object" && !last.cache_control && last.type !== "thinking" && last.type !== "redacted_thinking") {
+    if (canMark(last)) {
       const copy = Array.isArray(system) ? system.slice() : { ...system };
       copy[system.length - 1] = marked(last, marker);
       body.system = copy;
@@ -331,7 +334,7 @@ function applyCache(body, rules, changes, turnUser, cacheBefore, previousTurn) {
       const content = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
       const blocks = Array.isArray(content) ? content : null;
       const last = blocks && blocks[blocks.length - 1];
-      if (!last || typeof last !== "object" || last.cache_control || last.type === "thinking" || last.type === "redacted_thinking") return false;
+      if (!blocks || !canMark(last)) return false;
       body.messages[i] = { ...m, content: [...blocks.slice(0, -1), marked(last, marker)] };
       return true;
     };
@@ -574,13 +577,13 @@ export function shapeAnthropic({ body: input, rules, requested, upstreamModel, t
 
   // --- where the conversation's level changed (core/effort-marks.js): before the cache markers, which mark the last
   // block of a user message ---
-  applyEffortMarks(body, { rules, model, inPlace: takesEffortInPlace(model, rules, { thinkingDisabled, caps }), thinkingDisabled, changes, extraBetas, caps });
+  const effortAfter = applyEffortMarks(body, { rules, model, inPlace: takesEffortInPlace(model, rules, { thinkingDisabled, caps }), thinkingDisabled, changes, extraBetas, caps });
 
   applyStrips(body, rules, model, changes);
   applyMaxTokens(body, rules, changes);
-  applyCache(body, rules, changes, turnUser, cacheBefore, previousTurn);
+  applyCache(body, rules, changes, pastEffort(turnUser, effortAfter), pastEffort(cacheBefore, effortAfter), pastEffort(previousTurn, effortAfter));
   const streamInfo = applyStreamMode(body, rules, changes);
-  return { body, changes, extraBetas, fast: body.speed === "fast", ...streamInfo };
+  return { body, changes, extraBetas, fast: body.speed === "fast", ...streamInfo, ...(effortAfter ? { effortAfter } : {}) };
 }
 
 /**

@@ -144,13 +144,30 @@ test("a later attempt on a different endpoint compares to the accepted attempt, 
   assert.equal(next.changes[0].before, "function_call_output");
 });
 
+test("retrying the first send keeps the marker before omitted thinking, including after an effort entry", () => {
+  let saved;
+  const archive = { lastPrompt: () => saved, keepPrompt: (_chain, _window, p) => { saved = p; } };
+  const history = keep => requestHistory({ archive, chain: "test", parent: {}, scope: { head: 0, keep } });
+  const before = history(true);
+  const original = sample();
+  const wire = { ...original, messages: [original.messages[0], { role: "system", content: [], output_config: { effort: "high" } }, ...original.messages.slice(1)] };
+  const inspect = before.sending(original, 0);
+  inspect.protect?.(wire, JSON.stringify(wire), [0]);
+  inspect({ id: "one" }, wire, "anthropic", JSON.stringify(wire));
+  before.accepted("one");
+  const next = history(false);
+  const draft = sample();
+  draft.messages[1] = { role: "assistant", content: [{ type: "text", text: "the answer" }] };
+  for (let n = 0; n < 2; n++) assert.equal(next.sending(draft, 2).cacheBefore, 1);
+});
+
 test("a rounds summary explains changes only in its range and until the next accepted send", () => {
   const watch = requestHistory({ parent: {} });
   send(watch, "r1", sample());
-  watch.folded(1);
   const body = /** @type {any} */ (sample());
   body.messages[0].content += "x";
   body.messages[1].content = [{ type: "text", text: "summary" }];
+  watch.omit(body.messages, 1, "rounds");
   for (const accept of [false, true]) {
     const check = send(watch, "r2", body, { accept });
     assert.equal(check.unexplained, 1);

@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mergeRules, parseModelSuffix, shapeAnthropic } from "../src/core/shaping.js";
+import { effortMark } from "../src/core/effort-marks.js";
 import { wireChat, signed, use, text, ticks, invalidAt } from "./helpers/loop-wire.js";
 import { promptCache } from "./helpers/prompt-cache.js";
 
@@ -11,7 +12,7 @@ const agent = (...content) => ({ role: "assistant", content });
 
 function shape(messages, options, cache = {}) {
   const rules = mergeRules({ cache: { ensureBreakpoints: "system-and-last-user", respectClient: true, minSystemChars: 0, ...cache } });
-  const model = "claude-opus-4-6";
+  const model = options.model || "claude-opus-4-6";
   return shapeAnthropic({ body: { model, system: "stable", max_tokens: 1024, messages },
     rules, requested: parseModelSuffix(model, rules), ...options }).body;
 }
@@ -24,6 +25,37 @@ test("the four markers include the client's own, even when Filament may add its 
   assert.deepEqual(promptCache()(shape(messages, options)).marks, [0]);
   assert.deepEqual(promptCache()(shape(messages, options, { respectClient: false })).marks, [-1, 0, 2, 8]);
   assert.deepEqual(messages, old);
+});
+
+test("an in-place effort change leaves the next turn's opening marked on its last round", () => {
+  let round = 0;
+  return wireChat({
+    model: "claude-fable-5-2",
+    answer: body => signed(body, ++round <= 3 ? use("read" + body.messages.length) : text()),
+  }, async chat => {
+    for (const [words, effort] of [["one", ""], ["two", "low"], ["three", "high"], ["four", ""]]) {
+      round = 0;
+      await chat.send(words, effort ? { settingsPatch: { model: { effort } }, sendAsIs: true } : {});
+    }
+    const last = chat.rounds.at(-1);
+    const opening = last.messages.findIndex(m => m.role === "user" && m.content?.some?.(b => b.text === "four"));
+    assert.ok(opening > 0 && last.messages.slice(0, opening).some(m => m.role === "system"));
+    assert.ok(last.messages[opening].content.some(b => b.cache_control));
+    assert.equal(invalidAt(last), -1);
+  });
+});
+
+test("empty text is never used for a cache marker", () => {
+  const body = shape([user(text("")), agent(text()), user(text("end"))], { turnUser: 0 });
+  assert.deepEqual(promptCache()(body).marks, [-1, 2]);
+});
+
+test("cache markers follow the original user messages past an in-place effort change", () => {
+  const messages = [user(text("one"), effortMark("low", "high")), agent(text()), user(text("two")),
+    agent(text()), user(text("three")), agent(text()), user(text("four")), agent(text()), user(text("five"))];
+  const body = shape(messages, { model: "claude-fable-5-2", turnUser: 2, cacheBefore: 5 });
+  assert.equal(body.messages[1].role, "system");
+  assert.deepEqual(promptCache()(body).marks, [-1, 3, 5, 9]);
 });
 
 test("added markers keep the client's longer lifetimes first", () => {

@@ -269,7 +269,7 @@ export function createAttempt(
       }
       bodyString = JSON.stringify(shaped.body);
       if (p.upstreamFormat === "anthropic" && ctx.inspectPrompt?.protect) {
-        const safe = ctx.inspectPrompt.protect(shaped.body, bodyString);
+        const safe = ctx.inspectPrompt.protect(shaped.body, bodyString, shaped.effortAfter);
         if (safe !== shaped.body) {
           shaped.body = safe;
           bodyString = JSON.stringify(safe);

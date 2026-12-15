@@ -7,11 +7,11 @@ const stale = /bound to a different conversation|invalid `signature` in `thinkin
 const pointer = /\bmessages\.(\d{1,9})(?:\.content\.(\d{1,9}))?\b/g;
 
 /** Only provider addresses and known diagnostics go on the request record and timeline. */
-export function bindingRefusal(failure, messages, changes = []) {
+export function bindingRefusal(failure, messages, changes = [], original = i => i) {
   if (!stale.test(failure)) return null;
   const found = [...failure.matchAll(pointer)];
   const first = found[0];
-  const m = first && messages[Number(first[1])];
+  const m = first && messages[original(Number(first[1]))];
   const bound = m?.role === "assistant" && Array.isArray(m.content) &&
     (first[2] == null ? m.content.some(thought) : thought(m.content[Number(first[2])]));
   const at = first?.[0] ?? null;
@@ -36,7 +36,7 @@ export function bindingRefusal(failure, messages, changes = []) {
     ? "The tools list and the earlier messages both differ."
     : /bound to a different conversation/i.test(failure)
       ? "The block is bound to a different conversation." : "Invalid `signature` in `thinking` block.";
-  return { at, verified: !!bound, changed, reason, from };
+  return { at, verified: !!bound, changed, reason, from: original(from) };
 }
 
 // The provider's signature identifies the same reasoning even when the message moves.

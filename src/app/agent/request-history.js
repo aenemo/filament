@@ -1,6 +1,7 @@
 // @ts-check
 // Only the latest accepted prompt survives. Its fingerprints stay in the archive, never on a traffic record.
 import { hash } from "node:crypto";
+import { pastEffort } from "../../core/effort-marks.js";
 import { mediaIn } from "../../core/media.js";
 import { bindingRefusal, restoreOmissions, unbindThinking } from "./bindings.js";
 
@@ -182,7 +183,7 @@ function firstRewrite(was, now) {
 }
 
 /** @returns {Change[]} */
-function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired) {
+function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, original) {
   if (!was) return [];
   /** @type {Change[]} */
   const changes = [];
@@ -193,7 +194,7 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired) {
   const rewind = scope && (was.scope.rewound !== scope.rewound || was.scope.rewind !== scope.rewind)
     ? scope.rewound < was.scope.rewound ? "undo rewind" : "rewind" : undefined;
   const effort = scope && (was.scope.effort !== scope.effort || was.scope.budget !== scope.budget) ? "effort" : undefined;
-  if (was.effort && was.effort !== now.effort) changes.push({ at: "output_config.effort", event: route || effort });
+  if (was.effort && was.effort !== now.effort) changes.push({ at: "output_config.effort", event: route || effort || compact || rewind });
   for (const key of ["tools", "system"]) {
     const a = was[key].blocks, b = now[key].blocks;
     const i = first(a, b);
@@ -210,19 +211,31 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired) {
     if (j === -1 || (kindOf(a[0]) === "system" && kindOf(b[0]) === "system")) continue;
     const at = name + "." + i + (j ? ".content." + (j - 1) : "");
     const dropped = reasoning(a[j]) && thinkingLeft(a, b);
+    const source = original(i);
     changes.push({ at, before: kindOf(a[j]), after: kindOf(b[j]), event: route || project || compact ||
-      (i >= turnUser && rewind) || (i >= foldedFrom ? "rounds" : edits.get(i)) ||
-      (dropped ? retired.get(i) || (scope && !scope.keep && i < turnUser ? "thinking off" : undefined) : undefined) });
+      (i >= turnUser && rewind) || (i >= foldedFrom ? "rounds" : edits.get(source)) ||
+      (dropped ? retired.get(source) || (scope && !scope.keep && i < turnUser ? "thinking off" : undefined) : undefined) });
     if (!b.length) break;
   }
   return changes;
 }
 
+// Inserted messages belong to the draft message they expand. Keep provider addresses in diagnostics.
+function originalIndex(at, sentIndex) {
+  let start = 0, end = at;
+  while (start < end) {
+    const mid = Math.ceil((start + end) / 2);
+    if (sentIndex(mid) <= at) start = mid;
+    else end = mid - 1;
+  }
+  return start;
+}
+
 // Only media that went as words needs a fingerprint here. A repeated substitution costs no signatures.
-function substitutions(draft, sent) {
+function substitutions(draft, sent, expanded) {
   const result = new Map();
   for (const { m, b, t } of mediaIn(draft)) {
-    const block = sent.messages[m]?.content?.[b];
+    const block = sent.messages[expanded(m)]?.content?.[b];
     const value = t < 0 ? block : block?.content?.[t];
     if (value?.type !== "text") continue;
     result.set(m, (result.get(m) || "") + b + "." + t + ":" + digest(value.text));
@@ -231,7 +244,7 @@ function substitutions(draft, sent) {
 }
 
 /** @typedef {((rec: any, body: any, wire: string, json: string) => void) & {
- *   protect?: (body: any, json: string) => any,
+ *   protect?: (body: any, json: string, effortAfter?: number[]) => any,
  *   cacheBefore?: number, previousTurn?: number,
  *   expanded?: (indexOf: (at: number) => number, messages: any[]) => void,
  *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean) => any
@@ -250,6 +263,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   let rewriteFrom = Infinity;
   let prefixEvent = "";
   let firstSend = true;
+  let firstAccepted = false;
   const removed = new Set();
   const retired = new Map();
   const edits = new Map();
@@ -272,6 +286,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   }
   const omit = (messages, from, event) => {
     if (from < 0) return 0;
+    if (event === "rounds") foldedFrom = Math.min(from, foldedFrom);
     rewriteFrom = Math.min(rewriteFrom, from);
     const n = unbindThinking(messages, from, (i, keys) => {
       for (const key of keys) removed.add(key);
@@ -291,7 +306,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       edits.set(at, event);
     },
     refusal(failure, messages) {
-      return bindingRefusal(failure, messages, pending?.check.changes);
+      return bindingRefusal(failure, messages, pending?.check.changes, pending?.original);
     },
     recordRefusal(entry) {
       (parent.thinkingRefusals ||= []).push(entry);
@@ -305,12 +320,9 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       if (scope) scope.effort = level;
     },
     /** Only a completed fold can explain changes, and only in the part it replaced. */
-    folded(from) {
-      foldedFrom = Math.min(from, foldedFrom);
-    },
     /** Open a new round. Its route may try several destinations before one answers. @returns {InspectPrompt} */
     sending(draft, turnUser = Infinity) {
-      const checkThinking = firstSend && previous?.wire === "anthropic" && scope && !scope.keep && turnUser > 0;
+      const checkThinking = !firstAccepted && previous?.wire === "anthropic" && scope && !scope.keep && turnUser > 0;
       if (firstSend) {
         firstSend = false;
         if (removed.size && Array.isArray(draft.messages)) restoreOmissions(draft.messages, removed);
@@ -329,6 +341,11 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       let media = new Map();
       let changed = edits;
       let dropped = retired;
+      let expanded = i => i;
+      /** @type {number[] | undefined} */
+      let effortAfter;
+      const sentIndex = i => pastEffort(expanded(i), effortAfter);
+      const original = i => originalIndex(i, sentIndex);
       let prepareMs = 0;
       /** @type {(() => void) | undefined} */
       let commit;
@@ -342,17 +359,17 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         try {
           const head = scope?.head ?? (stored ? archive.newestCompactionId(chain, window) : 0);
           const fingerprints = wire === "anthropic" && checked?.json === json ? checked.value : prompt(body, json, wire);
-          const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...(scope && { scope: { ...scope, turnUser } }), ...fingerprints };
+          const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...(scope && { scope: { ...scope, turnUser, sentUser: sentIndex(turnUser) } }), ...(effortAfter && { effortAfter }), ...fingerprints };
           if (parent.historyGaps?.length) now.gaps = parent.historyGaps.slice();
           if (media.size) now.media = [...media];
-          const changes = compare(previous, now, foldedFrom, prefixEvent, turnUser, changed, dropped);
+          const changes = compare(previous, now, sentIndex(foldedFrom), prefixEvent, sentIndex(turnUser), changed, dropped, original);
           // A decline after a successful tool round replaces that turn's work with a notice on the next send.
           const prior = previous?.scope;
           if (prior?.turn && prior.turn !== scope?.turn && changes.some(c => !c.event) &&
               archive.turnMeta?.(prior.turn)?.facts?.stopReason === "refusal") {
             for (const change of changes) {
               const m = /^messages\.(\d+)/.exec(change.at);
-              if (m && Number(m[1]) >= prior.turnUser) change.event ||= "declined";
+              if (m && Number(m[1]) >= (prior.sentUser ?? prior.turnUser)) change.event ||= "declined";
             }
           }
           const check = {
@@ -370,13 +387,14 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           }
           check.ms = Math.round((performance.now() - start + prepareMs) * 1000) / 1000;
           (rec.promptChecks ||= []).push(check);
-          pending = { now, check, commit, changes };
+          pending = { now, check, commit, changes, original, sentIndex };
         } catch {
           rec.promptCheckFailed = true;
           missed();
         }
       };
-      inspect.protect = (body, json) => {
+      inspect.protect = (body, json, after) => {
+        effortAfter = after;
         checked = null;
         if (mine !== generation || !previous || !Array.isArray(body.messages)) return body;
         const start = performance.now();
@@ -389,7 +407,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
             const priorCommit = commit;
             commit = () => {
               priorCommit?.();
-              omit(draft.messages, from, prefixEvent || edits.get(from) || "unexplained");
+              const at = original(from);
+              omit(draft.messages, at, prefixEvent || edits.get(at) || "unexplained");
             };
             return { ...body, messages };
           }
@@ -399,13 +418,14 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       };
       let before = Infinity;
       const markers = (indexOf, messages) => {
+        expanded = indexOf;
         before = indexOf(Math.min(rewriteFrom, foldedFrom));
         if (checkThinking) {
           const end = indexOf(turnUser);
-          const at = previous.messages.findIndex((blocks, i) => i < end &&
-            blocks.some(p => kindOf(p) === "thinking" || kindOf(p) === "redacted_thinking") &&
-            !messages[i]?.content?.some?.(b => b.type === "thinking" || b.type === "redacted_thinking"));
-          if (at >= 0) before = Math.min(before, at);
+          const priorIndex = i => pastEffort(i, previous.effortAfter);
+          const at = previous.messages.findIndex((blocks, i) => i < priorIndex(end) && blocks.some(reasoning) &&
+            !messages[originalIndex(i, priorIndex)]?.content?.some?.(b => b.type === "thinking" || b.type === "redacted_thinking"));
+          if (at >= 0) before = Math.min(before, originalIndex(at, priorIndex));
         }
         inspect.cacheBefore = before;
         inspect.previousTurn = indexOf(previous?.scope?.turnUser ?? -1);
@@ -417,16 +437,17 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         if (mine !== generation) return sent;
         const start = performance.now();
         commit = undefined;
+        effortAfter = undefined;
         changed = edits;
         dropped = retired;
         const moved = previous && (previous.provider !== provider || previous.model !== model);
         let from = moved ? 0 : Infinity;
-        media = converted || inspect.trimmed ? substitutions(draft, sent) : new Map();
+        media = converted || inspect.trimmed ? substitutions(draft, sent, expanded) : new Map();
         if (previous && (media.size || previous.media)) {
           const old = new Map(previous.media);
           changed = new Map(edits);
           for (const at of new Set([...old.keys(), ...media.keys()])) {
-            if (old.get(at) === media.get(at) || at >= previous.messages.length) continue;
+            if (old.get(at) === media.get(at) || expanded(at) >= previous.messages.length) continue;
             changed.set(at, "media");
             from = Math.min(from, at);
           }
@@ -435,12 +456,12 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const event = moved ? "destination" : "media";
           const messages = sent.messages.slice();
           dropped = new Map(retired);
-          if (unbindThinking(messages, from, i => dropped.set(i, event))) {
+          if (unbindThinking(messages, expanded(from), i => dropped.set(originalIndex(i, expanded), event))) {
             commit = () => omit(draft.messages, from, event);
             sent = { ...sent, messages };
           }
         }
-        inspect.cacheBefore = Math.min(before, from);
+        inspect.cacheBefore = Math.min(before, expanded(from));
         prepareMs = performance.now() - start;
         return sent;
       };
@@ -453,6 +474,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         return [];
       }
       generation++;
+      firstAccepted = true;
       pending.commit?.();
       // A compaction, a route change and the keep setting can all apply to the same omission.
       if (previous?.wire === "anthropic") {
@@ -470,7 +492,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       rewrites.clear();
       for (const row of rows) {
         row.changed = ["archive gap", "archive restored", "media", "cleared", "rounds"].includes(row.event)
-          ? "messages." + row.from : pending.check.changes.find(c => c.event === row.event)?.at;
+          ? "messages." + pending.sentIndex(row.from) : pending.check.changes.find(c => c.event === row.event)?.at;
       }
       foldedFrom = Infinity;
       rewriteFrom = Infinity;

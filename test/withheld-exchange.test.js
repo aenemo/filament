@@ -60,7 +60,7 @@ test("restoring exchanges shifts an earlier turn and a later change together on 
   inspect({ id: 1, upstream: "local", upstreamModel: "test" }, sent, "anthropic", JSON.stringify(sent));
   old.accepted(1);
   const current = history();
-  current.folded(3);
+  current.omit(messages, 3, "rounds");
   const next = current.sending({ messages }, 4);
   const ctx = /** @type {any} */ ({ format: "anthropic", req: {}, house: true, inspectPrompt: next, body: { messages }, headers: { "x-filament-cache-turn": "4" } });
   await withheld(ctx, /** @type {any} */ ({ memory: { archive }, log: assert.fail }));
@@ -69,6 +69,36 @@ test("restoring exchanges shifts an earlier turn and a later change together on 
   next.prepare?.(ctx.body, "local", "test", false);
   assert.equal(next.cacheBefore, 5);
   assert.equal(next.previousTurn, 4);
+});
+
+test("a substituted image after a memory exchange retires only later signatures", () => {
+  const merged = { role: "assistant", content: [thinkA, thinkB, bash] };
+  const picture = { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }] };
+  const last = { role: "assistant", content: [{ ...thinkB, signature: "later" }, { type: "text", text: "saw it" }] };
+  const messages = [user("check"), merged, bashResult, picture, last, user("more")];
+  const d = describeExchange({ format: "anthropic", head: [thinkA], final: [thinkB, bash] });
+  const restored = restoreMessages("anthropic", messages, lookupOf(d, prefix));
+  assert.equal(restored.restored, 1);
+  const history = requestHistory({ parent: {} });
+  const send = (id, body) => {
+    const inspect = history.sending({ messages }, 5);
+    assert.ok(restored.indexOf);
+    inspect.expanded?.(restored.indexOf, restored.messages);
+    const sent = inspect.prepare?.(body, "local", "test", id === 2);
+    const row = /** @type {any} */ ({ id, upstream: "local", upstreamModel: "test" });
+    inspect(row, sent, "anthropic", JSON.stringify(sent));
+    history.accepted(id);
+    return { sent, inspect, check: row.promptChecks[0] };
+  };
+  send(1, { messages: restored.messages });
+  const next = restored.messages.slice();
+  next[5] = { role: "user", content: [{ type: "text", text: "image omitted" }] };
+  const { sent, inspect, check } = send(2, { messages: next });
+  assert.equal(inspect.cacheBefore, 5);
+  assert.deepEqual(sent.messages.slice(0, 5), restored.messages.slice(0, 5));
+  assert.deepEqual(sent.messages[6].content, last.content.slice(1));
+  assert.deepEqual(check.changes.map(c => [c.at, c.event]), [["messages.5.content.0", "media"], ["messages.6.content.0", "media"]]);
+  assert.equal(check.unexplained, 0);
 });
 
 describe("the withheld exchange, pure", () => {

@@ -1810,7 +1810,6 @@ export function createAgentLoopTurn(deps) {
       // Folding only this turn's rounds keeps the cached prefix through its opening message.
       if (evt.type === "compaction" && evt.toTurn) warmCache = null;
       if (evt.type === "compaction" && evt.toTurn && instrChain && memState?.sit?.composed) refreshStanding = true;
-      if (evt.type === "compaction" && evt.toRound) history.folded(turnUser + 1);
       if (evt.type === "round-cache" && lastCall) evt = { ...evt, ttlMs: lastCall.profile.cacheTtlMs };
       events.publish(topic, evt);
       if (host) registry?.relay(host.id, evt);

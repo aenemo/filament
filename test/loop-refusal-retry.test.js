@@ -315,6 +315,52 @@ test("a second refusal ends the turn, reports both attempts and cannot replace t
   assert.deepEqual(chat.archive.lastPrompt(chat.id, "harness"), baseline);
 }));
 
+for (const count of [1, 2]) {
+  test(`a refusal after ${count} in-place effort change${count === 1 ? "" : "s"} retires only the addressed reasoning`, () => wireChat({
+    model: "claude-fable-5-2",
+    answer: (body, n) => {
+      if (n === 7) return refusal(thinkingAt(body.messages).at(-1));
+      return signed(body, n < 7 && n % 2 ? use("check" + n) : text());
+    },
+  }, async chat => {
+    for (const effort of ["high", "low", count === 2 ? "medium" : "low"]) {
+      await chat.send("next", { settingsPatch: { model: { effort } }, sendAsIs: true });
+    }
+    await chat.send("last");
+    const sent = chat.rounds[6];
+    const retry = chat.rounds[7];
+    const at = thinkingAt(sent.messages);
+    assert.equal(sent.messages.filter(m => m.role === "system").length, count);
+    assert.equal(at.length, 3);
+    assert.deepEqual(thinkingAt(retry.messages), at.slice(0, -1));
+    assert.equal(invalidAt(retry), -1);
+    const [entry] = parent(chat).thinkingRefusals;
+    assert.equal(entry.at, `messages.${at.at(-1)}.content.0`);
+    assert.ok(entry.verified);
+    assert.equal(entry.removed, 1);
+    assert.equal(ticks(chat).at(-1).promptChecks[0].unexplained, 0);
+  }));
+}
+
+test("a provider refusal after a restored memory exchange still points to the right assistant", () => {
+  const messages = [{ role: "user", content: "one" }];
+  for (let i = 0; i < 3; i++) {
+    messages.push(/** @type {any} */ ({ role: "assistant", content: [{ type: "thinking", signature: String(i) }, text()] }));
+    messages.push({ role: "user", content: "continue" });
+  }
+  const expanded = messages.slice();
+  expanded.splice(1, 0, /** @type {any} */ ({ role: "assistant", content: [use("memory")] }), { role: "user", content: "memory" });
+  const watch = requestHistory({ parent: {} });
+  const inspect = watch.sending({ messages }, 6);
+  inspect.expanded?.(i => i > 1 ? i + 2 : i, expanded);
+  const sent = { messages: expanded };
+  inspect({ id: "first" }, sent, "anthropic", JSON.stringify(sent));
+  const issue = watch.refusal(refusal(5).json.error.message, messages);
+  assert.equal(issue?.at, "messages.5.content.0");
+  assert.ok(issue?.verified);
+  assert.equal(issue?.from, 3);
+});
+
 test("an update with the same tools cannot hide a compaction", () => wireChat({ answer: step }, async chat => {
   for (const words of ["one", "two", "three"]) await chat.send(words);
   const pin = chat.archive.getChain(chat.id).meta.loopPrefix;

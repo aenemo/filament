@@ -11,6 +11,9 @@
 // holds nothing on another, so a request sends its own model's marks alone, and a model the chat switches to starts with
 // none, while one it comes back to finds its own as it left them, all its cache was written with. Pure.
 
+/** In-place effort adds one message after each marked user message. @param {number} n @param {number[]} [after] */
+export const pastEffort = (n, after) => after ? after.reduce((at, i) => i < n ? at + 1 : at, n) : n;
+
 export const EFFORT_MARK = "filament_effort";
 
 /** @typedef {{ type: typeof EFFORT_MARK, effort: string | null, top: string | null, on: string | null }} EffortMark */
