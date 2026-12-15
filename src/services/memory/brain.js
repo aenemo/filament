@@ -583,9 +583,10 @@ const LEG_KINDS = new Set(["tool", "recall", "rule", "repo-leg"]);
 // The kinds of block a chat Memory settings leave out has placed again (`reattachBlocks`' `kinds`): the results of its
 // filament_recall calls, the only blocks placed there.
 const RECALL_ONLY = new Set(["recall"]);
-// A correction belongs to this occurrence alone. Older unsuffixed blocks keep their original placement.
+// Corrections and fresh lookups before a saved occurrence belong to one copy of the message.
 /** @param {string} h @param {number} nth */
 const turnSlot = (h, nth) => `${h}#turn${nth}`;
+const appliesAt = (entry, nth, exact = false) => entry && (exact ? nth === (entry.nth || 1) : nth >= (entry.nth || 1));
 // A session the person loaded onto a message (`@mem load`) is kept beside the message's own block, under the message's
 // hash with this mark: it neither takes the place of the recall or the tool results the message carries nor keeps the
 // message from its recall, and it rides that one message alone — never a later one of the same words.
@@ -1043,7 +1044,7 @@ export function reattachBlocks(format, body, blocksByHash, scan = null, kinds = 
       for (let k = 1; ; k++) {
         const b = at(placementOf(slot, k));
         if (!b) break;
-        if (nth === (b.nth || 1) && placed(b.kind || kind) && applyUserBlock(body, i, b.text, b.kind || kind) && told(b.text, b.kind || kind)) added++;
+        if (appliesAt(b, nth, true) && placed(b.kind || kind) && applyUserBlock(body, i, b.text, b.kind || kind) && told(b.text, b.kind || kind)) added++;
       }
     return added;
   };
@@ -1071,7 +1072,7 @@ export function reattachBlocks(format, body, blocksByHash, scan = null, kinds = 
       const h = scan.hashAt(i);
       seen.set(h, (seen.get(h) || 0) + 1);
       const e = at(h);
-      if (e && seen.get(h) >= (e.nth || 1) && placed(e.kind || "turn") && applyUserBlock(body, i, e.text, e.kind || "turn") && told(e.text, e.kind || "turn")) n++;
+      if (appliesAt(e, seen.get(h)) && placed(e.kind || "turn") && applyUserBlock(body, i, e.text, e.kind || "turn") && told(e.text, e.kind || "turn")) n++;
       n += slotted(i, h, seen.get(h));
     }
     return n;
@@ -1081,7 +1082,7 @@ export function reattachBlocks(format, body, blocksByHash, scan = null, kinds = 
     const h = messageHash(msgs[i]);
     seen.set(h, (seen.get(h) || 0) + 1);
     const e = at(h);
-    if (e && seen.get(h) >= (e.nth || 1) && placed(e.kind || "turn") && applyUserBlock(body, i, e.text, e.kind || "turn") && told(e.text, e.kind || "turn")) n++;
+    if (appliesAt(e, seen.get(h)) && placed(e.kind || "turn") && applyUserBlock(body, i, e.text, e.kind || "turn") && told(e.text, e.kind || "turn")) n++;
     n += slotted(i, h, seen.get(h));
   }
   return n;
@@ -3657,8 +3658,10 @@ export class MemoryBrain {
       const hash = sit.scan
         ? sit.scan.hashAt(sit.newestIndex)
         : messageHash(sit.body.messages[sit.newestIndex]);
+      const nth = !managed && (reattached || blocks[hash]) ? nthHere(hash) : 0;
+      const slot = nth ? blocks[turnSlot(hash, nth)] : undefined;
       /** @type {{ text: string, nth: number, kind?: string } | undefined} */
-      const own = managed ? undefined : (reattached ? blocks[turnSlot(hash, nthHere(hash))] : undefined) ?? blocks[hash];
+      const own = appliesAt(slot, nth, true) ? slot : appliesAt(blocks[hash], nth) ? blocks[hash] : undefined;
       const stored = typeof own === "string" ? { text: own, nth: 1 } : own;
       let text = stored?.text;
       let fresh = false;
@@ -3814,7 +3817,7 @@ export class MemoryBrain {
           } else all();
         } else if (budget > 0 && !gone) notes.push("memory: nothing confident enough to add for this message");
       }
-      if (!managed && fresh && text) putBlock(hash, text, "turn", corrected);
+      if (!managed && fresh && text) putBlock(hash, text, "turn", corrected || !!blocks[hash]);
       // On a message the results of memory calls or a load rode already (a retry of the request they rode), a block made
       // now goes before them, where every later request puts the message's own block.
       if (text && applyUserBlock(sit.body, newestNow(), text, stored?.kind || "turn", laterBlock(hash, "own")) && managed && fresh)

@@ -3,8 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { messageHash } from "../src/services/memory/brain.js";
+import { chainKeyForConversationId, messageHash } from "../src/services/memory/brain.js";
 import { sha256 } from "../src/core/hash.js";
+import { newGoal } from "../src/services/memory/goal.js";
 import { openingsOf } from "../src/app/agent/openings.js";
 import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
 import { openedText } from "../src/app/agent/envelopes.js";
@@ -13,6 +14,54 @@ import { gate, until } from "./helpers/wait.js";
 
 const key = (words) => messageHash({ role: "user", content: [text(words)] });
 const summarize = (archive, id, toTurn) => archive.addCompaction(id, { fromTurn: 1, toTurn, summaryText: "previous work", kind: "autofit", method: "summary", window: "harness" });
+
+test("an outside client's shorter history never picks up a later copy's note on /v1/messages", () => wireChat({}, async ({ archive, app, root, rounds }) => {
+  const session = "outside";
+  const window = chainKeyForConversationId(session);
+  const { id } = archive.chainForKey(window, { cwd: root, client: "node", model: "brain-model" });
+  const words = "explain the database migrations";
+  const h = key(words);
+  archive.setBlock(id, h, "eighth only", 8, "turn");
+  assert.ok(app.app.memory.brain);
+  app.app.memory.brain.buildTurnBlock = async () => ({ text: "fresh lookup", count: 0, ids: [], tokens: 3 });
+  const post = async messages => {
+    const response = await app.post("/v1/messages", {
+      model: "brain-model", max_tokens: 200, messages,
+      tools: [{ name: "example", description: "test", input_schema: { type: "object" } }],
+    }, { "x-filament-cwd": root, "x-session-id": session });
+    assert.equal(response.status, 200, await response.text());
+    return rounds.at(-1);
+  };
+  const opening = { role: "user", content: [text(words)] };
+  const one = await post([opening]);
+  assert.doesNotMatch(JSON.stringify(one.messages[0]), /eighth only/);
+  assert.match(JSON.stringify(one.messages[0]), /fresh lookup/);
+  const two = await post([opening, { role: "assistant", content: "ok" }, { role: "user", content: "next" }]);
+  assert.deepEqual(plain(two.messages[0]), plain(one.messages[0]));
+  assert.equal(archive.blocksFor(id)[h].nth, 8);
+  assert.equal(archive.blocksFor(id)[h + "#turn1"].text, "fresh lookup");
+  const copies = n => Array.from({ length: n * 2 - 1 }, (_, i) => i % 2 ? { role: "assistant", content: "ok" } : opening);
+  const eight = await post(copies(8));
+  assert.deepEqual(plain(eight.messages[0]), plain(one.messages[0]));
+  assert.match(JSON.stringify(eight.messages.at(-1)), /eighth only/);
+  assert.doesNotMatch(JSON.stringify(eight.messages.at(-1)), /fresh lookup/);
+  assert.doesNotMatch(JSON.stringify(eight.messages.slice(1, -1)), /fresh lookup|eighth only/);
+  const nine = await post(copies(9));
+  assert.deepEqual(plain(nine.messages.at(-1)), plain(eight.messages.at(-1)));
+  const ten = await post(copies(10));
+  assert.deepEqual(ten.messages.slice(0, nine.messages.length).map(plain), nine.messages.map(plain));
+}));
+
+test("a non-composed loop keeps its prompt fingerprint under the client's own window", () => wireChat({}, async ({ archive, app, root }) => {
+  const session = "outside-loop", window = chainKeyForConversationId(session);
+  const { id } = archive.chainForKey(window, { cwd: root, client: "node", model: "agent/brain-model" });
+  const response = await app.house("/v1/messages", {
+    model: "agent/brain-model", max_tokens: 200, messages: [{ role: "user", content: "test window" }],
+  }, { "x-filament-cwd": root, "x-session-id": session });
+  assert.equal(response.status, 200, await response.text());
+  assert.ok(archive.lastPrompt(id, window));
+  assert.equal(archive.lastPrompt(id, "harness"), null);
+}));
 
 test("a third continue after compaction cannot inherit a note stored for the second", () => wireChat({}, async ({ archive, id, send }) => {
   await send("continue");
@@ -72,6 +121,40 @@ test("after a restart the original turn keeps its own recall even when the words
   const next = await send(content, { settingsPatch: { memory: { turnBlock: false } } });
   assert.deepEqual(plain(next.messages[at]), plain(sent.messages[at]));
   assert.doesNotMatch(JSON.stringify(next.messages.at(-1)), /new unrelated recall|grammar\.peg/);
+}));
+
+test("recall, a new goal and a mode line keep their order after a change of goal and a restart", () => wireChat({}, async chat => {
+  const { id, send } = chat;
+  await send("Plan the parser");
+  const goal = { ...newGoal("Finish the parser grammar and lexer", { now: Date.now() }), status: "active", acceptedAt: Date.now() };
+  chat.app.app.memory.setGoal(id, goal);
+  await chat.app.app.memory.store.remember({ content: "Parser grammar rules live in rules.peg.", source: "fact", importance: 0.9, metadata: { kind: "fact" } });
+  const sent = await send("Second, the parser grammar", { settingsPatch: { loop: { permissions: "read-only" } } });
+  const first = plain(sent.messages.at(-1));
+  assert.equal(first.content.length, 4);
+  assert.match(first.content[1].text, /rules\.peg/);
+  assert.match(first.content[2].text, /Finish the parser grammar and lexer/);
+  assert.match(first.content[3].text, /read.only/i);
+  chat.app.app.memory.setGoal(id, { ...goal, text: "Finish the parser grammar and printer" });
+  const next = await send("next step");
+  assert.deepEqual(plain(next.messages[sent.messages.length - 1]), first);
+  await chat.restart();
+  const again = await send("after restart");
+  assert.deepEqual(plain(again.messages[sent.messages.length - 1]), first);
+}));
+
+test("recall earned after moving a chat is restored on its next turn", () => wireChat({}, async chat => {
+  const { id, archive, send } = chat;
+  await send("Plan the parser");
+  const dest = join(chat.root, "other");
+  mkdirSync(dest);
+  const project = archive.ensureProject(dest).id;
+  assert.equal(archive.moveChain(id, project).to, project);
+  await chat.app.app.memory.store.remember({ content: "The parser grammar at the new project lives in moved.peg.", source: "fact", importance: 0.9, metadata: { kind: "fact" } });
+  const sent = await send("Second, the parser grammar");
+  assert.match(JSON.stringify(sent.messages.at(-1)), /moved\.peg/);
+  const next = await send("what next");
+  assert.deepEqual(plain(next.messages[sent.messages.length - 1]), plain(sent.messages.at(-1)));
 }));
 
 test("forking a moved chat keeps only the current project's recall, even after another fork", () => wireChat({}, async chat => {
@@ -175,12 +258,15 @@ test("a truncated or damaged record is never read as the turn's original additio
   }
 });
 
-test("a declined summary folds turns 4 and 5 with their start lines already present", async () => {
+for (const excluded of [false, true]) test("a declined summary folds turns 4 and 5 with their start lines already present" + (excluded ? " and recall only" : ""), async () => {
   let file = "";
   let step = 0;
   await wireChat({
     settings: { context: { compaction: { method: "summary", instantTokens: 0, writer: "session", mode: "auto", thresholdPercent: 50 } } },
-    configure: cfg => { cfg.upstreams[0].pricing["brain-model"].contextTokens = 81_000; },
+    configure: cfg => {
+      cfg.upstreams[0].pricing["brain-model"].contextTokens = 81_000;
+      if (excluded) cfg.memory.capture = { turns: true, learn: true, excludeModels: ["brain-model"] };
+    },
     answer: ({ messages }) => {
       const result = messages.at(-1).content?.some?.(b => b.type === "tool_result");
       step++;
@@ -199,6 +285,13 @@ test("a declined summary folds turns 4 and 5 with their start lines already pres
     for (const name of ["one", "two", "three"]) {
       file = name;
       if (name === "three") archive.setBlock(id, key("read two.txt"), "old note outside the prefix", 1, "turn");
+      if (excluded && name === "two") {
+        const turn = archive.getTurns(id).at(-1);
+        const memory = archive.putMessage("user", { role: "user", content: [
+          { kind: "turn", text: "excluded memory" }, { kind: "recall", text: "explicit recall" },
+        ] }).hash;
+        archive.mergeTurnMeta(turn.id, { opening: { ...turn.meta.opening, v: 1, memory } });
+      }
       step = 0;
       writeFileSync(join(root, name + ".txt"), Array.from({ length: 2400 }, (_, i) => name + " line " + i + ": some words to read").join("\n"));
       await send("read " + file + ".txt", name === "one" ? { settingsPatch: { loop: { permissions: "read-only" } } } : {});
@@ -213,7 +306,11 @@ test("a declined summary folds turns 4 and 5 with their start lines already pres
     const next = rounds[after];
     assert.equal(invalidAt(next.messages), -1);
     assert.deepEqual(next.messages.slice(0, before.messages.length).map(plain), before.messages.map(plain));
-    assert.equal(plain(before.messages[4]).content.length, 2, "the mode line rides the original opening at the fold");
+    assert.equal(plain(before.messages[4]).content.length, excluded ? 3 : 2, "the mode line rides the original opening at the fold");
+    if (excluded) {
+      assert.match(JSON.stringify(before.messages[4]), /explicit recall/);
+      assert.doesNotMatch(JSON.stringify(rounds.map(r => r.messages)), /excluded memory/);
+    }
   });
 });
 

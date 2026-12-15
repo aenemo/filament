@@ -1786,7 +1786,7 @@ export function createAgentLoopTurn(deps) {
     const topic = `run:${rec.id}`;
     const history = requestHistory({
       archive: archiveOf, parent: rec,
-      chain: !host && memState?.prep?.turn ? sessionChain : null,
+      chain: memState?.prep?.turn ? sessionChain : null, worker: !!host,
       window: memState?.sit?.composed ? "harness" : memState?.sit?.window,
     });
     if (prefix?.event) history.prefixChanged(prefix.event);

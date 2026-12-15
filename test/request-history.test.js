@@ -22,6 +22,36 @@ function send(watch, id, body, { wire = "anthropic", draft = body, accept = true
   return row.promptChecks.at(-1);
 }
 
+test("an appended note changes an earlier message even when all its original blocks match", () => {
+  const watch = requestHistory({ parent: {} });
+  send(watch, "before", sample());
+  const body = /** @type {any} */ (sample());
+  body.messages[0].content = [{ type: "text", text: "continue" }, { type: "text", text: "new note" }];
+  const check = send(watch, "after", body);
+  assert.deepEqual(check.changes.map(c => [c.at, c.before, c.after]), [["messages.0.content.1", undefined, "text"]]);
+  assert.equal(check.unexplained, 1);
+});
+
+test("each prompt check records how long it took, including failed attempts", () => {
+  const parent = /** @type {any} */ ({});
+  const watch = requestHistory({ parent });
+  const failed = send(watch, "failed", sample(), { accept: false });
+  const accepted = send(watch, "ok", sample());
+  for (const check of [failed, accepted]) assert.ok(Number.isFinite(check.ms) && check.ms >= 0);
+  assert.equal(parent.lastPrompt.ms, accepted.ms);
+});
+
+test("even a worker attributed to the chat's turn compares only its own requests", () => {
+  let baseline = null;
+  const archive = { lastPrompt: () => baseline, newestCompactionId: () => 0, keepPrompt: (id, window, value) => { baseline = value; } };
+  const options = { archive, chain: "shared", parent: {} };
+  send(requestHistory(options), "parent", sample());
+  const worker = requestHistory({ ...options, parent: {}, worker: true });
+  assert.equal(send(worker, "worker1", sample()).previous, null);
+  assert.equal(send(worker, "worker2", sample()).previous, "worker1");
+  assert.equal(send(requestHistory(options), "next", sample()).previous, "parent");
+});
+
 test("a prompt check locates the first changed block in each message, plus system and tools", () => {
   const watch = requestHistory({ parent: {} });
   send(watch, "r1", sample());

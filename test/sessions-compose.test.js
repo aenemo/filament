@@ -22,6 +22,13 @@ const turn = (n, { file = `f${n}.txt`, result = `contents of file ${n}`, tool = 
 const NEW = { role: "user", content: [{ type: "text", text: "what did you find in the file you read in turn 1" }] };
 const settingsFor = (session) => resolveSettings({ session }).effective;
 
+test("a refused turn cannot replay additions from the opening the provider declined", async () => {
+  const opening = { v: 1, memory: "earlier" };
+  const turns = [1, 2].map(n => ({ ...turn(n), meta: { opening, refused: n === 1 } }));
+  const made = await compose({ turns, model: "agent/m", newUser: NEW, window: 100000, fixed: 500, settings: settingsFor({}) });
+  assert.deepEqual(made.openings.map(o => [o.n, o.opening]), [[2, opening]]);
+});
+
 test("next-turn room uses a matching native receipt without reshaping the request", async () => {
   const row = turn(1);
   const input = { turns: [row], model: "agent/m", newUser: NEW, window: 100000, fixed: 500, settings: settingsFor({}), native: { model: "m", upstream: "local" } };

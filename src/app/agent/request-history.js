@@ -192,9 +192,9 @@ function compare(was, now, foldedFrom, prefixEvent) {
 
 /**
  * A turn's own model requests only. Forks, summaries and workers cannot replace a chat's last accepted request.
- * @param {{ archive?: any, chain?: string | null, window?: string, parent: any }} options
+ * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean }} options
  */
-export function requestHistory({ archive, chain, window = "harness", parent }) {
+export function requestHistory({ archive, chain, window = "harness", parent, worker = false }) {
   /** @type {any} */
   let previous = null;
   /** @type {any} */
@@ -202,7 +202,7 @@ export function requestHistory({ archive, chain, window = "harness", parent }) {
   let foldedFrom = Infinity;
   let prefixEvent = "";
   let generation = 0;
-  const stored = chain && archive?.lastPrompt && archive?.keepPrompt;
+  const stored = !worker && chain && archive?.lastPrompt && archive?.keepPrompt;
   const missed = () => { parent.promptCheckFailed = true; };
   if (stored) {
     try {
@@ -225,6 +225,7 @@ export function requestHistory({ archive, chain, window = "harness", parent }) {
       const mine = ++generation;
       return (rec, body, wire, json) => {
         if (mine !== generation) return;
+        const start = performance.now();
         pending = null;
         try {
           const head = stored ? archive.newestCompactionId(chain, window) : 0;
@@ -243,6 +244,7 @@ export function requestHistory({ archive, chain, window = "harness", parent }) {
               check.unexplained++;
             }
           }
+          check.ms = Math.round((performance.now() - start) * 1000) / 1000;
           (rec.promptChecks ||= []).push(check);
           pending = { now, check };
         } catch {
