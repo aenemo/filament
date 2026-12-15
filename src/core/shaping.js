@@ -304,10 +304,17 @@ function dropEffort(body) {
   else delete body.output_config;
 }
 
-const canMark = b => b && typeof b === "object" && !b.cache_control &&
-  b.type !== "thinking" && b.type !== "redacted_thinking" && (b.type !== "text" || !!b.text);
-/** A block with the cache marker on it, as a copy. @param {any} b @param {any} marker */
-const marked = (b, marker) => Object.assign(Array.isArray(b) ? [...b] : { ...b }, { cache_control: { ...marker } });
+/** Skip trailing empty text without crossing a marker already supplied by the client. @param {any} blocks @param {any} marker */
+function markEnd(blocks, marker) {
+  if (!Array.isArray(blocks)) return null;
+  let i = blocks.length - 1;
+  while (blocks[i]?.type === "text" && !blocks[i].text && !blocks[i].cache_control) i--;
+  const b = blocks[i];
+  if (!b || typeof b !== "object" || b.cache_control || b.type === "thinking" || b.type === "redacted_thinking") return null;
+  const copy = blocks.slice();
+  copy[i] = Object.assign(Array.isArray(b) ? [...b] : { ...b }, { cache_control: { ...marker } });
+  return copy;
+}
 
 function applyCache(body, rules, changes, turnUser, cacheBefore, previousTurn) {
   const mode = rules.cache.ensureBreakpoints;
@@ -318,24 +325,21 @@ function applyCache(body, rules, changes, turnUser, cacheBefore, previousTurn) {
   let added = [];
   if (body.system && allows(-1) && textLength(body.system) >= (rules.cache.minSystemChars || 0)) {
     const system = typeof body.system === "string" ? [{ type: "text", text: body.system }] : body.system;
-    const last = system[system.length - 1];
-    if (canMark(last)) {
-      const copy = Array.isArray(system) ? system.slice() : { ...system };
-      copy[system.length - 1] = marked(last, marker);
+    const copy = markEnd(system, marker);
+    if (copy) {
       body.system = copy;
       added.push("system");
     }
   }
   if (mode === "system-and-last-user" && Array.isArray(body.messages)) {
-    /** Marks a user message's last block, as a copy; false where it has none to mark. @param {number} i */
+    /** Marks a user message's last nonempty block, as a copy; false where it has none to mark. @param {number} i */
     const mark = (i) => {
       const m = body.messages[i];
       if (!Number.isSafeInteger(i) || i < 0 || m?.role !== "user" || existing + added.length >= 4 || !allows(i)) return false;
       const content = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
-      const blocks = Array.isArray(content) ? content : null;
-      const last = blocks && blocks[blocks.length - 1];
-      if (!blocks || !canMark(last)) return false;
-      body.messages[i] = { ...m, content: [...blocks.slice(0, -1), marked(last, marker)] };
+      const marked = markEnd(content, marker);
+      if (!marked) return false;
+      body.messages[i] = { ...m, content: marked };
       return true;
     };
     const lastUser = body.messages.findLastIndex((/** @type {any} */ m) => m?.role === "user");

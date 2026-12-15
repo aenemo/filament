@@ -45,6 +45,34 @@ test("an in-place effort change leaves the next turn's opening marked on its las
   });
 });
 
+test("cache markers skip trailing empty text in the system, turn opening and tool results", () => {
+  const system = [text("standing"), text(""), text("")];
+  const messages = [user(text("question"), text("")), agent(text()), user({ type: "tool_result", tool_use_id: "id", content: "answer" }, text(""))];
+  const model = "claude-opus-4-6";
+  const rules = mergeRules({ cache: { ensureBreakpoints: "system-and-last-user", respectClient: false, minSystemChars: 0 } });
+  const { body } = shapeAnthropic({ body: { model, system, max_tokens: 1024, messages }, upstreamModel: model, rules, requested: parseModelSuffix(model, rules), turnUser: 0 });
+  assert.deepEqual(body.system, [marked("standing"), text(""), text("")]);
+  assert.deepEqual(body.messages[0], user(marked("question"), text("")));
+  assert.equal(body.messages[2].content[0].cache_control.type, "ephemeral");
+  assert.deepEqual(body.messages[2].content[1], text(""));
+  assert.deepEqual(system, [text("standing"), text(""), text("")]);
+  assert.deepEqual(messages[0], user(text("question"), text("")));
+});
+
+test("four client markers leave no room to add a system marker", () => {
+  const messages = [user(marked("one")), agent(marked("two")), user(marked("three")), agent(text()), user(marked("four"))];
+  const body = shape(messages, { turnUser: 4 }, { respectClient: false });
+  assert.deepEqual(promptCache()(body).marks, [0, 1, 2, 4]);
+  assert.deepEqual(body.messages, messages);
+});
+
+test("the turn opening takes the last available marker before the previous opening does", () => {
+  const messages = [user(text("past")), agent(text()), user(text("opening")), agent(text()), user(text("hit")),
+    agent(text()), user(text("replacement")), agent(text()), user(text("last"))];
+  const body = shape(messages, { cacheBefore: 5, previousTurn: 0, turnUser: 2 });
+  assert.deepEqual(promptCache()(body).marks, [-1, 2, 4, 8]);
+});
+
 test("empty text is never used for a cache marker", () => {
   const body = shape([user(text("")), agent(text()), user(text("end"))], { turnUser: 0 });
   assert.deepEqual(promptCache()(body).marks, [-1, 2]);
