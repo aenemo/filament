@@ -1884,8 +1884,12 @@ export function createAgentLoopTurn(deps) {
     const costOf = (id) => (id && usage.byId.get(id)?.cost) || 0;
     const writingOf = (id) => (id ? writingMs(usage.byId.get(id)) : null);
     const cacheSaidOf = (id) => cacheSaid(id ? usage.byId.get(id)?.tokens : null);
+    // A request can have several rewrite notices and a refusal. Its first notice carries the totals.
+    const charged = new Set();
     const rewriteCost = id => {
-      const r = id && usage.byId.get(id);
+      if (!id || charged.has(id)) return {};
+      charged.add(id);
+      const r = usage.byId.get(id);
       const t = r?.tokens;
       if (!t || !cacheSaid(t)) return { cost: r?.cost ?? null };
       const up = config().upstreams.find(u => u.id === r.upstream);

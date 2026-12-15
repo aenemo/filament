@@ -9017,10 +9017,10 @@ input, tokens read and tokens written. Some coding agents supply no counts. A bu
 Use `--json` for the counts and addresses without the conversation or provider text.
 
 When a provider rejects an earlier reasoning signature, the Filament loop makes at most one retry without the
-affected reasoning. The entry shows where the refusal occurred and the earliest known change. Addresses count
-from zero. The retry total already includes cache writes. The list price for writes is a separate estimate.
-A known change such as a fold can also retire reasoning before a request goes out. These entries explain the
-round’s counts. Count each round only once.
+affected reasoning. The entry shows the first known change, where the refusal occurred and whether the retry
+succeeded, failed or was declined. Addresses count from zero. A fold or settings change can also retire reasoning
+before a request goes out. When several notices explain one request, only the first shows its totals. Those already
+include cache writes. The price for writes is a separate estimate. Sum only the `round-cache` entries.
 
 If no summary is available or too little has changed for another one, Filament clears only enough older results
 from repeatable tools to get below the line, oldest first. Your answers, agent reports, letters, skills and the

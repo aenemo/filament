@@ -3,7 +3,7 @@
 import { hash } from "node:crypto";
 import { pastEffort } from "../../core/effort-marks.js";
 import { mediaIn } from "../../core/media.js";
-import { bindingRefusal, restoreOmissions, unbindAt, unbindThinking } from "./bindings.js";
+import { bindingRefusal, boundThought, restoreOmissions, unbindAt, unbindThinking } from "./bindings.js";
 
 const digest = (s) => hash("sha256", s, "base64url").slice(0, 24);
 const kinds = new Set(["thinking", "redacted_thinking", "text", "tool_use", "tool_result", "image", "document",
@@ -106,7 +106,8 @@ function prompt(body, json, wire) {
       stop = end(start);
       value = json.slice(start, stop);
     }
-    parts.push(stamp(kinds.has(b?.type) ? b.type : "content", value));
+    const kind = b?.type === "thinking" && !boundThought(b) ? "content" : b?.type;
+    parts.push(stamp(kinds.has(kind) ? kind : "content", value));
     return stop;
   }
   function message(start, _, i) {
@@ -332,8 +333,12 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         if (removed.size && Array.isArray(draft.messages)) restoreOmissions(draft.messages, removed);
         const gaps = parent.historyGaps || [];
         const old = previous?.gaps || [];
-        const same = g => other => other.turn === g.turn && other.part === g.part && other.at === g.at;
-        for (const g of old) if (!gaps.some(same(g)) && g.at < turnUser) edits.set(g.at, "archive restored");
+        const same = g => other => other.turn === g.turn && other.part === g.part;
+        for (const g of old) {
+          if (gaps.some(same(g))) continue;
+          const at = positions.find(([, , n]) => n === g.turn)?.[1];
+          if (at != null && at < turnUser) edits.set(at, "archive restored");
+        }
         for (const g of gaps) if (!old.some(same(g))) edits.set(g.at, "archive gap");
         if (scope && previous?.scope && previous.scope.project !== scope.project) prefixEvent = "project move";
         if (prefixEvent === "compaction" && scope && scope.head < previous?.head) prefixEvent = "undo compaction";
@@ -442,7 +447,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const end = indexOf(turnUser);
           const priorIndex = i => pastEffort(i, previous.effortAfter);
           const at = previous.messages.findIndex((blocks, i) => i < priorIndex(end) && blocks.some(reasoning) &&
-            !messages[originalIndex(i, priorIndex)]?.content?.some?.(b => b.type === "thinking" || b.type === "redacted_thinking"));
+            !messages[originalIndex(i, priorIndex)]?.content?.some?.(boundThought));
           if (at >= 0) before = Math.min(before, originalIndex(at, priorIndex));
         }
         inspect.cacheBefore = before;
@@ -509,6 +514,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       const rows = [...rewrites.values()];
       rewrites.clear();
       for (const row of rows) {
+        // Translation drops these blocks even on unchanged requests. Keep the omission for a later switch back.
+        if (previous.wire !== "anthropic") row.removed = 0;
         row.changed = ["archive gap", "archive restored", "media", "cleared", "rounds"].includes(row.event)
           ? "messages." + pending.sentIndex(row.from) : pending.check.changes.find(c => c.event === row.event)?.at;
       }

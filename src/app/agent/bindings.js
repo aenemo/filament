@@ -3,6 +3,8 @@ import { hash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 const thought = b => b?.type === "thinking" || b?.type === "redacted_thinking";
+// Unsigned reasoning follows the destination's stripUnsignedHistory setting.
+export const boundThought = b => b?.type === "redacted_thinking" || (b?.type === "thinking" && !!b.signature);
 const stale = /bound to a different conversation|invalid `signature` in `thinking` block/i;
 const pointer = /\bmessages\.(\d{1,9})(?:\.content\.(\d{1,9}))?\b/g;
 
@@ -41,7 +43,7 @@ export function bindingRefusal(failure, messages, changes = [], original = i => 
 
 // The provider's signature identifies the same reasoning even when the message moves.
 function keysOf(content) {
-  return content.filter(thought).map(({ cache_control: _, ...b }) =>
+  return content.filter(boundThought).map(({ cache_control: _, ...b }) =>
     b.type + ":" + hash("sha256", JSON.stringify(b), "base64url").slice(0, 24));
 }
 
@@ -59,14 +61,14 @@ export function unbindThinking(messages, from, remember) {
 /** @param {any[]} messages @param {number} i @param {(i: number, keys: string[]) => void} [remember] */
 export function unbindAt(messages, i, remember) {
   const m = messages[i];
-  if (m?.role !== "assistant" || !Array.isArray(m.content) || !m.content.some(thought)) return 0;
+  if (m?.role !== "assistant" || !Array.isArray(m.content) || !m.content.some(boundThought)) return 0;
   remember?.(i, keysOf(m.content));
   return remove(messages, i);
 }
 
 function remove(messages, i) {
   const m = messages[i];
-  const content = m.content.filter(b => !thought(b));
+  const content = m.content.filter(b => !boundThought(b));
   messages[i] = { ...m, content: content.length ? content : [{ type: "text", text: "(thinking)" }] };
   return m.content.length - content.length;
 }
@@ -81,7 +83,7 @@ export function archivedWork(messages, previous) {
 export function restoreOmissions(messages, saved) {
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
-    if (m?.role !== "assistant" || !Array.isArray(m.content) || !m.content.some(thought)) continue;
+    if (m?.role !== "assistant" || !Array.isArray(m.content) || !m.content.some(boundThought)) continue;
     if (keysOf(m.content).some(key => saved.has(key))) remove(messages, i);
   }
 }

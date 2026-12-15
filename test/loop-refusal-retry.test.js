@@ -310,7 +310,11 @@ test("a second refusal ends the turn, reports both attempts and cannot replace t
   assert.ok(!response.ok, await response.text());
   assert.equal(chat.rounds.length, 6);
   assert.deepEqual(parent(chat).thinkingRefusals.map(x => x.at), ["messages.5.content.0", "messages.1.content.0"]);
-  const [notice] = await notices(chat, parent(chat).id);
+  const [notice, next] = await notices(chat, parent(chat).id);
+  assert.equal(notice.retry, ticks(chat).at(-1).id);
+  assert.equal(notice.retryStatus, "failed");
+  assert.equal(next.request, notice.retry);
+  assert.match(labels.rewriteWords(next), /No retry/);
   assert.match(labels.rewriteWords(notice), /retry failed/i);
   assert.deepEqual(chat.archive.lastPrompt(chat.id, "harness"), baseline);
 }));
@@ -406,4 +410,73 @@ test("a change of tools in this chat retires earlier signatures before the first
   const after = await chat.send("next");
   assert.deepEqual(thinkingAt(after.messages), [5, 9]);
   assert.equal(invalidAt(after), -1);
+}));
+
+test("a declined retry records its attempt and spend without replacing the accepted prompt", () => wireChat({
+  answer: (body, n) => {
+    if (n === 5) return refusal(5);
+    const result = step(body);
+    if (n === 6) Object.assign(result.json, { stop_reason: "refusal", content: [text("declined")] });
+    return result;
+  },
+}, async chat => {
+  await chat.send("one");
+  await chat.send("two");
+  const baseline = chat.archive.lastPrompt(chat.id, "harness");
+  const response = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: "three" } });
+  assert.ok(!response.ok, await response.text());
+  const retry = ticks(chat).at(-1);
+  const [row] = await notices(chat, parent(chat).id);
+  assert.equal(row.retry, retry.id);
+  assert.equal(row.retryStatus, "declined");
+  assert.equal(row.cost, retry.cost);
+  assert.ok(row.cost > 0);
+  assert.match(labels.rewriteWords(row), /declined.*\$/i);
+  assert.deepEqual(chat.archive.lastPrompt(chat.id, "harness"), baseline);
+}));
+
+test("a later refused round cannot trigger a second retry in the same turn", () => wireChat({
+  answer: (body, n) => n === 5 ? refusal(5) : n === 7 ? refusal(9) : step(body),
+}, async chat => {
+  await chat.send("one");
+  await chat.send("two");
+  const response = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: "three" } });
+  assert.ok(!response.ok, await response.text());
+  assert.equal(chat.rounds.length, 7);
+  const [first, last] = parent(chat).thinkingRefusals;
+  assert.equal(first.retry, ticks(chat)[5].id);
+  assert.equal(last.round, 2);
+  assert.equal(last.removed, 0);
+  assert.equal(last.retry, undefined);
+  assert.match(labels.rewriteWords((await notices(chat, parent(chat).id, 2))[0]), /No retry/);
+}));
+
+test("multiple rewrites of one request report its cost and cache counts only once", () => wireChat({ answer: step }, async chat => {
+  await chat.send("one");
+  await chat.send("two");
+  const [turn] = chat.archive.getTurns(chat.id);
+  chat.archive.mergeTurnMeta(turn.id, { opening: { v: 1, memory: "0".repeat(64) } });
+  await chat.send("three", { settingsPatch: { loop: { tools: { bash: false } } }, sendAsIs: true });
+  const rows = await notices(chat, parent(chat).id);
+  assert.deepEqual(rows.map(e => e.event), ["settings", "archive gap"]);
+  const request = ticks(chat).at(-2);
+  assert.ok(rows.every(e => e.request === request.id));
+  for (const key of ["cost", "writeCost", "cacheRead", "cacheWrite"]) assert.equal(rows.filter(e => Number.isFinite(e[key])).length, 1, key);
+  assert.equal(rows.reduce((sum, e) => sum + (e.cost ?? 0), 0), request.cost);
+}));
+
+for (const summarized of [true, false]) test("a missing opening is reported restored only when it returns, " + (summarized ? "summarized" : "restored"), () => wireChat({ answer: step }, async chat => {
+  await chat.send("one");
+  await chat.send("two");
+  const { archive, id } = chat;
+  const [turn] = archive.getTurns(id);
+  const before = archive.turnMeta(turn.id).opening;
+  archive.mergeTurnMeta(turn.id, { opening: { v: 1, memory: "0".repeat(64) } });
+  await chat.send("three");
+  assert.equal((await notices(chat, parent(chat).id))[0].event, "archive gap");
+  if (summarized) archive.addCompaction(id, { fromTurn: 1, toTurn: 2, summaryText: "earlier", kind: "autofit", method: "summary", window: "harness" });
+  else archive.mergeTurnMeta(turn.id, { opening: before });
+  await chat.send("four");
+  const events = parent(chat).promptRewrites.map(e => e.event);
+  assert.deepEqual(events, summarized ? ["compaction"] : ["archive restored"]);
 }));

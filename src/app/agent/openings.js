@@ -142,7 +142,7 @@ export function openingsOf(archive, chain, c, continued, missing = []) {
     allow: /** @type {Set<string> | null} */ (new Set()),
     restored: false,
     said: 0,
-    positions: owners.map(({ turnId, at }) => [turnId, at]),
+    positions: owners.map(({ turnId, at, n }) => [turnId, at, n]),
     notice: /** @type {{ pin: string, hash: string } | undefined} */ (undefined),
     files: new Map(),
     before(order) {

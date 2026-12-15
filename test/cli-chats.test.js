@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { ownWorktree } from "../src/adapters/git/places.js";
 import { EXIT } from "../src/cli/client.js";
+import { cacheLine, savedCache } from "../src/cli/chat-cache.js";
 import { runCli } from "../src/cli/main.js";
 import { PRESS_HEADER, setPressKey } from "../src/http/guards.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
@@ -598,4 +599,20 @@ describe("filament chats, against a running Filament", () => {
     const help = (await run(["help", "chats"])).out.join("\n");
     for (const w of ["chats stop|archive|unarchive|detach|pin|unpin <id>", "--threads", "filament chats detach <id>", "(thread of <its lead's id>)"]) assert.ok(help.includes(w), w);
   });
+});
+
+test("chat cache filters unknown reasons and reports failed and declined retry attempts", async () => {
+  const events = [
+    { type: "prompt-rewrite", event: "private payload", changed: "messages.2", cost: 0.05 },
+    { type: "thinking-refusal", retry: "private id", retryStatus: "declined", removed: 1, cost: 0.12 },
+    { type: "thinking-refusal", retry: "private id", retryStatus: "failed", removed: 2 },
+    { type: "thinking-refusal", removed: 0 },
+  ];
+  const client = { get: async path => path.startsWith("/sessions/") ? { turns: [{ n: 1, requestIds: ["main"] }] } : { events } };
+  const saved = await savedCache(client, "sample");
+  assert.doesNotMatch(JSON.stringify(saved), /private/);
+  assert.deepEqual(saved.events.slice(1).map(e => e.retry), ["declined", "failed", "none"]);
+  assert.match(cacheLine(saved.events[1]), /Retry declined.*0\.120000/);
+  assert.match(cacheLine(saved.events[2]), /Retry failed/);
+  assert.match(cacheLine(saved.events[3]), /No retry/);
 });

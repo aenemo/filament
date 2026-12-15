@@ -4025,6 +4025,8 @@ export function rewriteWords(e) {
     line = "The provider rejected a reasoning signature" + (at ? " in " + at : "") + (part ? " after " + part + " changed" : "") + ".";
     if (!e.retry) return line + (e.removed ? " The retry failed." : " No retry.");
     line += " Retried without " + blocks + ".";
+    if (e.retryStatus === "failed") line += " The retry failed.";
+    if (e.retryStatus === "declined") line += " The provider declined the retry.";
   } else {
     const reason = {
       settings: "Your settings changed the tools or instructions", destination: "The model or connection changed",

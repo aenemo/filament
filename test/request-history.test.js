@@ -54,13 +54,17 @@ test("the last send check protects signed reasoning even when no event predicted
   }
 });
 
-test("an accepted omission follows its block across message positions and a restart", () => {
+function storedHistory() {
   let saved;
   const archive = {
     newestCompactionId: () => 0, lastPrompt: () => saved,
     keepPrompt: (_chain, _window, p) => { saved = structuredClone(p); },
   };
-  const watch = () => requestHistory({ archive, chain: "c", parent: {} });
+  return () => requestHistory({ archive, chain: "c", parent: {} });
+}
+
+test("an accepted omission follows its block across message positions and a restart", () => {
+  const watch = storedHistory();
   const before = watch();
   const first = sample();
   send(before, "one", first);
@@ -238,4 +242,38 @@ test("escaped quotes, nested arrays and a JSON example in a result cannot move t
   assert.equal(send(watch, "three", body).changes[0].at, "messages.0.content.0");
   body.messages[0].extra++;
   assert.equal(send(watch, "four", body).changes[0].at, "messages.0");
+});
+
+test("rewrites leave unsigned reasoning to the provider's history setting", () => {
+  const watch = requestHistory({ parent: {} });
+  const unsigned = { type: "thinking", thinking: "plain" };
+  const body = /** @type {any} */ (sample());
+  body.messages[1].content.unshift(unsigned);
+  send(watch, "a", body);
+  const next = structuredClone(body);
+  next.system[0].text = "different instructions";
+  const inspect = watch.sending(next);
+  const sent = inspect.protect?.(next, JSON.stringify(next)) ?? next;
+  assert.deepEqual(sent.messages[1].content, [unsigned, body.messages[1].content[2]]);
+  inspect({ id: "b", upstream: "local", upstreamModel: "test" }, sent, "anthropic", JSON.stringify(sent));
+  const [row] = watch.accepted("b");
+  assert.equal(row.removed, 1);
+  assert.deepEqual(next.messages, sent.messages);
+  assert.equal(watch.omit(next.messages, 0, "settings"), 0);
+});
+
+for (const wire of ["openai", "responses"]) test(wire + " counts no omitted reasoning when translation always leaves it out", () => {
+  const open = storedHistory();
+  const watch = open();
+  send(watch, "a", sample());
+  const draft = sample();
+  watch.prefixChanged("settings");
+  const messages = [{ role: "user", content: "continue" }];
+  send(watch, "b", wire === "responses" ? { input: messages } : { messages }, { wire, draft, accept: false });
+  const [row] = watch.accepted("b");
+  assert.equal(row.event, "settings");
+  assert.equal(row.removed, 0);
+  const later = sample();
+  open().sending(later);
+  assert.equal(hasThinking(later.messages[1]), false, "returning to signed history must not revive an invalid signature");
 });

@@ -3388,7 +3388,7 @@ export function createTimeline(host, cb) {
       const onUndo = () => cb.onRewind?.(chat, turn, { what: "files" });
       const drawn = [...al.byRound.entries()].sort((x, y) => x[0] - y[0]).filter(([, cell]) => {
         const readSteers = (cell.steers || []).some((/** @type {any} */ s) => s.read);
-        return cell.order.length || (cell.plan && cell.plan.length) || cell.snapshots.length || cell.hooks.length || cell.reports.length || cell.marks.length || cell.compactions?.length || cell.detaches?.length || cell.looks?.length || cell.envelopes?.length || cell.opens?.length || cell.envelopeNotes?.length || cell.told?.length || cell.switches?.length || cell.vetoed || readSteers || (live && cell.compacting) || roundDrew(cell);
+        return cell.order.length || (cell.plan && cell.plan.length) || cell.snapshots.length || cell.hooks.length || cell.reports.length || cell.marks.length || cell.rewrites?.length || cell.compactions?.length || cell.detaches?.length || cell.looks?.length || cell.envelopes?.length || cell.opens?.length || cell.envelopeNotes?.length || cell.told?.length || cell.switches?.length || cell.vetoed || readSteers || (live && cell.compacting) || roundDrew(cell);
       }).map(([round]) => round);
       const onPrompt = (/** @type {any} */ t) => (cb.onPrompt ? cb.onPrompt(t) : cb.onToast?.(`The call's record is ${t.requestId}`));
       // The saved agents the main agent asked (HarnessV4_Tasks E15 step 3), and the helpers it launched that drew

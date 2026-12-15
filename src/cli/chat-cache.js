@@ -16,7 +16,8 @@ function cacheEvent(e) {
   for (const key of ["at", "changed"]) if (typeof e[key] === "string" && location.test(e[key])) out[key] = e[key];
   if (e.type === "prompt-rewrite" && reasons.has(e.event)) out.event = e.event;
   if (e.type === "thinking-refusal") {
-    out.retry = e.retry ? "accepted" : out.removed ? "failed" : "none";
+    out.retry = e.retryStatus === "failed" || e.retryStatus === "declined" ? e.retryStatus
+      : e.retry ? "accepted" : out.removed ? "failed" : "none";
     out.verified = e.verified === true;
   }
   return out;
@@ -56,7 +57,7 @@ export function cacheLine(e) {
   const parts = ["Round " + (e.round ?? "?")];
   if (e.type === "thinking-refusal") {
     parts.push("Reasoning refused", e.at && (e.verified ? e.at : e.at + " (unverified)"));
-    parts.push(e.retry === "accepted" ? "Retry accepted" : e.retry === "failed" ? "Retry failed" : "No retry");
+    parts.push(e.retry === "accepted" ? "Retry accepted" : e.retry === "declined" ? "Retry declined" : e.retry === "failed" ? "Retry failed" : "No retry");
   }
   if (e.type === "prompt-rewrite") parts.push("History changed", e.event);
   if (e.changed) parts.push("First change at " + e.changed);

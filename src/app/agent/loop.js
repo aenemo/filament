@@ -4216,6 +4216,7 @@ async function loopTurn(a, ctl) {
         const n = retry ? retire(issue.from, "refusal") : 0;
         const entry = { ...issue, request: r.id, round, removed: n };
         a.promptHistory?.recordRefusal(entry);
+        let next;
         if (n) {
           unboundRetried = true;
           notes.push(`agent: round ${round} was refused for a thinking block bound to an earlier form of the conversation (${issue.at || "unknown position"}: Invalid \`signature\` in \`thinking\` block) — retrying once without its ${unboundWords(n)}`);
@@ -4224,14 +4225,16 @@ async function loopTurn(a, ctl) {
             emit({ type: "thinking-refusal", ...entry });
             return ended;
           }
-          if (r.ok && Array.isArray(j?.content) && !declinedOf(j)) {
-            Object.assign(entry, { retry: r.id }, a.rewriteCost?.(r.id));
-          } else {
-            const again = rejected();
-            if (again) a.promptHistory?.recordRefusal({ ...again, request: r.id, round, removed: 0 });
+          const retryStatus = !r.ok || !Array.isArray(j?.content) ? "failed" : declinedOf(j) ? "declined" : null;
+          Object.assign(entry, { retry: r.id }, retryStatus && { retryStatus }, a.rewriteCost?.(r.id));
+          const again = rejected();
+          if (again) {
+            next = { ...again, request: r.id, round, removed: 0 };
+            a.promptHistory?.recordRefusal(next);
           }
         }
         emit({ type: "thinking-refusal", ...entry });
+        if (next) emit({ type: "thinking-refusal", ...next });
       }
       if (!r.ok || !j || !Array.isArray(j.content))
         // The tries it took, and a Retry-After it did not wait out, are said with the provider's words (AH-F4), and
