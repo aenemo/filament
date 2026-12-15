@@ -3208,8 +3208,9 @@ each step. A request with tools of its own is never sent again: its tools are it
    system instructions. Codex rebuilds those instructions at compaction from its latest thread opening.
    Filament sends Git status and memory changes to Codex in a developer message beside your prompt,
    to Claude Code and Copilot with the prompt, and to Antigravity through its hook before the model call.
-   After compaction it repeats only changes missing from the briefing the agent holds. Copilot gets the
-   current briefing again. Agents whose compaction behavior remains unmeasured keep Git status in
+   After compaction, Filament repeats changes made since the briefing the agent still holds. A renewed
+   briefing starts a new change list, even when some items did not fit. You can still ask about them.
+   Copilot gets the current briefing again. Agents whose compaction behavior remains unmeasured keep Git status in
    their briefing and continue to rely on recall and briefing renewal for new memories.
    Codex keeps your messages through compaction. Filament sends wake notices, reports and follow-up
    instructions as developer messages. When only Filament has something to say, it can start a turn

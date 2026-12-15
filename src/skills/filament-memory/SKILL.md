@@ -16,7 +16,8 @@ description: Load it when the person asks what Filament remembers, why it did or
    Codex retains your messages through compaction. Filament sends reports, wake notices and follow-up
    instructions as developer messages. A notice sent while Codex works can leave an empty user message.
    Other open chats in scope get new rules and claims once, about 300 tokens per turn beside recall.
-   Your rules come first. After compaction, changes missing from the agent's briefing come again.
+   Your rules come first. After compaction, changes since the current briefing come again.
+   A renewed briefing starts a new list. Recall can still find items that did not fit.
    This works in the native loop, Codex, Claude Code, Antigravity and Copilot. Other agents keep using
    recall and briefing renewal. Sub-agents receive their own brief at launch.
 3. A memory is a lead, not the truth: check it against the files and git before acting on it.

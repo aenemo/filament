@@ -1892,7 +1892,7 @@ export class Archive {
         cwd: cwd || p.cwd || undefined, from: undefined, alwaysRun: undefined, environment: undefined,
         instructionsRead: undefined, instructionsTold: undefined, hooksStarted: undefined, hooksSaid: undefined,
         mcpSeen: undefined, mcpWeight: undefined, agentPlugins: undefined,
-        briefingHead: undefined, briefingSeat: undefined, briefingTries: undefined, briefingIds: undefined, briefingListed: undefined, briefingIdentity: undefined, briefingChanges: undefined,
+        briefingHead: undefined, briefingSeat: undefined, briefingTries: undefined, briefingIds: undefined, briefingListed: undefined, briefingIdentity: undefined, briefingCursor: undefined, briefingChanges: undefined,
       });
       // The new project's briefing and suggestions replace the old ones. Keep explicit loads, tool results and the goal.
       this.#q("DELETE FROM blocks WHERE chain_id = ? AND kind IN ('briefing', 'repo', 'repo-leg', 'changes', 'turn', 'rule')").run(ch.id);
@@ -1969,6 +1969,7 @@ export class Archive {
         namedApart: srcMeta.namedApart || firstApart || undefined,
         briefingIds: srcMeta.briefingIds,
         briefingIdentity: srcMeta.briefingIdentity,
+        briefingCursor: srcMeta.briefingCursor,
         briefingListed: srcMeta.briefingListed,
         briefingTries: srcMeta.briefingTries,
         learnedThrough: learnedThrough || undefined,

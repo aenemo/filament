@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import { estimateTokens } from "../../core/tokens.js";
 import { isList } from "../../core/lists.js";
+/** @typedef {{ project: string, epoch: string, after: number, at: number }} BriefingCursor */
 
 /**
  * @typedef {object} ContextBlock  one thing Filament gives a session
@@ -31,6 +32,7 @@ import { isList } from "../../core/lists.js";
  *   only with its next prompt (`steeringAgain`)
  * @property {string} [identity]  the standing memory in a seated briefing, independent of its rendering
  * @property {string[]} [memoryIds]  the items the session receives with this briefing
+ * @property {BriefingCursor} [memoryCursor]  where changes since this briefing begin
  * @property {boolean} [seated]  a standing block's: the session holds one of it, the one it was last given whole (memory's
  *   briefing). A change of its text is never said beside the one the session holds: it takes its place the next time
  *   the session's system channel is given the context, or the session has none of it left (`contextUpdate`)
@@ -56,7 +58,7 @@ import { isList } from "../../core/lists.js";
  * @property {ContextBlock[]} standing
  * @property {ContextBlock[]} prompt
  * @property {{ filament: string[], person: string }} [authored]  the prompt before its two authors' words are joined
- * @property {{ ids: string[], changes: (prior: string[], held: string[]) => { text: string, said: string[], record: () => void }, hook?: (text: string, mark: () => void) => void }} [memory]
+ * @property {{ ids: string[], cursor?: BriefingCursor, recordRecall?: () => void, changes: (prior: string[], held: string[], cursor?: BriefingCursor) => { text: string, said: string[], turn?: { before: string, after: string }, record: () => void }, hook?: (text: string, mark: () => void) => void }} [memory]
  * @property {(text: string) => void} [repoHook]
  * @property {ContextBlock[]} [seeded]  the blocks for its prompt where that prompt opens a new session from Filament's
  *   copy of the chat (the bridge's seed), in place of `prompt`: what is said to a session that goes on may be untrue of
@@ -64,7 +66,7 @@ import { isList } from "../../core/lists.js";
  * @property {OwnReading} [own]  where the catalogue says what the agent's own program reads of the instruction files:
  *   the standing blocks of the chat's are written against what it read (`standingFor`)
  */
-/** @typedef {{ hash: string, gone: string, steers?: true, memoryIds?: string[] }} Had */
+/** @typedef {{ hash: string, gone: string, steers?: true, memoryIds?: string[], memoryCursor?: BriefingCursor }} Had */
 /**
  * @typedef {object} ContextState  what a session has of Filament's context, kept on its conversation
  * @property {Record<string, Had>} sys  what its system channel has carried since it opened
@@ -141,7 +143,7 @@ const hashOf = (text) => createHash("sha256").update(text).digest("hex").slice(0
 /** @param {ContextBlock} b */
 const blockHash = (b) => hashOf((b.seated && b.identity) || b.text);
 /** @param {ContextBlock} b @returns {Had} */
-export const contextFingerprint = (b) => ({ hash: blockHash(b), gone: String(b.gone || `No longer in force: ${b.id}.`), ...(b.steers ? { steers: /** @type {const} */ (true) } : {}), ...(b.memoryIds ? { memoryIds: b.memoryIds } : {}) });
+export const contextFingerprint = (b) => ({ hash: blockHash(b), gone: String(b.gone || `No longer in force: ${b.id}.`), ...(b.steers ? { steers: /** @type {const} */ (true) } : {}), ...(b.memoryIds ? { memoryIds: b.memoryIds } : {}), ...(b.memoryCursor ? { memoryCursor: b.memoryCursor } : {}) });
 
 /** A session that has none of the context yet. @returns {ContextState} */
 export const contextState = () => ({ sys: {}, said: {} });
@@ -154,7 +156,7 @@ export function stateOf(v) {
   /** @param {any} m @returns {Record<string, Had>} */
   const map = (m) =>
     Object.fromEntries(
-      Object.entries(m && typeof m === "object" ? m : {}).filter(([, x]) => x && typeof x.hash === "string").map(([k, x]) => [k, { hash: x.hash, gone: String(x.gone || ""), ...(x.steers === true ? { steers: /** @type {const} */ (true) } : {}), ...(Array.isArray(x.memoryIds) ? { memoryIds: x.memoryIds } : {}) }]),
+      Object.entries(m && typeof m === "object" ? m : {}).filter(([, x]) => x && typeof x.hash === "string").map(([k, x]) => [k, { hash: x.hash, gone: String(x.gone || ""), ...(x.steers === true ? { steers: /** @type {const} */ (true) } : {}), ...(Array.isArray(x.memoryIds) ? { memoryIds: x.memoryIds } : {}), ...(x.memoryCursor ? { memoryCursor: x.memoryCursor } : {}) }]),
     );
   /** @type {Record<string, Left>} */
   const left = Object.fromEntries(
@@ -244,16 +246,20 @@ export const givenTools = (has) => (tool) =>
 export function standingFor(context, given, held = false, state = null) {
   const own = context?.own;
   let blocks = context?.standing || [];
-  if (context?.memory) blocks = blocks.map(b => b.seated ? { ...b, memoryIds: context.memory?.ids } : b);
+  if (context?.memory) blocks = blocks.map(b => b.seated ? { ...b, memoryIds: context.memory?.ids, memoryCursor: context.memory?.cursor } : b);
   if (own && state?.own && pinKey(state.own) !== pinKey(own.used)) blocks = [...blocks.slice(0, own.at), ...own.blocks(state.own), ...blocks.slice(own.at + own.count)];
   return blocks.filter((b) => !b.tool || given(b.tool)).map((b) => (held && b.held ? { ...b, text: b.held } : b));
 }
 /**
  * The blocks for one prompt a session takes, by the same rule — those for a session that begins from Filament's copy
  * of the chat where this prompt carries its seed (`seeded`) and the turn gave any. @param {AgentContext | null | undefined} context
- * @param {(tool: string) => boolean} given @param {boolean} [seeded]
+ * @param {(tool: string) => boolean} given @param {boolean} [seeded] @param {{ before: string, after: string }} [turn]
  */
-export const promptFor = (context, given, seeded = false) => ((seeded && context?.seeded) || context?.prompt || []).filter((b) => !b.tool || given(b.tool));
+export function promptFor(context, given, seeded = false, turn) {
+  const blocks = ((seeded && context?.seeded) || context?.prompt || []).filter(b => !b.tool || given(b.tool));
+  if (!turn) return blocks;
+  return blocks.flatMap(b => b.id !== "turn" || b.text !== turn.before ? [b] : turn.after ? [{ ...b, text: turn.after }] : []);
+}
 /**
  * The prompt's blocks less those the history that goes with it says already (`sameAs`): where the agent stands on its
  * task graph, which a summary's block at the head of a fresh session's seed brought back — said once, as the loop's
@@ -278,6 +284,7 @@ export const standingText = (blocks) => (blocks.length ? [CONTEXT_HEAD, ...block
 export function openedWith(state, blocks) {
   state.sys = Object.fromEntries(blocks.map((b) => [b.id, contextFingerprint(b)]));
   state.said = {};
+  delete state.changes;
   delete state.left;
   delete state.anew;
 }
@@ -305,17 +312,20 @@ export function memoryChanges(context, state, standing, update, canHook = true) 
   const briefing = standing.find(b => b.seated);
   const given = briefing && (update?.added.includes(briefing.id) ? contextFingerprint(briefing) : state.said[briefing.id] || state.sys[briefing.id]);
   const prior = state.changes;
-  const next = memory.changes(prior || [], given?.memoryIds || []);
+  const window = state.said;
+  const next = memory.changes(prior || [], given?.memoryIds ?? memory.ids, given?.memoryCursor);
   const mark = () => {
-    if (state.changes !== prior) return;
+    if (state.said !== window || state.changes !== prior) return;
     state.changes = next.said;
     next.record();
   };
   if (next.text && canHook && memory.hook) {
     memory.hook(next.text, mark);
-    return null;
+    return { blocks: [], turn: next.turn, mark: () => {}, replayed: () => {} };
   }
-  return { blocks: next.text ? [{ id: "changes", text: next.text }] : [], mark };
+  // Only this message's lines survive a replay, even if earlier messages had changes too.
+  const replayed = () => { state.changes = next.said.filter(id => !prior?.includes(id)); };
+  return { blocks: next.text ? [{ id: "changes", text: next.text }] : [], turn: next.turn, mark, replayed };
 }
 
 /**

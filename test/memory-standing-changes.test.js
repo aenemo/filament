@@ -4,11 +4,173 @@ import assert from "node:assert/strict";
 import { world } from "./fixtures/memory-world.mjs";
 import { estimateTokens } from "../src/core/tokens.js";
 import { liftMemoryBlocks } from "../src/services/memory/brain.js";
+import { agentContext } from "../src/app/agent-context.js";
+import { promptFor } from "../src/adapters/agents/context.js";
 
 /** @param {any} result */
 const newest = result => JSON.stringify(result.r.body.messages.at(-1).content);
 const rule = "Always run the cerulean smoke test before shipping.";
 const preference = "I prefer compact annotations with the build number.";
+
+/** @param {any} turn */
+const changesOf = turn => liftMemoryBlocks("anthropic", turn.r.body).newest.find(b => b.kind === "changes")?.text || "";
+
+test("a renewed briefing starts a new change list even when the section cap leaves decisions out", () =>
+  world({}, async w => {
+    let reader = w.session("reader");
+    const { prep } = await reader.send("hello");
+    const a = w.svc.archive;
+    for (let i = 0; i < 10; i++) a.items.add({ projectId: prep.project, kind: "decision", origin: "person", status: "confirmed", text: `Permit cyan run ${i} for preview.` });
+    for (let head = 0; head < 3; head++) {
+      const counts = [];
+      for (let i = 0; i < 5; i++) {
+        const turn = await reader.send(`yes ${head} ${i}`);
+        if (head) assert.equal((turn.prep.briefingInForce.match(/Permit cyan run/g) || []).length, 6);
+        counts.push((changesOf(turn).match(/Permit cyan run/g) || []).length);
+      }
+      assert.deepEqual(counts, [head ? 0 : 10, 0, 0, 0, 0]);
+      if (head) assert.deepEqual(a.metaOf(prep.chain, ["briefingChanges"]).briefingChanges.ids, []);
+      if (head === 2) break;
+      a.addCompaction(prep.chain, { fromTurn: 1, toTurn: 6 + head * 5, summaryText: "working on previews", kind: "client", method: "summary" });
+      reader = w.session("reader");
+    }
+    await w.session("writer").remember(rule, { kind: "rule" });
+    assert.ok(changesOf(await reader.send("ok")).includes(rule));
+  }));
+
+test("losing the message with a change on rewind or fork makes the line due again, once", () =>
+  world({}, async w => {
+    const reader = w.session("reader");
+    const { prep } = await reader.send("hello");
+    await w.session("writer").remember(rule, { kind: "rule" });
+    assert.ok(changesOf(await reader.send("yes")).includes(rule));
+    const fork = w.svc.archive.forkChain(prep.chain, { atTurn: 1, key: "h:fork-of-reader" });
+    w.svc.markRewound(prep.chain, { from: 2, by: "harness", what: "messages" });
+    for (const [name, id] of [["reader", prep.chain], ["fork", fork.id]]) {
+      const branch = w.session(name);
+      const options = { headers: { "x-filament-chain": id } };
+      const first = await branch.send("continue", options);
+      assert.equal(first.prep.chain, id);
+      assert.ok(changesOf(first).includes(rule), name);
+      assert.ok(!changesOf(await branch.send("next", options)).includes(rule), name);
+    }
+  }));
+
+test("a chat with no saved cursor starts at today and an old project's cursor cannot stop a save", () =>
+  world({}, async w => {
+    const reader = w.session("reader");
+    const { prep } = await reader.send("hello");
+    const a = w.svc.archive;
+    const writer = w.session("writer");
+    await writer.remember(rule, { kind: "rule" });
+    a.mergeMeta(prep.chain, { briefingCursor: undefined, briefingChanges: undefined });
+    assert.equal(changesOf(await reader.send("yes")), "");
+    const now = a.metaOf(prep.chain, ["briefingChanges"]).briefingChanges;
+    a.mergeMeta(prep.chain, { briefingChanges: { ...now, project: "old", after: now.after + 100 } });
+    await writer.remember(preference, { kind: "preference" });
+    const heard = changesOf(await reader.send("ok"));
+    assert.ok(heard.includes(preference) && !heard.includes(rule), heard);
+    assert.equal(a.metaOf(prep.chain, ["briefingChanges"]).briefingChanges.project, prep.project);
+  }));
+
+test("an older window with a pinned briefing starts its own change list on upgrade", () =>
+  world({}, async w => {
+    const reader = w.session("reader");
+    const { prep } = await reader.send("hello");
+    const a = w.svc.archive;
+    const { briefingSeat } = a.metaOf(prep.chain, ["briefingSeat"]);
+    const window = Object.keys(briefingSeat)[0];
+    const old = { ...briefingSeat[window], text: "Earlier project briefing" };
+    a.mergeMeta(prep.chain, { briefingSeat: { [window]: old } });
+    const writer = w.session("writer");
+    await writer.remember(rule, { kind: "rule" });
+    const first = await reader.send("yes");
+    assert.equal(first.prep.briefingInForce, old.text);
+    assert.equal(changesOf(first), "");
+    await writer.remember(preference, { kind: "preference" });
+    const next = await reader.send("go on");
+    assert.ok(changesOf(next).includes(preference));
+    assert.ok(!changesOf(next).includes(rule));
+  }));
+
+test("a change that matches recall is sent and counted once in the agent's request", () =>
+  world({}, async w => {
+    const reader = w.session("reader", { memoryChannel: "prompt" });
+    const { prep } = await reader.send("hello");
+    const { item } = await w.session("writer").remember(rule, { kind: "rule" });
+    const turn = await reader.send("What about the cerulean smoke test?");
+    assert.ok(newest(turn).includes(rule));
+    const context = agentContext({ format: "anthropic", body: turn.r.body, graph: false });
+    const changes = turn.prep.agentMemory.changes([], [], prep.agentMemory.cursor);
+    const blocks = promptFor(context, () => true, false, changes.turn);
+    assert.ok(changes.text.includes(rule));
+    assert.ok(!blocks.some(b => b.text.includes(rule)));
+    changes.record();
+    const log = w.svc.archive.injections.forRequest(turn.requestId);
+    assert.deepEqual(log.filter((/** @type {any} */ e) => e.ids.includes(item.id)).map((/** @type {any} */ e) => e.kind), ["changes"]);
+    assert.equal(turn.prep.injected, 0);
+  }));
+
+test("an explicit question recalls a change that does not fit this turn's allowance", () =>
+  world({}, async w => {
+    const reader = w.session("reader", { memoryChannel: "prompt" });
+    const { prep } = await reader.send("hello");
+    for (let i = 0; i < 14; i++) w.svc.archive.items.add({ projectId: prep.project, kind: "rule", origin: "person", status: "confirmed", text: `Check region ${i} against the archive. ` + "Always compare all receipts. ".repeat(5) });
+    const answer = "VermilionAster runs the onboarding queue synchronizer every forty seconds.";
+    const { item } = await w.session("writer").remember(answer, { kind: "rule" });
+    const turn = await reader.send("When does VermilionAster run the onboarding queue synchronizer?");
+    const changes = turn.prep.agentMemory.changes([], [], prep.agentMemory.cursor);
+    assert.ok(!changes.text.includes(answer));
+    assert.ok(newest(turn).includes(answer));
+    assert.ok(changes.said.includes(item.id));
+  }));
+
+test("a fixed agent briefing replays corrections in bounded batches without repeating their replacements", () =>
+  world({}, async w => {
+    const reader = w.session("reader", { memoryChannel: "prompt" });
+    const writer = await w.session("writer").send("hello");
+    for (let i = 0; i < 18; i++) w.svc.archive.items.add({ projectId: writer.prep.project, kind: ["rule", "decision", "preference"][i % 3], origin: "person", status: "confirmed", text: `Precise entry ${i} ` + "sample ".repeat(13) });
+    const { prep } = await reader.send("hello");
+    const { ids, cursor } = prep.agentMemory;
+    assert.ok(ids.length > 10);
+    for (const id of ids) await w.svc.brain.correct(id, { text: `Corrected entry ${id} ` + "after ".repeat(27), by: "person", chainId: writer.prep.chain, turnId: writer.prep.turn, reason: "user corrected" });
+    await reader.send("ok");
+    /** @type {string[]} */
+    let prior = [];
+    let heard = "";
+    for (let i = 0; i <= ids.length; i++) {
+      const next = await reader.send("yes " + i);
+      const block = next.prep.agentMemory.changes(prior, ids, cursor);
+      prior = block.said;
+      if (!block.text) break;
+      assert.ok(estimateTokens(block.text) <= 300);
+      assert.ok((block.text.match(/Memory correction/g) || []).length <= 10);
+      heard += block.text;
+    }
+    for (const id of ids) assert.equal(heard.split(`Corrected entry ${id} `).length - 1, 1, id);
+    assert.ok(w.svc.archive.metaOf(prep.chain, ["briefingChanges"]).briefingChanges.retired.length <= ids.length);
+  }));
+
+test("a project move clears the old change cursor and only brings later changes from the destination", () =>
+  world({}, async w => {
+    const { prep } = await w.session("reader").send("hello");
+    await w.session("writer").remember(rule, { kind: "rule" });
+    const dest = { cwd: "/another" };
+    const writer = w.session("other", dest);
+    const here = await writer.send("hello");
+    const a = w.svc.archive;
+    assert.equal(a.moveChain(prep.chain, here.prep.project, dest).to, here.prep.project);
+    assert.ok(!a.metaOf(prep.chain, ["briefingCursor"]).briefingCursor);
+    const moved = w.session("moved", dest);
+    const options = { headers: { "x-filament-chain": prep.chain } };
+    const first = await moved.send("continue", options);
+    assert.equal(first.prep.chain, prep.chain);
+    assert.equal(changesOf(first), "");
+    await writer.remember(preference, { kind: "preference" });
+    const received = changesOf(await moved.send("yes", options));
+    assert.ok(received.includes(preference) && !received.includes(rule));
+    assert.equal(a.metaOf(prep.chain, ["briefingCursor"]).briefingCursor.project, here.prep.project);
+  }));
 
 test("a new project rule reaches an open chat once, even on a greeting, and joins the next briefing", () =>
   world({}, async w => {

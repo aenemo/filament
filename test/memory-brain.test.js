@@ -798,6 +798,10 @@ test("a worker gets the repository reading at launch on its brief, stable across
     assert.match(opening, /abcd222/);
     assert.equal(await fork([{ role: "assistant", content: "Read." }, { role: "user", content: "More." }]), opening);
     assert.deepEqual(archive.blocksFor(prep.chain), before);
+    archive.setBriefing(prep.chain, prep.briefingInForce + "\nPrevious format with embedded branch information");
+    archive.mergeMeta(prep.chain, { briefingIdentity: undefined });
+    assert.doesNotMatch(await run("sa_legacy"), /abcd222/);
+    assert.match(await run("sa_1"), /abcd111/, "a worker keeps its own opening while the parent changes");
   });
 });
 

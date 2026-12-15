@@ -2923,8 +2923,12 @@ export class CodexBridge extends TurnBridge {
     const mcpNote = context && conv.mcpHeard ? mcpChangeNote(conv.mcpHeard, conv.chatServers || [], [], () => "its tools") : null;
     const changes = memoryChanges(context, conv.given, standing, update);
     const authored = authoredPrompt("codex", context);
-    const recall = [...(changes?.blocks || []), ...promptFor(context, has, seeded), ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : []), ...(authored?.block ? [authored.block] : [])];
-    const kept = notHeldIn(recall, carry.flatMap((/** @type {any} */ it) => (Array.isArray(it?.content) ? it.content : []).map((/** @type {any} */ p) => String(p?.text ?? ""))).join("\n\n"));
+    const historyText = carry.flatMap((/** @type {any} */ it) => (Array.isArray(it?.content) ? it.content : []).map((/** @type {any} */ p) => String(p?.text ?? ""))).join("\n\n");
+    const promptBlocks = (withChanges = true) => notHeldIn([
+      ...(withChanges ? changes?.blocks || [] : []), ...promptFor(context, has, seeded, withChanges ? changes?.turn : undefined),
+      ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : []), ...(authored?.block ? [authored.block] : []),
+    ], historyText);
+    let kept = promptBlocks();
     for (const id of kept.held) notes.push(`codex: what the ${id} block says came with the thread's ${seeded ? "seed" : "catch-up"} — not said again with its prompt`);
     let promptText = authored?.person ?? String(last.text || "Continue.");
     const beside = besidePrompt(update, kept.blocks);
@@ -2969,7 +2973,9 @@ export class CodexBridge extends TurnBridge {
       } catch (/** @type {any} */ e) {
         if (signal?.aborted) throw e;
         if (authored?.block) throw new Error("Codex refused Filament's message. The turn did not start.", { cause: e });
-        promptText = ahead(update?.text || "", withPromptBlocks(promptText, kept.blocks.filter(b => b.id !== "changes")));
+        kept = promptBlocks(false);
+        promptText = ahead(update?.text || "", withPromptBlocks(promptText, kept.blocks));
+        context?.memory?.recordRecall?.();
         notes.push(`codex: Filament's context went in the prompt (Codex refused it as a developer item: ${String(e.message).slice(0, 120)})`);
       }
     const given = givenRecord({ opened: opened ? opening : null, update, recall: kept.blocks, held: kept.held });
@@ -3032,8 +3038,12 @@ export class CodexBridge extends TurnBridge {
       againSaid = true;
       const text = besideAgain(contextUpdate(state, standing), kept.blocks);
       if (!text) return;
+      const window = state.said;
       proc.request("thread/inject_items", { threadId, items: [developerItem(text)] }, 0, signal).then(
-        () => notes.push("codex: Codex compacted the thread before its model read Filament's context for this message: said again in the turn, for its next step"),
+        () => {
+          if (state.said === window && !state.changes && kept.blocks.some(b => b.id === "changes")) changes?.replayed();
+          notes.push("codex: Codex compacted the thread before its model read Filament's context for this message: said again in the turn, for its next step");
+        },
         (/** @type {any} */ e) => {
           if (signal?.aborted) return;
           if (mcpNote) conv.mcpHeard = mcpWas;

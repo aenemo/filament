@@ -48,12 +48,12 @@ const world = (name) => {
   // Learned once, unconfirmed: recall finds it for a task that names its words; the dossier never shows it.
   archive.items.add({ projectId: pid, kind: "fact", text: "The flaky archive test passes once the lint cache is cleared first.", importance: 0.7 });
   /**
-   * @param {{ briefingTokens?: number, newest?: string, repoState?: any, cwd?: string, store?: any, legacyBriefing?: boolean }} [o]  the signals are read from `newest`
+   * @param {{ briefingTokens?: number, newest?: string, repoState?: any, cwd?: string, projectName?: string, store?: any, legacyBriefing?: boolean }} [o]  the signals are read from `newest`
    */
-  const brief = ({ briefingTokens = 1200, newest = "hello", repoState = null, cwd = HOME, store = undefined, legacyBriefing = false } = {}) =>
+  const brief = ({ briefingTokens = 1200, newest = "hello", repoState = null, cwd = HOME, projectName = "app", store = undefined, legacyBriefing = false } = {}) =>
     new MemoryBrain({ archive, getConfig: () => ({ enabled: true, autopilot: { briefingTokens } }), repoState, store }).buildBriefing({
       chain: archive.getChain(me.id),
-      sit: { legacyBriefing, project: { id: pid, name: "app", cwd }, newest, key: `${name}-k0` },
+      sit: { legacyBriefing, project: { id: pid, name: projectName, cwd }, newest, key: `${name}-k0` },
       signals: signalsOf(newest),
     });
   return { archive, me, pid, release: `i${release.id}`, brief };
@@ -69,6 +69,8 @@ test("standing identity covers candidates before the task, room and display sele
   const tight = await w.brief({ briefingTokens: 600 });
   assert.notDeepEqual(first.ids, tight.ids);
   assert.equal(new Set([first, other, again, tight].map(b => b.identity)).size, 1);
+  assert.notEqual((await w.brief({ projectName: "renamed" })).identity, first.identity);
+  assert.notEqual((await w.brief({ cwd: join(HOME, "moved") })).identity, first.identity);
   assert.notEqual((await w.brief({ store: {} })).identity, first.identity, "whether memory tools are named is part of the briefing");
   const item = w.archive.items.add({ projectId: w.pid, kind: "decision", text: "Use a durable ledger.", status: "confirmed" });
   const changed = await w.brief();

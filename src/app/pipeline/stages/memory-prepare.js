@@ -190,6 +190,17 @@ export async function memoryPrepare(ctx, { config, memory, destination, agentPro
         // rest of the request's anatomy (`rec.view.composition`), so a record says what its context was made of.
         composition: prep.composition || undefined,
       };
+      // Only the agent's session knows which recall lines its accepted change block carries instead.
+      if (prep.agentMemory) {
+        const prepared = prep;
+        let from = prepared.notes.length;
+        prepared.agentMemory.updated = () => {
+          rec.memory.injected = prepared.injected || 0;
+          rec.memory.tokens = prepared.tokens || 0;
+          for (const note of prepared.notes.slice(from)) (rec.priorChanges ||= []).push(note);
+          from = prepared.notes.length;
+        };
+      }
       // A harness session's turn: the number the session gave it rides its head, as the page that sent it numbered it
       // itself, and another tab's turn may have taken that number first.
       if (pre?.api === "session" && prep.turnN && !ctx.res.headersSent) ctx.res.setHeader("x-filament-turn", String(prep.turnN));

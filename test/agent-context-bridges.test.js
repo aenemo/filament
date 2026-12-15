@@ -100,6 +100,13 @@ function prepared(text, { briefing = "B1", goal = null, graph = false, history =
 }
 
 const newRule = "Always archive the blue receipts before launch.";
+
+/** @param {any} w @param {string} project */
+const decisions = (w, project) => {
+  for (let i = 0; i < 10; i++) w.svc.archive.items.add({ projectId: project, kind: "decision", origin: "person", status: "confirmed", text: `Permit cyan run ${i} for preview.` });
+};
+/** @param {string} text */
+const countDecisions = text => (text.match(/Permit cyan run/g) || []).length;
 /** @param {any} w @param {string} channel @param {(text: string, o: any) => Promise<any>} run */
 function changesChat(w, channel, run) {
   const y = w.session("reader", { memoryChannel: channel });
@@ -167,6 +174,15 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
     const out = await bridge.run({ upstream: up, modelId: o.model || "fake-a", format: "anthropic", body, conversationId: o.chat || "chat", onEvent: (/** @type {any} */ ev) => events.push(ev), mcpBase: o.mcpBase || MCP_BASE, context, toolsAt: { chain: "ch_1", turn: "t_1", graph, ...(o.at || {}) }, ...(o.reseed ? { reseed: o.reseed } : {}) });
     return { out, events, context };
   }
+
+  test("Claude that compacts before acknowledging a changed rule still gets it in the next context", () =>
+    world({}, async w => {
+      const up = upstream("claude-unheard", { FAKE_ACP_CLAUDE: "1" });
+      const send = changesChat(w, "prompt", (text, o) => turn(up, text, o));
+      for (const text of ["first", "~compact", "again", "done"]) await send(text);
+      const prompts = lines(join(dir, "claude-unheard-prompts.jsonl")).map(p => p.prompt);
+      assert.deepEqual(prompts.map(t => t.split(newRule).length - 1), [0, 1, 1, 0]);
+    }));
 
   test("Claude hears changed rules once per compaction while its opening instructions stand", () =>
     world({}, async w => {
@@ -613,6 +629,21 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
     await editedGoal((text, opts) => turn(up, text, opts), () => lines(join(dir, "goal-acp-prompts.jsonl")).at(-1).prompt);
   });
 
+  test("a bounded agent with no summary starts each renewed briefing at its own section cap", () =>
+    world({}, async w => {
+      const up = upstream("bounded-cap");
+      const reader = w.session("reader", { memoryChannel: "renew" });
+      for (const text of ["hello", "ok", "~compact", "again", "~compact", "done"]) {
+        const { prep } = await reader.send(text);
+        await turn(up, text, { prep });
+        if (text === "hello") decisions(w, prep.project);
+        if (text === "~compact") prep.agentMemory.compacted();
+      }
+      const prompts = lines(join(dir, "bounded-cap-prompts.jsonl")).map(p => p.prompt);
+      assert.deepEqual(prompts.map(countDecisions), [0, 10, 0, 6, 0, 6]);
+      for (const i of [3, 5]) assert.ok(!prompts[i].includes('<filament-memory kind="changes">'));
+    }));
+
   test("a bounded prompt history hears a rule once between compactions, then in each renewed briefing", () =>
     world({}, async w => {
       const up = upstream("bounded-changes");
@@ -716,7 +747,8 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
   const heard = (id, method) => lines(join(dir, `${id}.jsonl`)).filter((m) => m.method === method);
   /** @param {any} up @param {string} text @param {any} [o] @param {boolean} [graph] */
   async function turn(up, text, o = {}, graph = false) {
-    const { body, context } = prepared(text, o);
+    const { body, context: preparedContext } = prepared(text, o);
+    const context = o.context || preparedContext;
     if (o.authored) context.authored = o.authored;
     /** @type {any[]} */
     const events = [];
@@ -731,6 +763,66 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
   const seeds = (id) => heard(id, "thread/inject_items").filter((m) => m.params.items.some((/** @type {any} */ i) => i.role !== "developer"));
   /** A prompt's recall, as it goes beside the prompt. */
   const BESIDE = `${PROMPT_HEAD}\n\n${RECALL}`;
+
+  test("Codex uses the briefing of its newest open after each compaction, including its section cap", () =>
+    world({}, async w => {
+      const up = upstream("cx-cap");
+      const reader = w.session("reader", { memoryChannel: "developer" });
+      const counts = [];
+      for (const text of ["hello", "ok", "~compact", "again", "resume", "~compact", "more", "resume", "~compact", "done"]) {
+        if (text === "resume") bridge.letGo(up.id);
+        const { prep } = await reader.send(text);
+        await turn(up, text, { prep });
+        if (text === "hello") decisions(w, prep.project);
+        if (text === "~compact") w.svc.archive.addCompaction(prep.chain, { fromTurn: 1, toTurn: prep.turnN, summaryText: "the archive", kind: "client", method: "summary" });
+        counts.push(countDecisions(beside(up.id)));
+      }
+      assert.deepEqual(heard(up.id, "thread/resume").map(m => countDecisions(m.params.developerInstructions)), [6, 6]);
+      assert.deepEqual(counts, [0, 10, 0, 10, 0, 0, 0, 0, 0, 0]);
+    }));
+
+  test("Codex counts an accepted early replay of changes once", () =>
+    world({}, async w => {
+      const up = upstream("cx-early-changes");
+      const send = changesChat(w, "developer", (text, o) => turn(up, text, o));
+      await send("first");
+      await send("~compact");
+      const again = () => besideAgainIn(join(dir, `${up.id}.jsonl`));
+      await until(() => again().length === 1, "the replay");
+      assert.ok(again()[0].includes(newRule));
+      await send("next");
+      assert.ok(!beside(up.id).includes(newRule));
+    }));
+
+  test("Codex keeps a refused change due without copying it into the person's prompt", () =>
+    world({}, async w => {
+      const up = upstream("cx-refused-changes", { FAKE_CODEX_INJECT_FAIL: "1" });
+      const send = changesChat(w, "developer", (text, o) => turn(up, text, o));
+      for (const text of ["first", "second", "third"]) {
+        await send(text);
+        assert.ok(!said(up.id).includes(newRule));
+      }
+      const attempts = heard(up.id, "thread/inject_items").map(m => JSON.stringify(m.params.items).includes(newRule));
+      assert.deepEqual(attempts, [false, true, true]);
+    }));
+
+  test("a refused Codex update still answers an explicit question from recall", () =>
+    world({}, async w => {
+      const up = upstream("cx-refused-recall", { FAKE_CODEX_INJECT_FAIL: "1" });
+      const reader = w.session("reader", { memoryChannel: "developer" });
+      await turn(up, "hello", { prep: (await reader.send("hello")).prep });
+      const { item } = await w.session("writer").remember(newRule, { kind: "rule" });
+      const question = "How should I archive the blue receipts before launch?";
+      const { prep, r, requestId } = await reader.send(question);
+      const context = agentContext({ format: "anthropic", body: r.body, graph: false, briefing: prep.briefingInForce, briefingIdentity: prep.briefingIdentity });
+      context.memory = prep.agentMemory;
+      assert.ok(context.prompt.some(b => b.text.includes(newRule)));
+      await turn(up, question, { context });
+      assert.ok(said(up.id).includes(question));
+      assert.equal(said(up.id).split(newRule).length - 1, 1);
+      assert.ok(!said(up.id).includes("New since the memory briefing:"));
+      assert.ok(w.svc.archive.injections.forRequest(requestId).some((/** @type {any} */ e) => e.kind === "turn" && e.ids.includes(item.id)));
+    }));
 
   test("Codex hears changes beside the prompt until compaction takes the resumed briefing", () =>
     world({}, async w => {

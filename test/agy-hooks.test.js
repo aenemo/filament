@@ -675,6 +675,7 @@ for (const hooks of [true, false]) test(hooks ? "repository status reaches Antig
   const send = async (/** @type {string} */ content) => {
     const res = await shim.post(path + "/turns", { content, stream: false });
     assert.equal(res.status, 200, await res.text());
+    return String(res.headers.get("x-filament-request-id"));
   };
   const count = () => lines(seen).filter(e => e.what === "hook" && e.event === "PreInvocation" && e.text.includes("Where things stand")).length;
   await send("Read the project. " + "words ".repeat(2400));
@@ -689,7 +690,27 @@ for (const hooks of [true, false]) test(hooks ? "repository status reaches Antig
   const scope = memory.scope({ role: "owner", project: projectOf({ cwdHint: cwd }).id });
   await scope.remember(rule, { kind: "rule" });
   await memory.brain.outbox.drain();
-  await send("What about the cerulean smoke test?");
+  const bridge = shim.app.acp;
+  const run = bridge.run;
+  let lost = false;
+  bridge.run = async (/** @type {any} */ request) => {
+    const answer = request.toolsAt.hookAnswer;
+    request.toolsAt.hookAnswer = async (/** @type {string} */ event, /** @type {any} */ payload, /** @type {any} */ hold) => {
+      if (event === "PreInvocation" && !lost) {
+        const missed = await answer(event, payload, { ...hold, sent: Promise.resolve(false) });
+        assert.ok(missed.hookSpecificOutput.additionalContext.includes(rule));
+        lost = true;
+      }
+      return answer(event, payload, hold);
+    };
+    return run.call(bridge, request);
+  };
+  const requestId = await send("What about the cerulean smoke test?");
+  bridge.run = run;
+  assert.ok(lost, "the first hook response did not reach the agent");
+  const record = await shim.record(requestId);
+  assert.equal(record.memory.injected, 0);
+  assert.ok([...(record.changes || []), ...(record.priorChanges || [])].some(line => String(line).includes("1 change since the briefing")));
   await send("Carry on.");
   assert.equal(count(), 1);
   assert.equal(lines(seen).filter(e => e.what === "hook" && e.event === "PreInvocation" && e.text.includes(rule)).length, 1);

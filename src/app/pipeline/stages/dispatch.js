@@ -293,6 +293,7 @@ export const dispatch = (agentTurn) => async (ctx, deps) => {
       return "replied";
     }
     letRunGo();
+    ctx.memory.prep?.agentMemory?.recordRecall?.();
     const attempt = createAttempt(ctx, deps, { candidate: candidates[i], index: i });
     // Its wire API is the planner's to choose: what is remembered of it is the upstream's, or the model's it sends there.
     const first = await attempt(null);

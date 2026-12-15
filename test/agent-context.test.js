@@ -32,6 +32,7 @@ import {
   givenNote,
   givenRecord,
   givenTools,
+  memoryChanges,
   isAgentCommand,
   notHeldIn,
   openedWith,
@@ -51,6 +52,40 @@ import { TASK_CALLS, applyTasks } from "../src/core/task-graph.js";
 import { McpToolServer, serverInstructions } from "../src/http/mcp.js";
 import { limitsKey, toolLimitsAt } from "../src/core/tool-limits.js";
 import { WRITING_REFUSAL } from "../src/adapters/agents/turn-bridge.js";
+
+test("only a delivered invocation in the current agent context acknowledges its memory changes", async () => {
+  const state = contextState();
+  const cursor = { project: "p", epoch: "e", after: 12, at: 21 };
+  const standing = [{ id: "briefing", text: "old", seated: true, memoryIds: ["i2"], memoryCursor: cursor }];
+  openedWith(state, standing);
+  const resumed = stateOf(JSON.parse(JSON.stringify(state)));
+  let recorded = 0;
+  /** @type {Array<() => void>} */
+  const marks = [];
+  /** @type {import("../src/adapters/agents/context.js").AgentContext} */
+  const context = { standing, prompt: [], memory: {
+    ids: ["i3"], cursor: { ...cursor, after: 14 },
+    hook: (_text, mark) => marks.push(mark),
+    changes(prior, held, base) {
+      assert.deepEqual(held, ["i2"]);
+      assert.deepEqual(base, cursor);
+      return { text: prior.includes("i3") ? "" : "changed rule", said: ["i3"], record: () => { recorded++; } };
+    }
+  } };
+  const send = () => memoryChanges(context, resumed, standing, null);
+  send();
+  const sent = async (/** @type {boolean} */ ok) => { if (await Promise.resolve(ok)) marks.at(-1)?.(); };
+  await sent(false);
+  send();
+  compacted(resumed);
+  await sent(true);
+  assert.equal(recorded, 0);
+  send();
+  await sent(true);
+  assert.equal(recorded, 1);
+  send();
+  assert.equal(marks.length, 3);
+});
 
 /** A block as memory places it. @param {string} kind @param {string} text */
 const block = (kind, text) => `<filament-memory kind="${kind}">\n${text}\n</filament-memory>`;
