@@ -5,7 +5,7 @@
 import { h, morphChildren } from "../../lib/dom.js";
 import { api, followRun, RUN_GONE } from "../lib/api.js";
 import { routeFor } from "../lib/router.js";
-import { earlierCompactionWords, roundCompactionWords, roundCompactingWords, outputCutWords, windowSourceWords } from "../lib/labels.js";
+import { earlierCompactionWords, rewriteWords, roundCompactionWords, roundCompactingWords, outputCutWords, windowSourceWords } from "../lib/labels.js";
 import { onceAFrame } from "../lib/once-a-frame.js";
 
 /** A token figure the spine's size: 82,000 → "~82k". @param {number} n */
@@ -103,6 +103,8 @@ export function stationsFold() {
       // A coding agent's compaction before its first model call (round 0) stands at the first round's station. What
       // its summary has written so far (`chars`, every few seconds) is the same compaction moving: no row of its own.
       round(e.round || current || 1).bodies.push({ kind: "folding", text: e.own ? `${e.by || "The agent"} is compacting its own context…` : e.together ? "Making room in earlier turns and older rounds…" : e.earlier ? "Making room in earlier turns…" : e.method === "fold" ? roundCompactingWords(e).slice(2) : "Compacting the oldest rounds into a summary to stay inside the window…" });
+    } else if (e.type === "thinking-refusal" || e.type === "prompt-rewrite") {
+      round(e.round || current || 1).bodies.push({ kind: "rewrite", text: rewriteWords(e) });
     } else if (e.type === "compaction") {
       // The window edge: what left the live context (the run log keeps every round), a stand-down, a refused round.
       // Only a fold counts in the metrics' compactions: not a Compact that folded nothing, or an agent's that failed.

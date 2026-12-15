@@ -122,6 +122,7 @@ export function createInternalCall({ config, log, selfBase = () => selfAddress(c
       const within = await withinFrontDoor(onDelta ? { ...body, stream: true } : body, Number(config().server?.maxBodyBytes) || 0);
       // The messages as they were when the text was made: the caller's array may move on while the call is on its way.
       const shared = !within.notes.length && Array.isArray(body?.messages) ? weights : null;
+      if (inspectPrompt?.prepare) inspectPrompt.trimmed = !!within.notes.length;
       if (forkSettings && within.notes.length) throw new Error("The fork exceeds the request size limit. Shorten the question or attachments.");
       if (reservedUpstream || shared || forkSettings || inspectPrompt || onStanding) sending.set(callId, { reservedUpstream, forkSettings, inspectPrompt, onStanding, messages: shared ? body.messages.slice() : [], weights: shared });
       const r = await loopbackPost(`${selfBase()}/v1/messages`, {

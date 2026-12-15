@@ -1,0 +1,334 @@
+// @ts-check
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import * as labels from "../src/ui/harness/lib/labels.js";
+import { bindingRefusal } from "../src/app/agent/bindings.js";
+import { requestHistory } from "../src/app/agent/request-history.js";
+import { invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+
+const refusal = (at, why = "") => ({ status: 400, json: { type: "error", error: { type: "invalid_request_error",
+  message: `messages.${at}.content.0: Invalid \`signature\` in \`thinking\` block. The block is bound to a different conversation. ${why}` } } });
+const thinkingAt = messages => messages.flatMap((m, i) => m.content?.some?.(b => b.type === "thinking" || b.type === "redacted_thinking") ? [i] : []);
+const parent = chat => chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf);
+async function notices(chat, id, round = 1) {
+  const r = await chat.app.api("/api/runs/" + id + "/events?limit=500");
+  assert.equal(r.status, 200);
+  return labels.alignEvents((await r.json()).events).byRound.get(round)?.rewrites || [];
+}
+const step = messages => signed(messages, messages.length % 4 === 1 ? use("read" + messages.length) : text());
+
+test("only verified addresses and known provider diagnostics survive a refusal", () => {
+  const messages = [{}, { role: "assistant", content: [{ type: "redacted_thinking" }] }, {},
+    { role: "assistant", content: [{ type: "thinking" }] }];
+  const parse = (message, changes = /** @type {any[]} */ ([])) => bindingRefusal(message + " SENTINEL", messages, changes);
+  const why = "messages.3.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. ";
+  const issue = parse(why + "The tools list and the earlier messages both differ.");
+  assert.equal(issue?.from, 0);
+  assert.equal(issue?.changed, "tools");
+  assert.match(issue?.reason || "", /tools list and the earlier messages both differ/);
+  assert.doesNotMatch(JSON.stringify(issue), /SENTINEL/);
+  assert.equal(parse(why + "Missing earlier content, starting at messages.2.content.0.")?.from, 2);
+  assert.equal(parse(why + "The system prompt differs.")?.changed, "system");
+  assert.equal(parse(why, [{ at: "messages.1.content.0" }])?.from, 1);
+  assert.equal(parse(why.replace("messages.3", "messages.2"))?.from, 0);
+  assert.equal(parse(why.replace("messages.3", "messages.1"))?.verified, true);
+  assert.equal(parse("an unrelated failure"), null);
+});
+
+test("reversing a rewind or compaction has its own cause", () => {
+  let saved;
+  const archive = { lastPrompt: () => saved, keepPrompt: (_c, _w, data) => { saved = data; } };
+  function check(id, head, rewound) {
+    const watch = requestHistory({ archive, parent: {}, chain: "chat", scope: { head, rewound } });
+    const row = /** @type {any} */ ({ id, upstream: "m", upstreamModel: "test" });
+    const body = { messages: [{ role: "user", content: id }] };
+    watch.sending(body, 0)(row, body, "anthropic", JSON.stringify(body));
+    watch.accepted(id);
+    return row.promptChecks.at(-1).changes[0]?.event;
+  }
+  check("old", 0, 1);
+  assert.equal(check("restored", 0, 0), "undo rewind");
+  assert.equal(check("summary", 2, 0), "compaction");
+  assert.equal(check("whole", 0, 0), "undo compaction");
+});
+
+test("an update with unchanged instructions and tools leaves valid thinking in place", () => wireChat({
+  answer: ({ messages }) => step(messages),
+}, async chat => {
+  await chat.send("one");
+  const pin = chat.archive.getChain(chat.id).meta.loopPrefix;
+  chat.archive.mergeMeta(chat.id, { loopPrefix: { ...pin, build: "earlier build" } });
+  await chat.send("two");
+  assert.deepEqual(thinkingAt(chat.rounds[2].messages), [1]);
+  assert.equal(ticks(chat).at(-2).promptChecks.at(-1).changed, 0);
+  assert.equal((await notices(chat, parent(chat).id)).length, 0);
+  assert.equal(chat.archive.getChain(chat.id).meta.loopPrefix.build, pin.build);
+}));
+
+test("a provider decline on HTTP success cannot replace the accepted request", () => wireChat({
+  answer: ({ messages }, n) => {
+    const r = step(messages);
+    if (n === 3) Object.assign(r.json, { stop_reason: "refusal", content: [text("declined")] });
+    return r;
+  },
+}, async chat => {
+  await chat.send("one");
+  const before = chat.archive.lastPrompt(chat.id, "harness");
+  const r = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: "decline this" } });
+  assert.equal(r.ok, false, await r.text());
+  assert.deepEqual(chat.archive.lastPrompt(chat.id, "harness"), before);
+  await chat.send("next");
+  const check = ticks(chat)[3].promptChecks[0];
+  assert.equal(check.previous, before.id);
+  assert.equal(check.unexplained, 0);
+}));
+
+test("a refusal after tool work explains replacement of that turn on restart", () => wireChat({
+  answer: ({ messages }, n) => {
+    const r = step(messages);
+    if (n === 4) Object.assign(r.json, { stop_reason: "refusal", content: [text("declined")] });
+    return r;
+  },
+}, async chat => {
+  await chat.send("one");
+  const r = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: "decline the follow-up" } });
+  assert.equal(r.ok, false, await r.text());
+  assert.equal(chat.archive.lastPrompt(chat.id, "harness").id, ticks(chat)[2].id);
+  await chat.restart();
+  await chat.send("next");
+  const check = ticks(chat)[0].promptChecks[0];
+  assert.equal(check.unexplained, 0, JSON.stringify(check.changes));
+  assert.ok(check.changes.some(c => c.event === "declined"));
+}));
+
+test("a missing signature in the active turn is unexplained even with thinking history off", () => {
+  const watch = requestHistory({ parent: {}, scope: { head: 0, keep: false } });
+  const send = (id, content) => {
+    const row = /** @type {any} */ ({ id, upstream: "m", upstreamModel: "test" });
+    const body = { messages: [{ role: "user", content: "go" }, { role: "assistant", content }] };
+    watch.sending(body, 0)(row, body, "anthropic", JSON.stringify(body));
+    watch.accepted(id);
+    return row.promptChecks[0];
+  };
+  const block = { type: "thinking", thinking: "thought", signature: "a" };
+  send("one", [block, text()]);
+  assert.equal(send("two", [text()]).unexplained, 1);
+  const messages = [{ role: "user", content: "go" }, { role: "assistant", content: [block] }];
+  send("three", messages[1].content);
+  assert.equal(watch.omit(messages, 1, "refusal"), 1);
+  assert.equal(send("four", messages[1].content).changes[0].event, "refusal");
+});
+
+test("a failed alternate provider cannot strip signatures from a succeeding attempt", () => {
+  const history = requestHistory({ parent: {} });
+  const body = { messages: [{ role: "user", content: "go" }, { role: "assistant", content: [{ type: "thinking", signature: "held" }, text()] }] };
+  const first = history.sending(body);
+  first({ id: "a", upstream: "one", upstreamModel: "test" }, body, "anthropic", JSON.stringify(body));
+  history.accepted("a");
+  const next = history.sending(body);
+  const run = provider => {
+    const send = next.prepare?.(body, provider, "test", false);
+    next({ id: "b", upstream: provider, upstreamModel: "test" }, send, "anthropic", JSON.stringify(send));
+    return thinkingAt(send.messages);
+  };
+  assert.deepEqual(run("two"), []);
+  assert.deepEqual(run("one"), [1]);
+  assert.deepEqual(history.accepted("b"), []);
+  assert.deepEqual(thinkingAt(body.messages), [1]);
+});
+
+for (const damage of ["missing", "unreadable"]) test("an existing chat reports a lost request fingerprint once when " + damage, () => wireChat({
+  answer: ({ messages }) => step(messages),
+}, async chat => {
+  await chat.send("one");
+  const { db } = chat.archive;
+  if (damage === "missing") db.prepare("DELETE FROM last_prompts WHERE chain_id = ?").run(chat.id);
+  else db.prepare("UPDATE last_prompts SET fingerprint = ? WHERE chain_id = ?").run(Buffer.from("broken"), chat.id);
+  await chat.restart();
+  const second = await chat.send("two");
+  assert.deepEqual(thinkingAt(second.messages), [5]);
+  const [row] = await notices(chat, parent(chat).id);
+  assert.equal(row.event, "history missing");
+  assert.equal(row.removed, 1);
+  await chat.restart();
+  const third = await chat.send("three");
+  assert.deepEqual(thinkingAt(third.messages), [5, 9]);
+  assert.equal((await notices(chat, parent(chat).id)).length, 0);
+}));
+
+test("a missing opening retires only the signatures after its address, once", () => wireChat({
+  answer: ({ messages }) => step(messages),
+}, async chat => {
+  for (const words of ["one", "two", "three"]) await chat.send(words);
+  const lost = chat.archive.getTurns(chat.id)[1];
+  chat.archive.mergeTurnMeta(lost.id, { opening: { v: 1, memory: "0".repeat(64) } });
+  const fourth = await chat.send("four");
+  assert.deepEqual(thinkingAt(fourth.messages), [1, 13]);
+  const [row] = await notices(chat, parent(chat).id);
+  assert.equal(row.changed, "messages.4");
+  assert.equal(row.removed, 2);
+  assert.match(labels.rewriteWords(row), /restore message 5/);
+  assert.equal(ticks(chat).at(-2).promptChecks.at(-1).unexplained, 0);
+  await chat.restart();
+  const fifth = await chat.send("five");
+  assert.deepEqual(thinkingAt(fifth.messages), [1, 13, 17]);
+  assert.equal((await notices(chat, parent(chat).id)).length, 0);
+}));
+
+test("moving projects retires earlier signatures before sending the new system", () => wireChat({
+  answer: ({ messages }) => step(messages),
+}, async chat => {
+  await chat.send("one");
+  const dest = join(chat.root, "other");
+  mkdirSync(dest);
+  chat.archive.moveChain(chat.id, chat.archive.ensureProject(dest).id);
+  await chat.send("two");
+  assert.deepEqual(thinkingAt(chat.rounds[2].messages), []);
+  const check = ticks(chat).at(-2).promptChecks.at(-1);
+  assert.ok(check.changes.some(c => c.event === "project move"), JSON.stringify(check.changes));
+  assert.equal(check.unexplained, 0);
+}));
+
+test("changing the thinking budget explains the thinking key without invalidating earlier messages", () => wireChat({
+  answer: ({ messages }) => step(messages),
+}, async chat => {
+  await chat.send("one");
+  await chat.send("two", { settingsPatch: { model: { thinking: { budget: 2048 } } }, sendAsIs: true });
+  const check = ticks(chat).at(-2).promptChecks.at(-1);
+  assert.ok(check.changes.some(c => c.event === "effort" && c.at === "thinking"), JSON.stringify(check.changes));
+  assert.deepEqual(thinkingAt(chat.rounds[2].messages), [1]);
+  assert.equal(check.unexplained, 0);
+}));
+
+test("when older media no longer fits, the first trimmed request leaves out affected signatures and the next keeps new ones", () => wireChat({
+  configure: cfg => { cfg.server.maxBodyBytes = 1024 * 1024; },
+  answer: ({ messages }, n) => signed(messages, n === 1 ? use("read", "read", { path: "shot.png" }) : n === 2 ? use("more") : text()),
+}, async chat => {
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  writeFileSync(join(chat.root, "shot.png"), Buffer.concat([png, Buffer.alloc(490_000, 7)]));
+  const pic = { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(620_000) } };
+  const response = await chat.app.house("/v1/messages", { model: "agent/brain-model", max_tokens: 400, messages: [
+    { role: "user", content: [pic, text("read the picture")] },
+  ] }, { "x-filament-cwd": chat.root, "x-session-id": "trim-history" });
+  assert.equal(response.status, 200, await response.text());
+  assert.equal(chat.rounds.length, 3);
+  const [first, trimmed, later] = chat.rounds;
+  assert.equal(first.messages[0].content[0].type, "image");
+  assert.equal(trimmed.messages[0].content[0].type, "text");
+  assert.deepEqual(thinkingAt(trimmed.messages), []);
+  assert.deepEqual(thinkingAt(later.messages), [3]);
+  assert.equal(invalidAt(later.messages), -1);
+  const check = ticks(chat)[1].promptChecks.at(-1);
+  assert.ok(check.changes.some(c => c.at === "messages.0.content.0" && c.event === "media"), JSON.stringify(check.changes));
+  assert.equal(check.unexplained, 0);
+  assert.equal(ticks(chat)[2].promptChecks.at(-1).changed, 0);
+}));
+
+test("a rewind explains its new suffix without dropping earlier valid signatures", () => wireChat({
+  answer: ({ messages }) => step(messages),
+}, async chat => {
+  for (const words of ["one", "two", "three"]) await chat.send(words);
+  const rewind = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 3, what: "conversation" } });
+  assert.equal(rewind.status, 200, await rewind.text());
+  const after = await chat.send("a new third turn");
+  const check = ticks(chat).at(-2).promptChecks.at(-1);
+  assert.ok(check.changes.some(c => c.event === "rewind"), JSON.stringify(check.changes));
+  assert.equal(check.unexplained, 0);
+  assert.deepEqual(thinkingAt(after.messages), [1, 5, 9]);
+  assert.equal(invalidAt(after.messages), -1);
+}));
+
+test("leaving thinking out of history is recorded on the next turn", () => wireChat({
+  answer: ({ messages }) => step(messages), settings: { model: { thinking: { keepInHistory: false } } },
+}, async chat => {
+  await chat.send("first");
+  const after = await chat.send("second");
+  const check = ticks(chat).at(-2).promptChecks.at(-1);
+  assert.deepEqual(thinkingAt(after.messages), [5]);
+  assert.ok(check.changes.some(c => c.at === "messages.1.content.0" && c.event === "thinking off"), JSON.stringify(check.changes));
+  assert.equal(check.unexplained, 0);
+  await chat.restart();
+  const next = await chat.send("third", { settingsPatch: { model: { thinking: { keepInHistory: true } } }, sendAsIs: true });
+  assert.deepEqual(thinkingAt(next.messages), [5, 9]);
+  assert.equal(invalidAt(next.messages), -1);
+  assert.equal(ticks(chat).at(-2).promptChecks.at(-1).unexplained, 0);
+}));
+
+test("a late signature refusal keeps valid earlier thinking and persists only the accepted omissions across restart", () => wireChat({
+  answer: ({ messages }, n) => {
+    if (n === 7) return refusal(9, "Earlier content differs, first at messages.4.content.1.");
+    const r = step(messages);
+    if (n === 8) Object.assign(r.json.usage, { cache_creation_input_tokens: 321, cache_read_input_tokens: 987 });
+    return r;
+  },
+}, async chat => {
+  for (const words of ["one", "two", "three", "four"]) await chat.send(words);
+  const { rounds } = chat;
+  assert.equal(rounds.length, 9);
+  assert.deepEqual(thinkingAt(rounds[6].messages), [1, 5, 9]);
+  assert.deepEqual(thinkingAt(rounds[7].messages), [1]);
+  assert.deepEqual(plain(rounds[7].messages[1]), plain(rounds[6].messages[1]));
+  const [entry] = parent(chat).thinkingRefusals;
+  assert.equal(entry.at, "messages.9.content.0");
+  assert.equal(entry.changed, "messages.4.content.1");
+  assert.equal(entry.removed, 2);
+  assert.equal(entry.cacheRead, 987);
+  assert.equal(entry.cacheWrite, 321);
+  assert.equal(entry.writeCost, 0.000321);
+  assert.ok(entry.cost > 0);
+  const id = parent(chat).id;
+  const retry = ticks(chat).at(-2);
+  assert.equal(entry.retry, retry.id);
+  assert.equal(entry.request, ticks(chat).at(-3).id);
+  const check = retry.promptChecks.at(-1);
+  assert.equal(check.unexplained, 0);
+  assert.deepEqual(check.changes.map(c => [c.at, c.event]), [["messages.5.content.0", "refusal"], ["messages.9.content.0", "refusal"]]);
+  assert.equal(ticks(chat).at(-1).promptChecks.at(-1).unexplained, 0);
+  await chat.restart();
+  const rows = await notices(chat, id);
+  assert.equal(rows.length, 1);
+  const line = labels.rewriteWords(rows[0]);
+  assert.match(line, /signature in message 10.*message 5 changed/i);
+  assert.match(line, /321.*written.*\$/);
+  const after = await chat.send("five");
+  assert.equal(rounds.length, 11);
+  assert.deepEqual(after.messages.slice(0, 13).map(plain), rounds[7].messages.map(plain));
+  assert.deepEqual(thinkingAt(after.messages), [1, 13, 17]);
+  assert.equal(invalidAt(after.messages), -1);
+  assert.equal(ticks(chat).at(-1).promptChecks.at(-1).changed, 0);
+}));
+
+test("a second refusal ends the turn, reports both attempts and cannot replace the accepted prompt", () => wireChat({
+  answer: ({ messages }, n) => n <= 4 ? step(messages) : refusal(n === 5 ? 5 : 1),
+}, async chat => {
+  await chat.send("one");
+  await chat.send("two");
+  const baseline = chat.archive.lastPrompt(chat.id, "harness");
+  const response = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: "three" } });
+  assert.ok(!response.ok, await response.text());
+  assert.equal(chat.rounds.length, 6);
+  assert.deepEqual(parent(chat).thinkingRefusals.map(x => x.at), ["messages.5.content.0", "messages.1.content.0"]);
+  const [notice] = await notices(chat, parent(chat).id);
+  assert.match(labels.rewriteWords(notice), /retry failed/i);
+  assert.deepEqual(chat.archive.lastPrompt(chat.id, "harness"), baseline);
+}));
+
+test("a change of tools in this chat retires earlier signatures before the first send", () => wireChat({ answer: ({ messages }) => step(messages) }, async chat => {
+  await chat.send("start");
+  const now = await chat.send("switch off shell", { settingsPatch: { loop: { tools: { bash: false } } }, sendAsIs: true });
+  assert.deepEqual(thinkingAt(chat.rounds[2].messages), []);
+  assert.deepEqual(thinkingAt(now.messages), [5]);
+  assert.equal(chat.rounds.length, 4);
+  const [notice] = await notices(chat, parent(chat).id);
+  assert.match(labels.rewriteWords(notice), /tools.*1 reasoning block/i);
+  const check = ticks(chat).at(-2).promptChecks.at(-1);
+  assert.ok(check.changes.some(c => c.event === "settings" && c.at.startsWith("tools.")));
+  assert.equal(check.unexplained, 0);
+  assert.equal(ticks(chat).at(-1).promptChecks.at(-1).unexplained, 0);
+  await chat.restart();
+  const after = await chat.send("next");
+  assert.deepEqual(thinkingAt(after.messages), [5, 9]);
+  assert.equal(invalidAt(after.messages), -1);
+}));

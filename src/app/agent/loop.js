@@ -74,6 +74,8 @@ import { readOnlyPowerShell } from "../../adapters/tools/read-only-powershell.js
 import { isWebTool } from "../../adapters/tools/web-hands.js";
 import { isMcpTool } from "../../adapters/tools/mcp-client.js";
 import { MCP_DOOR, unwrapDoor } from "../../core/mcp-door.js";
+import { bindingRefusal, unbindThinking } from "./bindings.js";
+export { unbindThinking };
 import { offerText } from "../../services/memory/permissions.js";
 import { RETRY_TRIES, causeOf, withRetries } from "../../core/retry.js";
 import { isFinal } from "../../core/provider-cause.js";
@@ -218,6 +220,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  *   system prompt, the tools, the reply's room and the thinking), read as each round begins: a switch the turn takes
  *   reaches the next round. Where none is given, `model`, `system`, `tools`, `maxTokens` and `thinking` are every round's
  * @property {readonly any[]} [availableTools]  current capabilities when the wire retains an earlier description
+ * @property {ReturnType<typeof import("./request-history.js").requestHistory>} [promptHistory]
  * @property {(name: string) => boolean} [changedTool]  a declared connector name that now identifies a different tool
  * @property {(() => SwitchTaken | null) | null} [takeSwitch]  at each round's start, before the profile is read: takes a
  *   change of the chat's model or effort the person chose to take while the turn runs, moving the profile, and says what
@@ -266,7 +269,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  *   none), and `reattach` writes what comes back after a fold's summary (HarnessV3-AtHome AH-D9 b): the
  *   files, read from the loop's folder under the session's rules and redaction and within `room` tokens (half of what
  *   the fold freed, up to a tenth of the line), the plan, and the task graph while it has open tasks
- * @property {(args: { body: any, turnUser?: number, reservedUpstream?: string | null, weights?: import("../../core/tokens.js").BlockWeights | null, onDelta?: ((d: { kind: "text" | "thinking" | "signature", text: string }) => void) | null, onCall?: ((c: { id: string, name: string, text: string }) => void) | null, signal?: AbortSignal | null, onQueue?: ((q: import("../../services/call-waits.js").QueueNews | null) => void) | null, onMemory?: ((c: import("../../services/call-waits.js").MemoryCall) => void) | null }) => Promise<{ ok: boolean, status: number, json: any, id: string | null, upstream?: string | null, sent?: string, retryAfter?: number | null, shouldRetry?: boolean | null, failedBefore?: import("../../core/failure.js").FailedOn[] }>} call
+ * @property {(args: { body: any, turnUser?: number, round?: number, reservedUpstream?: string | null, weights?: import("../../core/tokens.js").BlockWeights | null, onDelta?: ((d: { kind: "text" | "thinking" | "signature", text: string }) => void) | null, onCall?: ((c: { id: string, name: string, text: string }) => void) | null, signal?: AbortSignal | null, onQueue?: ((q: import("../../services/call-waits.js").QueueNews | null) => void) | null, onMemory?: ((c: import("../../services/call-waits.js").MemoryCall) => void) | null }) => Promise<{ ok: boolean, status: number, json: any, id: string | null, upstream?: string | null, sent?: string, retryAfter?: number | null, shouldRetry?: boolean | null, failedBefore?: import("../../core/failure.js").FailedOn[] }>} call
  *   one model call through Filament's own front door; a failure names its provider and what that provider asks of
  *   another try (internal-call.js), which the round's retries read (retry.js); `onQueue` hears the call wait for a
  *   slot at its provider, and get it (HarnessV3-AtHome AH-F5); `onCall` hears each tool call as the model writes it,
@@ -274,6 +277,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  *   inside the call, which its reply never carries (the owner's of 10-29); `sent`, the model the provider the reply names
  *   was sent; `failedBefore`, the candidates of its route that failed on their provider's word ahead of it
  * @property {(requestId: string | null) => number} costOf  what a finished call cost, from its record
+ * @property {(id: string | null) => any} [rewriteCost]
  * @property {((requestId: string | null) => number | null) | null} [writingOf]  the time a finished call was writing its
  *   reply (ms), from its record (services/daily-usage.js writingMs); null where too short to rate
  * @property {((requestId: string | null) => boolean) | null} [cacheSaidOf]  whether a finished call's usage said its
@@ -978,8 +982,9 @@ async function loopTurn(a, ctl) {
   let workFrom = a.resume ? (a.resume.paused.workFrom ?? baseLen) : baseLen;
   // A failed try's replies' thinking was bound to the earlier turns as the try sent them: where its send made room in
   // them since (`goesOn.moved`), it is left out, as when they give way in the middle of a turn.
+  const retire = (from, event) => a.promptHistory?.omit(convo, from, event) ?? unbindThinking(convo, from);
   if (a.goesOn?.moved) {
-    const unbound = unbindThinking(convo, 0);
+    const unbound = retire(0, "compaction");
     if (unbound) notes.push(`agent: the earlier turns were compacted since the failed try was sent — ${unboundWords(unbound)} of its replies left out`);
   }
   /**
@@ -2127,7 +2132,7 @@ async function loopTurn(a, ctl) {
     convo.splice(workFrom, upTo - workFrom, ...head);
     toldHere.clear();
     // The kept rounds' thinking was bound to the rounds the summary took: it cannot go back (seen live 10-25).
-    const unbound = unbindThinking(convo, workFrom);
+    const unbound = retire(workFrom, "rounds");
     headed = true;
     firstWhole = toRound + 1;
     const after = measureConvo(compactArg);
@@ -2199,10 +2204,11 @@ async function loopTurn(a, ctl) {
     return { keep: ready(most) ? keep : null, earlier };
   };
 
-  const rememberCleared = (c, older, messages) => {
-    if (!c.keepRounds) return;
+  const rememberCleared = (c, older, messages, offset = 0) => {
     messages.forEach((m, i) => {
-      if (m !== older[i]) beforeClear.set(m, beforeClear.get(older[i]) || older[i]);
+      if (m === older[i]) return;
+      a.promptHistory?.edited(offset + i, "cleared");
+      if (c.keepRounds) beforeClear.set(m, beforeClear.get(older[i]) || older[i]);
     });
   };
 
@@ -2223,10 +2229,10 @@ async function loopTurn(a, ctl) {
       },
     });
     if (!cleared) return 0;
-    rememberCleared(c, older, messages);
+    rememberCleared(c, older, messages, start);
     convo.splice(start, older.length, ...messages);
     toldHere.clear();
-    unbindThinking(convo, start + firstChange(older, messages));
+    retire(start + firstChange(older, messages), "cleared");
     return cleared;
   };
   /** @param {any} c */
@@ -2280,7 +2286,7 @@ async function loopTurn(a, ctl) {
     toldHere.clear();
     gaveWay = true;
     // Every reply's thinking was bound to the earlier turns as they were.
-    const unbound = unbindThinking(convo, 0);
+    const unbound = retire(0, "compaction");
     const after = measureConvo(c);
     notes.push(`agent: ${String(got.note || "compaction: the earlier turns gave way").replace(/^compaction: /, "")} — in the middle of this turn${together ? ", alongside its older rounds" : ", whose own steps stay whole"}${unbound ? `, ${unboundWords(unbound)} left out` : ""} (the request ≈${before.toLocaleString()} → ≈${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from there`);
     const rounds = together ? { ...work, together, ...(work.refusal ? { roundsRefusal: work.refusal, roundsBy: work.by } : {}) } : work ? { otherFailure: work } : {};
@@ -3846,7 +3852,7 @@ async function loopTurn(a, ctl) {
     // model's cache as sent.
     if (unbindOwed) {
       unbindOwed = false;
-      const unbound = unbindThinking(convo, 0);
+      const unbound = retire(0, "destination");
       if (unbound) notes.push(`agent: ${unboundWords(unbound)} of the earlier model's left out on the switch: it cannot go to another model`);
     }
     // The hard window, independent of the line branch's guards and measured FRESH — a compaction may have just
@@ -3967,7 +3973,7 @@ async function loopTurn(a, ctl) {
         // A model that takes no tools gets no tools field at all (HarnessV4_Tasks E4): some refuse even an empty one.
         body: { model, max_tokens: cap, ...(think ? { thinking: think } : {}), system, messages: convo, ...(tools.length ? { tools } : {}) },
         weights: sending,
-        turnUser: workFrom - 1,
+        round, turnUser: workFrom - 1,
         reservedUpstream: reserved?.upstream ?? (switchingNotes.length ? took?.to.upstream : null),
         signal: cut,
         onQueue,
@@ -4136,11 +4142,12 @@ async function loopTurn(a, ctl) {
       // its model refuses. No model's abilities are guessed: the provider's refusal of this request is the evidence.
       // A size refusal is the overflow door's.
       // An unacknowledged switch note must arrive whole. Keep its pictures with it on refusal.
-      if (thinking === "" && text === "" && IMAGE_REFUSALS.has(Number(r.status)) && !detectOverflow(failure) && !reserved?.pictures && !switchingNotes.some((m) => m.images?.length)) {
+      if (thinking === "" && text === "" && IMAGE_REFUSALS.has(Number(r.status)) && !detectOverflow(failure) && !bindingRefusal(String(failure), convo) && !reserved?.pictures && !switchingNotes.some((m) => m.images?.length)) {
         const line = `[the image was not sent: the provider refused the request with it: "${String(failure).slice(0, 200)}"]`;
         const was = convo.slice();
         const { n: withdrawn, sent } = withdrawImages(convo, line);
-        unbindThinking(convo, firstChange(was, convo));
+        was.forEach((m, i) => { if (m !== convo[i]) a.promptHistory?.edited(i, "media"); });
+        retire(firstChange(was, convo), "media");
         if (withdrawn) {
           imagesRefused = line;
           refusedSaid = String(failure).slice(0, 200);
@@ -4166,7 +4173,7 @@ async function loopTurn(a, ctl) {
           rememberCleared(a.compact, was, cleared.messages);
           convo.splice(0, convo.length, ...cleared.messages);
           toldHere.clear();
-          unbindThinking(convo, firstChange(was, convo));
+          retire(firstChange(was, convo), "cleared");
         }
         // The provider rejected a request our estimate allowed. Check the new size after history
         // gives way so the one retry can keep this turn whole without paying for another summary.
@@ -4188,18 +4195,30 @@ async function loopTurn(a, ctl) {
         const ended = await sendAgain();
         if (ended) return ended;
       }
-      // A thinking block the provider says is bound to another conversation (seen live 10-25: "Invalid `signature` in
-      // `thinking` block. The block is bound to a different conversation"): something before it changed since it was
-      // made, by a way the loop does not know of. Nothing streamed: the conversation's thinking blocks leave — the
-      // provider's own advice — and the round is sent once more.
-      if (!unboundRetried && thinking === "" && text === "" && (!r.ok || !j) && STALE_THINKING.test(String(failure))) {
-        unboundRetried = true;
-        const n = unbindThinking(convo, 0);
+      // The refusal can name both the invalid block and the earlier change that invalidated it.
+      const rejected = () => !r.ok || !j ? (a.promptHistory ? a.promptHistory.refusal(String(failure), convo) : bindingRefusal(String(failure), convo)) : null;
+      const issue = rejected();
+      if (issue) {
+        const retry = !unboundRetried && !thinking && !text;
+        const n = retry ? retire(issue.from, "refusal") : 0;
+        const entry = { ...issue, request: r.id, round, removed: n };
+        a.promptHistory?.recordRefusal(entry);
         if (n) {
-          notes.push(`agent: round ${round} was refused for a thinking block bound to an earlier form of the conversation (${String(failure).slice(0, 120)}) — retrying once without its ${unboundWords(n)}`);
+          unboundRetried = true;
+          notes.push(`agent: round ${round} was refused for a thinking block bound to an earlier form of the conversation (${issue.at || "unknown position"}: Invalid \`signature\` in \`thinking\` block) — retrying once without its ${unboundWords(n)}`);
           const ended = await sendAgain();
-          if (ended) return ended;
+          if (ended) {
+            emit({ type: "thinking-refusal", ...entry });
+            return ended;
+          }
+          if (r.ok && Array.isArray(j?.content) && !declinedOf(j)) {
+            Object.assign(entry, { retry: r.id }, a.rewriteCost?.(r.id));
+          } else {
+            const again = rejected();
+            if (again) a.promptHistory?.recordRefusal({ ...again, request: r.id, round, removed: 0 });
+          }
         }
+        emit({ type: "thinking-refusal", ...entry });
       }
       if (!r.ok || !j || !Array.isArray(j.content))
         // The tries it took, and a Retry-After it did not wait out, are said with the provider's words (AH-F4), and
@@ -4642,32 +4661,8 @@ function withdrawImages(convo, line) {
   }
   return { n, sent };
 }
-/** The provider's words for a thinking block whose earlier conversation changed since it was made. */
-const STALE_THINKING = /bound to a different conversation|Invalid `signature` in `thinking` block/i;
 /** "3 thinking blocks". @param {number} n */
 export const unboundWords = (n) => `${n} thinking block${n === 1 ? "" : "s"}`;
-/**
- * The thinking blocks a rewrite left unable to go back: a provider binds each to the conversation before it as it was
- * when the block was made (seen live 10-25, a sub-agent's round after its fold: "The block is bound to a different
- * conversation"). Every one in a reply from `from` on leaves — where the loop changed what comes before it: a fold, the
- * earlier turns given way, results cleared, an image withdrawn, a look tidied. Message by message, so nothing shared
- * with the turn's record is changed in place; a reply that held only thinking keeps a line, as stripThinking's do.
- * @param {any[]} convo  changed in place @param {number} from  the first message the rewrite changed; -1 for none
- * @returns {number}  how many left
- */
-export function unbindThinking(convo, from) {
-  if (from < 0) return 0;
-  let n = 0;
-  for (let i = from; i < convo.length; i++) {
-    const m = convo[i];
-    if (m?.role !== "assistant" || !Array.isArray(m.content)) continue;
-    const content = m.content.filter((/** @type {any} */ b) => b?.type !== "thinking" && b?.type !== "redacted_thinking");
-    if (content.length === m.content.length) continue;
-    n += m.content.length - content.length;
-    convo[i] = { ...m, content: content.length ? content : [{ type: "text", text: "(thinking)" }] };
-  }
-  return n;
-}
 /**
  * The first message a rewrite changed — the first that is not the one it was —, -1 where none did; past the shorter
  * one where only the end changed. @param {readonly any[]} before @param {readonly any[]} after

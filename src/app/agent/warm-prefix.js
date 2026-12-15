@@ -71,6 +71,7 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
   const hash = digest(current);
   let event = !prior ? "" : prior.build !== build ? "update" : prior.head !== head ? "compaction"
     : prior.context !== context ? "destination" : prior.choice !== choice ? "settings" : "";
+  const noChange = (event === "settings" || event === "update") && prior.hash === hash;
   let selected = current;
   let note = "";
   if (prior && !event && prior.hash !== hash) {
@@ -91,7 +92,7 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
     ? { choice, build, context, head, hash }
     : note ? { ...prior, told: hash } : prior;
   return {
-    ...selected, note, event, held: selected !== current,
+    ...selected, note, event: noChange ? "" : event, held: selected !== current,
     keep() {
       if (pin === prior || (prior && !prior.unavailable && !event && !note && prior.hash === hash)) return true;
       let saved = pin;

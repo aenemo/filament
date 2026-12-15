@@ -423,7 +423,7 @@ export const billingFor = (model, upstream) => billingOf(model, upstream).billin
  * the row has two by prompt length (`longPrompt`); a sum of several (a turn's calls, a day's) says nothing of each
  * one's length and is priced at the standard card.
  * @param {string} model @param {any} tokens @param {any} [upstreamTable]
- * @param {{ fast?: boolean, flex?: boolean, oneRequest?: boolean }} [opts]
+ * @param {{ fast?: boolean, flex?: boolean, oneRequest?: boolean, writesOnly?: boolean }} [opts]
  */
 export function estimateCost(model, tokens, upstreamTable = null, opts = {}) {
   const prompt = opts.oneRequest ? (tokens.input || 0) + (tokens.cacheRead || 0) + (tokens.cacheWrite || 0) : 0;
@@ -431,12 +431,13 @@ export function estimateCost(model, tokens, upstreamTable = null, opts = {}) {
   if (!p) return null;
   const wrote = tokens.cacheWrite || 0;
   const hour = Math.min(wrote, Math.max(0, Number(tokens.cacheWrite1h) || 0));
+  const writes = (wrote - hour) * (p.cacheWrite || 0) + hour * 2 * (p.input || 0);
+  if (opts.writesOnly) return Math.round(writes) / 1e6;
   const usd =
     ((tokens.input || 0) * (p.input || 0) +
       (tokens.output || 0) * (p.output || 0) +
       (tokens.cacheRead || 0) * (p.cacheRead || 0) +
-      (wrote - hour) * (p.cacheWrite || 0) +
-      hour * 2 * (p.input || 0)) /
+      writes) /
     1e6;
   return Math.round(usd * 1e6) / 1e6;
 }

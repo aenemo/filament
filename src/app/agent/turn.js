@@ -104,6 +104,7 @@ import { headChars } from "../../core/text.js";
 import { cardWaitMs } from "../../core/card-wait.js";
 import { unwatchedClock } from "../../core/call-clock.js";
 import { cacheSaid } from "../../core/cache-facts.js";
+import { estimateCost } from "../../core/pricing.js";
 import { addSpent, callSpend, callsOf, countCalls, endedOf, pricedSum } from "../../services/memory/outcomes.js";
 import { lookIn } from "../second-look.js";
 import { steerGate, weighAside } from "./steer-fork.js";
@@ -263,7 +264,7 @@ const READER_MAX_CHARS = 200_000;
  * The keys of its chat's meta a turn reads as it starts (`chainMeta`), each read alone: the meta grows with the chat
  * (its helpers' threads, its letters). Its task graph is read where the turn has one.
  */
-const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves", "environment", "instructionsRead", "instructionsTold", "metaParallel", "routine", "loopPrefix"]);
+const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves", "environment", "instructionsRead", "instructionsTold", "metaParallel", "routine", "loopPrefix", "projectChange"]);
 
 /**
  * @typedef {object} AgentTurnArgs
@@ -1578,8 +1579,9 @@ export function createAgentLoopTurn(deps) {
     const promptModel = readModelName(cfg, model).base;
     // One assembly for the loop and the New Task board (agent/system.js, HarnessV3-NewTask NT-D6).
     // The newest compaction the chat stands on: a skill its agent turned on since is held out of the list until a newer one.
+    const rewound = sessionChain && archiveOf?.rewoundOf ? archiveOf.rewoundOf(sessionChain) : [];
     const headNow = () => sessionChain && archiveOf?.getCompactions
-      ? Math.max(0, ...activeCompactions(archiveOf.getCompactions(sessionChain), archiveOf.rewoundOf?.(sessionChain) || []).map(c => Number(c?.id) || 0))
+      ? Math.max(0, ...activeCompactions(archiveOf.getCompactions(sessionChain), rewound).map(c => Number(c?.id) || 0))
       : 0;
     const compactionHead = headNow();
     // The instruction files as the chat's prompt was written with them, since its newest compaction: told as they were,
@@ -1787,7 +1789,15 @@ export function createAgentLoopTurn(deps) {
     const history = requestHistory({
       archive: archiveOf, parent: rec,
       chain: memState?.prep?.turn ? sessionChain : null, worker: !!host,
+      expected: !!(native && chainMeta.loopPrefix),
       window: memState?.sit?.composed ? "harness" : memState?.sit?.window,
+      scope: native ? {
+        turn: memState?.prep?.turn,
+        head: compactionHead, project: chainMeta.projectChange ?? null, rewound: rewound.length,
+        rewind: rewound.reduce((last, row) => Math.max(last, row.at), 0),
+        keep: doc?.model?.thinking?.keepInHistory === true,
+        effort: doc?.model?.effort, budget: doc?.model?.thinking?.budget,
+      } : null,
     });
     if (prefix?.event) history.prefixChanged(prefix.event);
     let refreshStanding = false;
@@ -1856,6 +1866,16 @@ export function createAgentLoopTurn(deps) {
     const costOf = (id) => (id && usage.byId.get(id)?.cost) || 0;
     const writingOf = (id) => (id ? writingMs(usage.byId.get(id)) : null);
     const cacheSaidOf = (id) => cacheSaid(id ? usage.byId.get(id)?.tokens : null);
+    const rewriteCost = id => {
+      const r = id && usage.byId.get(id);
+      const t = r?.tokens;
+      if (!t || !cacheSaid(t)) return { cost: r?.cost ?? null };
+      const up = config().upstreams.find(u => u.id === r.upstream);
+      const writeCost = estimateCost(r.upstreamModel || r.model, t, up?.pricing, {
+        oneRequest: true, writesOnly: true, fast: r.speed === "fast", flex: r.speed === "flex",
+      });
+      return { cacheRead: t.cacheRead || 0, cacheWrite: t.cacheWrite || 0, writeCost, cost: r.cost ?? null };
+    };
     // A tick is memory-quiet on the developer's own chain: the parent request already archived, briefed and captured
     // this conversation, so the tick only takes the memory tools (`x-filament-memory: tools`), scoped to that chain. A
     // chat Memory settings leave out has memory leave every tick out too, each naming the chat (memory/brain.js
@@ -1947,7 +1967,7 @@ export function createAgentLoopTurn(deps) {
      */
     const onAsked = host ? (/** @type {import("../../services/call-waits.js").AskedOf} */ of) => registry?.callsGo(host.id, of) : null;
     /** @type {import("./loop.js").LoopArgs["call"]} */
-    const call = async ({ body: b, turnUser: at = -1, reservedUpstream, weights: sending = null, onDelta = null, onCall = null, signal = null, onQueue = null, onMemory = null }) => {
+    const call = async ({ body: b, turnUser: at = -1, round = 1, reservedUpstream, weights: sending = null, onDelta = null, onCall = null, signal = null, onQueue = null, onMemory = null }) => {
       const sentAt = Date.now();
       // The round's own: the turn's profile moves only at a round's start, before the loop reads it (`takeSwitch`), so
       // the one standing now is the one this body was built on.
@@ -1982,7 +2002,7 @@ export function createAgentLoopTurn(deps) {
       } : undefined;
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
       host?.reservation?.verify();
-      const r = await internalCall({ body: b, inspectPrompt: history.sending(b), onStanding, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
+      const r = await internalCall({ body: b, inspectPrompt: history.sending(b, at), onStanding, reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending, headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() }, signal: signal || clientAbort?.signal, onDelta, onCall, onQueue, onMemory, onAsked });
       if (r.id) tickIds.push(r.id);
       // What of the conversation was left out to get the call through the front door, said once on the turn's record.
       for (const n of r.notes || []) if (!(rec.changes ||= []).includes(n)) rec.changes.push(n);
@@ -1992,8 +2012,12 @@ export function createAgentLoopTurn(deps) {
       ownSpend.costs.push(s.usd);
       // A sub-agent's run says what it has spent as it goes: the Team view's cards show it (HarnessV3-Views V3).
       if (host) registry?.spent(host.id, pricedSum(ownSpend.costs));
-      if (r.ok && Array.isArray(r.json?.content)) {
-        history.accepted(r.id);
+      if (r.ok && Array.isArray(r.json?.content) && !declinedOf(r.json)) {
+        for (const row of history.accepted(r.id)) {
+          const entry = { ...row, round, request: r.id, ...rewriteCost(r.id) };
+          (rec.promptRewrites ||= []).push(entry);
+          onEvent({ type: "prompt-rewrite", ...entry });
+        }
         if (prefix) {
           if (!prefix.keep()) (rec.changes ||= []).push("agent: could not save the tool list and instructions for this request.");
           prefix = null;
@@ -2427,7 +2451,7 @@ export function createAgentLoopTurn(deps) {
       read = current.instr?.read ?? null;
       archiveOf.mergeMeta(instrChain, { metaParallel: { head, on: parallel }, ...(read && { instructionsRead: { head, root, texts: read }, instructionsTold: null }) });
       prefix = selectPrefix(current, profile.model, config(), false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, head);
-      if (prefix?.event) history.prefixChanged(prefix.event);
+      if (prefix?.event) history.prefixChanged(prefix.event, head);
       standing = prefix?.system ?? current.standing;
       declaredNames = prefix?.names ?? mcpNames;
       memoryTools = prefix?.memory ?? memoryNow;
@@ -2516,6 +2540,7 @@ export function createAgentLoopTurn(deps) {
           const next = changed?.next ?? profileFor(cfgNow, { model: name, system: profile.system, tools: profile.tools, memoryTools, maxTokens: profile.maxTokens, thinking: profile.thinking, window: sessionWindowFor(cfgNow, name, s.to.window), chatTtl: lifetime(compSettingsNow(), name, cfgNow) });
           // Taken once the server holds it as what the turn runs on: else it is handed again at the next step.
           if (!switching.switched(s.id)) return null;
+          history.effort(next.effort);
           if (changed?.selected) {
             prefix = changed.selected;
             standing = prefix.system;
@@ -2997,6 +3022,8 @@ export function createAgentLoopTurn(deps) {
         costOf,
         writingOf,
         cacheSaidOf,
+        rewriteCost,
+        promptHistory: history,
         runHand: runHandFn,
         delegateRead,
         graph: graphArg,

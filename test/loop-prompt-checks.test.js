@@ -57,7 +57,8 @@ test("a rounds fold cannot explain a changed message before the current opening"
     assert.ok(check.changes.some(c => c.event === "rounds"), JSON.stringify(check.changes));
     const earlier = check.changes.find(c => c.at === "messages.2.content.0");
     assert.ok(earlier, JSON.stringify(check.changes));
-    assert.equal(earlier.event, undefined);
+    assert.equal(earlier.event, "cleared");
+    assert.equal(check.unexplained, 0);
   });
 });
 

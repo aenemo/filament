@@ -183,6 +183,8 @@ describe("through the app: the effort changed while round one's call is out", ()
       await until(() => feed.events.some((e) => e.data?.type === "hello") || null, "the feed to open");
       const { rounds, rec } = await turnChangedMidway(c, "low", "step");
       assert.deepEqual(rounds.map((b) => b.output_config?.effort), ["high", "low"], "the level on the wire, round by round");
+      assert.ok(rec.lastPrompt.changes.some(c => c.at === "output_config.effort" && c.event === "effort"), JSON.stringify(rec.lastPrompt));
+      assert.equal(rec.lastPrompt.unexplained, 0);
       assert.deepEqual(rounds.map((b) => b.model), ["brain-model", "brain-model"], "the same model");
       assert.equal(bare(rounds[1].system), bare(rounds[0].system), "the system prompt as it was");
       assert.equal(bare(rounds[1].tools), bare(rounds[0].tools), "the tools as they were");

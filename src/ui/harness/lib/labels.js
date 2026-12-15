@@ -629,7 +629,7 @@ function createAlignment() {
   const byRound = new Map();
   const roundOf = (e) => (Number.isInteger(e.round) ? e.round : 0);
   const cell = (r) => {
-    if (!byRound.has(r)) byRound.set(r, { round: r, tools: new Map(), order: [], plan: null, graph: null, asks: [], steers: [], snapshots: [], hooks: [], reports: [], marks: [], compactions: [], compacting: null, detaches: [], looks: [], vetoed: 0, learned: 0, visuals: [], writing: new Map(), artifacts: [], envelopes: [], opens: [], envelopeNotes: [], told: [], switches: [] });
+    if (!byRound.has(r)) byRound.set(r, { round: r, tools: new Map(), order: [], plan: null, graph: null, asks: [], steers: [], snapshots: [], hooks: [], reports: [], marks: [], compactions: [], rewrites: [], compacting: null, detaches: [], looks: [], vetoed: 0, learned: 0, visuals: [], writing: new Map(), artifacts: [], envelopes: [], opens: [], envelopeNotes: [], told: [], switches: [] });
     return byRound.get(r);
   };
   /** @type {Map<string, any>} */
@@ -1074,6 +1074,10 @@ function createAlignment() {
         // A summary's progress (`chars`) says it again: the row keeps when it began.
         c.compacting = compactingIn === c && c.compacting && Number(c.compacting.ts) > 0 ? { ...e, ts: c.compacting.ts } : e;
         compactingIn = c;
+        break;
+      case "thinking-refusal":
+      case "prompt-rewrite":
+        c.rewrites.push(e);
         break;
       case "compaction":
         // When it began, where its start was said: the line stands from then (partSpans).
@@ -3557,7 +3561,7 @@ export function keepsRecord(t) {
  */
 export function recordsOnly(c) {
   if (!c || c.vetoed || !(c.order?.length || c.switches?.length)) return false;
-  if ([c.snapshots, c.hooks, c.reports, c.marks, c.detaches, c.looks, c.envelopes, c.opens, c.envelopeNotes, c.told, c.compactions].some((x) => x?.length)) return false;
+  if ([c.snapshots, c.hooks, c.reports, c.marks, c.detaches, c.looks, c.envelopes, c.opens, c.envelopeNotes, c.told, c.compactions, c.rewrites].some((x) => x?.length)) return false;
   if ((c.steers || []).some((/** @type {any} */ s) => s.read)) return false;
   return (c.order || []).every((/** @type {string} */ id) => {
     const t = c.tools?.get(id);
@@ -3868,7 +3872,7 @@ export const switchedWords = (s) => (s.changed.includes("model") || !s.words ? `
 export function roundNotes(cell, live) {
   return !!(cell?.plan?.length || cell?.hooks?.length || cell?.marks?.length || cell?.detaches?.length || cell?.looks?.length || cell?.reports?.length
     || cell?.envelopes?.length || cell?.opens?.length || cell?.envelopeNotes?.length || cell?.told?.length || cell?.switches?.length
-    || cell?.compactions?.length || cell?.vetoed || (cell?.steers || []).some((/** @type {any} */ s) => s.read) || (live && cell?.compacting));
+    || cell?.compactions?.length || cell?.rewrites?.length || cell?.vetoed || (cell?.steers || []).some((/** @type {any} */ s) => s.read) || (live && cell?.compacting));
 }
 
 /**
@@ -4002,4 +4006,41 @@ export function mergedCell(cells) {
       order.push(id);
     }
   return { ...cells.at(-1), round: null, notesRound: cells.at(-1).round, order, tools, planLater: cells.some((c) => c.planLater) };
+}
+
+/** One row in the affected round, with only what the provider reported. @param {any} e */
+export function rewriteWords(e) {
+  const where = at => {
+    const m = /^messages\.(\d+)/.exec(at);
+    if (m) return "message " + (Number(m[1]) + 1);
+    if (/^tools\b/.test(at)) return "the tool list";
+    if (/^system\b/.test(at)) return "the instructions";
+    return "";
+  };
+  const blocks = e.removed + " reasoning block" + (e.removed === 1 ? "" : "s");
+  const part = where(e.changed);
+  let line;
+  if (e.type === "thinking-refusal") {
+    const at = e.verified && where(e.at);
+    line = "The provider rejected a reasoning signature" + (at ? " in " + at : "") + (part ? " after " + part + " changed" : "") + ".";
+    if (!e.retry) return line + (e.removed ? " The retry failed." : " No retry.");
+    line += " Retried without " + blocks + ".";
+  } else {
+    const reason = {
+      settings: "Your settings changed the tools or instructions", destination: "The model or connection changed",
+      update: "Filament updated the tools and instructions", "prefix missing": "Filament couldn’t restore the previous tools or instructions",
+      "archive gap": "Filament couldn’t restore " + (part || "part of the conversation"),
+      "archive restored": "Filament restored " + (part || "part of the conversation"),
+      "history missing": "Filament couldn’t verify which reasoning blocks the previous request kept",
+      media: "An attachment changed" + (part ? " in " + part : ""), "project move": "The chat moved to another project",
+      compaction: "The conversation was compacted", "undo compaction": "The previous conversation was restored",
+      cleared: "Older tool results were cleared", rounds: "Older rounds were compacted",
+    }[e.event];
+    line = (reason || "The request changed") + "." + (e.removed ? " Left out " + blocks + "." : "");
+  }
+  if (Number.isFinite(e.cacheRead)) line += " · " + e.cacheRead.toLocaleString() + " cache tokens read";
+  if (Number.isFinite(e.cacheWrite)) line += " · " + e.cacheWrite.toLocaleString() + " written";
+  if (Number.isFinite(e.writeCost)) line += " (" + fmt.usd(e.writeCost) + " at list price)";
+  if (Number.isFinite(e.cost)) line += " · " + fmt.usd(e.cost) + " for the " + (e.retry ? "retry" : "request");
+  return line;
 }
