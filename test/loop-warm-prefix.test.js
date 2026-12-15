@@ -62,6 +62,29 @@ test("a tool disabled in global defaults stays in the warm description but canno
   });
 });
 
+test("only a switch for the newly available tool releases its deferred description", async () => {
+  let enabled = false;
+  await wireChat({
+    configure: cfg => { cfg.sessions = { ...cfg.sessions, defaults: { loop: { tools: { write: enabled } } } }; },
+    answer: (body, n) => signed(body, n === 1 ? use("initial") : text()),
+  }, async chat => {
+    const change = tools => chat.send("continue", { settingsPatch: { loop: { tools } }, sendAsIs: true });
+    const before = await chat.send("start");
+    assert.ok(!before.tools.some(t => t.name === "write"));
+    enabled = true;
+    await chat.restart();
+    assert.deepEqual((await chat.send("next")).tools, before.tools);
+    assert.deepEqual((await change({ read: true })).tools, before.tools);
+    await chat.restart();
+    const after = await change({ write: true });
+    assert.ok(after.tools.some(t => t.name === "write"));
+    assert.equal(invalidAt(after), -1);
+    const [check] = ticks(chat).at(-1).promptChecks;
+    assert.equal(check.unexplained, 0);
+    assert.ok(check.changes.some(c => c.event === "settings" && c.at.startsWith("tools.")));
+  });
+});
+
 test("the preview and the loop both ignore a compaction record outside the visible history", () => wireChat({}, async chat => {
   const before = await chat.send("start");
   chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: null, method: "fold", window: "harness", detail: { door: "now" } });

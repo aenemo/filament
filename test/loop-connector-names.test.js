@@ -37,6 +37,23 @@ test("per-chat connector switches remove the disabled tools and let the next req
   check(chat);
 }));
 
+test("an explicit connector switch accepts a previously deferred connector", async () => {
+  let available = false;
+  await wireChat({
+    configure: connectors(() => [{ ...server("extra"), enabled: available }]),
+    answer: (body, n) => signed(body, n === 1 ? use("first") : text()),
+  }, async chat => {
+    const initial = await chat.send("first");
+    assert.ok(!initial.tools.some(t => t.name === "mcp__extra__echo"));
+    available = true;
+    await chat.restart();
+    assert.deepEqual((await chat.send("again")).tools, initial.tools);
+    const after = await chat.send("enable", { settingsPatch: { plugins: { mcp: [{ name: "extra", enabled: true }] } }, sendAsIs: true });
+    assert.ok(after.tools.some(t => t.name === "mcp__extra__echo"));
+    check(chat);
+  });
+});
+
 for (const spare of [true, false]) test("declared tools still run on demand " + (spare ? "directly and through lookup" : "without an earlier lookup tool"), async () => {
   let load = "core";
   await wireChat({

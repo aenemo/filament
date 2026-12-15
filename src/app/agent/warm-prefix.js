@@ -15,6 +15,17 @@ const sentBytes = p => digest([p.request + p.system, [...p.tools, ...p.memory]])
 const toolNames = list => new Map(list.map(t => [t.name, JSON.stringify(t)]));
 const say = names => names.slice(0, 12).join(", ") + (names.length > 12 ? " and " + (names.length - 12) + " more" : "");
 
+// A chat can opt into a tool already announced for the next rewrite. An unrelated edit leaves it pending.
+function switched(own, held, current) {
+  const offered = p => new Set([...p.tools.map(t => t.name), ...Object.values(p.names).map((/** @type {any} */ t) => "mcp:" + t.server)]);
+  const before = offered(held);
+  const now = offered(current);
+  const choices = Object.entries(own?.loop?.tools || {});
+  for (const s of own?.plugins?.mcp || []) choices.push(["mcp:" + s.name, s.enabled]);
+  return digest(choices.filter(([name, on]) => before.has(name) !== now.has(name) && now.has(name) === on)
+    .map(([name]) => name).sort());
+}
+
 function difference(held, current, overlay, bindings) {
   const before = toolNames([...held.tools, ...held.memory]);
   const now = toolNames([...current.tools, ...current.memory]);
@@ -63,7 +74,8 @@ function difference(held, current, overlay, bindings) {
  *   connectors: readonly import("../../core/mcp-door.js").DoorTool[], destination: unknown, remoteAccess?: "fenced" | "full", tell: boolean, notice?: { pin: string, hash: string } }} args
  */
 export function warmPrefix({ archive, chain, root, model, head, prior, system, tools, memory, names, connectors, destination, remoteAccess, tell, notice }) {
-  const choice = promptChoice(archive.chainSettings(chain));
+  const own = archive.chainSettings(chain);
+  const choice = promptChoice(own);
   const build = buildPrint();
   const context = digest([root, model, destination]);
   const rules = { overlay: digest(system.overlay), parallel: system.parallel, trailer: system.trailer };
@@ -74,11 +86,11 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
   let event = !prior ? "" : prior.head !== head ? "compaction" : prior.build !== build ? "update"
     : prior.context !== context ? "destination" : prior.remoteAccess !== remoteAccess ||
       (prior.choice !== choice && (prior.seen ?? prior.sent) !== sent) ? "settings" : "";
-  const noChange = (event === "settings" || event === "update") && prior.sent === sent;
   const told = notice && notice.pin === prior?.hash && notice.hash !== notice.pin ? notice.hash : null;
   let selected = current;
   let bindings;
   let note = "";
+  let switches;
   if (prior && !event && prior.hash !== hash) {
     let held;
     try {
@@ -86,23 +98,29 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
       if (body && digest(body) === prior.hash) held = body;
     } catch {}
     if (held && typeof held.request === "string" && typeof held.system === "string" && Array.isArray(held.tools) && Array.isArray(held.memory) && held.names && held.rules) {
-      selected = held;
-      bindings = namesBack({ sent: Object.keys(held.names), names: held.names, tools: connectors, door: held.tools.some(t => t.name === "mcp") });
-      if (tell && told !== hash) note = difference(held, current, system.overlay, bindings);
+      switches = switched(own, held, current);
+      if (prior.seen === sent && prior.switches && prior.switches !== switches && prior.choice !== choice) {
+        event = "settings";
+      } else {
+        selected = held;
+        bindings = namesBack({ sent: Object.keys(held.names), names: held.names, tools: connectors, door: held.tools.some(t => t.name === "mcp") });
+        if (tell && told !== hash) note = difference(held, current, system.overlay, bindings);
+      }
     } else {
       event = "prefix missing";
       if (tell) note = "Filament could not restore the previous tool list and instructions. This request uses their current versions.";
     }
   } else if (told && !event && tell) note = "Filament: the tools and instructions match the descriptions above again.";
+  const noChange = (event === "settings" || event === "update") && prior.sent === sent;
   return {
     ...selected, bindings, note, notice: note && !event ? { pin: prior.hash, hash } : undefined, event: noChange ? "" : event, held: selected !== current,
     keep(request = selected.request) {
       if (selected === current && prior && !prior.unavailable && !event && !prior.seen && prior.hash === hash &&
           prior.choice === choice && request === current.request) return true;
-      if (selected !== current && prior.choice === choice && prior.seen === sent) return true;
+      if (selected !== current && prior.choice === choice && prior.seen === sent && prior.switches === switches) return true;
       const actual = request === current.request ? current : { ...current, request };
       let saved = selected !== current
-        ? { ...prior, choice, seen: sent }
+        ? { ...prior, choice, seen: sent, switches }
         : { choice, build, context, head, remoteAccess, hash: actual === current ? hash : digest(actual), sent: actual === current ? sent : sentBytes(actual) };
       const changed = selected === current && (saved.hash !== prior?.hash || prior?.unavailable);
       try {
