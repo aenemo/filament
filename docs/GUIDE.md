@@ -7995,8 +7995,7 @@ with a strong one this way, each in its own chat.
   else is refused in words, and your agent is told to ask you to tag the chat. A chat with no title goes by its first
   words,
   as the left bar names it.
-- **Not on and on.** A chat sends at most 20 letters while you say nothing in it; your next message there counts from
-  none again. Replies are not counted, so a chat that answers questions is never stopped by its answers.
+- Chats can keep exchanging letters while you're away. There is no limit on the number of letters between messages from you.
 - **In the chat**, the sender's call is a row — *Wrote a letter · Is 7 prime? · to “Good model”*, *Replied to a
   letter*, or *Letter not sent* — with Filament's answer behind it. The other chat's card says *Envelope 3 from the
   chat “Cheap model”*, and its **Open** goes to that chat. A turn a sealed letter woke begins *Filament went on by
@@ -8015,7 +8014,7 @@ with a strong one this way, each in its own chat.
   a compaction or Stop ends the wait early, as does the time running out; the reply then reaches it whole at its next
   step. A sub-agent writes no other chat and no other sub-agent. One whose agent reads nothing before
   its report — in the foreground, or one you started with *your agent waits for it* — and one whose report goes to
-  you are told to put it in their report instead. These letters count toward the chat's 20; replies do not. A coding
+  you are told to put it in their report instead. A coding
   agent's sub-agent writes "lead" the same way, with Filament's `envelope`.
 
 ### Threads: a chat your agent starts, linked to yours

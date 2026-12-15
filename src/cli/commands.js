@@ -1122,8 +1122,8 @@ export const COMMANDS = [
       "                                            came back, brought onto its branch here now (each of its turns there ending brings it",
       "                                            too); never into its lead's folder. Exit 5 where a later try may bring it",
       "A start is held to the tool's own checks: the chat's switch for the thread tool, the starts each message of the",
-      "person's allows, how deep threads go. A letter is written by a chat's agent, with its envelope tool; filament chat",
-      "--chat <id> writes in a thread here, and one on another machine is written in on that machine.",
+      "person's allows, how deep threads go. Agents can keep exchanging letters with the envelope tool while you're away.",
+      "Use filament chat --chat <id> to write in a thread here. For a remote thread, write on its machine.",
     ].join("\n"),
     async run(r) {
       const { client } = await ready(r);

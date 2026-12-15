@@ -6,10 +6,8 @@
 // (subagents.js `letter`) — opens it when it chooses, and answers it where the letter asks for a reply. An agent writes
 // without asking only to a chat the person tagged in its own chat, or one that wrote to it (the owner's pick of 11-04),
 // or a thread that links the two (core/threads.js, the owner's of 11-11), or the chat a watcher of its own may guide
-// while the person has it switched on (app/watchers/guidance.js); and a chat sends at most LETTERS_ALONE letters
-// while its person says nothing in it — a thread's person is its starter's too —, so two agents never write each other
-// on and on. What the rules read is kept on each chat's meta (`letters`): the chats its person tagged, the chats
-// that wrote to it, its letters since its person last wrote, and the letters to it that wait for its reply. Whether a
+// while the person has it switched on (app/watchers/guidance.js). Chat metadata keeps the tags, correspondents,
+// sends since the person last wrote and letters awaiting a reply. The send count never gates delivery. Whether a
 // letter waits sealed is the registry's to say, from its chat's agent and settings. A letter between a thread and the
 // chat whose agent started it is kept too — its time, its writer, its words, a long one's head — for the cards both
 // chats draw (archive.js `keepLetter`; the owner's design of 11-30).
@@ -17,9 +15,8 @@
 // scenario"), its agent writes a sub-agent of its own that runs, by its id — the letter reaches it whole at its next
 // step, as a message does — and a sub-agent writes the agent that launched it, `lead`, which finds it sealed among its
 // envelopes as another chat's letter. Each answers the other's letter that asks for a reply; a sub-agent writes no
-// other chat and no other sub-agent, and the chat's letters count against its LETTERS_ALONE whoever writes them. A
-// sub-agent may wait in its letter's call for the reply (`wait`, at most LETTER_WAIT_MOST seconds): the reply is the
-// call's result, and reaches it no other way.
+// other chat and no other sub-agent. A sub-agent may wait for the reply in the call itself (`wait`, at most
+// LETTER_WAIT_MOST seconds). The reply then reaches it only as the call's result.
 // A thread of a chat on another machine (the remote threads plan's D3: another machine's agents' chat started with
 // `agentLead`) writes that chat by its id there, or "lead": its letters, its replies and its first reply go to an
 // outbox on its chat (`leadMail`), which that machine reads and acknowledges by number (`outbox`), and that chat's
@@ -38,8 +35,6 @@ import { fencedThere, wordsThere } from "./agent/remote-agents.js";
 import { leadKeyOf } from "../core/threads.js";
 import { inNotice, unnoticed } from "../core/notices.js";
 
-/** The most letters a chat sends while its person says nothing in it. Replies are not counted. */
-export const LETTERS_ALONE = 20;
 /** The longest letter, in characters. */
 export const LETTER_CHARS = 20_000;
 /** The longest a sub-agent waits in its letter's call for the reply, in seconds: as long as the wait tool's. */
@@ -358,8 +353,6 @@ export function createLetters(deps) {
   const toLeadThere = (from, lead, input) => {
     const w = lettered(input);
     if (w.error !== undefined) return { ok: false, text: w.error };
-    const many = alone(from, "Tell the developer what you would write, and wait for their word.");
-    if (many) return { ok: false, text: many };
     const id = newId();
     const reply = replyOf(input);
     if (!toOutbox(from, { id, subject: w.subject, text: w.body, reply, at: now() })) return { ok: false, text: outboxFull(lead) };
@@ -453,12 +446,6 @@ export function createLetters(deps) {
     return w.error !== undefined ? w : { subject, body: w.body };
   };
   /**
-   * Why the chat sends no more letters now — LETTERS_ALONE since its person last wrote, whoever in it wrote them — or "".
-   * @param {string} chainId @param {string} instead  what the writer does instead
-   */
-  const alone = (chainId, instead) => (read(chainId).alone >= LETTERS_ALONE ? `Not sent: this chat has sent ${LETTERS_ALONE} letters since the developer last wrote in it, the most it sends without them. ${instead}` : "");
-
-  /**
    * The chat's agent writes one of its sub-agents that runs: the letter reaches it whole at its next step, as a message
    * does (subagents.js `message`) — sealing would only add a round trip to a run that ends with its report.
    * @param {string} chainId @param {AgentSeen} sa @param {LetterInput} input
@@ -472,8 +459,6 @@ export function createLetters(deps) {
     if (bar === "waits") return { ok: false, text: `Not sent: you wait for ${agentWords(sa)}'s report now.` };
     const w = lettered(input);
     if (w.error !== undefined) return { ok: false, text: w.error };
-    const many = alone(chainId, "Tell the developer what you would write, and wait for their word.");
-    if (many) return { ok: false, text: many };
     const id = newId();
     const reply = replyOf(input);
     const footer = reply
@@ -529,8 +514,6 @@ export function createLetters(deps) {
   const toLead = (chainId, sa, input, canWait) => {
     const w = lettered(input);
     if (w.error !== undefined) return { ok: false, text: w.error };
-    const many = alone(chainId, "Put what you would write in your report.");
-    if (many) return { ok: false, text: many };
     const id = newId();
     const reply = replyOf(input);
     const seconds = reply && canWait && Number(input.wait) > 0 ? Math.min(LETTER_WAIT_MOST, Math.ceil(Number(input.wait))) : 0;
@@ -601,8 +584,6 @@ export function createLetters(deps) {
     // each as its lead's.
     const far = thereOf(to);
     if (far && deps.archive()?.threadsOf?.(to)?.from !== from) return { ok: false, text: `Not sent: ${farWords(to, target.title, far)} is a thread there, and takes letters from the chat whose agent started it alone.` };
-    const many = alone(from, "Tell the developer what you would write, and wait for their word.");
-    if (many) return { ok: false, text: many };
     if (far) return toThreadThere(from, to, target.title, far, w, replyOf(input));
     const id = newId();
     const reply = replyOf(input);
@@ -801,9 +782,7 @@ export function createLetters(deps) {
     /**
      * Filament's own word from a thread to the chat whose agent started it — a thread on another machine that did not
      * start, is out of reach, had a letter refused there, or whose work came back apart (app/remote-threads.js) —,
-     * delivered as the thread's letter that asks for no reply, waking the lead where it rests. Never counted among the
-     * thread's letters nor refused past LETTERS_ALONE, which hold its agent's own: a long run's notices are all said
-     * (rt5's second read). A thread its lead's link names alone.
+     * delivered only to its linked lead, waking it where it rests. Notices request no reply and do not count as agent letters.
      * @param {string} from @param {{ to: string, subject: string, text: string }} l
      * @returns {{ ok: boolean, text: string }}
      */

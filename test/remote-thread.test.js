@@ -833,7 +833,16 @@ test("Filament's notice from a thread to its lead goes past the letters a chat s
   assert.deepEqual(letters.notice("st1", { to: "o1", subject: "x", text: "y" }).ok, false, "a chat that is not its lead");
 });
 
-// (fails before: yes — the remote threads plan's rt2c: a letter to a stand-in went to the stand-in here, which runs no turn)
+test("a lead can keep sending to a paired thread without user input", () => {
+  const { letters, meta } = lettersRig();
+  for (let i = 0; i < 25; i++) {
+    const sent = letters.send("s1", { to: "st1", subject: "Progress", text: String(i) });
+    assert.ok(sent.ok, sent.text);
+  }
+  assert.equal(meta.get("st1").threadMail.out.length, 25);
+});
+
+// A stand-in holds the lead's letters until the paired machine takes them.
 test("its lead's letter to a thread on another machine waits on its stand-in for that machine, said held where it does not answer; a reply to the thread's letter goes back by that letter's id there; the person's word in the lead is owed there; no other chat writes it, nor anyone once it is out of reach or its stand-in holds the most", () => {
   const { letters, meta, queued, rig } = lettersRig();
   const mail = () => meta.get("st1").threadMail;

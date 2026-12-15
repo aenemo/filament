@@ -200,7 +200,7 @@ what it and its workers run on, Orchestrator and Bug Hunter, and what became of 
   dismissed.
 - **Letters** between chats: `to` (a chat the person tagged, one that wrote to you, a linked thread), `subject`,
   `text`, `reply: true`; an answer with `answer: "lt_…"`. A sub-agent writes `to: "lead"`; the main agent writes a
-  running sub-agent by its `sa_…` id. At most 20 letters while the person is silent, 20,000 characters each.
+  running sub-agent by its `sa_…` id. Send as many letters as needed, up to 20,000 characters each.
 
 ## Threads
 

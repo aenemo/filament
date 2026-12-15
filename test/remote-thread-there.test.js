@@ -672,6 +672,11 @@ describe("a thread from another machine, on the machine it runs on", () => {
     const said = await there.api(`${S(id)}/turns`, { method: "POST", body: { content: "carry on", stream: false } });
     assert.equal(said.status, 200, await said.clone().text());
     assert.equal(metaOf(id, ["letters"]).letters.alone, 0);
+    for (let i = 0; i < 25; i++) {
+      const sent = writes(id, { to: "lead", subject: "Progress", text: String(i) });
+      assert.ok(sent.ok, sent.text);
+    }
+    assert.equal((await outbox(id, 5)).letters.length, 25);
   });
 
   // (fails before: yes — the rows did not exist)

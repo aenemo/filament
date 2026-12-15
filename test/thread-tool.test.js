@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { createThreads } from "../src/app/threads.js";
 import { ownWorktree, takeBack } from "../src/adapters/git/places.js";
 import { until } from "./helpers/wait.js";
-import { LETTERS_ALONE, LETTER_CHARS, createLetters } from "../src/app/letters.js";
+import { LETTER_CHARS, createLetters } from "../src/app/letters.js";
 import { THREAD_SWITCHED_OFF, THREAD_TOOL, THREAD_TOOL_THERE, folderAskOf, folderVerdict, threadAskWords, threadAtOf, threadCall, threadCtxOf } from "../src/app/agent/thread-tool.js";
 import { SEND_COPY } from "../src/app/agent/remote-agents.js";
 import { BRIEF_END, BRIEF_HEAD, THREAD_LIMITS, threadBranch } from "../src/core/threads.js";
@@ -740,22 +740,20 @@ describe("the thread tool", () => {
     assert.equal(cut.archive.meta.get("t1")?.threadStart, undefined, "settled");
   });
 
-  // (fails before: yes — the outside review's Medium: a thread's first reply, and word that it did not start, went as its
-  // agent's own letters, refused once that agent had sent LETTERS_ALONE, so its starter never heard them)
   test("a thread's first reply, and word that it did not start, are Filament's: they go however many letters its agent sent, counted among none", async () => {
     const facts = new Map();
     const r = rig({ turn: async () => ({ status: 200, body: null }), facts });
     await r.threads.start("s1", { title: "Advisor", brief: "Review.", notify: true });
-    r.archive.mergeMeta("t1", { letters: { alone: LETTERS_ALONE } });
+    r.archive.mergeMeta("t1", { letters: { alone: 20 } });
     facts.set("t1", { busy: false, asking: false, last: { n: 1, text: "Ready.", why: "", failed: false, stopped: false, endedAt: 5 } });
     r.threads.released("t1");
     assert.deepEqual(sentOf(r).map((x) => [x.ok, x.input.text]), [[true, "Ready."]], sentOf(r)[0]?.said);
-    assert.equal(r.archive.meta.get("t1")?.letters?.alone, LETTERS_ALONE, "counted among none of its agent's");
+    assert.equal(r.archive.meta.get("t1")?.letters?.alone, 20, "counted among none of its agent's");
     /** @type {(r: { status: number, body: any }) => void} */
     let refuse = () => {};
     const late = rig({ turn: () => new Promise((res) => (refuse = res)) });
     await late.threads.start("s1", { title: "Late", brief: "Review." });
-    late.archive.mergeMeta("t1", { letters: { alone: LETTERS_ALONE } });
+    late.archive.mergeMeta("t1", { letters: { alone: 20 } });
     refuse({ status: 400, body: { error: "the model cannot answer" } });
     await until(() => (late.removed.length ? true : null), "the thread taken back");
     assert.deepEqual(sentOf(late).map((x) => [x.ok, x.input.subject]), [[true, "Late: it did not start"]], sentOf(late)[0]?.said);

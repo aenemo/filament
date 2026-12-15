@@ -24,7 +24,7 @@ import { PAGE_ROWS, SECTIONS } from "../src/ui/harness/settings/page.js";
 import { THREAD_SWITCHED_OFF, THREAD_TOOL_THERE } from "../src/app/agent/thread-tool.js";
 import { THREAD_LIMITS } from "../src/core/threads.js";
 import { SUBAGENT_EFFORTS } from "../src/core/schema.js";
-import { LETTERS_ALONE, LETTER_CHARS, OUTBOX_MOST } from "../src/app/letters.js";
+import { LETTER_CHARS, OUTBOX_MOST } from "../src/app/letters.js";
 import { THREADS_USAGE } from "../src/cli/thread-tools.js";
 import { AGENT_CATALOGUE } from "../src/core/catalogues.js";
 import { FAILURE_KINDS } from "../src/adapters/agents/acp/failures.js";
@@ -312,7 +312,7 @@ test("filament-threads names every field of the thread tool, its efforts, its li
   assert.deepEqual(lim.slice(1).map((n) => Number(n.replace(",", ""))), [THREAD_LIMITS.perMessage, THREAD_LIMITS.depth, THREAD_LIMITS.brief, THREAD_LIMITS.title]);
   const flat = body.replace(/\s+/g, " ");
   assert.ok(flat.includes(`*${THREAD_SWITCHED_OFF.split(". ")[0]}.*`), "the switch's refusal in the tool's words");
-  assert.ok(flat.includes(`Each sends ${LETTERS_ALONE} letters at most`), "letters while the person says nothing");
+  assert.ok(flat.includes("There is no limit on the number of letters"), "unattended correspondence");
   assert.ok(flat.includes(`${LETTER_CHARS.toLocaleString("en-US")} characters each`), "a letter's length");
   assert.ok(flat.includes(`holds it, ${OUTBOX_MOST} at most`), "the letters held for a machine away");
   const flags = [...THREADS_USAGE.matchAll(/--([a-z-]+)/g)].map((m) => m[1]);

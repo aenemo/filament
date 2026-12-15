@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LETTERS_ALONE, createLetters } from "../src/app/letters.js";
+import { createLetters } from "../src/app/letters.js";
 import { BRIEF_HEAD, briefBlock, briefFrom, briefProblem, briefWords, isThreadBrief, THREAD_LIMITS } from "../src/core/threads.js";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
@@ -81,15 +81,16 @@ describe("letters between a thread and its starter", () => {
     assert.equal(letters.send("t", { to: "u", subject: "A note", text: "Hello, sibling." }).ok, false, "threads of one starter are not linked to each other");
   });
 
-  // (fails before: yes — a thread's letters counted on with nobody's word, its person being its starter's)
-  test(`a thread sends at most ${LETTERS_ALONE} letters while nobody writes; the person's message in its starter counts it from none`, () => {
-    const { letters } = lettersOn({ t: "a" });
-    for (let i = 0; i < LETTERS_ALONE; i++) assert.equal(letters.send("t", { to: "a", subject: "A note", text: `Note ${i}.` }).ok, true);
-    const over = letters.send("t", { to: "a", subject: "A note", text: "One more." });
-    assert.equal(over.ok, false);
-    assert.match(over.text, /20 letters since the developer last wrote in it/);
+  test("a thread can keep writing to its starter after an upgrade with twenty letters on record", () => {
+    const { letters, archive, handed } = lettersOn({ t: "a" });
+    archive.updateMeta("t", (m) => { m.letters = { alone: 20 }; });
+    for (let i = 0; i < 25; i++) {
+      const sent = letters.send("t", { to: "a", subject: "A note", text: `Note ${i}.` });
+      assert.ok(sent.ok, sent.text);
+    }
+    assert.equal(handed.length, 25);
     letters.heard("a", "Carry on.");
-    assert.equal(letters.send("t", { to: "a", subject: "A note", text: "Thanks." }).ok, true, "counted from none");
+    assert.equal(letters.send("t", { to: "a", subject: "A note", text: "Thanks." }).ok, true);
   });
 });
 
