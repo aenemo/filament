@@ -258,13 +258,14 @@ function substitutions(draft, sent, expanded) {
 
 /**
  * A turn's own model requests only. Forks, summaries and workers cannot replace a chat's last accepted request.
- * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean, alongside?: boolean, scope?: any, expected?: boolean, positions?: number[][], folded?: (i: number) => boolean }} options
+ * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean, alongside?: boolean, scope?: any, expected?: boolean, positions?: number[][], shownResults?: Set<any>, folded?: (i: number) => boolean }} options
  */
-export function requestHistory({ archive, chain, window = "harness", parent, worker = false, alongside = false, scope = null, expected = false, positions = [], folded }) {
+export function requestHistory({ archive, chain, window = "harness", parent, worker = false, alongside = false, scope = null, expected = false, positions = [], shownResults, folded }) {
   /** @type {any} */
   let previous = null;
   /** @type {any} */
   let pending = null;
+  const results = shownResults && new Set(Array.from(shownResults, b => stamp("tool_result", JSON.stringify(unmarked(b)))));
   let foldedFrom = Infinity;
   let rewriteFrom = Infinity;
   let prefixEvent = "";
@@ -358,9 +359,14 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       const original = i => originalIndex(i, sentIndex);
       const prior = previous?.scope;
       const resultsChanged = scope && prior?.results && scope.results !== prior.results;
+      const superseded = prior && scope && (prior.rewind !== scope.rewind || prior.rewound !== scope.rewound)
+        ? new Set(previous.superseded) : null;
       const viewChanged = scope && prior?.stubChars != null && (scope.stubChars !== prior.stubChars || scope.foldImages !== prior.foldImages);
       const presentation = (i, a, b, j) => {
-        if (resultsChanged && kindOf(a[j]) === "tool_result" && kindOf(b[j]) === "tool_result") return "results";
+        if (kindOf(a[j]) === "tool_result" && kindOf(b[j]) === "tool_result") {
+          if (resultsChanged || results?.has(b[j])) return "results";
+          if (superseded?.has(a[j])) return "rewind";
+        }
         if (viewChanged && j > 0 && folded?.(original(i))) return "view";
         return undefined;
       };
@@ -383,6 +389,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
             starts.push([scope.turn, turnUser]);
             now.cuts = starts.map(([turn, at]) => [turn, at, sentIndex(at)]);
           }
+          // Rewinding the newest copy of a repeated call restores its earlier full result.
+          if (scope?.results === "dedupe-to-tail" && results?.size) now.superseded = [...results];
           if (parent.historyGaps?.length) now.gaps = parent.historyGaps.slice();
           if (media.size) now.media = [...media];
           const changes = compare(previous, now, sentIndex(foldedFrom), prefixEvent, sentIndex(turnUser), changed, dropped, original, presentation);

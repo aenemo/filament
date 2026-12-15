@@ -37,7 +37,7 @@ export function personBlocksOf(t) {
  *   overLine: boolean, needsCompaction: boolean, thinking: number | null,
  *   window: number, usable: number, notes: string[] }} ComposeReport
  * @typedef {{ at: number, turnId: number, n: number, opening?: any, said?: any }} Opening
- * @typedef {{ body: any, report: ComposeReport, places: number[], openings: Opening[] }} Composition
+ * @typedef {{ body: any, report: ComposeReport, places: number[], openings: Opening[], shownResults?: Set<any> }} Composition
  *   `places`: the turn each of the body's messages ahead of the new one is from, in their order.
  */
 
@@ -179,6 +179,17 @@ export async function compose(args) {
   // the pause; shaped otherwise, the asking turn leaves its note out.
   // The newest turn's pause, which the new message answers (`answers`), is answered as one kept would be.
   const asked = inWindow.map((t, i) => answeredPause(t, inWindow[i + 1]) || (args.answers === true && i === inWindow.length - 1 && !!t.meta?.notice?.kind));
+  // A completed turn can shorten a result for the first time even when the setting has not changed.
+  const shownResults = new Set();
+  const rememberResults = (before, after) => {
+    if (before === after) return;
+    after.forEach((m, i) => {
+      if (m === before[i] || !Array.isArray(m.content)) return;
+      m.content.forEach((b, j) => {
+        if (b.type === "tool_result" && b !== before[i].content[j]) shownResults.add(b);
+      });
+    });
+  };
   /** One turn rendered under a kind, with the per-turn result policy applied to raw. @param {number} i @param {string} kind */
   const renderOne = (i, kind) => {
     const t = inWindow[i];
@@ -194,7 +205,7 @@ export async function compose(args) {
     // save LINE_MIN_TOKENS or more.
     let ids = 0;
     if (sends && results === "line") ({ messages: msgs, ids } = lineResults(msgs, { recall: args.recall !== false }));
-    // Author offsets refer to the archived text, before adding or removing letter recall instructions.
+    rememberResults(r.messages, msgs);
     if (sends && t.meta?.filamentWork?.length) {
       msgs = msgs.slice();
       const marks = new Set(t.meta.filamentWork);
@@ -275,6 +286,7 @@ export async function compose(args) {
     if (results === "dedupe-to-tail") {
       const d = dedupeResults(history, (mi) => turnOf[mi]);
       deduped = d.changed;
+      rememberResults(history, d.messages);
       return d.messages;
     }
     return history;
@@ -401,5 +413,5 @@ export async function compose(args) {
   // a turn of the window's.
   const headTurn = head ? (cutTurn(head) ?? Number(head.to_turn)) : 0;
   const places = [...(lead ? [headTurn, headTurn] : []), ...turnOf];
-  return { body, report, places, openings };
+  return { body, report, places, openings, ...(shownResults.size && { shownResults }) };
 }

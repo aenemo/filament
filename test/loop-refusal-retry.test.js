@@ -481,6 +481,41 @@ for (const summarized of [true, false]) test("a missing opening is reported rest
   assert.deepEqual(events, summarized ? ["compaction"] : ["archive restored"]);
 }));
 
+test("an unrelated change to a result stays unexplained under the same policy", () => {
+  const scope = { results: "status" };
+  const result = content => ({ type: "tool_result", tool_use_id: "read", content });
+  const watch = requestHistory({ parent: {}, scope, shownResults: new Set([result("short")]) });
+  const send = (id, content) => {
+    const body = { messages: [{ role: "user", content: [result(content)] }] };
+    const row = /** @type {any} */ ({ id, upstream: "local", upstreamModel: "test" });
+    watch.sending(body)(row, body, "anthropic", JSON.stringify(body));
+    watch.accepted(id);
+    return row.promptChecks.at(-1);
+  };
+  send("initial", "full");
+  assert.equal(send("second", "short").changes[0].event, "results");
+  assert.equal(send("last", "something else").unexplained, 1);
+});
+
+for (const results of ["status", "pointer", "line", "dedupe-to-tail"]) test("completing a turn applies the unchanged " + results + " result policy", () => wireChat({
+  settings: { context: { results } },
+  answer: step,
+}, async chat => {
+  if (results === "line") writeFileSync(join(chat.root, "a.txt"), "a b c d e f g h i j k l m n o p q r s t u v w x y z\n".repeat(1200));
+  await chat.send("one");
+  await chat.send("two");
+  await chat.send("three");
+  if (results === "dedupe-to-tail") {
+    const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+    assert.equal(back.status, 200);
+    await chat.send("after rewind");
+  }
+  for (const b of chat.rounds) assert.equal(invalidAt(b), -1);
+  const checks = ticks(chat).flatMap(r => r.promptChecks);
+  assert.ok(checks.some(c => c.changes.some(x => x.before === "tool_result" && x.event === "results")), results);
+  assert.deepEqual(checks.flatMap(c => c.changes.filter(x => !x.event)), []);
+}));
+
 test("only changed tool results and the reasoning invalidated by them follow the result policy", () => wireChat({ answer: step }, async chat => {
   await chat.send("one");
   await chat.send("two");
