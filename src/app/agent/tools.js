@@ -462,16 +462,16 @@ export const AGENT_TOOL = Object.freeze({
     properties: {
       action: GUIDE_ACTION,
       description: { type: "string", description: "Launch title, 3-5 words." },
-      prompt: { type: "string", description: "Required for launch or follow-up. Goal, paths and expected report." },
+      prompt: { type: "string", description: "Required for launch or follow-up. Give the whole task, paths and expected report. Workers get no chat history by default." },
       subagent_type: {
         type: "string",
         enum: launchKinds().own.map((o) => o.tag),
         description: ownWords(launchKinds().own, "your tools"),
       },
       saved_agent: SAVED_AGENT_FIELD,
-      model: { type: "string", description: "Omit unless requested. Use a name from list_models." },
+      model: { type: "string", description: "Omit unless requested. Use the person's name for it or one from list_models." },
       provider: { type: "string", description: "Provider or coding agent for model." },
-      effort: { type: "string", enum: [...SUBAGENT_EFFORTS], description: "Omit for configured rows. model uses the model default." },
+      effort: { type: "string", enum: [...SUBAGENT_EFFORTS], description: "Omit if the person's list sets the effort for this model. model uses the model default." },
       run_in_background: {
         type: "boolean",
         description: "True by default. False waits for the report.",
@@ -483,7 +483,7 @@ export const AGENT_TOOL = Object.freeze({
       stop: STOP_FIELD,
       apply_changes: {
         type: "boolean",
-        description: "With agent_id alone, merge its worktree into yours.",
+        description: "With agent_id and no prompt, merge its worktree into yours.",
       },
       overlap: OVERLAP_FIELD,
       reason: REASON_FIELD,
@@ -657,8 +657,8 @@ export const WEIGH_REFUSALS = Object.freeze({
  * What a session gives its coding agent of Filament's sub-agents (HarnessV4_Tasks E12 step 2, E15 step 3): the saved
  * agents its agent may ask, and Builder and Reviewer where what they may do is set on them (`places`,
  * HarnessV4_ShippedAgents_Plan SA1). No model: a launch's falls back to the agent's own (the owner's of 11-06), so a
- * change to the chat's list changes neither the tool nor the session's words. The system prompt distinguishes a client's own helper. `machines`: this Filament keeps a
- * machine for its agents (`keepsAgentsMachine`), and the tool takes `machine`.
+ * change to the chat's list changes neither the tool nor the session's words. The agents' context block
+ * (PROMPT.coderAgent) distinguishes a client's own helper. With `machines` the tool takes `machine`.
  * @typedef {{ asks: readonly Askable[], places?: readonly Askable[], held?: boolean, machines?: boolean }} LaunchOffer
  */
 /**

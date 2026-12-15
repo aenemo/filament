@@ -232,7 +232,7 @@ describe("the thread tool", () => {
     // and, before th-worktree, a thread shared this chat's files whatever it did)
     assert.match(guide, /editing thread gets a branch thread.*last commit. Uncommitted edits stay here.*read-only thread or a non-Git project shares the folder/);
     assert.match(guide, /Another folder is judged like a write there. Outside Full access a new folder or non-project needs approval/);
-    assert.match(THREAD_TOOL.input_schema.properties.folder.description, /Absolute path. This folder shares its files/);
+    assert.match(THREAD_TOOL.input_schema.properties.folder.description, /Absolute path on the chosen machine\. Pass the current chat's folder to share its files\./);
   });
 
   // (fails before: yes — th-prompt: a coding agent read nothing of when a thread and when a sub-agent)

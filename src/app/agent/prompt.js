@@ -1137,7 +1137,7 @@ export const TOOL_TEXT = Object.freeze({
   askOwn:
     "Ask the developer a question on their page and wait for their answer. Use when the decision is theirs (direction, risk, taste) or when you are stuck. Include your recommendation. When the answer is one of a few, offer them as options, your recommendation first: the developer picks one with a click, or answers in their own words. Their answer is this tool's result. A call waits as long as your client lets one of Filament's calls run; if no answer has come by then it says so: call again with only ask, your question's number, to go on waiting. One question waits at a time.",
   plan: "Publish or update your checklist for this task. Send the whole list every time (items keep their order); the developer sees it live. Statuses: pending, doing, done, blocked. One item doing at a time: the one you are on; another only while a sub-agent or a background command works it.",
-  tasks: "Manage dependencies, sub-tasks under steps and saved notes. Read the guide once before first use.",
+  tasks: "Manage the task graph, dependencies, sub-tasks under steps and notes kept through compaction. Read the guide once before first use.",
   report:
     "End the task of a task graph you were briefed on with this report, once, then end your turn: Filament passes the report on, never your final message, and adds the files you changed and the commands you ran from its own record. Your own planned tasks are done with tasks, never with this.",
   delegateRead:
@@ -1157,12 +1157,12 @@ export const TOOL_TEXT = Object.freeze({
     "Write to the agent that launched you: to \"lead\", with subject and text; reply: true asks for its answer, which reaches you whole at your next step. Its letters reach you whole at your next step too; one that asks for a reply gives its id in its last line: answer, that id, with text, sends yours.",
   agent: "Launch or manage a Filament sub-agent for a bounded task. Read the guide once with action=\"guide\".",
   agentChanges: "Patch before prompt. running (this turn), turn (previous), uncommitted (working tree) or since:<ref> (Git).",
-  agentSaved: "Name or tag from the user's latest message instead of subagent_type.",
+  agentSaved: "Name or tag from the user's latest message instead of subagent_type. Give the whole task. Saved agents get no chat history by default.",
   agentSync: "With agent_id and prompt, merge local edits into its worktree first.",
   agentAttach: "Paths or picture N from this turn. Up to 8 items.",
   agentStop: "With agent_id alone, stop immediately. Never send a stop message.",
   agentAsk: "Saved agents by tag and access level.",
-  agentMachine: "A remote copy returns edits for apply. With cwd, edits stay there.",
+  agentMachine: "A paired machine can work on a copy of this project. The remote copy returns edits for apply. With cwd, edits stay there.",
   // After bash_background's text and a coding agent's background_command's, where this Filament keeps a machine for its
   // agents (the remote-agents plan's c-tools): their fields machine and cwd (tools.js COMMAND_MACHINE_FIELDS).
   commandMachine:

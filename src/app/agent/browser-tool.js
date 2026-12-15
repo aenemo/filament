@@ -15,7 +15,7 @@ export { BROWSER };
 
 export const BROWSER_TOOL = Object.freeze({
   name: BROWSER,
-  description: "Use the Browser pane for sites and localhost in the Filament desktop app's Chromium, or Chrome on this machine. Read the guide before first use. Act by snapshot ref. For secrets ask the person to take over.",
+  description: "Use the Browser pane for sites and localhost in the Filament desktop app's Chromium, or Chrome on this machine. Read the guide before first use. Act by snapshot ref. Never enter a password, payment detail or secret the person did not give for this page. Ask them to take over.",
   input_schema: Object.freeze({
     type: "object",
     properties: {

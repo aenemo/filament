@@ -201,7 +201,9 @@ library connectors` and `filament library plugins`: the skill **filament-connect
   before changes, is refused in Read-only, runs in Full access. The Browser pane: **Take over**, **Give back**; its ⋯
   takes a site's yes back. A page opens in the desktop app of whoever sent the chat's newest message while that app is
   linked (another device's app only with its **Browser** pill on), else this machine's app, else headless Chrome here
-  (`FILAMENT_CHROME`). It never opens
+  (`FILAMENT_CHROME`). Chats on the same host share one browser profile and its sign-ins.
+  Each chat has its own tabs. Ask the person to take over for a secret they did not provide for
+  this page. The browser never opens
   Filament's own addresses, downloads or app links. Switch: `plugins.browser`.
 
 ## What the agent is told

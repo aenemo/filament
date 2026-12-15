@@ -34,7 +34,7 @@ export const THREAD_TOOL = Object.freeze({
       model: { type: "string", description: "Model name. Default card then chat." },
       provider: { type: "string", description: "Provider or coding agent. Default this chat's if available." },
       effort: { type: "string", enum: [...SUBAGENT_EFFORTS], description: "Effort level. Default this chat's." },
-      folder: { type: "string", description: "Absolute path. This folder shares its files." },
+      folder: { type: "string", description: "Absolute path on the chosen machine. Pass the current chat's folder to share its files." },
       notify: { type: "boolean", description: "Send the first reply back as a letter." },
     },
   },

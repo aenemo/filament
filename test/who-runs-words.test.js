@@ -14,7 +14,7 @@ test("the agent tool's model and effort left out name this chat's own first and 
   const guide = toolGuide("agent", { coder: false, machines: false }) || "";
   assert.match(p.model.description, /Omit unless requested/);
   assert.match(p.provider.description, /Provider or coding agent for model/);
-  assert.match(p.effort.description, /Omit for configured rows/);
+  assert.equal(p.effort.description, "Omit if the person's list sets the effort for this model. model uses the model default.");
   assert.match(guide, /Defaults follow the kind's settings, card, then chat agent list, falling back to your model/);
   assert.match(guide, /The first available account in the person's order runs it. Effort defaults to the list setting, then yours/);
   assert.match(guide, /A configured list fixes eligible models, order, account and row effort. The first eligible row with room runs/);

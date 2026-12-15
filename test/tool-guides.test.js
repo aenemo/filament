@@ -62,12 +62,32 @@ test("a guide cannot turn on a disabled tool or advertise an unpaired machine", 
   }
 });
 
+test("a first launch explains the worker's context and model choices before the guide is opened", () => {
+  const agent = coding.find(t => t.name === "agent");
+  assert.ok(agent);
+  for (const fields of [agent.inputSchema.properties, loop[0].input_schema.properties]) {
+    assert.match(fields.prompt.description, /whole task.*no chat history by default/i);
+    assert.match(fields.saved_agent.description, /whole task.*no chat history by default/i);
+    assert.match(fields.model.description, /person's name for it or one from list_models/);
+    assert.match(fields.effort.description, /list sets the effort/);
+    assert.doesNotMatch(fields.apply_changes.description, /agent_id alone/);
+  }
+  assert.match(TASKS_TOOL.description, /task graph/i);
+});
+
+test("the browser keeps sign-ins in one profile and tabs in each chat", async () => {
+  const { text } = await tools.call("browser", { action: "guide" }, ctx);
+  assert.match(text, /share one browser profile and its sign-ins/);
+  assert.match(text, /Each chat has its own tabs/);
+  for (const s of [text, BROWSER_TOOL.description]) assert.match(s, /secret the person did not give for this page/);
+});
+
 test("all five tools fit with parameter help, including the paired machine fields", () => {
   assert.equal(coding.length, 5);
   const chars = JSON.stringify(coding).length;
-  assert.ok(chars <= 16500, `MCP schemas cost ${chars} characters`);
+  assert.ok(chars <= 14400, `MCP schemas cost ${chars} characters`);
   const fixed = estimateTokens(JSON.stringify(loop));
-  assert.ok(fixed < 6200, `loop fixed weight is ${fixed}`);
+  assert.ok(fixed < 5300, `loop fixed weight is ${fixed}`);
   for (const t of coding) {
     assert.match(t.description, /guide/i);
     const native = loop.find((u) => u.name === t.name);
@@ -83,10 +103,10 @@ test("all five tools fit with parameter help, including the paired machine field
 });
 
 const rules = {
-  agent: [/stop: true/, /overlap/, /send_back/, /100 MB/, /3.75 MB/, /twice/, /list_models/, /saved_agent/, /commit/, /sync/],
-  tasks: [/200,000/, /10 MB/, /acceptance/, /reopen/, /parallel/, /checkpoint/, /under/, /found_by/, /side_by_side/],
-  thread: [/last commit/, /uncommitted/, /folder/, /notify/, /5 per/, /2 levels/, /first copy/],
-  browser: [/ref/, /snapshot/, /20 steps/, /read-only/i, /1280/, /390/, /sign-ins/, /secret/],
+  agent: [/stop: true/, /overlap/, /send_back/, /100 MB/, /3.75 MB/, /twice/, /list_models/, /saved_agent/, /commit/, /sync/, /under its name/],
+  tasks: [/200,000/, /10 MB/, /acceptance/, /reopen/, /parallel/, /checkpoint/, /under/, /found_by/, /side_by_side/, /names what can run together/],
+  thread: [/last commit/, /uncommitted/, /folder/, /notify/, /5 per/, /2 levels/, /first copy/, /standard agent/, /this chat's mode/, /this chat's model/],
+  browser: [/ref/, /snapshot/, /20 steps/, /read-only/i, /1280/, /390/, /sign-ins/, /secret/, /scaled/, /resizes/],
 };
 
 for (const [name, expected] of Object.entries(rules)) {
