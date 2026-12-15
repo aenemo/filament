@@ -23,6 +23,7 @@ export async function withheld(ctx, { memory, log }) {
   try {
     const r = restoreMessages(format, body.messages, (anchors) => store.lookup(anchors));
     if (r.restored) {
+      if (r.indexOf) ctx.inspectPrompt?.expanded?.(r.indexOf, r.messages);
       // Restoring an assistant exchange leaves the marked user message intact at a new index.
       const marker = ctx.house && ctx.headers["x-filament-cache-turn"];
       if (marker && /^\d+$/.test(marker)) {

@@ -271,52 +271,47 @@ export async function guardCheckout(cwd, commit, { clear = false, signal = null,
   if (top.code || !top.out || !sameFolder(top.out, root)) throw new Error("Git names a different checkout: " + root);
   if ((await readdir(root)).every(name => name === ".git")) return;
 
-  // read-tree widens from the index. It materializes the new cone and its parents' own files.
-  const opts = { cwd: root, signal };
-  const lists = widen
-    ? [await gitBytes(["ls-files", "--cached", "-z", "--", ...new Set(widen.folders.map(f => ":(literal)" + f.split("/")[0]))], opts)]
-    : await Promise.all([
-      gitBytes(["ls-tree", "-r", "-z", "--name-only", commit, "--"], opts),
-      gitBytes(["ls-files", "--cached", "-z"], opts),
-    ]);
+  // Widening uses the index alone. A reset also needs incoming paths removed from the index.
+  const paths = widen
+    ? ["--", ...new Set(widen.folders.map(f => ":(literal)" + f.split("/")[0]))]
+    : ["--with-tree=" + commit, "--"];
+  const list = await gitBytes(["ls-files", "--cached", "-z", ...paths], { cwd: root, signal });
+  if (list.code !== 0 || list.cut) throw new Error("Cannot check paths before checkout: " + firstLine(list.err || root));
   // Unix paths need not be UTF-8. Use a reversible byte mapping for both Git and directory entries.
-  const bytes = lists.some(list => !isUtf8(list.out));
+  const bytes = !isUtf8(list.out);
   if (bytes && process.platform === "win32") throw new Error("Unreadable checkout path in " + root);
   const encoding = bytes ? "latin1" : "utf8";
   const fileAt = name => bytes && name ? Buffer.concat([Buffer.from(root + "/"), Buffer.from(name, "latin1")]) : join(root, name);
   /** @type {Map<string, Set<string>>} */
   const children = new Map();
   let count = 0, next = performance.now() + 5;
-  for (const list of lists) {
-    if (list.code !== 0 || list.cut) throw new Error("Cannot check paths before checkout: " + firstLine(list.err || root));
-    for (let start = 0; start < list.out.length;) {
-      if (++count % 1024 === 0 && performance.now() >= next) {
-        signal?.throwIfAborted();
-        await yieldTurn();
-        next = performance.now() + 5;
+  for (let start = 0; start < list.out.length;) {
+    if (++count % 1024 === 0 && performance.now() >= next) {
+      signal?.throwIfAborted();
+      await yieldTurn();
+      next = performance.now() + 5;
+    }
+    const end = list.out.indexOf(0, start);
+    if (end <= start) throw new Error("Incomplete checkout path in " + root);
+    const path = list.out.toString(encoding, start, end);
+    start = end + 1;
+    if (/(?:^|\/)\.{0,2}(?:\/|$)/.test(path) || (process.platform === "win32" && /[\\:]/.test(path)))
+      throw new Error("Unreadable checkout path in " + root);
+    if (widen) {
+      const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+      const display = bytes ? Buffer.from(folder, "latin1").toString("utf8") : folder;
+      if (!coneHolds(widen.folders, display) || coneHolds(widen.had, display)) continue;
+    }
+    for (let at = path; at;) {
+      const cut = at.lastIndexOf("/");
+      const parent = cut < 0 ? "" : at.slice(0, cut);
+      const names = children.get(parent);
+      if (names) {
+        names.add(at.slice(cut + 1));
+        break;
       }
-      const end = list.out.indexOf(0, start);
-      if (end <= start) throw new Error("Incomplete checkout path in " + root);
-      const path = list.out.toString(encoding, start, end);
-      start = end + 1;
-      if (/(?:^|\/)\.{0,2}(?:\/|$)/.test(path) || (process.platform === "win32" && /[\\:]/.test(path)))
-        throw new Error("Unreadable checkout path in " + root);
-      if (widen) {
-        const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-        const display = bytes ? Buffer.from(folder, "latin1").toString("utf8") : folder;
-        if (!coneHolds(widen.folders, display) || coneHolds(widen.had, display)) continue;
-      }
-      for (let at = path; at;) {
-        const cut = at.lastIndexOf("/");
-        const parent = cut < 0 ? "" : at.slice(0, cut);
-        const names = children.get(parent);
-        if (names) {
-          names.add(at.slice(cut + 1));
-          break;
-        }
-        children.set(parent, new Set([at.slice(cut + 1)]));
-        at = parent;
-      }
+      children.set(parent, new Set([at.slice(cut + 1)]));
+      at = parent;
     }
   }
 

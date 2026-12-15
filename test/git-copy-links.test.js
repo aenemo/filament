@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { copyMeta } from "./helpers/copies.js";
+import { gitRuns } from "./helpers/git-runs.js";
 import { checkDetachedFiles, removeWorktree, markFork, worktreesOf, heldBack, readWorktree, forksOf, removeFork } from "../src/adapters/git/places.js";
 import { forgetWorktree, worktreeRecords } from "../src/adapters/git/worktree-records.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -43,8 +44,8 @@ function fixture(t, directory) {
   git("add", "--", "tracked");
   git("commit", "-qm", "first");
   const commit = git("rev-parse", "HEAD");
-  const replace = dir => {
-    const entry = join(dir, "tracked");
+  const replace = (dir, name = "tracked") => {
+    const entry = join(dir, name);
     removeTreeSync(entry);
     symlinkSync(target, entry, process.platform === "win32" ? "junction" : "dir");
     assert.ok(lstatSync(entry).isSymbolicLink());
@@ -245,6 +246,22 @@ test("a new lock while waiting to forget a failed checkout protects its record",
   });
   await finish;
   assert.equal(readFileSync(join(record, "locked"), "utf8"), "keep");
+});
+
+test("one checkout listing covers the incoming tree and the changed index", async t => {
+  const { repo, git, commit, replace, kept } = fixture(t, true);
+  const added = join(repo, "staged");
+  git("rm", "-rq", "tracked");
+  mkdirSync(added);
+  writeFileSync(join(added, "keep"), "staged");
+  git("add", "staged");
+  replace(repo);
+  replace(repo, "staged");
+  const { runs } = await gitRuns(() => guardCheckout(repo, commit, { clear: true }));
+  kept();
+  for (const path of ["tracked", "staged"])
+    assert.equal(lstatSync(join(repo, path), { throwIfNoEntry: false }), undefined);
+  assert.equal(runs.filter(([cmd]) => cmd === "ls-files" || cmd === "ls-tree").length, 1);
 });
 
 test("a command lane protects a junction on a path only its former index knows", async t => {

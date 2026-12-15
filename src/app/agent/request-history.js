@@ -220,6 +220,8 @@ function substitutions(draft, sent) {
 }
 
 /** @typedef {((rec: any, body: any, wire: string, json: string) => void) & {
+ *   cacheBefore?: number, previousTurn?: number,
+ *   expanded?: (indexOf: (at: number) => number, messages: any[]) => void,
  *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean) => any
  * }} InspectPrompt */
 
@@ -233,6 +235,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   /** @type {any} */
   let pending = null;
   let foldedFrom = Infinity;
+  let rewriteFrom = Infinity;
   let prefixEvent = "";
   let firstSend = true;
   const removed = new Map();
@@ -257,6 +260,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   }
   const omit = (messages, from, event) => {
     if (from < 0) return 0;
+    rewriteFrom = Math.min(rewriteFrom, from);
     const n = unbindThinking(messages, from, (i, key) => {
       removed.set(i, key);
       retired.set(i, event);
@@ -294,6 +298,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
     },
     /** Open a new round. Its route may try several destinations before one answers. @returns {InspectPrompt} */
     sending(draft, turnUser = Infinity) {
+      const checkThinking = firstSend && previous?.wire === "anthropic" && scope && !scope.keep && turnUser > 0;
       if (firstSend) {
         firstSend = false;
         if (removed.size) restoreOmissions(draft.messages, removed, scope && !scope.keep);
@@ -356,6 +361,21 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           missed();
         }
       };
+      let before = Infinity;
+      const markers = (indexOf, messages) => {
+        before = indexOf(Math.min(rewriteFrom, foldedFrom));
+        if (checkThinking) {
+          const end = indexOf(turnUser);
+          const at = previous.messages.findIndex((blocks, i) => i < end &&
+            blocks.some(p => kindOf(p) === "thinking" || kindOf(p) === "redacted_thinking") &&
+            !messages[i]?.content?.some?.(b => b.type === "thinking" || b.type === "redacted_thinking"));
+          if (at >= 0) before = Math.min(before, at);
+        }
+        inspect.cacheBefore = before;
+        inspect.previousTurn = indexOf(previous?.scope?.turnUser ?? -1);
+      };
+      markers(i => i, draft.messages);
+      inspect.expanded = markers;
       // A fallback may take a different route. Its edits belong to the loop only if this attempt succeeds.
       inspect.prepare = (sent, provider, model, converted) => {
         if (mine !== generation) return sent;
@@ -384,6 +404,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
             sent = { ...sent, messages };
           }
         }
+        inspect.cacheBefore = Math.min(before, from);
         prepareMs = performance.now() - start;
         return sent;
       };
@@ -413,6 +434,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           ? "messages." + row.from : pending.check.changes.find(c => c.event === row.event)?.at;
       }
       foldedFrom = Infinity;
+      rewriteFrom = Infinity;
       prefixEvent = "";
       parent.lastPrompt = { id, ...pending.check };
       pending = null;

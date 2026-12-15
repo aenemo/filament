@@ -98,6 +98,8 @@ export function plan(
     cfgX = getConfig(),
     wire = null,
     responsesBody = null,
+    cacheBefore = Infinity,
+    previousTurn = -1,
   },
 ) {
   const upstream = findUpstream(cfgX, candidate.upstream);
@@ -154,7 +156,7 @@ export function plan(
   } else {
     shaped =
       upstreamFormat === "anthropic"
-        ? shapeAnthropic({ body: working, rules, requested, upstreamModel, caps, turnUser })
+        ? shapeAnthropic({ body: working, rules, requested, upstreamModel, caps, turnUser, cacheBefore, previousTurn })
         : shapeOpenAI({ body: working, rules, requested, upstreamModel, caps });
     if (translated) shaped.changes = [...translated.notes, ...shaped.changes];
     // A call's input as the model writes it, where the server must be asked for it (Z.ai's `tool_stream`).

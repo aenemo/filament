@@ -150,6 +150,8 @@ export function createAttempt(
         requested,
         requestId: rec.id,
         wire: wireNow,
+        cacheBefore: ctx.inspectPrompt?.cacheBefore,
+        previousTurn: ctx.inspectPrompt?.previousTurn,
         responsesBody: pre?.responsesBody || null,
       });
     let p = planned(body);
@@ -179,8 +181,9 @@ export function createAttempt(
       sent = asSent.body;
       notes.push(...asSent.notes);
     }
+    const before = ctx.inspectPrompt?.cacheBefore;
     if (ctx.inspectPrompt?.prepare) sent = ctx.inspectPrompt.prepare(sent, p.upstream.id, model, sent !== body);
-    if (sent !== body) {
+    if (sent !== body || before !== ctx.inspectPrompt?.cacheBefore) {
       p = planned(sent);
       if (p.error) return { error: { status: 502, message: p.error } };
     }

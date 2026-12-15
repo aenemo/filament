@@ -90,6 +90,7 @@ export async function removeTree(path, { tries = 0, delayMs = 100, within } = {}
   if (!parent) return;
   if (within) {
     if (!plainPath(dirname(named), within)) throw new Error("Cannot remove outside the managed folder.");
+    // The first realpath yielded. Reject a parent that changed during the lookup.
     checkParent(parent, realpathSync.native(dirname(named)));
   }
   const root = join(parent, basename(named));

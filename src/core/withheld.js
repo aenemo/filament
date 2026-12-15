@@ -223,7 +223,7 @@ function answered(format, fin, messages, i) {
  * @param {"anthropic" | "openai"} format
  * @param {any[]} messages
  * @param {(anchors: string[]) => Map<string, { shape: ExchangeShape & { rounds?: number }, prefix: any[] }>} lookup
- * @returns {{ messages: any[], restored: number, rounds: number }}
+ * @returns {{ messages: any[], restored: number, rounds: number, indexOf?: (index: number) => number }}
  */
 export function restoreMessages(format, messages, lookup) {
   const none = { messages, restored: 0, rounds: 0 };
@@ -244,6 +244,7 @@ export function restoreMessages(format, messages, lookup) {
   let out = null;
   let restored = 0;
   let rounds = 0;
+  const shifts = [];
   // From the end, so the indices of earlier messages stay valid while later ones grow.
   for (const [i, anchors] of wanted.reverse()) {
     const hit = anchors.map((a) => found.get(a)).find(Boolean);
@@ -257,8 +258,11 @@ export function restoreMessages(format, messages, lookup) {
     if (i > 0 && JSON.stringify(messages[i - 1]) === JSON.stringify(hit.prefix[hit.prefix.length - 1])) continue;
     out ??= messages.slice();
     out.splice(i, 1, ...structuredClone(hit.prefix), fin);
+    shifts.push([i, hit.prefix.length]);
     restored++;
     rounds += Number(hit.shape.rounds) || 1;
   }
-  return out ? { messages: out, restored, rounds } : none;
+  // A replaced message starts at its old boundary. Only later messages move past its extra rounds.
+  const indexOf = index => shifts.reduce((at, [i, n]) => i < index ? at + n : at, index);
+  return out ? { messages: out, restored, rounds, indexOf } : none;
 }

@@ -255,12 +255,23 @@ export function applyFastParams(body, params, why, changes, what = "fast mode") 
   if (moved.length) changes.push(`${what}: ${moved.join(", ")} (from ${why})`);
 }
 
-function hasAnyCacheControl(body) {
-  const check = (blocks) =>
-    Array.isArray(blocks) && blocks.some((b) => b && typeof b === "object" && b.cache_control);
-  if (check(body.system) || check(body.tools)) return true;
-  for (const m of body.messages || []) if (check(m?.content)) return true;
-  return false;
+function cacheMarkers(body, hour) {
+  let count = 0, firstShort = Infinity, lastLong = -Infinity;
+  const add = (mark, i) => {
+    if (!mark) return;
+    count++;
+    if (mark.ttl === "1h") lastLong = i;
+    else firstShort = Math.min(i, firstShort);
+  };
+  const scan = (blocks, i) => {
+    if (Array.isArray(blocks)) for (const b of blocks) if (b?.cache_control) add(b.cache_control, i);
+  };
+  scan(body.tools, -2);
+  scan(body.system, -1);
+  for (let i = 0; i < (body.messages?.length || 0); i++) scan(body.messages[i]?.content, i);
+  add(body.cache_control, Infinity);
+  // Filament adds only at a message's end. All hour entries must precede the shorter ones.
+  return { count, allows: i => hour ? i < firstShort : i >= lastLong };
 }
 
 function textLength(blocks) {
@@ -295,16 +306,17 @@ function dropEffort(body) {
 /** A block with the cache marker on it, as a copy. @param {any} b @param {any} marker */
 const marked = (b, marker) => Object.assign(Array.isArray(b) ? [...b] : { ...b }, { cache_control: { ...marker } });
 
-function applyCache(body, rules, changes, turnUser) {
+function applyCache(body, rules, changes, turnUser, cacheBefore, previousTurn) {
   const mode = rules.cache.ensureBreakpoints;
   if (!mode || mode === "off") return;
-  if (rules.cache.respectClient && hasAnyCacheControl(body)) return;
+  const { count: existing, allows } = cacheMarkers(body, rules.cache.ttl === "1h");
+  if (existing >= 4 || (rules.cache.respectClient && existing)) return;
   const marker = rules.cache.ttl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
   let added = [];
-  if (body.system && textLength(body.system) >= (rules.cache.minSystemChars || 0)) {
+  if (body.system && allows(-1) && textLength(body.system) >= (rules.cache.minSystemChars || 0)) {
     const system = typeof body.system === "string" ? [{ type: "text", text: body.system }] : body.system;
     const last = system[system.length - 1];
-    if (last && typeof last === "object" && last.type !== "thinking" && last.type !== "redacted_thinking") {
+    if (last && typeof last === "object" && !last.cache_control && last.type !== "thinking" && last.type !== "redacted_thinking") {
       const copy = Array.isArray(system) ? system.slice() : { ...system };
       copy[system.length - 1] = marked(last, marker);
       body.system = copy;
@@ -315,10 +327,11 @@ function applyCache(body, rules, changes, turnUser) {
     /** Marks a user message's last block, as a copy; false where it has none to mark. @param {number} i */
     const mark = (i) => {
       const m = body.messages[i];
+      if (!Number.isSafeInteger(i) || i < 0 || m?.role !== "user" || existing + added.length >= 4 || !allows(i)) return false;
       const content = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
       const blocks = Array.isArray(content) ? content : null;
       const last = blocks && blocks[blocks.length - 1];
-      if (!last || typeof last !== "object" || last.type === "thinking" || last.type === "redacted_thinking") return false;
+      if (!last || typeof last !== "object" || last.cache_control || last.type === "thinking" || last.type === "redacted_thinking") return false;
       body.messages[i] = { ...m, content: [...blocks.slice(0, -1), marked(last, marker)] };
       return true;
     };
@@ -329,10 +342,15 @@ function applyCache(body, rules, changes, turnUser) {
     // a round of ten calls at once, with their results, is past it, and the whole history was written again.
     const reply = body.messages.findLastIndex((/** @type {any} */ m, /** @type {number} */ i) => i < lastUser && m?.role === "assistant");
     const before = reply > 0 ? body.messages.findLastIndex((/** @type {any} */ m, /** @type {number} */ i) => i < reply && m?.role === "user") : -1;
-    if (before >= 0 && mark(before)) added.push("the user message before the newest reply");
-    // A fold of the running turn leaves this prefix intact, even beyond the provider's lookback.
-    if (Number.isSafeInteger(turnUser) && turnUser >= 0 && turnUser !== before && turnUser !== lastUser &&
-        body.messages[turnUser]?.role === "user" && mark(turnUser)) added.push("the start of the turn");
+    // After a rewrite the nearest earlier entry may lie beyond the lookback of every new marker.
+    if (Number.isSafeInteger(cacheBefore) && cacheBefore > 0 && cacheBefore <= lastUser) {
+      const edge = body.messages.findLastIndex((m, i) => i < cacheBefore && m?.role === "user");
+      if (mark(edge)) added.push("the last user message before the change");
+      if (turnUser < cacheBefore && mark(turnUser)) added.push("the start of the turn");
+      if (previousTurn < cacheBefore && mark(previousTurn)) added.push("the previous turn's opening");
+    }
+    if (mark(before)) added.push("the user message before the newest reply");
+    if (mark(turnUser)) added.push("the start of the turn");
   }
   if (added.length) changes.push(`cache_control added on ${added.join(" + ")} (${rules.cache.ttl})`);
 }
@@ -466,7 +484,7 @@ export function thinkingAsSent(asked, { rules, model, caps = null, changes = [] 
  */
 export const thinkingOff = (thinking) => !!thinking && (thinking.type === "disabled" || thinking.type === "between_tools");
 
-export function shapeAnthropic({ body: input, rules, requested, upstreamModel, turnUser = -1, caps = /** @type {any} */ (null) }) {
+export function shapeAnthropic({ body: input, rules, requested, upstreamModel, turnUser = -1, cacheBefore = Infinity, previousTurn = -1, caps = /** @type {any} */ (null) }) {
   const body = shallowBody(input, "messages");
   const changes = [];
   const model = bareModel(upstreamModel || requested.base);
@@ -560,7 +578,7 @@ export function shapeAnthropic({ body: input, rules, requested, upstreamModel, t
 
   applyStrips(body, rules, model, changes);
   applyMaxTokens(body, rules, changes);
-  applyCache(body, rules, changes, turnUser);
+  applyCache(body, rules, changes, turnUser, cacheBefore, previousTurn);
   const streamInfo = applyStreamMode(body, rules, changes);
   return { body, changes, extraBetas, fast: body.speed === "fast", ...streamInfo };
 }

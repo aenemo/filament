@@ -61,6 +61,22 @@ function fixture(t) {
   return { root, link, kept };
 }
 
+for (const via of ["a direct path", "a linked parent"]) {
+  test(`async removeTree refuses deletion outside the managed folder via ${via}`, async t => {
+    const { root, link } = fixture(t);
+    const managed = join(root, "managed");
+    const victim = join(root, "outside", "nested", "victim");
+    mkdirSync(victim, { recursive: true });
+    writeFileSync(join(victim, "keep"), "original");
+    mkdirSync(managed);
+    const hop = join(managed, "hop");
+    if (via === "a linked parent") link(hop);
+    const path = via === "a direct path" ? victim : join(hop, "nested", "victim");
+    await assert.rejects(removeTree(path, { within: managed }), /Cannot remove outside the managed folder/);
+    assert.equal(readFileSync(join(victim, "keep"), "utf8"), "original");
+  });
+}
+
 for (const kind of /** @type {const} */ (["junction", "dir", "file"])) {
   if (kind === "junction" && !win) continue;
   for (const where of ["root", "outside", "inside", "broken"]) {

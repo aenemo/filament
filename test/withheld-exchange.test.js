@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { describeExchange, restoreMessages, anchorsOf } from "../src/core/withheld.js";
 import { createWithheldStore, withheldStoreFor } from "../src/services/memory/withheld-store.js";
 import { withheld } from "../src/app/pipeline/stages/withheld.js";
+import { requestHistory } from "../src/app/agent/request-history.js";
 import { sseToJson } from "../src/core/wire/sse.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 
@@ -42,6 +43,32 @@ test("restoring memory before a turn moves the cache marker with the same user m
     assert.equal(ctx.body.messages.length, 7);
     assert.equal(ctx.body.messages[Number(ctx.headers["x-filament-cache-turn"])], messages[index]);
   }
+});
+
+test("restoring exchanges shifts an earlier turn and a later change together on each attempt", async () => {
+  let n = 0;
+  const archive = { putMessage: () => ({ hash: String(++n) }), putWithheld() {}, getWithheld: () => [] };
+  assert.ok(withheldStoreFor(archive)?.put({ format: "anthropic", prefix, head: [thinkA], final: [thinkB, bash], rounds: 1 }));
+  const merged = { role: "assistant", content: [thinkA, thinkB, bash] };
+  const messages = [user("check"), merged, bashResult, { role: "assistant", content: "ok" }, user("next")];
+  let baseline;
+  const saved = { lastPrompt: () => baseline, keepPrompt: (chain, window, value) => { baseline = value; } };
+  const history = () => requestHistory({ archive: saved, chain: "history", parent: {}, scope: { keep: false, head: 0 } });
+  const old = history();
+  const sent = { messages: [messages[0], ...prefix, { role: "assistant", content: [thinkB, bash] }, ...messages.slice(2)] };
+  const inspect = old.sending({ messages }, 2);
+  inspect({ id: 1, upstream: "local", upstreamModel: "test" }, sent, "anthropic", JSON.stringify(sent));
+  old.accepted(1);
+  const current = history();
+  current.folded(3);
+  const next = current.sending({ messages }, 4);
+  const ctx = /** @type {any} */ ({ format: "anthropic", req: {}, house: true, inspectPrompt: next, body: { messages }, headers: { "x-filament-cache-turn": "4" } });
+  await withheld(ctx, /** @type {any} */ ({ memory: { archive }, log: assert.fail }));
+  next.prepare?.(ctx.body, "other", "test", false);
+  assert.equal(next.cacheBefore, 0);
+  next.prepare?.(ctx.body, "local", "test", false);
+  assert.equal(next.cacheBefore, 5);
+  assert.equal(next.previousTurn, 4);
 });
 
 describe("the withheld exchange, pure", () => {
