@@ -24,7 +24,7 @@ function choice(path, knob, root) {
   throw Error(path);
 }
 
-test("every chat setting rewrites the accepted prefix only when its bytes change", () => wireChat({}, async chat => {
+test("every chat setting rewrites the accepted prefix only when its bytes change", () => wireChat({ strict: true }, async chat => {
   const { archive, id, root } = chat;
   const base = flatten(archive.chainSettings(id));
   const prefix = b => JSON.stringify([b.system, b.tools]);

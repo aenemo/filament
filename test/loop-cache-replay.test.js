@@ -81,6 +81,7 @@ test("earlier request bytes change only at recorded events through a fold, retry
   const stop = Promise.withResolvers();
   const released = Promise.withResolvers();
   await wireChat({
+    strict: true,
     settings: {
       context: { compaction: { method: "summary", instantTokens: 0, writer: "session", mode: "auto", thresholdPercent: 50 } },
       model: { thinking: { keepInHistory: true } },

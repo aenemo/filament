@@ -23,6 +23,7 @@ test("a switch that preserves the prompt cannot clear an earlier pending update"
 });
 
 test("turning reasoning back on after adoption preserves the later accepted tool round", () => wireChat({
+  strict: true,
   settings: { model: { thinking: { keepInHistory: false } } },
   answer: (b, n) => signed(b, n === 1 || n === 3 ? use("read" + n) : text()),
 }, async chat => {
@@ -41,6 +42,7 @@ test("turning reasoning back on after adoption preserves the later accepted tool
 }));
 
 for (const restart of [false, true]) test("a question answered on another model retires the previous model's reasoning" + (restart ? " after restart" : ""), () => wireChat({
+  strict: true,
   answer: (b, n) => signed(b, n === 1 ? use("read") : n === 3 ? use("ask", "ask", { question: "Which approach?" }) : text()),
 }, async chat => {
   await chat.send("read");
@@ -60,6 +62,7 @@ for (const restart of [false, true]) test("a question answered on another model 
 }));
 
 test("a compaction while a question waits retires reasoning from the reply that asked", () => wireChat({
+  strict: true,
   answer: (b, n) => signed(b, n === 1 ? use("read") : n === 3 ? use("ask", "ask", { question: "Which approach?" }) : text()),
 }, async chat => {
   await chat.send("read");

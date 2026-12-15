@@ -9,6 +9,7 @@ const marks = body => body.messages.flatMap((m, i) => m.content?.some?.(b => b.c
 const error = (status, message) => ({ status, json: { type: "error", error: { type: status === 429 ? "rate_limit_error" : "invalid_request_error", message } } });
 
 for (const status of [429, 503, 400]) test("the first round keeps its earlier cache marker when retrying a " + status, () => wireChat({
+  strict: true,
   settings: { model: { thinking: { keepInHistory: false } } },
   answer: (b, n) => {
     if (n === 5) return error(status, status === 400 ? "invalid image" : "try again");
@@ -36,6 +37,7 @@ for (const status of [429, 503, 400]) test("the first round keeps its earlier ca
 }));
 
 for (const drift of [false, true]) test("a fold before the first request of a continued turn starts at its work" + (drift ? " even if an earlier message changed" : ""), () => wireChat({
+  strict: !drift,
   settings: { context: { compaction: { method: "summary", instantTokens: 0, writer: "session", mode: "auto", thresholdPercent: 50 } } },
   answer: (b, n) => {
     if (n === 11) return error(400, "simulated failure");
@@ -71,6 +73,7 @@ for (const drift of [false, true]) test("a fold before the first request of a co
 }));
 
 test("trimming a prior image moves the marker before it even without any reasoning to strip", () => wireChat({
+  strict: true,
   configure: cfg => { cfg.server.maxBodyBytes = 1024 * 1024; },
   answer: (b, n) => n < 4 ? reply([use("r" + n, "read", { path: n === 1 ? "a.txt" : "p" + n + ".png" })], "tool_use") : reply([text()]),
 }, async chat => {
@@ -87,6 +90,7 @@ test("trimming a prior image moves the marker before it even without any reasoni
 }));
 
 for (const signature of [true, false]) test("a refusal with a picture withdraws only the " + (signature ? "rejected reasoning" : "picture and later reasoning"), () => wireChat({
+  strict: true,
   answer: (b, n) => {
     if (n === 4) return error(400, signature
       ? "messages.5.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation." : "unsupported image");

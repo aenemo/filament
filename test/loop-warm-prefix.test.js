@@ -316,6 +316,7 @@ for (const mode of ["retry", "fold", "summary", "fold with excluded client", "in
     const instructions = mode === "instructions" || mode === "retry";
     const excluded = mode === "fold with excluded client";
     await wireChat({
+      strict: true,
       settings: {
         ...(instructions && { instructions: { files: ["AGENTS.md"], userFiles: [] } }),
         context: { compaction: { method: "summary", instantTokens: 0, writer: "session", mode: "auto", thresholdPercent: 50 } },

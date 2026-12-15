@@ -26,20 +26,31 @@ export const invalidAt = body =>
   body.messages.findIndex((m, i) => m.role === "assistant" && Array.isArray(m.content) && m.content.some(b => b.type === "thinking" && b.signature !== signature(body, i)));
 
 /** A real session with a local scripted provider. Only calls with tools are rounds of the loop or a fork of it.
- * @param {{ answer?: (body: any, n: number, headers: any) => any, configure?: (cfg: any) => void, settings?: any, model?: string }} opts
+ * @param {{ answer?: (body: any, n: number, headers: any) => any, configure?: (cfg: any) => void, settings?: any, model?: string, strict?: boolean }} opts
  * @param {(chat: { rounds: any[], app: Awaited<ReturnType<typeof startApp>>, root: string, archive: any, send: (content: any, extra?: any) => Promise<any>, id: string, api: string, restart: () => Promise<void> }) => Promise<void>} run
  */
-export async function wireChat({ answer = body => signed(body, text()), configure, settings, model = "brain-model" }, run) {
+export async function wireChat({ answer = body => signed(body, text()), configure, settings, model = "brain-model", strict = false }, run) {
   const root = mkdtempSync(join(tmpdir(), "filament-wire-"));
   writeFileSync(join(root, "a.txt"), "alpha");
   /** @type {any[]} */
   const rounds = [];
+  /** @type {{ attempt: number, at: number }[]} */
+  const invalid = [];
   const up = await countedUpstream(async call => {
     if (call.kind !== "anthropic") {
       if (["openai", "responses"].includes(call.kind) && call.body?.tools?.length) rounds.push(call.body);
       return;
     }
     if (!call.body?.tools?.length) return reply([text("A title")]);
+    if (strict) {
+      const at = invalidAt(call.body);
+      if (at >= 0) {
+        invalid.push({ attempt: rounds.length + 1, at });
+        return { status: 400, json: { type: "error", error: { type: "invalid_request_error",
+          message: "messages." + at + ".content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.",
+        } } };
+      }
+    }
     return answer(call.body, rounds.push(call.body), call.headers);
   });
   /** @param {string} [dataDir] */
@@ -63,7 +74,7 @@ export async function wireChat({ answer = body => signed(body, text()), configur
       assert.equal(response.status, 200, response.ok ? undefined : await response.text());
       return response.json();
     };
-    const { id } = await post("/api/sessions", { cwd: root, model: "agent/" + model, preset: "plain", settings: { loop: { permissions: "auto" }, model: { thinking: { keepInHistory: true } }, ...settings } });
+    const { id } = await post("/api/sessions", { cwd: root, model: settings?.model?.name || "agent/" + model, preset: "plain", settings: { loop: { permissions: "auto" }, model: { thinking: { keepInHistory: true } }, ...settings } });
     const api = "/api/sessions/" + id;
     const send = async (content, extra = {}) => {
       const before = rounds.length;
@@ -71,12 +82,29 @@ export async function wireChat({ answer = body => signed(body, text()), configur
       assert.ok(rounds.length > before, "the request reached the provider");
       return rounds.at(-1);
     };
+    let checked = 0;
+    const verify = () => {
+      if (!strict) return;
+      assert.deepEqual(invalid, [], "the first attempt must pass signature checks");
+      const sent = ticks({ app });
+      const forks = app.app.usage.records.filter(r => r.forkFor);
+      const checks = sent.flatMap(r => r.promptChecks || []);
+      assert.equal(checks.length + forks.length, rounds.length - checked, "every attempt accounted for");
+      checked = rounds.length;
+      for (const r of sent) {
+        assert.ok(!r.promptCheckFailed && r.promptChecks?.length, "a request went unchecked");
+        for (const check of r.promptChecks)
+          assert.equal(check.unexplained, 0, JSON.stringify({ at: check.changes.filter(c => !c.event).map(c => c.at), draft: check.draftMismatch?.at }));
+      }
+    };
     const restart = async () => {
+      verify();
       await app.stop();
       app = await start(app.dataDir);
     };
     try {
       await run({ rounds, get app() { return app; }, get archive() { return app.app.memory.archive; }, root, id, api, send, restart });
+      verify();
     } finally {
       await app.stop();
     }

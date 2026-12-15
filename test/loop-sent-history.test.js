@@ -80,6 +80,7 @@ test("eight old wakes, a summary, then twenty rounds: the next person turn reads
   let awake = false;
   const refused = /** @type {number[]} */ ([]);
   await wireChat({
+    strict: true,
     answer: (body) => {
       const at = invalidAt(body);
       if (at >= 0) {
@@ -108,7 +109,7 @@ test("eight old wakes, a summary, then twenty rounds: the next person turn reads
   });
 });
 
-test("after a restart the original turn keeps its own recall even when the words and memory repeat", () => wireChat({}, async chat => {
+test("after a restart the original turn keeps its own recall even when the words and memory repeat", () => wireChat({ strict: true }, async chat => {
   const { id, send } = chat;
   const content = "Second, the parser grammar";
   await send("Plan the parser");
@@ -123,7 +124,7 @@ test("after a restart the original turn keeps its own recall even when the words
   assert.doesNotMatch(JSON.stringify(next.messages.at(-1)), /new unrelated recall|grammar\.peg/);
 }));
 
-test("recall, a new goal and a mode line keep their order after a change of goal and a restart", () => wireChat({}, async chat => {
+test("recall, a new goal and a mode line keep their order after a change of goal and a restart", () => wireChat({ strict: true }, async chat => {
   const { id, send } = chat;
   await send("Plan the parser");
   const goal = { ...newGoal("Finish the parser grammar and lexer", { now: Date.now() }), status: "active", acceptedAt: Date.now() };
@@ -143,7 +144,7 @@ test("recall, a new goal and a mode line keep their order after a change of goal
   assert.deepEqual(plain(again.messages[sent.messages.length - 1]), first);
 }));
 
-test("recall earned after moving a chat is restored on its next turn", () => wireChat({}, async chat => {
+test("recall earned after moving a chat is restored on its next turn", () => wireChat({ strict: true }, async chat => {
   const { id, archive, send } = chat;
   await send("Plan the parser");
   const dest = join(chat.root, "other");
@@ -157,20 +158,23 @@ test("recall earned after moving a chat is restored on its next turn", () => wir
   assert.deepEqual(plain(next.messages[sent.messages.length - 1]), plain(sent.messages.at(-1)));
 }));
 
-test("forking a moved chat keeps only the current project's recall, even after another fork", () => wireChat({}, async chat => {
+test("forking a moved chat keeps only the current project's recall, even after another fork", () => wireChat({ strict: true }, async chat => {
   const { id, archive, send } = chat;
-  const note = (n, words) => {
-    const memory = archive.putMessage("user", { role: "user", content: [{ kind: "turn", text: words }] }).hash;
-    archive.mergeTurnMeta(archive.getTurns(id)[n - 1].id, { opening: { v: 1, memory, project: archive.getChain(id).meta?.projectChange } });
+  const brain = chat.app.app.memory.brain;
+  assert.ok(brain);
+  const build = brain.buildTurnBlock;
+  const note = async words => {
+    brain.buildTurnBlock = async () => ({ text: words, count: 1, ids: [], tokens: 3 });
+    const sent = await send("continue the parser project");
+    assert.ok(JSON.stringify(sent.messages.at(-1)).includes(words));
   };
-  await send("go on");
-  note(1, "old project only");
+  await note("old project only");
   const dest = join(chat.root, "dest");
   mkdirSync(dest);
   const newProject = archive.ensureProject(dest).id;
   assert.equal(archive.moveChain(id, newProject).to, newProject);
-  await send("go on");
-  note(2, "new project only");
+  await note("new project only");
+  brain.buildTurnBlock = build;
   let fork = id;
   for (let i = 0; i < 2; i++) {
     const made = await chat.app.api("/api/sessions/" + fork + "/fork", { method: "POST", body: { atTurn: 2 } });
@@ -184,7 +188,7 @@ test("forking a moved chat keeps only the current project's recall, even after a
   }
 }));
 
-test("a missing attachment leaves a gap at its turn, never a fresh lookup for identical words", () => wireChat({}, async chat => {
+test("a missing attachment leaves a gap at its turn, never a fresh lookup for identical words", () => wireChat({ strict: true }, async chat => {
   const { archive, id, send } = chat;
   await send("first");
   await send("again");
@@ -262,6 +266,7 @@ for (const excluded of [false, true]) test("a declined summary folds turns 4 and
   let file = "";
   let step = 0;
   await wireChat({
+    strict: !excluded,
     settings: { context: { compaction: { method: "summary", instantTokens: 0, writer: "session", mode: "auto", thresholdPercent: 50 } } },
     configure: cfg => {
       cfg.upstreams[0].pricing["brain-model"].contextTokens = 81_000;
@@ -326,6 +331,7 @@ test("a cold start keeps the letter recall line sent with a summary of rounds", 
   const mail = openedText({ envelope: 3, sender, from: "c_ops", description: "Ops", wrote: false,
     kind: "result", spentUsd: 0, toolCalls: 0, roundIds: [], text: "the build is green\n\n[Filament: letter lt_aa11, from " + sender + ". It asks for no reply.]" });
   await wireChat({
+    strict: true,
     configure: cfg => {
       cfg.agentLoop.permissions = "allow-all";
       cfg.experimental = { ...cfg.experimental, askCompaction: true };
@@ -370,7 +376,7 @@ test("a cold start keeps the letter recall line sent with a summary of rounds", 
 
 for (const finishFirst of [false, true]) test("an outside request beside a running turn cannot replace its fingerprint, owner finishes " + (finishFirst ? "first" : "last"), async () => {
   const held = gate(), arriving = gate();
-  await wireChat({ answer: async (body, n) => {
+  await wireChat({ strict: true, answer: async (body, n) => {
     if (n === 1) await arriving.promise;
     if (n === 2) arriving.open();
     if (n === (finishFirst ? 2 : 1)) await held.promise;
