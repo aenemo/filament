@@ -962,6 +962,7 @@ export function createAgentLoopTurn(deps) {
     // instruction files. What it may never do stays on `agentsChat`: send work on to a machine of this Filament's, or
     // have a third machine's models answer it.
     const fenced = agentsChat && !fullControl(deps.devices ?? null, agentDevice);
+    const remoteAccess = agentsChat ? (fenced ? "fenced" : "full") : undefined;
     // Fenced, it works only where their fence lets a chat start (`deps.agentsFolder`), judged at each turn: one started
     // under Full control in a folder the fence refuses (a home or a credentials folder, around Filament's data folder)
     // works there no more once it is off (the fc-review's).
@@ -1588,7 +1589,9 @@ export function createAgentLoopTurn(deps) {
     // so an edit mid-chat moves no byte of the prompt (the owner's of 11-07) — the change rides the next message (below).
     const instrChain = !host && !forked && sessionChain && archiveOf?.mergeMeta ? sessionChain : null;
     // Read in the folder the turn works in: a chat moved to another (core/move-note.js) reads its files there anew.
-    const chatKept = instrChain && Number(chainMeta.instructionsRead?.head) === compactionHead && chainMeta.instructionsRead?.root === root && chainMeta.instructionsRead?.texts && typeof chainMeta.instructionsRead.texts === "object" ? chainMeta.instructionsRead.texts : null;
+    const keptRead = chainMeta.instructionsRead;
+    const chatKept = instrChain && Number(keptRead?.head) === compactionHead && keptRead?.root === root &&
+      keptRead.remoteAccess === remoteAccess && keptRead.texts && typeof keptRead.texts === "object" ? keptRead.texts : null;
     // Another machine's agents' chat is told its folder's instruction files alone: the person's own
     // (`instructions.userFiles`, from their home folder) are theirs — under Full control, it reads them as theirs.
     const instrDoc = fenced && doc?.instructions?.userFiles?.length ? { ...doc, instructions: { ...doc.instructions, userFiles: [] } } : doc;
@@ -1622,12 +1625,12 @@ export function createAgentLoopTurn(deps) {
     // The instruction files the prompt keeps: recorded as it first tells them; one changed on disk since is told on this
     // message once, kept with it as the lines above are, until a compaction writes the prompt with it.
     if (instrChain && instr) {
-      if (!instructionsKept) archiveOf.mergeMeta(instrChain, { instructionsRead: { head: compactionHead, root, texts: instr.read }, instructionsTold: null });
+      if (!instructionsKept) archiveOf.mergeMeta(instrChain, { instructionsRead: { head: compactionHead, root, remoteAccess, texts: instr.read }, instructionsTold: null });
       else {
         // What the prompt read now that the chat kept none of — a name the list gained, a folder listed since (n5) — is
         // kept from here on as it was read, so a later edit of it moves no byte either.
         const gained = chatKept ? Object.keys(instr.read).filter((p) => !Object.hasOwn(chatKept, p)) : [];
-        if (gained.length) archiveOf.mergeMeta(instrChain, { instructionsRead: { head: compactionHead, root, texts: { ...chatKept, ...Object.fromEntries(gained.map((p) => [p, instr.read[p]])) } } });
+        if (gained.length) archiveOf.mergeMeta(instrChain, { instructionsRead: { head: compactionHead, root, remoteAccess, texts: { ...chatKept, ...Object.fromEntries(gained.map((p) => [p, instr.read[p]])) } } });
         const toldNow = Number(chainMeta.instructionsTold?.head) === compactionHead && chainMeta.instructionsTold?.hashes ? chainMeta.instructionsTold.hashes : {};
         // A turn that goes on after its failed try sends no message of its own to tell them on: the next one does.
         const changed = goingOn ? [] : instructionsChanged(instructionsKept, instructionsBlock(instrDoc, root).read, toldNow);
@@ -1664,7 +1667,7 @@ export function createAgentLoopTurn(deps) {
       const route = findRoute(settings, name);
       return warmPrefix({
         archive: archiveOf, chain: instrChain, prior, root, model: readModelName(settings, name).base, tell,
-        head, system, tools, memory: memoryNow, names: mcpNames,
+        head, system, tools, memory: memoryNow, names: mcpNames, remoteAccess,
         destination: [route?.upstream, route?.upstreamModel, routeWires(settings, name), wordsOnly],
       });
     };
@@ -2449,7 +2452,7 @@ export function createAgentLoopTurn(deps) {
       const parallel = parallelWriters(activeMeta);
       const current = loopSystem({ ...sysInput, model: base, window: profile.window, instructionsKept: null, metaParallel: parallel });
       read = current.instr?.read ?? null;
-      archiveOf.mergeMeta(instrChain, { metaParallel: { head, on: parallel }, ...(read && { instructionsRead: { head, root, texts: read }, instructionsTold: null }) });
+      archiveOf.mergeMeta(instrChain, { metaParallel: { head, on: parallel }, ...(read && { instructionsRead: { head, root, remoteAccess, texts: read }, instructionsTold: null }) });
       prefix = selectPrefix(current, profile.model, config(), false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, head);
       if (prefix?.event) history.prefixChanged(prefix.event, head);
       standing = prefix?.system ?? current.standing;

@@ -141,6 +141,11 @@ describe("another machine's agents' chat under Full control", () => {
       // (fails before: yes — it was listed under Full control, and each call refused: a coding agent's there never is)
       assert.ok(!names.includes("secret"), `a secret's card asks in no agents' chat, Full control or not: ${names.join(", ")}`);
       assert.match(full.system, /PERSONAL-NOTE/, "the person's instruction file is told it");
+      const latestCheck = () => there.app.usage.records.findLast(r => r.agentOf && !r.forkFor)?.promptChecks?.[0];
+      assert.deepEqual(latestCheck()?.changes.map(c => c.event), ["settings", "settings"]);
+      await turn(agents, id, "STILL full");
+      assert.deepEqual(callOf("STILL full").tools, full.tools);
+      assert.deepEqual(latestCheck()?.changes, []);
       const agent = full.tools.find((/** @type {any} */ t) => t.name === "agent");
       assert.ok(agent, "it keeps its agent tool");
       for (const field of ["machine", "list_machines", "cwd"]) assert.ok(!(field in agent.input_schema.properties), `its agent tool takes no ${field}`);
@@ -154,6 +159,8 @@ describe("another machine's agents' chat under Full control", () => {
       const again = callOf("FENCED again");
       assert.ok(!again.tools.some((/** @type {any} */ t) => t.name === "artifact"), "fenced again");
       assert.doesNotMatch(again.system, /PERSONAL-NOTE/);
+      assert.doesNotMatch(again.last, /my-notes\.md|PERSONAL-NOTE/);
+      assert.deepEqual(latestCheck()?.changes.map(c => c.event), ["settings", "settings"]);
     } finally {
       rmSync(file, { force: true });
       await grants({ full: false });

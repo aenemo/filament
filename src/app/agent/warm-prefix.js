@@ -60,9 +60,9 @@ function difference(held, current, overlay) {
  * the provider saw, and only an accepted send advances the reference or acknowledges the notice.
  * @param {{ archive: any, chain: string, root: string, model: string, head: number, prior: any,
  *   system: ReturnType<typeof import("./system.js").loopSystem>, tools: readonly any[], memory: readonly any[], names: import("./subagents.js").SentNames,
- *   destination: unknown, tell: boolean }} args
+ *   destination: unknown, remoteAccess?: "fenced" | "full", tell: boolean }} args
  */
-export function warmPrefix({ archive, chain, root, model, head, prior, system, tools, memory, names, destination, tell }) {
+export function warmPrefix({ archive, chain, root, model, head, prior, system, tools, memory, names, destination, remoteAccess, tell }) {
   const choice = promptChoice(archive.chainSettings(chain));
   const build = buildPrint();
   const context = digest([root, model, destination]);
@@ -70,7 +70,7 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
   const current = { system: system.standing, tools, memory, names, rules };
   const hash = digest(current);
   let event = !prior ? "" : prior.build !== build ? "update" : prior.head !== head ? "compaction"
-    : prior.context !== context ? "destination" : prior.choice !== choice ? "settings" : "";
+    : prior.context !== context ? "destination" : prior.choice !== choice || prior.remoteAccess !== remoteAccess ? "settings" : "";
   const noChange = (event === "settings" || event === "update") && prior.hash === hash;
   let selected = current;
   let note = "";
@@ -89,7 +89,7 @@ export function warmPrefix({ archive, chain, root, model, head, prior, system, t
     }
   } else if (prior?.told && !event && tell) note = "Filament: the tools and instructions match the descriptions above again.";
   const pin = selected === current
-    ? { choice, build, context, head, hash }
+    ? { choice, build, context, head, hash, remoteAccess }
     : note ? { ...prior, told: hash } : prior;
   return {
     ...selected, note, event: noChange ? "" : event, held: selected !== current,
