@@ -283,6 +283,8 @@ describe("pitfalls in the agent loop", () => {
     const s = await (await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "brain-model" } })).json();
     /** @type {any[]} */
     const child = [];
+    /** @type {any[]} */
+    const parent = [];
     brain = (call) => {
       const result = lastResult(call);
       if (JSON.stringify(call.body?.system ?? "").includes(CHILD)) {
@@ -290,6 +292,7 @@ describe("pitfalls in the agent loop", () => {
         return result == null ? reply([toolUse("pwd-1", "bash", { command: "pwd" })], "tool_use") : reply([{ type: "text", text: "PWD REPORT" }]);
       }
       if (!JSON.stringify(call.body.messages).includes("check the folder")) return reply([{ type: "text", text: "HI" }]);
+      parent.push(call);
       return result == null ? reply([toolUse("ag-1", "agent", { run_in_background: false, description: "Where am I", prompt: "Say which folder this is." })], "tool_use") : reply([{ type: "text", text: "MAIN DONE" }]);
     };
     /** @param {string} content */
@@ -302,6 +305,7 @@ describe("pitfalls in the agent loop", () => {
     const { id, itemId } = await remember("Never run `pwd` bare here: use `env FILAMENT_PWD=1 pwd`.", "fact");
     assert.match(await turn("check the folder"), /MAIN DONE/);
     await mem.observations.settled();
+    assert.equal(JSON.stringify(parent[0].body.messages).split("Never run `pwd` bare here").length - 1, 1, "the launcher's new memory arrives once before launch");
     assert.match(JSON.stringify(child[0].body.system), /Always quote paths that hold spaces/, "the session's briefing rides the sub-agent's requests");
     const opening = child[0].body.messages[0].content.map((/** @type {any} */ b) => b.text);
     assert.equal(opening.length, 2, "the brief, then the task");
@@ -314,7 +318,7 @@ describe("pitfalls in the agent loop", () => {
     const [launching] = mem.archive.getTurns(String(s.id), { from: 2, to: 2 });
     assert.deepEqual(mem.archive.items.events(itemId).filter((/** @type {any} */ e) => e.action === "fired").map((/** @type {any} */ e) => [e.detail.chain, e.detail.turn]), [[String(s.id), launching.id]]);
     const view = await (await shim.api(`/api/memory/sessions/${encodeURIComponent(s.id)}/turns/2/memory`)).json();
-    assert.deepEqual(view.shown.find((/** @type {any} */ c) => c.id === id)?.layers, ["brief"], JSON.stringify(view.shown));
+    assert.deepEqual(view.shown.find((/** @type {any} */ c) => c.id === id)?.layers, ["changes", "brief"], JSON.stringify(view.shown));
     assert.deepEqual(view.reminders.map((/** @type {any} */ r) => [r.claim.id, r.kind, r.times]), [[id, "pitfall", 1]]);
   });
 
