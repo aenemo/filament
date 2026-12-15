@@ -8,10 +8,8 @@
 // agent, a server, a test command, a clone — would hold a git's pipe open, and a call answered at the end of git's
 // output would wait for that process. A file another process holds changes nothing: the call is answered once git has
 // exited, from what its files hold, and they are removed. Standard input stays a pipe: git reads to its end when the
-// end this thread writes is closed, and that end is never handed on. The files are named by the pool for the process,
-// the thread and the call (`filament-spawn-<pid>-<thread>-<id>`), in the call it asks: those of a thread that stops
-// mid-call — before or after its start — are removed by the pool, which knows their names; those of a Filament that
-// ended mid-call, by the next thread that starts anywhere, which removes every one whose process no longer runs.
+// end this thread writes is closed, and that end is never handed on. The pool learns which files we created before
+// the process starts. If the thread stops it can remove them, even if it never heard the process's id.
 //
 // Each call runs as execFile would run it: past its `timeout` the process is stopped, and what it said up to there
 // comes back; past `maxBuffer` on either of its outputs (measured every `MEASURE_MS`, and again at its exit) it is
@@ -26,19 +24,14 @@
 // answer from the thread, so the pool knows when a thread it answered for has got past what held it.
 import { parentPort, receiveMessageOnPort } from "node:worker_threads";
 import { spawn } from "node:child_process";
-import { closeSync, fstatSync, openSync, readdirSync, readSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { closeSync, fstatSync, openSync, readSync, unlinkSync } from "node:fs";
 
 /** How often what a running process said is measured against its cap. */
 const MEASURE_MS = 100;
 /** execFile's own cap, where a call names none. */
 const MAX_BUFFER = 1024 * 1024;
 const STREAMS = /** @type {const} */ (["stdout", "stderr"]);
-/** How long after a thread starts it removes what ended processes left. */
-const SWEEP_AFTER_MS = 1000;
-/** A call's file: the process, the thread and the call it is for, and which output. */
-const FILE = /^filament-spawn-(\d+)-\d+-\d+\.(?:stdout|stderr)$/;
 
 /**
  * @typedef {{ cwd?: string, env?: Record<string, string | undefined>, timeout?: number, maxBuffer?: number, windowsHide?: boolean, encoding?: "utf8" | "buffer" }} RunOptions
@@ -48,69 +41,38 @@ const FILE = /^filament-spawn-(\d+)-\d+-\d+\.(?:stdout|stderr)$/;
  */
 /**
  * A call asked of the thread: `run` the process (its id, what it runs, how, what it reads on its standard input, the
- * files its output goes to, and the time past which it starts nothing, on `clock`), or `stop` the call with that id.
- * @typedef {{ run: { id: number, file: string, args: string[], options: RunOptions, input: string | Uint8Array | null, files: string[], startBy: number | null } } | { stop: number }} Ask
+ * base name for its output, and the time past which it starts nothing, on `clock`), or `stop` the call with that id.
+ * @typedef {{ run: { id: number, file: string, args: string[], options: RunOptions, input: string | Uint8Array | null, base: string, startBy: number | null } } | { stop: number }} Ask
  */
 /** The clock a call's `startBy` is read by, here and in the pool: monotonic, one for the whole process, in ms. */
 const clock = () => Number(process.hrtime.bigint() / 1_000_000n);
 /**
- * What the thread tells of a call: its process `started` (its id, what it runs, the files its output goes to), or how it
+ * The files created before spawn, the process once started (its id and what it runs), or how it
  * ended — `failure` execFile's error (null when the process exited 0 within its cap) with what the process said (text,
  * or bytes for `encoding: "buffer"`), its id and its `exit` (both null where none started) — or `thrown` where spawn
  * refused the call before any process started.
- * @typedef {{ started: number, pid: number, file: string, args: string[], files: string[] }
+ * @typedef {{ opened: number, files: string[] } | { held: string }
+ *   | { started: number, pid: number, file: string, args: string[] }
  *   | { id: number, pid: number | null, failure: Failure | null, stdout: string | Uint8Array, stderr: string | Uint8Array, exit: Exit | null }
  *   | { id: number, thrown: { name: string, message: string, code: unknown } }} Told
  */
 
 /** The calls under way, by id: each one's stop. @type {Map<number, () => void>} */
 const running = new Map();
-/** Files a removal missed (another program had them open): tried again as each later call ends. @type {Set<string>} */
-const leftover = new Set();
 const port = /** @type {import("node:worker_threads").MessagePort} */ (parentPort);
 /** @param {Told} told @param {ArrayBuffer[]} [handed]  bytes handed over whole, not copied */
 const tell = (told, handed = []) => port.postMessage(told, handed);
 
-/** @param {string[]} paths */
-function remove(paths) {
-  for (const p of paths) {
+/** A PID may have been reused while an old output is still held. @param {string} base @param {string} stream */
+function output(base, stream) {
+  for (let i = 0; ; i++) {
+    const path = (i ? base + "-" + randomBytes(8).toString("hex") : base) + "." + stream;
     try {
-      rmSync(p, { force: true });
-      leftover.delete(p);
-    } catch {
-      leftover.add(p);
+      return { path, fd: openSync(path, "wx+", 0o600) };
+    } catch (e) {
+      const code = /** @type {NodeJS.ErrnoException} */ (e).code;
+      if (i >= 3 || !["EEXIST", "EISDIR", "EACCES", "EBUSY", "EPERM"].includes(code ?? "")) throw e;
     }
-  }
-}
-
-/** Whether a process runs. @param {number} pid */
-function runs(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    // Another account's process, which this one may not signal, runs all the same.
-    return /** @type {any} */ (e)?.code === "EPERM";
-  }
-}
-
-/** The calls' files of every process that no longer runs: what a Filament that ended mid-call left behind. */
-function sweep() {
-  const dir = tmpdir();
-  /** @type {string[]} */
-  let names = [];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return;
-  }
-  /** @type {Map<number, boolean>} */
-  const asked = new Map();
-  for (const name of names) {
-    const owner = Number(FILE.exec(name)?.[1] ?? NaN);
-    if (!owner || owner === process.pid) continue;
-    if (!asked.has(owner)) asked.set(owner, runs(owner));
-    if (!asked.get(owner)) remove([join(dir, name)]);
   }
 }
 
@@ -144,7 +106,7 @@ function whole(b, n) {
 }
 
 /** @param {Extract<Ask, { run: any }>["run"]} call */
-function run({ id, file, args, options, input, files: paths, startBy }) {
+function run({ id, file, args, options, input, base, startBy }) {
   if (startBy != null && clock() > startBy) {
     // Past its time before it started, as a timeout says it: a caller that hears this before the pool's own clock
     // answers reads it as the pool's would read.
@@ -155,18 +117,32 @@ function run({ id, file, args, options, input, files: paths, startBy }) {
   const bytes = options.encoding === "buffer";
   /** @type {number[]} */
   const fds = [];
+  /** @type {string[]} */
+  const paths = [];
   const drop = () => {
     for (const fd of fds) {
       try {
         closeSync(fd);
       } catch {}
     }
-    remove([...paths, ...leftover]);
+    // A failed rmSync sleeps in Electron. Unlink once, then let the pool retry asynchronously.
+    for (const path of paths) {
+      try {
+        unlinkSync(path);
+      } catch (e) {
+        if (/** @type {NodeJS.ErrnoException} */ (e).code !== "ENOENT") tell({ held: path });
+      }
+    }
   };
   /** @type {import("node:child_process").ChildProcess} */
   let child;
   try {
-    for (const p of paths) fds.push(openSync(p, "w+"));
+    for (const stream of STREAMS) {
+      const { path, fd } = output(base, stream);
+      paths.push(path);
+      fds.push(fd);
+    }
+    tell({ opened: id, files: paths });
   } catch (e) {
     drop();
     const err = /** @type {any} */ (e);
@@ -183,7 +159,7 @@ function run({ id, file, args, options, input, files: paths, startBy }) {
     return;
   }
   // Its id the moment it has one, so a thread that stops before the process is heard from still leaves it known.
-  if (child.pid !== undefined) tell({ started: id, pid: child.pid, file, args, files: paths });
+  if (child.pid !== undefined) tell({ started: id, pid: child.pid, file, args });
   /** Why this thread stopped the process, the first reason. @type {Why | null} */
   let why = null;
   /** @param {Why} reason */
@@ -284,5 +260,3 @@ port.on("message", (/** @type {Ask} */ ask) => {
   heard(ask);
   startAsked();
 });
-// Once the first calls are under way: a temp folder may hold many thousand names.
-setTimeout(sweep, SWEEP_AFTER_MS).unref();

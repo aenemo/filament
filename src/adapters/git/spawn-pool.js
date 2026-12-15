@@ -19,10 +19,10 @@
 // process of theirs still running is named in a warning (`SPAWN_LEFT`), with nobody to stop it. Each process started
 // and ended is told on `SPAWN_CHANNEL`, for whoever traces them.
 import { channel } from "node:diagnostics_channel";
-import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
+import { outputCleanup } from "./spawn-cleanup.js";
 
 /** How many threads start processes, at most. */
 export const SPAWN_THREADS = 2;
@@ -49,8 +49,7 @@ export const SPAWN_LEFT = "FILAMENT_SPAWN_LEFT";
  * @template {RunOptions} [O=RunOptions] @typedef {{ failure: Failure | null, stdout: Said<O>, stderr: Said<O> }} Ran
  */
 /**
- * A call: its process once started, what it runs, the files its output goes to (named here, before its thread starts
- * it), and its end.
+ * A call: its process once started, what it runs, the files its thread created, and its end.
  * @typedef {{ pid: number | null, file: string, files: string[], end: (told: Told) => void }} Call
  */
 /**
@@ -82,6 +81,8 @@ export function createSpawnPool({ url = new URL("./spawn-thread.js", import.meta
    */
   const retired = new Set();
   let lastId = 0;
+  const cleanup = outputCleanup();
+  let firstThread = true;
 
   /**
    * A thread that has stopped: every call under way on it ends with the reason, and every call's files go — under way,
@@ -96,7 +97,7 @@ export function createSpawnPool({ url = new URL("./spawn-thread.js", import.meta
     /** @param {Call} call */
     const left = (call) => {
       if (call.pid != null) leftRunning(call, why);
-      for (const f of call.files) rm(f, { force: true }).catch(() => {});
+      for (const f of call.files) void cleanup.remove(f);
     };
     for (const call of t.owed.values()) left(call);
     t.owed.clear();
@@ -118,18 +119,28 @@ export function createSpawnPool({ url = new URL("./spawn-thread.js", import.meta
   function startThread() {
     /** @type {Thread} */
     const t = { worker: new Worker(url, { execArgv: [] }), calls: new Map(), owed: new Map(), gone: null, retired: false };
+    if (firstThread) {
+      firstThread = false;
+      setTimeout(cleanup.sweep, 1000, tmpdir()).unref();
+    }
     t.worker.unref();
     t.worker.on("message", (/** @type {Told} */ m) => {
+      if ("held" in m) {
+        cleanup.retry(m.held);
+        return;
+      }
+      if ("opened" in m) {
+        const call = t.calls.get(m.opened) ?? t.owed.get(m.opened);
+        if (call) call.files = m.files;
+        else if (t.gone) for (const f of m.files) void cleanup.remove(f);
+        return;
+      }
       if ("started" in m) {
         if (told.hasSubscribers) told.publish({ event: "start", pid: m.pid, file: m.file, args: m.args, thread: t.worker.threadId });
         const call = t.calls.get(m.started) ?? t.owed.get(m.started);
         // A process started for a call answered here already: its thread was told to stop it, and does.
         if (call) call.pid = m.pid;
-        // One whose thread stopped before it was heard: nobody stops it, and its files go here.
-        else if (t.gone) {
-          leftRunning({ pid: m.pid, file: m.file, files: m.files, end: () => {} }, t.gone);
-          for (const f of m.files) rm(f, { force: true }).catch(() => {});
-        }
+        else if (t.gone) leftRunning({ pid: m.pid, file: m.file, files: [], end: () => {} }, t.gone);
         return;
       }
       if ("exit" in m && m.exit && m.pid != null && told.hasSubscribers) told.publish({ event: "exit", pid: m.pid, ...m.exit });
@@ -189,12 +200,9 @@ export function createSpawnPool({ url = new URL("./spawn-thread.js", import.meta
       const t = threadFor();
       const id = ++lastId;
       const time = options.timeout && options.timeout > 0 ? options.timeout : null;
-      // The files its output goes to, named for the process, the thread and the call: known here before it starts, so a
-      // thread that stops at any moment leaves none behind.
       const base = join(tmpdir(), `filament-spawn-${process.pid}-${t.worker.threadId}-${id}`);
-      const files = [`${base}.stdout`, `${base}.stderr`];
       // An option that cannot go to another thread throws here, before anything waits on the call.
-      t.worker.postMessage({ run: { id, file, args, options, input, files, startBy: time == null ? null : clock() + time + marginMs } });
+      t.worker.postMessage({ run: { id, file, args, options, input, base, startBy: time == null ? null : clock() + time + marginMs } });
       /** @type {ReturnType<typeof setTimeout> | undefined} */
       let late;
       /** The call answered here, and its thread told to stop it: the thread owes its own answer still. @param {Failure} failure */
@@ -212,7 +220,7 @@ export function createSpawnPool({ url = new URL("./spawn-thread.js", import.meta
       const call = {
         pid: null,
         file,
-        files,
+        files: [],
         end: (m) => {
           if (t.calls.get(id) !== call) return;
           t.calls.delete(id);
