@@ -61,6 +61,52 @@ test("the last accepted request covers its answer after " + edge + (effort ? " w
   }
 }));
 
+for (const edge of ["stop", "failure", "pause"]) for (const listed of [false, true])
+test("an effort entry " + (listed ? "removed" : "inserted") + " before an answer after " + edge, () => wireChat({
+  strict: true, model: "claude-fable-5-2",
+  configure(cfg) {
+    cfg.rules = { ...cfg.rules, effort: { ...cfg.rules?.effort, inPlaceModels: listed ? "^claude-fable" : "^never$" } };
+  },
+  answer(body, n) {
+    if (n === 1) return signed(body, use("read0"));
+    if (n === 3) return signed(body, edge === "pause" ? use("ask", "ask", { question: "Continue?" }) : use("read1"));
+    if (n === 4 && edge === "failure")
+      return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not continue" } } };
+    return signed(body, text());
+  },
+}, async chat => {
+  const level = effort => ({ settingsPatch: { model: { effort } }, sendAsIs: true });
+  await chat.send("first", level("low"));
+  const { events, runs } = chat.app.app;
+  let stopped = false;
+  const off = events.subscribe("*", (e, { topic }) => {
+    if (edge === "stop" && e.type === "tool-start" && e.id === "read1" && topic.startsWith("run:"))
+      stopped = runs.steer(topic.slice(4), { kind: "stop" }).ok;
+  });
+  try {
+    const r = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: "check", ...level("high") } });
+    assert.equal(r.status, edge === "failure" ? 502 : 200);
+    assert.equal(stopped, edge === "stop");
+  } finally { off(); }
+  if (edge === "pause") assert.equal(chat.archive.getChain(chat.id).meta.paused?.kind, "ask");
+  const before = chat.rounds[2];
+  assert.deepEqual(thoughts(before), [1]);
+  assert.equal(before.messages.length, 5 + Number(listed));
+  assert.equal(chat.archive.lastPrompt(chat.id, "harness").messages.length, before.messages.length);
+  const { config } = await (await chat.app.api("/api/state")).json();
+  const effort = { ...config.rules.effort, inPlaceModels: listed ? "^never$" : "^claude-fable" };
+  const put = await chat.app.api("/api/config", { method: "PUT", body: { ...config, rules: { ...config.rules, effort } } });
+  assert.equal(put.status, 200);
+  const sent = await chat.send("yes");
+  assert.equal(sent.messages[5 + Number(!listed)].role, "assistant");
+  assert.deepEqual(thoughts(sent), [1]);
+  assert.ok(sent.messages[4].content.some(b => b.cache_control));
+  assert.ok(ticks(chat).at(-1).promptChecks[0].changes.some(c => c.event === "rules" && c.at === "messages.5"));
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [["rules", 1, "messages.5"]]);
+  await chat.send("next");
+  assert.equal(rewrites(chat).length, 1);
+}));
+
 for (const edge of ["tool-start", "tool-end", "failure"]) for (const reads of [1, 2])
 test("the setting counts hidden tool reasoning once after " + edge + " at read " + reads, () => wireChat({
   strict: true, settings: { model: { thinking: { keepInHistory: false } } },
@@ -123,7 +169,8 @@ test("operator rules explain only the changes they make on " + model, () => wire
   const changes = () => ticks(chat).at(-1).promptChecks[0].changes;
   const at = shifted ? "output_config.effort" : "thinking";
   assert.deepEqual(changes().map(c => c.event), Array(shifted ? 5 : Number(affected)).fill("rules"));
-  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), affected ? [["rules", Number(shifted), at]] : []);
+  if (shifted) assert.equal(changes()[0].at, at);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), affected ? [["rules", Number(shifted), shifted ? "messages.5" : at]] : []);
   await change("client");
   const restored = await chat.send("fourth");
   assert.deepEqual(restored.thinking, before.thinking);

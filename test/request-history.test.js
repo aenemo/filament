@@ -82,6 +82,28 @@ for (const inherited of [true, false]) test("reasoning beyond the accepted answe
   assert.deepEqual(next.accepted("two"), [{ event: inherited ? "fork" : "history missing", removed: 1, from: 3, changed: "messages.3" }]);
 });
 
+test("anything inserted before the signed reply invalidates only that reply", () => {
+  const history = requestHistory({ parent: {} });
+  send(history, "one", sample());
+  const draft = sample();
+  draft.messages.push(...sample("reply").messages.slice(1));
+  const inspect = history.sending(draft);
+  assert.ok(inspect.protect);
+  const wire = { ...draft, messages: [...draft.messages.slice(0, 3), { role: "system", content: "extra" }, ...draft.messages.slice(3)] };
+  const json = JSON.stringify(wire);
+  assert.equal(inspect.protect(wire, json, [2], true), null);
+  assert.equal(inspect.cacheBefore, 3);
+  const safe = inspect.protect(wire, json, [2]);
+  assert.deepEqual(safe.messages.map(hasThinking), [false, true, false, false, false, false]);
+  assert.ok(hasThinking(draft.messages[3]));
+  const row = /** @type {any} */ ({ id: "two", upstream: "local", upstreamModel: "test" });
+  inspect(row, safe, "anthropic", JSON.stringify(safe));
+  assert.equal(row.promptChecks[0].unexplained, 1);
+  const [notice] = history.accepted("two");
+  assert.deepEqual([notice.event, notice.removed, notice.changed], ["unexplained", 1, "messages.3"]);
+  assert.deepEqual(draft.messages.map(hasThinking), [false, true, false, false, false]);
+});
+
 test("the last send check protects signed reasoning even when no event predicted the change", () => {
   for (const edit of ["tools", "system", "messages"]) {
     const watch = requestHistory({ parent: {} });

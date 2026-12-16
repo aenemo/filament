@@ -187,7 +187,13 @@ function firstMessageChange(was, now, restored, prefix) {
     if (candidate.some(reasoning) && thinkingLeft(candidate, sent)) restored.push(i);
     else return i;
   }
-  return now.messages.length < was.messages.length ? now.messages.length : Infinity;
+  const answer = was.messages.length;
+  if (now.messages.length < answer) return now.messages.length;
+  // Only the reply immediately after the signed prefix can belong to that request.
+  for (let i = answer + 1; i < now.messages.length; i++) {
+    if (now.messages[i].some(reasoning)) return now.messages[answer].some(reasoning) ? answer + 1 : answer;
+  }
+  return Infinity;
 }
 
 // Removing the answer restores the pause's note one message before the next user turn.
@@ -523,6 +529,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       let commit;
       /** @type {{ json: string, value: ReturnType<typeof prompt> } | null} */
       let checked = null;
+      /** @type {Change | undefined} */
+      let insertion;
       /** @type {InspectPrompt} */
       const inspect = (rec, body, wire, json) => {
         if (mine !== generation) return;
@@ -548,6 +556,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           if (media.size) now.media = [...media];
           const split = splitAnswer(previous, now);
           const changes = compare(previous, now, sentIndex(foldedFrom), prefixEvent || (continued ? "worker" : ""), sentIndex(turnUser), changed, dropped, original, presentation, split);
+          if (insertion) changes.push(insertion);
           // A decline after a successful tool round replaces that turn's work with a notice on the next send.
           if (prior?.turn && prior.turn !== scope?.turn && changes.some(c => !c.event) &&
               archive.turnMeta?.(prior.turn)?.facts?.stopReason === "refusal") {
@@ -579,6 +588,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         }
       };
       inspect.protect = (body, json, after, canReplan = false) => {
+        insertion = undefined;
         effortAfter = after;
         checked = null;
         if (mine !== generation || !previous || !Array.isArray(body.messages)) return body;
@@ -606,6 +616,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
             (a && b && presentation(from, a, b, first(a, b))) || ruleEntries(previous, { rules, effortAfter })?.(from);
           if (cause) dropped = new Map(dropped);
           const left = unbindThinking(messages, from, cause ? i => dropped.set(original(i), cause) : undefined);
+          if (left && from >= previous.messages.length)
+            insertion = { at: "messages." + from, after: kindOf(b[0]), event: cause };
           if (left || restored.length) {
             const priorCommit = commit;
             commit = () => {
@@ -614,8 +626,11 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
                 removed.set(original(i), { keys });
               });
               if (left) {
-                const at = original(from);
-                omit(draft.messages, at, prefixEvent || edits.get(at) || cause || "unexplained");
+                const at = from ? original(from - 1) + 1 : 0;
+                const event = prefixEvent || edits.get(at) || cause || "unexplained";
+                omit(draft.messages, at, event);
+                const row = rewrites.get(event);
+                if (row && event === "rules") row.changed ??= "messages." + from;
               }
             };
             return { ...body, messages };
@@ -645,6 +660,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         if (mine !== generation) return sent;
         const start = performance.now();
         commit = undefined;
+        insertion = undefined;
         effortAfter = undefined;
         rules = effective && rulePrint(effective);
         changed = edits;
