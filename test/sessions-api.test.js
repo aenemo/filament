@@ -3512,19 +3512,28 @@ test("a session keeps a sub-agent's conversation: each message archived once, th
     status: "done", startedAt: 1, shares: null, cut: false, thinking: null, opening: [], work: null,
     exchanges: [{ prompt: "CONVO ASK", description: "Read", by: "owner", runId: "run-a", status: "done", startedAt: 1, endedAt: 2, delivery: "held", outcome: { report: "CONVO ANSWER", error: null, ms: 1, rounds: 2, toolCalls: 1, tokensIn: 1, tokensOut: 1, spentUsd: 0, wrote: false } }],
   };
-  s.saveSubagentThread(id, /** @type {any} */ ({ ...thread, convo }), 30);
+  const lastPrompt = { id: "CONVO LAST REQUEST" };
+  s.saveSubagentThread(id, /** @type {any} */ ({ ...thread, convo, lastPrompt }), 30);
   const row = JSON.stringify(archive.getChain(id).meta.subagentThreads);
   assert.doesNotMatch(row, /CONVO/, "never in the session's own row");
   assert.match(row, /"convoHash":"[0-9a-f]{64}"/);
+  assert.match(row, /"lastPromptHash":"[0-9a-f]{64}"/);
+  assert.deepEqual(s.loadSubagentThreads(id)[0].lastPrompt, lastPrompt);
   assert.deepEqual(s.loadSubagentThreads(id)[0].convo, convo, "back whole: its calls and what they returned too");
   // Saved again as it stands, the same list: nothing archived anew.
   const hash = /** @type {any} */ (archive.getChain(id).meta.subagentThreads[0]).convoHash;
-  s.saveSubagentThread(id, /** @type {any} */ ({ ...thread, convo }), 30);
+  s.saveSubagentThread(id, /** @type {any} */ ({ ...thread, convo, lastPrompt }), 30);
   assert.equal(/** @type {any} */ (archive.getChain(id).meta.subagentThreads[0]).convoHash, hash);
+  const largePrompt = { id: "x".repeat(archive.caps.messageBytes + 10) };
+  s.saveSubagentThread(id, /** @type {any} */ ({ ...thread, convo, lastPrompt: largePrompt }), 30);
+  const loaded = s.loadSubagentThreads(id)[0];
+  assert.deepEqual(loaded.convo, convo, "a cut fingerprint leaves the conversation usable");
+  assert.equal(loaded.lastPrompt, undefined);
   // A message past the archive's size cap is kept cut: the conversation is not there whole, so none of it comes back.
   const big = [...convo, { role: "user", content: [{ type: "text", text: "x".repeat(archive.caps.messageBytes + 10) }] }];
-  s.saveSubagentThread(id, /** @type {any} */ ({ ...thread, convo: big }), 30);
+  s.saveSubagentThread(id, /** @type {any} */ ({ ...thread, convo: big, lastPrompt }), 30);
   assert.equal(s.loadSubagentThreads(id)[0].convo, null);
+  assert.equal(s.loadSubagentThreads(id)[0].lastPrompt, undefined);
 });
 
 // A question a turn of the loop paused on lapses after PAUSE_TTL_MS unanswered (the decision of 11-02): a lapse is the

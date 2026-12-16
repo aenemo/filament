@@ -4017,6 +4017,7 @@ export function rewriteReasons(part = "") {
     "archive gap": "Filament couldn’t restore " + (part || "part of the conversation"),
     "archive restored": "Filament restored " + (part || "part of the conversation"),
     "history missing": "Filament couldn’t verify which reasoning blocks the previous request kept",
+    worker: "This worker’s tools or instructions changed",
     media: "An attachment changed" + (part ? " in " + part : ""), "project move": "The chat moved to another project",
     compaction: "The conversation was compacted", "undo compaction": "The previous conversation was restored",
     fork: "This fork includes earlier messages outside the original chat’s last request",

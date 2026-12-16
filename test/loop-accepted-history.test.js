@@ -1,4 +1,6 @@
 // @ts-check
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { invalidAt, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
@@ -8,6 +10,38 @@ import { requestHistory } from "../src/app/agent/request-history.js";
 
 const thoughts = body => body.messages.flatMap((m, i) => m.content?.some?.(b => b.type === "thinking") ? [i] : []);
 const rewrites = chat => chat.app.app.usage.records.flatMap(r => r.promptRewrites || []);
+
+for (const restart of [false, true]) for (const change of [false, true])
+test("a continued worker checks its own previous request" + (change ? " after the instructions change" : "") + (restart ? " across restart" : ""), () => wireChat({
+  strict: true,
+  answer: (body, n) => signed(body, n === 1 ? use("read") : text()),
+}, async chat => {
+  const registry = chat.app.app.subagents;
+  const first = registry.launch({ origin: "agent", chainId: chat.id, worker: "reviewer", may: "read", cwd: chat.root, parentModel: "brain-model", deliver: false, prompt: "Read a.txt" });
+  if (!first.ok) assert.fail(first.error);
+  await first.done;
+  assert.equal(chat.rounds.length, 2);
+  const before = chat.rounds[1];
+  assert.deepEqual(thoughts(before), [1]);
+  if (change) writeFileSync(join(chat.root, "AGENTS.md"), "Use short file references in the review.");
+  if (restart) await chat.restart();
+  const follow = () => chat.app.app.subagents.followUp(first.id, { prompt: "Check the result again", chainId: chat.id, deliver: false });
+  const later = follow();
+  if (!later.ok) assert.fail(later.error);
+  await later.done;
+  assert.equal(chat.rounds.length, 3);
+  const after = chat.rounds[2];
+  assert.equal(JSON.stringify(after.system) !== JSON.stringify(before.system), change);
+  assert.equal(invalidAt(after), -1);
+  assert.deepEqual(thoughts(after), change ? [] : [1]);
+  assert.deepEqual(rewrites(chat).map(r => r.event), change ? ["worker"] : []);
+  assert.equal(chat.archive.lastPrompt(chat.id, "harness") ?? null, null);
+  const again = follow();
+  if (!again.ok) assert.fail(again.error);
+  await again.done;
+  assert.equal(chat.rounds.length, 4);
+  assert.deepEqual(thoughts(chat.rounds[3]), change ? [] : [1]);
+}));
 
 test("a switch that preserves the prompt cannot clear an earlier pending update", () => {
   const history = requestHistory({ parent: {} });

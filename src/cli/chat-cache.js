@@ -2,7 +2,7 @@
 import { CliError } from "./client.js";
 
 const pageSize = 500;
-export const cacheReasons = new Set(["settings", "update", "upgrade", "destination", "prefix missing", "history missing", "archive gap", "archive restored",
+export const cacheReasons = new Set(["settings", "update", "upgrade", "destination", "prefix missing", "history missing", "worker", "archive gap", "archive restored",
   "results", "view", "media", "project move", "compaction", "undo compaction", "fork", "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "thinking off", "unexplained"]);
 const location = /^(?:thinking|tool_choice|output_config\.effort|(?:tools|system|messages|input)(?:\.\d{1,9}(?:\.content\.\d{1,9})?)?)$/;
 

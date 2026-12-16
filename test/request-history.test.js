@@ -166,6 +166,26 @@ test("even a worker attributed to the chat's turn compares only its own requests
   assert.equal(send(requestHistory(options), "next", sample()).previous, "parent");
 });
 
+test("a worker with older saved messages and no fingerprint retires their reasoning once", () => {
+  const kept = /** @type {any[]} */ ([]);
+  const worker = { expected: true, keep: p => kept.push(p) };
+  const history = requestHistory({ parent: {}, worker });
+  const draft = sample();
+  const inspect = history.sending(draft);
+  assert.ok(!hasThinking(draft.messages[1]));
+  const row = { id: "back", upstream: "local", upstreamModel: "test" };
+  inspect(row, draft, "anthropic", JSON.stringify(draft));
+  assert.equal(kept.length, 0);
+  assert.deepEqual(history.accepted("back").map(r => r.event), ["history missing"]);
+  assert.equal(kept[0].id, "back");
+  const continued = requestHistory({ parent: {}, worker: { ...worker, previous: kept[0] } });
+  const restored = sample();
+  const check = send(continued, "again", restored);
+  assert.equal(check.previous, "back");
+  assert.equal(check.changed, 0);
+  assert.ok(!hasThinking(restored.messages[1]));
+});
+
 test("a prompt check locates the first changed block in each message, plus system and tools", () => {
   const watch = requestHistory({ parent: {} });
   send(watch, "r1", sample());

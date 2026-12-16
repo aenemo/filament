@@ -6827,10 +6827,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const hashOf = textsKept(a, `${chainId}\nthread\n${thread.id}`);
     const keep = (/** @type {unknown} */ text) => (text ? hashOf(String(text)) : null);
     const { thinks, ...card } = thread.card;
-    const { convo, ...rest } = thread;
+    const { convo, lastPrompt, ...rest } = thread;
     const entry = {
       ...rest,
       ...(convo?.length ? { convoHash: keptConvo(a, convo) } : {}),
+      ...(convo?.length && lastPrompt ? { lastPromptHash: keep(JSON.stringify(lastPrompt)) } : {}),
       card: { ...card, thinksHash: keep(thinks) },
       team: thread.team ? { key: thread.team.key, name: thread.team.name, role: thread.team.role, wordsHash: keep(thread.team.words), ...seatOf(thread.team) } : null,
       exchanges: thread.exchanges.map(({ prompt, outcome, ...x }) => {
@@ -6904,10 +6905,20 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       .filter((/** @type {any} */ t) => t?.id && t.card && !held?.(t.id))
       .map((/** @type {any} */ t) => {
         const { thinksHash, ...card } = t.card;
-        const { convoHash, ...rest } = t;
+        const { convoHash, lastPromptHash, ...rest } = t;
+        const convo = convoHash ? convoKept(a, convoHash) : null;
+        let lastPrompt;
+        if (convo && lastPromptHash) {
+          try {
+            lastPrompt = JSON.parse(text(lastPromptHash));
+          } catch {
+            // A missing fingerprint leaves the conversation usable without its signed reasoning.
+          }
+        }
         return {
           ...rest,
-          convo: convoHash ? convoKept(a, convoHash) : null,
+          convo,
+          ...(lastPrompt && { lastPrompt }),
           card: { ...card, thinks: text(thinksHash) },
           team: t.team ? { key: t.team.key, name: t.team.name, role: t.team.role, words: text(t.team.wordsHash), ...seatOf(t.team) } : null,
           exchanges: (Array.isArray(t.exchanges) ? t.exchanges : []).map((/** @type {any} */ e) => {

@@ -1792,7 +1792,7 @@ export function createAgentLoopTurn(deps) {
     const topic = `run:${rec.id}`;
     const history = requestHistory({
       archive: archiveOf, parent: rec, positions: openings?.positions, folded: openings?.folded, shownResults: openings?.shownResults,
-      chain: memState?.prep?.turn ? sessionChain : null, worker: !!host, alongside: !!memState?.sit?.alongside,
+      chain: memState?.prep?.turn ? sessionChain : null, worker: host?.history ?? !!host, alongside: !!memState?.sit?.alongside,
       expected: !!(native && chainMeta.loopPrefix),
       window: memState?.sit?.composed ? "harness" : memState?.sit?.window,
       scope: native ? {
