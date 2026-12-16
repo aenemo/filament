@@ -392,6 +392,22 @@ describe("the prompt a session is sent (AC2-3)", () => {
     assert.equal(skipped.promptText, "go on");
   });
 
+  // (fails before: yes — a new session that went on without the chat before it, its seed off or that chat too long for
+  // the agent, was left nothing to say so: its own compaction moved Filament's copy past turns it never held)
+  test("a new session that goes on without the chat before it is left those turns for good; one seeded, or with nothing before it, is not", () => {
+    const history = [{ role: "user", text: "check amber" }, { role: "assistant", text: "read the file" }];
+    /** Whether a fresh session's first prompt leaves it turns of the chat untold. @param {boolean} seeded @param {{ before?: any[], text?: string, conv?: any }} [o] */
+    const left = (seeded, { before = history, text = "go on", conv = {} } = {}) => {
+      const last = { role: "user", text };
+      return composePrompt({ acp: {}, flat: [...before, last], history: before, last, conv: { fresh: true, seenUserTurns: null, ...conv },
+        reused: false, resumed: false, seeded, composed: 0, archSeed: null, notes: [], commands: ["compact"] }).skipped;
+    };
+    assert.deepEqual(
+      [left(false), left(false, { text: "/compact" }), left(true), left(false, { before: [] }), left(false, { conv: { heard: [1] } }), left(false, { conv: { fresh: false } })],
+      [true, true, false, false, false, false],
+    );
+  });
+
   // (fails before: yes — HarnessV4_Tasks B8: a message sent again after its turn failed rides twice in the history and
   // is one turn of the chat; the session counted two, so the next turn another engine answered read as one it saw)
   test("a message's earlier try is one turn with it: counted once, so the next turn elsewhere is handed over", () => {

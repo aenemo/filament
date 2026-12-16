@@ -2482,6 +2482,16 @@ export class Archive {
       .all(String(chainId))
       .map((/** @type {any} */ r) => ({ n: Number(r.n), at: Number(r.at) || 0 }));
   }
+  /**
+   * Whether a chain's turns may hold a mark of a coding agent's own compaction that handed no summary over and names no
+   * cut (`meta.ownCompaction`), read off the turns' meta in SQLite alone: what adopting such marks asks before it reads
+   * a chat's turns (sessions/agent-copy.js `markUnkept`, which decides). @param {string} chainId
+   */
+  mayHoldUnkeptMark(chainId) {
+    const m = (/** @type {string} */ path) => `CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '${path}') END`;
+    const t = (/** @type {string} */ path) => `CASE WHEN json_valid(meta_json) THEN json_type(meta_json, '${path}') END`;
+    return !!this.#q(`SELECT 1 AS x FROM turns WHERE chain_id = ? AND ${m("$.ownCompaction.left")} = 'unsaid' AND ${t("$.ownCompaction.cutAfter")} IS NULL LIMIT 1`).get(String(chainId));
+  }
   // The chain's turns as a request's messages are matched to them (agent/turn-said.js `turnsOf`): each standing turn's
   // number and its message's pin (`meta.key`), oldest first — a turn rewound away is none of them.
   /** @param {string} chainId @returns {{ id: string, n: number, key: string }[]} */
@@ -5511,7 +5521,8 @@ export class Archive {
       // and a preview no window adopted (door `now`) is no compaction (the bug report's L17). The summary a coding agent wrote
       // in the middle of a turn (`detail.during`), or after a turn whose end it kept whole outside it (`detail.kept.turn`,
       // before that turn where it was written in the middle of one: app/sessions/compaction.js `keptTurn`), stands for
-      // that turn's start too: the turn follows it whole here.
+      // that turn's start too: the turn follows it whole here. Where an agent compacted its own context and handed no
+      // summary over (`detail.pointer`), no summary stands for the turns: memory reads them whole.
       const during = (/** @type {any} */ c) => (Number(c.detail?.during) > 0 ? Number(c.detail.during) : 0);
       const keptIn = (/** @type {any} */ c) => (Number(c.detail?.kept?.turn) > 0 && (!during(c) || Number(c.detail.kept.turn) < during(c)) ? Number(c.detail.kept.turn) : 0);
       const cutIn = (/** @type {any} */ c) => keptIn(c) || during(c);
@@ -5519,7 +5530,7 @@ export class Archive {
       const overApart = (c) => !!apartNs && [...apartNs].some((n) => n <= Math.max(Number(c.to_turn) || 0, during(c)));
       const comp =
         this.getCompactions(chainId)
-          .filter((c) => c.detail?.door !== "now" && c.summary_hash && (Number(c.to_turn) > 0 || during(c)) && !overApart(c))
+          .filter((c) => c.detail?.door !== "now" && c.summary_hash && c.detail?.pointer !== true && (Number(c.to_turn) > 0 || during(c)) && !overApart(c))
           .map((c) => ({ c, m: this.getMessage(c.summary_hash) }))
           .filter((x) => x.m)
           .sort((x, y) => Number(y.c.to_turn) - Number(x.c.to_turn) || Number(y.c.id) - Number(x.c.id))[0] || null;

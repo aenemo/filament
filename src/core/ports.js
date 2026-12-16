@@ -189,9 +189,10 @@
  * from (`summary`), where it hands one over and its session held the whole chat: Filament's copy of the chat starts
  * from it then. Codex and Cursor hand none over. `kept`: the messages it kept whole outside that summary, by the ids
  * its own conversation gives them, in order, where it says it kept any (Claude keeps its newest answer): the newest
- * turn's record places them (sessions/compactor.js `own`).
+ * turn's record places them (sessions/compactor.js `own`). `owes`: its session held less than the whole chat, so what
+ * it compacted is not the chat's (adapters/agents/compactions.js `owes`): Filament's copy does not follow it.
  * @typedef {{ tokensBefore: number, tokensAfter: number, ms: number, usage: AgentSummary["usage"], forked: boolean, instructed: boolean, summary?: string,
- *   kept?: string[] }} AgentOwnCompaction
+ *   kept?: string[], owes?: boolean }} AgentOwnCompaction
  */
 /**
  * Where a coding agent's call to Filament's own tools stands (HarnessV3-ACP AC4-2, AC4-5): the agent's folder and

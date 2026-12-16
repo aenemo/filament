@@ -32,7 +32,7 @@ import { COMPACTION_AGENT_WAYS, COMPACTION_METHODS, COMPACTION_WRITERS, INSTANT_
 import { summaryIdleMs } from "../../core/summary-clock.js";
 import { HISTORY_SHAPE } from "../../core/summary.js";
 import { SummaryRefusal } from "../../core/failure.js";
-import { compactionModelOf, compactionHead, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
+import { MISSING_SUMMARY, POINTER_ACK, SUMMARY_ACK, compactionModelOf, compactionHead, headFrom, isPointer, pointerLine, summaryStart, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
 import { methodName } from "../../core/context-words.js";
 import { compactedShapeOf } from "./shapes.js";
 import { backAfterSummary } from "./reattach.js";
@@ -289,7 +289,7 @@ export const SUMMARY_ESTIMATE_PAST = 5;
 /**
  * How long a summary will likely come back: the session's newest summaries when it has some (the median of up to
  * SUMMARY_ESTIMATE_PAST), else a rule of thumb — about 6% of what it condenses, between 1,000 tokens and
- * SUMMARY_ESTIMATE_CEILING.
+ * SUMMARY_ESTIMATE_CEILING. A pointer's line (`isPointer`) and a missing summary's are no summaries, and count for none.
  * @param {number} transcriptTokens @param {readonly any[]} compactions  oldest first
  */
 export function summaryEstimate(transcriptTokens, compactions) {
@@ -297,7 +297,8 @@ export function summaryEstimate(transcriptTokens, compactions) {
   const past = [];
   const list = compactions || [];
   for (let i = list.length - 1; i >= 0 && past.length < SUMMARY_ESTIMATE_PAST; i--) {
-    const n = list[i]?.text ? estimateTokens(String(list[i].text)) : 0;
+    const c = list[i];
+    const n = c?.text && !isPointer(c) && c.text !== MISSING_SUMMARY ? estimateTokens(String(c.text)) : 0;
     if (n > 0) past.push(n);
   }
   past.sort((a, b) => a - b);
@@ -628,8 +629,10 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const backAfter = (toTurn) =>
       backAfterSummary({ doc, turns, toTurn, head, root, window: win || ASSUMED_WINDOW, graph: chain?.meta?.graph, kept: chain ? graphKept?.(chain.id) ?? null : null, where: chain && graphWhere ? () => graphWhere(chain.id) : null, open: chain ? stillOpen?.lines(chain.id) ?? null : null, owed: Object.keys(chain?.meta?.letters?.asks || {}) });
     const last = inWindow[inWindow.length - 1];
+    // Weighed as `run` writes it: over a pointer, with the line that says its turns are not in the copy (A11).
+    const start = summaryStart(head, fromN);
     const summaryAfter = last
-      ? (await measure({ turns, compactions: [...compactions, { from_turn: head ? Number(head.from_turn) || 1 : fromN, to_turn: last.n, kind: "pending", text: filler(summaryOut), attached: backAfter(last.n).text || null }] })).sent
+      ? (await measure({ turns, compactions: [...compactions, { from_turn: start.fromTurn, to_turn: last.n, kind: "pending", text: filler(summaryOut), attached: backAfter(last.n).text || null, ...(start.pointed ? { detail: { pointed: start.pointed } } : {}) }] })).sent
       : cur.sent;
 
     const cache = live ? live.cache : /** @type {CacheState} */ (subagents?.cacheOf?.(chain.id) || null);
@@ -788,12 +791,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    * little room for a summary), and a fork with too little room is not made.
    * `folded` says the summary is for a coding agent's copy of the chat: its turns are read as their folds
    * (compaction.js `readTurn`) from the start. `job` names the compaction each call is part of, and `onStep` hears where it is (§5.1
-   * item 3).
+   * item 3). `pointer`: the lead is a pointer's line (compaction.js `isPointer`), which no summary follows.
    * @param {{ chain: any, list: any[], lead: string | null, whole: boolean, writer: Writer, window?: number | null, signal?: AbortSignal | null,
-   *   folded?: boolean, job?: string | null, onStep?: StepSink | null, transfer?: boolean, live?: LiveSummary | null, inTurn?: boolean }} o
+   *   folded?: boolean, job?: string | null, onStep?: StepSink | null, transfer?: boolean, live?: LiveSummary | null, inTurn?: boolean, pointer?: boolean }} o
    * @returns {Promise<{ text: string, how: "fork" | "call" | "slices", model: string, calls?: number, folded?: true, slicedBecause?: string }>}
    */
-  async function callWriter({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null, transfer = false, live = null, inTurn = !!live }) {
+  async function callWriter({ chain, list, lead, whole, writer, window = null, signal = null, folded = false, job = null, onStep = null, transfer = false, live = null, inTurn = !!live, pointer = false }) {
     const cfg = config.get();
     if (writer.fork && whole && live) {
       onStep?.({ message: `a fork of the running turn writes the earlier turns' summary (${writer.model})` });
@@ -834,7 +837,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       onStep?.({ message: `${writer.model} returned ${text ? "too short a summary" : "an empty summary"}. Reading the turns in slices.` });
     }
     if (!memory?.sliceSummarize) throw new Error("the turns exceed one call and the slice pass is unavailable");
-    const messages = [...(lead ? summaryHead(lead) : []), ...list.flatMap((t) => readMessages(t, folded || folds))];
+    const messages = [...(lead ? summaryHead(lead, null, pointer ? POINTER_ACK : SUMMARY_ACK) : []), ...list.flatMap((t) => readMessages(t, folded || folds))];
     const planned = Math.ceil(r.tokens / r.sliceBudget);
     const pass = await memory.sliceSummarize({ chainId: chain.id, messages, model: writer.model, windowTokens: r.window, signal, jobId: job, ...(inTurn ? { inTurn } : {}), onProgress: (p) => onStep?.({ message: p.message, percent: p.percent, planned }) });
     const slicedBecause = call ? "short" : r.call ? "size" : null;
@@ -965,7 +968,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       onStep = (s) => report?.({ ...s, message: `${start.message} ${s.message}` });
     }
     const began = now();
-    const readWith = (/** @type {Writer} */ by) => callWriter({ chain, list, lead: work.lead, whole: true, writer: by, window: p.window, signal: writing, folded: work.folded, job, onStep, transfer: !!transfer, live, inTurn });
+    const readWith = (/** @type {Writer} */ by) => callWriter({ chain, list, lead: work.lead, whole: true, writer: by, window: p.window, signal: writing, folded: work.folded, job, onStep, transfer: !!transfer, live, inTurn, pointer: isPointer(work.head) });
     try {
       if (self) onStep?.({ message: `${self.model} writes the summary of its own session` });
       const first = self ? selfSummary(self, writing) : readWith(/** @type {Writer} */ (writer));
@@ -991,7 +994,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       return (fold && (await foldInstead(` (${failed}, so folding made the room; it calls no model)`))) || { ok: false, method: m, status: 502, error: failed, ...failedCall };
     }
     const head = work.head;
-    const fromTurn = head ? Number(head.from_turn) || 1 : p.fromTurn;
+    // Over a pointer, the summary stands for the turns from its cut on, and keeps what the pointer stood for (A11).
+    const { fromTurn, pointed } = summaryStart(head, p.fromTurn);
     const toTurn = list[list.length - 1].n;
     const landing = !!w.text && !signal?.aborted && !skip?.aborted;
     // Read now, not when it was weighed: the summary took its time, and the files are what the disk holds when it lands.
@@ -1026,7 +1030,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const after = weighed ?? est.after;
     // What a coding agent holds (`held`) is not Filament's composition: there the figure stays an estimate.
     const exact = weighed != null && !work.folded && !(Number(held) > 0);
-    const { id } = a.addCompaction(chain.id, { fromTurn, toTurn, summaryText: w.text, kind, window: "harness", method: m, detail: { before: p.now, after, exact, model: w.model, how: w.how, ...failedCall, ...(w.calls ? { calls: w.calls } : {}), ...(w.slicedBecause ? { slicedBecause: w.slicedBecause } : {}), ...(w.folded ? { folded: true } : {}), ms: Math.max(0, now() - began) }, attached: back?.text ? back : null });
+    const { id } = a.addCompaction(chain.id, { fromTurn, toTurn, summaryText: w.text, kind, window: "harness", method: m, detail: { before: p.now, after, exact, model: w.model, how: w.how, ...failedCall, ...(w.calls ? { calls: w.calls } : {}), ...(w.slicedBecause ? { slicedBecause: w.slicedBecause } : {}), ...(w.folded ? { folded: true } : {}), ...(pointed ? { pointed } : {}), ms: Math.max(0, now() - began) }, attached: back?.text ? back : null });
     // What is still open, as the block after it says it, is what the agent reads from now on.
     stillOpen?.told(chain.id);
     const learning = learns(chain, trigger);
@@ -1077,7 +1081,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    * from there on and the turns after it (compaction.js `keptTurn`), so what starts from it knows what the agent last
    * said, and the block after the summary is of the turns before what it keeps.
    * @param {{ chain: any, turns: any[], compactions: any[], model: string, by?: string | null, trigger: "line" | "manual", words?: string, fork: boolean,
-   *   blockAfter?: ((toTurn: number, cut?: { during: number, cutAfter: string | null } | null) => { text: string } | null) | null,
+   *   blockAfter?: ((toTurn: number, cut?: { during?: number, cutAfter?: string | null, pointer?: boolean } | null) => { text: string } | null) | null,
    *   agent: (o: { keep: string, fork: boolean, record: (facts: import("../../core/ports.js").AgentOwnCompaction) => number, signal: AbortSignal | null,
    *     onEvent: ((ev: any) => void) | null }) => Promise<import("../../core/ports.js").AgentOwnCompaction>,
    *   signal?: AbortSignal | null, onEvent?: ((ev: any) => void) | null }} o
@@ -1091,7 +1095,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     if (prior && Number(prior.to_turn) >= last.n)
       return { ok: false, method: "own", status: 409, error: `nothing to compact: the agent compacted its own context after turn ${prior.to_turn}, and no turn has finished since` };
     const head = compactionHead(compactions);
-    const fromTurn = head ? Number(head.from_turn) || 1 : turns[0].n;
+    const fromTurn = head ? headFrom(head) : turns[0].n;
     const toTurn = last.n;
     const keep = ownInstruction(words);
     const kind = KIND_BY_TRIGGER[trigger] || "manual";
@@ -1106,10 +1110,15 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       // message kept being none the turns' records hold).
       const at = facts.summary ? placeKeptIn(turns.map((t) => ({ n: t.n, marks: t.meta?.keptMarks })).reverse(), facts.kept) : null;
       const kept = at ? { turn: at.turn, cutAfter: at.cutAfter, ...(at.placed ? {} : { placed: false }) } : null;
-      const detail = { ...(facts.tokensBefore ? { before: facts.tokensBefore } : {}), ...(facts.tokensAfter ? { after: facts.tokensAfter } : {}), exact: true, model, ...(by ? { by } : {}), how: "agent-own", ms: facts.ms, ...(facts.forked ? { forked: true } : {}), ...(keep && !facts.instructed ? { untold: true } : {}), ...(kept ? { kept } : {}) };
+      // One that handed no summary over, from a session that held the whole chat, is a pointer: the copy starts after the
+      // turns it compacted all the same, the line that says so in a summary's place (the lead's X12 A2). One whose
+      // session held less than the chat (`owes`) moves nothing: its row keeps no text.
+      const pointer = !facts.summary && !facts.owes;
+      const detail = { ...(facts.tokensBefore ? { before: facts.tokensBefore } : {}), ...(facts.tokensAfter ? { after: facts.tokensAfter } : {}), exact: true, model, ...(by ? { by } : {}), how: "agent-own", ms: facts.ms, ...(facts.forked ? { forked: true } : {}), ...(keep && !facts.instructed ? { untold: true } : {}), ...(kept ? { kept } : {}), ...(pointer ? { pointer: true } : {}) };
       // As one made in the middle of a turn: the block is of the turns before the one the copy keeps from its cut.
-      const back = facts.summary && blockAfter ? blockAfter(kept ? kept.turn - 1 : toTurn, kept ? { during: kept.turn, cutAfter: kept.cutAfter } : null) : null;
-      const { id } = archive().addCompaction(chain.id, { fromTurn, toTurn, summaryText: facts.summary ? String(facts.summary) : null, kind, window: "harness", method: "own", detail, attached: back?.text ? back : null });
+      const back = (facts.summary || pointer) && blockAfter ? blockAfter(kept ? kept.turn - 1 : toTurn, kept ? { during: kept.turn, cutAfter: kept.cutAfter } : pointer ? { pointer: true } : null) : null;
+      const summaryText = facts.summary ? String(facts.summary) : pointer ? pointerLine({ by, from: fromTurn, to: toTurn }) : null;
+      const { id } = archive().addCompaction(chain.id, { fromTurn, toTurn, summaryText, kind, window: "harness", method: "own", detail, attached: back?.text ? back : null });
       got.row = { id, facts, kept: at ? { turn: at.turn, placed: at.placed } : null };
       return id;
     };
@@ -1136,7 +1145,9 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const unsaid = keep && !f.instructed ? "; it takes no instructions for it, so what to keep was not passed on" : "";
     const copy = f.summary
       ? `; Filament's copy of the chat starts from its summary${!held ? "" : `, then what it kept whole ${held.turn === toTurn ? `of turn ${toTurn}` : `from turn ${held.turn} on`}${held.placed ? "" : " (all of that turn: what it kept could not be placed in it)"}`}`
-      : "; it handed no summary over, so Filament's copy keeps the turns as they were";
+      : f.owes
+        ? "; its session held less than the whole chat, so Filament's copy keeps the turns as they were"
+        : `; it handed no summary over: Filament's copy starts after turn ${toTurn} all the same, the turns before it in the archive`;
     const note = `compaction: ${spanWords(fromTurn, toTurn)} compacted ${when} by the agent itself (${model}), in its own session${figures}${copy}${kept}${unsaid}`;
     // What the compaction cost, as the agent counted it: an op's detail keeps flat figures only.
     const u = f.usage;

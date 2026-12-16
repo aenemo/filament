@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { disposeBackgroundShells, disposeSpills, startCommandShell, stopShell } from "../src/adapters/tools/hands.js";
 import { SHELL } from "../src/adapters/tools/shell.js";
 import { RECALL_AFTER } from "../src/app/agent/still-open.js";
+import { reattachBlock } from "../src/app/sessions/reattach.js";
 import { FAKE_ACP_AGENT, FIXTURES, anthropicReply, fakeUpstream, startApp, copyFakeAcp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { hookedIn } from "./helpers/fake-calls.js";
@@ -480,7 +481,8 @@ describe("what a checkpoint owes, across a restart", () => {
       // One that opens its session again after a restart, and one that cannot: its chat goes on in a new session.
       claude(root, projDir, "own", { FAKE_ACP_SESSION_CAPS: "resume,close" }),
       claude(root, projDir, "fresh", { FAKE_ACP_NO_LOAD: "1", FAKE_ACP_OWN_COMPACT: "1" }),
-      // And one that cannot either, whose compaction hands no summary over: Filament's copy keeps its turns as they were.
+      // And one that cannot either, whose compaction hands no summary over: Filament's copy starts after its turns all
+      // the same, a pointer in the summary's place (the lead's X12 A).
       claude(root, projDir, "bare", { FAKE_ACP_NO_LOAD: "1", FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_COMPACT_FORM: "tool" }),
       { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
     ];
@@ -580,8 +582,11 @@ describe("what a checkpoint owes, across a restart", () => {
     const seeded = prompts("bare").at(-1) || "";
     assert.ok(seeded.includes("Latest user message:\n\nafter"), seeded);
     assert.ok(!seeded.includes("You compacted your context") && !seeded.includes("This chat's context was compacted"), seeded);
-    assert.ok(seeded.includes(`[Filament: Your session begins from Filament's copy of this chat: here are the skills you had loaded. ${SEED_SKILL}]\n\n<skills>\n- filament-setup\n</skills>`), seeded);
-    assert.equal(seeded.split("\n- filament-setup\n").length, 2, "named once");
+    // (the lead's X12 A) The copy starts after the turn the agent compacted, the pointer in a summary's place: the skill
+    // it had loaded is named in the block that rides with it, in words of a compaction that left no summary.
+    assert.ok(seeded.includes("[bare compacted its own context and handed Filament no summary: turn 1 is not in this copy. Carry on from where the conversation stands.]\n[Filament brought these back after the compaction: the skills you had loaded, "), seeded);
+    assert.ok(seeded.includes("A skill named was loaded in the turns before it, which are not in this copy: load it again with Filament's `skill` tool before you follow it.") && seeded.includes("<skills>\n- filament-setup (turn 1)\n</skills>"), seeded);
+    assert.equal(seeded.split("- filament-setup").length, 2, "named once");
     assert.equal(heard(bare), undefined, "its seed went: nothing is owed its next turn");
     await say(bare, "again");
     assert.equal(prompts("bare").at(-1), "again", "said once");
@@ -598,4 +603,11 @@ describe("what a checkpoint owes, across a restart", () => {
     await say(plain, "again");
     assert.equal(prompts("fresh").at(-1), "again");
   });
+});
+
+// (fails before: no — pinned once the chat above came to name its skill in the pointer's block: the words a new session
+// from Filament's copy is told of the skills it is owed, where no block in its seed names them)
+test("the skills a new session from Filament's copy is owed, in words true of that session", () => {
+  const block = reattachBlock({ files: [], plan: null, root: "", rules: [], redact: null, window: null, own: "seed", skills: [{ name: "filament-setup", turn: 1 }] });
+  assert.equal(block.text, `[Filament: Your session begins from Filament's copy of this chat: here are the skills you had loaded. ${SEED_SKILL}]\n\n<skills>\n- filament-setup\n</skills>`);
 });

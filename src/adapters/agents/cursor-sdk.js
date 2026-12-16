@@ -27,7 +27,7 @@ import { SETTINGS_UNREAD } from "../../core/redact.js";
 import { handCardOff } from "../../core/tools-off.js";
 import { composePrompt, countTaken, told } from "./acp/prompt.js";
 import { ARTIFACT_TOOL_NAME, ENVELOPES_TOOL, GRAPH_TOOL, LAUNCH_TOOL, SERVED_ASK_TOOL, SKILLS_TOOL, THREAD_TOOL_NAME, agentCompacted, contextUpdate, givenNote, givenRecord, givenSays, givenTools, promptFor, said, standingFor, stateOf, steeringAgain } from "./context.js";
-import { compactionOf, earlierTriesOf, moveFor, seenOf } from "./compactions.js";
+import { compactionOf, earlierTriesOf, moveFor, owes, seenOf } from "./compactions.js";
 import { idleDropOp, idleStep } from "./idle.js";
 import { sessionSaves, writeWhole } from "./whole-file.js";
 import { conversationKey } from "../../core/conversation.js";
@@ -2050,8 +2050,11 @@ export class CursorSdkBridge extends TurnBridge {
           return;
         }
         ctx.compacted = true;
+        // One of a session that holds less than the whole chat (`owes`) is said for that: Filament's copy of the chat
+        // does not start from it.
+        const partial = !!ctx.conv && owes(ctx.conv);
         if (ctx.conv) agentCompacted(ctx.conv);
-        onEvent({ type: "compaction", id, state: "completed" });
+        onEvent({ type: "compaction", id, state: "completed", ...(partial ? { partial: true } : {}) });
         return;
       }
       default:

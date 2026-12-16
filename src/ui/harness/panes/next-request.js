@@ -112,7 +112,7 @@ export function renderNextRequest(body, ctx) {
       legend(h, parts.map((p) => ({ color: p.color, label: p.label, value: fmt.n(p.value) }))),
       c.head || c.recall
         ? h("p", { class: "nr-quiet" }, [
-            c.head ? `turns ${c.head.fromTurn}–${c.head.toTurn} travel as one summary` : "",            c.recall ? "the model can pull archived material back (filament_recall)" : "",
+            c.head ? (c.head.pointer ? `turns ${c.head.fromTurn}–${c.head.toTurn} are not in the copy: the agent compacted them and handed no summary` : `turns ${c.head.fromTurn}–${c.head.toTurn} travel as one summary`) : "",            c.recall ? "the model can pull archived material back (filament_recall)" : "",
           ].filter(Boolean).join(" · "))
         : null,
     ]));

@@ -6955,8 +6955,9 @@ What differs is how an agent takes your words while it works, and what it does n
   it happened, with the context before and after and the time it took where the agent gives them (Claude Code does).
   The mark is the compaction's own row, the moment the agent's compaction ends. When the turn ends it stays in view
   where it happened: the work before it folds above it, and the work after it folds under it as *The work after
-  it*. **Show summary** opens what the agent kept, and the row says what Filament's copy does with it. A turn whose
-  run is no longer kept shows the row under the turn instead.
+  it*. **Show summary** opens what the agent kept, and the row says what Filament's copy does with it; an agent that
+  hands no summary over (Codex, Cursor) has none to show, and its row says the copy starts there all the same. A turn
+  whose run is no longer kept shows the row under the turn instead.
 
 The agent's own slash commands open the composer's `/` menu, under the agent's name; one picked goes to the agent as
 you send it. The composer reserves `/workflow` and its alias `/flow` for Filament, even if the agent
@@ -9016,7 +9017,8 @@ The ring by the message box updates as soon as compaction finishes, even if a qu
 It keeps that count until the next request reports usage. For a coding agent, the ring shows the agent's own
 count when available. It marks Filament's estimate when a new session will start from Filament's copy.
 Run `filament chats context <id>` to check the count after compaction, the next writer and the estimated cost.
-Append `retry` to reset the decision without starting a compaction.
+After a coding agent compacted its own context and handed no summary over, it also says where Filament's copy
+starts. Append `retry` to reset the decision without starting a compaction.
 
 `filament chats cache <id>` reads the latest turn’s saved events. Each round that reports cache usage shows new
 input, tokens read and tokens written. Some coding agents supply no counts. A busy turn can still add requests.
@@ -9385,8 +9387,14 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   the box instead, with the same forms for a move ([Switching the model or effort while a turn
   runs](#switching-the-model-or-effort-while-a-turn-runs)).
 - **What happens to Filament's copy.** Filament saves every turn. When the agent shares its own summary,
-  Filament reuses it without a second model call. If the agent shares none, the saved history can grow larger than
-  the live context. Neither event starts a background summary. The context ring follows the live agent.
+  Filament reuses it without a second model call. If the agent shares none (Codex, Cursor), Filament's copy starts
+  where it compacted all the same, with a line in the summary's place that says the turns before it are not in the
+  copy; where in the turn it compacted is not known, that turn stays whole. An agent session that was never given
+  part of the chat (`acp.catchUp` or `acp.seedHistory` off, or a chat too long for it to take in) leaves the copy
+  as it was when it compacts. The saved history keeps every turn for recall, search and the page. Neither event
+  starts a background summary. The context ring follows the live agent. Codex chats from before this release are
+  moved to Codex's newest such compaction once, at their first read, where the records show its thread still holds
+  the chat and both settings are on.
 - **Starting again.** A session that can resume gets the work it missed. A fresh session reads the saved history
   in the chosen form. If it needs more room, your compaction and handoff settings apply. A summary starts
   from the previous summary and the turns since. You can still use **Compact now** yourself.

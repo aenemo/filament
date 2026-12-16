@@ -8,6 +8,7 @@
 // asks before it goes on (cache-clock.js).
 import { flattenMessages, isUserTurn } from "../../core/wire/flatten.js";
 import { ofCopyAlone, usableWindow } from "./compaction.js";
+import { refusedTurn } from "./shapes.js";
 import { agentOwn } from "../../services/token-calib.js";
 
 /**
@@ -139,6 +140,35 @@ const startOf = (t) => Math.max(Number(t.startedAt) || 0, Number(t.meta?.lastSta
 
 /** The compactions since a turn last started that an agent's session answers to: not one written for Filament's copy alone. @param {any} t @param {readonly any[]} compactions */
 const sessionsSince = (t, compactions) => compactions.filter((c) => Number(c.created_at) > startOf(t) && !ofCopyAlone(c));
+
+/**
+ * The agent whose one session ran turn `k` and every turn since, as the turns' records say — else why the records do
+ * not show it (the lead's X12 A9: what a mark of the agent's own compaction written before its cut was kept is adopted
+ * on). `k` names its agent and was not refused; each turn after it the model reads ran on that agent — another agent's
+ * own turn reporting back aside —, none was refused (its session went with it), found the session full (the next try
+ * let it go) or began a session new to the agent (the share measured at such a start, `facts.context.own`); and nothing
+ * was compacted since `k` began: one of Filament's starts a fresh session (AC5-1), and a row of the copy's alone since
+ * is a newer word on where the copy starts than `k`'s mark.
+ * @param {{ turns: readonly any[], compactions: readonly any[], k: any }} o  `turns`: the chat's every turn, as the
+ *   archive keeps them — a try that failed doing nothing too, which the turns the model reads leave out
+ * @returns {{ upstream: string } | { why: string }}
+ */
+export function sessionSince({ turns, compactions, k }) {
+  const upstream = upstreamOf(k);
+  if (upstream == null) return { why: `turn ${k.n} names no agent it ran on` };
+  if (refusedTurn(k)) return { why: `turn ${k.n} was refused` };
+  const since = compactions.filter((c) => Number(c.created_at) > startOf(k));
+  if (since.some((c) => !ofCopyAlone(c))) return { why: `Filament compacted the chat since turn ${k.n} began` };
+  if (since.length) return { why: `Filament's copy of the chat moved since turn ${k.n} began` };
+  for (const t of turns) {
+    if (!(t.n > k.n) || t.meta?.command || t.meta?.rewound || (t.meta?.own && upstreamOf(t) !== upstream)) continue;
+    if (upstreamOf(t) !== upstream) return { why: `turn ${t.n} did not run on the agent that compacted in turn ${k.n}` };
+    if (refusedTurn(t)) return { why: `turn ${t.n} was refused` };
+    if (t.meta?.facts?.full === true) return { why: `turn ${t.n} found the agent's session full` };
+    if (Number(t.meta?.facts?.context?.own) > 0) return { why: `turn ${t.n} began a session new to the agent` };
+  }
+  return { upstream: String(upstream) };
+}
 
 /**
  * Whether the agent's next session starts from a compaction of Filament's: the chat's newest turn ran on this agent,

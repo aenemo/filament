@@ -686,6 +686,28 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     }
   });
 
+  // (fails before: yes — the copy's start after an agent's own compaction with no summary was said only on the page)
+  test("chats context says where the copy starts after a coding agent compacted its own context and handed no summary over", async () => {
+    /** @type {any} */
+    const current = { head: { fromTurn: 1, toTurn: 7, kind: "plain", during: 8, pointer: true, by: "Codex" } };
+    const f = await fakeFilament({
+      "GET /memory/sessions?client=harness&outside=1&ids=c1": () => ({ sessions: [{ id: "c1" }] }),
+      "GET /sessions/c1/compose?dry=1&compaction=1": () => ({ current }),
+    });
+    try {
+      const read = async (/** @type {string[]} */ ...more) => (await run(f.dir, ["chats", "context", "c1", ...more])).out.join(" ");
+      assert.match(await read(), /Filament's copy starts in turn 8: Codex compacted the turns before it in its own session and handed no summary over\./);
+      assert.deepEqual(JSON.parse(await read("--json")).head, current.head);
+      current.head = { fromTurn: 1, toTurn: 5, kind: "plain", pointer: true, by: "Codex" };
+      assert.match(await read(), /Filament's copy starts after turn 5: Codex compacted/);
+      current.head = { fromTurn: 1, toTurn: 5, kind: "plain" };
+      assert.doesNotMatch(await read(), /Filament's copy starts/);
+      assert.equal(JSON.parse(await read("--json")).head, undefined, "a summary's head is the composition's to show");
+    } finally {
+      await f.close();
+    }
+  });
+
   test("chats context distinguishes one folded call from a slice pass", async () => {
     let reads = "folded";
     const f = await fakeFilament({

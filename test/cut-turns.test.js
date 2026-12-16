@@ -261,6 +261,44 @@ describe("at start: the turns the last process left running (app/sessions/cut-tu
     assert.equal(a.turnBodies(chain).at(-1)?.work.length, 2);
     await runs.close();
   });
+
+  // (fails before: yes — the lead's X12 A3: the turn's end follows its agent's own compaction, and a turn a restart cut
+  // off never had one, so the copy kept every turn before it)
+  test("its agent compacted its own context in it: the copy follows as the turn's end would — at its cut with a pointer, or from a summary the log kept whole; nothing where the log names no cut, or Filament only inferred it, or the session held less than the chat", async () => {
+    /** The log of a Codex turn that compacted after its first call and was cut in its second. @param {Record<string, any>} facts */
+    const logged = (facts) => [
+      ev("run-start", { kind: "coding-agent" }, 100),
+      ev("round-start", { round: 1 }, 110),
+      ev("tool-start", { round: 1, id: "c1", name: "Bash", args: "ls" }, 120),
+      ev("tool-end", { round: 1, id: "c1", name: "Bash", ok: true, preview: "a b" }, 130),
+      ev("compaction", { round: 1, own: true, by: "Codex", ...facts }, 140),
+      ev("round-start", { round: 2 }, 150),
+      ev("tool-start", { round: 2, id: "c2", name: "Bash", args: "npm test" }, 160),
+    ];
+    /** What the start makes of it: the chat's rows and the turn's mark. @param {Record<string, any>} facts */
+    const kept = async (facts) => {
+      const { a, chain, runs } = await crashed((arch, c, log, bus) => {
+        running(arch, c, "r-own", "turn 2: go on");
+        log.startRun({ id: "r-own", kind: "coding-agent", meta: { engine: "codex", upstream: "cx", model: "gpt-6-astra", chain: c } });
+        publish(bus, "r-own", logged(facts));
+      });
+      assert.deepEqual(await keepCutTurns({ runs, archive: a }), { kept: 1, closed: 1 });
+      await runs.close();
+      const rows = a.getCompactions(chain).map((/** @type {any} */ r) => [r.method, r.from_turn, r.to_turn, r.detail.during, r.detail.cutAfter, r.detail.pointer ?? false, r.detail.by, r.summary_hash ? textOfMessage(a.getMessage(r.summary_hash).message) : null]);
+      return { rows, mark: a.turnBodies(chain).at(-1)?.meta.ownCompaction };
+    };
+    const pointed = await kept({ cutAfter: "c1" });
+    const line = "[Codex compacted its own context during turn 2 and handed Filament no summary: turn 1 and the work of turn 2 up to then are not in this copy. Carry on from where the conversation stands.]";
+    assert.deepEqual(pointed.rows, [["own", 1, 1, 2, "c1", true, "Codex", line]]);
+    assert.deepEqual(pointed.mark, { by: "Codex", left: "unsaid", cutAfter: "c1" });
+    const summarized = await kept({ cutAfter: "c1", summary: "Kept: the listing." });
+    assert.deepEqual([summarized.rows, summarized.mark], [[["own", 1, 1, 2, "c1", false, "Codex", "Kept: the listing."]], undefined]);
+    assert.deepEqual((await kept({ cutAfter: "c1", summary: "Kept: the start of it", summaryCut: true })).rows.map((r) => r[5]), [true], "a summary the log cut short is no summary to start from");
+    for (const facts of [{}, { cutAfter: "c1", inferred: true }, { cutAfter: "c1", partial: true }]) {
+      const none = await kept(facts);
+      assert.deepEqual([none.rows, none.mark], [[], undefined], JSON.stringify(facts));
+    }
+  });
 });
 
 describe("how a rebuilt turn rides (shapes.js, agent-line.js)", () => {

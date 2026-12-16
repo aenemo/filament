@@ -41,7 +41,7 @@ export function dryRunDialog(p, about) {
   const prompt = cur.prompt || {};
   const messages = Array.isArray(prompt.messages) ? prompt.messages : [];
   const body = h("div", { class: "dry-run" },
-    h("div", { class: "muted small" }, `${messages.length} message${messages.length === 1 ? "" : "s"} · ~${fmt.n(prompt.tokens ?? cur.tokens)} tokens${cur.head ? ` · turns ${cur.head.fromTurn}–${cur.head.toTurn} under a summary` : ""}${about.cut ? ` · the draft was cut to its first ${fmt.n(about.draft.length)} chars for this preview` : ""}`),
+    h("div", { class: "muted small" }, `${messages.length} message${messages.length === 1 ? "" : "s"} · ~${fmt.n(prompt.tokens ?? cur.tokens)} tokens${cur.head ? ` · turns ${cur.head.fromTurn}–${cur.head.toTurn} ${cur.head.pointer ? "not in the copy" : "under a summary"}` : ""}${about.cut ? ` · the draft was cut to its first ${fmt.n(about.draft.length)} chars for this preview` : ""}`),
     prompt.added ? h("div", { class: "muted small" }, prompt.added) : null,
     // The composer's own notes — among them which turns folded because their tools have no equivalent here (D7),
     // said where the composed body is shown, not only in the record after a turn ran.

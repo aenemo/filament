@@ -4,8 +4,10 @@
 // memory learns and a fresh agent session's seed never saw what it did — and what its coding agent's context holds was
 // read off the turn before it. Its run log has all of that. At start, as memory opens and before any request reads a
 // session, each turn's run the last process left open gives its turn the work it logged (core/run-work.js) and a `cut`
-// mark, then has its end written, so a later start finds nothing to do.
-import { workOfRun } from "../../core/run-work.js";
+// mark, then has its end written, so a later start finds nothing to do. Where its coding agent compacted its own
+// context in it, the copy follows that as at any end of the turn (sessions/agent-copy.js `followOwnCompaction`).
+import { newestCompaction, workOfRun } from "../../core/run-work.js";
+import { followOwnCompaction } from "./agent-copy.js";
 
 /** How a run the last process left open ends: a turn's here, a sub-agent's in server.js. */
 export const LEFT_OPEN = "Filament stopped before it finished (found open at the next start)";
@@ -95,11 +97,24 @@ function keep(runs, archive, o) {
   const turn = turnId == null ? null : archive.getTurn(turnId);
   const meta = turn?.meta || {};
   if (!turn || turn.final_hash || meta.window !== "harness" || !(Number(meta.running) > 0) || meta.failed) return null;
-  const w = workOfRun(eventsOf(runs, o.id));
+  const events = eventsOf(runs, o.id);
+  const w = workOfRun(events);
   archive.addWork(turnId, w.work);
   const held = w.held ? { upstream: o.meta?.upstream ? String(o.meta.upstream) : null, ...w.held } : meta.cut?.held;
   /** @type {CutMark} */
   const cut = { run: o.id, at: o.lastAt, rounds: w.rounds, tools: w.tools, logged: (Number(meta.cut?.logged) || 0) + w.work.length, ...(held ? { held } : {}) };
   archive.mergeTurnMeta(turnId, { cut });
+  // Its agent compacted its own context in it (the lead's X12 A3): the copy starts from the summary where the log kept it
+  // whole, else at its cut with a pointer — never for one only inferred from a drop in what the agent held, nor from a
+  // session that held less than the chat, nor where the log names no cut (`cutAfter` absent: a compaction still under
+  // way, or a log written before compactions kept their cut, which says neither). The block after it is the next turn's
+  // to say: no session is here to read it.
+  const own = newestCompaction(events);
+  if (own?.own && own.cutAfter !== undefined && !own.inferred && !own.partial) {
+    const whole = !!own.summary && !own.summaryCut;
+    const by = own.by || "The agent";
+    followOwnCompaction({ archive, chainId: String(o.meta?.chain ?? ""), turnId, by, ...(whole ? {} : { pointer: true }), compacted: { summary: whole ? own.summary : "", cutAfter: own.cutAfter ?? null } });
+    if (!whole) archive.mergeTurnMeta(turnId, { ownCompaction: { by, left: "unsaid", cutAfter: own.cutAfter ?? null } });
+  }
   return { chainId: String(o.meta?.chain ?? ""), turnId, run: o.id, tools: w.tools };
 }

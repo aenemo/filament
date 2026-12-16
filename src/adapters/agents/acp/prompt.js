@@ -206,8 +206,8 @@ export function transcript(history) {
  * `tried`: how many of the history's user turns are an earlier try of this message, which the chat keeps as one turn
  * with it (`earlierTriesOf`, HarnessV4_Tasks B8): the count leaves them out.
  * `seen`: what the harness says of the copy's start and the session's place in it (`recounted`).
- * `skipped` in the answer: turns another engine answered were left untold (`acp.catchUp` off), so the session holds
- * less than the chat from here on (`told`).
+ * `skipped` in the answer: turns of the chat were left untold for good — another engine's, with `acp.catchUp` off, or
+ * those before a new session that went on without them —, so the session holds less than the chat from here on (`told`).
  * `whole`: a harness chat's history as its seed and its catch-up read it — the same messages as `history`, each call
  * with its whole input and each result whole (flatten.js `whole`, HarnessV4_Tasks A7), read only where one of them
  * needs it: what the harness composed whole reaches the agent whole. Null for an outside client's.
@@ -236,7 +236,7 @@ export function composePrompt({ acp, flat, history, last, conv, reused, resumed,
   // session only ever saw its own turns, so hand it the part it missed before the new message.
   const userTurns = flat.filter(isUserTurn).length - tried;
   // The copy took a new start under this session since it last counted: the harness's count is the one.
-  if (recounted(conv, seen)) notes.push(`${who}: Filament's copy of the chat starts from a summary written since this session's last prompt, while the session went on: its place in the copy is the harness's count`);
+  if (recounted(conv, seen)) notes.push(`${who}: Filament's copy of the chat starts from a compaction made since this session's last prompt, while the session went on: its place in the copy is the harness's count`);
   // What the person said while the agent's last turn ran is in that turn, and the session heard it there.
   const within = seenWithin(conv, history);
   if (within) notes.push(`${who}: ${within} message(s) sent while the agent's last turn ran are in that turn: the session heard them there, so they are not handed back`);
@@ -248,7 +248,10 @@ export function composePrompt({ acp, flat, history, last, conv, reused, resumed,
   // back on later does not dump the whole backlog at once — off means "deliberately not told", not "not yet counted".
   const behind = reused && !resumed && !seeded && conv.seenUserTurns != null && userTurns - 1 > conv.seenUserTurns;
   const missed = acp.catchUp !== false && behind ? missedTurns(wholeHistory() || history, conv.seenUserTurns, conv.heard) : [];
-  const skipped = behind && acp.catchUp === false;
+  // A new session that goes on without the chat before it — its seed off (`acp.seedHistory`), or that chat too long for
+  // the agent to take in (the bridge's `bare`) — is left those turns untold for good, as one whose catch-up is off.
+  const unseeded = !!conv.fresh && !seeded && unheard(history, conv.heard).some((m) => m.role !== "system");
+  const skipped = (behind && acp.catchUp === false) || unseeded;
   const caughtUp = missed.filter(isUserTurn).length;
   // The agent's own command goes as typed, and what the session is owed waits for the next prompt (the bug report's
   // L20): wrapped in it, the command would reach the agent as words.
@@ -336,8 +339,8 @@ export function composePrompt({ acp, flat, history, last, conv, reused, resumed,
  * command tells it none of what it is owed (L20) — its seed, or the turns it missed: the command's own turn is heard,
  * which the seed or the catch-up that comes later leaves out with what answered it. A session no prompt of the
  * person's has reached is owed what came before it, as far as the bridge knows: an outside client's seed comes from
- * the archive, whatever the request holds. `skipped`: turns another engine answered were left untold, for good: the
- * session holds less than the chat (`partial`; `owes`, ../compactions.js).
+ * the archive, whatever the request holds. `skipped`: turns of the chat were left untold, for good (`composePrompt`):
+ * the session holds less than the chat (`partial`; `owes`, ../compactions.js).
  * @param {{ seenUserTurns?: number | null, heard?: number[], fresh?: boolean, partial?: boolean }} conv
  * @param {{ userTurns: number, command: boolean, skipped?: boolean }} prompt
  */
