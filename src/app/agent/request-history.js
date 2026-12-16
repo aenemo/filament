@@ -477,6 +477,9 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   };
   return {
     omit,
+    endsWithTurn(id) {
+      return positions.at(-1)?.[0] === id;
+    },
     /** @param {ReturnType<typeof import("./openings.js").openingsOf>} next @param {boolean} joined */
     recomposed(next, joined) {
       positions = next.positions;
@@ -590,8 +593,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...(scope && { scope: { ...scope, turnUser, sentUser: sentIndex(turnUser) } }), ...(effortAfter && { effortAfter }), ...(rules && { rules }), ...fingerprints };
           if (scope?.turn && turnUser >= 0) {
             const start = scope.joined ? turnUser + 1 : turnUser;
-            const starts = positions.filter(([turn, at]) => turn !== scope.turn && at < start);
-            starts.push([scope.turn, start, 0, Number(!!scope.joined)]);
+            const starts = positions.filter(([, at]) => at < start);
+            if (starts.at(-1)?.[0] !== scope.turn) starts.push([scope.turn, start, 0, Number(!!scope.joined)]);
             now.cuts = starts.map(([turn, at, , joined]) => [turn, at, sentIndex(at), Number(!!joined)]);
           }
           // Rewinding the newest copy of a repeated call restores its earlier full result.

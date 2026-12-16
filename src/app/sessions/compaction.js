@@ -894,6 +894,22 @@ export function afterOwnCompaction(t, head) {
   );
 }
 
+// A retry after the summary goes on in its original row. Only the part after the summary is still in the window.
+function afterSummaryRetry(t, id) {
+  const tries = t.meta?.retyped;
+  const i = Array.isArray(tries) ? tries.findIndex(r => r.summary === id) : -1;
+  if (i < 0) return t;
+  const first = tries[i];
+  const work = t.work.slice(first.after);
+  const retyped = tries.slice(i + 1).map(r => ({
+    ...r, message: r.message, after: r.after - first.after,
+    folded: r.folded === first.folded ? undefined : r.folded,
+  }));
+  const compacted = first.folded === t.meta.compacted?.id ? undefined : t.meta.compacted;
+  const meta = { ...t.meta, opening: first.opening, said: first.said, retyped, compacted, afterSummary: id };
+  return lazyOver(t, { meta, user: first.message ?? t.user, work, workCount: work.length });
+}
+
 /**
  * The turns as Filament's copy of a history holds them: the one where the summary of the copy's head stops (`cutTurn`:
  * a coding agent compacted its own context in the middle of it, or kept its end outside a summary it made after it),
@@ -906,21 +922,26 @@ export function afterOwnCompaction(t, head) {
 export function copyTurns(turns, compactions) {
   const head = compactionHead(compactions);
   const cut = head ? cutTurn(head) : null;
-  return turns.map((t) => (head && Number(t.n) === cut ? afterOwnCompaction(t, head) : t));
+  return turns.map((t) => {
+    if (head && Number(t.n) === cut) return afterOwnCompaction(t, head);
+    if (!head?.id || Number(t.n) !== Number(head.to_turn)) return t;
+    return afterSummaryRetry(t, head.id);
+  });
 }
 
 /**
  * Where Filament's copy of a history starts: its head (`compactionHead`) and the turns after what the head stands for —
  * from the turn whose end a coding agent kept outside the head's summary (`keptTurn`), which the copy keeps the rest of.
  * What the composer sends and what a compaction weighs and summarizes are this, of the copy's turns (`copyTurns`).
- * @template {{ n: number }} T
+ * @template {{ n: number, meta?: any }} T
  * @template {{ id?: any, to_turn?: any, text?: string | null, detail?: any }} C
  * @param {readonly T[]} turns @param {readonly C[]} compactions
  * @returns {{ head: C | null, fromN: number, inWindow: T[] }}
  */
 export function copyWindow(turns, compactions) {
   const head = compactionHead(compactions);
-  const fromN = head ? (keptTurn(head) ?? Number(head.to_turn) + 1) : 1;
+  let fromN = head ? (keptTurn(head) ?? Number(head.to_turn) + 1) : 1;
+  if (head?.id && turns.some(t => t.n === fromN - 1 && t.meta?.afterSummary === head.id)) fromN--;
   return { head, fromN, inWindow: turns.filter((t) => t.n >= fromN) };
 }
 

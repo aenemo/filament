@@ -98,7 +98,7 @@ import { shapeTools } from "../../core/tool-shape.js";
 import { MCP_RESOURCES, MCP_RESOURCES_TOOL, resourcesAnswer } from "./mcp-resources.js";
 import { SKILL_TOOL, SKILL_TOOL_NAME, calledNotes, loadSkills, skillAnswer, taggedSkills } from "./skills.js";
 import { loadOf, noteOf } from "../../services/mcp-servers.js";
-import { resultRef } from "../sessions/shapes.js";
+import { CUT_OFF_LINE, failedLine, resultRef } from "../sessions/shapes.js";
 import { redactorOf } from "../../core/redact.js";
 import { headChars } from "../../core/text.js";
 import { cardWaitMs } from "../../core/card-wait.js";
@@ -1948,7 +1948,7 @@ export function createAgentLoopTurn(deps) {
      * provider's cache —, never on a resume, whose start said nothing new (agent/turn-said.js).
      */
     let saidKept = false;
-    const keepSaid = () => {
+    const keepSaid = (accepted = false) => {
       saidKept = true;
       try {
         if (!memState?.prep?.turn) return;
@@ -1956,7 +1956,20 @@ export function createAgentLoopTurn(deps) {
         const opening = openings?.restored && anew ? openings.keep(hasStart) : null;
         if (!opening && !hasStart) return;
         const stored = hasStart && archiveOf.putMessage("user", { role: "user", content: [...[...said.head, ...said.tail].map((text) => ({ type: "text", text })), ...(said.mark ? [said.mark] : [])] });
-        archiveOf.mergeTurnMeta(memState.prep.turn, { ...(opening && { opening }), ...(stored && { said: { head: said.head.length, hash: stored.hash, ...(notice && { notice }), ...(files && { files }) } }) });
+        const start = { ...(opening && { opening }), ...(stored && { said: { head: said.head.length, hash: stored.hash, ...(notice && { notice }), ...(files && { files }) } }) };
+        const id = memState.prep.turn;
+        if (native && anew && !memState.prep.newTurn) {
+          const row = archiveOf.getTurn(id);
+          const summary = row && openings?.summary?.through === row.n ? openings.summary.id : undefined;
+          if (row && !row.ended_at && (summary || history.endsWithTurn(id))) {
+            if (!accepted) return;
+            const { failed, retyped = [], compacted } = row.meta;
+            const retry = { ...start, after: row.work.length, failure: failed ? failedLine(failed) : CUT_OFF_LINE, folded: compacted?.id, summary, user: openings.original() };
+            archiveOf.mergeTurnMeta(id, { retyped: [...retyped, retry], failed: undefined });
+            return;
+          }
+        }
+        archiveOf.mergeTurnMeta(id, start);
         if (stored && files && !openings?.restored) archiveOf.mergeMeta(instrChain, { instructionsTold: files });
       } catch (e) {
         (rec.changes ||= []).push(`agent: what the turn's start said on its message could not be kept (${e instanceof Error ? e.message : String(e)}) — the next turn sends the message without it`);
@@ -2028,7 +2041,7 @@ export function createAgentLoopTurn(deps) {
           if (!prefix.keep(request)) (rec.changes ||= []).push("agent: could not save the tool list and instructions for this request.");
           prefix = null;
         }
-        if (!saidKept) keepSaid();
+        if (!saidKept) keepSaid(true);
       };
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
       host?.reservation?.verify();

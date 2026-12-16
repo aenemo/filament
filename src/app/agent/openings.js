@@ -160,6 +160,8 @@ export function adoptOpenings(archive, chain, turns, viewed = turns) {
  */
 export function openingsOf(archive, chain, c, continued, missing = []) {
   const owners = c.openings.slice();
+  const newest = c.body?.messages.at(-1);
+  const original = newest && { ...newest, content: Array.isArray(newest.content) ? newest.content.slice() : newest.content };
   if (continued) owners.push({ at: c.body.messages.length - 1, turnId: continued.turnId, n: continued.n, opening: continued.meta?.opening, said: continued.meta?.said });
   const messages = owners.map(o => {
     const m = c.body.messages[o.at];
@@ -176,7 +178,9 @@ export function openingsOf(archive, chain, c, continued, missing = []) {
     allow: /** @type {Set<string> | null} */ (new Set()),
     restored: false,
     said: 0,
-    positions: owners.map(({ turnId, at, n, joined }) => [turnId, at, n, Number(!!joined)]),
+    summary: c.summary,
+    original: () => original && archive.putMessage("user", original).hash,
+    positions: owners.flatMap(({ turnId, at, n, joined, retyped }) => retyped ? [] : [[turnId, at, n, Number(!!joined)]]),
     shownResults: c.shownResults,
     hiddenThinking: c.hiddenThinking,
     folded(i) {

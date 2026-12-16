@@ -1424,11 +1424,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       return { user, work: rest, final };
     };
     // A turn the copy's summary stands for is not sent, so it is neither rebuilt nor opened.
-    const { fromN } = copyWindow(turns, compactions);
+    const copied = copyTurns(turns, compactions);
+    const { fromN } = copyWindow(copied, compactions);
     // The turns an import brought (sink.js `importedThrough`) were made with that agent's tools too, as a coding agent's
     // are here (the hunt of 11-08: a chat imported from Claude Code sent the loop its Read and Bash by Claude's names).
     const imported = Number(chain.meta?.importedThrough) || 0;
-    return copyTurns(turns, compactions).map((t) => {
+    return copied.map((t) => {
       if (t.n < fromN) return t;
       const win = t.meta?.window ?? Archive.turnWindow(t, { key: chain.key });
       const own = win === "harness" && (t.meta?.format ?? "anthropic") === "anthropic";
@@ -4903,6 +4904,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
        * @type {NonNullable<import("../pipeline/context.js").PreParsed["earlier"]>}
        */
       const earlier = async (writer) => {
+        // A retyped message still owns its first try's row. Neither a summary nor a fold can seal that row yet.
+        const retrying = earlierTry && adapted.at(-1)?.turnId === newest.turnId && newest.n > (c.summary?.through ?? 0);
+        const past = retrying ? adapted.slice(0, -1) : adapted;
         const method = compactionSettingsOf(eff).method;
         live.skip = new AbortController();
         const skip = live.skip.signal;
@@ -4912,9 +4916,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         let made;
         try {
           made = await compactor.run({
-            chain, doc: eff, turns: adapted, compactions, sessionModel: inner, window, measure: composeWith.measure, trigger: "line", signal: live.cancel.signal, root: loopRootOf(chain),
+            chain, doc: eff, turns: past, compactions, sessionModel: inner, window, measure: composeWith.measure, trigger: "line", signal: live.cancel.signal, root: loopRootOf(chain),
             ...(operation ? transferWrite(chain, operation, "The request needs more room") : {}),
-            live: writer, inTurn: true, skip, fallback: true, job: progress.job, onStep: progress.onStep,
+            live: retrying ? null : writer, inTurn: true, skip, fallback: true, job: progress.job, onStep: progress.onStep,
           });
           progress.landed(made);
         } finally {
@@ -4923,10 +4927,14 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, null);
         }
         const failedCall = made.refusal ? { refusal: made.refusal, ...(made.ok && made.model ? { by: made.model } : {}) } : {};
-        if (!made.ok) return { error: made.error, ...failedCall, covered: made.covered || !copyWindow(adapted, compactions).inWindow.length };
+        if (!made.ok) return { error: made.error, ...failedCall, covered: made.covered || !copyWindow(past, compactions).inWindow.length };
         compactions = compactionsOf(chain.id);
-        // A turn that goes on after its failed try holds the try as its own work: the earlier turns give way, never it.
-        adapted = adaptForCompose(historyOf(modelTurns(chain.id)), eff, chain, compactions, { loop: !agentUp });
+        // The archive now marks the shared row as running. Keep the previous tries as composed before that change.
+        const shared = retrying ? adapted.at(-1) : null;
+        const refreshed = historyOf(modelTurns(chain.id));
+        const turns = shared ? refreshed.filter(t => t.turnId !== shared.turnId) : refreshed;
+        adapted = adaptForCompose(turns, eff, chain, compactions, { loop: !agentUp });
+        if (shared) adapted.push(shared);
         c = await composeWith.compose(adapted, compactions);
         const stamp = madeStamp(made);
         stamps.push(stamp);

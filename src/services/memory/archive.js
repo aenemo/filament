@@ -2143,9 +2143,14 @@ export class Archive {
       for (const ft of this.#q("SELECT id, meta_json FROM turns WHERE chain_id = ?").all(id)) {
         const m = parseJson(ft.meta_json, null);
         const was = Number(m?.compacted?.id);
-        const files = m?.said?.files;
-        if (!rowIds.has(was) && !rowIds.has(files?.head)) continue;
-        if (rowIds.has(files?.head)) files.head = rowIds.get(files.head);
+        const retries = Array.isArray(m?.retyped) ? m.retyped : [];
+        const files = [m?.said?.files, ...retries.map(r => r.said?.files)].filter(f => rowIds.has(f?.head));
+        if (!rowIds.has(was) && !files.length && !retries.length) continue;
+        for (const f of files) f.head = rowIds.get(f.head);
+        for (const retry of retries) {
+          if (rowIds.has(retry.folded)) retry.folded = rowIds.get(retry.folded);
+          if (rowIds.has(retry.summary)) retry.summary = rowIds.get(retry.summary);
+        }
         if (rowIds.has(was)) {
           const { under, ...mark } = m.compacted;
           const below = under && rowIds.has(Number(under.id)) ? { under: { ...under, id: rowIds.get(Number(under.id)) } } : {};
@@ -4469,6 +4474,9 @@ export class Archive {
         workCount: /** @type {number} */ (t.work.length),
       };
       Object.defineProperty(body, "userHash", { value: t.user_hash });
+      if (Array.isArray(body.meta.retyped)) for (const retry of body.meta.retyped) {
+        Object.defineProperty(retry, "message", { get: () => this.getMessage(retry.user)?.message });
+      }
       const userOf = () => named(texts ? opened(texts, t.user_hash) : this.getMessage(t.user_hash)?.message, t.user_hash) ?? null;
       const workOf = () => {
         // A turn's work read whole is opened in one read of its messages, not a query a message.

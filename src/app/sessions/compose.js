@@ -20,6 +20,30 @@ import { boundThought } from "../agent/bindings.js";
 
 export const DEFAULT_WINDOW = 200000;
 
+// Retyping a failed message reuses the turn. Only the model sees the boundary between the two tries.
+function renderAttempts(t, kind, view) {
+  if (t.meta?.refused || t.meta?.adapted || !Array.isArray(t.meta?.retyped) || (kind !== "raw" && !t.meta.compacted)) return renderTurn(t, kind, view);
+  const retries = t.meta.retyped.filter(r => r.folded === t.meta.compacted?.id);
+  if (!retries?.length) return renderTurn(t, kind, view);
+  const messages = [], original = [];
+  const openings = new Map();
+  let from = 0, stubs = 0, stripped = 0, fallback;
+  for (let i = 0; i <= retries.length; i++) {
+    const retry = retries[i - 1], next = retries[i];
+    if (retry) openings.set(messages.length, retry);
+    const part = { ...t, user: retry?.message ?? t.user, work: t.work.slice(from, next?.after),
+      final: next ? { role: "assistant", content: next.failure } : t.final };
+    const rendered = renderTurn(part, retry ? "raw" : kind, view);
+    messages.push(...rendered.messages);
+    original.push(...(rendered.stripped ? rawMessages(part) : rendered.messages));
+    fallback ||= rendered.fallback;
+    stubs += rendered.stubs;
+    stripped += rendered.stripped || 0;
+    from = next?.after;
+  }
+  return { kind: "raw", firstKind: kind, messages, original, openings, stubs, stripped, fallback };
+}
+
 /** Older turn records count the reports ahead of the person's words in deliveries. @param {any} t */
 export function personBlocksOf(t) {
   if (t.meta?.personBlocks) return t.meta.personBlocks;
@@ -37,8 +61,8 @@ export function personBlocksOf(t) {
  *   head: { fromTurn: number, toTurn: number, kind: string } | null,
  *   overLine: boolean, needsCompaction: boolean, thinking: number | null,
  *   window: number, usable: number, notes: string[] }} ComposeReport
- * @typedef {{ at: number, turnId: number, n: number, opening?: any, said?: any, joined?: boolean }} Opening
- * @typedef {{ body: any, report: ComposeReport, places: number[], openings: Opening[], shownResults?: Set<any>, hiddenThinking?: Map<number, { count: number, first: number }> }} Composition
+ * @typedef {{ at: number, turnId: number, n: number, opening?: any, said?: any, joined?: boolean, retyped?: boolean }} Opening
+ * @typedef {{ body: any, report: ComposeReport, places: number[], summary?: { id: number, through: number }, openings: Opening[], shownResults?: Set<any>, hiddenThinking?: Map<number, { count: number, first: number }> }} Composition
  *   `places`: the turn each of the body's messages ahead of the new one is from, in their order.
  */
 
@@ -197,7 +221,7 @@ export async function compose(args) {
   /** One turn rendered under a kind, with the per-turn result policy applied to raw. @param {number} i @param {string} kind */
   const renderOne = (i, kind) => {
     const t = inWindow[i];
-    let r = renderTurn(asked[i] && kind !== "raw" ? withoutNote(t) : t, kind, i >= continuing && kind === "raw" ? { ...view, keepThinking: true } : view);
+    let r = renderAttempts(asked[i] && kind !== "raw" ? withoutNote(t) : t, kind, i >= continuing && kind === "raw" ? { ...view, keepThinking: true } : view);
     // A raw asking turn whose trajectory cannot go raw folds as any other shape does: without the note.
     if (asked[i] && kind === "raw" && r.kind !== "raw") r = { ...renderTurn(withoutNote(t), "fold", view), ...(r.fallback ? { fallback: r.fallback } : {}) };
     let msgs = r.messages;
@@ -250,7 +274,9 @@ export async function compose(args) {
   // through filament_recall, said only where it has the tool (reattach.js `withRecall`; the owner's of 11-09, D6). Those
   // it stands for whole: the turn a coding agent's summary stops in is the window's.
   const from = Number(head?.from_turn) || 1;
-  const stands = head && fromN - 1 >= from ? { from, to: fromN - 1 } : null;
+  // Continuing the summary's last row does not change the Recall link already sent with it.
+  const to = head?.id && inWindow[0]?.meta?.afterSummary === head.id ? fromN : fromN - 1;
+  const stands = head && to >= from ? { from, to } : null;
   const headMsgs = lead ? summaryHead(lead, withRecall(head?.attached, args.recall === false ? null : stands) || null) : [];
   for (const m of headMsgs) if (m.role === "user") Object.assign(m, { [AUTHORS]: authoredParts(m.content, true) });
   /** @param {any[]} msgs */
@@ -280,7 +306,7 @@ export async function compose(args) {
       const from = i > 0 && asked[i - 1] && r.kind === "raw" && rendered[i - 1].kind === "raw" ? 1 : 0;
       const to = asked[i] && r.kind === "raw" && rendered[i + 1]?.kind === "raw" ? r.messages.length - 1 : r.messages.length;
       const t = inWindow[i];
-      const original = r.stripped ? rawMessages(t) : null;
+      const original = r.stripped ? ("original" in r ? r.original : rawMessages(t)) : null;
       // A joined answer starts at the assistant call that asked. Its user's answer is already in the tool result.
       if (from && from < to) openings.push({ at: headMsgs.length + history.length, turnId: t.turnId, n: t.n, joined: true });
       for (let j = from; j < to; j++) {
@@ -290,7 +316,9 @@ export async function compose(args) {
           const count = content?.filter?.(boundThought).length;
           if (count) hiddenThinking.set(headMsgs.length + history.length, { count, first: content.findIndex(boundThought) });
         }
-        if (!j && m.role === "user" && !t.meta?.refused) openings.push({ at: headMsgs.length + history.length, turnId: t.turnId, n: t.n, opening: t.meta?.opening, said: t.meta?.said });
+        const start = !j ? t.meta : "openings" in r && r.openings.get(j);
+        if ((!j || start) && m.role === "user" && !t.meta?.refused)
+          openings.push({ at: headMsgs.length + history.length, turnId: t.turnId, n: t.n, opening: start?.opening, said: start?.said, ...(j && { retyped: true }) });
         // A fold joins the report blocks with the person's words. Read their boundary on the original message.
         const authored = !j && m.role === "user" ? authoredParts(r.kind === "raw" ? m.content : t.user.content, !TURN_BY[byOfTurn(t)].person || !!t.meta?.refused, t.meta?.refused ? null : personBlocksOf(t)) : undefined;
         history.push(authored ? { ...m, [AUTHORS]: authored } : m);
@@ -323,7 +351,7 @@ export async function compose(args) {
   const perTurn = inWindow.map((t, i) => {
     const r = rendered[i];
     return {
-      n: t.n, turnId: t.turnId, shape: r.kind, compacted: !!compacted[i], tokens: r.tokens, stubs: r.stubs,
+      n: t.n, turnId: t.turnId, shape: "firstKind" in r ? r.firstKind : r.kind, compacted: !!compacted[i], tokens: r.tokens, stubs: r.stubs,
       ...(r.fallback ? { fallback: r.fallback } : {}),
       ...(t.meta?.adapted ? { adapted: t.meta.adapted } : {}),
     };
@@ -427,5 +455,5 @@ export async function compose(args) {
   // a turn of the window's.
   const headTurn = head ? (cutTurn(head) ?? Number(head.to_turn)) : 0;
   const places = [...(lead ? [headTurn, headTurn] : []), ...turnOf];
-  return { body, report, places, openings, ...(shownResults.size && { shownResults }), ...(hiddenThinking.size && { hiddenThinking }) };
+  return { body, report, places, ...(head?.id && { summary: { id: head.id, through: fromN - 1 } }), openings, ...(shownResults.size && { shownResults }), ...(hiddenThinking.size && { hiddenThinking }) };
 }

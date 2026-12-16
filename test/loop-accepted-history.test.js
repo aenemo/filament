@@ -3,13 +3,310 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { invalidAt, reply, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+import { callsOn, invalidAt, reply, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
 import { upstreamControls, readEvents, until } from "./helpers/wait.js";
 import { textOpen, textDelta } from "./helpers/sse.js";
+import { modelTurnsOf } from "../src/app/sessions/shapes.js";
+import { newGoal } from "../src/services/memory/goal.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
+
+function afterFailure(body, n) {
+  if (n === 1) return signed(body, use("inspect"));
+  if (n === 2) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not finish" } } };
+  return signed(body, text("The result"));
+}
+
+async function failOnce(chat) {
+  const r = await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "read again", stream: false } });
+  assert.equal(r.status, 502);
+  return chat.archive.getTurns(chat.id)[0];
+}
+
+test("a retyped message still sees the earlier work if this turn recomposes", async () => {
+  let history, inspect;
+  await wireChat({
+    strict: true,
+    answer(body, n) {
+      if (n === 3) return signed(body, use("again"));
+      if (n === 4) history = inspect();
+      return afterFailure(body, n);
+    },
+  }, async chat => {
+    const row = await failOnce(chat);
+    inspect = () => modelTurnsOf(chat.archive.turnBodies(chat.id), 1);
+    await chat.send("read again");
+    assert.equal(history.length, 1);
+    assert.equal(history[0].turnId, row.id);
+    assert.equal(history[0].work.length, row.work.length);
+    assert.match(history[0].final.content, /Could not finish/);
+    assert.equal(history[0].meta.retyped?.length || 0, 0);
+    assert.equal(JSON.stringify((await chat.send("continue")).messages).split("Could not finish").length - 1, 1);
+  });
+});
+
+test("a retyped message after a restart keeps the cut-off line and its first opening", () => wireChat({
+  strict: true, answer: afterFailure,
+}, async chat => {
+  const row = await failOnce(chat);
+  chat.archive.mergeTurnMeta(row.id, { failed: undefined, running: 1 });
+  const retry = await chat.send("read again");
+  assert.match(JSON.stringify(retry.messages), /turn cut off before its reply/);
+  const next = await chat.send("continue");
+  assert.equal(JSON.stringify(next.messages).split("read again").length - 1, 2);
+  assert.match(JSON.stringify(next.messages), /turn cut off before its reply/);
+  assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
+}));
+
+test("cancelling a retyped message after acceptance keeps the earlier work", async () => {
+  const { feed, letGo } = upstreamControls();
+  await wireChat({
+    answer(body, n) {
+      if (n === 3) return signed(body, use("again"));
+      if (n === 4) return feed([...textOpen(), textDelta("Partial retry")]);
+      return afterFailure(body, n);
+    },
+  }, async chat => {
+    await failOnce(chat);
+    try {
+      const response = await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "read again", stream: true } });
+      assert.equal(response.status, 200);
+      const reading = readEvents(response);
+      await until(() => reading.ended || reading.events.some(e => e.data?.delta?.text?.includes("Partial retry")), "the second reply");
+      assert.equal(reading.ended, false);
+      assert.equal(chat.app.app.sessions.cancelTurn(chat.id), true);
+      await until(() => reading.ended, "cancelled");
+    } finally { letGo(); }
+    const next = await chat.send("continue");
+    assert.match(JSON.stringify(next.messages), /Could not finish/);
+    assert.equal(JSON.stringify(next.messages).split("read again").length - 1, 2);
+  });
+});
+
+test("a retyped message keeps its own opening outside archived work", () => wireChat({
+  strict: true, answer: afterFailure,
+}, async chat => {
+  const file = join(chat.root, "AGENTS.md");
+  writeFileSync(file, "original instructions");
+  await failOnce(chat);
+  writeFileSync(file, "the revised guide");
+  const now = Date.now();
+  chat.app.app.memory.setGoal(chat.id, { ...newGoal("Finish the parser", { now }), status: "active", acceptedAt: now });
+  const retry = await chat.send("read again");
+  const count = (messages, phrase) => JSON.stringify(messages).split(phrase).length - 1;
+  const work = chat.archive.turnBodies(chat.id)[0].work;
+  assert.equal(count(work, "the revised guide"), 0);
+  assert.equal(count(work, "Finish the parser"), 0);
+  assert.equal(count(work, "[this turn failed"), 0);
+  await chat.restart();
+  const next = await chat.send("continue");
+  for (const phrase of ["the revised guide", "Finish the parser", "[this turn failed"]) {
+    assert.equal(count(retry.messages, phrase), 1, phrase);
+    assert.equal(count(next.messages, phrase), 1, phrase);
+    assert.equal(count(next.messages.at(-1), phrase), 0, phrase);
+  }
+  assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
+}));
+
+test("forking a retyped message keeps the accepted user position separate from its turn cut", () => wireChat({
+  strict: true, answer: afterFailure,
+}, async chat => {
+  await failOnce(chat);
+  const retry = await chat.send("read again");
+  const pin = chat.archive.lastPrompt(chat.id, "harness");
+  const child = await chat.app.api(chat.api + "/fork", { method: "POST", body: { atTurn: 1 } });
+  assert.equal(child.status, 200);
+  const { chainId } = await child.json();
+  const forked = chat.archive.lastPrompt(chainId, "harness");
+  assert.equal(pin.scope.turnUser, retry.messages.length - 1);
+  assert.ok(pin.scope.turnUser > pin.cuts[0][1]);
+  assert.equal(forked.scope.turnUser, pin.scope.turnUser);
+  assert.equal(forked.scope.sentUser, pin.scope.sentUser);
+  const sent = await chat.app.api("/api/sessions/" + chainId + "/turns", { method: "POST", body: { content: "next", stream: false } });
+  assert.equal(sent.status, 200);
+  assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
+}));
+
+test("a fold while a retyped message runs stops before the shared turn", () => wireChat({
+  strict: true,
+  settings: { context: { compaction: { method: "fold", mode: "auto", thresholdPercent: 50 } } },
+  configure(cfg) { cfg.upstreams[0].pricing["brain-model"].contextTokens = 79_000; },
+  answer(body, n) {
+    const name = { 1: "one", 3: "two", 5: "three" }[n];
+    if (name) return signed(body, use(name, "read", { path: name + ".txt" }));
+    if (n === 4) return afterFailure(body, 2);
+    return signed(body, text(n === 6 ? "The result" : "Done"));
+  },
+}, async chat => {
+  for (const name of ["one", "two", "three"])
+    writeFileSync(join(chat.root, name + ".txt"), Array.from({ length: 2400 }, (_, i) => name + " line " + i + ": some words to read").join("\n"));
+  await chat.send("first");
+  await failOnce(chat);
+  const retry = await chat.send("read again");
+  assert.doesNotMatch(JSON.stringify(chat.rounds[4].messages), /Filament folded this turn/);
+  assert.match(JSON.stringify(retry.messages), /Filament folded this turn/);
+  assert.equal(JSON.stringify(retry.messages).split("read again").length - 1, 2);
+  assert.ok(!chat.archive.getTurns(chat.id)[1].meta.compacted);
+  const next = await chat.send("continue");
+  assert.equal(JSON.stringify(next.messages).split("read again").length - 1, 2);
+  assert.match(JSON.stringify(next.messages), /The result/);
+  assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
+}));
+
+for (const tries of [1, 2])
+test("a size refusal before acceptance keeps the cut-off turn after " + tries + " attempted sends", () => {
+  const overflow = 3 + 2 * tries;
+  return wireChat({
+    strict: true, settings: { context: { compaction: { method: "fold", mode: "auto" } } },
+    answer(body, n) {
+      if (n === 1) return signed(body, use("first", "read", { path: "large.txt" }));
+      if (n === overflow) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 210000 tokens > 200000 maximum" } } };
+      if (n > 2 && n < overflow) return n % 2 ? signed(body, use("read" + n)) : afterFailure(body, 2);
+      return signed(body, text("Done"));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "large.txt"), Array.from({ length: 1600 }, (_, i) => "The notes on the current project line " + i).join("\n"));
+    await chat.send("first");
+    for (let i = 0; i < tries; i++) await failOnce(chat);
+    const row = chat.archive.getTurns(chat.id).at(-1);
+    chat.archive.mergeTurnMeta(row.id, { failed: undefined, running: 1 });
+    const retry = await chat.send("read again");
+    assert.equal(chat.rounds.length, overflow + 1);
+    assert.match(JSON.stringify(retry.messages), /Filament folded this turn/);
+    assert.ok(JSON.stringify(retry.messages).includes("turn cut off before its reply"));
+    assert.equal(JSON.stringify(retry.messages).split("read again").length - 1, tries + 1);
+    const next = await chat.send("continue");
+    assert.equal(JSON.stringify(next.messages).split("read again").length - 1, tries + 1);
+    assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
+  });
+});
+
+for (const prior of ["plain", "fold", "summary", "fold-summary", "after", "summary-after", "fold-after"])
+test("a third try retains every attempt since the last summary (" + prior + ")", () => wireChat({
+  strict: true,
+  answer(body, n) {
+    if (n === 3) return signed(body, use("secondTry"));
+    if (n === 4) return afterFailure(body, 2);
+    return afterFailure(body, n);
+  },
+}, async chat => {
+  const row = await failOnce(chat);
+  const summary = text => chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: text, kind: "manual", method: "summary", window: "harness" });
+  if (prior.includes("fold")) chat.archive.compactTurns(chat.id, { turnIds: [row.id], kind: "line", method: "fold", fromTurn: 1, toTurn: 1, window: "harness" });
+  if (prior.includes("summary")) summary("Covered the first attempt");
+  await failOnce(chat);
+  await chat.restart();
+  if (prior.includes("after")) summary("Covered the second attempt");
+  const retry = await chat.send("read again");
+  const count = messages => JSON.stringify(messages).split("read again").length - 1;
+  const expected = prior.includes("after") ? 1 : prior.includes("summary") ? 2 : 3;
+  assert.equal(count(retry.messages), expected, "at the third attempt");
+  await chat.restart();
+  const next = await chat.send("continue");
+  assert.equal(count(next.messages), expected, "on the next message");
+  assert.match(JSON.stringify(next.messages), /The result/);
+  assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
+}));
+
+test("a retyped message after a summary keeps the new answer outside the summary", () => wireChat({
+  strict: true, answer: afterFailure,
+}, async chat => {
+  const failed = await failOnce(chat);
+  chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: "Earlier work", kind: "manual", method: "summary", window: "harness" });
+  const retry = await chat.send("read again");
+  assert.equal(JSON.stringify(retry.messages).split("read again").length - 1, 1);
+  assert.deepEqual(chat.archive.getTurns(chat.id).map(t => t.id), [failed.id]);
+  await chat.restart();
+  const next = await chat.send("continue");
+  assert.equal(JSON.stringify(next.messages).split("read again").length - 1, 1);
+  assert.match(JSON.stringify(next.messages), /The result/);
+  assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
+  const child = await chat.app.api(chat.api + "/fork", { method: "POST", body: { atTurn: 1 } });
+  assert.equal(child.status, 200);
+  const { chainId } = await child.json();
+  const sent = await chat.app.api("/api/sessions/" + chainId + "/turns", { method: "POST", body: { content: "next", stream: false } });
+  assert.equal(sent.status, 200);
+  const fork = JSON.stringify(chat.rounds.at(-1).messages);
+  assert.equal(fork.split("read again").length - 1, 1);
+  assert.match(fork, /The result/);
+  assert.doesNotMatch(fork, /Could not finish/);
+}));
+
+test("a retyped message after a fold preserves the folded try and the new answer", () => wireChat({
+  strict: true, answer: afterFailure,
+}, async chat => {
+  const row = await failOnce(chat);
+  chat.archive.compactTurns(chat.id, { turnIds: [row.id], kind: "line", method: "fold", fromTurn: 1, toTurn: 1, window: "harness" });
+  const retry = await chat.send("read again");
+  assert.equal(JSON.stringify(retry.messages).split("read again").length - 1, 2);
+  await chat.restart();
+  const next = await chat.send("continue");
+  assert.equal(JSON.stringify(next.messages).split("read again").length - 1, 2);
+  assert.match(JSON.stringify(next.messages), /The result/);
+  assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
+}));
+
+test("Stop during a retyped message retires the first try's continuation", async () => {
+  const { feed, letGo } = upstreamControls();
+  await wireChat({
+    answer: (body, n) => n === 3 ? feed([...textOpen(), textDelta("Partial retry")]) : afterFailure(body, n),
+  }, async chat => {
+    const row = await failOnce(chat);
+    const post = (path, body = {}) => chat.app.api(chat.api + path, { method: "POST", body });
+    try {
+      const response = await post("/turns", { content: "read again", stream: true });
+      assert.equal(response.status, 200);
+      const reading = readEvents(response);
+      await until(() => reading.ended || reading.events.some(e => e.data?.delta?.text?.includes("Partial retry")), "the second reply");
+      assert.equal(reading.ended, false);
+      assert.equal((await (await post("/stop")).json()).stopped, "steered");
+      await until(() => reading.ended, "stopped");
+    } finally { letGo(); }
+    assert.ok(!chat.archive.turnMeta(row.id)?.failed?.alone);
+    await chat.restart();
+    const after = await chat.send("read again", { continues: row.n });
+    assert.equal(JSON.stringify(after.messages).split("Could not finish").length - 1, 1);
+    assert.equal(JSON.stringify(after.messages).split("read again").length - 1, 3);
+  });
+});
 
 const thoughts = body => body.messages.flatMap((m, i) => m.content?.some?.(b => b.type === "thinking") ? [i] : []);
 const rewrites = chat => chat.app.app.usage.records.flatMap(r => r.promptRewrites || []);
+
+for (const wire of ["anthropic", "openai", "responses"]) for (const failsAgain of [false, true])
+test(wire + " preserves repeated words and the failed attempt" + (failsAgain ? " through a second failure" : ""), () => {
+  const answer = (body, n) => {
+    if (n === 2 || (failsAgain && n === 4))
+      return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not finish" } } };
+    const part = n % 2 && n < (failsAgain ? 6 : 4) ? use("read" + n) : null;
+    if (wire === "anthropic") return signed(body, part || text());
+    if (part) return callsOn(body, [part]);
+  };
+  return wireChat({
+    strict: true, answer, translated: answer,
+    configure(cfg) {
+      if (wire !== "anthropic") Object.assign(cfg.upstreams[0], { type: "openai", wireApi: wire === "responses" ? wire : "chat-completions" });
+    },
+  }, async chat => {
+    const words = "Read once more";
+    for (let i = 0; i <= Number(failsAgain); i++) {
+      const failed = await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: words, stream: false } });
+      assert.equal(failed.status, 502);
+    }
+    const accepted = await chat.send(words);
+    assert.equal(chat.archive.getTurns(chat.id).length, 1);
+    const pin = chat.archive.lastPrompt(chat.id, "harness");
+    assert.deepEqual(pin.cuts.map(c => c[1]), [0]);
+    const items = body => body.input || body.messages;
+    const sent = items(accepted);
+    const repeated = list => list.filter(item => item.role === "user" && JSON.stringify(item).includes(words)).length;
+    assert.equal(repeated(sent), 2 + Number(failsAgain));
+    await chat.restart();
+    const continued = items(await chat.send("another task"));
+    assert.equal(repeated(continued), repeated(sent));
+    assert.equal(continued.filter(m => m.role === "assistant" && JSON.stringify(m).includes("[this turn failed")).length, 1 + Number(failsAgain));
+    assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
+  });
+});
 
 for (const edge of ["tool-start", "tool-end", "failure"]) for (const effort of [false, true])
 test("the last accepted request covers its answer after " + edge + (effort ? " with in-place effort" : ""), () => wireChat({

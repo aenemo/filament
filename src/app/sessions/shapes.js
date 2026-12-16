@@ -95,6 +95,18 @@ export function refusedLine(work) {
   return `[The model's provider refused this turn, so Filament leaves it out of the history. ${did}]`;
 }
 
+// While a retyped message runs, the loop owns its new work. A recomposition needs only the earlier tries.
+/** @param {TurnBody} t */
+function beforeRetry(t) {
+  const tries = t.meta.retyped;
+  const last = tries.at(-1);
+  return lazyOver(t, {
+    meta: { ...t.meta, retyped: tries.slice(0, -1) },
+    work: t.work.slice(0, last.after),
+    final: { role: "assistant", content: last.failure },
+  });
+}
+
 /**
  * The turns a model sees, from the archive's rows: each finished turn, each one that failed after doing work
  * (`meta.failed`), and each one cut off before its reply (`cutOffBefore`). What a failed or cut-off turn did is real,
@@ -125,9 +137,9 @@ export function modelTurnsOf(bodies, bootAt) {
         ? [t]
         : t.meta?.failed && t.work?.length
           ? [lazyOver(t, { final: { role: "assistant", content: failedLine(t.meta.failed) } })]
-        : cutOffBefore(t, bootAt)
+        : cutOffBefore(t, bootAt) || (t.meta?.retyped?.length && !t.meta.running)
           ? [lazyOver(t, { final: { role: "assistant", content: CUT_OFF_LINE }, meta: { ...t.meta, cutOff: true } })]
-          : [],
+        : t.meta?.retyped?.length ? [beforeRetry(t)] : [],
   );
 }
 
