@@ -9014,6 +9014,7 @@ Append `retry` to reset the decision without starting a compaction.
 
 `filament chats cache <id>` reads the latest turn’s saved events. Each round that reports cache usage shows new
 input, tokens read and tokens written. Some coding agents supply no counts. A busy turn can still add requests.
+Use `--json` for the counts and addresses without the conversation or provider text.
 If the previous version kept no record of a chat’s tools and instructions, Filament writes them once on the
 next request. The chat and CLI explain this as an upgrade. A missing or unreadable saved copy has its own warning.
 A fork keeps the reasoning that still matches the original chat’s last request. If you open a rewound line
