@@ -99,7 +99,7 @@ export function idleWords(ms) {
  * `carry`, the form that new session carries the earlier turns in (`context.carry`'s); `changed`, what the chat sends
  * ahead of its history is no longer what it last sent (agent/prefix.js) — `changes` says what moved, in words, and goes
  * with a cold question too.
- * @typedef {{ why: "cold" | "lost" | "changed", moved?: string, carry?: string, changes?: string[], idleMs: number, held: number | null, estimated: boolean,
+ * @typedef {{ why: "cold" | "lost" | "changed", moved?: string, carry?: string, changes?: string[], ways?: string[], idleMs: number, held: number | null, estimated: boolean,
  *   window: number | null, usable: number | null, reads: Reader, cache: CacheClock | null }} ResumeQuestion
  */
 
@@ -112,7 +112,7 @@ const heldOf = (q) => (q.held ? `${q.estimated ? "≈" : ""}${q.held.toLocaleStr
  */
 export function resumeWords(q) {
   const held = heldOf(q);
-  const ask = "Send it as it is, or make room first?";
+  const ask = q.why === "lost" && q.ways?.length === 0 ? "What should the agent carry into its new session?" : "Send it as it is, or make room first?";
   // A lost session's copy past the line says so: its card offers the forms that fit, and makes room for one that does not.
   const past = q.usable && Number(q.held) > q.usable ? `, past its ${q.usable.toLocaleString()}-token line` : "";
   const weighs = held ? `, which weighs ${held}${past}` : "";

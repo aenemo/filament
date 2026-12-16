@@ -24,17 +24,19 @@ import { envelopeLineOf } from "../src/ui/harness/conversation/envelope-line.js"
 import { ENVELOPE_MAIN_TOOL, ENVELOPE_TOOL, argSummary, toolSetFor } from "../src/app/agent/tools.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { TOOL_TEXT } from "../src/app/agent/prompt.js";
-import { LETTER_WAKE_LINE, isWakeMessage } from "../src/app/sessions/wake.js";
+import * as wakeLines from "../src/app/sessions/wake.js";
 import { alignEvents, envelopeOpenedWords, envelopeWords, STEER_FROM_WORDS } from "../src/ui/harness/lib/labels.js";
 import { roundRows } from "../src/ui/harness/conversation/tools/render.js";
-import { LETTER_WAKE_HEAD, transcriptTurns } from "../src/ui/harness/conversation/history.js";
-import { wokeRow } from "../src/ui/harness/conversation/turn.js";
+import { transcriptTurns } from "../src/ui/harness/conversation/history.js";
+import { deliveredWords, wokeRow } from "../src/ui/harness/conversation/turn.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { MemoryService } from "../src/services/memory/index.js";
 import { sidecar } from "../src/adapters/sidecar/index.js";
 import { createSessions } from "../src/app/sessions/service.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+
+const { LETTER_WAKE_LINE, isWakeMessage } = wakeLines;
 
 /**
  * Memory's archive as letters reads it: the chats by their titles — or a row as the archive has it, an untitled chat's
@@ -98,7 +100,7 @@ describe("whom a chat writes, and its letters' words", () => {
     letters.heard("a", `ask ${tag("b", "Good model")} whether 7 is prime`);
     const sent = letters.send("a", ask);
     assert.equal(sent.ok, true, sent.text);
-    assert.equal(sent.text, 'Sent: letter lt_00000001 to the chat "Good model" (b). Its agent was at rest: Filament wakes it, and it opens the letter when it chooses.');
+    assert.equal(sent.text, 'Sent: letter lt_00000001 to the chat "Good model" (b). Filament wakes the resting chat with the full letter.');
     assert.deepEqual(handed.map((x) => [x.to, x.d.from, x.d.sender, x.d.subject, x.d.description]), [["b", "a", 'the chat "Cheap model" (a)', "Is 7 prime?", "Cheap model"]]);
     assert.match(handed[0].d.text, /^Please confirm: is 7 prime\?\n\n\[Filament: letter lt_00000001, from the chat "Cheap model" \(a\)\. It asks for no reply\.\]$/);
     // (fails before: yes — the review of 12-03: its envelope did not know its letter, so Still open said a sealed one that
@@ -175,7 +177,7 @@ describe("whom a chat writes, and its letters' words", () => {
     const { letters, handed } = lettersOn(CHATS, "turn");
     letters.heard("a", tag("b", "Good model"));
     const sent = letters.send("a", { to: "b", subject: "Is 7 prime?", text: "Please confirm.", reply: true });
-    assert.match(sent.text, /You asked for a reply: it comes to you as a letter, sealed like an envelope, and may take a while\. Carry on meanwhile; with nothing else to do, end your turn — Filament wakes you with it\.$/);
+    assert.match(sent.text, /You asked for a reply\. Carry on while you wait\. If you finish first, end your turn and Filament will wake you with the reply\.$/);
     // Whether that turn's agent seals it is its own (EN-D10): the sender is told no more than when it arrives.
     assert.match(sent.text, /Its agent is at work: the letter reaches it at its next step\./);
     assert.match(handed[0].d.text, /\[Filament: letter lt_00000001, from the chat "Cheap model" \(a\)\. It asks for a reply: once you have one, send it with Filament's envelope tool — answer: "lt_00000001", text: your reply\. Your reply goes back to that chat as a letter\.\]$/);
@@ -543,16 +545,28 @@ describe("the page", () => {
   });
 
   // (fails before: yes — the drive of 11-04: the turn a letter woke said "what the agent waited on came", as for no
-  // thing known)
-  test("the turn a letter woke says a letter from another chat came", () => {
-    assert.ok(LETTER_WAKE_LINE.startsWith(LETTER_WAKE_HEAD), "the page knows Filament's line by its head");
+  // thing known; and the lead's of 12-16: a letter the wake carried open counted as an agent's report, so the turn a
+  // letter woke said so again)
+  test("the turn letters woke says how many came; beside what else came, what the agent waited on came", () => {
     const dom = stubDocument();
     try {
-      const user = (/** @type {string} */ text) => ({ role: "user", content: [{ type: "text", text }] });
-      const turn = (/** @type {string} */ text) => transcriptTurns({ turns: [{ n: 2, turnId: 9, requestIds: ["r9"], woke: true, user: user(text), work: [], final: { role: "assistant", content: [{ type: "text", text: "Answered." }] } }] })[0];
+      /**
+       * A turn, `ahead` messages ahead of its lines, `letters` of them letters, as the turn's row counts them.
+       * @param {string[]} lines @param {number} [ahead] @param {number} [letters] @param {boolean} [woke]
+       */
+      const turn = (lines, ahead = 0, letters = 0, woke = true) => {
+        const content = [...Array.from({ length: ahead }, (_, i) => ({ type: "text", text: `[Filament: envelope ${i + 1}, opened — from the chat "B"]\nLetter ${i + 1}.` })), ...lines.map((text) => ({ type: "text", text }))];
+        return transcriptTurns({ turns: [{ n: 2, turnId: 9, requestIds: ["r9"], ...(woke ? { woke: true } : {}), ...(ahead ? { deliveries: ahead } : {}), ...(letters ? { letters } : {}), user: { role: "user", content }, work: [], final: { role: "assistant", content: [{ type: "text", text: "Answered." }] } }] })[0];
+      };
       const label = (/** @type {any} */ t) => wokeRow(t).querySelector(".boundary-label").textContent;
-      assert.equal(label(turn(LETTER_WAKE_LINE)), "Filament went on by itself — a letter from another chat came");
-      assert.equal(label(turn("[Filament: went on by itself.]")), "Filament went on by itself — what the agent waited on came", "another wake's as it was");
+      assert.equal(label(turn([LETTER_WAKE_LINE], 1, 1)), "Filament went on by itself — a letter came");
+      assert.equal(label(turn([wakeLines.LETTERS_WAKE_LINE], 2, 2)), "Filament went on by itself — 2 letters came");
+      assert.equal(label(turn([wakeLines.REPORT_WAKE_LINE, wakeLines.LETTERS_WAKE_LINE], 3, 2)), "Filament went on by itself — what the agent waited on came", "a report beside them");
+      assert.equal(label(turn([LETTER_WAKE_LINE], 2, 1)), "Filament went on by itself — what the agent waited on came", "a message beside it that is no letter is not counted as one");
+      const sealedLine = "[Filament: a letter from another chat has come for you; it waits sealed, listed below. Open it with Filament's envelope tool when you choose, and answer it there if it asks for a reply; if it needs nothing more of you, say so in a line.]";
+      assert.equal(label(turn([sealedLine])), "Filament went on by itself — a letter came", "a wake from before letters rode open");
+      assert.equal(label(turn(["[Filament: went on by itself.]"])), "Filament went on by itself — what the agent waited on came", "another wake's as it was");
+      assert.equal(deliveredWords(turn(["go on"], 3, 2, false)), "with 2 letters and 1 message from agents", "a message of the person's that letters rode with says them");
     } finally {
       dom.restore();
     }
@@ -682,17 +696,22 @@ describe("the registry delivers a letter (letter)", () => {
     door.close();
   });
 
-  test("with no turn running, sealed at once and the chat woken; the turn that comes lists it and wakes nothing more", () => {
+  // A turn that only lists it (a person's, or one on its way before it came) leaves its wake owed: the owner's of 12-16,
+  // "if a thread woke you up then you fucking wake up" — the wake carries it open (subagents.js `wakeLetters`).
+  test("with no turn running, sealed at once and the chat woken; a turn that only lists it leaves it owed, and the wake carries it open", () => {
     const { registry, woken } = made();
     assert.deepEqual(registry.letter("b", LETTER), { ok: true, at: "sealed" });
     assert.deepEqual(woken, ["b"]);
     assert.deepEqual([registry.lettersDue("b"), registry.reportsDue("b")], [true, false]);
     assert.deepEqual(registry.envelopes("b").map((e) => [e.n, e.sender, e.subject, e.via]), [[1, LETTER.sender, LETTER.subject, "chat"]], "the list the page reads says it is a chat's letter");
     const door = openDoor(registry);
-    assert.equal(registry.lettersDue("b"), false, "its turn came");
+    assert.equal(registry.lettersDue("b"), true, "a turn that only lists it leaves its wake owed");
     assert.deepEqual(door.inbox.sealed().map((e) => e.n), [1], "it waits sealed for the agent to open");
     door.close();
-    assert.equal(registry.lettersDue("b"), false);
+    const [carried] = registry.wakeLetters("b");
+    assert.deepEqual([carried.view.n, carried.view.subject], [1, LETTER.subject], "unread when the turn ends: the next wake carries it");
+    registry.ackQueued("b", [], [carried.delivery]);
+    assert.deepEqual([registry.lettersDue("b"), registry.envelopes("b")], [false, []], "carried open: nothing waits");
   });
 
   // (fails before: yes — the bug hunt of 11-04 on l-core and l-tool: whether letters wait sealed was the agent tool's
@@ -838,14 +857,17 @@ describe("what a chat keeps of its waiting messages across a restart", () => {
     assert.deepEqual(restarted.envelopes(b).map((e) => [e.n, e.sender, e.subject, e.via]), [[1, LETTER.sender, LETTER.subject, "chat"]]);
     assert.deepEqual([restarted.lettersDue(b), restarted.reportsDue(b), restarted.peekQueued(b).length], [true, false, 0], "the chat is owed its wake, for a letter");
     const door = openDoor(restarted, b, "turn-1");
-    assert.equal(processOn().lettersDue(b), false, "the turn it woke came: a restart now wakes nothing more for it");
+    assert.equal(processOn().lettersDue(b), true, "a turn that only lists it leaves its wake owed, across a restart too");
     assert.deepEqual(door.inbox.fresh([1]).map((e) => [e.n, e.via]), [[1, "chat"]], "the turn's start draws its card");
     door.close();
     const next = openDoor(processOn(), b, "turn-2");
     assert.deepEqual(next.inbox.fresh([1]), [], "told once, across a restart too");
-    const [opened] = next.inbox.open({});
-    assert.deepEqual([opened.kind, opened.via, opened.from, opened.text], ["result", "chat", "a", LETTER.text]);
     next.close();
+    const waking = processOn();
+    const [carried] = waking.wakeLetters(b);
+    assert.match(carried.text, /^\[Filament: envelope 1, opened — from the chat "Cheap model" \(a\)\]\nSubject: Is 7 prime\?\n\nPlease confirm/);
+    waking.ackQueued(b, [], [carried.delivery]);
+    assert.deepEqual([processOn().lettersDue(b), processOn().envelopes(b)], [false, []], "the wake carried it open: a restart wakes nothing more for it");
   });
 
   test("one a resume told at its next step is told once across a restart", () => {
@@ -909,16 +931,17 @@ describe("two chats in a running Filament", () => {
       const last = call.body.messages.at(-1);
       const result = textOf(last, "tool_result");
       if (result) {
-        const ask = /answer: "(lt_[0-9a-f]+)"/.exec(result);
-        if (ask) return use({ answer: ask[1], text: "YES, 7 IS PRIME." });
-        if (result.includes("the reply to your letter")) return said("GOT THE REPLY");
         if (result.startsWith("Sent: your reply")) return said("ANSWERED");
         if (result.startsWith("Sent: letter")) return said("ASKED");
         return said(`OTHER: ${result.slice(0, 80)}`);
       }
       const words = textOf(last, "text");
-      // Woken first: the asker's chat goes by its first words, which the letter's line names it by.
-      if (words.includes(LETTER_WAKE_LINE.slice(0, 50))) return use({});
+      if (words.includes(LETTER_WAKE_LINE.slice(0, 50))) {
+        const ask = /answer: "(lt_[0-9a-f]+)"/.exec(words);
+        if (ask && words.includes("Please confirm: is 7 prime?")) return use({ answer: ask[1], text: "YES, 7 IS PRIME." });
+        if (words.includes("the reply to your letter") && words.includes("YES, 7 IS PRIME.")) return said("GOT THE REPLY");
+        return said("STILL PAUSED");
+      }
       if (words.includes("ASK THE OTHER CHAT")) return use({ to: other, subject: "Is 7 prime?", text: "Please confirm: is 7 prime?", reply: true });
       return said("HI");
     });
@@ -960,7 +983,7 @@ describe("two chats in a running Filament", () => {
   test("one chat asks the chat its person tagged; that chat is woken, opens the letter and answers; the asker is woken with the reply", async () => {
     const asker = await create();
     other = await create();
-    await send(other, "hello");
+    await send(other, "Pause until you hear back.");
     await send(asker, `ASK THE OTHER CHAT ${tag(other, "Good model")} whether 7 is prime`);
     const mine = await turnsOnce(asker, 1, "the asker's turn");
     assert.match(JSON.stringify(mine[0].final), /ASKED/);
@@ -968,11 +991,13 @@ describe("two chats in a running Filament", () => {
     assert.equal(theirs[1].woke, true, "Filament's own turn");
     assert.ok(isWakeMessage(theirs[1].user), "its message ends with Filament's line");
     assert.ok(JSON.stringify(theirs[1].user).includes(LETTER_WAKE_LINE.slice(0, 50)), "in its words for a letter");
-    assert.match(JSON.stringify(theirs[1].final), /ANSWERED/, "it opened the letter and answered");
-    // Its card, from the chat that wrote it, drawn where the woken turn listed it: no line of envelopes listed again.
+    assert.match(JSON.stringify(theirs[1].final), /ANSWERED/, "the first request had the question and its reply id");
+    assert.match(textOf(theirs[1].user, "text"), /envelope 1, opened/);
+    // The chat still shows who sent the letter and that the wake opened it.
     const events = /** @type {any[]} */ ((await (await shim.api(`/api/runs/${encodeURIComponent(theirs[1].requestIds[0])}/events?since=0&limit=5000`)).json()).events);
     assert.deepEqual(events.filter((e) => e.type === "envelope-sealed").map((e) => [e.envelope, e.via, e.subject]), [[1, "chat", "Is 7 prime?"]]);
-    assert.equal(events.filter((e) => e.type === "envelope-list").length, 0);
+    assert.deepEqual(events.filter((e) => e.type === "envelope-opened").map((e) => [e.envelope, e.by]), [[1, "wake"]]);
+    assert.ok(!events.some((e) => e.type === "envelope-list" || e.type === "envelope-reminder"));
     const back = await turnsOnce(asker, 2, "the asker woken with the reply");
     assert.equal(back[1].woke, true);
     assert.match(JSON.stringify(back[1].final), /GOT THE REPLY/);

@@ -127,6 +127,7 @@ export function markNamed(root, turn) {
  * /flow's line (`flow`, OA3): its mark is `flowEl`; nor a /parallel's (`parallel`, Phase 5): `parallelEl`; nor the box's
  * side by side line (`side`, 11-06): standing words its chip says. A flow's start, told to the main agent (`flowStarts`, OA-D8), is
  * Filament's word and said as the flow you started; so is the word of a flow it drives In place (`flowNews`, OA4).
+ * Letters that rode open (`letters`: a wake's, or whole from the queue) are said as letters.
  * A rewind's line (`rewindNote`, the Designer's rewind in place) is said as word of your rewind; the line on why the
  * goal's drive halted (`goalHalt`, core/goal-drive.js `haltLine`), as word of why your goal halted. Of the shells' items,
  * a watch's lines (`shellWatch`), the agent's come-back note (`shellWake`), Filament's check-in on a command that runs
@@ -135,12 +136,13 @@ export function markNamed(root, turn) {
  * @param {DeliveredTurn} turn
  */
 export function deliveredWords(turn) {
-  const { rewind, goal, starts, news, messages, ends, watched, wake, idle, cancelled } = deliveredCounts(turn);
+  const { rewind, goal, starts, news, letters, messages, ends, watched, wake, idle, cancelled } = deliveredCounts(turn);
   const said = [
     rewind ? "word of your rewind" : "",
     goal ? "word of why your goal halted" : "",
     starts ? (starts === 1 ? "the workflow you started" : `the ${starts} workflows you started`) : "",
     news ? "word of the workflow it drives" : "",
+    letters ? (letters === 1 ? "a letter" : `${letters} letters`) : "",
     messages ? `${messages} message${messages === 1 ? "" : "s"} from agents` : "",
     ends ? `${ends} background shell exit${ends === 1 ? "" : "s"}` : "",
     watched ? (watched === 1 ? "the lines a watch caught" : `the lines ${watched} watches caught`) : "",
@@ -152,12 +154,12 @@ export function deliveredWords(turn) {
 }
 
 /**
- * @typedef {{ deliveries?: number, shellExits?: number, shellWatch?: number, shellWake?: number, shellIdle?: number, shellCancel?: number, overrules?: readonly any[], asking?: number, use?: readonly any[], flow?: boolean, parallel?: boolean, plan?: boolean, side?: boolean, flowStarts?: number, flowNews?: number, rewindNote?: boolean, goalHalt?: boolean }} DeliveredTurn
+ * @typedef {{ deliveries?: number, shellExits?: number, shellWatch?: number, shellWake?: number, shellIdle?: number, shellCancel?: number, overrules?: readonly any[], asking?: number, use?: readonly any[], flow?: boolean, parallel?: boolean, plan?: boolean, side?: boolean, flowStarts?: number, flowNews?: number, letters?: number, rewindNote?: boolean, goalHalt?: boolean }} DeliveredTurn
  */
 
 /**
- * How many of each kind rode ahead of a turn's message (`deliveredWords`): `messages` are the agents' — sub-agents'
- * reports —, `ends` the commands' ends.
+ * How many of each kind rode ahead of a turn's message (`deliveredWords`): `letters` the letters open in it,
+ * `messages` the agents' others — sub-agents' reports —, `ends` the commands' ends.
  * @param {DeliveredTurn} turn
  */
 export function deliveredCounts(turn) {
@@ -178,7 +180,8 @@ export function deliveredCounts(turn) {
   const rest = Math.max(0, (Number(turn.deliveries) || 0) - exits - over - use - flow - parallel - plan - side - rewind - goal - (Number(turn.asking) || 0));
   const starts = Math.min(Number(turn.flowStarts) || 0, rest);
   const news = Math.min(Number(turn.flowNews) || 0, rest - starts);
-  return { rewind, goal, starts, news, messages: rest - starts - news, ends, watched, wake, idle, cancelled };
+  const letters = Math.min(Number(turn.letters) || 0, rest - starts - news);
+  return { rewind, goal, starts, news, letters, messages: rest - starts - news - letters, ends, watched, wake, idle, cancelled };
 }
 
 /**
@@ -576,16 +579,17 @@ function ownLine(turn, i, l) {
 /**
  * What began the turn Filament sent as a background command ended (HarnessV4_Four_Plan E21, FO-D49) — or as the lines a
  * watch caught or the time the agent set came (the owner's word of 10-27), sub-agents' reports reached the chat while
- * no turn ran, or a letter from another chat came (`wakeLetter`) — in the message's place: Filament's words, as a
+ * no turn ran, or letters came (`wakeLetter`) — in the message's place: Filament's words, as a
  * restart's resume has them — no Copy, no Edit. Each thing the agent was told of the commands follows as a line
  * (`wokeLine`), as a coding agent's own turn lists its tasks, a long one folded (`ownLine`).
  * @param {{ wakeExits?: string[], wakeLetter?: boolean, linesOpen?: Set<number> } & DeliveredTurn} turn
  */
 export function wokeRow(turn) {
   const exits = Array.isArray(turn?.wakeExits) ? turn.wakeExits : [];
+  const { letters, messages } = deliveredCounts(turn);
   return h("div", { class: "own-turn" },
-    h("div", { class: "boundary-row is-own", title: "What the agent waited on came after the turn above — a background command's end, the lines a watch caught, the time it set to come back, a sub-agent's report, a letter from another chat, or Filament's check-in on a command that ran on while the agent sat idle; Filament told the agent and it went on — no message from you began this turn" },
-      h("span", { class: "boundary-label" }, h("span", { class: "boundary-ic", html: ICONS.terminal }), wokeWords(exits, deliveredCounts(turn).messages, turn?.wakeLetter === true))),
+    h("div", { class: "boundary-row is-own", title: "What the agent waited on came after the turn above — a background command's end, the lines a watch caught, the time it set to come back, a sub-agent's report, a letter, or Filament's check-in on a command that ran on while the agent sat idle; Filament told the agent and it went on — no message from you began this turn" },
+      h("span", { class: "boundary-label" }, h("span", { class: "boundary-ic", html: ICONS.terminal }), wokeWords(exits, messages, letters || (turn?.wakeLetter ? 1 : 0)))),
     exits.length
       ? h("div", { class: "own-tasks" }, ...exits.map((x, i) => {
           const l = wokeLine(x);

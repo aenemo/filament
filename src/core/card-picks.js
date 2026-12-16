@@ -128,10 +128,10 @@ export const wayNow = (a, now) => (a.suggested && a.way === "self" && Number(a.w
  * the agent writing it is its own way. Where what the chat sends ahead of its history changed (`changed`): the instant
  * fold, else the side model's summary — the kind the chat chose first where it is one of them —, and never an agent's
  * own compaction, whose session goes on keeping what it already loaded in its old form.
- * @param {{ plan: any, agent: boolean, now: number, chosen?: string | null, changed?: boolean }} o
+ * @param {{ plan: any, agent: boolean, now: number, chosen?: string | null, changed?: boolean, allowed?: string[] | null }} o
  * @returns {"way:own" | "way:self" | "same" | "side" | "fold" | null}
  */
-export function roomPick({ plan, agent, now, chosen = null, changed = false }) {
+export function roomPick({ plan, agent, now, chosen = null, changed = false, allowed = null }) {
   if (!plan?.native || !plan.methods) return null;
   const a = agent ? plan.agent || null : null;
   const w = plan.writers || {};
@@ -139,7 +139,7 @@ export function roomPick({ plan, agent, now, chosen = null, changed = false }) {
   const kinds = a ? ["side", "fold"] : ["same", "side", "fold"];
   /** Whether a way can run now and may be chosen for the person. @param {string | null} id */
   const can = (id) => {
-    if (!id) return false;
+    if (!id || (allowed && !allowed.includes(id))) return false;
     if (id === "way:own") return !!a?.own && !changed;
     if (id === "way:self") return !!a?.self;
     if (!kinds.includes(id)) return false;

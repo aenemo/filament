@@ -10,6 +10,7 @@ import { unnoticed } from "../../core/notices.js";
 
 /** @typedef {import("./subagents.js").Envelope} Envelope */
 /** @typedef {import("./subagents.js").Taken} Taken */
+/** @typedef {import("./subagents.js").Delivery} Delivery */
 
 /** The longest subject an envelope's line carries. */
 export const SUBJECT_CHARS = 200;
@@ -109,20 +110,35 @@ export const sealedListText = (list) =>
     ? `[Filament: ${are(list.length)} still sealed, oldest first:\n${list.map(listedLine).join("\n")}\nOpen ${list.length === 1 ? "it" : "them"} with Filament's envelope tool when you reach a stopping point.]`
     : "";
 /**
+ * Whether an envelope, or the message it seals, is a letter (subagents.js `letter`): another chat's, a fork's that
+ * weighed the person's message, or a sub-agent's. @param {{ via?: string }} d
+ */
+export const isLetter = (d) => d.via === "chat" || d.via === "steer" || d.via === "agent";
+/**
  * The turn's end with envelopes still sealed (EN-D5, case 11): said once a turn, and the agent may end all the same.
- * "" for none.
+ * A letter it leaves sealed wakes the chat with it open once the turn ends (subagents.js `oweLetters`, the lead's of
+ * 12-16: a chat never rests on an unread letter) — not one whose wake its provider refused (`refused`); the others wait
+ * for its next turn. "" for none.
  * @param {readonly Envelope[]} list
  */
-export const sealedReminder = (list) =>
-  list.length
-    ? `[Filament: ${are(list.length)} still sealed (${list.map((e) => `envelope ${e.n}, from ${e.sender}: ${e.subject}`).join("; ")}): open ${list.length === 1 ? "it" : "them"} now with Filament's envelope tool, or end your turn and ${list.length === 1 ? "it waits" : "they wait"} for your next one.]`
-    : "";
+export const sealedReminder = (list) => {
+  if (!list.length) return "";
+  const wakes = list.filter((e) => isLetter(e) && !e.refused).length;
+  const one = list.length === 1;
+  const then = !wakes
+    ? `${one ? "it waits" : "they wait"} for your next one`
+    : wakes === list.length
+      ? `Filament wakes you with ${one ? "it" : "them"} open`
+      : `Filament wakes you with ${wakes === 1 ? "the letter" : "the letters"} among them open, and ${list.length - wakes === 1 ? "the other waits" : "the others wait"} for your next turn`;
+  return `[Filament: ${are(list.length)} still sealed (${list.map((e) => `envelope ${e.n}, from ${e.sender}: ${e.subject}`).join("; ")}): open ${one ? "it" : "them"} now with Filament's envelope tool, or end your turn and ${then}.]`;
+};
 /**
- * A sealed result as it reaches the agent opened — by its envelope tool, or in a wait: its number and sender ahead of
- * the report whole, so the agent knows which line it answers.
- * @param {Taken} t
+ * A sealed result as it reaches the agent opened — by its envelope tool, in a wait, or with the wake a letter brought
+ * (subagents.js `wakeLetters`): its number and sender ahead of the report whole, so the agent knows which line it
+ * answers. `subject`: a letter's, said where no sealed line named it before.
+ * @param {Taken | Delivery} t @param {string} [subject]
  */
-export const openedText = (t) => `[Filament: envelope ${Number(t.envelope) || "?"}, opened — from ${t.sender || `sub-agent ${t.from} ("${t.description}")`}]\n${t.text}`;
+export const openedText = (t, subject = "") => `[Filament: envelope ${Number(t.envelope) || "?"}, opened — from ${t.sender || `sub-agent ${t.from} ("${t.description}")`}]\n${subject ? `Subject: ${subject}\n\n` : ""}${t.text}`;
 
 /** An opened one's first line (`openedText`): its number and its sender. */
 const OPENED_HEAD = /^\[Filament: envelope (\d+|\?), opened — from (.*)\]$/gm;
@@ -163,7 +179,7 @@ export function openedLetters(messages) {
       if (!id || out.some((l) => l.id === id)) return;
       const from = h[2];
       const said = sealed.get(h[1]) || "";
-      const subject = said.startsWith(`${from}: `) ? said.slice(from.length + 2).replace(/\.$/, "") : "";
+      const subject = said.startsWith(`${from}: `) ? said.slice(from.length + 2).replace(/\.$/, "") : /^\nSubject: ([^\n]+)\n\n/.exec(body)?.[1] || "";
       out.push({ id, from, subject });
     });
   }
@@ -203,5 +219,5 @@ export function pictureAnswer(key, p, also = false) {
 export function envelopeAnswer(opened, left) {
   if (!opened.length) return "No envelope is sealed.";
   const rest = left ? ` ${are(left)} still sealed: call envelope again to open the next.` : " None is sealed now.";
-  return `${opened.map(openedText).join("\n\n")}\n\n[Filament: ${opened.length === 1 ? "one envelope" : `${opened.length} envelopes`} opened.${rest}]`;
+  return `${opened.map((d) => openedText(d)).join("\n\n")}\n\n[Filament: ${opened.length === 1 ? "one envelope" : `${opened.length} envelopes`} opened.${rest}]`;
 }

@@ -2967,6 +2967,7 @@ export function createAgentLoopTurn(deps) {
             // (G2-7, G3-3).
             owes: runsGraph ? () => runsGraph.graphs.owes(runsGraph.chainId) : null,
             before: soFar,
+            wakeEnvelopes: memState?.sit?.wakeEnvelopes,
             // Its agent opens envelopes where its tools hold the envelope tool: else what reaches it comes whole.
             opens: () => own.some((t) => t.name === ENVELOPE),
             // What its agent attaches is read as its own read tool reads (`runHandFn`'s fence, its read rules), at the call.

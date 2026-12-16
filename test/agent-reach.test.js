@@ -450,8 +450,9 @@ describe("end to end: Filament's own agent and a coding agent's session (OC-38 t
     assert.equal(conv.toolsMcp, "", "so a session opened again from it after a restart is given them at the chat's next turn");
     assert.equal(conv.toolsDirs.toLowerCase(), realpathSync.native(added).toLowerCase(), "the folders, which carry no secret, kept as they are");
 
-    // The same list: the session goes on as it was.
-    const again = await turn(id, "again");
+    // The same list: the session goes on as it was. The agent holds enough that making room first would leave less: a
+    // chat nothing can make smaller is not asked (X11).
+    const again = await turn(id, "again ~holds 40000");
     assert.equal(opens(calls).length, 1, "no open");
     assert.equal(again.changes.some((c) => /opened again|resumed again|loaded again/.test(c)), false, again.changes.join("\n"));
 

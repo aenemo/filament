@@ -175,6 +175,9 @@ describe("a Claude Code chat with tools switched off", () => {
     assert.equal(opened?.method, "session/new");
     assert.ok(opened.disallowed?.includes("Bash"), JSON.stringify(opened.disallowed));
     assert.ok(String(opened.system).includes(`${TOOLS_OFF_WORDS} Bash.`), opened.system);
+    // The chat grew past what the agent brings of its own (its first count, the share no way removes): making room first
+    // would leave less, so the next message asks (X11).
+    assert.equal((await send(id, "grew ~holds 40000")).status, 200);
     const patched = await shim.api(`/api/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { loop: { tools: { bash: false, glob: false } } } } });
     assert.equal(patched.status, 200, await patched.clone().text());
     const asked = await send(id, "two");
@@ -228,7 +231,9 @@ describe("a Claude Code chat with tools switched off", () => {
     assert.ok(String(opened?.system).includes(`${TOOLS_OFF_WORDS} Bash.`), opened?.system);
     const refused = saw("answer").at(-1);
     assert.deepEqual([refused?.tool, refused?.text], ["Bash", handOffWords("Bash")]);
-    // Switched on again: its tool list moves, so the session is opened again, asking first.
+    // Switched on again: its tool list moves, so the session is opened again, asking first — where making room first
+    // would leave less (X11): the agent holds enough.
+    assert.equal((await send(id, "holding ~holds 40000")).status, 200);
     const patched = await shim.api(`/api/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { loop: { tools: { bash: true } } } } });
     assert.equal(patched.status, 200, await patched.clone().text());
     const asked = await send(id, "two");
