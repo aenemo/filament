@@ -320,3 +320,12 @@ test("a turn read again: its work is the file's where the file holds every messa
   read(a, [worked([call("a"), res("a")], { ids: ["s1:a", "s1:u"], answered: false }), worked([call("b"), res("b")], { ids: ["s2:a", "s2:u"], open: true })], { key: "cu:resent" });
   assert.deepEqual(workAt(a, "cu:resent"), { work: [call("a"), res("a"), call("b"), res("b")], readOpen: ["s1:a", "s1:u", "s2:a", "s2:u"] }, "a message sent again is its turn going on: the ids of both");
 });
+
+// (fails before: no — the lead's W8 of 12-17: the work's new messages that repeat what the archive holds of the turn,
+// the model having done the same again, are its own, never a replay of it)
+test("a turn read again whose new messages repeat the work it holds keeps them all", () => {
+  const a = openArchive();
+  read(a, [worked([call("a"), res("a")], { ids: ["s1:a", "s1:u"], open: true })], { key: "cu:again" });
+  read(a, [worked([call("a"), res("a"), call("a"), res("a"), call("c"), res("c")], { ids: ["s1:a", "s1:u", "s2:a", "s2:u", "s3:a", "s3:u"] })], { key: "cu:again" });
+  assert.deepEqual(workAt(a, "cu:again").work, [call("a"), res("a"), call("a"), res("a"), call("c"), res("c")]);
+});
