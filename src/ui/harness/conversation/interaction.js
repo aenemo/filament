@@ -376,7 +376,7 @@ export function errorBanner(message, cb = {}) {
  *   reads?: { kind: "model" | "agent", name: string, from: "session" | "copy" } | null,
  *   cache?: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null,
  *   tokens?: number | null, estimated?: boolean, usable?: number | null, window?: number | null, switch?: SwitchAsk, maxInput?: number, forms?: Record<string, { tokens: number, whole: number, fixed: number }>,
- *   carry?: string, moved?: string, changes?: string[] }} Ask
+ *   carry?: string, moved?: string, changes?: string[], ways?: string[] }} Ask
  */
 
 /**
@@ -412,7 +412,7 @@ export function askOf(errorBody, facts) {
   const s = errorBody?.switchQuestion;
   if (s) return { ...forms, kind: "switched", switch: s, usable: s.usable ?? null, window: s.window ?? null };
   const q = errorBody?.resumeQuestion;
-  if (q) return { ...forms, ...(q.maxInput != null ? { maxInput: q.maxInput } : {}), kind: q.why === "lost" ? "lost" : q.why === "changed" ? "changed" : "cold", reads: q.reads || null, cache: q.cache || null, tokens: q.held ?? null, estimated: !!q.estimated, usable: q.usable ?? null, window: q.window ?? null, ...(q.moved ? { moved: String(q.moved) } : {}), ...(q.why === "lost" && q.carry ? { carry: String(q.carry) } : {}), ...(Array.isArray(q.changes) && q.changes.length ? { changes: q.changes.map(String) } : {}) };
+  if (q) return { ...forms, ...(Array.isArray(q.ways) ? { ways: q.ways } : {}), ...(q.maxInput != null ? { maxInput: q.maxInput } : {}), kind: q.why === "lost" ? "lost" : q.why === "changed" ? "changed" : "cold", reads: q.reads || null, cache: q.cache || null, tokens: q.held ?? null, estimated: !!q.estimated, usable: q.usable ?? null, window: q.window ?? null, ...(q.moved ? { moved: String(q.moved) } : {}), ...(q.why === "lost" && q.carry ? { carry: String(q.carry) } : {}), ...(Array.isArray(q.changes) && q.changes.length ? { changes: q.changes.map(String) } : {}) };
   if (errorBody?.needsCompaction)
     return { kind: "size", why: errorBody.why || null, reads: errorBody.reads || null, cache: errorBody.cache || null, tokens: errorBody.sentTokens ?? null, estimated: errorBody.estimated !== false, usable: errorBody.usable ?? null, window: errorBody.window ?? null, ...(errorBody.carry ? { carry: String(errorBody.carry) } : {}) };
   return facts?.needsRoom ? { kind: "refused" } : null;
@@ -554,6 +554,7 @@ export function askReason(ask) {
 export function askSentence(ask, way, message) {
   const reason = ask.kind === "refused" ? null : askReason(ask);
   if (!reason) return ask.why || message;
+  if (ask.kind === "lost" && ask.ways?.length === 0) return `${reason}. Choose how much of the chat to carry over.`;
   if (ask.kind === "cold" || ask.kind === "lost" || ask.kind === "changed") return `${reason}. Send it as it is, or ${way ? `let ${way.who} ${way.does} first` : "make room first"}?`;
   if (ask.kind === "summoned" && ask.midTurn) return `${reason}. The turn is running: at its next step its older rounds fold into one summary, the newest stay whole.`;
   if (ask.kind === "summoned") return `${reason}. ${way ? `${way.who} will ${way.does}` : "Room is made"}${ask.sends ? " before your message goes" : ""}.`;
@@ -576,6 +577,7 @@ const workWords = (way, sends = true) => `Making room${way ? `: ${way.who} ${way
  * @param {Ask} ask
  */
 export function askTitle(ask) {
+  if (ask.kind === "lost" && ask.ways?.length === 0) return "What should the agent carry into its new session?";
   if (ask.kind === "changed") return "Update the session before this message?";
   if (ask.kind !== "summoned" || ask.sends) return "Make room before this message?";
   return ask.midTurn ? "Make room while the turn runs?" : "Make room now?";

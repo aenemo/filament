@@ -9228,6 +9228,11 @@ Through the API a turn's `carry`, `sendAsIs` or Compact and send is followed as 
   button reads **Send**; a way picked makes room first. **Just send from now on**, under
   More ways, stops that question
   (switch it back in **How earlier turns are kept › Back after a break**).
+- The card asks only where a way could leave the chat smaller, and lists only those ways. After a compaction that
+  covers every finished turn — just now or an hour ago — nothing is left to make room from, so your message goes as
+  **Send it as it is** would, with no card; the same holds for the update question below. A lost session's card asks
+  where a way could leave the chat smaller or where its forms would carry the chat differently; with no way to make
+  room it asks only *What should the agent carry into its new session?*
 - **After an update**, the same card asks *Update the session before this message?*, and says what changed: "What this
   chat sends ahead of its history changed — MCP server linear connected — so going on writes all ≈96K to its cache
   again". Every request of Filament's own chats sends its instructions and tools as they are now, so going on while

@@ -2986,7 +2986,7 @@ const transcript = createTimeline(shell.convFrame, {
     const agentName = chosenAgent()?.agentName || "The agent";
     return {
       // What the chat sends ahead changed, on its own card or a cold one: a compaction of Filament's is recommended.
-      ways: askChoices({ plan, agent: !!plan.agent, agentName, now: Date.now(), chosen: sessionKind(chat.view), changed: ask.kind === "changed" || !!ask.changes?.length }),
+      ways: askChoices({ plan, agent: !!plan.agent, agentName, now: Date.now(), chosen: sessionKind(chat.view), changed: ask.kind === "changed" || !!ask.changes?.length, allowed: ask.ways }),
       // The card's sentence names the agent that makes room, or starts fresh from Filament's summary (U11).
       ...(plan.agent ? { agentName } : {}),
       writable: true,

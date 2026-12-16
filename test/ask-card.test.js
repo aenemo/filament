@@ -100,6 +100,18 @@ describe("the card that asks before a message is sent", () => {
     assert.equal(askOf(null, null), null);
   });
 
+  test("a resume card keeps the choices the server could use, including carry alone", () => {
+    const question = (why, ways) => /** @type {any} */ (askOf({ resumeQuestion: { why, ways, reads: { kind: "agent", name: "Claude Code", from: "copy" }, carry: "words" } }, null));
+    for (const why of ["cold", "changed", "lost"]) {
+      assert.deepEqual(question(why, ["side"]).ways, ["side"]);
+      assert.equal(question(why, undefined).ways, undefined);
+    }
+    const ask = question("lost", []);
+    assert.deepEqual(ask.ways, []);
+    assert.equal(askTitle(ask), "What should the agent carry into its new session?");
+    assert.doesNotMatch(askSentence(ask, null, ""), /make room/i);
+  });
+
   test("the facts: what reads the session and from where, how much of which window against the line, and the cache's clock; one the server did not say is left out", () => {
     assert.deepEqual(askFacts(COLD), ["Read by Claude Code, in its own session", "≈180,000 of 200,000 tokens · the line is at 170,000", "Cache cold · idle 2 h 10 min, it lasts 1 h"]);
     assert.deepEqual(askFacts({ kind: "lost", reads: { kind: "agent", name: "Codex", from: "copy" }, cache: null, tokens: 12_000, estimated: true, usable: 170_000, window: 200_000 }),
@@ -570,7 +582,7 @@ describe("the card that asks before a message is sent", () => {
     assert.match(timeline, /chat = c;\s+turnTops = null;\s+cardWork = null;/);
     const app = readFileSync("src/ui/harness/app.js", "utf8");
     assert.match(app, /async function compactAndSend\(chat, turn, choice, once, carry\) \{\n {2}if \(turnRunsIn\(chat\) \|\| !chat\.chainId\) return false;\n {2}const c = choiceCompaction\(choice, once\?\.model \?\? null\);[\s\S]{0,300}?made = await compactSession\(chat, c\.method, c\.way, c\.once, \{ sending: true \}\);[\s\S]{0,200}?if \(made !== true\) return made \|\| false;/);
-    assert.match(app, /ways: askChoices\(\{ plan, agent: !!plan\.agent, agentName, now: Date\.now\(\), chosen: sessionKind\(chat\.view\), changed: ask\.kind === "changed" \|\| !!ask\.changes\?\.length \}\),/, "the kind the session chose is chosen first");
+    assert.match(app, /ways: askChoices\(\{ plan, agent: !!plan\.agent, agentName, now: Date\.now\(\), chosen: sessionKind\(chat\.view\), changed: ask\.kind === "changed" \|\| !!ask\.changes\?\.length, allowed: ask\.ways \}\),/, "the kind the session chose is chosen first");
     // The message goes again past the cold question: the card was its answer.
     // The whole message: its pictures and files go again with the words (`againOf`), a message of pictures alone too.
     // Through `sendAsked`, whose answer is the card's: a send refused gives the card back with why. Room is made for it
