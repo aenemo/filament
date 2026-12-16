@@ -13,11 +13,25 @@ const PAGE = `<!doctype html><html data-motion="off"><meta charset="utf-8">
 <link rel="stylesheet" href="/ui/harness/aqua.css">
 <body class="harness"><script>
   const originalFetch = window.fetch;
+  const frame = () => new Promise(requestAnimationFrame);
+  async function response(data) {
+    await frame();
+    await frame();
+    return Response.json(data);
+  }
   window.fetch = (url, options) => String(url).endsWith("/account-priorities/codex/preview")
-    ? Promise.resolve(Response.json({ chosen: { upstream: "work" }, current: "home", backup: "home", rows: [] }))
+    ? response({ chosen: { upstream: "work" }, current: "home", backup: "home", rows: [] })
     : originalFetch(url, options);
 </script><script type="module">
   import { createModelSelect } from "/ui/harness/composer/model.js";
+  async function settled(ready, what) {
+    const deadline = performance.now() + 5000;
+    do {
+      await frame();
+      if (ready()) return;
+    } while (performance.now() < deadline);
+    throw new Error("Still waiting for " + what);
+  }
   let automatic;
   const picker = createModelSelect({
     accountChoice: () => ({ model: "codex/gpt-test", automatic, save: async () => true }),
@@ -42,39 +56,38 @@ const PAGE = `<!doctype html><html data-motion="off"><meta charset="utf-8">
     window.fetch = (url, o) => {
       if (!String(url).endsWith("/agent-accounts/work/payment")) return preview(url, o);
       writes.push([o.method, o.body ? JSON.parse(o.body) : null]);
-      return Promise.resolve(Response.json({ payment: paymentRows(o.method === "POST")[1].priority.payment }));
+      return response({ payment: paymentRows(o.method === "POST")[1].priority.payment });
     };
-    const tick = () => new Promise(requestAnimationFrame);
+    const paymentReady = () => settled(() => document.querySelector(".acl-paid:not([aria-disabled=true])"), "the payment decision");
     const action = () => document.querySelector(".acl-paid-action");
     picker.setAccounts(paymentRows(false));
     picker.open();
     document.querySelector(".mp-account").click();
-    await tick();
-    if (!action()) return { missing: true };
+    await settled(action, "the payment button");
     action().focus();
     action().click();
     const confirm = document.querySelector(".acl-consent");
     const fits = confirm.scrollWidth <= confirm.clientWidth + 1 && confirm.getBoundingClientRect().bottom <= innerHeight;
     confirm.querySelector(".zc-dialog-foot button").click();
-    await tick();
+    await paymentReady();
     const cancelled = writes.length === 0 && document.activeElement === action();
     action().click();
     const before = Date.now();
     document.querySelectorAll(".acl-consent .zc-dialog-foot button")[1].click();
-    await tick();
+    await paymentReady();
     const localExpiry = [before, Date.now()].map(t => new Date(t + 900_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
     const active = action().textContent === "Revoke" && document.querySelector(".acl-sheet").textContent.includes("Approved until")
       && localExpiry.some(time => action().parentElement.textContent.includes(time));
     picker.setAccounts(paymentRows(true));
     picker.setAccounts(paymentRows(false));
-    await tick();
+    await frame();
     const expired = action().textContent === "Allow paid use…" && !document.querySelector(".acl-sheet").textContent.includes("Approved until");
     picker.setAccounts(paymentRows(true));
-    await tick();
+    await frame();
     document.querySelector(".acl-return").click();
     action().focus();
     action().click();
-    await tick();
+    await paymentReady();
     const restored = document.activeElement?.textContent === "Check again";
     document.querySelector(".zc-dialog-x").click();
     window.fetch = preview;
@@ -82,12 +95,14 @@ const PAGE = `<!doctype html><html data-motion="off"><meta charset="utf-8">
   };
   window.measure = async (theme, active) => {
     automatic = active ? "codex" : null;
-    const frame = () => new Promise(requestAnimationFrame);
     document.documentElement.className = theme;
     picker.setAccounts([]);
     picker.open();
     picker.setAccounts(rows);
-    await frame();
+    await settled(() => {
+      const note = document.querySelector(".mp-account-note");
+      return note && (!active || note.textContent !== "Account");
+    }, "the account preview");
     await document.fonts.ready;
     const button = document.querySelector(".mp-account");
     const fits = el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1 &&
@@ -96,7 +111,7 @@ const PAGE = `<!doctype html><html data-motion="off"><meta charset="utf-8">
     const pickerFits = [button, button.parentElement, note].every(fits);
     const preview = active ? note.textContent.includes("Next turn") : button.textContent.includes(rows[0].label);
     button.click();
-    await frame();
+    await settled(() => document.querySelector(".acl-rank"), "the account order");
     const names = [...document.querySelectorAll(".acl-name")];
     const sheetFits = names.length === 2 && names.every((el, i) => el.textContent.endsWith(rows[i].label) && fits(el));
     document.querySelector(".zc-dialog-x").click();
