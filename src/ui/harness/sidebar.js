@@ -1337,6 +1337,9 @@ export function createSidebar(host, cb, rail = null) {
         if (ask !== wholeAsk) return;
         for (const m of more) for (const s of m?.sessions || []) if (!seen.has(s.id)) { seen.add(s.id); state.sessions.push(s); }
       }
+      const archivedNow = listIsWhole ? await readOpenArchived(state.sessions, kinds) : new Map();
+      if (ask !== wholeAsk) return;
+      openArchived = archivedNow;
     } catch (e) {
       if (ask !== wholeAsk) return;
       loadFailed = `the sessions list failed: ${String(/** @type {any} */ (e)?.message || e)}`;
@@ -1599,6 +1602,23 @@ export function createSidebar(host, cb, rail = null) {
   };
   /** The server reads a hundred chats at most at once (http/admin/memory.js). */
   const READ_ALONE_MOST = 100;
+  /**
+   * The chats open in this tab that the whole list leaves out as archived, by id, as the server has them: their rows
+   * say so and offer Unarchive (X6: drawn as a new chat's row, it offered Archive again, which had nothing left to do).
+   * @type {Map<string, any>}
+   */
+  let openArchived = new Map();
+  /**
+   * Those chats read alone: each open in this tab with turns of its own whose row the list `sessions` does not hold.
+   * @param {any[]} sessions @param {string} kinds @returns {Promise<Map<string, any>>}
+   */
+  async function readOpenArchived(sessions, kinds) {
+    const listed = new Set(sessions.map((s) => String(s.id)));
+    const open = [...new Set([...state.chats.values()].filter((c) => c.chainId && hasOwnTurns(c) && !listed.has(String(c.chainId))).map((c) => String(c.chainId)))].slice(0, READ_ALONE_MOST);
+    if (!open.length) return new Map();
+    const got = await api(inScopeRead(`/memory/sessions?kind=${kinds}&archived=all&ids=${open.map(encodeURIComponent).join(",")}`)).catch(() => null);
+    return new Map((got?.sessions || []).filter((/** @type {any} */ s) => s.archived).map((/** @type {any} */ s) => [String(s.id), s]));
+  }
   /** The chats waiting to be read, read now: whole where a read of the whole list is owed, which holds them. */
   const readEnded = () => {
     clearTimeout(listTimer);
@@ -2048,17 +2068,25 @@ export function createSidebar(host, cb, rail = null) {
   /** The first thing the developer typed in a chat — the row's title until the archive names it. @param {any} c */
   const typedTitle = (c) => firstMessageName(c.turns, (/** @type {any} */ t) => !t.past).slice(0, 48);
 
+  /** Whether a chat of this tab has turns of its own, which its row in the bar stands for. @param {any} c */
+  const hasOwnTurns = (c) => c.turns.some((/** @type {any} */ t) => !t.past);
   /**
    * Chats of this tab that have a turn but no archive row yet (the first turn is still streaming, or the archive is
-   * catching up): drawn as rows from what the developer typed, never invented, under their project (`localProject`).
+   * catching up): drawn as rows from what the developer typed, never invented, under their project (`localProject`). One
+   * the list leaves out as archived is drawn as the server has it (`openArchived`).
    * @param {any[]} sessions
    */
   function localRows(sessions) {
     const known = new Set(sessions.map((s) => s.id));
     const rows = [];
     for (const c of state.chats.values()) {
-      if (!c.turns.some((/** @type {any} */ t) => !t.past)) continue;
+      if (!hasOwnTurns(c)) continue;
       if (c.chainId && known.has(c.chainId)) continue;
+      const archived = c.chainId ? openArchived.get(String(c.chainId)) : null;
+      if (archived) {
+        rows.push(archived);
+        continue;
+      }
       const at = new Date(c.createdAt || Date.now()).toISOString();
       rows.push({ id: c.chainId || `local:${c.id}`, title: c.forkedFrom ? `fork @ turn ${c.forkedFrom.atTurn}` : c.title || typedTitle(c) || (c.kind === "open" ? "opened session" : c.load ? "new chat with a loaded session" : "new chat"),
         ...localProject(c, sessions), cwd: c.cwd || null,

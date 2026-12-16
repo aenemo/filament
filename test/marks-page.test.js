@@ -60,7 +60,11 @@ async function withBar(sessions, holds, fn) {
       if (s) Object.assign(s, { pinned: flat["display.pinned"] === true, unread: flat["display.unread"] === true });
       return { ok: true, status: 200, json: async () => ({ ok: true, flat }) };
     }
-    return { ok: true, status: 200, json: async () => ({ sessions: sessions.map((s) => ({ ...s })), projects: [{ id: "p1", name: "/x" }], runs: [] }) };
+    // An archived chat is left out of a list but one that asks for the archived, as the server's is.
+    const listed = String(url).includes("archived=all") ? sessions : sessions.filter((s) => !s.archived);
+    const ids = /[?&]ids=([^&]*)/.exec(String(url));
+    const named = ids ? decodeURIComponent(ids[1]).split(",") : null;
+    return { ok: true, status: 200, json: async () => ({ sessions: listed.filter((s) => !named || named.includes(s.id)).map((s) => ({ ...s })), projects: [{ id: "p1", name: "/x" }], runs: [] }) };
   };
   try {
     const { createSidebar } = await import("../src/ui/harness/sidebar.js");
@@ -99,6 +103,31 @@ test("the row's Pin and the menu's Pin and Unpin send what they offered, and the
     await until(() => !rowOf(host, "c1")?.classList.contains("pinned"), "the row drawn unpinned");
     assert.deepEqual(writes.map(([, p]) => p.display.pinned), [true, false]);
   });
+});
+
+// (fails before: yes — X6, the owner's words: "archive is not even working on that chat, i tried three times": the chat
+// open in the tab, archived at the first press, was drawn as a new chat's row, and its menu offered Archive again)
+test("a chat open in this tab that is archived is drawn as archived, and its menu offers Unarchive", async () => {
+  const { state } = await import("../src/ui/harness/state.js");
+  const sessions = [
+    { id: "c1", title: "First chat", when: at(), project: "p1", cwd: "/x" },
+    { id: "c9", title: "Archived chat", when: at(), project: "p1", cwd: "/x", archived: true },
+  ];
+  state.chats.set("t9", /** @type {any} */ ({ id: "t9", chainId: "c9", title: "Archived chat", turns: [{ past: false }], cwd: "/x", createdAt: Date.now() }));
+  try {
+    await withBar(sessions, () => ({}), async ({ sb, host }) => {
+      await sb.load();
+      const row = rowOf(host, "c9");
+      assert.ok(row, String(host.textContent).slice(0, 300));
+      assert.equal(all(row, "row-archived").map((x) => String(x.textContent)).includes("archived"), true, "its row says archived");
+      row.dispatch("contextmenu");
+      const labels = all(doc.document.body, "zc-menu-item").map((x) => String(x.textContent).trim());
+      assert.ok(labels.includes("Unarchive"), labels.join(", "));
+      assert.ok(!labels.includes("Archive"), "no Archive of a chat archived already");
+    });
+  } finally {
+    state.chats.delete("t9");
+  }
 });
 
 // (fails before: yes — X10's class: the bar marked the chat unread whatever the server answered)
