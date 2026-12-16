@@ -40,7 +40,7 @@ test("fork and rewind split a joined " + kind + " answer" + (prior ? " after a t
   const turns = chat.archive.turnBodies(chat.id);
   const at = 1 + prior * 2;
   const cuts = chat.archive.lastPrompt(chat.id, "harness").cuts;
-  assert.deepEqual(cuts.slice(0, 2).map(c => c.slice(0, 3)), [[turns[0].turnId, 0, 0], [turns[1].turnId, at, at]]);
+  assert.deepEqual(cuts.slice(0, 2), [[turns[0].turnId, 0, 0, 0], [turns[1].turnId, at, at, 1]]);
   const child = await fork(chat, 1);
   const rewind = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
   assert.equal(rewind.status, 200, await rewind.clone().text());
@@ -60,11 +60,23 @@ test("fork and rewind split a joined " + kind + " answer" + (prior ? " after a t
   }
 }));
 
+test("a fork requires a recorded join flag on every cut", () => {
+  const parent = {
+    head: 0, wire: "anthropic", tools: { blocks: [] }, system: { blocks: [] },
+    scope: { turn: 1, turnUser: 0, sentUser: 0 }, messages: [[]],
+  };
+  const copy = p => forkPrompt(p, new Map([[1, 10]]), new Map());
+  assert.equal(copy(parent), null);
+  for (const cut of [[1, 0, 0], [1, 0, 0, 2], [1, 0, 0, -1]])
+    assert.equal(copy({ ...parent, cuts: [cut] }), null);
+  assert.deepEqual(copy({ ...parent, cuts: [[1, 0, 0, 0]] }).cuts, [[10, 0, 0, 0]]);
+});
+
 test("a nested fork keeps an unverified reply flag only at its original boundary", () => {
   const prompt = {
     head: 0, wire: "anthropic", tools: { blocks: [] }, system: { blocks: [] },
     scope: { turn: 3 }, messages: Array.from({ length: 7 }, () => []),
-    cuts: [[1, 0, 0], [2, 4, 4], [3, 6, 6]],
+    cuts: [[1, 0, 0, 0], [2, 4, 4, 0], [3, 6, 6, 0]],
     answerNotes: [{ ask: 2, answer: 4, draft: 5, at: 5, bound: false }],
   };
   const line = forkPrompt(prompt, new Map([[1, 10], [2, 20], [4, 40]]), new Map(), true);
@@ -448,7 +460,7 @@ for (const broken of ["unreadable", "invalid"]) test("a fork recovers before its
   await chat.send("second");
   if (broken === "unreadable")
     archive.db.prepare("UPDATE last_prompts SET fingerprint = ? WHERE chain_id = ?").run(Buffer.from("incomplete"), id);
-  else archive.keepPrompt(id, "harness", { ...archive.lastPrompt(id, "harness"), cuts: [[1, -1, -1]] });
+  else archive.keepPrompt(id, "harness", { ...archive.lastPrompt(id, "harness"), cuts: [[1, -1, -1, 0]] });
   const child = await fork(chat, 1);
   assert.equal(archive.lastPrompt(child, "harness"), null);
   const b = await next(chat, child);

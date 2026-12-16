@@ -592,11 +592,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
             const start = scope.joined ? turnUser + 1 : turnUser;
             const starts = positions.filter(([turn, at]) => turn !== scope.turn && at < start);
             starts.push([scope.turn, start, 0, Number(!!scope.joined)]);
-            now.cuts = starts.map(([turn, at, , joined]) => {
-              const cut = [turn, at, sentIndex(at)];
-              if (joined) cut.push(1);
-              return cut;
-            });
+            now.cuts = starts.map(([turn, at, , joined]) => [turn, at, sentIndex(at), Number(!!joined)]);
           }
           // Rewinding the newest copy of a repeated call restores its earlier full result.
           if (scope?.results === "dedupe-to-tail" && results?.size) now.superseded = [...results];

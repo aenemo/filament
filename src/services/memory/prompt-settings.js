@@ -34,7 +34,6 @@ export function writePromptSettings(archive, cfg, id, layer, fork = false) {
   const next = flatten(layer);
   const touched = paths.filter(path => !isDeepStrictEqual(own[path], next[path]));
   if (!touched.length) return write();
-  const before = resolveChainSettings(archive, cfg, id);
   const parallel = metaParallel?.head === pin.head && metaParallel?.on === true;
   const value = (flat, path) => {
     if (path === "subagents.parallelize") return digest(parallelSetting(flat[path], cfg, parallel));
@@ -47,13 +46,12 @@ export function writePromptSettings(archive, cfg, id, layer, fork = false) {
   return archive.transaction(() => {
     if (!write()) return false;
     const after = resolveChainSettings(archive, cfg, id);
-    if (!before || !after) return true;
+    if (!after) return true;
     const edits = { ...pin.written?.edits };
     for (const path of touched) {
       // Retain the latest value even on a return. An outstanding request can still change the baseline.
-      const from = edits[path]?.from ?? value(before.flat, path);
       const to = value(after.flat, path);
-      edits[path] = { from, to, event: fork && path === "subagents.parallelize" ? "fork settings" : "settings" };
+      edits[path] = { to, event: fork && path === "subagents.parallelize" ? "fork settings" : "settings" };
     }
     archive.mergeMeta(id, { loopPrefix: { ...pin, written: { choice: promptChoice(after.layers.session), edits } } });
     return true;
@@ -66,7 +64,7 @@ function settingsEdit(pin, choice) {
   if (!written || written.choice.settings !== choice.settings || written.choice.window !== choice.window) return "settings";
   let event = "";
   for (const [path, edit] of Object.entries(written.edits)) {
-    if (edit.to === (pin.values?.[path] ?? edit.from)) continue;
+    if (pin.values?.[path] != null && edit.to === pin.values[path]) continue;
     if (edit.event === "settings") return "settings";
     event = edit.event;
   }

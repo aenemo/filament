@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { KNOBS, flatten, unflatten, validateLayer } from "../src/services/session-settings.js";
 import { promptChoice, warmPrefix } from "../src/app/agent/warm-prefix.js";
+import { promptEdit } from "../src/services/memory/prompt-settings.js";
 import { invalidAt, ticks, wireChat } from "./helpers/loop-wire.js";
 
 function choice(path, knob, root) {
@@ -50,6 +51,14 @@ test("the schema names every setting that can change the tools or standing instr
   };
   assert.deepEqual(Object.keys(KNOBS).filter(path => KNOBS[path].prompt).sort(), [...changed, ...Object.keys(conditional)].sort());
 }));
+
+test("a missing accepted setting cannot prove that an edit left the request unchanged", () => {
+  const choice = promptChoice({ loop: { tools: {} }, model: { window: 150000 } });
+  const edit = { from: "same", to: "same", event: "settings" };
+  const pin = { choice: promptChoice({}), written: { choice, edits: { "model.window": edit } } };
+  assert.equal(promptEdit(pin, choice), "settings");
+  assert.equal(promptEdit({ ...pin, values: { "model.window": "same" } }, choice), "");
+});
 
 test("each prompt setting can adopt a held default explicitly, once, even if it already resolved to that value", () => {
   for (const [path, knob] of Object.entries(KNOBS)) {

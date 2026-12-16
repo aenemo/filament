@@ -1,5 +1,5 @@
 // @ts-check
-// Each cut records [turn, draft position, wire position, joined answer?]. A join starts with the call that asked.
+// Each cut records [turn, draft position, wire position, joined answer (0 or 1)]. A join starts with the call that asked.
 /** @param {any} parent @param {Map<number, number>} turns @param {Map<number, number>} compactions @param {boolean} [line] */
 export function forkPrompt(parent, turns, compactions, line = false) {
   if (!parent?.scope || !Array.isArray(parent.messages) || !parent.messages.every(Array.isArray) ||
@@ -8,10 +8,10 @@ export function forkPrompt(parent, turns, compactions, line = false) {
   const head = compactions.get(parent.head) ?? parent.head;
   const cuts = [];
   let end = parent.messages.length, draftEnd = Infinity, splitAt = parent.splitAt;
-  const starts = parent.cuts ?? [[scope.turn, scope.turnUser, scope.sentUser]];
+  const starts = parent.cuts;
   if (!Array.isArray(starts)) return null;
   for (const start of starts) {
-    if (!Array.isArray(start) || (start.length !== 3 && !(start.length === 4 && start[3] === 1)) || !start.every(Number.isSafeInteger)) return null;
+    if (!Array.isArray(start) || start.length !== 4 || !start.every(Number.isSafeInteger) || (start[3] !== 0 && start[3] !== 1)) return null;
     const [turn, draft, sent, joined] = start;
     const last = cuts.at(-1);
     if (turn <= 0 || draft < 0 || sent < 0 || sent > parent.messages.length || (last && (draft <= last[1] || sent < last[2]))) return null;
