@@ -257,6 +257,8 @@ describe("the sessions area against a real app", () => {
       const listed = (await (await shim.api("/api/memory/sessions?limit=20")).json()).sessions.find((s) => s.id === chainId);
       assert.equal(listed.pinned, true, "the sessions list carries the mark for the rail");
       // Unpinning is a display write alone: nothing else moves, and no operation is recorded (D7).
+      // Engine startup can still record its adoption between the two reads of the archive log.
+      await shim.app.memory.engineStart;
       const opsBefore = (await (await shim.api("/api/ops?kinds=archive&limit=200")).json()).ops.length;
       const unpin = await shim.api(`/api/sessions/${chainId}/settings`, { method: "PATCH", body: { patch: { display: { pinned: false } } } });
       assert.equal(unpin.status, 200);
