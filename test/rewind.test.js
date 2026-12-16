@@ -154,6 +154,19 @@ describe("protect work in a shared repository", () => {
     assert.equal(existsSync(join(nested, ".git")), true);
   }));
 
+  // (fails before: yes — the review of ea5e73420: the test above put back no file in what the folder's snapshot leaves
+  // out, and a rewind with no stage never read what it left out before then)
+  test("a rewind whose file lies in a nested repository the folder's snapshot leaves out is refused, nothing moved", () => replay(async ({ rounds, root }) => {
+    const nested = join(root, "nested");
+    mkdirSync(nested);
+    run(nested, ["init", "-q"]);
+    writeFileSync(join(nested, "x.txt"), "the nested repository's\n");
+    const plan = { files: [{ place: rounds[0].place, path: "nested/x.txt", oldPath: null, from: rounds[0].before, kind: /** @type {const} */ ("changed"), paths: ["nested/x.txt"], expected: [undefined] }], left: [], outside: [], cannot: [], errors: [] };
+    const back = await putBack(plan, { name: "nested/left-out" });
+    assert.deepEqual(back, { ok: false, error: "The snapshot left out files in " + rounds[0].place });
+    assert.equal(readFileSync(join(nested, "x.txt"), "utf8"), "the nested repository's\n");
+  }));
+
   test("an old command with no proof of isolation stays separate in an empty chat list", () => replay(async ({ rounds }) => {
     const plan = await planFiles([{ ...rounds[0], own: [], command: true }], { alone: new Set([rounds[0].place]) });
     assert.deepEqual([plan.files.length, plan.left.map((f) => f.path)], [0, ["first.txt"]]);
