@@ -2165,7 +2165,7 @@ export class Archive {
         // A missing baseline makes the next request retire unverifiable reasoning.
         let prompt;
         try {
-          prompt = forkPrompt(this.lastPrompt(src.id, "harness"), turnIds, rowIds, srcMeta.projectChange);
+          prompt = forkPrompt(this.lastPrompt(src.id, "harness"), turnIds, rowIds);
         } catch {}
         if (prompt) this.keepPrompt(id, "harness", prompt);
       }

@@ -1,7 +1,7 @@
 // @ts-check
 // Each start records [turn id, position in the loop, position on the wire]. A fork ends before the first omitted turn.
-/** @param {any} parent @param {Map<number, number>} turns @param {Map<number, number>} compactions @param {unknown} project */
-export function forkPrompt(parent, turns, compactions, project) {
+/** @param {any} parent @param {Map<number, number>} turns @param {Map<number, number>} compactions */
+export function forkPrompt(parent, turns, compactions) {
   if (!parent?.scope || !Array.isArray(parent.messages) || !parent.messages.every(Array.isArray) ||
       !Array.isArray(parent.tools?.blocks) || !Array.isArray(parent.system?.blocks)) return null;
   const { scope } = parent;
@@ -26,7 +26,7 @@ export function forkPrompt(parent, turns, compactions, project) {
   const [turn, turnUser, sentUser] = cuts.at(-1) ?? [null, -1, -1];
   const prompt = {
     ...parent, head, cuts, inherited: true, beforeSummary: !!parent.head && !compactions.has(parent.head), messages: parent.messages.slice(0, end),
-    scope: { ...scope, head, turn, turnUser, sentUser, project: scope.project === project ? null : scope.project },
+    scope: { ...scope, head, turn, turnUser, sentUser },
   };
   if (parent.omitted) prompt.omitted = parent.omitted.filter(o => o.at < (parent.wire === "anthropic" ? end : draftEnd));
   if (parent.gaps) prompt.gaps = parent.gaps.filter(g => g.at < draftEnd);

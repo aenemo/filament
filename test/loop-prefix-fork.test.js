@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import { randomBytes } from "node:crypto";
 import { Archive } from "../src/services/memory/archive.js";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
@@ -23,6 +23,23 @@ async function next(chat, id) {
   assert.equal(r.status, 200, await r.text());
   return chat.rounds[start];
 }
+
+test("a fork before the first request after a project move reports the move only once", () => wireChat({
+  strict: true, answer: exchange,
+}, async chat => {
+  await chat.send("first");
+  const folder = join(chat.root, "destination");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "a.txt"), "alpha");
+  chat.archive.moveChain(chat.id, chat.archive.ensureProject(folder).id);
+  const child = await fork(chat, 1);
+  await next(chat, child);
+  const changes = () => ticks(chat).at(-2).promptChecks[0].changes;
+  assert.ok(changes().some(c => c.event === "project move"));
+  const grandchild = await fork(chat, 2, child);
+  await next(chat, grandchild);
+  assert.ok(!changes().some(c => c.event === "project move"));
+}));
 
 test("a reopened line reports only the reasoning beyond the inherited request", () => wireChat({
   strict: true, answer: exchange,

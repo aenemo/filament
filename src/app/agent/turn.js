@@ -265,7 +265,7 @@ const READER_MAX_CHARS = 200_000;
  * The keys of its chat's meta a turn reads as it starts (`chainMeta`), each read alone: the meta grows with the chat
  * (its helpers' threads, its letters). Its task graph is read where the turn has one.
  */
-const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves", "environment", "instructionsRead", "instructionsTold", "metaParallel", "routine", "loopPrefix", "openingUpgrade", "projectChange"]);
+const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves", "environment", "instructionsRead", "instructionsTold", "metaParallel", "routine", "loopPrefix", "openingUpgrade", "projectChange", "openingOrigin"]);
 
 /**
  * @typedef {object} AgentTurnArgs
@@ -1797,7 +1797,7 @@ export function createAgentLoopTurn(deps) {
       window: memState?.sit?.composed ? "harness" : memState?.sit?.window,
       scope: native ? {
         turn: memState?.prep?.turn,
-        head: compactionHead, project: chainMeta.projectChange ?? null, rewound: rewound.length,
+        head: compactionHead, project: chainMeta.projectChange ?? chainMeta.openingOrigin ?? null, rewound: rewound.length,
         rewind: rewound.reduce((last, row) => Math.max(last, row.at), 0),
         keep: doc?.model?.thinking?.keepInHistory === true,
         effort: doc?.model?.effort, budget: doc?.model?.thinking?.budget,
