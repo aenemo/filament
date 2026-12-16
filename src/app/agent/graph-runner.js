@@ -56,7 +56,7 @@ import { availableParallelism } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { fewAtOnce } from "../../core/at-once.js";
-import { COMMAND, MERGED_TWICE, cardGone, carriedAway, carriedGraph, carryRefusal, forkedGraph, findText, endHeard, idleAtEnd, idleAtEndHeard, idleHeard, endSaid, fromHeard, planGo, rollUp, waitedOn, ignoredNote, offerIgnored, sideOfferOf, sideTimeoutWhy, sideTimedNote, helperRefusal, helperTook, rebaseRefusal, sentToRebase, sideApplied, waitsForYou, sideBack, sideBackNote, sideNote, sidePending, sideRun as claimSide, agentsAtWork, agentsToStop, applyAsked, applyPlan, proposeTasks, applyTasks, asMeant, meantWords, WHERE_ROOM, whereText, whereNudges, briefText, busy, changedText, checked, checkingIds, checkpointKept, closeChecked, closeChecksText, closeRuns, commandEnded, commandProgress, commandRuns, commandStarted, endText, fixLaunched, fixText, gateBackText, gateLaunched, gateOf, gateStepRefused, gateUndone, graphView, hold, holdsAgent, jobs, launched, launchRefused, markRefusal, mergeNext, onTaskText, outsideHeard, outsideOwnWrites, ownWorkText, openGraphText, hasOpenTasks, checklistOpen, release, restartCut, resumed, resumeRefused, resumeText, reviewAgainText, reviewBrief, reviewEnded, reviewLaunched, reviewStepRefused, runsAs, slotEnded, slotWaited, spanClosed, spanOpened, startedText, stepsRefused, stepsTask, taskEnded, taskMergeFailed, taskMerged, threadEnded, threadsToClose, turnBegun, leftIdle, uncommittedRead } from "../../core/task-graph.js";
+import { COMMAND, MERGED_TWICE, TOLD_MARKS, cardGone, carriedAway, carriedGraph, carryRefusal, forkedGraph, findText, endHeard, idleAtEnd, idleAtEndHeard, idleHeard, endSaid, fromHeard, planGo, rollUp, waitedOn, ignoredNote, offerIgnored, sideOfferOf, sideTimeoutWhy, sideTimedNote, helperRefusal, helperTook, rebaseRefusal, sentToRebase, sideApplied, waitsForYou, sideBack, sideBackNote, sideNote, sidePending, sideRun as claimSide, agentsAtWork, agentsToStop, applyAsked, applyPlan, proposeTasks, applyTasks, asMeant, meantWords, WHERE_ROOM, whereText, whereNudges, briefText, busy, changedText, checked, checkingIds, checkpointKept, closeChecked, closeChecksText, closeRuns, commandEnded, commandProgress, commandRuns, commandStarted, endText, fixLaunched, fixText, gateBackText, gateLaunched, gateOf, gateStepRefused, gateUndone, graphView, hold, holdsAgent, jobs, launched, launchRefused, markRefusal, mergeNext, onTaskText, outsideHeard, outsideOwnWrites, ownWorkText, openGraphText, hasOpenTasks, checklistOpen, release, restartCut, resumed, resumeRefused, resumeText, reviewAgainText, reviewBrief, reviewEnded, reviewLaunched, reviewStepRefused, runsAs, slotEnded, slotWaited, spanClosed, spanOpened, startedText, stepsRefused, stepsTask, taskEnded, taskMergeFailed, taskMerged, threadEnded, threadsToClose, turnBegun, leftIdle, uncommittedRead } from "../../core/task-graph.js";
 import { READERS, compose, tickText } from "./checkpoint.js";
 import { leftOutWords } from "../../services/memory/goal.js";
 import { appliedWrites, changeBlock, changeNote, folderList, folderNote } from "./subagents.js";
@@ -455,9 +455,12 @@ export function createGraphRunner({ archive, registry, events, log, now = Date.n
     // A step stands as its sub-tasks do (the owner's plan mode of 11-06): whatever ended one — its worker, its check,
     // its merge — moves its step in the same keep.
     const next = { ...(rollUp(graph, at) || graph), rev: graph.rev + 1 };
-    // Each task this keep changes takes its time, whoever changed it: what a fork at an earlier turn reads (`sinceTurn`).
+    // Each task whose work this keep changes takes its time, whoever changed it: what a fork at an earlier turn reads
+    // (`sinceTurn`). What its planner was told of it (`TOLD_MARKS`) is no change of its work.
     const before = new Map((was?.tasks || []).map((t) => [t.id, t]));
-    next.tasks = next.tasks.map((t) => (isDeepStrictEqual({ ...before.get(t.id), changedAt: 0 }, { ...t, changedAt: 0 }) ? t : { ...t, changedAt: at }));
+    /** @param {import("../../core/task-graph.js").Task | undefined} t */
+    const work = (t) => t && Object.fromEntries(Object.entries(t).filter(([k]) => k !== "changedAt" && !TOLD_MARKS.includes(k)));
+    next.tasks = next.tasks.map((t) => (isDeepStrictEqual(work(before.get(t.id)), work(t)) ? t : { ...t, changedAt: at }));
     // Where its sub-agents work, kept with it (the review of g1): a show, the Plan, /graph and a compaction's text say
     // where its tasks meet by it, as the answers do. A word that cannot be read leaves the one kept as it was.
     try {

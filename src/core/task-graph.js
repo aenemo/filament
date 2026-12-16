@@ -5709,6 +5709,12 @@ export function carriedGraph(graph, { at, from }) {
 }
 
 /**
+ * What a task keeps of what its planner was told of it — left idle, a file outside its writes, the turns it ran
+ * through quiet —: no change of its work, which its `changedAt` times.
+ */
+export const TOLD_MARKS = Object.freeze(["idle", "idleTold", "outsideTold", "quiet"]);
+
+/**
  * Whether a task was added, or changed, after a turn of its chat ended (the fork at an earlier turn, 12-16): by the turn
  * its planner's call kept (`addedTurn`, `changedTurn`), and by its times against that turn's end — its add, start and
  * end, a start again, its check's verdict, and each change Filament keeps (`changedAt`). A task kept before `changedAt`

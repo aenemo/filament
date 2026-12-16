@@ -386,7 +386,11 @@ describe("another machine's agents' chat", () => {
       // written under a full suite's load before the cut came): cut, it is gone and writes nothing; left running, it
       // writes at once.
       const gateFile = join(base, "task-gate.txt");
-      const slow = `node -e "var fs=require('fs'); fs.writeFileSync('${slashed(began)}','began'); var t=setInterval(function(){if(fs.existsSync('${slashed(gateFile)}')){fs.writeFileSync('${slashed(marker)}','ran'); clearInterval(t)}}, 50); setTimeout(function(){clearInterval(t)}, 60000)"`;
+      // A script of its own: a command of a task's run is 500 characters at most, and three paths of the temp folder go
+      // past that where it lies deep.
+      const script = join(base, "slow-task.js");
+      writeFileSync(script, `var fs=require('fs'); fs.writeFileSync(${JSON.stringify(began)},'began'); var t=setInterval(function(){if(fs.existsSync(${JSON.stringify(gateFile)})){fs.writeFileSync(${JSON.stringify(marker)},'ran'); clearInterval(t)}}, 50); setTimeout(function(){clearInterval(t)}, 60000)`);
+      const slow = `node "${slashed(script)}"`;
       const add = { action: "add", goal: "Run it", tasks: [{ id: "c1", name: "Slow run", by: "command", run: [slow] }, { id: "c2", name: "Then another", by: "command", run: [later(next, 100)], needs: ["c1"] }] };
       // The task added, a command that asks in Edit: the turn waits on the person's answer while the task runs.
       await theirTurn(id, `CALLS<<${JSON.stringify([["tasks", add], ["bash", { command: `node -e "1"` }]])}>>`);
