@@ -344,6 +344,9 @@ function translatedOmissions(was, now, messages, restoredAt, sentIndex) {
   return saved;
 }
 
+// The request covers its own messages and the reply immediately after them.
+const coveredThrough = prompt => prompt.messages.length - Number(!!prompt.unverifiedAnswer);
+
 // Carry an omission only as long as the accepted request still has its message.
 // A refusal also guards the same user request through a replacement of its reply.
 function omissions(was, now, removed, { sentIndex, original, carried }, hiddenThinking) {
@@ -374,7 +377,7 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
     }
     // A tool reply can survive Stop or failure without appearing in a subsequent accepted request.
     const at = was.messages.length;
-    if (hiddenThinking && !was.inherited && was.head === now.head && now.scope && !now.scope.keep && at < now.scope.sentUser) {
+    if (hiddenThinking && at <= coveredThrough(was) && was.head === now.head && now.scope && !now.scope.keep && at < now.scope.sentUser) {
       const from = original(at);
       const hidden = hiddenThinking.get(from);
       if (hidden && sentIndex(from) === at && now.messages[at]?.some(b => kindOf(b) === "tool_use")) {
@@ -700,7 +703,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         }
         // The answer starts at the accepted request's length. Only later messages lack a verified request.
         if (!firstAccepted && previous?.wire === "anthropic" && scope && Number.isFinite(turnUser) && from > 0) {
-          const through = previous.messages.length - Number(!!previous.unverifiedAnswer);
+          const through = coveredThrough(previous);
           for (let i = 0; i < Math.min(turnUser, from); i++) {
             if ((draft.messages[i]?.content?.some?.(boundThought) || (previous.inherited && hiddenThinking?.has(i))) && pastEffort(expanded(i), previous.effortAfter) > through) {
               from = i;
@@ -741,7 +744,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       if (previous?.inherited && hiddenThinking && pending.now.scope && pending.now.wire === "anthropic") {
         for (const [from, { count }] of hiddenThinking) {
           const at = pending.sentIndex(from);
-          if (at < previous.messages.length || !pending.now.messages[at] || at >= pending.now.scope.sentUser) continue;
+          if (at <= coveredThrough(previous) || !pending.now.messages[at] || at >= pending.now.scope.sentUser) continue;
           const row = rewrites.get("fork") || { event: "fork", from, removed: 0 };
           row.from = Math.min(row.from, from);
           row.removed += count;

@@ -132,6 +132,12 @@ test("the setting counts hidden tool reasoning once after " + edge + " at read "
     assert.equal(r.status, edge === "failure" ? 502 : 200);
     assert.equal(stopped, edge !== "failure");
   } finally { off(); }
+  let child;
+  if (stopped) {
+    const fork = await chat.app.api(chat.api + "/fork", { method: "POST", body: { atTurn: 1 } });
+    assert.equal(fork.status, 200, await fork.clone().text());
+    child = (await fork.json()).chainId;
+  }
   await chat.restart();
   const sent = await chat.send("continue");
   assert.deepEqual(thoughts(sent), []);
@@ -139,6 +145,16 @@ test("the setting counts hidden tool reasoning once after " + edge + " at read "
   assert.equal(sent.messages.filter(m => m.content?.some?.(b => b.type === "tool_use")).length, reads);
   await chat.send("one more turn");
   assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [["thinking off", reads, edge === "failure" ? "messages.1.content.1" : "messages.1.content.0"]]);
+  if (child) {
+    const expected = rewrites(chat).map(r => [r.event, r.removed, r.changed]);
+    await chat.restart();
+    for (const content of ["continue", "one more turn"]) {
+      const r = await chat.app.api("/api/sessions/" + child + "/turns", { method: "POST", body: { stream: false, content } });
+      assert.equal(r.status, 200, await r.clone().text());
+      assert.deepEqual(thoughts(chat.rounds.at(-1)), []);
+    }
+    assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), expected);
+  }
 }));
 
 for (const model of ["brain-model", "claude-fable-5-2"]) for (const pause of [false, true])
