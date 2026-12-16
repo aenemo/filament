@@ -368,7 +368,7 @@ export function createChatMove({ memory, config, sessionTurns = null, cwdOf, bus
       return { path: paths.find((x) => !same(current.blobs.get(x), at.blobs.get(x))) || null };
     };
     // The move's rounds' window begins before its first snapshot and its first write, in either place.
-    const since = archive().now();
+    const since = archive().roundsNow();
     // The chat's place as it stands: every carried byte is read from this commit.
     let from = null;
     if (paths.length) {

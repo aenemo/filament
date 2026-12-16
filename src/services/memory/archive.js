@@ -641,6 +641,10 @@ export class Archive {
       );
     }
     this.db.exec(MESSAGE_TOTALS);
+    // Rounds' windows are compared by time: their clock never steps back within a run, nor behind the newest round held.
+    let newest = Number(this.#q("SELECT MAX(at) AS m FROM round_changes").get()?.m) || 0;
+    /** The rounds' clock: where a round's window begins, and when its record is kept. */
+    this.roundsNow = () => (newest = Math.max(newest, this.now()));
     // The claims feed's name (HarnessV3-Memory M7-D32), made with the store: an id from another store is never read as
     // this one's.
     if (!this.schemaMetaGet("feed")) this.schemaMetaSet("feed", randomBytes(6).toString("hex"));
@@ -4301,7 +4305,7 @@ export class Archive {
   addChainChange(chainId, change) {
     return this.#tx(() => {
       if (!this.hasChain(String(chainId))) throw new Error(`Archive: no chain ${chainId}`);
-      return this.#saveRound(String(chainId), 0, Number.isFinite(change.since) ? Number(change.since) : this.now(), { ...change, before: null, after: null, command: false, round: null });
+      return this.#saveRound(String(chainId), 0, Number.isFinite(change.since) ? Number(change.since) : this.roundsNow(), { ...change, before: null, after: null, command: false, round: null });
     });
   }
   /** @param {string} chain @param {number} turn @param {number} since @param {RoundChange} change */
@@ -4309,7 +4313,7 @@ export class Archive {
     const seq = Number(this.#q("SELECT MAX(seq) AS m FROM round_changes WHERE turn_id = ?").get(turn)?.m ?? 0) + 1;
     this.#q(
       "INSERT INTO round_changes (chain_id, turn_id, seq, place, round, agent, before_commit, after_commit, base, own_json, command, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(chain, turn, seq, String(place), round == null ? null : Number(round), String(agent || ""), before ? String(before) : null, after ? String(after) : null, String(base), JSON.stringify([...own].map(String)), command ? 1 : 0, this.now());
+    ).run(chain, turn, seq, String(place), round == null ? null : Number(round), String(agent || ""), before ? String(before) : null, after ? String(after) : null, String(base), JSON.stringify([...own].map(String)), command ? 1 : 0, this.roundsNow());
     if (!place) return seq;
 
     // Another chat may finish recording after this one. Retain the overlap on both rows,

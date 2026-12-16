@@ -831,6 +831,25 @@ describe("the archive keeps each round's record", () => {
     a.deleteChain(ch.id);
     assert.equal(a.lastInPlace(ch.id, "C:/p"), null, "deleted with its chain");
   });
+
+  // (fails before: yes — the review of group A, A7: rounds' windows are compared by time, and a file opened on a clock
+  // set back handed out times behind the rounds it held)
+  test("an archive opened on a clock set back keeps its rounds on no time behind the newest round it holds", () => {
+    const file = join(dir, "set-back.db");
+    let t = 1_758_100_000_000;
+    const first = new (/** @type {any} */ (Archive))({ file, now: () => t });
+    const ch = first.chainForKey("set-back", { cwd: "C:/set-back", client: "c", model: "m" });
+    const { turnId } = first.beginTurn(ch.id, { requestId: "set-back-1", model: "m", upstream: "u", userMessage: { role: "user", content: [{ type: "text", text: "go" }] } });
+    first.addRoundChange(turnId, { place: "C:/set-back", round: 1, agent: "", before: sha("a"), after: sha("b"), base: "round", own: ["x.txt"], command: false });
+    const recorded = t;
+    first.close();
+    t -= 60_000;
+    const again = new (/** @type {any} */ (Archive))({ file, now: () => t });
+    after(() => again.close());
+    assert.equal(again.roundsNow(), recorded);
+    t = recorded + 5;
+    assert.equal(again.roundsNow(), recorded + 5, "and goes on with the clock once it has caught up");
+  });
 });
 
 // (fails before: yes — HarnessV4_Git_Plan GWC-11, GWC-13: the loop snapshotted after a round alone, so what anyone else

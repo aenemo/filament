@@ -92,7 +92,7 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, perRound
   const unsaid = [];
   /** What each path's place is, once asked. @type {Map<string, Promise<{ place: string | null, outside: boolean, error: string }>>} */
   const places = new Map();
-  const clock = () => memory.archive?.now?.() ?? Date.now();
+  const clock = () => memory.archive?.roundsNow?.() ?? Date.now();
   const since = clock();
   /** When this turn's tree last took each of its snapshots: a round's window, from which another chat's writes overlap it. @type {Map<string, number>} */
   const takenAt = new Map();

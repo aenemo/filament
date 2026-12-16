@@ -156,7 +156,7 @@ describe("Undo takes back the chat's own work", () => {
     const credit = () => memory().roundsOf(alone.id).rounds.map((/** @type {any} */ r) => r.commandAlone ?? null);
     assert.deepEqual(credit(), [true], "alone, its command's files are its own");
     await tick();
-    memory().recordApplied(older.id, { place: memory().roundsOf(alone.id).rounds[0].place, agent: "sa_1", own: ["a.txt"], since: memory().archive.now() });
+    memory().recordApplied(older.id, { place: memory().roundsOf(alone.id).rounds[0].place, agent: "sa_1", own: ["a.txt"], since: memory().archive.roundsNow() });
     assert.deepEqual(credit(), [true], "an Apply after it takes none of that from it");
   });
 
@@ -206,13 +206,35 @@ describe("Undo takes back the chat's own work", () => {
     const alone = chatTurn(root, "command-meanwhile", { perRound: true });
     const applier = chatTurn(repo({ "b.txt": "b\n" }), "applies-here");
     await alone.tree.before(1, { command: true });
-    const since = memory().archive.now();
+    const since = memory().archive.roundsNow();
     writeFileSync(join(root, "applied.txt"), "applied\n");
     writeFileSync(join(root, "built.txt"), "built\n");
     await alone.tree.take(1, { command: true });
     const place = memory().roundsOf(alone.id).rounds[0].place;
     memory().recordApplied(applier.id, { place, agent: "sa_1", own: ["applied.txt"], since });
     assert.deepEqual(lists(await planOf(alone.id)), { files: [], left: ["applied.txt", "built.txt"], cannot: [] });
+  });
+
+  // (fails before: yes — the review of group A, A7: a clock set back between a round's before and another chat's record
+  // gave that record an earlier time, and the round never met the other chat's write)
+  test("a clock set back between a round's before and another chat's record still meets that chat's write", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const a = join(root, "a.txt");
+    const mine = chatTurn(root, "clock-mine", { perRound: true });
+    const other = chatTurn(repo({ "b.txt": "b\n" }), "clock-other");
+    await mine.tree.before(1, { paths: [a] });
+    const real = Date.now;
+    Date.now = () => real() - 60_000;
+    try {
+      await other.tree.before(1, { paths: [a] });
+      writeFileSync(a, "theirs\n");
+      await other.tree.take(1, { own: [a] });
+    } finally {
+      Date.now = real;
+    }
+    writeFileSync(a, "theirs\nthen mine\n");
+    await mine.tree.take(1, { own: [a] });
+    assert.deepEqual(lists(await planOf(mine.id)), { files: [], left: ["a.txt"], cannot: [] });
   });
 
   // (fails before: yes — finding 10.6: a file with another name on disk was planned as one to put back, and putBack
