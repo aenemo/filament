@@ -10990,6 +10990,15 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     running: () => [...subs.values()].filter((sa) => sa.status === "running" && sa.run).length,
     /** The sessions whose sub-agents work now: no worktree they work in is removed (HarnessV4_Git_Plan GW-D39). */
     atWork: () => [...new Set([...subs.values()].filter((sa) => sa.status === "running" && sa.run).map((sa) => String(sa.chainId)))],
+    /**
+     * A session's sub-agents at work in its own folder: each that may edit and has no copy of its own, by its folder (a
+     * rewind of the files waits for them).
+     * @param {string} chainId @returns {{ id: string, description: string, folder: string }[]}
+     */
+    writingIn: (chainId) =>
+      [...subs.values()]
+        .filter((sa) => String(sa.chainId) === String(chainId) && sa.status === "running" && sa.run && sa.may === "edit" && !sa.work && sa.cwd)
+        .map((sa) => ({ id: sa.id, description: String(sa.description || ""), folder: String(sa.cwd) })),
     /** A flow reader can run in a writer's checkout under the lead's chat ID. @param {string} id */
     usingSet: (id) => [...subs.values()].filter((sa) =>
       (sa.worktreeSet === id && sa.status === "running" && sa.run) ||

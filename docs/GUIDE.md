@@ -6508,7 +6508,8 @@ but its screenshots are files in the temp folder, outside the project, which the
   separately. Archiving the other chat won’t give this one its changes.
   **Undo** previews a file rewind. It leaves uncertain and later edits in place. If you change a restored
   file again, undoing the rewind stops to protect that edit. An older rewind without a record of the restored file can’t
-  safely undo that file change. In a set of worktrees, a conflict stops the whole file restore.
+  safely undo that file change. In a set of worktrees, a conflict stops the whole file restore. While a helper of the
+  chat still works in its folder, the files and their Undo wait for it; the conversation alone can go back.
   Calls of one kind in a row fold
   into one row (Explore, Changes, Terminal), and so do calls of mixed kinds, in words: "Read 3 files and ran 2
   commands". A call joins its row as it starts, and the rows you watch only grow: a call that joins never reshuffles

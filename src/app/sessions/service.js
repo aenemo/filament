@@ -58,7 +58,7 @@ import { toolsOfTurn, resultsOf, saidOf, workSteps, isModelMessage, kindOfName, 
 import { flattenMessages, isUserTurn } from "../../core/wire/flatten.js";
 import { memoryToolDefs } from "../memory-tools.js";
 import { Archive, apartTurn, isRetired } from "../../services/memory/archive.js";
-import { projectIdOf, projectNameOf } from "../../core/project-id.js";
+import { normalizeCwd, projectIdOf, projectNameOf } from "../../core/project-id.js";
 import { projectFolderOf, repositoryFolderOf } from "../../services/project-folder.js";
 import { adoptOpenings, openingsOf, standingOf } from "../agent/openings.js";
 import { compose, DEFAULT_WINDOW, personBlocksOf } from "./compose.js";
@@ -592,7 +592,7 @@ export function settingsChangeOfLine(line) {
  *     carried: (chainId: string, turn: number, carried: readonly { agentId: string, exchange: number, kind: string }[]) => void,
  *     forkCall: (chainId: string, instruction: string, o?: any) => Promise<any>, cacheOf: (chainId: string) => any,
  *     runningWriters?: (chainId: string) => { id: string, name: string, tag: string }[],
- *     atWork?: () => string[] } | null,
+ *     atWork?: () => string[], writingIn?: (chainId: string) => { id: string, description: string, folder: string }[] } | null,
  *   records?: { detail: (id: string) => any, on?: (ev: "event", fn: (e: any) => void) => any,
  *     speedOf?: (model: string) => { ttftMs: number, tps: number, calls: number } | null,
  *     callTimeOf?: (model: string, kind: "compact") => { ms: number, calls: number } | null } | null,
@@ -8258,7 +8258,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (missed) plan.errors.push({ place: cwdOf(chain), error: "No complete repository snapshot for turn " + missed.n + "." });
     }
     // A writer in a different chat can record a conflicting change while Git reads the files.
-    const current = () => !heldByOther(chain) && isDeepStrictEqual(rounds, roundsFrom(memory.roundsOf(chain.id).rounds, n)) &&
+    const current = () => !heldByOther(chain) && !helpersIn(chain, plan.files.map((f) => f.place)) && isDeepStrictEqual(rounds, roundsFrom(memory.roundsOf(chain.id).rounds, n)) &&
       (!alone || !plan.files.some((f) => f.via === "command") || isDeepStrictEqual(alone, memory.placesAlone(chain.id, rounds.map((r) => r.place))));
     return { ...plan, current };
   };
@@ -8291,6 +8291,25 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     chain.meta?.worktreeSet && (plan.errors.length || plan.cannot.length || plan.outside.length)
       ? "Some files cannot be restored. " + (plan.errors[0]?.error || plan.cannot[0]?.why || plan.outside[0])
       : null;
+  /**
+   * Why files in these places cannot go back now, in words: a helper of the chat at work in one of them — one that may
+   * edit, in the chat's folder and no copy of its own —, or its coding agent's own agents in the chat's folder. Null
+   * where none is.
+   * @param {any} chain @param {readonly string[]} places
+   */
+  const helpersIn = (chain, places) => {
+    const touches = (/** @type {string} */ folder) => places.some((p) => {
+      const [a, b] = [normalizeCwd(folder), normalizeCwd(p)];
+      return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+    });
+    const helper = (subagents?.writingIn?.(chain.id) || []).find((h) => touches(h.folder));
+    if (helper) return `The helper ${JSON.stringify(helper.description)} (${helper.id}) is still working in this folder: stop it or wait for it.`;
+    if ((agentTasks?.(chain.id) || []).some((/** @type {any} */ t) => AGENT_WORK.has(t.kind)) && touches(cwdOf(chain)))
+      return "Its coding agent's own agents are still working in this folder: wait for them.";
+    return null;
+  };
+  /** Why the files of a plan cannot go back now (`setBlocked`, `helpersIn`), or null. @param {any} chain @param {import("./rewind.js").FilesPlan} plan */
+  const filesBlocked = (chain, plan) => setBlocked(chain, plan) || helpersIn(chain, plan.files.map((f) => f.place));
   /** A file plan as the page reads it. @param {import("./rewind.js").FilesPlan} plan */
   const plannedFiles = (plan) => ({
     files: plan.files.map(({ place, path, oldPath, kind, via }) => ({ place, path, ...(oldPath ? { oldPath } : {}), kind, ...(via && { via }) })),
@@ -8317,7 +8336,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // The chat's folder as git spells its place, so the page tells its own files from another place's.
     const cwd = cwdOf(chain);
     const folder = cwd ? (await placeOf(cwd)).place : null;
-    const blocked = setBlocked(chain, plan);
+    const blocked = filesBlocked(chain, plan);
     return { turn: n, conversation: { from: n, to: live.at(-1)?.n ?? n, turns: live.length }, ...plannedFiles(plan), folder, ...(blocked ? { blocked } : {}), ...(waits ? { asking: { turn: asked ? Number(asked.n) : null } } : {}), ...(busy ? { busy } : {}) };
   }
 
@@ -8326,9 +8345,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * conversation, the conversation alone, or the files alone. The files are snapshotted first; the turns are kept,
    * marked as a rewound line. Undo takes it back until the next message (`undoRewind`). A rewind that took one side
    * back tells the agent of it with the next message (`rewindNote`); a coding agent's session that held the turns
-   * starts fresh from Filament's copy then. Refused while a turn runs or a compaction is being written; while a
-   * question a turn paused on waits, the turn that asked goes with the conversation, its question with it, and a rewind
-   * of the files alone is refused.
+   * starts fresh from Filament's copy then. Refused while a turn runs or a compaction is being written, its files while
+   * a helper of the chat works where they lie (`helpersIn`); while a question a turn paused on waits, the turn that
+   * asked goes with the conversation, its question with it, and a rewind of the files alone is refused.
    * @param {string} id @param {{ turn: number | string, what?: string }} o
    */
   async function rewindTo(id, { turn, what = "both" }) {
@@ -8352,7 +8371,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const at = now();
     const edit = what === "conversation" ? null : await rewindSet(chain);
     const plan = await rewindFiles(chain, n, turns);
-    const blocked = edit ? setBlocked(chain, plan) : null;
+    const blocked = what === "conversation" ? null : filesBlocked(chain, plan);
     if (blocked) throw refusal(409, blocked);
     /** @type {{ places: { place: string, pre: string }[], spots: import("./rewind.js").Spot[] }} */
     let moved = { places: [], spots: [] };
@@ -8391,7 +8410,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   /**
    * Undo the rewind that stands (`rewindTo`), until the next message: its files as the snapshot taken before it holds
    * them, and its turns back in the conversation — a question one of them asked waiting again. Refused while a turn
-   * runs, and once a message was sent since.
+   * runs or a helper of the chat works where its files lie, and once a message was sent since.
    * @param {string} id
    */
   async function undoRewind(id) {
@@ -8399,10 +8418,13 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (heldByOther(chain)) throw refusal(409, "a turn is running in this session; undo when it ends");
     const r = standingRewind(chain);
     if (!r) throw refusal(409, "no rewind to undo here: Undo lasts until the next message, and the rewound turns open as a fork after it");
+    const places = Array.isArray(r.places) ? r.places : [];
+    const held = r.spots?.length ? helpersIn(chain, places.map((/** @type {any} */ p) => p.place)) : null;
+    if (held) throw refusal(409, held);
     const edit = r.spots?.length ? await rewindSet(chain) : null;
     if (Array.isArray(r.spots) && r.spots.length) {
-      const back = await putForward(r.spots, Array.isArray(r.places) ? r.places : [], edit?.stage,
-        () => !heldByOther(chain) && standingRewind(chainOf(chain.id))?.at === r.at);
+      const back = await putForward(r.spots, places, edit?.stage,
+        () => !heldByOther(chain) && !helpersIn(chain, places.map((/** @type {any} */ p) => p.place)) && standingRewind(chainOf(chain.id))?.at === r.at);
       if (!back.ok) throw refusal(409, `the rewind stands: ${back.error}`);
     }
     const recordUndo = () => {
