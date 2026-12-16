@@ -39,6 +39,12 @@ export function spelledOnDisk(root, path) {
   return true;
 }
 
+/**
+ * Whether a file stands on disk under one name alone, so a write through it changes no other (a hard link's): a count
+ * the disk does not tell is no proof. @param {{ nlink: number }} st
+ */
+export const oneName = (st) => st.nlink === 1;
+
 /** Recheck queued work against its physical parent before deletion.
  * @param {string} parent @param {string} real */
 export function checkParent(parent, real) {

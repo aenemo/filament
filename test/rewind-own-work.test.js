@@ -283,6 +283,65 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "original\n"]);
   });
 
+  /**
+   * Run `body` with lstat answering for one file as `as` says. @param {string} file
+   * @param {(st: fs.Stats | undefined) => fs.Stats | undefined} as @param {() => Promise<any>} body
+   */
+  const lstatOf = async (file, as, body) => {
+    const real = fs.lstatSync;
+    /** @type {any} */ (fs).lstatSync = (/** @type {any[]} */ ...args) => (String(args[0]) === file ? as(/** @type {any} */ (real)(...args)) : /** @type {any} */ (real)(...args));
+    syncBuiltinESMExports();
+    try {
+      return await body();
+    } finally {
+      /** @type {any} */ (fs).lstatSync = real;
+      syncBuiltinESMExports();
+    }
+  };
+
+  // (fails before: yes — the review of group A, A8: the second-name check ran before the unchanged one, so a file already
+  // as it was, with another name, was said as one Filament cannot put back)
+  test("a file already as it was is in no list, though another name on disk is the same file", async () => {
+    const root = repo({ "a.txt": "original\n", "b.txt": "original\n" });
+    const [a, b] = [join(root, "a.txt"), join(root, "b.txt")];
+    const { id, tree } = chatTurn(root, "linked-as-it-was");
+    await tree.begin();
+    writeFileSync(a, "changed\n");
+    writeFileSync(b, "changed\n");
+    await tree.take(1, { own: [a, b] });
+    writeFileSync(a, "original\n");
+    linkSync(a, join(root, "a-too.txt"));
+    assert.deepEqual(lists(await planOf(id)), { files: ["b.txt"], left: [], cannot: [] });
+  });
+
+  // (fails before: yes — the review of group A, A8: the plan asked for more than one name where a set's write asks for
+  // exactly one, so a file whose count of names the disk does not tell was planned, and its write then refused)
+  test("a file whose count of names the disk does not tell is said as one Filament cannot put back, as a set's write says", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const a = join(root, "a.txt");
+    const { id, tree } = chatTurn(root, "names-untold");
+    await tree.begin();
+    writeFileSync(a, "changed\n");
+    await tree.take(1, { own: [a] });
+    const plan = await lstatOf(a, (st) => st && Object.assign(Object.create(Object.getPrototypeOf(st)), st, { nlink: 0 }), () => planOf(id));
+    assert.deepEqual(lists(plan), { files: [], left: [], cannot: ["a.txt"] });
+  });
+
+  // (fails before: yes — the review of group A, A8: a file the disk would not let be read threw out of the plan, and the
+  // preview failed whole)
+  test("a file the disk will not let be read is said as one Filament cannot put back, in words", async () => {
+    const root = repo({ "a.txt": "original\n", "b.txt": "original\n" });
+    const [a, b] = [join(root, "a.txt"), join(root, "b.txt")];
+    const { id, tree } = chatTurn(root, "unreadable");
+    await tree.begin();
+    writeFileSync(a, "changed\n");
+    writeFileSync(b, "changed\n");
+    await tree.take(1, { own: [a, b] });
+    const plan = await lstatOf(a, () => { throw Object.assign(new Error("resource busy or locked"), { code: "EBUSY" }); }, () => planOf(id));
+    assert.deepEqual(lists(plan), { files: ["b.txt"], left: [], cannot: ["a.txt"] });
+    assert.match(plan.cannot[0].why, /EBUSY/);
+  });
+
   // (fails before: yes — finding 11: a write back set the execute bit where git's mode had it, and never cleared it)
   test("a file whose execute bit the chat set goes back without it", { skip: process.platform === "win32" && "Windows keeps no execute bit" }, async () => {
     const root = repo({ "run.sh": "echo hi\n" });

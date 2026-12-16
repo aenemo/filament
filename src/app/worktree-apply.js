@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { spelledOnDisk } from "../files/plain-path.js";
+import { oneName, spelledOnDisk } from "../files/plain-path.js";
 import { DIFF_BYTES, applyTaskWork, changedFiles, compareApply, diffTaskWork, prepareTaskWork, previewApply, rebaseMarks } from "../adapters/git/worktree.js";
 import { snapshotTree } from "../adapters/git/snapshot.js";
 import { cleanSubmodule } from "../adapters/git/worktree-set.js";
@@ -225,7 +225,7 @@ function current(run, { repo, path }) {
       }
     }
     const st = lstatSync(abs);
-    if (!st.isFile() || st.nlink !== 1) throw new Error("A link or directory is in the way.");
+    if (!st.isFile() || !oneName(st)) throw new Error("A link or directory is in the way.");
     return { abs, bytes: readFileSync(abs), mode: st.mode & 0o777 };
   } catch (/** @type {any} */ e) {
     if (e.code !== "ENOENT" || !(dir === repo || dir.startsWith(repo + sep)) || !lstatSync(repo).isDirectory()) throw e;

@@ -12,7 +12,7 @@
 // moved, and the answer says nothing did.
 import { createHash } from "node:crypto";
 import { removeFileSync } from "../../files/remove-tree.js";
-import { spelledOnDisk } from "../../files/plain-path.js";
+import { oneName, spelledOnDisk } from "../../files/plain-path.js";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ownChangesOf } from "../../adapters/git/changes.js";
@@ -224,10 +224,6 @@ export async function planFiles(rounds, { alone = null } = {}) {
         plan.cannot.push({ place, path: f.path, why: LINKED[linked] });
         continue;
       }
-      if (spots.some((p) => (lstatSync(join(place, p), { throwIfNoEntry: false })?.nlink ?? 1) > 1)) {
-        plan.cannot.push({ place, path: f.path, why: "another name on disk is the same file, which putting it back would change too" });
-        continue;
-      }
       if (spots.some((p) => !nowE.entries.has(p) && spelledOnDisk(place, p))) {
         plan.cannot.push({ place, path: f.path, why: "the snapshot missed a file on disk, so Undo could not recover it" });
         continue;
@@ -236,6 +232,11 @@ export async function planFiles(rounds, { alone = null } = {}) {
       if (f.also || spots.some((p) => kept.has(keyOf(place, p)) || !same(last.get(p), nowE.entries.get(p)))) {
         keep(place, f.path);
         if (renamed) keep(place, /** @type {string} */ (f.oldPath));
+        continue;
+      }
+      const why = secondName(place, spots);
+      if (why) {
+        plan.cannot.push({ place, path: f.path, why });
         continue;
       }
       const kind = renamed && was.get(/** @type {string} */ (f.oldPath)) && !was.get(f.path) ? "renamed" : !was.get(f.path) ? "deleted" : !nowE.entries.get(f.path) ? "restored" : "changed";
@@ -247,13 +248,29 @@ export async function planFiles(rounds, { alone = null } = {}) {
 
 const digest = (data) => data === null ? null : createHash("sha256").update(data).digest("hex");
 
+/**
+ * Why a file to put back cannot be, as the disk holds it: another name for the same file, which its write would change
+ * too, or a read the disk refused. "" where neither. @param {string} place @param {string[]} spots
+ */
+function secondName(place, spots) {
+  try {
+    const shared = spots.some((p) => {
+      const st = lstatSync(join(place, p), { throwIfNoEntry: false });
+      return !!st?.isFile() && !oneName(st);
+    });
+    return shared ? "another name on disk is the same file, which putting it back would change too" : "";
+  } catch (/** @type {any} */ e) {
+    return `the folder would not let it be read (${e?.code || firstLine(e?.message || String(e))})`;
+  }
+}
+
 /** @param {Spot} spot @param {boolean} [twin]  another spot's name differs from its own by case alone (`caseTwins`) */
 function capture(spot, twin = false) {
   const abs = join(spot.place, spot.path);
   if (linkInTheWay(spot.place, abs)) throw new Error(spot.path + " changed to a link.");
   const stat = !twin || spelledOnDisk(spot.place, spot.path) ? lstatSync(abs, { throwIfNoEntry: false }) : undefined;
   if (!stat) return { after: null, mode: null };
-  if (!stat.isFile() || stat.nlink > 1) throw new Error(spot.path + " is no longer a regular, unshared file.");
+  if (!stat.isFile() || !oneName(stat)) throw new Error(spot.path + " is no longer a regular, unshared file.");
   return { after: digest(readFileSync(abs)), mode: stat.mode & 0o777 };
 }
 
