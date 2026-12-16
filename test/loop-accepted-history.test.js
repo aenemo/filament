@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { callsOn, invalidAt, reply, signed, text, ticks, use, upgradeWorker, wireChat } from "./helpers/loop-wire.js";
-import { upstreamControls, readEvents, until } from "./helpers/wait.js";
+import { gate, upstreamControls, readEvents, until } from "./helpers/wait.js";
 import { messageStart, sse, textOpen, textDelta, thinkingDelta } from "./helpers/sse.js";
 import { modelTurnsOf } from "../src/app/sessions/shapes.js";
 import { newGoal } from "../src/services/memory/goal.js";
@@ -1283,5 +1283,67 @@ test("a turn whose own round's signature was refused, its image withdrawn, befor
     // The refusal is no rewrite of Filament's: as in an accepted request, it explains the change and adds no row.
     const rows = chat.app.app.usage.records.filter(r => !r.agentOf && !r.forkFor).at(-1).promptRewrites || [];
     assert.deepEqual(rows.map(r => r.event), ["media"]);
+  });
+});
+
+// A message sent again after its turn failed: both tries are the turn's work, kept in order. The second try's fold
+// writes the same opening line the first try's fold did, and that line is the second try's own.
+test("a retyped message whose two tries each folded keeps both folds' lines: the next turn sends the tries as they went", () => {
+  let step = 0;
+  return wireChat({
+    strict: true,
+    answer(body, n) {
+      if (JSON.stringify(body.messages.at(-1)).includes(roundsAsk)) return signed(body, text("<summary>Read the files.</summary>"));
+      step++;
+      if (step === 1 || step === 5) return signed(body, use("a" + step));
+      if (step === 2 || step === 6) return signed(body, use("b" + step));
+      if (step === 3 || step === 7) return refusedFor("prompt is too long: 250000 tokens > 200000 maximum");
+      if (step === 4) return refusedFor("Controlled failure");
+      if (step === 8) return signed(body, use("c" + step));
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "a.txt"), "x".repeat(4000));
+    assert.equal((await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "work", stream: false } })).status, 502);
+    await chat.send("work");
+    assert.equal(step, 9);
+    const [turn] = chat.archive.getTurns(chat.id);
+    assert.equal(turn.meta.retyped?.length, 1);
+    await chat.send("continue");
+  });
+});
+
+// The developer's notes come as the replies end: the turn goes on with each, and its replies say the same words. A try
+// that fails then is gone on with, its work put whole.
+for (const fails of [false, true]) test("a turn whose replies repeat word for word keeps each" + (fails ? ", its failed try gone on with" : "") + ": the next turn sends them as they went", () => {
+  let step = 0;
+  const notes = ["and the docs", "and the tests"];
+  const asked = notes.map(() => gate()), told = notes.map(() => gate());
+  return wireChat({
+    strict: true,
+    async answer() {
+      step++;
+      if (step <= notes.length) {
+        asked[step - 1].open();
+        await told[step - 1].promise;
+      }
+      if (fails && step === 3) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not finish" } } };
+      return reply([text("Done.")]);
+    },
+  }, async chat => {
+    const sent = chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "work", stream: false } });
+    for (const [i, words] of notes.entries()) {
+      await asked[i].promise;
+      const { runs } = await (await chat.app.api("/api/runs?kind=agent-turn")).json();
+      const live = runs.find(x => x.status === "running");
+      assert.equal((await chat.app.api("/api/runs/" + live.id + "/steer", { method: "POST", body: { kind: "note", text: words, from: "harness" } })).status, 200);
+      told[i].open();
+    }
+    assert.equal((await sent).status, fails ? 502 : 200);
+    if (fails) await chat.send("work", { continues: 1 });
+    assert.equal(step, fails ? 4 : 3);
+    const [turn] = chat.archive.getTurns(chat.id);
+    assert.deepEqual([turn.work.length, turn.meta.retyped, turn.meta.failed], [4, undefined, undefined]);
+    await chat.send("continue");
   });
 });
