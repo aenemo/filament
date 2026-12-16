@@ -314,17 +314,30 @@ function substitutions(draft, sent, expanded) {
 
 // A summary can move a retained turn. Match its messages within that turn, never against a different one.
 function retainedPositions(was, now) {
-  if (was.head === now.head || !was.cuts?.length || !now.cuts?.length) return i => i;
-  if (!Array.isArray(was.cuts) || !was.cuts.every(row => Array.isArray(row) && Number.isSafeInteger(row[2]) && row[2] >= 0 && row[2] <= was.messages.length))
+  const same = was.head === now.head;
+  if (!same && (!was.cuts?.length || !now.cuts?.length)) return () => undefined;
+  if (same && first(was.effortAfter || [], now.effortAfter || []) === -1) return i => i;
+  const before = same ? [[0, 0, 0]] : was.cuts;
+  if (!Array.isArray(before) || !before.every(row => Array.isArray(row) && Number.isSafeInteger(row[2]) && row[2] >= 0 && row[2] <= was.messages.length))
     return () => undefined;
-  const starts = new Map(now.cuts.map(([turn, , at], i) => [turn, [at, now.cuts[i + 1]?.[2] ?? now.messages.length]]));
+  // A level takes a wire position of its own. Match the other entries in order inside each retained turn.
+  const after = same ? before : now.cuts;
+  const starts = new Map(after.map(([turn, , at], i) => [turn, [at, after[i + 1]?.[2] ?? now.messages.length]]));
+  const levels = prompt => new Set(prompt.effortAfter?.map((at, i) => at + i + 1));
+  const old = levels(was), current = levels(now);
   const positions = new Map();
-  for (const [n, [turn, , start]] of was.cuts.entries()) {
+  for (const [n, [turn, , start]] of before.entries()) {
     const next = starts.get(turn);
     if (!next) continue;
-    const [at, end] = next;
-    const stop = Math.min(was.cuts[n + 1]?.[2] ?? was.messages.length, start + end - at);
-    for (let i = start; i < stop; i++) positions.set(i, at + i - start);
+    let [at, end] = next;
+    // The last turn can still carry the reply immediately after the accepted request.
+    const stop = before[n + 1]?.[2] ?? was.messages.length + 1;
+    for (let i = start; i < stop; i++) {
+      if (old.has(i)) continue;
+      while (current.has(at)) at++;
+      if (at >= end) break;
+      positions.set(i, at++);
+    }
   }
   return i => positions.get(i);
 }
@@ -392,8 +405,8 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
       }
     }
     // A tool reply can survive Stop or failure without appearing in a subsequent accepted request.
-    const at = was.messages.length;
-    if (hiddenThinking && at <= coveredThrough(was) && was.head === now.head && now.scope && !now.scope.keep && at < now.scope.sentUser) {
+    const at = position(was.messages.length);
+    if (hiddenThinking && was.messages.length <= coveredThrough(was) && now.scope && !now.scope.keep && at < now.scope.sentUser) {
       const from = original(at);
       const hidden = hiddenThinking.get(from);
       if (hidden && sentIndex(from) === at && now.messages[at]) {
@@ -628,7 +641,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const carried = translatedOmissions(previous, now, draft.messages, restoredAt, sentIndex);
           check.ms = Math.round((performance.now() - start + prepareMs) * 1000) / 1000;
           (rec.promptChecks ||= []).push(check);
-          pending = { now, check, commit, changes, split, original, sentIndex, carried };
+          pending = { now, check, commit, changes, split, original, sentIndex, expanded, carried };
         } catch {
           rec.promptCheckFailed = true;
           missed();
@@ -770,7 +783,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       if (previous?.inherited && hiddenThinking && pending.now.scope && pending.now.wire === "anthropic") {
         for (const [from, { count }] of hiddenThinking) {
           const at = pending.sentIndex(from);
-          if (at <= coveredThrough(previous) || !pending.now.messages[at] || at >= pending.now.scope.sentUser) continue;
+          if (pastEffort(pending.expanded(from), previous.effortAfter) <= coveredThrough(previous) || !pending.now.messages[at] || at >= pending.now.scope.sentUser) continue;
           const row = rewrites.get("fork") || { event: "fork", from, removed: 0 };
           row.from = Math.min(row.from, from);
           row.removed += count;

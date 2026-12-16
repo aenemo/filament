@@ -363,6 +363,51 @@ function inPlace(cfg, source, listed) {
   else cfg.rules = { ...cfg.rules, effort: { ...cfg.rules?.effort, inPlaceModels: listed ? "^claude-fable" : "^never$" } };
 }
 
+for (const listed of [true, false]) for (const edge of ["failed", "stop", "finished", "summary", "stop before summary"])
+test("hidden reasoning moves with an effort entry " + (listed ? "removed" : "inserted") + " after " + edge, () => wireChat({
+  model: "claude-fable-5-2", strict: true, settings: { model: { thinking: { keepInHistory: false } } },
+  configure: cfg => inPlace(cfg, "rule", listed),
+  answer(body, n) {
+    if (edge === "stop before summary" && n === 1) return signed(body, use("read0"));
+    if (n === (edge === "stop before summary" ? 3 : 2)) return signed(body, use("read1"));
+    if (n === 3 && edge === "failed") return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Failed later" } } };
+    return signed(body, text());
+  },
+}, async chat => {
+  await chat.send("first", { settingsPatch: { model: { effort: "low" } }, sendAsIs: true });
+  const { events, runs } = chat.app.app;
+  let stopped = false;
+  const off = events.subscribe("*", (e, { topic }) => {
+    if (edge.startsWith("stop") && e.type === "tool-start" && e.id === "read1" && topic.startsWith("run:"))
+      stopped = runs.steer(topic.slice(4), { kind: "stop" }).ok;
+  });
+  try {
+    const r = await chat.app.api(chat.api + "/turns", { method: "POST", body: {
+      stream: false, content: "second", settingsPatch: { model: { effort: "high" } }, sendAsIs: true,
+    } });
+    assert.equal(r.status, edge === "failed" ? 502 : 200);
+    assert.equal(stopped, edge.startsWith("stop"));
+  } finally { off(); }
+  if (edge.endsWith("summary"))
+    chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: "Earlier work", kind: "autofit", method: "summary", window: "harness" });
+  const fork = edge === "failed" ? null : await chat.app.api(chat.api + "/fork", { method: "POST", body: { atTurn: 2 } });
+  if (fork) assert.equal(fork.status, 200);
+  const { config } = await (await chat.app.api("/api/state")).json();
+  inPlace(config, "rule", !listed);
+  assert.equal((await chat.app.api("/api/config", { method: "PUT", body: config })).status, 200);
+  for (const chain of [chat.id, ...(fork ? [(await fork.json()).chainId] : [])]) {
+    const before = rewrites(chat).length;
+    const r = await chat.app.api("/api/sessions/" + chain + "/turns", { method: "POST", body: { stream: false, content: "third" } });
+    assert.equal(r.status, 200);
+    const sent = chat.rounds.at(-1);
+    const at = sent.messages.findIndex(m => m.content?.some?.(b => b.id === "read1"));
+    assert.equal(at, 3 + Number(!listed));
+    assert.deepEqual(thoughts(sent), []);
+    const rows = rewrites(chat).slice(before).filter(w => w.removed);
+    assert.deepEqual(rows.map(w => [w.event, w.removed, w.changed]), [["thinking off", 1, "messages." + at + ".content.0"]]);
+  }
+}));
+
 for (const source of ["rule", "model row"]) for (const edge of ["stop", "failure", "pause"]) for (const listed of [false, true])
 test(source + " change, effort entry " + (listed ? "removed" : "inserted") + " before an answer after " + edge, () => wireChat({
   strict: true, model: "claude-fable-5-2",
