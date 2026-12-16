@@ -942,7 +942,7 @@ const actedBy = (sa, e) => {
  *   given back, a reason may still carry the change
  * @property {any[] | null} [convo]  its conversation as its last exchange left it — its calls and what they returned
  * @property {boolean} [promptAccepted]  an accepted request can outlive its fingerprint
- * @property {any} [lastPrompt]  the last request fingerprint in that conversation
+ * @property {any} [lastPrompt]  the last request fingerprint or changes awaiting acceptance
  *   with its messages — the session keeping each message once, by its hash; null where it is not there whole
  * @property {string} [task]  a graph task's worker, kept while its change waits for the developer's Apply (10-28): the
  *   task it did
@@ -1443,8 +1443,8 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  * @property {Opening[]} opening  the context its first message opened with, then the brief each fresh start's message
  *   opened with (`exchange`, `afresh`)
  * @property {any[]} convo  the conversation so far
- * @property {boolean} [promptAccepted]
- * @property {any} [lastPrompt]  this worker's last accepted request fingerprint
+ * @property {boolean | undefined} promptAccepted  undefined only for a conversation saved before request fingerprints
+ * @property {any} [lastPrompt]  this worker's last accepted request fingerprint or pending changes
  * @property {WorkState | null} work  its own worktree, when it has one
  * @property {string | null} shares  why a writing sub-agent works in the session's folder after all (no repository, …)
  * @property {string | null} [noCopy]  why its copy could not be made in a repository: it never ran, in its copy or in
@@ -2872,6 +2872,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     // Its conversation, where its session kept it whole and its newest exchange ended as its own: its next message goes
     // on in it (10-26). One a restart cut, or a message of which is kept no more, starts fresh from what was said.
     const convo = !unfinished && !t.cut && Array.isArray(t.convo) && t.convo.length ? t.convo : null;
+    const checked = !!t.lastPrompt && !t.lastPrompt.pendingOnly;
     return {
       id: t.id,
       chainId,
@@ -2935,7 +2936,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       exchanges,
       opening: (Array.isArray(t.opening) ? t.opening : []).map((b) => ({ kind: b.kind, count: Number(b.count) || 0, text: b.kind === "brief" && typeof b.text === "string" ? b.text : "", chars: Number(b.chars) || 0, ...(b.kind === "brief" && typeof b.model === "string" ? { model: b.model } : {}), ...(Number(b.exchange) > 0 ? { exchange: Number(b.exchange) } : {}) })),
       convo: convo || [],
-      promptAccepted: !!convo && (t.promptAccepted === true || !!t.lastPrompt),
+      promptAccepted: convo ? checked || t.promptAccepted : false,
       lastPrompt: convo ? t.lastPrompt : null,
       // Its parked copy's folder, where it is its own still (the review of d65a984a9: after a restart the Changes page
       // offered none) — a patch's while its record stands, a copy's while its record names it.
@@ -7099,6 +7100,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       exchanges: [],
       opening: [],
       convo: [],
+      promptAccepted: false,
       work: null,
       shares: null,
       fork: forkBody
@@ -7259,6 +7261,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       exchanges: [],
       opening: [],
       convo: [],
+      promptAccepted: false,
       work: null,
       shares: null,
       fork: null,
@@ -11442,7 +11445,11 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       // compaction line's ceiling, as its launch read it — every exchange's run weighs its line under it, never the
       // setting as it stands now.
       const history = {
-        previous: sa.lastPrompt, expected: sa.promptAccepted === true,
+        previous: sa.lastPrompt?.pendingOnly ? null : sa.lastPrompt, expected: sa.promptAccepted,
+        pending: sa.lastPrompt?.pendingOnly ? sa.lastPrompt.workerChanges : null,
+        defer(/** @type {any} */ workerChanges) {
+          sa.lastPrompt = { pendingOnly: true, workerChanges };
+        },
         keep(/** @type {any} */ accepted) {
           sa.promptAccepted = true;
           sa.lastPrompt = accepted;

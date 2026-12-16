@@ -2882,7 +2882,10 @@ export function createAgentLoopTurn(deps) {
             onWrote?.(wrote);
           };
           const body = { ...forkBaseOf(sent), max_tokens: maxOut, messages };
-          return summaryAttempt(internalCall, { body, onStanding: (prepared) => applyPrefix(prepared, body), weights: sending, headers: { ...forkHeaders, ...ttlHeaders(sent), ...turnMarker(), "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: cutBy, onDelta, onQueue, onAsked }, summaryIdleMs(usage.speedOf?.(sent.model)));
+          // A saved worker may need a summary before its first round. Check the fork without advancing the worker's history.
+          const inspectPrompt = host?.history && !lastCall && host.brief.exchange > 0
+            ? requestHistory({ worker: host.history, parent: {} }).sending(body, messages.length - 1) : undefined;
+          return summaryAttempt(internalCall, { body, inspectPrompt, onStanding: (prepared) => applyPrefix(prepared, body), weights: sending, headers: { ...forkHeaders, ...ttlHeaders(sent), ...turnMarker(), "x-filament-parent-request": rec.id, "x-filament-fork": "compaction" }, signal: cutBy, onDelta, onQueue, onAsked }, summaryIdleMs(usage.speedOf?.(sent.model)));
         }, { signal: cutBy, onWait });
       } catch (/** @type {any} */ e) {
         return { error: e.message };

@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { callsOn, invalidAt, reply, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+import { callsOn, invalidAt, reply, signed, text, ticks, use, upgradeWorker, wireChat } from "./helpers/loop-wire.js";
 import { upstreamControls, readEvents, until } from "./helpers/wait.js";
 import { textOpen, textDelta } from "./helpers/sse.js";
 import { modelTurnsOf } from "../src/app/sessions/shapes.js";
@@ -694,6 +694,9 @@ test("a worker whose first request failed expects no earlier reply" + (restart ?
   if (!first.ok) assert.fail(first.error);
   assert.equal((await first.done).status, "failed");
   assert.equal(chat.rounds.length, 1);
+  const saved = chat.archive.getChain(chat.id).meta.subagentThreads.find(t => t.id === first.id);
+  assert.ok(saved.convoHash);
+  assert.equal(saved.promptAccepted, false);
   if (restart) await chat.restart();
   const follow = async () => {
     const next = chat.app.app.subagents.followUp(first.id, { prompt: "Try again", chainId: chat.id, deliver: false });
@@ -727,6 +730,101 @@ test("a worker that did get a reply notices a missing request after a restart", 
   assert.equal((await follow.done).status, "done");
   assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), [["history missing", 1]]);
   assert.deepEqual(thoughts(chat.rounds[2]), []);
+}));
+
+for (const state of ["current", "changed", "upgrade", "history missing"]) test("a saved worker checks its summary before its first follow-up: " + state, () => wireChat({
+  strict: true,
+  configure: cfg => { cfg.agentLoop.subagents = { lineMost: 44_000 }; },
+  answer: (body, n) => signed(body, n === 1 ? use("inspect") : text(n === 2 ? "The report covers the file and the outcomes of the checks on the project. ".repeat(3200) : "Done.")),
+}, async chat => {
+  const first = chat.app.app.subagents.launch({ origin: "agent", chainId: chat.id, worker: "reviewer", may: "read", cwd: chat.root, parentModel: "brain-model", deliver: false, prompt: "Review a.txt" });
+  if (!first.ok) assert.fail(first.error);
+  assert.equal((await first.done).status, "done");
+  assert.deepEqual(thoughts(chat.rounds[1]), [1]);
+  if (state !== "current") writeFileSync(join(chat.root, "AGENTS.md"), "Review the parser first.");
+  if (state === "upgrade") await upgradeWorker(chat, chat.id, first.id);
+  else {
+    if (state === "history missing") {
+      const threads = chat.archive.getChain(chat.id).meta.subagentThreads;
+      delete threads.find(t => t.id === first.id).lastPromptHash;
+      chat.archive.mergeMeta(chat.id, { subagentThreads: threads });
+    }
+    await chat.restart();
+  }
+  const follow = async () => {
+    const next = chat.app.app.subagents.followUp(first.id, { prompt: "Check again", chainId: chat.id, deliver: false });
+    if (!next.ok) assert.fail(next.error);
+    assert.equal((await next.done).status, "done");
+  };
+  await follow();
+  const forks = chat.app.app.usage.records.filter(r => r.forkFor);
+  assert.deepEqual(forks.map(r => r.status), ["ok"]);
+  assert.equal(forks[0].promptChecks?.[0]?.unexplained, 0);
+  assert.equal(chat.rounds.length, 4);
+  assert.deepEqual(thoughts(chat.rounds[2]), state === "current" ? [1] : []);
+  assert.equal(chat.rounds[2].messages.length, 5);
+  assert.equal(chat.rounds[3].messages.length, 3);
+  assert.equal(rewrites(chat).reduce((n, r) => n + r.removed, 0), 1);
+  assert.ok(rewrites(chat).some(r => r.event === "compaction"));
+  await chat.restart();
+  await follow();
+  assert.deepEqual(rewrites(chat), []);
+}));
+
+for (const change of [true, false]) test("a saved worker's first request after upgrade" + (change ? " with new instructions" : " with the same instructions"), () => wireChat({
+  strict: true, answer: (body, n) => signed(body, n === 1 || n === 3 ? use("read-" + n) : text()),
+}, async chat => {
+  const first = chat.app.app.subagents.launch({ origin: "agent", chainId: chat.id, worker: "reviewer", may: "read", cwd: chat.root, parentModel: "brain-model", deliver: false, prompt: "Read a.txt" });
+  if (!first.ok) assert.fail(first.error);
+  assert.equal((await first.done).status, "done");
+  assert.deepEqual(thoughts(chat.rounds[1]), [1]);
+  if (change) writeFileSync(join(chat.root, "AGENTS.md"), "Review the parser first.");
+  await upgradeWorker(chat, chat.id, first.id);
+  const follow = async () => {
+    const next = chat.app.app.subagents.followUp(first.id, { prompt: "Review again", chainId: chat.id, deliver: false });
+    if (!next.ok) assert.fail(next.error);
+    assert.equal((await next.done).status, "done");
+  };
+  await follow();
+  assert.equal(ticks(chat).length, 2, "one attempt per round");
+  assert.equal(chat.rounds.length, 4);
+  assert.equal(JSON.stringify(chat.rounds[2].system) !== JSON.stringify(chat.rounds[1].system), change);
+  assert.equal(chat.rounds[2].messages.length, 5);
+  assert.deepEqual(thoughts(chat.rounds[2]), []);
+  assert.deepEqual(thoughts(chat.rounds[3]), [5]);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), [["upgrade", 1]]);
+  await chat.restart();
+  await follow();
+  assert.equal(chat.rounds.length, 5);
+  assert.deepEqual(thoughts(chat.rounds[4]), [5]);
+  assert.deepEqual(rewrites(chat), []);
+}));
+
+for (const earlier of ["upgrade", "history missing"]) test("a rejected first follow-up keeps its pending " + earlier + " count across restarts", () => wireChat({
+  strict: true, answer: (body, n) => n === 3 || n === 4
+    ? { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not continue" } } }
+    : signed(body, n === 1 ? use("check") : text()),
+}, async chat => {
+  const first = chat.app.app.subagents.launch({ origin: "agent", chainId: chat.id, worker: "reviewer", may: "read", cwd: chat.root, parentModel: "brain-model", deliver: false, prompt: "Read a.txt" });
+  if (!first.ok) assert.fail(first.error);
+  assert.equal((await first.done).status, "done");
+  writeFileSync(join(chat.root, "AGENTS.md"), "Review the parser first.");
+  if (earlier === "upgrade") await upgradeWorker(chat, chat.id, first.id);
+  else {
+    const threads = chat.archive.getChain(chat.id).meta.subagentThreads;
+    threads.find(t => t.id === first.id).lastPromptHash = "f".repeat(64);
+    chat.archive.mergeMeta(chat.id, { subagentThreads: threads });
+    await chat.restart();
+  }
+  for (const [i, status] of ["failed", "failed", "done", "done"].entries()) {
+    const next = chat.app.app.subagents.followUp(first.id, { prompt: "Try again", chainId: chat.id, deliver: false });
+    if (!next.ok) assert.fail(next.error);
+    assert.equal((await next.done).status, status);
+    assert.equal(chat.rounds.length, i + 3);
+    assert.deepEqual(thoughts(chat.rounds.at(-1)), []);
+    assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), i === 2 ? [[earlier, 1]] : []);
+    await chat.restart();
+  }
 }));
 
 for (const restart of [false, true]) for (const change of [false, true])

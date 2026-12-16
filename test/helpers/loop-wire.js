@@ -130,5 +130,16 @@ export async function wireChat({ answer = body => signed(body, text()), translat
   }
 }
 
+// Before request fingerprints the archive kept just the worker's conversation.
+export async function upgradeWorker(chat, chainId, workerId) {
+  const threads = chat.archive.getChain(chainId).meta.subagentThreads;
+  const kept = threads.find(t => t.id === workerId);
+  assert.ok(kept.convoHash && kept.lastPromptHash && kept.promptAccepted);
+  delete kept.lastPromptHash;
+  delete kept.promptAccepted;
+  chat.archive.mergeMeta(chainId, { subagentThreads: threads });
+  await chat.restart();
+}
+
 /** Each internal request record, including failed attempts. @param {{app: any}} chat */
 export const ticks = chat => chat.app.app.usage.records.filter(r => r.agentOf && !r.forkFor);

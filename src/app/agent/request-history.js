@@ -440,9 +440,12 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
  *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean, plan?: { rules: any, caps?: any, upstream?: any }) => any
  * }} InspectPrompt */
 
+/** @typedef {{ previous?: any, expected: boolean | undefined, keep: (accepted: any) => void,
+ *   pending?: any, defer?: (changes: any) => void }} WorkerHistory */
+
 /**
  * A turn's own model requests only. Forks, summaries and workers cannot replace a chat's last accepted request.
- * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean | { previous?: any, expected: boolean, keep: (accepted: any) => void }, alongside?: boolean, scope?: any, expected?: boolean, positions?: number[][], shownResults?: Set<any>, hiddenThinking?: Map<number, { count: number, first: number }>, folded?: (i: number) => boolean }} options
+ * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean | WorkerHistory, alongside?: boolean, scope?: any, expected?: boolean, positions?: number[][], shownResults?: Set<any>, hiddenThinking?: Map<number, { count: number, first: number }>, folded?: (i: number) => boolean }} options
  */
 export function requestHistory({ archive, chain, window = "harness", parent, worker = false, alongside = false, scope = null, expected = false, positions = [], shownResults, hiddenThinking, folded }) {
   /** @type {any} */
@@ -469,8 +472,9 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       missed();
     }
     if (!previous && ((thread ? thread.expected : expected) || parent.promptCheckFailed)) prefixEvent = "history missing";
+    else if (!previous && thread && thread.expected === undefined) prefixEvent = "upgrade";
   }
-  const work = thread && previous?.workerChanges;
+  const work = thread && (previous?.workerChanges || thread.pending);
   let foldedFrom = work?.foldedFrom ?? Infinity;
   let rewriteFrom = work?.rewriteFrom ?? Infinity;
   const removed = new Map(work?.removed);
@@ -522,11 +526,13 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
     },
     // A stopped worker keeps the edited conversation. Only an accepted request consumes its changes.
     finishWorker() {
-      if (!thread || !previous || !Number.isFinite(rewriteFrom)) return;
-      thread.keep({ ...previous, workerChanges: {
+      if (!thread || !Number.isFinite(rewriteFrom)) return;
+      const workerChanges = {
         rewriteFrom, ...(Number.isFinite(foldedFrom) && { foldedFrom }),
         removed: [...removed], retired: [...retired], edits: [...edits], rewrites: [...rewrites],
-      } });
+      };
+      if (previous) thread.keep({ ...previous, workerChanges });
+      else thread.defer?.(workerChanges);
     },
     edited(at, event) {
       edits.set(at, event);

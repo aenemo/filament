@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { REMOTES_FILE } from "../src/services/machines/remotes.js";
 import { newGoal } from "../src/services/memory/goal.js";
 import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
-import { reply, signed, text, use, wireChat } from "./helpers/loop-wire.js";
+import { reply, signed, text, use, upgradeWorker, wireChat } from "./helpers/loop-wire.js";
 import { matrix } from "./helpers/loop-matrix.js";
 
 // Keep the draw order stable so a failing seed can be replayed.
@@ -226,11 +226,12 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
           parallel = false;
           await send("continue after the parallel setting reset");
           break;
-        case "worker-summary": case "worker-error": case "worker-file": {
+        case "worker-summary": case "worker-error": case "worker-file": case "worker-upgrade": {
           const earlier = new Set();
-          const agent = chat.app.app.subagents;
+          const read = op === "worker-file" || op === "worker-upgrade";
           const follow = async (worker = "", fail = false) => {
-            tool = fail ? "fail" : worker ? "" : op === "worker-file" ? "read" : "long-review";
+            const agent = chat.app.app.subagents;
+            tool = fail ? "fail" : worker ? "" : read ? "read" : "long-review";
             const status = await checked(async () => {
               const sent = worker
                 ? agent.followUp(worker, { prompt: "Check again", chainId: id, deliver: false })
@@ -244,10 +245,11 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
           };
           const first = await follow();
           if (op === "worker-error") await follow(first, true);
-          if (op === "worker-file") writeFileSync(join(folder, "AGENTS.md"), "Review changes in a.txt " + step);
+          if (read) writeFileSync(join(folder, "AGENTS.md"), "Review changes in a.txt " + step);
+          if (op === "worker-upgrade") await upgradeWorker(chat, id, first);
           const n = chat.rounds.length;
           await follow(first);
-          if (op !== "worker-file") assert.equal(chat.rounds[n].messages.length, 3);
+          if (!read) assert.equal(chat.rounds[n].messages.length, 3);
           await follow(first);
           break;
         }
@@ -443,7 +445,7 @@ if (process.env.WALK_SEEDS) {
   for (let seed = lo; seed <= hi; seed++) test("signed history " + seed, () => walk(seed, ops));
 } else {
   test("signed history across interruptions, answered pauses, continued workers, rules and fork settings", () => walk(36, [], [
-    "new", "read", ...recovery, "restart", "same",
+    "new", "read", ...recovery, "worker-upgrade", "restart", "same",
   ]));
   test("signed history across recall, pending loads, tool and permission changes", () => walk(13, [], [
     "new", "machine", "goal", "recall", "lookup", "load", "user-file", "graph", "memo", "restart", "unsigned", "attachment", "worker",
