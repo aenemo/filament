@@ -18,6 +18,7 @@ import { ownChangesOf } from "../../adapters/git/changes.js";
 import { OWN_CONFIG, baseEnv, git, gitProgram, snapshotTree } from "../../adapters/git/snapshot.js";
 import { execFileOffThread } from "../../adapters/git/spawn-pool.js";
 import { linkInTheWay } from "../../adapters/git/worktree.js";
+import { placeKey } from "../turn-tree.js";
 
 /** What a rewind takes back: the files and the conversation, the conversation alone, or the files alone. */
 export const REWIND_WAYS = Object.freeze(/** @type {const} */ (["both", "conversation", "files"]));
@@ -221,6 +222,7 @@ export async function planFiles(rounds, { alone = null } = {}) {
       if (spots.every((p) => same(was.get(p), nowE.entries.get(p)))) continue;
       if (f.also || spots.some((p) => kept.has(keyOf(place, p)) || !same(last.get(p), nowE.entries.get(p)))) {
         keep(place, f.path);
+        if (renamed) keep(place, /** @type {string} */ (f.oldPath));
         continue;
       }
       const kind = renamed && was.get(/** @type {string} */ (f.oldPath)) && !was.get(f.path) ? "renamed" : !was.get(f.path) ? "deleted" : !nowE.entries.get(f.path) ? "restored" : "changed";
@@ -304,7 +306,12 @@ async function putAs(spots, undo, stage, current) {
       } else {
         mkdirSync(dirname(w.abs), { recursive: true });
         writeFileSync(w.abs, w.data, { flag: spots[i].after === null ? "wx" : "w" });
-        if (w.exec && process.platform !== "win32") chmodSync(w.abs, 0o755);
+        if (process.platform !== "win32") {
+          // Git keeps a file executable or not: the bits set, or cleared, as its mode was.
+          const mode = lstatSync(w.abs).mode & 0o777;
+          const wanted = w.exec ? mode | ((mode & 0o444) >> 2) : mode & ~0o111;
+          if (wanted !== mode) chmodSync(w.abs, wanted);
+        }
       }
       done.push({ place: w.place, path: w.path, eol: w.eol, after: digest(w.data), mode: w.data === null ? null : lstatSync(w.abs).mode & 0o777 });
     } catch (/** @type {any} */ e) {
@@ -334,8 +341,10 @@ export async function putBack(plan, { name, stage, current }) {
   }
   /** @type {Map<string, string>} */
   const pre = new Map();
-  for (const place of new Set(plan.files.map((f) => f.place))) {
-    const s = await snapshotTree(place, { name, message: "Filament: the files as they stood before a rewind", keep: true });
+  const places = new Set(plan.files.map((f) => f.place));
+  for (const place of places) {
+    // Worktrees of one repository share its refs: each place's snapshot under a name of its own.
+    const s = await snapshotTree(place, { name: places.size > 1 ? `${name}-in-${placeKey(place)}` : name, message: "Filament: the files as they stood before a rewind", keep: true });
     if (!s.ok || !s.at) return { ok: false, error: `Nothing moved: the folder ${place} could not be snapshotted first (${s.error || "unknown"})` };
     const here = spots.filter((x) => x.place === place);
     if (s.left?.some(({ path }) => stage || here.some((x) => x.path === path || x.path.startsWith(path + "/"))))
@@ -355,7 +364,8 @@ export async function putBack(plan, { name, stage, current }) {
 }
 
 /**
- * Undo a rewind's files: each spot it wrote or removed as the snapshot taken before it holds it.
+ * Undo a rewind's files: each spot it wrote or removed as the snapshot taken before it holds it. Each place is
+ * snapshotted first, so a write that fails puts back what had moved before it.
  * @param {readonly Spot[]} spots @param {readonly { place: string, pre: string }[]} places
  * @param {Stage} [stage] @param {() => boolean} [current]
  */
@@ -364,7 +374,17 @@ export async function putForward(spots, places, stage, current) {
   if (spots.some((s) => !pre.get(s.place) || (stage && s.after === undefined))) {
     return { ok: /** @type {const} */ (false), error: "The rewind is missing a file snapshot." };
   }
-  return putAs(spots.map((s) => ({ ...s, commit: pre.get(s.place) || null })), null, stage, current);
+  /** @type {Map<string, string> | null} */
+  let undo = null;
+  if (!stage) {
+    undo = new Map();
+    for (const place of new Set(spots.map((s) => s.place))) {
+      const s = await snapshotTree(place, { name: "undo-look", message: "Filament: the files as an Undo of a rewind finds them", keep: false });
+      if (!s.ok || !s.at) return { ok: /** @type {const} */ (false), error: `Nothing moved: the folder ${place} could not be snapshotted first (${s.error || "unknown"})` };
+      undo.set(place, s.at);
+    }
+  }
+  return putAs(spots.map((s) => ({ ...s, commit: pre.get(s.place) || null })), undo, stage, current);
 }
 
 /** The words for each kind, as the confirm and the note say them. @type {Record<RewindKind, string>} */

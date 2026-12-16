@@ -40,7 +40,7 @@ const BEGIN_TIMEOUT_MS = 30_000;
  */
 
 /** A place's key in a ref's name: worktrees of one repository share their refs, so each place's snapshots are apart. @param {string} place */
-const placeKey = (place) => createHash("sha1").update(place.toLowerCase()).digest("hex").slice(0, 8);
+export const placeKey = (place) => createHash("sha1").update(place.toLowerCase()).digest("hex").slice(0, 8);
 
 /**
  * A path inside a place, as git names it there; null when the place does not hold it.
