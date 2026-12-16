@@ -4011,6 +4011,7 @@ export function mergedCell(cells) {
 export function rewriteReasons(part = "") {
   return {
     settings: "Your settings changed the tools or instructions", destination: "The model or connection changed",
+    "remote access": "Full control changed on the paired machine",
     results: "Earlier tool results were reformatted for this request", view: "Your settings changed how folded turns appear",
     upgrade: "The earlier version kept no record of this chat’s tools and instructions, so Filament wrote them again once",
     update: "Filament updated the tools and instructions", "prefix missing": "Filament couldn’t restore the previous tools or instructions",

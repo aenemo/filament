@@ -32,6 +32,7 @@ test("each turn explains the standing choice to leave out earlier reasoning", ()
 
 test("the CLI and the chat explain every rewrite and call out unexplained changes", async () => {
   const reasons = [...REWRITE_EVENTS].sort();
+  assert.ok(reasons.includes("remote access"));
   assert.deepEqual(Object.keys(rewriteReasons()).sort(), reasons);
   assert.deepEqual([...cacheReasons].sort(), reasons);
   const records = reasons.map(event => ({ type: "prompt-rewrite", event, changed: "messages.4.content.1" }));
@@ -40,6 +41,7 @@ test("the CLI and the chat explain every rewrite and call out unexplained change
   for (const row of events) {
     assert.doesNotMatch(rewriteWords(row), /^The request changed\./, row.event);
     for (const words of [rewriteWords(row), cacheLine(row)]) {
+      if (row.event === "remote access") assert.match(words, /Full control/);
       if (row.event === "unexplained") {
         assert.match(words, /report/i);
         assert.match(words, /message 5|messages\.4\.content\.1/);

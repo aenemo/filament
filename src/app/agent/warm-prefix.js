@@ -74,7 +74,8 @@ export function warmPrefix({ archive, chain, choice: snapshot = promptChoice(arc
   const sent = hash === prior?.hash && prior.sent ? prior.sent : sentBytes(current);
   const sameChoice = isDeepStrictEqual(prior?.choice, choice);
   let event = !prior ? "" : prior.head !== head ? "compaction" : prior.build !== build ? "update"
-    : prior.context !== context || prior.remoteAccess !== remoteAccess ? "destination"
+    : prior.remoteAccess !== remoteAccess ? "remote access"
+    : prior.context !== context ? "destination"
     : prior.sent !== sent ? promptEdit(prior, choice) : "";
   const told = notice && notice.pin === prior?.hash && notice.hash !== notice.pin ? notice.hash : null;
   let selected = current;
