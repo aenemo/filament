@@ -8933,6 +8933,8 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
         if (marks.flowStarts) turn.flowStarts = marks.flowStarts;
         // The word of a flow it drives In place that waited for this message (OA4).
         if (marks.flowNews) turn.flowNews = marks.flowNews;
+        // The letters that rode open with it, whole from the queue: said as letters.
+        if (marks.letters) turn.letters = marks.letters;
         // A rewind's line rode with it; and the rewind's Undo ended with this message (rewind.js).
         if (marks.rewindNote) turn.rewindNote = true;
         // The line on why the goal's drive halted rode with it (core/goal-drive.js `haltLine`).

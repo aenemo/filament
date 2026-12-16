@@ -2327,12 +2327,13 @@ export const WOKE_WORDS = "Filament went on by itself — a background command e
  * The capsule's words by what came, read from the lines the agent was told (hands.js): a command's end, the lines a
  * watch caught, the time the agent set to come back (the owner's word of 10-27), Filament's check-in on a command that
  * ran on while the agent sat idle (sessions/idle-wake.js, the owner's of 11-08), sub-agents' reports (`reports`, how
- * many rode ahead of Filament's line), a letter from another chat (`letter`, the owner's of 11-04), or several. Word
+ * many rode ahead of Filament's line), letters (`letters`, how many: another chat's, a sub-agent's, a steering fork's;
+ * the owner's of 11-04), or several. Word
  * of the person's Cancel of a come-back may ride along, and is not what came (the Designer's of 10-27). Where nothing
  * says what came — a turn that runs still, whose lines come at its end —, no command's end is said.
- * @param {readonly string[]} told @param {number} [reports] @param {boolean} [letter]
+ * @param {readonly string[]} told @param {number} [reports] @param {number} [letters]
  */
-export const wokeWords = (told, reports = 0, letter = false) => {
+export const wokeWords = (told, reports = 0, letters = 0) => {
   /** @type {Set<"exit" | "lines" | "time" | "idle" | "reports" | "letter">} */
   const kinds = new Set(
     told
@@ -2340,9 +2341,9 @@ export const wokeWords = (told, reports = 0, letter = false) => {
       .map((x) => (/ exited with code /.test(x) ? "exit" : /you watch for|its watch looks for|stopped watching/.test(x) ? "lines" : /the time you set/.test(x) ? "time" : IDLE_TOLD.test(x) ? "idle" : "exit")),
   );
   if (reports > 0) kinds.add("reports");
-  if (letter) kinds.add("letter");
+  if (letters > 0) kinds.add("letter");
   if (kinds.size !== 1) return "Filament went on by itself — what the agent waited on came";
-  if (kinds.has("letter")) return "Filament went on by itself — a letter from another chat came";
+  if (kinds.has("letter")) return `Filament went on by itself — ${letters === 1 ? "a letter came" : `${letters} letters came`}`;
   if (kinds.has("reports")) return `Filament went on by itself — ${reports === 1 ? "a sub-agent's report came" : `${reports} reports from sub-agents came`}`;
   if (kinds.has("idle")) return IDLE_WOKE_WORDS;
   return kinds.has("lines") ? "Filament went on by itself — a command it watches printed what it watches for" : kinds.has("time") ? "Filament went on by itself — the time the agent set came" : WOKE_WORDS;

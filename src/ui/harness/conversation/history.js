@@ -23,8 +23,13 @@ const isWords = (b) => b?.type === "text" || b?.type === "thinking";
 const contentOf = (m) => (Array.isArray(m?.content) ? m.content : [{ type: "text", text: String(m?.content ?? "") }]);
 /** A sync's message, as its turn's user message carries it: the last text block. @param {any} m */
 const syncTextOf = (m) => String(contentOf(m).filter((b) => b?.type === "text").at(-1)?.text || "");
-/** How Filament's line begins where a letter from another chat woke the chat (sessions/wake.js LETTER_WAKE_LINE). */
-export const LETTER_WAKE_HEAD = "[Filament: a letter from another chat has come for you";
+/**
+ * How Filament's line begins where letters woke the chat (sessions/wake.js `letterWakeLine`): one, several, and the line
+ * of a letter that waited sealed, before every letter rode open in the wake it brings.
+ */
+const LETTER_WAKE_HEADS = Object.freeze(["[Filament: a letter has come for you", "[Filament: letters have come for you", "[Filament: a letter from another chat has come for you"]);
+/** Whether a line is Filament's where letters woke the chat (`LETTER_WAKE_HEADS`). @param {string} text */
+const isLetterWake = (text) => LETTER_WAKE_HEADS.some((head) => text.startsWith(head));
 /** How a flow's hand-off to a box begins (core/flow.js FLOW_NOTE_HEAD). */
 const FLOW_NOTE_HEAD = "[Filament: you are one box of a flow";
 /** Whether a block is a hunt's range, as core/hunt-range.js `isRangeBlock` tells one. @param {any} b */
@@ -777,9 +782,11 @@ export function transcriptTurns(transcript, was = null) {
       // The turn Filament sent to go on with one a restart cut off (HarnessV3-TaskGraph-v2 TG2-D83): Filament's message.
       ...(t.resumed ? { resumed: true } : {}),
       // The turn Filament sent as a background command ended (HarnessV4_Four_Plan E21, FO-D49), and the shells' exits
-      // that rode with it, each the line the agent read — or as a letter from another chat came.
+      // that rode with it, each the line the agent read — or as letters came.
       ...(t.woke ? { woke: true, wakeExits: shellExits && Array.isArray(t.user?.content) ? t.user.content.slice(deliveries - shellExits, deliveries).map((/** @type {any} */ b) => String(b?.text || "")).filter(Boolean) : [] } : {}),
-      ...(t.woke && syncTextOf(t.user).startsWith(LETTER_WAKE_HEAD) ? { wakeLetter: true } : {}),
+      // Letters woke it (`isLetterWake`): how many rode open says the turn (`letters`), and one at least where none did —
+      // a wake from before letters rode open in it.
+      ...(t.woke && isLetterWake(syncTextOf(t.user)) ? { wakeLetter: true } : {}),
       // The turn Filament sent as a driving goal's next round (core/goal-drive.js), and which round it was.
       ...(t.goalRound ? { goalRound: { round: Number(t.goalRound.round) || 0, cap: Number(t.goalRound.cap) || 0 } } : {}),
       // A sync from the project's Space (proposal_ux §4.14): its message — the last text block — is Filament's.
@@ -848,6 +855,8 @@ export function transcriptTurns(transcript, was = null) {
       ...(t.side === true ? { side: true } : {}),
       ...(Number(t.flowStarts) > 0 ? { flowStarts: Number(t.flowStarts) } : {}),
       ...(Number(t.flowNews) > 0 ? { flowNews: Number(t.flowNews) } : {}),
+      // The letters that rode open in it (a wake's, or whole from the queue): said as letters, not agents' messages.
+      ...(Number(t.letters) > 0 ? { letters: Number(t.letters) } : {}),
       ...(Array.isArray(t.unused) && t.unused.length ? { unused: t.unused } : {}),
       // A command's answer is Filament's text, kept off the model's blocks and drawn as Filament's.
       blocks: t.command ? [] : tail.blocks,

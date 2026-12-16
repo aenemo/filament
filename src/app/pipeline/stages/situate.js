@@ -117,7 +117,8 @@ export async function situate(ctx, { memory, config, plugins, skills }) {
     // …and who began it, where it is not the person (core/turn-by.js): the turn keeps it.
     sit.personBlocks = pre?.api === "session" ? pre.personBlocks ?? null : null;
     sit.by = pre?.api === "session" ? pre.by ?? null : null;
-    if (sit.by === "wake" && pre?.wakeEnvelopes) sit.wakeEnvelopes = pre.wakeEnvelopes;
+    // …and the cards of the letters its wake carried open, which only a wake has (sessions service `wakeLetters`).
+    if (pre?.wakeEnvelopes) sit.wakeEnvelopes = pre.wakeEnvelopes;
     // …and whether it goes on with the turn its failed try began (sessions service `goingOn`): memory places on the
     // try's message what it placed there, and nothing new (brain.js `prepare`).
     sit.goesOn = pre?.api === "session" && !!pre.goesOn;

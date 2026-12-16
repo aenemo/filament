@@ -135,8 +135,9 @@ that lets this machine's **Agents** in (skill **filament-machines**):
 - With `notify`, its first finished reply comes as a letter once its first turn ends, never a question it stops on;
   a longer one as its beginning. Filament still owes it after a restart and also reports a failed start.
 - Resting while threads it started are at work or ask, the lead's last line says *Waiting for 2 threads. It continues
-  when one of them writes.*; a letter wakes it, open in that wake's own message: handle it then, even after a pause
-  you were asked for (limits on what you may do still hold). The person's Stop ends the wait.
+  when one of them writes.*; a letter wakes it, open in that wake's own message, and so does one it left sealed as its
+  turn ended: handle it then, even after a pause you were asked for (limits on what you may do still hold). The
+  person's Stop ends the wait.
 
 ## On the page
 

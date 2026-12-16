@@ -96,7 +96,7 @@ import { RUN_CHECK_OFF, runCheckAnswer } from "./run-check.js";
 import { rulesFrom } from "./rules.js";
 import { namesOutside } from "../agent-permits.js";
 import { onEndShown, runOwnCommand, runningShells, stopShell, tellLater } from "../../adapters/tools/hands.js";
-import { SUBJECT_CHARS, envelopeLine, openedText, subjectOf } from "./envelopes.js";
+import { SUBJECT_CHARS, envelopeLine, isLetter, openedText, subjectOf } from "./envelopes.js";
 import { ANSWERED_THERE, SEND_COPY, UNREACHABLE_AFTER_MS, UNREACHABLE_AGAIN_MS, createRemoteAgents, fencedThere, sendsKept, unreachableWords, wordsThere } from "./remote-agents.js";
 import { pathWords, unnoticed } from "../../core/notices.js";
 import { cardWaitMs, unansweredText, unansweredWhy } from "../../core/card-wait.js";
@@ -123,9 +123,9 @@ const envelopeOf = (d) => ({
 });
 /**
  * What a waiting message's chat still owes it, kept across a restart: a wake (`wakes`) and the words it says (`about`),
- * the telling of a letter (`fresh`). @param {Partial<Delivery>} d
+ * the telling of a letter (`fresh`), and none owed to one its provider refused (`refused`). @param {Partial<Delivery>} d
  */
-const owedOf = (d) => ({ ...(d.wakes ? { wakes: true } : {}), ...(d.about && WORD_ABOUTS.includes(d.about) ? { about: d.about } : {}), ...(d.fresh ? { fresh: true } : {}) });
+const owedOf = (d) => ({ ...(d.wakes ? { wakes: true } : {}), ...(d.about && WORD_ABOUTS.includes(d.about) ? { about: d.about } : {}), ...(d.fresh ? { fresh: true } : {}), ...(d.refused ? { refused: true } : {}) });
 // An envelope's words (HarnessV4_Envelopes_Plan): kept in envelopes.js, which the loop reads too.
 export { SUBJECT_CHARS, envelopeLine, sealedListText, subjectOf } from "./envelopes.js";
 /** Characters of a task and of a report the page's cards and the registry's views carry (models get them whole). */
@@ -1568,6 +1568,8 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  *   it wakes nothing — no wait of a running turn, no chat — and rides the wake their last end brings (`wake`)
  * @property {boolean} [fresh]  a letter sealed while no turn of its chat read it (`letter`, a turn's close): the agent is
  *   told of it once — the next turn's start lists it and draws its card (`fresh`), else its next step says it (`take`)
+ * @property {boolean} [refused]  a letter a wake carried open whose turn the model's provider refused: sealed again and
+ *   listed, it owes no wake (`oweLetters`) — the same words would be refused again — until its agent opens it
  */
 /**
  * @typedef {object} Launched  what one exchange spent, and the run of the turn that launched it
@@ -1585,10 +1587,10 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  *   a sealed one opened, whose spend its sealing counted
  */
 /**
- * @typedef {{ n: number, from: string, description: string, sender: string, subject: string, via?: "team" | "flow" | "chat" | "steer" | "agent", at?: number, letter?: string }} Envelope
+ * @typedef {{ n: number, from: string, description: string, sender: string, subject: string, via?: "team" | "flow" | "chat" | "steer" | "agent", at?: number, letter?: string, refused?: true }} Envelope
  *   a sealed result, as its line and the list of the sealed ones name it; `via`: a team's, a flow's, another chat's,
  *   the fork's that weighed the person's message, or a sub-agent's letter; `at`: when it was sealed, where known;
- *   `letter`: another chat's letter's id
+ *   `letter`: another chat's letter's id; `refused`: a letter whose wake its provider refused, which wakes the chat no more
  */
 /** @typedef {{ id: string, to: string, title: string, subject: string, reply: boolean }} LetterSent  a letter that went, as its sender's timeline says it */
 /**
@@ -4499,8 +4501,6 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     aside: "your report goes to the developer, not to an agent that launched you — put what you would write in your report.",
     waits: "the agent that launched you waits for your report now and reads nothing before it — put what you would write in your report.",
   });
-  /** Whether a message is a letter (`letter`): another chat's, a fork's that weighed the person's message, or a sub-agent's. @param {Delivery} d */
-  const isLetter = (d) => d.via === "chat" || d.via === "steer" || d.via === "agent";
   /**
    * What a message ends a running turn's wait with, which its words say (loop.js `waitWords`): the developer's words to
    * a sub-agent ("told"), Filament's own word ("notice"), a letter, what a graph's word is about (`about`, the nudge map
@@ -4567,6 +4567,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     ...(d.via ? { via: d.via } : {}),
     ...(Number(d.sealedAt) > 0 ? { at: Number(d.sealedAt) } : {}),
     ...(d.letter ? { letter: d.letter } : {}),
+    ...(d.refused ? { refused: /** @type {const} */ (true) } : {}),
   });
   /**
    * Who sent a result, in its envelope's words: whose it is to the loop that reads it. @param {Subagent} sa
@@ -9702,13 +9703,9 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         holds.pause(chainId, turnKey(live), false);
         choices.pause(chainId, turnKey(live), false);
       }
-      // A letter sealed while no turn ran woke the chat for this turn: it wakes nothing more. It is still `fresh` — this
-      // turn tells the agent of it, at its start or at its next step. Not a chat's letter, which a wake carries open
-      // (`wakeLetters`): one that came after this turn's wake chose what to carry, or while a turn of the person's was on
-      // its way, is listed sealed here and still owes its wake — unread when the turn ends, the next wake carries it open.
-      const woke = c.sealed.filter((d) => d.wakes && d.via !== "chat");
-      for (const d of woke) delete d.wakes;
-      if (woke.length) persist(chainId);
+      // A letter sealed while no turn ran and not carried open by this turn (one that came after its wake chose what to
+      // carry, or while a turn of the person's was on its way) is `fresh`: this turn lists it, at its start or at its
+      // next step. It still owes its wake: unread when the turn ends, the next wake carries it open (`wakeLetters`).
       for (const e of wakeEnvelopes) {
         const event = { envelope: e.n, agentId: e.from, description: e.description, sender: e.sender, via: e.via };
         emit?.({ type: "envelope-sealed", ...event, subject: e.subject });
@@ -10365,9 +10362,14 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
      * @param {string} chainId @returns {readonly Delivery[]}
      */
     peekQueued: (chainId) => [...chainState(chainId).queue],
-    /** Only an automatic wake opens the chat letters that triggered it. @param {string} chainId */
+    /**
+     * The letters a resting chat's wake carries open (the owner's of 12-16: "if a thread woke you up then you fucking
+     * wake up"): each letter still sealed that owes the chat a wake — another chat's, a sub-agent's to its lead, a
+     * steering fork's —, oldest first, with the words it reaches the agent in. Not one its provider refused (`refused`),
+     * which owes none. @param {string} chainId
+     */
     wakeLetters: (chainId) => chainState(chainId).sealed
-      .filter((d) => d.via === "chat" && d.wakes === true)
+      .filter((d) => d.wakes === true && isLetter(d))
       .map((d) => ({ delivery: d, view: envelopeView(d), text: openedText(d, d.subject) })),
     /**
      * The session's sealed envelopes, oldest first (HarnessV4_Envelopes_Plan EN1): what its loop took sealed and has
@@ -10578,21 +10580,36 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     reportsDue: (chainId) => chainState(chainId).queue.some((d) => d.wakes === true),
     /**
      * What the messages that wake the chat are about, each kind once, in the order they came (the nudge map of 11-10):
-     * "report" for another agent's report or result, "letter" for a chat's letter its chat takes whole, else a graph's
-     * word's `about` — the wake says which. A graph task's
+     * "report" for another agent's report or result, "letter" for a letter its chat takes whole (`isLetter`: another
+     * chat's, a sub-agent's, a steering fork's), else a graph's word's `about` — the wake says which. A graph task's
      * end held for its other workers rides the wake another brings (`held`), so it counts once one wakes.
      * @param {string} chainId @returns {string[]}
      */
     dueKinds: (chainId) => {
       const q = chainState(chainId).queue;
-      return q.some((d) => d.wakes === true) ? [...new Set(q.filter((d) => d.wakes === true || d.held === true).map((d) => d.via === "chat" ? "letter" : d.about || "report"))] : [];
+      return q.some((d) => d.wakes === true) ? [...new Set(q.filter((d) => d.wakes === true || d.held === true).map((d) => (isLetter(d) ? "letter" : d.about || "report")))] : [];
     },
+    /** How many letters wait whole in the session's queue: the next turn's message carries each open. @param {string} chainId */
+    lettersQueued: (chainId) => chainState(chainId).queue.filter(isLetter).length,
     /**
      * Whether a letter that came while no turn ran waits sealed for the session's agent (`letter`): the chat goes on by
      * itself to open it, as it does for a report. Only a letter really still sealed says so (the nudge map of 11-10: the
      * wake said a letter waited sealed where none did). @param {string} chainId
      */
     lettersDue: (chainId) => chainState(chainId).sealed.some((d) => d.wakes === true && isLetter(d)),
+    /**
+     * A turn of the chat's ended and the model's history keeps it (sessions/service.js `carriedEnded`): each letter still
+     * sealed now owes the chat a wake, which carries it open — a chat never rests on an unread letter (the lead's rule of
+     * 12-16). Not one its provider refused (`refused`). → how many came to owe one. @param {string} chainId
+     */
+    oweLetters: (chainId) => {
+      const c = chains.get(chainId);
+      if (!c) return 0;
+      const owed = c.sealed.filter((d) => isLetter(d) && !d.wakes && !d.refused);
+      for (const d of owed) d.wakes = true;
+      if (owed.length) persist(chainId);
+      return owed.length;
+    },
     /**
      * Run `go` once the session's turn ends — at once where none is open: a side run's launches that wait for the
      * planner's finished edits (10-28). A pause is no end: what is asked while its question waits goes at the end of the

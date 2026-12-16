@@ -24,17 +24,19 @@ import { envelopeLineOf } from "../src/ui/harness/conversation/envelope-line.js"
 import { ENVELOPE_MAIN_TOOL, ENVELOPE_TOOL, argSummary, toolSetFor } from "../src/app/agent/tools.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { TOOL_TEXT } from "../src/app/agent/prompt.js";
-import { LETTER_WAKE_LINE, isWakeMessage } from "../src/app/sessions/wake.js";
+import * as wakeLines from "../src/app/sessions/wake.js";
 import { alignEvents, envelopeOpenedWords, envelopeWords, STEER_FROM_WORDS } from "../src/ui/harness/lib/labels.js";
 import { roundRows } from "../src/ui/harness/conversation/tools/render.js";
-import { LETTER_WAKE_HEAD, transcriptTurns } from "../src/ui/harness/conversation/history.js";
-import { wokeRow } from "../src/ui/harness/conversation/turn.js";
+import { transcriptTurns } from "../src/ui/harness/conversation/history.js";
+import { deliveredWords, wokeRow } from "../src/ui/harness/conversation/turn.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { MemoryService } from "../src/services/memory/index.js";
 import { sidecar } from "../src/adapters/sidecar/index.js";
 import { createSessions } from "../src/app/sessions/service.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+
+const { LETTER_WAKE_LINE, isWakeMessage } = wakeLines;
 
 /**
  * Memory's archive as letters reads it: the chats by their titles — or a row as the archive has it, an untitled chat's
@@ -543,16 +545,28 @@ describe("the page", () => {
   });
 
   // (fails before: yes — the drive of 11-04: the turn a letter woke said "what the agent waited on came", as for no
-  // thing known)
-  test("the turn a letter woke says a letter from another chat came", () => {
-    assert.ok(LETTER_WAKE_LINE.startsWith(LETTER_WAKE_HEAD), "the page knows Filament's line by its head");
+  // thing known; and the lead's of 12-16: a letter the wake carried open counted as an agent's report, so the turn a
+  // letter woke said so again)
+  test("the turn letters woke says how many came; beside what else came, what the agent waited on came", () => {
     const dom = stubDocument();
     try {
-      const user = (/** @type {string} */ text) => ({ role: "user", content: [{ type: "text", text }] });
-      const turn = (/** @type {string} */ text) => transcriptTurns({ turns: [{ n: 2, turnId: 9, requestIds: ["r9"], woke: true, user: user(text), work: [], final: { role: "assistant", content: [{ type: "text", text: "Answered." }] } }] })[0];
+      /**
+       * A turn, `ahead` messages ahead of its lines, `letters` of them letters, as the turn's row counts them.
+       * @param {string[]} lines @param {number} [ahead] @param {number} [letters] @param {boolean} [woke]
+       */
+      const turn = (lines, ahead = 0, letters = 0, woke = true) => {
+        const content = [...Array.from({ length: ahead }, (_, i) => ({ type: "text", text: `[Filament: envelope ${i + 1}, opened — from the chat "B"]\nLetter ${i + 1}.` })), ...lines.map((text) => ({ type: "text", text }))];
+        return transcriptTurns({ turns: [{ n: 2, turnId: 9, requestIds: ["r9"], ...(woke ? { woke: true } : {}), ...(ahead ? { deliveries: ahead } : {}), ...(letters ? { letters } : {}), user: { role: "user", content }, work: [], final: { role: "assistant", content: [{ type: "text", text: "Answered." }] } }] })[0];
+      };
       const label = (/** @type {any} */ t) => wokeRow(t).querySelector(".boundary-label").textContent;
-      assert.equal(label(turn(LETTER_WAKE_LINE)), "Filament went on by itself — a letter from another chat came");
-      assert.equal(label(turn("[Filament: went on by itself.]")), "Filament went on by itself — what the agent waited on came", "another wake's as it was");
+      assert.equal(label(turn([LETTER_WAKE_LINE], 1, 1)), "Filament went on by itself — a letter came");
+      assert.equal(label(turn([wakeLines.LETTERS_WAKE_LINE], 2, 2)), "Filament went on by itself — 2 letters came");
+      assert.equal(label(turn([wakeLines.REPORT_WAKE_LINE, wakeLines.LETTERS_WAKE_LINE], 3, 2)), "Filament went on by itself — what the agent waited on came", "a report beside them");
+      assert.equal(label(turn([LETTER_WAKE_LINE], 2, 1)), "Filament went on by itself — what the agent waited on came", "a message beside it that is no letter is not counted as one");
+      const sealedLine = "[Filament: a letter from another chat has come for you; it waits sealed, listed below. Open it with Filament's envelope tool when you choose, and answer it there if it asks for a reply; if it needs nothing more of you, say so in a line.]";
+      assert.equal(label(turn([sealedLine])), "Filament went on by itself — a letter came", "a wake from before letters rode open");
+      assert.equal(label(turn(["[Filament: went on by itself.]"])), "Filament went on by itself — what the agent waited on came", "another wake's as it was");
+      assert.equal(deliveredWords(turn(["go on"], 3, 2, false)), "with 2 letters and 1 message from agents", "a message of the person's that letters rode with says them");
     } finally {
       dom.restore();
     }

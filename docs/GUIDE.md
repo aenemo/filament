@@ -7996,10 +7996,13 @@ with a strong one this way, each in its own chat.
 
 - **It arrives as an envelope.** While the other chat's agent works, it sees one line — *envelope 3, sealed — from the
   chat "Cheap model": Is 7 prime?* — and opens it with its envelope tool. Unlike another agent's result, a letter stays
-  sealed while the agent waits and as its turn ends: only the agent opens it. A chat at rest is woken for it, and the
-  letter comes open in that wake — its subject and words, then Filament's line to handle it now. That holds even if the
-  agent was asked to pause; limits you set on what it may do still hold. One that comes while the chat waits on your
-  answer to a question is told at its next step once you answer. A chat that has never had a turn is not woken: its
+  sealed while the agent waits: while it works, only the agent opens it. A chat never rests on an unread letter: one
+  that comes while it rests, or that its agent left sealed as its turn ended, wakes it, and the letter comes open in
+  that wake — its subject and words, then Filament's line to handle it now; several come open together. That holds
+  even if the agent was asked to pause; limits you set on what it may do still hold. After your Stop, the chat is woken
+  for it once your next message's turn ends. One that comes while the chat waits on your answer to a question is told
+  at its next step once you answer. One whose wake the model's provider refused stays sealed, listed at the next
+  turn's start, and wakes the chat no more. A chat that has never had a turn is not woken: its
   agent finds the letter once you first write there, and the sender is told so.
 - **A reply goes back the same way.** A letter that asks for one ends with its id; the agent answers with the envelope
   tool (`answer` and the id), once, and the reply reaches your chat as a letter: sealed while your agent works, or
@@ -8014,13 +8017,14 @@ with a strong one this way, each in its own chat.
 - **In the chat**, the sender's call is a row — *Wrote a letter · Is 7 prime? · to “Good model”*, *Replied to a
   letter*, or *Letter not sent* — with Filament's answer behind it. The other chat's card says *Envelope 3 from the
   chat “Cheap model”*, and its **Open** goes to that chat. A turn a letter woke begins *Filament went on by itself — a
-  letter from another chat came*, and its card says *Opened when the chat woke*.
+  letter came* (*2 letters came* for several), and its card says *Opened when the chat woke*.
 - **Coding agents too**: Claude Code, Codex and Cursor write and answer letters through Filament's `envelope` over its
   MCP server. A chat whose agent has no `envelope` tool — a model that takes no tools, a coding agent Filament's
   tools do not reach — or one set to *Whole*, gets letters whole.
 - **Inside a chat, your agent and its sub-agents write each other.** A sub-agent your agent sent in the background,
   or one working a task of the task graph, writes the agent that launched it with `to: "lead"`: the letter comes
-  sealed — *Envelope 2 from “Config helper”* — and its **Open** goes to the sub-agent's thread. Your agent writes a
+  sealed — *Envelope 2 from “Config helper”* — and its **Open** goes to the sub-agent's thread; at rest, your agent is
+  woken with it open, as for another chat's letter. Your agent writes a
   sub-agent of its own that still runs by its id (`sa_…`): the sub-agent reads it whole at its next step, as it reads
   your messages, and its thread heads it *From the main agent*. Either may ask for a reply, which goes back the same
   way; one meant for a sub-agent that has already reported is refused, and your agent is told to follow it up with its

@@ -203,9 +203,9 @@ what it and its workers run on, Orchestrator and Bug Hunter, and what became of 
   dismissed.
 - **Letters** between chats: `to` (a chat the person tagged, one that wrote to you, a linked thread), `subject`,
   `text`, `reply: true`; an answer with `answer: "lt_…"`. A sub-agent writes `to: "lead"`; the main agent writes a
-  running sub-agent by its `sa_…` id. Send as many letters as needed, up to 20,000 characters each. A chat's letter
-  that comes while you rest wakes you with it open in the wake's message: handle it then, even after a pause you were
-  asked for.
+  running sub-agent by its `sa_…` id. Send as many letters as needed, up to 20,000 characters each. A letter (a
+  chat's, a sub-agent's, a fork's) that comes while you rest, or that you leave sealed as your turn ends, wakes you
+  with it open in the wake's message: handle it then, even after a pause you were asked for.
 
 ## Threads
 

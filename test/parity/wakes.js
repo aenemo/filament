@@ -531,7 +531,7 @@ export const probes = (stage) => (
     "WK-04": { step: "wk-04", every: ["since your turn ended", "you ended your turn while a background command of yours still runs"] },
     "WK-05": { step: "wk-05", marker: "another agent's report has come for you" },
     "WK-06": { step: "wk-06", marker: "the person answered the card that suggested tasks to run side by side" },
-    "WK-07": { step: "wk-07", every: ["a letter from another chat has come for you; it is open above", "opened — from the chat", "Is 7 prime?"] },
+    "WK-07": { step: "wk-07", every: ["a letter has come for you; it is open above", "opened — from the chat", "Is 7 prime?"] },
     "WK-08": { step: "wk-08", marker: /\[Filament: goal round 1 of \d+ — go on toward the goal/ },
     "WK-09": { step: "wk-09", every: [RESUMED, OWED] },
     "WK-10": { step: "wk-10", marker: "[Filament: guidance from the watcher" },

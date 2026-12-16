@@ -429,7 +429,7 @@ describe("through the app", () => {
     assert.deepEqual(events.filter((e) => e.type === "envelope-sealed").map((e) => [e.envelope, e.via, e.subject]), [[1, "chat", "Is 7 prime?"]]);
     assert.equal(events.filter((e) => e.type === "envelope-list").length, 0, "no line that envelopes were listed again");
     assert.deepEqual(events.filter((e) => e.type === "envelope-opened").map((e) => [e.envelope, e.by]), [[1, "wake"]]);
-    const prompt = promptWith("a letter from another chat has come for you");
+    const prompt = promptWith("a letter has come for you; it is open above");
     assert.match(String(prompt?.text), /envelope 1, opened/);
     assert.match(String(prompt?.text), /Please confirm: is 7 prime\?/);
     assert.doesNotMatch(String(prompt?.text), /still sealed|when you choose/);
