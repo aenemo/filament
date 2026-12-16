@@ -1484,6 +1484,8 @@ export function createAgentLoopTurn(deps) {
     // turn's message (turn-said.js `turnsOf`), before anything is put on it; a fork's messages hold them already.
     const saidChain = !host && !forked && sessionChain && archiveOf?.saidOf && archiveOf?.getMessage ? sessionChain : null;
     const openings = memState?.sit?.openings;
+    /** Whether this run keeps its turn's opening: a start of its own, neither a resume nor a try it goes on with. */
+    const opens = anew && !!openings;
     let restored = openings?.said || 0;
     if (!openings?.restored && saidChain) {
       // A turn that goes on after its failed try sends that try's message with what its start said on it, as the try
@@ -1956,7 +1958,7 @@ export function createAgentLoopTurn(deps) {
       try {
         if (!memState?.prep?.turn) return;
         const hasStart = keepsSaid && !!(said.head.length || said.tail.length || said.mark);
-        const opening = openings?.restored && anew ? openings.keep(hasStart) : null;
+        const opening = openings?.restored && opens ? openings.keep(hasStart) : null;
         if (!opening && !hasStart) return;
         const stored = hasStart && archiveOf.putMessage("user", { role: "user", content: [...[...said.head, ...said.tail].map((text) => ({ type: "text", text })), ...(said.mark ? [said.mark] : [])] });
         const start = { ...(opening && { opening }), ...(stored && { said: { head: said.head.length, hash: stored.hash, ...(notice && { notice }), ...(files && { files }) } }) };
@@ -2023,7 +2025,7 @@ export function createAgentLoopTurn(deps) {
       // Until its first accepted request the turn's message is the newest and still its opening: what memory places there
       // goes ahead of the start's lines and is kept with the opening.
       const newest = b.messages.length - 1;
-      const opening = native && anew && openings && !saidKept ? { openings, before: said.tail[0] ?? null } : null;
+      const opening = native && opens && !saidKept ? { openings, before: said.tail[0] ?? null } : null;
       const onStanding = (/** @type {any} */ prepared) => {
         // What memory's pass added to the newest message goes on in the loop's own; what nothing keeps shows on this request.
         const added = additionsTo(b.messages[newest], prepared.messages?.at(-1));
