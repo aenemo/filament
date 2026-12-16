@@ -803,8 +803,9 @@ export function fileChangeCard(files, { onUndo, onChanges, runId, onOutputs, onO
     else list.replaceChildren(...st.tail);
   };
   const undo = h("button", { class: "ghost sm file-undo", type: "button", "data-writes": "", title: "Review which files can go back to before this turn", html: ICONS.undo, onclick: (e) => { e.preventDefault(); e.stopPropagation(); onUndo?.(); } }, "Undo");
-  undo.hidden = true;
-  undo.classList.add("hidden");
+  // A run's answer says whether any file is the turn's to take back; with no run there is nothing to wait for.
+  undo.hidden = !!runId || !files.length || !onUndo;
+  undo.classList.toggle("hidden", undo.hidden);
   paint(files.map((path) => ({ path })));
   const summary = h("summary", {},
     h("span", { class: "file-chev", html: ICONS.chevronRight }),
