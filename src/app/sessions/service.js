@@ -4895,7 +4895,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const aheadOf = (k) => {
         const last = k.report.turns.at(-1);
         const joins = !!goesOn && last?.n === goesOn.n && last.shape === "raw";
-        return joins ? k.body.messages.slice(0, -2) : k.body.messages.slice();
+        return { messages: joins ? k.body.messages.slice(0, -2) : k.body.messages.slice(), joins };
       };
       // The loop's pause this message answers: when it was parked, which a compaction made since is newer than.
       const pausedAt = answersLoop ? Number(parked?.at) || 0 : 0;
@@ -4940,7 +4940,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         const openings = openingsOf(archive(), chain, c, null, sent?.missing);
         openings.restore(c.body, sent ? sent.allow : new Set(), []);
         // The composition ends with the turn's own message, which the loop holds as it was sent.
-        const ahead = answersLoop ? aheadOf(c) : null;
+        const ahead = answersLoop ? aheadOf(c).messages : null;
         return { history: c.body.messages.slice(0, -1), ...(ahead ? { ahead } : {}), ...stamp, note: made.note, ...failedCall };
       };
       // The model the chat moved to is handed what stands (the owner's of 11-08: a switch lost the plan, the skills loaded,
@@ -5062,7 +5062,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // A turn that answers the loop's pause: what stands ahead of the reply that asked (`aheadOf`), and whether the
         // chat was compacted since the pause — at this send, on the card, by Compact now —, which the resumed turn goes
         // on from rather than the conversation it paused with.
-        ...(answersLoop ? { resumeAhead: { messages: aheadOf(c), fresh: compactions.some((k) => (Number(k.created_at) || 0) > pausedAt && !ofCopyAlone(k)) } } : {}),
+        ...(answersLoop ? { resumeAhead: { ...aheadOf(c), fresh: compactions.some((k) => (Number(k.created_at) || 0) > pausedAt && !ofCopyAlone(k)) } } : {}),
         // A turn that goes on after its failed try (`goingOn`): its history and message as composed, the try's work as the
         // archive keeps it, the round after which its own are numbered, what the try held of its own (loop.js `keptNow`),
         // and whether this send made room in the earlier turns the try's thinking was bound to (`moved`).

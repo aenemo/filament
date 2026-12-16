@@ -37,7 +37,7 @@ export function personBlocksOf(t) {
  *   head: { fromTurn: number, toTurn: number, kind: string } | null,
  *   overLine: boolean, needsCompaction: boolean, thinking: number | null,
  *   window: number, usable: number, notes: string[] }} ComposeReport
- * @typedef {{ at: number, turnId: number, n: number, opening?: any, said?: any }} Opening
+ * @typedef {{ at: number, turnId: number, n: number, opening?: any, said?: any, joined?: boolean }} Opening
  * @typedef {{ body: any, report: ComposeReport, places: number[], openings: Opening[], shownResults?: Set<any>, hiddenThinking?: Map<number, { count: number, first: number }> }} Composition
  *   `places`: the turn each of the body's messages ahead of the new one is from, in their order.
  */
@@ -191,10 +191,13 @@ export async function compose(args) {
       });
     });
   };
+  // Answering a pause continues its tool rounds, including after a restart.
+  let continuing = inWindow.length;
+  if (args.answers) while (continuing && asked[continuing - 1]) continuing--;
   /** One turn rendered under a kind, with the per-turn result policy applied to raw. @param {number} i @param {string} kind */
   const renderOne = (i, kind) => {
     const t = inWindow[i];
-    let r = renderTurn(asked[i] && kind !== "raw" ? withoutNote(t) : t, kind, view);
+    let r = renderTurn(asked[i] && kind !== "raw" ? withoutNote(t) : t, kind, i >= continuing && kind === "raw" ? { ...view, keepThinking: true } : view);
     // A raw asking turn whose trajectory cannot go raw folds as any other shape does: without the note.
     if (asked[i] && kind === "raw" && r.kind !== "raw") r = { ...renderTurn(withoutNote(t), "fold", view), ...(r.fallback ? { fallback: r.fallback } : {}) };
     let msgs = r.messages;
@@ -279,7 +282,7 @@ export async function compose(args) {
       const t = inWindow[i];
       const original = r.stripped ? rawMessages(t) : null;
       // A joined answer starts at the assistant call that asked. Its user's answer is already in the tool result.
-      if (from && from < to) openings.push({ at: headMsgs.length + history.length, turnId: t.turnId, n: t.n });
+      if (from && from < to) openings.push({ at: headMsgs.length + history.length, turnId: t.turnId, n: t.n, joined: true });
       for (let j = from; j < to; j++) {
         const m = r.messages[j];
         if (original && m.role === "assistant") {

@@ -59,7 +59,7 @@
  *   work as the archive keeps it — the two together the request that failed —, the try's last finished round, after
  *   which the turn's own rounds are numbered, what the try held of its own (`kept`), which the turn starts from, and
  *   whether this send made room in the earlier turns (`moved`)
- * @property {{ messages: any[], fresh: boolean }} [resumeAhead]  a session turn that answers the loop's pause: every
+ * @property {{ messages: any[], fresh: boolean, joins: boolean }} [resumeAhead]  a session turn that answers the loop's pause: every
  *   message ahead of the reply that asked, as this request's composition sends it — the asking turn sent raw joins its
  *   answer, as the composer joins the two (compose.js `assemble`), else the answer follows it as the turn's own message;
  *   `fresh` where a compaction was made since the pause, whose composition the resumed turn goes on from

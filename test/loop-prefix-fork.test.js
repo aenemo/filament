@@ -5,7 +5,7 @@ import { Archive } from "../src/services/memory/archive.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+import { callsOn, invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
 
 const thoughts = b => b.messages.flatMap((m, i) => m.content?.some?.(v => v.type === "thinking") ? [i] : []);
 const rewrites = chat => chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites || [];
@@ -54,6 +54,121 @@ test("fork and rewind split a joined " + kind + " answer" + (prior ? " after a t
     assert.deepEqual([check.changes[0]?.at, check.changes[0]?.event], [changed, event]);
     assert.ok(check.changes.every(c => c.event === event));
     assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [[event, 1, changed]]);
+    await next(chat, id);
+    assert.deepEqual(rewrites(chat), []);
+  }
+}));
+
+test("a line fork restores the signed question that the live line replaced with its note", () => wireChat({
+  strict: true,
+  answer: (body, n) => signed(body, n === 1 ? use("ask", "ask", { question: "Continue?" }) : text()),
+}, async chat => {
+  await chat.send("ask");
+  const answered = await chat.send("yes");
+  const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+  assert.equal(back.status, 200);
+  const line = chat.archive.getTurns(chat.id).find(t => t.meta?.rewound)?.meta.rewound.line;
+  await chat.send("replacement");
+  await chat.send("more");
+  await chat.restart();
+  const r = await chat.app.api(chat.api + "/lines/" + encodeURIComponent(line) + "/fork", { method: "POST", body: {} });
+  assert.equal(r.status, 200);
+  const child = (await r.json()).id;
+  const sent = await next(chat, child);
+  assert.deepEqual(thoughts(sent), [1]);
+  assert.deepEqual(plain(sent.messages[1]), plain(answered.messages[1]));
+  assert.equal(invalidAt(sent), -1);
+  assert.deepEqual(rewrites(chat), []);
+  await next(chat, child);
+  assert.deepEqual(rewrites(chat), []);
+}));
+
+test("reopening an answer after a prefix edit retires the old signature once", () => wireChat({
+  strict: true,
+  answer: (body, n) => signed(body, n === 1 ? use("ask", "ask", { question: "Continue?" }) : text()),
+}, async chat => {
+  await chat.send("ask");
+  await chat.send("yes");
+  const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+  assert.equal(back.status, 200);
+  const line = chat.archive.getTurns(chat.id).find(t => t.meta?.rewound)?.meta.rewound.line;
+  await chat.send("replacement");
+  await chat.send("new tools", { settingsPatch: { loop: { tools: { bash: false } } }, sendAsIs: true });
+  const r = await chat.app.api(chat.api + "/lines/" + encodeURIComponent(line) + "/fork", { method: "POST", body: {} });
+  assert.equal(r.status, 200);
+  const child = (await r.json()).id;
+  const sent = await next(chat, child);
+  assert.deepEqual(thoughts(sent), []);
+  assert.equal(invalidAt(sent), -1);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [["fork", 1, "messages.1"]]);
+  await next(chat, child);
+  assert.deepEqual(rewrites(chat), []);
+}));
+
+test("a fold at the asking turn leaves the answer outside a fork of the question", () => wireChat({
+  strict: true,
+  answer: (body, n) => signed(body, n === 1 ? use("ask", "ask", { question: "Continue?" }) : text()),
+}, async chat => {
+  await chat.send("ask");
+  chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: "Earlier work", kind: "manual", method: "fold", window: "harness" });
+  const answered = await chat.send("answer only on this line", { sendAsIs: true });
+  const at = answered.messages.findIndex(m => JSON.stringify(m).includes("answer only on this line"));
+  assert.ok(at > 0);
+  const child = await fork(chat, 1);
+  assert.equal(chat.archive.lastPrompt(child, "harness").messages.length, at);
+  const sent = await next(chat, child);
+  assert.ok(!JSON.stringify(sent.messages).includes("answer only on this line"));
+  assert.deepEqual(rewrites(chat), []);
+  await next(chat, child);
+  assert.deepEqual(rewrites(chat), []);
+}));
+
+for (const keep of [true, false]) test("a restart at a question keeps the asking round intact with keepInHistory " + keep, () => wireChat({
+  strict: true,
+  settings: { model: { thinking: { keepInHistory: keep } } },
+  answer: (body, n) => signed(body, n === 1 ? use("first") : n === 2 ? use("ask", "ask", { question: "Continue?" }) : text()),
+}, async chat => {
+  const asking = await chat.send("check");
+  assert.equal(chat.archive.getChain(chat.id).meta.paused?.kind, "ask");
+  await chat.restart();
+  const sent = await chat.send("yes");
+  assert.deepEqual(sent.messages.slice(0, asking.messages.length).map(plain), asking.messages.map(plain));
+  assert.deepEqual(thoughts(sent), [1, 3]);
+  assert.deepEqual(rewrites(chat), []);
+  const after = await chat.send("go on");
+  assert.deepEqual(thoughts(after), keep ? [1, 3] : []);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), keep ? [] : [["thinking off", 2]]);
+}));
+
+for (const api of ["openai", "responses"])
+test("a joined question has the right request positions after translation to " + api, () => wireChat({
+  strict: true,
+  configure(cfg) { Object.assign(cfg.upstreams[0], { type: "openai", wireApi: api === "responses" ? "responses" : "chat-completions" }); },
+  translated(body, n) {
+    if (n > 2) return;
+    return callsOn(body, n === 1 ? [use("one"), use("two")] : [use("ask", "ask", { question: "Continue?" })]);
+  },
+}, async chat => {
+  await chat.send("check");
+  assert.equal(chat.archive.getChain(chat.id).meta.paused?.kind, "ask");
+  const answered = await chat.send("yes");
+  const sent = answered.input || answered.messages;
+  const at = sent.findIndex(m => m.call_id === "ask" || m.tool_calls?.[0].id === "ask");
+  assert.ok(at > 2);
+  const child = await fork(chat, 1);
+  const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+  assert.equal(back.status, 200);
+  await chat.restart();
+  for (const [id, event] of [[child, "fork"], [chat.id, "rewind"]]) {
+    const body = await next(chat, id);
+    const entries = body.input || body.messages;
+    assert.deepEqual(entries.slice(0, at), sent.slice(0, at));
+    const address = (api === "responses" ? "input." : "messages.") + at;
+    const check = ticks(chat).at(-1).promptChecks[0];
+    const changed = [[event, address]];
+    if (event === "rewind") changed.push([event, (api === "responses" ? "input." : "messages.") + (at + 1)]);
+    assert.deepEqual(check.changes.map(c => [c.event, c.at]), changed);
+    assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [[event, 0, address]]);
     await next(chat, id);
     assert.deepEqual(rewrites(chat), []);
   }

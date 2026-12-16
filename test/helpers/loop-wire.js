@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp, anthropicReply } from "./app.js";
+import { chatToResponse } from "../../src/core/wire/responses.js";
+import { startApp, anthropicReply, openaiReply } from "./app.js";
 import { countedUpstream } from "./counted-upstream.js";
 import { removeDirs } from "./wait.js";
 
@@ -25,11 +26,18 @@ export const signed = (body, ...blocks) =>
 export const invalidAt = body =>
   body.messages.findIndex((m, i) => m.role === "assistant" && Array.isArray(m.content) && m.content.some(b => b.type === "thinking" && b.signature !== signature(body, i)));
 
+/** Tool calls in the format of a translated request. */
+export function callsOn(body, blocks) {
+  const toolCalls = blocks.map(b => ({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input) } }));
+  const chat = openaiReply("", { model: body.model, finish: "tool_calls", toolCalls });
+  return body.input ? { json: chatToResponse(chat.json, body, { id: "resp_test", created: 1700000000 }) } : chat;
+}
+
 /** A real session with a local scripted provider. Only calls with tools are rounds of the loop or a fork of it.
- * @param {{ answer?: (body: any, n: number, headers: any) => any, configure?: (cfg: any) => void, settings?: any, model?: string, strict?: boolean }} opts
+ * @param {{ answer?: (body: any, n: number, headers: any) => any, translated?: (body: any, n: number) => any, configure?: (cfg: any) => void, settings?: any, model?: string, strict?: boolean }} opts
  * @param {(chat: { rounds: any[], app: Awaited<ReturnType<typeof startApp>>, root: string, archive: any, send: (content: any, extra?: any) => Promise<any>, id: string, api: string, restart: () => Promise<void> }) => Promise<void>} run
  */
-export async function wireChat({ answer = body => signed(body, text()), configure, settings, model = "brain-model", strict = false }, run) {
+export async function wireChat({ answer = body => signed(body, text()), translated, configure, settings, model = "brain-model", strict = false }, run) {
   const root = mkdtempSync(join(tmpdir(), "filament-wire-"));
   writeFileSync(join(root, "a.txt"), "alpha");
   /** @type {any[]} */
@@ -38,7 +46,10 @@ export async function wireChat({ answer = body => signed(body, text()), configur
   const invalid = [];
   const up = await countedUpstream(async call => {
     if (call.kind !== "anthropic") {
-      if (["openai", "responses"].includes(call.kind) && call.body?.tools?.length) rounds.push(call.body);
+      if (["openai", "responses"].includes(call.kind) && call.body?.tools?.length) {
+        const n = rounds.push(call.body);
+        return translated?.(call.body, n);
+      }
       return;
     }
     if (!call.body?.tools?.length) return reply([text("A title")]);

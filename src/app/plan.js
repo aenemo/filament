@@ -100,6 +100,7 @@ export function plan(
     responsesBody = null,
     cacheBefore = Infinity,
     previousTurn = -1,
+    trackPositions = false,
   },
 ) {
   const upstream = findUpstream(cfgX, candidate.upstream);
@@ -120,6 +121,8 @@ export function plan(
     return { error: `upstream "${upstream.id}" (${upstream.type}) does not speak ${upstreamFormat}` };
   let translated = null,
     working = body;
+  // A tool round can add several entries in either translation.
+  let positions = trackPositions && upstreamFormat !== format && format === "anthropic" ? /** @type {number[]} */ ([]) : undefined;
   if (upstreamFormat !== format) {
     if (rules.translate?.mode === "never")
       return {
@@ -130,7 +133,7 @@ export function plan(
         ? // An OpenAI client that sends no max_tokens asks for all the model can write: the most it can, in its window.
           openaiToAnthropicRequest(body, { defaultMaxTokens: callRoom(cfgX, requested.base, estimateBodyTokens(body, "request")) })
         : anthropicToOpenaiRequest(body, {
-            maxTokensField: maxTokensFieldOf(rules, upstream),
+            positions, maxTokensField: maxTokensFieldOf(rules, upstream),
             includeUsage: rules.params?.openaiIncludeUsage !== false,
           });
     working = translated.body;
@@ -162,7 +165,9 @@ export function plan(
     // A call's input as the model writes it, where the server must be asked for it (Z.ai's `tool_stream`).
     if (openaiStyle && wireApi !== "responses") applyToolStream(shaped.body, upstreamBaseUrl(upstream), shaped.changes);
     if (wireApi === "responses") {
-      shaped.body = chatToResponsesRequest(shaped.body);
+      const input = positions && [];
+      shaped.body = chatToResponsesRequest(shaped.body, input);
+      if (input) positions = positions?.map(i => input[i]);
       // The Responses shape carries only the fields it maps: fast mode's own fields are set again on it.
       if (shaped.fast && caps.fast.params) applyFastParams(shaped.body, caps.fast.params, "the model's row", []);
       const why =
@@ -197,6 +202,7 @@ export function plan(
     url: upstreamEndpoint(upstream, upstreamFormat, { wire: wireApi }),
     upstreamFormat,
     translated: !!translated,
+    ...(positions && { positions }),
     wireApi,
     passthrough,
     caps,

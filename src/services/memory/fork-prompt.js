@@ -1,7 +1,7 @@
 // @ts-check
 // Each cut records [turn, draft position, wire position, joined answer?]. A join starts with the call that asked.
-/** @param {any} parent @param {Map<number, number>} turns @param {Map<number, number>} compactions */
-export function forkPrompt(parent, turns, compactions) {
+/** @param {any} parent @param {Map<number, number>} turns @param {Map<number, number>} compactions @param {boolean} [line] */
+export function forkPrompt(parent, turns, compactions, line = false) {
   if (!parent?.scope || !Array.isArray(parent.messages) || !parent.messages.every(Array.isArray) ||
       !Array.isArray(parent.tools?.blocks) || !Array.isArray(parent.system?.blocks)) return null;
   const { scope } = parent;
@@ -25,11 +25,22 @@ export function forkPrompt(parent, turns, compactions) {
     }
     cuts.push([id, ...start.slice(1)]);
   }
+  // The live line shows the note instead of the question. The old line resumes just before that reply.
+  const restored = line && parent.answerNotes?.find(n => turns.has(n.answer) && turns.has(n.ask));
+  const rejoined = restored && cuts.at(-1)?.[0] === turns.get(restored.ask) && restored.at < end;
+  if (rejoined) {
+    end = restored.at;
+    draftEnd = restored.draft;
+    splitAt = undefined;
+  }
   const [turn, turnUser, sentUser] = cuts.at(-1) ?? [null, -1, -1];
   const prompt = {
     ...parent, head, cuts, splitAt, inherited: true, beforeSummary: !!parent.head && !compactions.has(parent.head), messages: parent.messages.slice(0, end),
+    ...(rejoined && !restored.bound && { unverifiedAnswer: true }),
     scope: { ...scope, head, turn, turnUser, sentUser },
   };
+  if (parent.answerNotes) prompt.answerNotes = parent.answerNotes.flatMap(n =>
+    n.at < end && turns.has(n.ask) && turns.has(n.answer) ? [{ ...n, ask: turns.get(n.ask), answer: turns.get(n.answer) }] : []);
   if (parent.omitted) prompt.omitted = parent.omitted.filter(o => o.at < (parent.wire === "anthropic" ? end : draftEnd));
   if (parent.gaps) prompt.gaps = parent.gaps.filter(g => g.at < draftEnd);
   if (parent.media) prompt.media = parent.media.filter(([i]) => i < draftEnd);

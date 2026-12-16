@@ -341,7 +341,7 @@ function openaiPart(b, notes, origin) {
   return null;
 }
 
-export function anthropicToOpenaiRequest(src, { maxTokensField = "max_tokens", includeUsage = true } = {}) {
+export function anthropicToOpenaiRequest(src, { maxTokensField = "max_tokens", includeUsage = true, positions = /** @type {number[] | undefined} */ (undefined) } = {}) {
   const notes = [];
   const out = { model: src.model, messages: /** @type {any[]} */ ([]) };
   /** Each call's tool by its id: a result's images are named by the call that showed them. */
@@ -355,6 +355,7 @@ export function anthropicToOpenaiRequest(src, { maxTokensField = "max_tokens", i
   if (sys) out.messages.push({ role: "system", content: sys });
   let marks = 0;
   for (const m of src.messages || []) {
+    positions?.push(out.messages.length);
     if (!m) continue;
     if (m.role === "system") {
       const t = textOfParts(m.content);
@@ -423,6 +424,7 @@ export function anthropicToOpenaiRequest(src, { maxTokensField = "max_tokens", i
       out.messages.push({ role: "user", content: onlyText ? parts.map((p) => p.text).join("") : parts });
     }
   }
+  positions?.push(out.messages.length);
   if (marks) notes.push(`${marks} effort mark${marks === 1 ? "" : "s"} left out: OpenAI format sends the level on the request alone`);
   if (Array.isArray(src.tools) && src.tools.length) {
     const custom = src.tools.filter((t) => t && t.name && (t.input_schema || !t.type || t.type === "custom"));

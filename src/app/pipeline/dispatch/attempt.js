@@ -152,6 +152,7 @@ export function createAttempt(
         wire: wireNow,
         cacheBefore: ctx.inspectPrompt?.cacheBefore,
         previousTurn: ctx.inspectPrompt?.previousTurn,
+        trackPositions: !!ctx.inspectPrompt,
         responsesBody: pre?.responsesBody || null,
       });
     let p = planned(body);
@@ -323,7 +324,7 @@ export function createAttempt(
         bodyString,
         body: shaped.body,
         inspectPrompt: ctx.inspectPrompt ? (payload, json, wire) =>
-          ctx.inspectPrompt?.(rec, payload, wire || (p.wireApi === "responses" ? "responses" : p.upstreamFormat), json) : undefined,
+          ctx.inspectPrompt?.(rec, payload, wire || (p.wireApi === "responses" ? "responses" : p.upstreamFormat), json, p.positions) : undefined,
         modelId: shaped.body.model,
         format: p.upstreamFormat,
         signal: ctx.client.abort.signal,

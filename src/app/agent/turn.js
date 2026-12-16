@@ -288,7 +288,7 @@ const TURN_META = Object.freeze(["hooksStarted", "hooksSaid", "mcpSeen", "moves"
  *   what the composed body's blocks weigh (`createBlockWeights`), which the turn's estimate and the loop weigh them by
  * @property {{ from: string, text: string } | null} [handover]  a session's own turn as it moved to the loop from a coding
  *   agent: what stands, said with its first request (sessions/reattach.js `handoverFor`)
- * @property {{ messages: any[], fresh: boolean } | null} [resumeAhead]  a session's own turn that answers the loop's
+ * @property {{ messages: any[], fresh: boolean, joins: boolean } | null} [resumeAhead]  a session's own turn that answers the loop's
  *   pause: every message ahead of the reply that asked, as the composition sends it, and whether the chat was compacted
  *   since the pause (pipeline/context.js `resumeAhead`)
  * @property {{ messages: any[], work: any[], round: number, kept?: import("./loop.js").TurnKept | null, moved?: boolean } | null} [goesOn]
@@ -1796,7 +1796,7 @@ export function createAgentLoopTurn(deps) {
       expected: !!(native && chainMeta.loopPrefix),
       window: memState?.sit?.composed ? "harness" : memState?.sit?.window,
       scope: native ? {
-        turn: memState?.prep?.turn, ...(resume && { joined: true }),
+        turn: memState?.prep?.turn, ...(resume && { joined: parked && !resumeAhead?.fresh ? true : resumeAhead?.joins ?? true }),
         head: compactionHead, project: chainMeta.projectChange ?? chainMeta.openingOrigin ?? null, rewound: rewound.length,
         rewind: rewound.reduce((last, row) => Math.max(last, row.at), 0),
         keep: doc?.model?.thinking?.keepInHistory === true,

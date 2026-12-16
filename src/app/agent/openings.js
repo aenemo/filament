@@ -176,7 +176,7 @@ export function openingsOf(archive, chain, c, continued, missing = []) {
     allow: /** @type {Set<string> | null} */ (new Set()),
     restored: false,
     said: 0,
-    positions: owners.map(({ turnId, at, n }) => [turnId, at, n]),
+    positions: owners.map(({ turnId, at, n, joined }) => [turnId, at, n, Number(!!joined)]),
     shownResults: c.shownResults,
     hiddenThinking: c.hiddenThinking,
     folded(i) {

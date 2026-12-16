@@ -645,10 +645,11 @@ const responsesPart = (p) => {
 };
 
 // Chat Completions request -> Responses request
-export function chatToResponsesRequest(chat) {
+export function chatToResponsesRequest(chat, positions = /** @type {number[] | undefined} */ (undefined)) {
   const out = { model: chat.model, input: /** @type {any[]} */ ([]), store: false };
   const sys = [];
   for (const m of chat.messages || []) {
+    positions?.push(out.input.length);
     if (m.role === "system" || m.role === "developer") {
       const t = contentText(m.content);
       if (t) sys.push(t);
@@ -690,6 +691,7 @@ export function chatToResponsesRequest(chat) {
     const parts = (Array.isArray(m.content) ? m.content : []).map(responsesPart).filter(Boolean);
     out.input.push({ role: "user", content: parts.length ? parts : [{ type: "input_text", text: "" }] });
   }
+  positions?.push(out.input.length);
   if (sys.length) out.instructions = sys.join("\n\n");
   if (chat.stream === true) out.stream = true;
   const max = chat.max_completion_tokens ?? chat.max_tokens;

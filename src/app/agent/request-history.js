@@ -198,12 +198,25 @@ function firstMessageChange(was, now, restored, prefix) {
 
 // Removing the answer restores the pause's note one message before the next user turn.
 function splitAnswer(was, now) {
-  if (!was || was.wire !== "anthropic" || now.wire !== was.wire || was.head !== now.head) return;
-  if (was.splitAt != null) return { event: "fork", at: was.splitAt };
-  if (!was.scope || !now.scope || (was.scope.rewound === now.scope.rewound && was.scope.rewind === now.scope.rewind)) return;
+  if (!was || now.wire !== was.wire || was.head !== now.head) return;
+  if (!was.scope || !now.scope) return;
   const kept = new Set(now.cuts?.map(c => c[0]));
-  const cut = was.cuts?.find(([id, , , joined], i) => joined && !kept.has(id) && kept.has(was.cuts[i - 1]?.[0]));
-  if (cut) return { event: "rewind", at: cut[2] };
+  const notes = (was.answerNotes || []).filter(n => kept.has(n.ask));
+  const rewound = was.scope.rewound !== now.scope.rewound || was.scope.rewind !== now.scope.rewind;
+  const index = rewound ? was.cuts?.findIndex(([id, , , joined], i) => joined && !kept.has(id) && kept.has(was.cuts[i - 1]?.[0])) : -1;
+  if (index > 0) {
+    const [answer, draft, at] = was.cuts[index];
+    notes.push({ ask: was.cuts[index - 1][0], answer, draft, at, bound: was.messages[at]?.some(reasoning) === true });
+  }
+  // A reopened answer is still bound only while its entire signed prefix survives.
+  if (notes.length) {
+    const prefix = was.model === now.model && was.provider === now.provider &&
+      first(was.system.blocks, now.system.blocks) === -1 && first(was.tools.blocks, now.tools.blocks) === -1;
+    const edge = prefix ? was.messages.findIndex((m, i) => !now.messages[i] || first(m, now.messages[i]) !== -1) : 0;
+    now.answerNotes = notes.map(n => n.bound && edge >= 0 && edge < n.at ? { ...n, bound: false } : n);
+  }
+  if (was.splitAt != null) return { event: "fork", at: was.splitAt };
+  if (index > 0) return { event: "rewind", at: was.cuts[index][2] };
 }
 
 // Compare the effective rules at the destination. Never retain patterns, model lists or overrides.
@@ -377,7 +390,7 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
   return off;
 }
 
-/** @typedef {((rec: any, body: any, wire: string, json: string) => void) & {
+/** @typedef {((rec: any, body: any, wire: string, json: string, translated?: number[]) => void) & {
  *   protect?: (body: any, json: string, effortAfter?: number[], canReplan?: boolean) => any,
  *   cacheBefore?: number, previousTurn?: number,
  *   expanded?: (indexOf: (at: number) => number, messages: any[]) => void,
@@ -509,8 +522,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       let expanded = i => i;
       /** @type {number[] | undefined} */
       let effortAfter;
-      const sentIndex = i => pastEffort(expanded(i), effortAfter);
-      const original = i => originalIndex(i, sentIndex);
+      const anthropicIndex = i => pastEffort(expanded(i), effortAfter);
+      const draftIndex = i => originalIndex(i, anthropicIndex);
       const prior = previous?.scope;
       const resultsChanged = scope && prior?.results && scope.results !== prior.results;
       const superseded = prior && scope && (prior.rewind !== scope.rewind || prior.rewound !== scope.rewound)
@@ -521,7 +534,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           if (resultsChanged || results?.has(b[j])) return "results";
           if (superseded?.has(a[j])) return "rewind";
         }
-        if (viewChanged && j > 0 && folded?.(original(i))) return "view";
+        if (viewChanged && j > 0 && folded?.(draftIndex(i))) return "view";
         return undefined;
       };
       let prepareMs = 0;
@@ -532,7 +545,9 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       /** @type {Change | undefined} */
       let insertion;
       /** @type {InspectPrompt} */
-      const inspect = (rec, body, wire, json) => {
+      const inspect = (rec, body, wire, json, translated) => {
+        const sentIndex = translated ? i => translated[expanded(i)] ?? expanded(i) : anthropicIndex;
+        const original = translated ? i => originalIndex(i, sentIndex) : draftIndex;
         if (mine !== generation) return;
         const start = performance.now();
         pending = null;
@@ -543,10 +558,10 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           if (scope?.turn && turnUser >= 0) {
             const start = scope.joined ? turnUser + 1 : turnUser;
             const starts = positions.filter(([turn, at]) => turn !== scope.turn && at < start);
-            starts.push([scope.turn, start]);
-            now.cuts = starts.map(([turn, at]) => {
+            starts.push([scope.turn, start, 0, Number(!!scope.joined)]);
+            now.cuts = starts.map(([turn, at, , joined]) => {
               const cut = [turn, at, sentIndex(at)];
-              if (draft.messages[at]?.role === "assistant") cut.push(1);
+              if (joined) cut.push(1);
               return cut;
             });
           }
@@ -615,18 +630,18 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const cause = continued && prefix ? "worker" :
             (a && b && presentation(from, a, b, first(a, b))) || ruleEntries(previous, { rules, effortAfter })?.(from);
           if (cause) dropped = new Map(dropped);
-          const left = unbindThinking(messages, from, cause ? i => dropped.set(original(i), cause) : undefined);
+          const left = unbindThinking(messages, from, cause ? i => dropped.set(draftIndex(i), cause) : undefined);
           if (left && from >= previous.messages.length)
             insertion = { at: "messages." + from, after: kindOf(b[0]), event: cause };
           if (left || restored.length) {
             const priorCommit = commit;
             commit = () => {
               priorCommit?.();
-              for (const i of restored) unbindAt(draft.messages, original(i), (_, keys) => {
-                removed.set(original(i), { keys });
+              for (const i of restored) unbindAt(draft.messages, draftIndex(i), (_, keys) => {
+                removed.set(draftIndex(i), { keys });
               });
               if (left) {
-                const at = from ? original(from - 1) + 1 : 0;
+                const at = from ? draftIndex(from - 1) + 1 : 0;
                 const event = prefixEvent || edits.get(at) || cause || "unexplained";
                 omit(draft.messages, at, event);
                 const row = rewrites.get(event);
@@ -680,8 +695,9 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         }
         // The answer starts at the accepted request's length. Only later messages lack a verified request.
         if (!firstAccepted && previous?.wire === "anthropic" && scope && Number.isFinite(turnUser) && from > 0) {
+          const through = previous.messages.length - Number(!!previous.unverifiedAnswer);
           for (let i = 0; i < Math.min(turnUser, from); i++) {
-            if ((draft.messages[i]?.content?.some?.(boundThought) || (previous.inherited && hiddenThinking?.has(i))) && pastEffort(expanded(i), previous.effortAfter) > previous.messages.length) {
+            if ((draft.messages[i]?.content?.some?.(boundThought) || (previous.inherited && hiddenThinking?.has(i))) && pastEffort(expanded(i), previous.effortAfter) > through) {
               from = i;
               event = previous.inherited ? "fork" : "history missing";
               break;
@@ -729,7 +745,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       }
       const split = pending.split;
       if (split) {
-        const at = "messages." + split.at;
+        const at = (pending.now.wire === "responses" ? "input." : "messages.") + split.at;
         const first = pending.changes.find(c => c.event === split.event && (c.at === at || c.at.startsWith(at + ".")));
         if (first) rewrites.set(split.event, { event: split.event, removed: previous.messages[split.at].filter(reasoning).length,
           changed: first.at, from: pending.original(split.at) });
