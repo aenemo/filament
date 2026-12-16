@@ -60,6 +60,21 @@ test("fork and rewind split a joined " + kind + " answer" + (prior ? " after a t
   }
 }));
 
+for (const wire of ["anthropic", "openai", "responses"]) test(wire + " fork keeps the question's omission but drops the answer's", () => {
+  const at = wire === "anthropic" ? 4 : 2;
+  const parent = {
+    head: 0, wire, tools: { blocks: [] }, system: { blocks: [] }, scope: { turn: 2 },
+    messages: Array.from({ length: 6 }, () => []), cuts: [[1, 0, 0, 0], [2, 2, 4, 1]],
+    omitted: [{ at }, { at: at + 1 }], gaps: [{ at: 2 }, { at: 3 }], media: [[2, "ask"], [3, "answer"]],
+  };
+  const forked = forkPrompt(parent, new Map([[1, 10]]), new Map());
+  assert.equal(forked.splitAt, 4);
+  assert.equal(forked.messages.length, 5);
+  assert.deepEqual(forked.omitted, [{ at }]);
+  assert.deepEqual(forked.gaps, [{ at: 2 }]);
+  assert.deepEqual(forked.media, [[2, "ask"]]);
+});
+
 test("a fork requires a recorded join flag on every cut", () => {
   const parent = {
     head: 0, wire: "anthropic", tools: { blocks: [] }, system: { blocks: [] },
