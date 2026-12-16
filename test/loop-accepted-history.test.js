@@ -72,7 +72,11 @@ test("a compaction while a question waits retires reasoning from the reply that 
   const resumed = await chat.send("first", { sendAsIs: true });
   assert.deepEqual(thoughts(resumed), []);
   assert.ok(rewrites(chat).some(r => r.event === "compaction" && r.removed > 0));
-  assert.ok(chat.archive.lastPrompt(chat.id, "harness").omitted.length >= 2);
+  const ask = resumed.messages.findIndex(m => m.content?.some?.(b => b.type === "tool_use" && b.name === "ask"));
+  assert.ok(ask >= 0);
+  const pin = chat.archive.lastPrompt(chat.id, "harness");
+  assert.deepEqual(pin.omitted.map(o => o.at), [ask], "only the question remains after the read was summarized");
+  assert.equal(pin.omitted[0].keys.length, 1);
   assert.equal(invalidAt(await chat.send("continue")), -1);
 }));
 

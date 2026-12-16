@@ -4038,6 +4038,7 @@ export function rewriteWords(e) {
       "history missing": "Filament couldn’t verify which reasoning blocks the previous request kept",
       media: "An attachment changed" + (part ? " in " + part : ""), "project move": "The chat moved to another project",
       compaction: "The conversation was compacted", "undo compaction": "The previous conversation was restored",
+      fork: "This fork includes earlier messages outside the original chat’s last request",
       cleared: "Older tool results were cleared", rounds: "Older rounds were compacted",
     }[e.event];
     line = (reason || "The request changed") + "." + (e.removed ? " Left out " + blocks + "." : "");

@@ -24,6 +24,65 @@ async function next(chat, id) {
   return chat.rounds[start];
 }
 
+test("a reopened line reports only the reasoning beyond the inherited request", () => wireChat({
+  strict: true, answer: exchange,
+}, async chat => {
+  for (const name of ["one", "two", "three"]) await chat.send(name);
+  const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+  assert.equal(back.status, 200);
+  await chat.send("replacement");
+  const line = chat.archive.getTurns(chat.id).find(t => t.meta?.rewound)?.meta.rewound.line;
+  const r = await chat.app.api(chat.api + "/lines/" + encodeURIComponent(line) + "/fork", { method: "POST", body: {} });
+  assert.equal(r.status, 200);
+  const child = (await r.json()).id;
+  const body = await next(chat, child);
+  assert.deepEqual(thoughts(body), [1]);
+  assert.equal(body.messages.length, 13);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [["fork", 2, "messages.5"]]);
+  assert.ok(body.messages[4].content.some(b => b.cache_control));
+  assert.deepEqual(thoughts(await next(chat, child)), [1, 13]);
+  assert.deepEqual(rewrites(chat), []);
+}));
+
+for (const earlier of [false, true]) test("forking before the latest summary explains the fork" + (earlier ? " with an earlier summary" : ""), () => wireChat({
+  strict: true, answer: exchange,
+}, async chat => {
+  const { archive, id } = chat;
+  const compact = toTurn => archive.addCompaction(id, { fromTurn: 1, toTurn, summaryText: "Summary through " + toTurn, kind: "autofit", method: "summary", window: "harness" });
+  await chat.send("one");
+  if (earlier) compact(1);
+  await chat.send("two");
+  await chat.send("three");
+  compact(3);
+  await chat.send("four");
+  const child = await fork(chat, 2);
+  const body = await next(chat, child);
+  assert.deepEqual(thoughts(body), []);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), [["fork", earlier ? 1 : 2]]);
+  const check = ticks(chat).at(-2).promptChecks[0];
+  assert.equal(check.changes[0].event, "fork");
+  assert.match(rewrites(chat)[0].changed, /^messages\.0/);
+  await next(chat, child);
+  assert.deepEqual(rewrites(chat), []);
+}));
+
+test("accepted omissions end at a fork cut and leave with compacted messages", () => wireChat({
+  strict: true, answer: exchange,
+}, async chat => {
+  const { archive, id } = chat;
+  const count = chain => archive.lastPrompt(chain, "harness").omitted?.length ?? 0;
+  await chat.send("one");
+  await chat.send("two");
+  await chat.send("disable tool", { settingsPatch: { loop: { tools: { bash: false } } }, sendAsIs: true });
+  assert.equal(count(id), 2);
+  const child = await fork(chat, 1);
+  assert.equal(count(child), 1);
+  archive.addCompaction(id, { fromTurn: 1, toTurn: 3, summaryText: "Earlier work", kind: "autofit", method: "summary", window: "harness" });
+  await chat.send("new work");
+  assert.equal(count(id), 0);
+  assert.equal(count(child), 1);
+}));
+
 for (const at of [2, 3]) test("a fork of an upgraded chat keeps valid signatures through turn " + at, () => wireChat({ answer: exchange }, async chat => {
   const { archive, id } = chat;
   await chat.send("first");

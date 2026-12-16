@@ -25,9 +25,10 @@ export function forkPrompt(parent, turns, compactions, project) {
   }
   const [turn, turnUser, sentUser] = cuts.at(-1) ?? [null, -1, -1];
   const prompt = {
-    ...parent, head, cuts, messages: parent.messages.slice(0, end),
+    ...parent, head, cuts, inherited: true, beforeSummary: !!parent.head && !compactions.has(parent.head), messages: parent.messages.slice(0, end),
     scope: { ...scope, head, turn, turnUser, sentUser, project: scope.project === project ? null : scope.project },
   };
+  if (parent.omitted) prompt.omitted = parent.omitted.filter(o => o.at < (parent.wire === "anthropic" ? end : draftEnd));
   if (parent.gaps) prompt.gaps = parent.gaps.filter(g => g.at < draftEnd);
   if (parent.media) prompt.media = parent.media.filter(([i]) => i < draftEnd);
   if (parent.effortAfter) prompt.effortAfter = parent.effortAfter.filter((at, i) => at + i + 1 < end);

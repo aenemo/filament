@@ -193,7 +193,7 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, or
   /** @type {Change[]} */
   const changes = [];
   const route = was.wire !== now.wire || was.model !== now.model || was.provider !== now.provider ? "destination" : undefined;
-  const compact = now.head !== was.head ? now.head < was.head ? "undo compaction" : "compaction" : undefined;
+  const compact = now.head !== was.head ? was.beforeSummary ? "fork" : now.head < was.head ? "undo compaction" : "compaction" : undefined;
   const scope = was.scope && now.scope;
   const project = scope && was.scope.project !== scope.project ? "project move" : undefined;
   const rewind = scope && (was.scope.rewound !== scope.rewound || was.scope.rewind !== scope.rewind)
@@ -249,6 +249,32 @@ function substitutions(draft, sent, expanded) {
   return result;
 }
 
+// Carry an omission only as long as the accepted request still has its message.
+// A refusal also guards the same user request through a replacement of its reply.
+function omissions(was, now, removed, sentIndex) {
+  const translated = now.wire !== "anthropic";
+  const saved = new Map();
+  if (!translated && was?.wire === "anthropic") {
+    const same = i => was.messages[i] && now.messages[i] && first(was.messages[i], now.messages[i]) === -1;
+    for (const entry of was.omitted || []) {
+      const { at, rejected } = entry;
+      if (same(at) || (rejected && now.messages[at] && same(at - 1))) saved.set(at, entry);
+    }
+    for (let i = 0; i < Math.min(was.messages.length, now.messages.length); i++) {
+      const message = was.messages[i];
+      if (!now.messages[i].some(reasoning) && message.some(reasoning) && thinkingLeft(message, now.messages[i])) {
+        saved.set(i, { at: i, keys: message.filter(reasoning) });
+      }
+    }
+  }
+  for (const [i, entry] of removed) {
+    // A translation can merge or discard messages. Its omitted keys belong to the loop draft.
+    const at = translated ? i : sentIndex(i);
+    if (translated || (now.messages[at] && !now.messages[at].some(reasoning))) saved.set(at, { at, ...entry });
+  }
+  if (saved.size) now.omitted = [...saved.values()];
+}
+
 /** @typedef {((rec: any, body: any, wire: string, json: string) => void) & {
  *   protect?: (body: any, json: string, effortAfter?: number[]) => any,
  *   cacheBefore?: number, previousTurn?: number,
@@ -271,7 +297,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   let prefixEvent = "";
   let firstSend = true;
   let firstAccepted = false;
-  const removed = new Set();
+  const removed = new Map();
   const retired = new Map();
   const edits = new Map();
   const rewrites = new Map();
@@ -283,10 +309,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       previous = archive.lastPrompt(chain, window);
       if (previous && (!Array.isArray(previous.messages) || !previous.tools?.blocks || !previous.system?.blocks))
         throw new Error("Incomplete request fingerprint");
-      for (const key of previous?.omitted || []) if (typeof key === "string") removed.add(key);
     } catch {
       previous = null;
-      removed.clear();
       missed();
     }
     if (!previous && (expected || parent.promptCheckFailed)) prefixEvent = "history missing";
@@ -296,7 +320,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
     if (event === "rounds") foldedFrom = Math.min(from, foldedFrom);
     rewriteFrom = Math.min(rewriteFrom, from);
     const n = unbindThinking(messages, from, (i, keys) => {
-      for (const key of keys) removed.add(key);
+      removed.set(i, { keys, ...(event === "refusal" && { rejected: true }) });
       retired.set(i, event);
     });
     if (event !== "refusal" && (n || ["archive gap", "archive restored", "upgrade", "prefix missing", "history missing", "update", "settings"].includes(event))) {
@@ -332,7 +356,9 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       const checkThinking = !firstAccepted && previous?.wire === "anthropic" && scope && !scope.keep && turnUser > 0;
       if (firstSend) {
         firstSend = false;
-        if (removed.size && Array.isArray(draft.messages)) restoreOmissions(draft.messages, removed);
+        if (previous?.omitted?.length && Array.isArray(draft.messages)) {
+          restoreOmissions(draft.messages, new Set(previous.omitted.flatMap(o => o.keys)));
+        }
         const gaps = parent.historyGaps || [];
         const old = previous?.gaps || [];
         const same = g => other => other.turn === g.turn && other.part === g.part;
@@ -343,7 +369,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         }
         for (const g of gaps) if (!old.some(same(g))) edits.set(g.at, "archive gap");
         if (scope && previous?.scope && previous.scope.project !== scope.project) prefixEvent = "project move";
-        if (prefixEvent === "compaction" && scope && scope.head < previous?.head) prefixEvent = "undo compaction";
+        if (prefixEvent === "compaction" && previous?.beforeSummary) prefixEvent = "fork";
+        else if (prefixEvent === "compaction" && scope && scope.head < previous?.head) prefixEvent = "undo compaction";
       }
       if (prefixEvent && Array.isArray(draft.messages)) omit(draft.messages, 0, prefixEvent);
       for (const [i, event] of edits) if (event === "archive gap" || event === "archive restored") omit(draft.messages, i, event);
@@ -445,7 +472,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
             commit = () => {
               priorCommit?.();
               for (const i of restored) unbindAt(draft.messages, original(i), (_, keys) => {
-                for (const key of keys) removed.add(key);
+                removed.set(original(i), { keys });
               });
               if (left) {
                 const at = original(from);
@@ -484,6 +511,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         dropped = retired;
         const moved = previous && (previous.provider !== provider || previous.model !== model);
         let from = moved ? 0 : Infinity;
+        let event = moved ? "destination" : "media";
         media = converted || inspect.trimmed ? substitutions(draft, sent, expanded) : new Map();
         if (previous && (media.size || previous.media)) {
           const old = new Map(previous.media);
@@ -494,8 +522,17 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
             from = Math.min(from, at);
           }
         }
+        // A fork can have more history than its inherited request covers.
+        if (!firstAccepted && previous?.wire === "anthropic" && scope && Number.isFinite(turnUser) && from > 0) {
+          for (let i = 0; i < Math.min(turnUser, from); i++) {
+            if (draft.messages[i]?.content?.some?.(boundThought) && pastEffort(expanded(i), previous.effortAfter) >= previous.messages.length) {
+              from = i;
+              event = previous.inherited ? "fork" : "history missing";
+              break;
+            }
+          }
+        }
         if (from < Infinity && Array.isArray(sent.messages)) {
-          const event = moved ? "destination" : "media";
           const messages = sent.messages.slice();
           dropped = new Map(retired);
           if (unbindThinking(messages, expanded(from), i => dropped.set(originalIndex(i, expanded), event))) {
@@ -518,16 +555,9 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       generation++;
       firstAccepted = true;
       pending.commit?.();
-      // A compaction, a route change and the keep setting can all apply to the same omission.
-      if (previous?.wire === "anthropic") {
-        for (let i = 0; i < previous.messages.length; i++) {
-          for (const key of previous.messages[i]) {
-            if (reasoning(key) && !pending.now.messages[i]?.includes(key)) removed.add(key);
-          }
-        }
-      }
+      omissions(previous, pending.now, removed, pending.sentIndex);
+      removed.clear();
       previous = pending.now;
-      if (removed.size) previous.omitted = [...removed];
       retired.clear();
       edits.clear();
       for (const { event, at } of pending.changes) {
@@ -540,6 +570,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         if (previous.wire !== "anthropic") row.removed = 0;
         row.changed ??= ["archive gap", "archive restored", "media", "cleared", "rounds"].includes(row.event)
           ? "messages." + pending.sentIndex(row.from) : pending.check.changes.find(c => c.event === row.event)?.at;
+        if (row.event === "fork") row.changed ??= "messages." + pending.sentIndex(row.from);
       }
       foldedFrom = Infinity;
       rewriteFrom = Infinity;

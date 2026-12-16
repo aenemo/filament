@@ -9016,7 +9016,8 @@ Append `retry` to reset the decision without starting a compaction.
 input, tokens read and tokens written. Some coding agents supply no counts. A busy turn can still add requests.
 If the previous version kept no record of a chat’s tools and instructions, Filament writes them once on the
 next request. The chat and CLI explain this as an upgrade. A missing or unreadable saved copy has its own warning.
-
+A fork keeps the reasoning that still matches the original chat’s last request. If you open a rewound line
+or fork before a later summary, the chat and CLI say when the fork had to leave out earlier reasoning.
 
 When a provider rejects an earlier reasoning signature, the Filament loop makes at most one retry without the
 affected reasoning. The entry shows the first known change, where the refusal occurred and whether the retry
