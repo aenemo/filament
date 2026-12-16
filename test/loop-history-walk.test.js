@@ -23,15 +23,61 @@ function random(seed) {
 const original = ["new", "new", "same", "same", "wake", "wake", "restart", "card", "keep", "rewind-undo", "rewind",
   "compaction", "effort", "budget", "tools", "build", "move", "upgrade", "briefing", "overlay"];
 const extended = [...original, "fork", "connector", "global-briefing", "file", "memory-tools", "aside", "results", "reader", "parallel"];
+const deeper = [...extended, "rewind-fork", "fork-before", "held-edit", "held-connector"];
 const model = process.env.WALK_MODEL || "claude-fable-5-2";
 const fixture = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 const server = { name: "sample", command: process.versions.electron ? "node" : process.execPath, args: [fixture], load: "core" };
+
+const system = b => typeof b.system === "string" ? b.system : b.system.map(p => p.text).join("\n");
+const hasTool = (b, name) => b.tools.some(t => t.name === name);
+
+function explicit(body, patch) {
+  for (const [name, on] of Object.entries(patch?.loop?.tools || {}))
+    assert.equal(hasTool(body, name), on, "explicit tool " + name);
+  for (const { name, enabled } of patch?.plugins?.mcp || []) {
+    if (name === server.name) assert.equal(hasTool(body, "mcp__sample__echo"), enabled, "explicit core connector");
+    else assert.equal(hasTool(body, "mcp") && system(body).includes(name), enabled, "explicit on-demand connector");
+  }
+  if (patch?.memory?.briefing != null) {
+    const enabled = patch.memory.briefing;
+    // A chat whose system was already warm can carry its briefing with an earlier turn.
+    const briefing = 'filament-memory kind="briefing"';
+    const messages = enabled ? body.messages : body.messages.slice(-1);
+    const present = system(body).includes(briefing) || messages.some(m => m.content?.some?.(b => b.text?.includes(briefing)));
+    assert.equal(present, enabled, "explicit briefing choice");
+  }
+  if (patch?.model?.maxTokens) assert.equal(body.max_tokens, patch.model.maxTokens);
+}
+
+// Synthetic replies have unique text or tool ids. Their identity survives a fork, a restart and a change of index.
+function verify(body, record, turn, seen) {
+  const check = record.promptChecks?.[0];
+  const changed = check?.changes.find(c => c.at.startsWith("messages."));
+  if (changed) {
+    const at = Number(changed.at.split(".")[1]);
+    const prior = body.messages.findLastIndex((m, i) => i < at && m.role === "user");
+    if (prior >= 0) {
+      const marks = body.messages.flatMap((m, i) => m.content?.some?.(b => b.cache_control) ? [i] : []);
+      assert.ok(marks.includes(prior), "before " + changed.at + " (" + changed.event + ") expected " + prior + ", marked " + marks);
+    }
+  }
+  for (const m of body.messages) {
+    if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+    const key = m.content.find(b => b.type === "tool_use")?.id ?? m.content.find(b => b.type === "text")?.text;
+    if (!key) continue;
+    const signed = m.content.some(b => b.type === "thinking" && b.signature);
+    if (!signed && seen.has(key)) assert.ok(turn?.promptRewrites?.length || turn?.thinkingRefusals?.length, "silent reasoning removal for " + key + " " + JSON.stringify(check?.changes.map(c => [c.at, c.event])));
+    if (signed) seen.add(key);
+    else if (!record.forkFor) seen.delete(key);
+  }
+}
 
 function walk(seed, choices, script = /** @type {string[]} */ ([])) {
   const rand = random(seed);
   const pick = list => list[Math.floor(rand() * list.length)];
   let memory = true, globalBriefing = true, connector = true, tool = "", uses = 0;
   const mcp = choices.includes("connector") || script.includes("connector");
+  const extras = [];
   /** @type {string[]} */
   const trace = [];
   return wireChat({
@@ -40,10 +86,10 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
     settings: { model: { name: model, thinking: { keepInHistory: true } }, instructions: { files: ["AGENTS.md"], userFiles: [] } },
     configure: cfg => {
       cfg.memory.autopilot.tools = memory;
-      cfg.sessions = { ...cfg.sessions, defaults: { memory: { briefing: globalBriefing }, plugins: { mcp: mcp ? [server] : [] } } };
+      cfg.sessions = { ...cfg.sessions, defaults: { memory: { briefing: globalBriefing }, plugins: { mcp: [...(mcp ? [server] : []), ...extras] } } };
     },
-    answer: b => {
-      if (!tool) return signed(b, text("Answer " + b.messages.length));
+    answer: (b, n) => {
+      if (!tool) return signed(b, text("Answer " + n));
       const op = tool;
       tool = "";
       const id = "w" + seed + "u" + ++uses;
@@ -63,28 +109,45 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
     },
   }, async chat => {
     let id = chat.id, folder = chat.root;
+    // Give every project something to brief, even when the memory tools are turned off.
+    const seedRule = () => chat.archive.items.add({ projectId: chat.archive.getChain(id).project_id, kind: "rule", origin: "person", status: "confirmed", text: "Use parser mode when exporting." });
+    seedRule();
     const request = async (path, body = {}, method = "POST") => {
       const r = await chat.app.api(path, { method, body });
       assert.equal(r.status, 200, r.ok ? path : await r.text());
       return r;
     };
-    const post = (path, body = {}) => request("/api/sessions/" + id + path, body);
+    const seen = new Set();
+    const post = async (path, body = {}) => {
+      const usage = chat.app.app.usage;
+      const start = usage.records.length, n = chat.rounds.length;
+      const result = await request("/api/sessions/" + id + path, body);
+      const attempts = usage.records.slice(start).filter(r => r.agentOf || r.forkFor);
+      assert.equal(attempts.length, chat.rounds.length - n, "one usage record for each request");
+      attempts.forEach((r, i) => verify(chat.rounds[n + i], r, usage.byId.get(r.agentOf || r.forkFor), seen));
+      return result;
+    };
     /** @param {any} content @param {any} [settingsPatch] @param {string} [forced] */
     const send = async (content, settingsPatch, forced) => {
       tool = forced ?? (rand() < 0.7 ? "read" : "");
       const n = chat.rounds.length;
       await post("/turns", { stream: false, content, ...(settingsPatch && { settingsPatch, sendAsIs: true }) });
       assert.ok(chat.rounds.length > n, "a turn should reach the provider");
+      explicit(chat.rounds[n], settingsPatch);
       if (forced && !["question", "unsigned"].includes(forced)) {
         const last = chat.rounds.at(-1).messages.at(-1);
         assert.ok(last.content.some?.(b => b.type === "tool_result" && !b.is_error), forced);
         if (forced === "worker") assert.equal(chat.rounds.length - n, 3);
       }
+      return chat.rounds[n];
     };
     const change = patch => send("continue", patch);
-    const last = () => chat.archive.getTurns(id).filter(t => !t.meta?.hidden && !t.meta?.rewound).at(-1)?.n || 0;
+    const active = () => chat.archive.getTurns(id).filter(t => !t.meta?.hidden && !t.meta?.rewound);
+    const last = () => active().at(-1)?.n || 0;
     let keep = true, briefing = true, bash = true, copy = false, parallel = false;
-    let compacted = 0, moved = 0, upgraded = false;
+    let moved = 0, upgraded = false;
+    const compacted = () => chat.archive.getCompactions(id).at(-1)?.to_turn || 0;
+    const summarize = toTurn => chat.archive.addCompaction(id, { fromTurn: 1, toTurn, summaryText: "Earlier work " + toTurn, kind: "autofit", method: "summary", window: "harness" });
     const steps = script.length || Number(process.env.WALK_STEPS || 32);
     assert.ok(Number.isSafeInteger(steps) && steps > 0);
     for (let step = 0; step < steps; step++) {
@@ -167,6 +230,7 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
           mkdirSync(folder);
           writeFileSync(join(folder, "a.txt"), "alpha");
           chat.archive.moveChain(id, chat.archive.ensureProject(folder).id);
+          seedRule();
           break;
         case "upgrade":
           if (upgraded) break;
@@ -179,16 +243,37 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
         case "rewind-undo":
         case "rewind": {
           const turn = last();
-          if (turn <= compacted + 1) break;
+          if (turn <= compacted() + 1) break;
           await post("/rewind", { turn, what: "conversation" });
           if (op === "rewind-undo") await post("/rewind/undo");
           break;
         }
         case "compaction": {
           const to = last() - 1;
-          if (to <= compacted + 1) break;
-          compacted = to;
-          chat.archive.addCompaction(id, { fromTurn: 1, toTurn: compacted, summaryText: "Earlier work " + step, kind: "autofit", method: "summary", window: "harness" });
+          if (to > compacted() + 1) summarize(to);
+          break;
+        }
+        case "rewind-fork": {
+          await send("alternate path", undefined, "read");
+          const turn = last();
+          await post("/rewind", { turn, what: "conversation" });
+          await send("replacement");
+          const line = chat.archive.getTurns(id).find(t => t.n === turn)?.meta.rewound?.line;
+          assert.ok(line);
+          id = (await (await post("/lines/" + encodeURIComponent(line) + "/fork")).json()).id;
+          assert.ok(id);
+          await send("continue the earlier line");
+          break;
+        }
+        case "fork-before": {
+          await send("keep this", undefined, "read");
+          const cut = last();
+          await send("after cut");
+          summarize(last());
+          await send("after summary");
+          id = (await (await post("/fork", { atTurn: cut })).json()).chainId;
+          assert.ok(id);
+          await send("continue before summary");
           break;
         }
         case "fork":
@@ -199,6 +284,24 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
           connector = !connector;
           await change({ plugins: { mcp: [{ name: server.name, enabled: connector }] } });
           break;
+        case "held-edit": {
+          const before = await send("before defaults change");
+          globalBriefing = !globalBriefing;
+          await chat.restart();
+          const after = await change({ model: { maxTokens: 16384 + step } });
+          assert.ok(system(before) === system(after), "an unrelated chat edit released a global change");
+          break;
+        }
+        case "held-connector": {
+          const name = "extra" + step;
+          await send("before a new connector");
+          extras.push({ ...server, name, args: [fixture, "--echo-name", "echo"], load: "on-demand", enabled: true });
+          await chat.restart();
+          const held = await send("after global opt-in");
+          assert.ok(!system(held).includes(name));
+          await change({ plugins: { mcp: [{ name, enabled: true }] } });
+          break;
+        }
         case "global-briefing":
           globalBriefing = !globalBriefing;
           await chat.restart();
@@ -228,6 +331,7 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
     if (process.env.WALK_SEEDS) console.log("WALK", seed, chat.rounds.length);
   }).catch(error => {
     error.message += " (seed " + seed + ", " + trace.join(" ") + ")";
+    if (error.stack) error.stack = error.message + "\n" + error.stack;
     throw error;
   });
 }
@@ -236,7 +340,7 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
 if (process.env.WALK_SEEDS) {
   const [lo, hi = lo] = process.env.WALK_SEEDS.split("-").map(Number);
   assert.ok(Number.isSafeInteger(lo) && Number.isSafeInteger(hi) && hi >= lo);
-  const ops = process.env.WALK_OPS ? process.env.WALK_OPS.split(",") : extended;
+  const ops = process.env.WALK_OPS ? process.env.WALK_OPS.split(",") : deeper;
   for (let seed = lo; seed <= hi; seed++) test("signed history " + seed, () => walk(seed, ops));
 } else {
   test("signed history across recall, pending loads, tool and permission changes", () => walk(13, [], [
@@ -247,6 +351,9 @@ if (process.env.WALK_SEEDS) {
   test("signed history across project, connector, file and global changes", () => walk(44, extended, [
     "file", "new", "same", "memory-tools", "aside", "file", "fork", "global-briefing", "wake", "connector", "results", "move",
     "file", "reader", "parallel", "connector", "restart", "same", "compaction", "fork", "same", "rewind-undo", "same",
+  ]));
+  test("signed history across reopened lines, older summaries and held changes", () => walk(17, deeper, [
+    "read", "held-edit", "held-connector", "rewind-fork", "fork-before", "restart", "same", "tools", "briefing", "connector",
   ]));
   for (const seed of [612, 1001]) test("mixed settings and forks " + seed, () => walk(seed, extended));
 }
