@@ -10,12 +10,12 @@ import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createThreads } from "../src/app/threads.js";
 import { ownWorktree, takeBack } from "../src/adapters/git/places.js";
-import { until } from "./helpers/wait.js";
+import { removeDirs, until } from "./helpers/wait.js";
 import { LETTER_CHARS, createLetters } from "../src/app/letters.js";
 import { THREAD_SWITCHED_OFF, THREAD_TOOL, THREAD_TOOL_THERE, folderAskOf, folderVerdict, threadAskWords, threadAtOf, threadCall, threadCtxOf } from "../src/app/agent/thread-tool.js";
 import { SEND_COPY } from "../src/app/agent/remote-agents.js";
@@ -31,7 +31,7 @@ const here = join(root, "site");
 const elsewhere = join(root, "api");
 mkdirSync(here);
 mkdirSync(elsewhere);
-after(() => rmSync(root, { recursive: true, force: true }));
+after(() => removeDirs(root));
 
 /** The limit's words. */
 const PAST = `this chat's agent started ${THREAD_LIMITS.perMessage} threads since the person last wrote, the most it starts without them: say what you would start, and wait for their word`;

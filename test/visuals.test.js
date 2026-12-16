@@ -24,6 +24,7 @@ import { messagesTranscript, turnTranscript } from "../src/app/sessions/compacti
 import { renderMessage } from "../src/core/trim.js";
 import { serverInstructions } from "../src/http/mcp.js";
 import { Archive } from "../src/services/memory/archive.js";
+import { scriptNode } from "../src/adapters/agents/agent-process.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 
@@ -383,7 +384,7 @@ describe("through the app", () => {
       memory: true,
       keep: true,
       configure: (cfg, { dataDir }) => {
-        const cli = { id: "cli", name: "cli", type: "acp", enabled: true, acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } };
+        const cli = { id: "cli", name: "cli", type: "acp", enabled: true, acp: { command: scriptNode(), args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } };
         cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true }, cli];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },
