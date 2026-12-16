@@ -2471,7 +2471,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     // made below, and the transcript draws the one that stands.
     sideOffers: { offered: (chainId) => graphs.offered(chainId) },
     // A planning turn holds what its graph changes for the person's Approve, which lets it go (the owner's plan mode of 11-06).
-    plans: { turn: (chainId, on) => graphs.planTurn(chainId, on), carryRefusal: (chainId) => graphs.carryRefusal(chainId), carry: (from, to, o) => graphs.carry(from, to, o) },
+    plans: { turn: (chainId, on) => graphs.planTurn(chainId, on), carryRefusal: (chainId) => graphs.carryRefusal(chainId), carry: (from, to, o) => graphs.carry(from, to, o), fork: (from, to, o) => graphs.fork(from, to, o) },
     records: usage,
     // A chat another machine's agents started in a copy here holds it while its turns run, and a while after for a
     // follow-up; one whose copy went to a newer launch is refused (services/copies.js `lease`, `grace`).

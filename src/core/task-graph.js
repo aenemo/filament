@@ -415,6 +415,8 @@ const KEEP_CALLS = 30;
  * @property {number} [addedTurn]  the chat's turn the call that added it came in (11-09), so its words can be recalled
  *   after a compaction; missing where the call told none — a graph kept before
  * @property {number} [changedTurn]  the turn of the newest call that changed it — its add's where none did since
+ * @property {number} [changedAt]  when the session last kept a change of it, its planner's or Filament's (the fork at an
+ *   earlier turn, 12-16: `sinceTurn`); missing on a task kept before
  * @property {string[]} [brought]  of the planner's own, the files the graph's merges and the developer's applies brought
  *   into the folder while its span was open (11-09): none of them is said as changed beyond its writes; missing where
  *   none came
@@ -576,8 +578,9 @@ const KEEP_CALLS = 30;
  *   planning turn changed the graph, and Filament starts no sub-agent's task until they approve it, or say go and its
  *   planner starts a task; missing or null while none waits
  * @property {number} rev  how many times the session kept its graph: a page never draws an older one over a newer one
- * @property {{ chain: string, title: string, at: number, heard?: boolean }} [from]  the chat it was carried over from,
- *   and when (piece E): its planner hears so at the new chat's first turn (`heard` once it has)
+ * @property {{ chain: string, title: string, at: number, heard?: boolean, fork?: ForkedFrom }} [from]  the chat it was
+ *   carried over from, and when (piece E) — or copied from as that chat was forked (`fork`, `forkedGraph`): its planner
+ *   hears so at the new chat's first turn (`heard` once it has)
  * @property {string[]} [told]  what its answers said once a graph (E41 P2): "line", that its open tasks were one straight
  *   line (case 14); missing until one was said. `side:<ids>`: every task its answers said may run side by side;
  *   `meets:<pairs>`: every two tasks its answers said meet over files; `ignored:<id>`: a task the person ignored on a card;
@@ -5643,6 +5646,11 @@ export function taskMergeFailed(graph, id, why, at, overlapped = false) {
   return w.next;
 }
 
+/** A task at work in its chat now: on a sub-agent, its review, its merge, the folder's check of it, a command's run. @param {Task} t */
+const workingHere = (t) => isLive(t) || t.state === "review" || t.state === "merging" || (t.by === COMMAND && t.state === "running");
+/** A task whose change waits in its chat: for an Apply that did not merge, or a rebase. @param {Task} t */
+const waitingHere = (t) => unmerged(t) || (t.state === "waiting" && !!t.resume && !!t.earlier?.rebased);
+
 /**
  * Why the chat's plan cannot be carried into a new chat now (the owner's plan mode of 11-06, piece E), or null: it has
  * one open, and nothing of it is at work here — a sub-agent on a task, its review, its merge, the folder's check of it,
@@ -5652,10 +5660,10 @@ export function taskMergeFailed(graph, id, why, at, overlapped = false) {
  */
 export function carryRefusal(graph) {
   if (!graph || graph.closed || !graph.tasks.some(isOpen)) return "this chat has no open plan to carry";
-  const at = graph.tasks.filter((t) => isLive(t) || t.state === "review" || t.state === "merging" || (t.by === COMMAND && t.state === "running")).map((t) => t.id);
+  const at = graph.tasks.filter(workingHere).map((t) => t.id);
   const one = at.length === 1;
   if (at.length) return `${fewIds(at, 5)} ${one ? "is" : "are"} still at work in this chat — on a sub-agent, in review or merging: carry the plan once ${one ? "it ends" : "they end"}, or stop ${one ? "it" : "them"} first`;
-  const waits = graph.tasks.filter((t) => unmerged(t) || (t.state === "waiting" && !!t.resume && !!t.earlier?.rebased)).map((t) => t.id);
+  const waits = graph.tasks.filter(waitingHere).map((t) => t.id);
   const alone = waits.length === 1;
   return waits.length ? `${fewIds(waits, 5)}'s change${alone ? "" : "s"} still wait${alone ? "s" : ""} in this chat — for an Apply that did not merge, or a rebase: apply ${alone ? "it" : "them"} or let ${alone ? "it" : "them"} go first, then carry the plan` : null;
 }
@@ -5698,6 +5706,102 @@ export function carriedGraph(graph, { at, from }) {
   next.rev = 0;
   next.from = { chain: from.chain, title: from.title, at };
   return next;
+}
+
+/**
+ * Whether a task was added, or changed, after a turn of its chat ended (the fork at an earlier turn, 12-16): by the turn
+ * its planner's call kept (`addedTurn`, `changedTurn`), and by its times against that turn's end — its add, start and
+ * end, a start again, its check's verdict, and each change Filament keeps (`changedAt`). A task kept before `changedAt`
+ * is told by the times it has. @param {Task} t @param {number} turn @param {number} end @returns {"added" | "changed" | null}
+ */
+export function sinceTurn(t, turn, end) {
+  if ((t.addedTurn ?? 0) > turn || t.addedAt > end) return "added";
+  const times = [t.changedAt, t.startedAt, t.endedAt, t.againAt, t.verdict?.at];
+  return (t.changedTurn ?? 0) > turn || times.some((x) => typeof x === "number" && x > end) ? "changed" : null;
+}
+
+/**
+ * What a fork says of the plan it took (`forkedGraph`): the turn it forked at, whether its files are as they stand now
+ * or as they were at that turn, each task added or changed there since with how it stood there as the fork was made,
+ * those at work there then, and whether some task's times do not reach back far enough to tell (kept before
+ * `changedAt`).
+ * @typedef {{ turn: number, files: "now" | "turn", since: { id: string, how: "added" | "changed", state: TaskState }[], stayed: string[], untimed: boolean }} ForkedFrom
+ */
+
+/**
+ * The plan as a fork of its chat takes it (the owner's review of 12-16): a copy — the chat it forked from keeps its own,
+ * open as it was —, its tasks as they stand there now, left as a carry leaves them (`leftAsCarried`): the plan describes
+ * the work in the folder, which the fork shares as it stands. What was at work there (`workingHere`, `waitingHere`)
+ * goes on there alone, and waits paused here. A fork whose files are as they were at its turn (`files: "turn"`, a
+ * worktree from that turn's snapshot) takes what changed there since as not done: a task changed since is paused, its
+ * check's verdict and evidence left behind — one done before and only touched since has its work in those files, so
+ * none is said to be missing —, and one added since is not started. Its planner hears it at the fork's first turn
+ * (`from.fork`); each task the fork moved has its words, a note the runner keeps behind it (`notes`) — a paused one's
+ * checkpoint, which its start hands back.
+ * @param {Graph} graph
+ * @param {{ at: number, from: { chain: string, title: string }, turn: number, end: number, files: "now" | "turn" }} o
+ *   `turn`: the fork's turn; `end`: when it ended in the chat it forked from
+ * @returns {{ graph: Graph, notes: { task: string, title: string, text: string }[] }}
+ */
+export function forkedGraph(graph, { at, from, turn, end, files }) {
+  const next = leftAsCarried(graph, at);
+  delete next.offer;
+  delete next.told;
+  const where = `"${cut(from.title || from.chain, 80)}"`;
+  const title = `Forked · ${clockOf(at)}`;
+  /** @type {{ task: string, title: string, text: string }[]} */
+  const notes = [];
+  /** @type {ForkedFrom} */
+  const said = { turn, files, since: [], stayed: [], untimed: graph.tasks.some((t) => t.changedAt === undefined) };
+  for (const t of next.tasks) {
+    const was = /** @type {Task} */ (graph.tasks.find((x) => x.id === t.id));
+    const words = [];
+    // The folder may be another (a fork with its own worktree): a task's next span reads it afresh.
+    if (t.base) t.base = null;
+    if (workingHere(was) || waitingHere(was)) {
+      said.stayed.push(t.id);
+      Object.assign(t, { state: "paused", step: null, reviewer: null, endedAt: null, ...(t.progress ? { progress: null } : {}) });
+      words.push(`At work in ${where} as this chat forked from it: its work stayed there, and cannot go on from this fork.`);
+    }
+    const since = sinceTurn(was, turn, end);
+    if (since) said.since.push({ id: t.id, how: since, state: was.state });
+    if (files === "turn" && since === "added") {
+      Object.assign(t, { state: "waiting", startedAt: null, endedAt: null, verdict: null, summary: "" });
+      delete t.evidence;
+      words.push(`Added after turn ${turn} in ${where}.`);
+    } else if (files === "turn" && since === "changed") {
+      if (t.state !== "waiting") Object.assign(t, { state: "paused", endedAt: null });
+      t.verdict = null;
+      delete t.evidence;
+      words.push(`Changed after turn ${turn} in ${where}; this fork's files are as they were at turn ${turn}: check whether its work is here before going on.`);
+    }
+    if (!words.length) continue;
+    notes.push({ task: t.id, title, text: words.join(" ") });
+    if (t.state === "paused") t.checkpoint = { n: (t.checkpoint?.n ?? 0) + 1, title, at };
+  }
+  next.rev = 0;
+  next.from = { chain: from.chain, title: from.title, at, fork: said };
+  return { graph: /** @type {Graph} */ (rollUp(next, at) || next), notes };
+}
+
+/**
+ * What a fork's planner hears of the plan it took, at the fork's first turn (`forkedGraph`): where from and how the
+ * fork's files stand, each task added or changed there since the fork's turn with how it stood there and stands here,
+ * what stayed at work there, and where the plan's times do not reach back.
+ * @param {Graph} graph @param {{ chain: string, title: string }} from @param {ForkedFrom} f @returns {string[]}
+ */
+export function forkedLines(graph, from, f) {
+  const files = f.files === "turn" ? `this fork's files are as they were at turn ${f.turn}, and notes kept since may tell of work they do not hold` : "this fork's files are as they stand now";
+  const out = [`- Forked from the chat "${cut(from.title || from.chain, 80)}" at its turn ${f.turn}, with its plan and the notes kept behind it as they stand there now; ${files}.`];
+  const here = indexOf(graph);
+  const said = (/** @type {ForkedFrom["since"][number]} */ s) => {
+    const now = here.get(s.id)?.state;
+    return `${s.id} ${s.how} (${s.state}${now && now !== s.state ? ` there, ${now} here` : ""})`;
+  };
+  out.push(f.since.length ? `  Added or changed there after turn ${f.turn}: ${f.since.map(said).join(", ")}.` : `  Nothing of it was added or changed there after turn ${f.turn}.`);
+  if (f.stayed.length) out.push(`  At work there as it forked, and paused here: ${f.stayed.join(", ")} — that work stayed there, and cannot go on from this fork.`);
+  if (f.untimed) out.push("  Some of its tasks were kept before Filament timed each change: a change Filament made to one of them then (a sub-agent's end, a check) is not counted.");
+  return out;
 }
 
 /**
@@ -6831,8 +6935,10 @@ export function whereText(graph, { checkpoints = null, room = WHERE_ROOM.turn, p
   const live = graph.tasks.filter((t) => t.state !== "dropped" && !steps.has(t.id));
   const done = live.filter((t) => t.state === "done").length;
   const lines = [`[Filament: where you are — your task graph${graph.goal ? ` "${cut(graph.goal, 200)}"` : ""}: ${done} of ${live.length} done.`];
-  // Carried over from another chat (piece E): said until the new chat's first turn has heard it (`fromHeard`).
-  if (graph.from && !graph.from.heard) lines.push(`- Carried over from the chat "${cut(graph.from.title || graph.from.chain, 80)}": the notes and files kept behind its tasks came with it, and what ran of yours there is paused here — start it to go on.`);
+  // Carried over from another chat (piece E), or copied from the chat this one forked from: said until the new chat's
+  // first turn has heard it (`fromHeard`).
+  if (graph.from && !graph.from.heard)
+    lines.push(...(graph.from.fork ? forkedLines(graph, graph.from, graph.from.fork) : [`- Carried over from the chat "${cut(graph.from.title || graph.from.chain, 80)}": the notes and files kept behind its tasks came with it, and what ran of yours there is paused here — start it to go on.`]));
   /** A checkpoint's words under its task's line, as much as `room` gives, the rest named. @param {Task} t */
   const checkpoint = (t) => {
     const c = t.checkpoint;

@@ -623,7 +623,8 @@ export function settingsChangeOfLine(line) {
  *   stillOpen?: Pick<import("../agent/still-open.js").StillOpen, "lines" | "told" | "untold" | "undone"> & Partial<Pick<import("../agent/still-open.js").StillOpen, "refresh" | "folded">> | null,
  *   sideOffers?: { offered: (chainId: string) => (import("../../core/task-graph.js").SideOffer & { tasks: { id: string, name: string, writes: string[] }[] }) | null } | null,
  *   plans?: { turn: (chainId: string, on: boolean) => void, carryRefusal?: (chainId: string) => string | null,
- *     carry?: (from: string, to: string, o: { title?: string, toTitle?: string }) => { ok: true, tasks: number, files: number } | { ok: false, error: string } } | null,
+ *     carry?: (from: string, to: string, o: { title?: string, toTitle?: string }) => { ok: true, tasks: number, files: number } | { ok: false, error: string },
+ *     fork?: (from: string, to: string, o: { title?: string, turn: number, end: number, files: "now" | "turn" }) => { ok: true, tasks: number, files: number, fork: import("../../core/task-graph.js").ForkedFrom } | { ok: false, error: string } | null } | null,
  *   withPlugins?: ((doc: any, where: { project?: string | null, chat?: string | null, cwd?: string }) => any) | null,
  *   wakeComing?: ((chainId: string, o?: { held?: boolean }) => boolean) | null,
  *   remoteAtWork?: ((chainId: string) => boolean) | null,
@@ -9511,7 +9512,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // goes (the review of 58cfe9b31): a turn that began while the brief was written, or ran, keeps the plan here.
     const late = plan && forkId ? busyOf(chain) || (Number(archive().getTurns(chain.id).at(-1)?.n) !== n ? "a turn of this chat ran meanwhile" : null) : null;
     const carried = plan && forkId && plans?.carry ? (late ? { ok: false, error: `${late}: the plan stays in this chat` } : plans.carry(chain.id, forkId, { title: String(chain.title || ""), toTitle: String(archive().chainHead(forkId)?.title || chain.title || "") })) : null;
-    return { ...out, settingsCopied: layerMode === "inherit", strategy: applied, ...(carried ? { plan: carried } : {}) };
+    // Any other fork takes a copy of the plan (the owner's review of 12-16), this chat's own staying open: as it stands
+    // now, the fork's files as they stand too — or as they were at turn n, where the fork checked them out from its
+    // snapshot (`tree.worktree`, or its worktree set's).
+    const files = setFork || out?.tree?.worktree ? "turn" : "now";
+    const copied = !plan && forkId && plans?.fork ? plans.fork(chain.id, forkId, { title: String(chain.title || ""), turn: n, end: Number(upTo[upTo.length - 1].ended_at) || 0, files }) : null;
+    return { ...out, settingsCopied: layerMode === "inherit", strategy: applied, ...(carried ? { plan: carried } : {}), ...(copied ? { graph: copied } : {}) };
   }
 
   /**
