@@ -126,6 +126,10 @@ let there;
 /** The project folder, one a chat here may start in (under the roots there lists). */
 let root = "";
 let phoneDir = "";
+/** Filament's copies folder, the test's own: the person's lies in the home folder, which a refusal would name it for. */
+let copiesDir = "";
+/** @type {string | undefined} */
+let copiesWas;
 /** The agents' device of `here`'s full device, its grant `agents` on. @type {{ id: string, call: ReturnType<typeof as> }} */
 let agents;
 /** Another agents' device, a third machine's ("Phone"), its grant on too. @type {{ id: string, call: ReturnType<typeof as> }} */
@@ -154,6 +158,9 @@ const mintAgents = async (full) => {
 before(async () => {
   root = mkdtempSync(join(tmpdir(), "filament-exec-"));
   phoneDir = mkdtempSync(join(tmpdir(), "filament-exec-phone-"));
+  copiesDir = mkdtempSync(join(tmpdir(), "filament-exec-copies-"));
+  copiesWas = process.env.FILAMENT_COPIES_DIR;
+  process.env.FILAMENT_COPIES_DIR = copiesDir;
   mkdirSync(join(root, ".ssh"));
   two = await startTwoMachines({
     there: {
@@ -171,7 +178,9 @@ before(async () => {
 
 after(async () => {
   await two?.stop();
-  await removeDirs(root, phoneDir);
+  if (copiesWas === undefined) delete process.env.FILAMENT_COPIES_DIR;
+  else process.env.FILAMENT_COPIES_DIR = copiesWas;
+  await removeDirs(root, phoneDir, copiesDir);
 });
 
 // (fails before: yes — there was no exec route: POST /api/exec answered another machine's agents 403, the row unnamed in AGENT_ROUTES, and this machine 404)
@@ -214,7 +223,7 @@ test("an agents' device runs a command in a project folder: its stdout and stder
 test("an agents' device is refused: outside the fence (a home folder, a credentials folder, the data folder), with a field beyond cwd, command and timeoutMs, and with its grant off", async () => {
   await mode("auto");
   for (const [cwd, words] of [
-    // This home folder holds there's data folder (under the temp folder) on Windows and macOS, which is said first.
+    // The home folder holds there's data folder where it holds the temp folder (Windows' and macOS's own), which is said first.
     [homedir(), /a home folder|Filament's data folder; .* is around it/],
     [join(dirname(homedir()), "filament-exec-someone"), /a home folder/],
     [join(root, ".ssh"), /a credentials folder \(\.ssh\)/],

@@ -6,7 +6,7 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, parseSse } from "./helpers/app.js";
 import { textOpen, textDelta } from "./helpers/sse.js";
 import { until } from "./helpers/wait.js";
@@ -1643,7 +1643,8 @@ describe("the agent loop", () => {
   });
 
   test("roots: a filesystem root is a legal root, a link is judged by where it points, prefixes are whole path segments", () => {
-    const fsRoot = process.platform === "win32" ? "C:\\" : "/";
+    // The root's own drive: the temp folder need not be on C:.
+    const fsRoot = parse(root).root;
     assert.equal(underRoots(root, [fsRoot]), true, "everything lies under the filesystem root");
     assert.equal(underRoots(root, [root]), true);
     assert.equal(underRoots(join(root, "sub"), [root]), true, "a folder that does not exist yet keeps its lexical place");
