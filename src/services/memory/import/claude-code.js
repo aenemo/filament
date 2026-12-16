@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { desktopVisualOf, messageKind, ownTurnText, textOfMessage } from "../../../core/messages.js";
 import { createKeptMarks, keptOfBoundary, placeKeptIn } from "../../../core/kept-marks.js";
-import { Sink, expandHome, inTag, noop, parseJson, pct, previewOf, readLines, scrub, shapeTurn, summary, taskOfNotice, throwIfStopped, toMs, turnFacts, unansweredLine } from "./sink.js";
+import { Sink, expandHome, idsOf, inTag, noop, parseJson, pct, previewOf, readLines, scrub, shapeTurn, summary, taskOfNotice, throwIfStopped, toMs, turnFacts, unansweredLine } from "./sink.js";
 import { breather } from "../../../core/breather.js";
 
 export const CONTINUATION_PREFIX = "This session is being continued from a previous conversation";
@@ -196,7 +196,9 @@ function factsOf(t) {
  *   turn's first request, where Claude keeps the turn before's answer), for the turns before that one and its work up
  *   to there (`kept`).
  *   Sidechain, meta and transcript-only lines are skipped, as is a line that does not parse (a file still being
- *   written).
+ *   written) and one written again (its uuid read before).
+ *   Each message of the work is told by its record's id (`ids`): its response's message.id, else its line's uuid. A turn
+ *   the file ended inside is `open`: its newest reply may still grow.
  */
 export function claudeCodeReader() {
   /** @type {{ sessionId: string | null, cwd: string | null, title: string | null, gitBranch: string | null, version: string | null, firstAt: number | null, lastAt: number | null, continuedIn: string[], startsFromSummary: boolean, compactions: any[], turns: number, lines: number, skipped: number }} */
@@ -230,6 +232,8 @@ export function claudeCodeReader() {
   let boundaryKept = null;
   /** @type {{ n: number, marks: import("../../../core/kept-marks.js").KeptMarks }[]} the marks of each turn closed since where the copy starts, the oldest first */
   let closedMarks = [];
+  /** The message lines read, by their uuid: one written twice is read once. @type {Set<string>} */
+  const seen = new Set();
   const open = (/** @type {string} */ kind, /** @type {any} */ user, /** @type {number | null} */ at, extra = {}) => {
     cur = { kind, user, at, items: [], marks: createKeptMarks(), model: null, calls: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, last: null, stop: null, failed: null, failedAt: null, stopped: null, own: null, ...extra };
     return cur;
@@ -242,7 +246,7 @@ export function claudeCodeReader() {
     if (!cur) open("own", { role: "user", content: [{ type: "text", text: ownTurnText(AGENT, []) }] }, p.at, { own: { agent: AGENT } });
     // A command a model answers is a prompt of the person's (a skill's), no command of Claude Code's own.
     if (cur.kind === "command") cur.kind = "typed";
-    cur.items.push({ msg: reply(p.content), at: p.at, model: p.model });
+    cur.items.push({ msg: reply(p.content), at: p.at, model: p.model, id: p.id ?? p.lines[0]?.uuid ?? null });
     for (const l of p.lines) cur.marks.heard(l);
     cur.model = p.model ?? cur.model;
     cur.calls++;
@@ -276,10 +280,10 @@ export function claudeCodeReader() {
       ...(facts ? { facts } : {}),
     };
     // A failed turn has no answer: what it did is its work, whole.
-    const shaped = t.failed ? { user: t.user, at: t.at, model: t.model ?? null, work: t.items.map((/** @type {any} */ i) => i.msg), workAt: t.items.at(-1)?.at ?? t.at, final: undefined, endAt: t.failedAt ?? t.at } : shapeTurn({ ...t, closing: over || t.stopped ? unansweredLine(AGENT, !!t.stopped) : null });
+    const shaped = t.failed ? { user: t.user, at: t.at, model: t.model ?? null, work: t.items.map((/** @type {any} */ i) => i.msg), ids: idsOf(t.items), workAt: t.items.at(-1)?.at ?? t.at, final: undefined, endAt: t.failedAt ?? t.at } : shapeTurn({ ...t, closing: over || t.stopped ? unansweredLine(AGENT, !!t.stopped) : null });
     // The pictures Claude desktop drew in it, kept on the turn as Filament keeps its own (Visuals plan VS-D15).
     const visuals = t.items.flatMap((/** @type {any} */ i) => (i.msg.role === "assistant" ? i.msg.content.map(desktopVisualOf).filter(Boolean) : []));
-    closed.push({ ...shaped, meta, ...(visuals.length ? { visuals } : {}) });
+    closed.push({ ...shaped, meta, ...(over ? {} : { open: true }), ...(visuals.length ? { visuals } : {}) });
   };
   /** The id of the last tool call the open turn made, or null. */
   const lastCall = () => {
@@ -326,6 +330,13 @@ export function claudeCodeReader() {
       default:
         return; // attachment, queue-operation, file-history-*, mode, cost-state …: bookkeeping, not messages
     }
+    if (typeof o.uuid === "string") {
+      if (seen.has(o.uuid)) {
+        s.skipped++;
+        return;
+      }
+      seen.add(o.uuid);
+    }
     // Compact summaries are flagged transcript-only too (they are shown, and become the first message of the new context).
     if (!spoken(o)) {
       s.skipped++;
@@ -368,7 +379,7 @@ export function claudeCodeReader() {
     flush();
     if (messageKind(msg, "user") === "tool_result") {
       if (cur) {
-        cur.items.push({ msg: { role: "user", content: msg.content }, at });
+        cur.items.push({ msg: { role: "user", content: msg.content }, at, id: o.uuid ?? null });
         cur.marks.heard(o);
       } else s.skipped++;
       return;
@@ -412,7 +423,7 @@ export function claudeCodeReader() {
         return;
       case "output":
         if (cur?.kind === "command" && !cur.items.length) {
-          cur.items.push({ msg: reply([{ type: "text", text: said.text }]), at });
+          cur.items.push({ msg: reply([{ type: "text", text: said.text }]), at, id: o.uuid ?? null });
           close();
         } else s.skipped++;
         return;

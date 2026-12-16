@@ -4158,21 +4158,24 @@ export class Archive {
     const row = this.#q("SELECT t.id FROM turns t, json_each(t.request_ids_json) j WHERE t.chain_id = ? AND j.value = ? ORDER BY t.n DESC LIMIT 1").get(String(chainId), String(requestId));
     return row ? Number(row.id) : null;
   }
-  // Everything between the user message and the final answer (tool calls, tool results, thinking), in order. A leg
-  // that sends again what the turn's try holds (a whole loop leg, an import read again) adds only what follows it; a
-  // message said again later in the try, or in a try of the same words sent again (`retyped`), is its own.
+  // Everything between the user message and the final answer (tool calls, tool results, thinking), in order. A loop's
+  // leg that sends again what the turn's try holds adds only what follows it; a message said again later in the try,
+  // or in a try of the same words sent again (`retyped`), is its own. An import says where its messages go (`after`:
+  // how many of the work's messages they follow, all it holds), as its source's ids tell it (import/sink.js `writer`).
   // → the turn's work hashes.
   // The work's tool legs and calls are counted as it is written (`meta.tally`, core/tool-vocab.js `tallyOfWork`):
   // a page heads the turn's work with them, and reading them opens no message.
-  addWork(turnId, messages) {
+  /** @param {number} turnId @param {any[]} messages @param {{ after?: number | null }} [o] */
+  addWork(turnId, messages, { after = null } = {}) {
     return this.#tx(() => {
       const row = this.#q("SELECT work_json, meta_json FROM turns WHERE id = ?").get(turnId);
       if (!row) throw new Error(`Archive: no turn ${turnId}`);
       const work = parseJson(row.work_json, []);
+      if (after != null && after !== work.length) throw new Error(`Archive: turn ${turnId}'s work holds ${work.length} messages, not the ${after} its new ones follow`);
       const meta = parseJson(row.meta_json, null) || {};
       const list = messages || [];
       const hashes = list.map((m) => this.putMessage(workRole(m), m).hash);
-      const skip = replayed(work.slice(Math.min(work.length, Number(meta.retyped?.at(-1)?.after) || 0)), hashes);
+      const skip = after != null ? 0 : replayed(work.slice(Math.min(work.length, Number(meta.retyped?.at(-1)?.after) || 0)), hashes);
       const added = list.slice(skip);
       work.push(...hashes.slice(skip));
       const more = tallyOfWork(added);

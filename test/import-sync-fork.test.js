@@ -287,3 +287,36 @@ test("Claude Code: a chat gone on with here and grown in Claude Code comes in as
   assert.deepEqual((await chatStates(claudeCodeSource, { archive: a, where })).map((s) => s.state), ["imported"], "read: Import's list says so");
   assert.equal(byKey(a, `cc:${SID}`).meta.mark, statSync(file).size);
 });
+
+/** A turn of work as an importer hands it: its messages, the source's ids of each, whether the file ended inside it. */
+const worked = (/** @type {any[]} */ work, { ids = /** @type {string[] | null} */ (null), open = false, answered = true } = {}) => ({ ...turn("fix it", answered ? "done" : undefined, 1), work, ...(ids ? { ids } : {}), ...(open ? { open: true } : {}) });
+const call = (/** @type {string} */ id) => ({ role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { path: `${id}.js` } }] });
+const res = (/** @type {string} */ id, out = "body") => ({ role: "user", content: [{ type: "tool_result", tool_use_id: id, content: out }] });
+/** The chat's one turn: its work as the archive holds it, and the ids it keeps for the next read. @param {Archive} a @param {string} key */
+const workAt = (a, key) => {
+  const [t] = a.getTurns(byKey(a, key).id);
+  return { work: t.work.map((/** @type {string} */ h) => a.getMessage(h).message), readOpen: t.meta?.readOpen };
+};
+
+// (fails before: yes — the lead's of 12-17: the work a later read handed was added after what an earlier read kept,
+// whatever of it the archive held already: a message grown in place beside what it became)
+test("a turn read again: its work is the file's where the file holds every message the archive keeps of it; one it no longer holds stays, its new ones after; with no ids, a message is told by its place", () => {
+  const a = openArchive();
+  read(a, [worked([call("a"), res("a", "half")], { ids: ["s1:a", "s1:u"], open: true })], { key: "cu:grown" });
+  assert.deepEqual(workAt(a, "cu:grown").readOpen, ["s1:a", "s1:u"], "the file ended inside it: its ids are kept");
+  read(a, [worked([call("a"), res("a", "whole"), call("b"), res("b")], { ids: ["s1:a", "s1:u", "s2:a", "s2:u"] })], { key: "cu:grown" });
+  assert.deepEqual(workAt(a, "cu:grown"), { work: [call("a"), res("a", "whole"), call("b"), res("b")], readOpen: undefined }, "grown in place, then ended");
+
+  read(a, [worked([call("a"), res("a"), call("x"), res("x")], { ids: ["s1:a", "s1:u", "s2:a", "s2:u"], open: true })], { key: "cu:gone" });
+  read(a, [worked([call("a"), res("a", "again"), call("b"), res("b")], { ids: ["s1:a", "s1:u", "s3:a", "s3:u"], open: true })], { key: "cu:gone" });
+  assert.deepEqual(workAt(a, "cu:gone"), { work: [call("a"), res("a"), call("x"), res("x"), call("b"), res("b")], readOpen: ["s1:a", "s1:u", "s2:a", "s2:u", "s3:a", "s3:u"] }, "what the file no longer holds stays, and its new messages follow");
+
+  read(a, [worked([call("a"), res("a"), call("x"), res("x")])], { key: "cu:place" });
+  read(a, [worked([call("a"), res("a", "short")])], { key: "cu:place" });
+  assert.deepEqual(workAt(a, "cu:place").work, [call("a"), res("a"), call("x"), res("x")], "with no ids, a file that holds less takes nothing away");
+  read(a, [worked([call("a"), res("a", "whole"), call("x"), res("x")])], { key: "cu:place" });
+  assert.deepEqual(workAt(a, "cu:place").work, [call("a"), res("a", "whole"), call("x"), res("x")], "and one that holds as many is the work");
+
+  read(a, [worked([call("a"), res("a")], { ids: ["s1:a", "s1:u"], answered: false }), worked([call("b"), res("b")], { ids: ["s2:a", "s2:u"], open: true })], { key: "cu:resent" });
+  assert.deepEqual(workAt(a, "cu:resent"), { work: [call("a"), res("a"), call("b"), res("b")], readOpen: ["s1:a", "s1:u", "s2:a", "s2:u"] }, "a message sent again is its turn going on: the ids of both");
+});

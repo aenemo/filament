@@ -497,6 +497,33 @@ test("a Cursor chat becomes a session of Filament's: its folder, its times, its 
   assert.deepEqual([dry.newChains, dry.newTurns, dry.dryRun], [1, 3, true], "a dry run counts and writes nothing");
 });
 
+/** A chat's turns as the archive holds them: the person's words, the work and the answer, each message whole. */
+const asRead = (a, id) => a.getTurns(chainOf(a, id).id).map((t) => ({ user: said(a, t.user_hash), work: workOf(a, t), final: t.final_hash ? msg(a, t.final_hash) : null }));
+
+// (fails before: no — a guard for the lead's of 12-17: Cursor writes each step of its model whole, a line of its own,
+// so a turn read while it worked only grows by its next read)
+test("a chat read while its turn worked, and again once it ended, holds the turn as one read of the whole file does: each message once", async () => {
+  const a = openArchive();
+  const h = homeOf("reread");
+  const slug = "h-reread";
+  const c = chat(idOf(25));
+  c.ask("fix it").say("Reading.", ["Read", { path: "a.js" }]).say("Now the other.");
+  h.write(slug, c);
+  await importCursor({ archive: a, root: h.root });
+  const turn = () => a.getTurns(chainOf(a, idOf(25)).id)[0];
+  // The file ended inside the turn: its work's one message is kept by its line's place.
+  assert.deepEqual(turn().meta.readOpen, ["2"]);
+  const before = c.lines.length;
+  c.say("", ["Read", { path: "b.js" }]).say("Both read.").end();
+  h.append(slug, c, before);
+  await importCursor({ archive: a, root: h.root });
+  const whole = openArchive();
+  await importCursor({ archive: whole, root: h.root });
+  assert.deepEqual(asRead(a, idOf(25)), asRead(whole, idOf(25)), "read again as it grew, it is the file read once");
+  assert.deepEqual(toolsOfTurn(asRead(a, idOf(25))[0].work, "anthropic").map((t) => t.card.subject), ["a.js", "b.js"]);
+  assert.equal(turn().meta.readOpen, undefined, "a turn that ended keeps no ids");
+});
+
 // (fails before: yes — importCursor did not exist)
 test("a project whose folder is not on this computer is named as Cursor named it; a window with no folder has no project", async () => {
   const a = openArchive();

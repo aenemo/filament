@@ -442,6 +442,56 @@ test("a Codex chat becomes a session of Filament's: its folder, its times, its t
   assert.equal(chainOf(a, idOf(10)).last_at, r.at);
 });
 
+/** A chat's turns as the archive holds them: the person's words, the work and the answer, each message whole. */
+const asRead = (a, id) => a.getTurns(chainOf(a, id).id).map((t) => ({ user: said(a, t.user_hash), work: workOf(a, t), final: t.final_hash ? msg(a, t.final_hash) : null }));
+
+// (fails before: yes — the lead's of 12-17: the second read handed the turn's work whole, its script's call and first
+// output grown in place into the command it ran, and the archive took all of it as new: the call before it twice, and
+// the script as it stood beside what it became)
+test("a chat read while its script still ran, and again once it ended, holds the turn as one read of the whole file does: each message once", async () => {
+  const a = openArchive();
+  const h = homeOf("reread");
+  const r = rollout(idOf(95));
+  r.ask("build it")
+    .exec("c0", "text((await tools.exec_command({ cmd: 'npm ci' })).output)")
+    .ran("i0", PS("npm ci"), { said: "added 12" })
+    .out("c0", "Script completed\nadded 12")
+    .exec("c1", "await tools.exec_command({ cmd: 'npm run build' })")
+    .out("c1", "Script running with cell ID 7")
+    .say("The build runs; I'll wait for it.");
+  h.write(r);
+  await importCodex({ archive: a, root: h.root });
+  const open = a.getTurns(chainOf(a, r.id).id)[0];
+  assert.deepEqual(open.meta.readOpen, ["assistant:c0", "user:c0", "assistant:c1", "user:c1"], "a turn the file ended inside keeps its work's ids: each message the step that began it");
+  const before = r.lines.length;
+  r.wait("w1", "7").ran("i1", PS("npm run build"), { said: "built" }).waited("w1", "Script completed\nbuilt").say("Built.", "final_answer").done();
+  h.append(r, before);
+  await importCodex({ archive: a, root: h.root });
+  const whole = openArchive();
+  await importCodex({ archive: whole, root: h.root });
+  assert.deepEqual(asRead(a, r.id), asRead(whole, r.id), "read again as it grew, it is the file read once");
+  const [t] = a.getTurns(chainOf(a, r.id).id);
+  assert.deepEqual(toolsOfTurn(workOf(a, t), "anthropic").map((c) => [c.id, c.result]), [["i0", "added 12"], ["i1", "built"]], "each command once, as it ended");
+  assert.equal(t.meta.readOpen, undefined, "an ended turn keeps no ids");
+});
+
+// (fails before: yes — a line Codex wrote twice was read twice: its call a second step, its output and its words joined twice)
+test("a line Codex writes twice is read once: by its number, and where lines have none, a call and its output by the call's id", () => {
+  const r = rollout(idOf(96));
+  r.ask("run it").exec("c1", "text(1 + 1)").out("c1", "Script completed\n2").say("Looked.").say("Two.", "final_answer").done();
+  const at = r.lines.findIndex((l) => l.payload?.type === "custom_tool_call");
+  const words = r.lines.findIndex((l) => l.type === "response_item" && l.payload?.role === "assistant");
+  const twice = [...r.lines.slice(0, at + 2), r.lines[at], r.lines[at + 1], ...r.lines.slice(at + 2, words + 1), r.lines[words], ...r.lines.slice(words + 1)];
+  const text = (/** @type {any[]} */ lines) => lines.map((l) => JSON.stringify(l)).join("\n") + "\n";
+  const once = parseCodexSession(r.text()).turns;
+  const read = parseCodexSession(text(twice)).turns;
+  assert.deepEqual(read, once);
+  assert.deepEqual(toolsOfTurn(read[0].work, "anthropic").map((c) => [c.id, c.result]), [["c1", "Script completed\n2"]]);
+  const plainLines = (/** @type {any[]} */ lines) => lines.map(({ ordinal: _ordinal, ...l }) => l);
+  const [unnumbered] = parseCodexSession(text(plainLines([...r.lines.slice(0, at + 2), r.lines[at], r.lines[at + 1], ...r.lines.slice(at + 2)]))).turns;
+  assert.deepEqual([unnumbered.work, unnumbered.final], [once[0].work, once[0].final], "a file with no numbers: the call and its output once");
+});
+
 // (fails before: yes — importCodex did not exist; the sink kept no compaction without a summary, and a second read
 // of one would have written it again)
 test("Codex's own compaction: a summary it kept stands for the turns before it; a sealed one says so and stands for none; inside a turn it marks the turn", async () => {

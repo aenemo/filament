@@ -286,6 +286,26 @@ test("a turn's rewrite never accepted is kept for its own work" + (alongside ? "
   assert.deepEqual(rewrites.map(([, row]) => [row.event, row.removed, row.from]), [["destination", 1, 3]]);
 });
 
+test("a turn's row counts every key one event removed, from its lowest message, whatever order it removed them in", () => {
+  /** @type {any[]} */
+  const saved = [];
+  const archive = { newestCompactionId: () => 0, lastPrompt: () => saved.at(-1), keepPrompt: (_chain, _window, p) => { saved.push(structuredClone(p)); } };
+  const thought = (/** @type {string[]} */ ...signatures) => ({ role: "assistant", content: [...signatures.map(signature => ({ type: "thinking", signature })), { type: "text", text: "done" }] });
+  const result = { role: "user", content: [{ type: "tool_result", content: "private result" }] };
+  const body = /** @type {{ messages: any[] }} */ (sample());
+  body.messages.push(thought("a", "b"), result, thought("c", "d", "e"), result);
+  send(requestHistory({ archive, chain: "c", parent: {} }), "one", body);
+  const turn = requestHistory({ archive, chain: "c", parent: {} });
+  assert.equal(turn.omit(body.messages, 5, "destination"), 3);
+  assert.equal(turn.omit(body.messages, 3, "destination"), 2);
+  body.messages.push(thought("f"), result);
+  assert.equal(turn.omit(body.messages, 7, "destination"), 1);
+  turn.finish(2);
+  const { rewriteFrom, removed, rewrites } = saved[1].workerChanges;
+  assert.deepEqual([rewriteFrom, removed.map(([i, { keys }]) => [i, keys.length])], [3, [[5, 3], [3, 2], [7, 1]]]);
+  assert.deepEqual(rewrites.map(([, row]) => [row.event, row.removed, row.from]), [["destination", 6, 3]]);
+});
+
 function storedHistory() {
   let saved;
   const archive = {

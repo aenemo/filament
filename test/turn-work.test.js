@@ -97,6 +97,19 @@ describe("a turn's work counted as a page heads it", () => {
     assert.deepEqual(a.getTurn(turnId).meta.tally, { legs: 3, calls: 4 });
   });
 
+  // (fails before: yes — the lead's of 12-17: an import's read handed the work whole and the archive guessed what of it
+  // was sent again; the import says where its messages go, as its source's ids tell it)
+  test("an import's messages follow the work it says they follow, all of them; work that changed since its read refuses them", () => {
+    const a = open();
+    const chain = a.chainForKey("k:after", { cwd: "C:\\x" });
+    const { turnId } = a.beginTurn(chain.id, { requestId: "r1", model: "m", upstream: "u", userMessage: user("fix it") });
+    const hashes = (/** @type {any[]} */ list) => list.map((m) => a.putMessage(m.role, m).hash);
+    assert.deepEqual(a.addWork(turnId, LOOP.slice(0, 2), { after: 0 }), hashes(LOOP.slice(0, 2)));
+    assert.deepEqual(a.addWork(turnId, LOOP.slice(0, 2), { after: 2 }), hashes([...LOOP.slice(0, 2), ...LOOP.slice(0, 2)]), "said again in the file: kept again");
+    assert.throws(() => a.addWork(turnId, LOOP.slice(2), { after: 2 }), /holds 4 messages, not the 2/, "the work changed since the import read it");
+    assert.deepEqual(a.getTurn(turnId).meta.tally, tallyOfWork([...LOOP.slice(0, 2), ...LOOP.slice(0, 2)]));
+  });
+
   // (fails before: yes — a turn's body opened every message of its work to say how many there were)
   test("a turn's body says how many messages its work has, and a stretch of the work opens those messages alone", () => {
     const a = open();

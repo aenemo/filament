@@ -363,6 +363,42 @@ test("importClaudeCode is idempotent and picks up turns appended to a session la
   assert.equal(a.counts().messages, before.messages + 4);
 });
 
+/** A chat's turns as the archive holds them: the person's message, the work and the answer, each message whole. */
+const asRead = (a, key) => a.getTurns(a.recentChains().find((c) => c.key === key).id).map((t) => ({ user: a.getMessage(t.user_hash).message, work: t.work.map((h) => a.getMessage(h).message), final: t.final_hash ? a.getMessage(t.final_hash).message : null }));
+
+// (fails before: no — a guard for the lead's of 12-17: a reply read while Claude Code still wrote its lines is the
+// turn's answer as it stands, never its work, and the next read answers with the reply whole)
+test("a session read while a reply was still being written, and again once it was whole, holds the turn as one read of the whole file does: each message once", async () => {
+  const G = "77777777-0000-4000-8000-000000000007";
+  const root = join(dir, "cc-reread"), slug = join(root, "H--proj-alpha"); mkdirSync(slug, { recursive: true }); const file = join(slug, `${G}.jsonl`);
+  const at = (i, id, block) => asstLine(G, CWD_A, i, id, block);
+  const [r1, r2] = [userLine(G, CWD_A, 3, toolResult("tu1", "body")), userLine(G, CWD_A, 5, toolResult("tu2", "more"))];
+  writeFileSync(file, jsonl([userLine(G, CWD_A, 1, "fix it"), at(2, "m1", { type: "text", text: "Reading." }), at(2, "m1", { type: "tool_use", id: "tu1", name: "Read", input: { file: "a.js" } }), r1, at(4, "m2", { type: "text", text: "Now the other." })]));
+  const a = openArchive();
+  const turn = () => a.getTurns(a.recentChains().find((c) => c.key === `cc:${G}`).id)[0];
+  await importClaudeCode({ archive: a, root });
+  // The file ended inside the turn: its work's messages are kept by their ids, the reply's and the result line's.
+  assert.deepEqual(turn().meta.readOpen, ["m1", r1.uuid]);
+  appendFileSync(file, jsonl([at(4, "m2", { type: "tool_use", id: "tu2", name: "Read", input: { file: "b.js" } }), r2, at(6, "m3", { type: "text", text: "Both read." })]));
+  await importClaudeCode({ archive: a, root });
+  const whole = openArchive();
+  await importClaudeCode({ archive: whole, root });
+  assert.deepEqual(asRead(a, `cc:${G}`), asRead(whole, `cc:${G}`), "read again as it grew, it is the file read once");
+  assert.deepEqual(kinds(a, turn().work), ["tool_use", "tool_result", "tool_use", "tool_result"]);
+  assert.deepEqual(turn().meta.readOpen, ["m1", r1.uuid, "m2", r2.uuid]);
+});
+
+// (fails before: yes — a line Claude Code wrote twice was read twice: a reply's block joined to it again, a result kept twice)
+test("a line Claude Code writes twice, by its uuid, is read once", () => {
+  const G = "88888888-0000-4000-8000-000000000008";
+  const call = asstLine(G, CWD_A, 2, "m1", { type: "tool_use", id: "tu1", name: "Read", input: { file: "a.js" } });
+  const res = userLine(G, CWD_A, 3, toolResult("tu1", "body"));
+  const lines = [userLine(G, CWD_A, 1, "read it"), asstLine(G, CWD_A, 2, "m1", { type: "text", text: "Reading." }), call, res, asstLine(G, CWD_A, 4, "m2", { type: "text", text: "Read." })];
+  const once = parse(lines).turns;
+  assert.deepEqual(parse([...lines.slice(0, 3), call, res, res, ...lines.slice(4)]).turns, once);
+  assert.deepEqual(once[0].work.map((m) => m.content.map((b) => b.type)), [["text", "tool_use"], ["tool_result"]]);
+});
+
 // (fails before: yes — a turn had no marks: a chat that grew past a failure or a stop could not say so)
 test("a turn's marks follow the chat as it grows: a failure the agent went on from, a stop, a command's answer", async () => {
   const a = openArchive(); const root = join(dir, "cc5"); const slug = join(root, "H--proj-alpha"); mkdirSync(slug, { recursive: true });
