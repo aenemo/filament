@@ -31,6 +31,7 @@ import { LOOK_EVERY_MS, QUIET_MS, READ_AGAIN_MS, SETTLE_MS, TRIES, createAgentUp
 import { createCodingAgents } from "../src/app/coding-agents.js";
 import { npmOnPath } from "./helpers/npm-on-path.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const win = process.platform === "win32";
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -63,7 +64,7 @@ after(() => {
   if (HELD_AT_LOAD) CLAUDE_AGENT.updateHold = HELD_AT_LOAD;
   else delete CLAUDE_AGENT.updateHold;
   putBack();
-  rmSync(root, { recursive: true, force: true });
+  removeTreeSync(root);
 });
 
 /**

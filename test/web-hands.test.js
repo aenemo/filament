@@ -5,7 +5,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import fs, { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, utimesSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, existsSync, utimesSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
@@ -16,6 +16,7 @@ import { runHand as runHandRaw, HAND_TOOLS } from "../src/adapters/tools/hands.j
 import { toolSetFor, isLoopTool, argSummary } from "../src/app/agent/tools.js";
 import { systemPromptFor, PROMPT, PROMPT_VERSION } from "../src/app/agent/prompt.js";
 import { POWERSHELL } from "../src/adapters/tools/shell.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The powershell hand rides only where there is a PowerShell (Windows): the tool lists below hold its place. */
 const PS = POWERSHELL ? ["powershell"] : [];
@@ -220,7 +221,7 @@ describe("web hands — pure", () => {
       await assert.rejects(runHand("glob", { pattern: "*", path: "README.md" }, { root }), /is a file, not a folder/);
       await assert.rejects(runHand("glob", { pattern: "" }, { root }), /needs a pattern/);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     }
   });
 
@@ -242,7 +243,7 @@ describe("web hands — pure", () => {
       assert.equal(await runHand("glob", { pattern: "*.log", sort: "path" }, { root }), "a.log\nc.log\nlogs/a.log\nlogs/b.log");
       await assert.rejects(runHand("glob", { pattern: "*.log", sort: "size" }, { root }), /sort is "path" or "modified"/);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     }
   });
 
@@ -280,7 +281,7 @@ describe("web hands — pure", () => {
     } finally {
       fs.promises.stat = real;
       syncBuiltinESMExports();
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     }
   });
 });
@@ -482,7 +483,7 @@ describe("web hands — through the loop", () => {
     await up.close();
     await s.stop();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   const create = async (settings) => {

@@ -20,6 +20,7 @@ import { craftAtOf, craftCall } from "../src/app/agent/craft-tool.js";
 import { startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 import { PRESS_HEADER, setPressKey } from "../src/http/guards.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A manifest's book as `add` writes one, with what a test changes. @param {Record<string, unknown>} over */
 const bookOf = (over) => ({ id: "x", title: "x", name: "x.md", source: "sources/x.md", kind: "md", pages: null, files: 1, split: "whole", parts: [], noText: [], at: 1, ...over });
@@ -61,7 +62,7 @@ describe("a skill's books, by the library", () => {
     const other = join(dir, "other");
     mkdirSync(join(other, "guide"), { recursive: true });
     writeFileSync(join(other, "guide", "keep"), "mine");
-    rmSync(join(dir, "references"), { recursive: true });
+    removeTreeSync(join(dir, "references"));
     symlinkSync(other, join(dir, "references"), "junction");
     await assert.rejects(lib.remove(dir, "internal", "guide"), /link/);
     const result = await lib.add(dir, "internal", { paths: [join(root, "rules.md")] });

@@ -10,11 +10,12 @@ import { SHELL } from "../src/adapters/tools/shell.js";
 import { takeShellExits, shellNow } from "../src/adapters/tools/hands.js";
 import { inFileTurn } from "../src/adapters/tools/file-turn.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = mkdtempSync(join(tmpdir(), "filament-hands-"));
 test.after(() => {
   disposeSpills(); // the spills' removal timers are unref'd: they would die with this process, the files kept
-  rmSync(root, { recursive: true, force: true });
+  removeTreeSync(root);
 });
 
 test("sandbox: paths resolve inside the root, traversal and absolute escapes refused", () => {
@@ -225,7 +226,7 @@ test("review regressions: mid-line exact edits, CRLF newText, symlink escape, hu
     assert.equal(readFileSync(join(outside, "secret.txt"), "utf8"), "TOP SECRET", "the outside file is untouched");
   }
   try { symlinkSync(outside, join(root, "leakdir"), "dir"); linked = true; await assert.rejects(() => runHand("read", { path: "leakdir/secret.txt" }, { root }), /through a link|outside/); } catch { /* junction/dir symlink may need admin on some setups */ }
-  rmSync(outside, { recursive: true, force: true });
+  removeTreeSync(outside);
   // walker fallback: path-scoped globs match, and the fallback runs when rg is forced off
   mkdirSync(join(root, "walker", "src"), { recursive: true });
   writeFileSync(join(root, "walker", "src", "a.ts"), "function flux() {}\n");
@@ -244,7 +245,7 @@ const fileLinks = (() => {
   } catch {
     return false;
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 })();
 const NO_FILE_LINKS = "this machine makes no link to a file (Windows: neither Developer Mode nor an administrator)";
@@ -256,7 +257,7 @@ const besideOut = async (fn) => {
   try {
     await fn(join(box, "work"), join(box, "out"));
   } finally {
-    rmSync(box, { recursive: true, force: true });
+    removeTreeSync(box);
   }
 };
 

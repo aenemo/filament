@@ -8,7 +8,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -18,13 +18,14 @@ import {
 import { runHand } from "../src/adapters/tools/hands.js";
 import { copyMeta } from "./helpers/copies.js";
 import { fakeLfs, pointerOf, useFakeLfs } from "./helpers/fake-lfs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} cwd @param {string[]} args */

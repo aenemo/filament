@@ -7,9 +7,10 @@
 // 11-27, each up to 30 MB, every one from a run that never reached its stop.
 // The folders a parity probe's coding agent works in are kept the same way under another base, outside the person's
 // home (`WORK_SCRATCH`).
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, parse, relative, sep } from "node:path";
+import { removeTreeSync } from "../../src/files/remove-tree.js";
 
 /** Where every process's own folder is. */
 export const SCRATCH = join(tmpdir(), "filament-scratch");
@@ -67,7 +68,7 @@ function sweepOnce(base) {
     const pid = Number(/^(\d+)-/.exec(name)?.[1]);
     if (!pid || pid === process.pid || alive(pid)) continue;
     try {
-      rmSync(join(base, name), { recursive: true, force: true });
+      removeTreeSync(join(base, name));
       gone.push(join(base, name));
     } catch {
       held.push(join(base, name));
@@ -79,7 +80,7 @@ function sweepOnce(base) {
 /**
  * The folders under `base` of processes that are gone, removed, at an end that waits for them: on Windows a program a
  * gone process started holds its working folder for a moment after its stop, so one still held is tried again until
- * it goes or `waitMs` has passed (`rmSync`'s own `maxRetries` does not retry here); one held past that stays for the
+ * it goes or `waitMs` has passed (`removeTreeSync` takes one pass); one held past that stays for the
  * next sweep. This process's own is never one of them. → the folders removed.
  * @param {{ waitMs?: number, base?: string }} [o]  how long a held one is tried again, 2 s where none is named; `base`,
  *   SCRATCH where none is named
@@ -113,7 +114,7 @@ export function scratchRoot(base = SCRATCH) {
   own.set(base, root);
   process.on("exit", () => {
     try {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     } catch {}
   });
   return root;

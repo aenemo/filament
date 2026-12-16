@@ -7,13 +7,14 @@
 // and bytes are each one step, so no other call changes what a call looked at, and a read never has a write half made.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runHand, disposeSpills, changedSightings, sightFile } from "../src/adapters/tools/hands.js";
 import { LocalHands } from "../src/adapters/tools/local-hands.js";
 import { gate, removeDirs, scaledMs, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // Where the filesystem has it: the hands write a file where the fence finds it lands, by that path.
 const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "filament-file-turn-")));
@@ -29,7 +30,7 @@ const TIMER_MS = 20;
 const fsp = fs.promises;
 /** Whether this machine makes a link to a file: Windows does with Developer Mode or for an administrator. */
 const fileLinks = (() => {
-  // In a folder of its own: rmSync leaves a link to nothing standing on Windows.
+  // In a folder of its own, removed whole after, the link to nothing with it.
   const at = mkdtempSync(join(tmpdir(), "filament-file-turn-link-"));
   try {
     symlinkSync(join(at, "nothing"), join(at, "link"), "file");
@@ -37,7 +38,7 @@ const fileLinks = (() => {
   } catch {
     return false;
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 })();
 

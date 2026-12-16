@@ -5,7 +5,7 @@
 // when an install nobody pressed for fails). The installer is a stand-in whose promises each test settles.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { MemoryService as Service } from "../src/services/memory/index.js";
@@ -15,6 +15,7 @@ import { defaultConfig } from "../src/config.js";
 import { DEFAULT_VERSION, engineIsBundles, engineSource } from "../src/adapters/sidecar/install.js";
 import { FAKE_SIDECAR } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const WIN = process.platform === "win32";
 const tmp = () => mkdtempSync(join(tmpdir(), "filament-autoinst-"));
@@ -140,7 +141,7 @@ function make(memory = {}) {
   /** @type {[string, string][]} */
   const logged = [];
   const svc = new Service(/** @type {any} */ ({ getConfig: () => cfg, dataDir: dir, log: (/** @type {string} */ level, /** @type {string} */ msg) => void logged.push([level, msg]), sidecar: sc }));
-  return { dir, sc, cfg, svc, logged, async done() { try { await svc.shutdown(); } catch {} rmSync(dir, { recursive: true, force: true }); } };
+  return { dir, sc, cfg, svc, logged, async done() { try { await svc.shutdown(); } catch {} removeTreeSync(dir); } };
 }
 /** @param {any} svc */
 const engineJobs = (svc) => [...svc.jobs.values()].filter((j) => j.kind === "install");
@@ -603,7 +604,7 @@ test("a half-built engine is never started: a venv whose install did not finish 
     assert.deepEqual([now.state, now.error], ["missing", "memory engine package: uv pip exited with code 1"]);
   } finally {
     try { await svc.shutdown(); } catch {}
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

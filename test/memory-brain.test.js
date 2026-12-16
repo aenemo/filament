@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keywordsOf, queryOf, signalsOf, projectOf, clientOf, newestUserIndex, messageHash, stripMemoryBlocks, applySystemBlock, applyUserBlock, reattachBlocks, usedInReply, MEMORY_TAG, MemoryBrain, LISTED_KINDS } from "../src/memory-brain.js";
@@ -11,6 +11,7 @@ import { Archive } from "../src/services/memory/archive.js";
 import { world, lineWith } from "./fixtures/memory-world.mjs";
 import { projectIdOf } from "../src/core/project-id.js";
 import { agentContext } from "../src/app/agent-context.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("keywordsOf: stop words out, code tokens first, order kept, no duplicates", () => {
   const k = keywordsOf("The tray keeps restarting twice; see tray/filament-tray.ps1 and usage.js:227 — what did we decide about the restart loop?");
@@ -78,7 +79,7 @@ test("situate: x-filament-chain continues the named chain under its stored key; 
     brain.stop();
   } finally {
     archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -155,7 +156,7 @@ test("capturedOut: the rule situate leaves a request out by — its client, its 
   } finally {
     brain.stop();
     archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -193,7 +194,7 @@ test("situate: a call that names a session its client leaves out stays out — a
   } finally {
     brain.stop();
     archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -225,7 +226,7 @@ test("chatLeftOut: the model a chat's turns name is read only where a model is e
   } finally {
     brain.stop();
     archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -296,7 +297,7 @@ test("situate: a chat Memory settings leave out by its model or its folder keeps
   } finally {
     brain.stop();
     archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -344,7 +345,7 @@ test("sessions(): every conversation that was somebody's by default (search), th
     brain.stop();
   } finally {
     archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -376,7 +377,7 @@ test("sessions: a chat is found by its title, any case, ahead of the chats whose
     brain.stop();
   } finally {
     archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -1244,7 +1245,7 @@ test("what a request was shown is judged at its reply however many requests fail
     brain.stop();
   } finally {
     archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -1296,6 +1297,6 @@ test("a dry run writes nothing: the service's, and a brain built without the cre
       assert.deepEqual(everyRow(w.svc.archive.db), before, "the bench's dry runs");
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

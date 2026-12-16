@@ -8,11 +8,12 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { buildBundle, findIdentity, machOType, runTool, signArchives, signMachO, signWheel } from "../scripts/build-memory-bundle.mjs";
 import { installEngine, readBundle, engineDir, DEFAULT_VERSION } from "../src/adapters/sidecar/install.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const WIN = process.platform === "win32";
 const UV = WIN ? "uv.exe" : "uv";
@@ -128,7 +129,7 @@ function world({ listed, frozen, wheels, fail, damage, fetchImpl, proofInstall, 
     return installEngine({ ...o, spawnImpl: proofSpawn(o.dataDir, proof, { fail }) });
   };
   const build = () => buildBundle({ root, version: DEFAULT_VERSION, download, install, run: tools(runs, { listed, frozen, wheels }), fetchImpl: /** @type {any} */ (fetchImpl ?? archiveFetch(urls)), work, keep, sign, now: () => new Date("2026-10-04T12:00:00.000Z"), log: (/** @type {string} */ l) => lines.push(l) });
-  return { root, work, downloads, runs, urls, proof, proofs, lines, linked, build, done: () => { rmSync(root, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); } };
+  return { root, work, downloads, runs, urls, proof, proofs, lines, linked, build, done: () => { removeTreeSync(root); removeTreeSync(work); } };
 }
 
 // (fails before: yes — the script did not exist)
@@ -137,7 +138,7 @@ test("a linked bundle workspace is refused before staging or sweeping its conten
   const target = join(w.root, "mine");
   mkdirSync(target);
   writeFileSync(join(target, "keep"), "mine");
-  rmSync(w.work, { recursive: true });
+  removeTreeSync(w.work);
   symlinkSync(target, w.work, "junction");
   try {
     await assert.rejects(w.build(), /link/);
@@ -376,7 +377,7 @@ test("the proof takes only an install from the bundle; --keep leaves a failed bu
   // The swap fails (the staged bundle is gone by then): the bundle that was there is in place again, under its name.
   const swap = world({
     proofInstall: async (/** @type {any} */ o) => {
-      rmSync(join(o.bundle, MACHINE), { recursive: true, force: true });
+      removeTreeSync(join(o.bundle, MACHINE));
       return { installed: true, source: "bundle" };
     },
   });
@@ -604,8 +605,8 @@ test("the programs inside a Mac bundle's archives are signed in them: a wheel's 
     assert.match(readFileSync(entitled[0].args[entitled[0].args.indexOf("--entitlements") + 1], "utf8"), /<key>com\.apple\.security\.cs\.disable-library-validation<\/key>\s*<true\/>/);
     assert.deepEqual(readdirSync(work).sort(), ["python.entitlements"], "nothing unpacked is left");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(work, { recursive: true, force: true });
+    removeTreeSync(dir);
+    removeTreeSync(work);
   }
 });
 
@@ -617,7 +618,7 @@ test("a wheel with no RECORD, or two, is refused rather than packed with files i
     await assert.rejects(signWheel(wheel, "Developer ID Application: Ada Lovelace (ABCDE12345)", { run: archiveTools([]), work: dir }), /odd-1\.0-py3-none-any\.whl holds 0 RECORD files, where a wheel holds one/);
     assert.deepEqual(readdirSync(dir), ["odd-1.0-py3-none-any.whl"], "and its unpacked copy goes");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -650,7 +651,7 @@ test("a Mac program by its file type: run, a library or a module, a universal on
     assert.deepEqual(calls.filter((c) => c.includes("--entitlements")).map((c) => basename(c[c.length - 1])), ["big", "exe", "fat-exe"], "the entitlements for those that are run");
     assert.deepEqual(calls.find((c) => c.includes("--entitlements"))?.slice(7, 9), ["--entitlements", "/x/python.entitlements"]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -680,7 +681,7 @@ test("a signing Apple's timestamp service did not answer is asked again, after a
     await assert.rejects(signMachO(dir, ID, runner([new Error("codesign --force --sign exited with code 1\nerrSecInternalComponent")], none)), /errSecInternalComponent/);
     assert.deepEqual(none, [], "not asked again");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -694,8 +695,8 @@ test("a bundle whose Python is in an archive the signing can't open, or nowhere,
     packed(join(dir, "python", "20261026", "cpython-3.12.16+20261026-aarch64-apple-darwin-install_only_stripped.tar.zst"), { "python/bin/python3.12": thin(2) });
     await assert.rejects(signArchives(dir, ID, { run: archiveTools([]), work }), /the bundle's Python is python\/20261026\/cpython-3\.12\.16\+20261026-aarch64-apple-darwin-install_only_stripped\.tar\.zst, where a \.tar\.gz alone is opened/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(work, { recursive: true, force: true });
+    removeTreeSync(dir);
+    removeTreeSync(work);
   }
 });
 
@@ -719,6 +720,6 @@ test("a Mac's identity: CSC_NAME where set, else the keychain's first Developer 
     assert.deepEqual(signed.sort(), ["lib/fat", "uv"]);
     assert.deepEqual(calls.map((c) => c.slice(0, 7)), signed.map(() => ["codesign", "--force", "--sign", "Developer ID Application: Ada Lovelace (ABCDE12345)", "--options", "runtime", "--timestamp"]));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

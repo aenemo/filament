@@ -16,13 +16,14 @@ import {
 import { createSubagentRegistry, SUBAGENT_NOTES } from "../src/app/agent/subagents.js";
 import { worktreeEnv } from "../src/app/agent-permits.js";
 import { copiesOf, copyMeta, copyState, copyTemps } from "./helpers/copies.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} cwd @param {string[]} args */
@@ -296,7 +297,7 @@ test("a link in the developer's folder where a file goes — at its own path, or
   made.push(outside);
   writeFileSync(join(outside, "x.txt"), "ex\n");
   writeFileSync(join(outside, "b.txt"), "bee\n");
-  rmSync(join(dir, "sub"), { recursive: true });
+  removeTreeSync(join(dir, "sub"));
   symlinkSync(outside, join(dir, "sub"), "junction");
   let fileLink = true;
   rmSync(join(dir, "b.txt"));

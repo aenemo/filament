@@ -1,11 +1,12 @@
 // @ts-check
 // npm test's runner (scripts/test.mjs) keeps a run's scratch in one folder of its own: every test file's temp folder,
-// gone as the run ends with whatever they left there, a link in it removed as a link; a run killed before it could
-// has its folder removed by the next run, and a run that still runs keeps its own.
+// gone as the run ends with whatever they left there — its test files passing or failing, or the runner stopped by a
+// signal —, a link in it removed as a link; a run killed before it could has its folder removed by the next run, as
+// is one older than a day whatever its runner's id answers, and a run that still runs keeps its own.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -80,5 +81,49 @@ test("a run's folder is kept while its runner runs, through another run; killed,
   const next = await start(base, outside, "test/fixtures/run-folder/leaves.mjs").ended;
   assert.equal(next.code, 0, next.out);
   assert.deepEqual(runFolders(base), [], next.out);
+  assert.equal(readFileSync(join(outside, "kept.txt"), "utf8"), "kept");
+});
+
+// (fails before: yes — the review of a29200bcc: a dead runner's id the system gave another process kept its folder as
+// long as that process lived, after a restart most of all)
+test("a run's folder older than a day goes with the next run whatever its runner's id answers, a link in it as a link; a fresh one of a live id stays", { timeout: RUN_BOUND_MS }, async (t) => {
+  const { base, outside } = places(t);
+  const old = join(base, `filament-test-${process.pid}-aaaaaa`);
+  const fresh = join(base, `filament-test-${process.pid}-bbbbbb`);
+  for (const d of [old, fresh]) {
+    mkdirSync(join(d, "left"), { recursive: true });
+    symlinkSync(outside, join(d, "left", "outside"), "junction");
+  }
+  const twoDays = new Date(Date.now() - 2 * 24 * 3600_000);
+  utimesSync(old, twoDays, twoDays);
+  const r = await start(base, outside, "test/fixtures/run-folder/leaves.mjs").ended;
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(runFolders(base), [basename(fresh)], "the old one gone though this process lives; the fresh one kept");
+  assert.equal(readFileSync(join(outside, "kept.txt"), "utf8"), "kept");
+});
+
+// (fails before: no — held: the runner removes its folder at any exit code)
+test("a run whose test file fails ends with its exit code, and its folder goes all the same, a link in it as a link", { timeout: RUN_BOUND_MS }, async (t) => {
+  const { base, outside } = places(t);
+  const r = await start(base, outside, "test/fixtures/run-folder/fails.mjs").ended;
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /this test file fails/);
+  assert.deepEqual(runFolders(base), [], r.out);
+  assert.equal(readFileSync(join(outside, "kept.txt"), "utf8"), "kept");
+});
+
+// (fails before: no — held where the system sends signals; Windows sends a process no SIGINT but Ctrl-C at its
+// console, which no test presses)
+test("a runner stopped by SIGINT ends its test files' processes, removes its folder and exits 130", { timeout: RUN_BOUND_MS, skip: process.platform === "win32" ? "Windows sends a process no SIGINT a test can send" : false }, async (t) => {
+  const { base, outside } = places(t);
+  const held = start(base, outside, "test/fixtures/run-folder/holds.mjs");
+  t.after(() => killTree(held.run));
+  const folder = /** @type {string} */ (await until(() => runFolders(base).find((n) => existsSync(join(base, n, "ready"))), "the held run's test file to be ready", { timeoutMs: RUN_BOUND_MS }));
+  const file = Number(readFileSync(join(base, folder, "ready"), "utf8"));
+  held.run.kill("SIGINT");
+  const r = await held.ended;
+  assert.equal(r.code, 130, r.out);
+  assert.deepEqual(runFolders(base), [], r.out);
+  assert.throws(() => process.kill(file, 0), { code: "ESRCH" }, "its test file's process ended with it");
   assert.equal(readFileSync(join(outside, "kept.txt"), "utf8"), "kept");
 });

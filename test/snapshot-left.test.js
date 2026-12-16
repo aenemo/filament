@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -16,6 +16,7 @@ import { bundleSnapshot } from "../src/adapters/git/send.js";
 import { snapshotTree } from "../src/adapters/git/snapshot.js";
 import { gitRuns } from "./helpers/git-runs.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const hasGit = spawnSync("git", ["--version"], { stdio: "ignore", windowsHide: true }).status === 0;
 const GIT = { skip: !hasGit && "git is not on PATH" };
@@ -124,7 +125,7 @@ test("a copy sent to another machine names them with what else stays here", GIT,
   if (process.platform === "win32") symlinkSync(dir, join(dir, "loop"), "junction");
   const b = await bundleSnapshot(dir, { machine: "m", project: "p" });
   assert.ok(b.ok, b.ok ? "" : b.error);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   assert.deepEqual(entriesOf(dir, b.commit), COMMITTED);
   assert.deepEqual(b.left, [...(process.platform === "win32" ? [{ path: "loop", why: "a junction: what it leads to is not sent" }] : []), { path: "made", why: "a repository of its own: none is sent yet" }]);
 });

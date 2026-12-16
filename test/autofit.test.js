@@ -6,7 +6,7 @@ import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, before, after, describe } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync, renameSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
@@ -19,6 +19,7 @@ import { until, readEvents } from "./helpers/wait.js";
 import { parseAutofitCommand } from "../src/app/commands/parse.js";
 import { COMPACTION_SYSTEM } from "../src/app/sessions/compaction.js";
 import { LEARN_PROMPT } from "../src/services/memory/learn.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Whether a provider call is the compaction model's summary (its system prompt says so). @param {any} call */
 const isSummaryCall = (call) => JSON.stringify(call.body?.system ?? "").includes(COMPACTION_SYSTEM.slice(0, 40));
@@ -129,7 +130,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); fake.close(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
 
 const post = (body, headers = {}) => fetch(`http://127.0.0.1:${port}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": "k", ...headers }, body: JSON.stringify(body) });
 const recs = async (n = 5, scope = "") => (await (await fetch(`http://127.0.0.1:${port}/api/requests?limit=${n}${scope}`)).json()).requests;

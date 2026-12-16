@@ -11,7 +11,7 @@ import { describe, test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { getEventListeners } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHECKOUT_RESET, addThenCheckout, callsIn, commonOf, linesHeld, worktreeRecords, worktreeRecordsUnless } from "../src/adapters/git/worktree-records.js";
@@ -20,6 +20,7 @@ import { git } from "../src/adapters/git/snapshot.js";
 import { lastCheckout, takeTaskWorktree } from "../src/adapters/git/worktree.js";
 import { gitFaultsHere } from "./helpers/git-fault.js";
 import { gate, scaledMs, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Git calls held in this process, armed before the pool starts its first thread. */
 const faults = gitFaultsHere();
@@ -37,7 +38,7 @@ const fresh = (/** @type {string} */ prefix) => {
   return d;
 };
 after(() => {
-  for (const d of made) rmSync(d, { recursive: true, force: true });
+  for (const d of made) removeTreeSync(d);
 });
 /** A repository with one commit, in its own folder. */
 const repoIn = () => {

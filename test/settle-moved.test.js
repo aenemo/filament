@@ -20,6 +20,7 @@ import { sessionRoutes } from "../src/http/admin/sessions.js";
 import { createRouter } from "../src/http/router.js";
 import { createAgentCardStore } from "../src/services/agent-cards.js";
 import { gitRuns } from "./helpers/git-runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The stats a pass asks of the folder `lookedIn` without git, by path. */
 let lookedIn = "";
@@ -60,7 +61,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} cwd @param {string[]} args */

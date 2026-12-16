@@ -11,9 +11,13 @@
 // A run's scratch is the run's own: one folder, `<base>/filament-test-<pid>-<random>` (base: FILAMENT_TEST_TMP, else the
 // system's temp folder), is every test file's temp folder (TEMP, TMP, TMPDIR), and goes as the run ends, whatever its
 // test files left there and however it ends — links in it removed as links, never what they point to. A run killed
-// before it could remove its folder has it removed by the next run, once its runner's process is gone.
+// before it could remove its folder has it removed by the next run, once its runner's process is gone or the folder is
+// older than a day: no run lasts one, and the system may have given its id to another process since.
+// Stopped by a signal (Ctrl-C, a kill, the terminal closed), the runner ends its test files' processes first. Windows
+// sends a process no signal it can hear but Ctrl-C at its console, which no test can press: test/test-run-folder.test.js
+// sends SIGINT where the system has it.
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -27,6 +31,8 @@ const TEST_TIMEOUT_MS = 5 * 60_000;
 const BASE = resolve(process.env.FILAMENT_TEST_TMP || tmpdir());
 /** A run's folder, by its runner's process id and mkdtemp's six characters. */
 const RUN_FOLDER = /^filament-test-([1-9]\d*)-[A-Za-z0-9]{6}$/;
+/** A run's folder older than this is no run's that runs, whatever its id answers: as check.js sweeps its rooms. */
+const RUN_KEPT_MS = 24 * 3600_000;
 
 /**
  * A run's folder removed, links as links; where it cannot be (a program a test started may still hold a file of it),
@@ -37,7 +43,17 @@ const removeRun = (dir) =>
     process.stderr.write(`test: could not remove the run's folder ${dir} (${e?.code || e?.message || e}): the next run removes it\n`);
   });
 
-/** The folders of runs whose runner is gone, removed: one whose runner runs, or the system will not say, is kept. */
+/** Whether a runner's process is gone, as the system says: one it will not say of is not. @param {number} pid */
+const gone = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (/** @type {any} */ e) {
+    return e.code === "ESRCH";
+  }
+};
+
+/** The folders of runs whose runner is gone, or older than a day, removed: any other is a run's that runs. */
 async function sweep() {
   /** @type {string[]} */
   let names = [];
@@ -49,13 +65,9 @@ async function sweep() {
   for (const name of names) {
     const pid = RUN_FOLDER.exec(name)?.[1];
     if (!pid) continue;
-    try {
-      process.kill(Number(pid), 0);
-      continue;
-    } catch (/** @type {any} */ e) {
-      if (e.code !== "ESRCH") continue;
-    }
-    await removeRun(join(BASE, name));
+    const dir = join(BASE, name);
+    const old = Date.now() - (lstatSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > RUN_KEPT_MS;
+    if (old || gone(Number(pid))) await removeRun(dir);
   }
 }
 

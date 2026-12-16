@@ -8,7 +8,7 @@
 // programs run as the person, who may read it.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { FILAMENT_KEPT, filamentBelow, inFilamentFolder, keepFromAgents, keptFromAgents, keptRefusal, keptWords, resolveInside } from "../src/adapters/tools/fs-fence.js";
@@ -21,6 +21,7 @@ import { execRoutes } from "../src/http/admin/exec.js";
 import { createRouter } from "../src/http/router.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A folder that holds a project and, below it, Filament's data folder, as a home folder holds AppData. */
 let top = "";
@@ -41,7 +42,7 @@ before(() => {
 });
 after(() => {
   unkeep();
-  rmSync(top, { recursive: true, force: true });
+  removeTreeSync(top);
 });
 
 /** A bash call. @param {string} command @param {string} [cwd] */

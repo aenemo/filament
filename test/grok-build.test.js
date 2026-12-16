@@ -11,7 +11,7 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { AGENT_CATALOGUE, KNOWN_AGENTS, agentHomeVar, agentKey, agentModeAliases, agentOwnAsk, agentUpstream, confirmedOf, entryOf, installCommand, versionArgsOf } from "../src/core/catalogues.js";
@@ -38,6 +38,7 @@ import { createDevices } from "../src/services/devices.js";
 import { workerStatus } from "../src/app/agent-worker.js";
 import { FIXTURES, copyFakeAcp, parseSse, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GROK = /** @type {import("../src/core/catalogues.js").KnownAgent} */ (KNOWN_AGENTS.find((a) => a.id === "grok-build"));
 
@@ -141,7 +142,7 @@ test("off Windows, Grok Build is found in ~/.grok/bin; `agent` is what the PATH 
         assert.throws(() => resolveAgentCommand("agent", ["acp"]), refused);
       });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -178,7 +179,7 @@ test("on Windows Grok Build's grok.exe starts itself, from the PATH or its insta
       assert.throws(() => resolveAgentCommand("agent", ["acp"]), { message: `\`agent\` on this computer is Grok Build / Cursor's program (${join(home, ".grok", "bin", "agent.exe")}), and this agent's own isn't installed here` });
     });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -199,7 +200,7 @@ test("on Windows an upstream's own PATH picks the grok.exe that starts, in any c
       }
     });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -218,7 +219,7 @@ test("Grok Build's sign-in console finds its program in its installer's folder; 
       assert.equal(cursor[path].includes(join(home, ".grok", "bin")), false);
     });
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTreeSync(home);
   }
 });
 
@@ -340,7 +341,7 @@ test("Filament's plugin for Grok Build holds one HTTP hook before every call, at
     assert.equal(JSON.parse(readFileSync(file, "utf8")).hooks.PreToolUse[0].hooks[0].url, `http://127.0.0.1:5555/mcp/ask/${token}`);
     assert.deepEqual(GROK_ASK_ANSWER, { decision: "ask", reason: "Filament's switch decides" });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -357,7 +358,7 @@ test("the plugin folders no conversation holds are let go of, with the one an ea
     assert.deepEqual([existsSync(held), existsSync(dirname(gone)), existsSync(grokAskShared(root)), existsSync(join(root, "agy-1", "hooks.json"))], [true, false, false, true]);
     assert.deepEqual(pruneGrokAsk(join(root, "none"), new Set()), [], "nothing there: nothing to do");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -508,7 +509,7 @@ test("an agent that says no version over ACP has its program's, read beside its 
     assert.deepEqual(versionArgsOf({ type: "acp", acp: { command: grok } }), ["--version"]);
     for (const command of ["agent", "claude-agent-acp", "agy", "some-agent"]) assert.equal(versionArgsOf({ type: "acp", acp: { command } }), null, command);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -537,7 +538,7 @@ test("a program's version is the first its output names, read at each start: one
     writeFileSync(program, `process.stdout.write("agent 2.0.15 [unified]\\n")`);
     assert.equal(await programVersion(node, [program]), "2.0.15");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -747,7 +748,7 @@ test("a Grok Build command in any shell it may run in meets every guard by its w
     }
   } finally {
     unkeep();
-    rmSync(top, { recursive: true, force: true });
+    removeTreeSync(top);
   }
 });
 
@@ -903,7 +904,7 @@ test("the switch runs Grok Build's reads, searches, plan and sub-agent in Read-o
     }
     assert.equal(judge("auto", GROK_OWN.feedback), "run");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -932,7 +933,7 @@ test("another machine's agents' chat on Grok Build reads, lists and searches not
     }
   } finally {
     unkeep();
-    rmSync(top, { recursive: true, force: true });
+    removeTreeSync(top);
   }
 });
 
@@ -1593,7 +1594,7 @@ describe("Grok Build's plugin as its session opens again", () => {
     assert.ok(record.includes(inJson(folder)), "its record names its folder");
     writeFileSync(state, record.split(inJson(folder)).join(inJson(shared)));
     writeGrokAsk(shared, "http://127.0.0.1:1/mcp/ask");
-    rmSync(dirname(folder), { recursive: true, force: true });
+    removeTreeSync(dirname(folder));
     const shim = await start(first.dataDir);
     try {
       const upstream = shim.app.config.upstreams.find((/** @type {any} */ u) => u.id === "grokcli");

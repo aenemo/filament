@@ -16,11 +16,12 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { bringUncommitted } from "../src/adapters/git/carry.js";
 import { leftBehind, ownWorktree } from "../src/adapters/git/places.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
-  for (const d of made.reverse()) rmSync(d, { recursive: true, force: true });
+  for (const d of made.reverse()) removeTreeSync(d);
 });
 /** @param {string} cwd @param {string[]} args */
 const run = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", windowsHide: true }).trim();

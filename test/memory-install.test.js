@@ -17,6 +17,7 @@ import * as inst from "../src/memory-install.js";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { removeDirs, until } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const WIN = process.platform === "win32";
 const tmp = () => mkdtempSync(join(tmpdir(), "filament-meminst-"));
@@ -86,7 +87,7 @@ test("engineState: empty dir is not installed; engine.json plus the venv interpr
     assert.equal(s.log.length, 50); assert.equal(s.log[0], "line 30");
     rmSync(py); assert.equal(engineState(dataDir).installed, false, "a missing venv interpreter means not installed");
     writeFileSync(join(engineDir(dataDir), "engine.json"), "{not json"); assert.equal(engineState(dataDir).installed, false);
-  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); }
 });
 
 test("downloadEngine, what a bundle is built from: uv download + extract, python, venv, package, model, verify in order with the exact commands and env", async () => {
@@ -148,7 +149,7 @@ test("downloadEngine, what a bundle is built from: uv download + extract, python
     writeFileSync(join(engineDir(dataDir), "engine.json"), JSON.stringify({ installed: false }));
     await assert.rejects(downloadEngine({ dataDir, fetchImpl: fakeFetch(archive, [], { sha: "0".repeat(64) }), spawnImpl: fakeSpawn(dataDir, []) }));
     assert.match(engineState(dataDir).error, /sha256 mismatch/);
-  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); removeTreeSync(work); }
 });
 
 // (fails before: yes — the outside review's #10: the engine's downloads followed fetch's own redirects, unchecked)
@@ -159,7 +160,7 @@ test("downloadEngine: uv's download sent on to a plain address is refused, and t
     const fetchImpl = async (url, opts) => (urls.push(url), opts?.redirect === "manual" ? new Response(null, { status: 302, headers: { location: "http://plain.test/uv.zip" } }) : new Response("followed to a plain address"));
     await assert.rejects(downloadEngine({ dataDir, fetchImpl, spawnImpl: fakeSpawn(dataDir, []) }), (e) => e.step === "uv" && e.message.includes("download failed: it was sent on to an address that isn't https"));
     assert.deepEqual(urls, [uvAsset().url]);
-  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); }
 });
 
 test("downloadEngine: abort kills the child and rejects cleanly; a slow step has no clock; failures are recorded", async () => {
@@ -196,7 +197,7 @@ test("downloadEngine: abort kills the child and rejects cleanly; a slow step has
     const bad = fakeSpawn(dataDir, [], {}); const failing = (file, args, opts) => { if (args[0] === "venv") { const c = bad(file, ["--nope"], opts); return c; } return bad(file, args, opts); };
     await assert.rejects(downloadEngine({ dataDir, fetchImpl: fakeFetch(archive, []), spawnImpl: failing }), (e) => e.step === "venv" && /exited with code 1/.test(e.message) && /unexpected command/.test(e.message) && e.output.length === 1);
     s = engineState(dataDir); assert.equal(s.installed, false); assert.match(s.error, /memory engine venv/);
-  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); removeTreeSync(work); }
 });
 
 // (fails before: yes — updateEngine moved an installed engine to any version the fork had a commit for, by download)
@@ -212,7 +213,7 @@ test("an engine is never updated: the installer has no update; uninstallEngine r
     writeFileSync(join(engineDir(dataDir), "locked.txt"), "x"); chmodSync(join(engineDir(dataDir), "locked.txt"), 0o444);
     const r = await uninstallEngine(dataDir); assert.equal(r.removed, true); assert.ok(!existsSync(engineDir(dataDir))); assert.equal(engineState(dataDir).installed, false);
     assert.equal((await uninstallEngine(dataDir)).removed, false);
-  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); removeTreeSync(root); }
 });
 
 test("sidecarEnv builds the §4 environment without process.env", () => {
@@ -265,7 +266,7 @@ test("the engine comes from Filament's fork at the commit pinned for its version
     await assert.rejects(installEngine({ dataDir, bundle: root, version: "3.99.0", spawnImpl: fakeSpawn(dataDir, records) }), (e) => refused.test(e.message));
     assert.deepEqual(records, [], "nothing ran");
     assert.equal(existsSync(engineDir(dataDir)), false, "nothing was made");
-  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); removeTreeSync(root); }
 });
 
 // (fails before: yes — a bundle was taken for its version alone, whatever it was built from; then one not taken sent
@@ -282,7 +283,7 @@ test("a bundle whose engine was not built from the fork's commit for its version
       assert.equal(b.why, why);
       await assert.rejects(installEngine({ dataDir, bundle: root, spawnImpl: fakeSpawn(dataDir, records) }), (e) => e.message === why);
       assert.deepEqual(records, [], "nothing ran");
-    } finally { rmSync(root, { recursive: true, force: true }); rmSync(dataDir, { recursive: true, force: true }); }
+    } finally { removeTreeSync(root); removeTreeSync(dataDir); }
   }
 });
 const said = (events, re) => events.some((e) => e.step === "uv" && re.test(e.message));
@@ -297,14 +298,14 @@ test("bundleRoot and readBundle: vendor/memory-engine unless FILAMENT_MEMORY_BUN
     assert.equal(b.dir, dir); assert.equal(b.problem, null); assert.equal(b.manifest.mnemosyne, DEFAULT_VERSION); assert.equal(b.manifest.python, "3.12.11");
     // A bundle is named by its manifest's sha256: another build, even of the same version, is another bundle.
     assert.equal(b.id, sha256(readFileSync(join(dir, "manifest.json"))));
-    const problem = (edit) => { const r = tmp(); try { buildBundle(r, { edit }); return inst.readBundle(r).problem; } finally { rmSync(r, { recursive: true, force: true }); } };
+    const problem = (edit) => { const r = tmp(); try { buildBundle(r, { edit }); return inst.readBundle(r).problem; } finally { removeTreeSync(r); } };
     assert.equal(problem((m) => ({ ...m, platform: "linux", arch: "arm64" })), "it was built for linux-arm64");
     assert.equal(problem((m) => ({ ...m, format: 2 })), "its manifest is format 2, which this Filament doesn't read");
     assert.equal(problem((m) => ({ ...m, files: { ...m.files, "../outside.txt": "0".repeat(64) } })), "its manifest lists a file outside it: ../outside.txt");
     assert.equal(problem((m) => ({ ...m, mnemosyne: "" })), "its manifest names no mnemosyne version");
     writeFileSync(join(dir, "manifest.json"), "{not json");
     assert.equal(inst.readBundle(root).problem, "its manifest can't be read");
-  } finally { rmSync(root, { recursive: true, force: true }); rmSync(empty, { recursive: true, force: true }); }
+  } finally { removeTreeSync(root); removeTreeSync(empty); }
 });
 
 // (fails before: no — written after the code, for the manifest checks the mutation pass left untested one by one)
@@ -329,7 +330,7 @@ test("readBundle: each thing a manifest must hold, and each way a listed path le
     assert.equal(problem(renamed(uv, `${uv}.old`)), `its manifest leaves out ${uv}`);
     assert.equal(problem(without((rel) => rel.startsWith("python/"))), "its manifest leaves out python/");
     assert.equal(problem(without((rel) => rel.startsWith("wheels/"))), "its manifest leaves out wheels/");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTreeSync(root); }
 });
 
 test("installEngine from a bundle: no network; uv placed from it, Python from its archive through uv's mirror, the wheels by their hashes, the model copied; offline everywhere; source bundle", async () => {
@@ -393,8 +394,8 @@ test("installEngine from a bundle: no network; uv placed from it, Python from it
     try {
       await assert.rejects(installEngine({ dataDir: other, bundle: root, signal: dead.signal, spawnImpl: fakeSpawn(other, []) }), (e) => e.aborted === true && e.step === "uv");
       assert.ok(!existsSync(join(engineDir(other), WIN ? "uv.exe" : "uv")));
-    } finally { rmSync(other, { recursive: true, force: true }); }
-  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); }
+    } finally { removeTreeSync(other); }
+  } finally { removeTreeSync(dataDir); removeTreeSync(root); }
 });
 
 // (fails before: yes — the owner's Mac of 11-08: "Didn't install: EACCES, Permission denied '…/snapshots/faf4aa…'". The
@@ -411,7 +412,7 @@ test("installEngine leaves other files alone when the cache parent is linked", a
     symlinkSync(target, join(engineDir(dataDir), "cache"), "junction");
     await assert.rejects(installEngine({ dataDir, bundle: root, spawnImpl: fakeSpawn(dataDir, []) }), /link/);
     assert.equal(readFileSync(join(target, "fastembed", "keep"), "utf8"), "mine");
-  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); removeTreeSync(root); }
 });
 
 test("installEngine from a bundle whose model is read-only: the copy is left writable, and a later install replaces it and what the old one left", async () => {
@@ -453,7 +454,7 @@ test("a damaged bundle stops the install, the damage named; nothing runs and not
     // a file the manifest lists that is gone (the wheel put right first)
     writeFileSync(join(bdir, "wheels", "fastembed-0.7.3-py3-none-any.whl"), "the fastembed wheel"); rmSync(join(bdir, "requirements.txt"));
     await assert.rejects(installEngine({ dataDir, bundle: root, spawnImpl: fakeSpawn(dataDir, []) }), (e) => / is damaged: requirements\.txt is missing; /.test(e.message));
-  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); removeTreeSync(root); }
 });
 
 // (fails before: yes — the packaging Hunter's find: a stop while the last file was read found no damage and went on,
@@ -481,7 +482,7 @@ test("over an engine installed, anything that stops the install before its Pytho
     };
     await assert.rejects(installEngine({ dataDir, bundle: root, spawnImpl: noUv }), (e) => e.step === "uv");
     assert.equal(readFileSync(join(eng, "engine.json"), "utf8"), before, "the engine as it was: installed");
-  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); removeTreeSync(root); }
 });
 
 /** @param {number} pid */
@@ -541,7 +542,7 @@ test("an install over an engine installed says none is installed from the moment
     stop.abort();
     await assert.rejects(at, (e) => e.aborted === true);
     assert.equal(engineState(dataDir).installed, false);
-  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); removeTreeSync(root); }
 });
 
 // (fails before: yes — the Hunter's find: every failure wrote installed: false, so a damaged new bundle, or a Stop while
@@ -568,7 +569,7 @@ test("over an engine installed, a damaged bundle or a stop while its files are c
     writeFileSync(join(bdir, "requirements.txt"), "changed");
     await assert.rejects(installEngine({ dataDir, bundle: root, spawnImpl: fakeSpawn(dataDir, []) }));
     assert.match(String(engineState(dataDir).error), / is damaged: requirements\.txt differs/);
-  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dataDir); removeTreeSync(root); }
 });
 
 // (fails before: yes — each of these installed by download, saying so in a line of progress)
@@ -580,7 +581,7 @@ test("no bundle, one for another machine, or one for another engine version: ref
       await assert.rejects(installEngine({ dataDir, bundle: root, spawnImpl: fakeSpawn(dataDir, records), ...o }), (e) => ((said = e.message), true));
       assert.deepEqual(records, [], "nothing ran"); assert.equal(existsSync(engineDir(dataDir)), false, "nothing was made");
       return said;
-    } finally { rmSync(dataDir, { recursive: true, force: true }); }
+    } finally { removeTreeSync(dataDir); }
   };
   const none = tmp(), other = tmp(), older = tmp();
   try {
@@ -589,7 +590,7 @@ test("no bundle, one for another machine, or one for another engine version: ref
     assert.equal(await refusal(other), `the memory engine bundle at ${odir} can't be used: it was built for linux-arm64`);
     const adir = buildBundle(older);
     assert.equal(await refusal(older, { version: "3.16.0", commits: COMMITS }), `the memory engine bundle at ${adir} holds mnemosyne 3.15.1, and this Filament runs 3.16.0: build it again with npm run engine:bundle`);
-  } finally { for (const d of [none, other, older]) rmSync(d, { recursive: true, force: true }); }
+  } finally { for (const d of [none, other, older]) removeTreeSync(d); }
 });
 
 // ---- the real thing: FILAMENT_INSTALL_TEST=1 node --test test/memory-install.test.js ----
@@ -611,5 +612,5 @@ test("real download install into a temp dir, as a bundle build starts: uv, Pytho
     assert.match(r.stdout, /dims 384/, r.stderr); log(`embedding probe: ${r.stdout.trim()}`);
     const t2 = Date.now(); const again = await downloadEngine({ dataDir, onProgress: (e) => { if (e.status === "skip") log(`reinstall ${e.step} ${e.status} ${e.message}`); } });
     assert.equal(again.installed, true); log(`reinstall over an existing engine took ${((Date.now() - t2) / 1000).toFixed(1)}s`);
-  } finally { const t3 = Date.now(); await uninstallEngine(dataDir); rmSync(dataDir, { recursive: true, force: true }); log(`uninstall took ${((Date.now() - t3) / 1000).toFixed(1)}s`); }
+  } finally { const t3 = Date.now(); await uninstallEngine(dataDir); removeTreeSync(dataDir); log(`uninstall took ${((Date.now() - t3) / 1000).toFixed(1)}s`); }
 });

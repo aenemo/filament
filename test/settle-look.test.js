@@ -8,7 +8,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { subscribe } from "node:diagnostics_channel";
-import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import { Worker } from "node:worker_threads";
 import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { linkInTheWay, previewApply } from "../src/adapters/git/worktree.js";
 import { wordsOf } from "./helpers/git-runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The stats asked of the folder while `counting`, one each, as the code calls them. */
 let counting = false;
@@ -65,7 +66,7 @@ after(() => {
   spinning = false;
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} cwd @param {string[]} args */
@@ -138,14 +139,14 @@ test("a link or a file on a file's way is found as it was: a link out of the pro
   const outside = mkdtempSync(join(tmpdir(), "filament-settle-look-out-"));
   made.push(outside);
   // d1/e is a link out of the project, d2/e/f a file, d3/e a link to nowhere.
-  rmSync(join(w.dir, "d1", "e"), { recursive: true });
+  removeTreeSync(join(w.dir, "d1", "e"));
   fs.symlinkSync(outside, join(w.dir, "d1", "e"), "junction");
-  rmSync(join(w.dir, "d2", "e", "f"), { recursive: true });
+  removeTreeSync(join(w.dir, "d2", "e", "f"));
   writeFileSync(join(w.dir, "d2", "e", "f"), "a file\n");
-  rmSync(join(w.dir, "d3", "e"), { recursive: true });
+  removeTreeSync(join(w.dir, "d3", "e"));
   const gone = mkdtempSync(join(tmpdir(), "filament-settle-look-gone-"));
   fs.symlinkSync(gone, join(w.dir, "d3", "e"), "junction");
-  rmSync(gone, { recursive: true });
+  removeTreeSync(gone);
   try {
     const p = await previewApply(w.dir, w);
     const byFolder = (/** @type {string} */ d) => [...new Set(p.conflicts.filter((c) => c.path.startsWith(`${d}/`)).map((c) => c.why))];

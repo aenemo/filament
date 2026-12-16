@@ -9,7 +9,7 @@
 // watched a folder for a watcher, no source followed one, and the store kept no moment a folder was last looked at)
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILE_SKIPS, globHead, seenFields, triggerChat, triggerFields, triggerShort, triggerWords, troubleWords, watchEventOf, watchedName, watchedParts, wokeParts } from "../src/core/watchers.js";
@@ -24,6 +24,7 @@ import { createFileWatch } from "../src/app/watchers/files.js";
 import { createOwnTimes } from "../src/app/watchers/own-times.js";
 import { TRIGGER_GUIDE, spaceGuide, spaceRun } from "../src/app/agent/space.js";
 import { removeDirs, scaledMs, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
@@ -668,7 +669,7 @@ function rig(tag, { trigger = { kind: "file", glob: "docs/**/*.md" }, wakes = "n
       return p;
     },
     /** @param {string} rel */
-    drop: (rel) => rmSync(join(dir, ...rel.split("/")), { recursive: true }),
+    drop: (rel) => removeTreeSync(join(dir, ...rel.split("/"))),
     /** Time passes. @param {number} ms */
     later: (ms) => void (clock.at += ms),
     /** The watcher's folder looked at, and what moved told. @param {import("../src/app/watchers/files.js").FileWatch} fw */

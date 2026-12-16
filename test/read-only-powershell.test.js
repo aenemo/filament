@@ -5,7 +5,7 @@
 // `powershell` hand asked, and every command of Codex on Windows, which wraps each in `powershell.exe -Command`.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ import { powershellCommand } from "../src/adapters/agents/codex/items.js";
 import { gate, handsIn } from "../src/app/agent/tools.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { permissionShape } from "../src/services/memory/permissions.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const WIN = process.platform === "win32";
 /** Whether this machine makes a link to a file: Windows does with Developer Mode or for an administrator. */
@@ -25,7 +26,7 @@ const fileLinks = (() => {
   } catch {
     return false;
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 })();
 
@@ -63,7 +64,7 @@ describe("readOnlyPowerShell (HarnessV4_Tasks C10)", () => {
     writeFileSync(join(root, "tools", "pwsh.exe"), "");
     ENV = { PATH: join(base, "bin"), USERPROFILE: join(base, "home"), HOME: join(base, "home") };
   });
-  after(() => rmSync(base, { recursive: true, force: true }));
+  after(() => removeTreeSync(base));
 
   // (fails before: yes — there was no reader of PowerShell: the gate read a `bash` call alone, and bash's reader
   // answered any other shell with "its syntax is not read here")
@@ -234,7 +235,7 @@ describe("readOnlyPowerShell (HarnessV4_Tasks C10)", () => {
       assert.match(why("Get-ChildItem deep -Recurse"), /linked[\\/]out is a link that leads outside/);
       assert.deepEqual(reads("Get-ChildItem deep"), { ok: true }, "one level: the link is listed by its own name");
     } finally {
-      rmSync(join(root, "deep"), { recursive: true, force: true });
+      removeTreeSync(join(root, "deep"));
     }
   });
 
@@ -257,7 +258,7 @@ describe("readOnlyPowerShell (HarnessV4_Tasks C10)", () => {
     } finally {
       fs.realpathSync = real;
       syncBuiltinESMExports();
-      rmSync(big, { recursive: true, force: true });
+      removeTreeSync(big);
     }
   });
 

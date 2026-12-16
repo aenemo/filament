@@ -9,13 +9,14 @@
 // mid-run twice tonight, and a mutation test that passes against a file that no longer contains the test proves nothing.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryService } from "../src/memory-service.js";
 import { WIRED_OP_KINDS, DEFAULT_OP_KINDS } from "../src/ops.js";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // Distinctive strings that must never reach a durable operation: a session title and a project name are user-authored.
 const TITLE = "The login crash investigation notes";
@@ -25,7 +26,7 @@ const FORBIDDEN = [TITLE, PROJECT];
 let dir;
 const services = []; // every MemoryService this file opens, so a failed assertion can never strand one (an open archive hangs the process)
 before(() => { dir = mkdtempSync(join(tmpdir(), "filament-archiveops-")); });
-after(async () => { for (const x of services) { try { await x.shutdown(); } catch {} } rmSync(dir, { recursive: true, force: true }); });
+after(async () => { for (const x of services) { try { await x.shutdown(); } catch {} } removeTreeSync(dir); });
 
 // A real MemoryService over a real archive, memory enabled, no engine (no Mnemosyne install in the temp dir).
 const svc = () => {
@@ -213,7 +214,7 @@ before(async () => {
   writeFileSync(join(srvDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir: srvDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); rmSync(srvDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); removeTreeSync(srvDir); });
 
 test("the server injects the archive recorder, and calling it lands as an `archive` operation", async () => {
   assert.equal(typeof app.memory.onArchiveOp, "function", "the memory service was given a recorder for archive operations");

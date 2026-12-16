@@ -12,6 +12,7 @@ import { appBundleRoot, checkBundle, isMain, main, TARGET, targetOf } from "../s
 import { distDir, distWin, installerFiles } from "../scripts/dist-win.mjs";
 import { dist, madeIn, notarizes, platformOfWord, PLATFORMS, signedState, signedWords, STAPLER_PAUSE_MS, STAPLER_TRIES } from "../scripts/dist.mjs";
 import { DEFAULT_VERSION, EMBEDDING_MODEL, engineSource } from "../src/adapters/sidecar/install.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const HERE = `${process.platform}-${process.arch}`;
 const sha256 = (/** @type {Buffer} */ b) => createHash("sha256").update(b).digest("hex");
@@ -60,7 +61,7 @@ test("a whole bundle for this release passes; none, another version's, a damaged
     assert.equal((await checkBundle({ root, machine: HERE, target: HERE })).ok, true, "a bundle with embeddings off carries no model");
     assert.deepEqual(await checkBundle({ root, machine: "darwin-arm64", target: "win32-x64" }), { ok: false, why: "the installer is for win32-x64 and is built on win32-x64, where its memory engine bundle is built; this machine is darwin-arm64" });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -83,7 +84,7 @@ test("the command: before the build, the bundle the packager packs, whatever FIL
     assert.equal(await main(["--app", app], io), 0);
     assert.equal(out.at(-1), `The memory engine bundle is whole: mnemosyne ${DEFAULT_VERSION} on Python 3.12.11, built 2026-10-28T00:00:00.000Z, 5 files inside ${app}.`);
   } finally {
-    rmSync(app, { recursive: true, force: true });
+    removeTreeSync(app);
   }
 });
 
@@ -136,7 +137,7 @@ test("dist:win: no build without the bundle; electron-builder with the flags giv
     assert.equal(await distWin({ ...io, root, vendor: join(root, "v"), check: checks(whole), build: () => 7, env: {} }), 7);
     assert.equal(checked.length, n + 1);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -175,7 +176,7 @@ test("dist:win builds into dist\\windows\\<version>\\: a version built again rep
     assert.match(said.at(-1) || "", /^! package\.json's version is no version to build: "\.\.\/0\.1\.0"/);
     assert.ok(existsSync(join(at("0.1.0"), "Filament-0.1.0-setup-x64.exe")));
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
   assert.match(readFileSync(new URL("../scripts/dist.mjs", import.meta.url), "utf8"), /\.\.\.p\.flags, `--config\.directories\.output=\$\{out\}`, \.\.\.args\]/, "electron-builder is told the folder");
   assert.deepEqual(PLATFORMS.win32.flags, ["--win", "--x64"]);
@@ -294,7 +295,7 @@ test("dist on macOS and Linux: each system's own folder, flags and engine; a bui
     assert.deepEqual(await checkBundle({ root, machine: "darwin-x64", target: "darwin-arm64" }), { ok: false, why: "the installer is for darwin-arm64 and is built on darwin-arm64, where its memory engine bundle is built; this machine is darwin-x64" });
     assert.deepEqual(await checkBundle({ root, machine: "freebsd-x64", target: "" }), { ok: false, why: "Filament's installers are for win32-x64, darwin-arm64, linux-x64, each built on that machine; this machine is freebsd-x64" });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.deepEqual([pkg.scripts.dist, pkg.scripts["dist:mac"], pkg.scripts["dist:linux"]], ["node scripts/dist.mjs", "node scripts/dist.mjs mac", "node scripts/dist.mjs linux"]);
@@ -368,7 +369,7 @@ test("dist:win: a build it can't replace, or an installer it can't remove, is sa
     assert.ok(said.includes(`! Couldn't remove ${exe} (EBUSY): it would install a Filament without its memory engine — don't hand it on.`), said.join("\n"));
     assert.equal(said.at(-1), `! The app at ${join(out, "win-unpacked")} can't be handed on: uv.exe is missing.`);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -395,7 +396,7 @@ test("a script run through a junction or a link is still the one Node runs", { s
         rmdirSync(link);
       } catch {}
     }
-    if (!existsSync(link)) rmSync(at, { recursive: true, force: true });
+    if (!existsSync(link)) removeTreeSync(at);
   }
 });
 

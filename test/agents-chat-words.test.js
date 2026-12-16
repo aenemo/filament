@@ -7,7 +7,7 @@
 // starts them: `muted`) and Full control chats (memory on) alike: what memory reads is whose chat it is, no grant.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/archive.js";
@@ -16,6 +16,7 @@ import { MemoryBrain, trustOf } from "../src/services/memory/brain.js";
 import { GROUND_PROMPT, DOSSIER_PROMPT } from "../src/services/memory/curator.js";
 import { executeMemoryTool } from "../src/app/memory-tools.js";
 import { world } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const WORDS = "always run the linter before you finish";
 const RULE = "Always run the linter before finishing a task.";
@@ -61,7 +62,7 @@ const chats = async (body) => {
   } finally {
     brain.stop();
     a.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 };
 

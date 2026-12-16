@@ -19,6 +19,7 @@ import { badName, makeWorktree, ownWorktree, planWorktree, putBack, removeWorktr
 import { normalizeCwd, projectIdOf } from "../src/core/project-id.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { gitFaultsHere } from "./helpers/git-fault.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Git calls held in this process, armed before the pool starts its first thread. */
 const faults = gitFaultsHere();
@@ -67,13 +68,13 @@ const ownTemp = async (fn) => {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
-    rmSync(own, { recursive: true, force: true });
+    removeTreeSync(own);
   }
 };
 /** @type {string[]} */
 const made = [];
 after(() => {
-  for (const d of made.reverse()) rmSync(d, { recursive: true, force: true });
+  for (const d of made.reverse()) removeTreeSync(d);
 });
 /** A fresh folder under the system's temp, as the filesystem spells it. @param {string} prefix */
 const fresh = (prefix) => {
@@ -164,7 +165,7 @@ describe("planWorktree", { skip: !hasGit && "git is not on PATH" }, () => {
       assert.deepEqual(branches(repo), ["main"]);
     } finally {
       rmSync(join(repo, "loose.txt"));
-      rmSync(join(repo, "node_modules"), { recursive: true });
+      removeTreeSync(join(repo, "node_modules"));
     }
   });
 
@@ -209,8 +210,8 @@ describe("planWorktree", { skip: !hasGit && "git is not on PATH" }, () => {
         same(other.ok && other.cwd, join(base, "proj-s", "src"));
       }
     } finally {
-      rmSync(join(repo, "scratch"), { recursive: true });
-      rmSync(join(repo, "node_modules"), { recursive: true });
+      removeTreeSync(join(repo, "scratch"));
+      removeTreeSync(join(repo, "node_modules"));
     }
   });
 
@@ -295,7 +296,7 @@ describe("makeWorktree and takeBack", { skip: !hasGit && "git is not on PATH" },
       const lacking = await makeWorktree(join(repo, "scratch"), "lacking");
       assert.deepEqual(lacking, { ok: false, error: "scratch is not in the commit the new worktree starts at, so it would not have that folder", cannot: "lacks" });
     } finally {
-      rmSync(join(repo, "scratch"), { recursive: true });
+      removeTreeSync(join(repo, "scratch"));
     }
     assert.deepEqual([branches(repo).includes("out"), branches(repo).includes("lacking")], [false, false], "a refusal makes nothing");
   });

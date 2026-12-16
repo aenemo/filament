@@ -7,10 +7,11 @@
 // empty folder)
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("Everything: the folder and project of a chat outside any project", () => {
   /** @type {Awaited<ReturnType<typeof startApp>>} */
@@ -99,7 +100,7 @@ describe("the Start of a chat outside a project: draft-start weighs Everything's
       const inProject = await draft({ cwd: folder, model: "m-1", text: "hello" });
       assert.deepEqual([inProject.outside, inProject.memory.knows.everywhere], [undefined, undefined]);
     } finally {
-      rmSync(folder, { recursive: true, force: true });
+      removeTreeSync(folder);
     }
   });
 
@@ -130,7 +131,7 @@ describe("Everything where the agents may not work in the data folder", () => {
   });
   after(async () => {
     await shim?.stop();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 
   test("refused in words, naming agentLoop.roots, and nothing is made", async () => {
@@ -171,7 +172,7 @@ describe("Everything where the data folder lies in a repository's linked worktre
   });
   after(async () => {
     await shim?.stop();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 
   test("the Start refuses in the send's words and status, before the folder is made and after", async () => {
@@ -200,8 +201,8 @@ describe("Everything where the data folder lies outside agentLoop.roots by a lin
   });
   after(async () => {
     await shim?.stop();
-    rmSync(root, { recursive: true, force: true });
-    rmSync(outside, { recursive: true, force: true });
+    removeTreeSync(root);
+    removeTreeSync(outside);
   });
 
   // (fails before: yes — the production-readiness bug hunt of 10-30, the shared words: Everything's folder outside the
