@@ -5,7 +5,7 @@ import { pastEffort } from "../../core/effort-marks.js";
 import { mediaIn } from "../../core/media.js";
 import { bindingRefusal, boundThought, restoreOmissions, unbindAt, unbindThinking } from "./bindings.js";
 
-export const REWRITE_EVENTS = Object.freeze(["settings", "update", "upgrade", "destination", "prefix missing", "history missing", "worker",
+export const REWRITE_EVENTS = Object.freeze(["settings", "fork settings", "update", "upgrade", "destination", "prefix missing", "history missing", "worker",
   "archive gap", "archive restored", "results", "view", "media", "project move", "compaction", "undo compaction", "fork",
   "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "rules", "thinking off", "unexplained"]);
 
@@ -397,7 +397,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       removed.set(i, { keys, ...(event === "refusal" && { rejected: true }) });
       retired.set(i, event);
     });
-    if (event !== "refusal" && (n || beforeSummary != null || ["archive gap", "archive restored", "upgrade", "prefix missing", "history missing", "update", "settings"].includes(event))) {
+    if (event !== "refusal" && (n || beforeSummary != null || ["archive gap", "archive restored", "upgrade", "prefix missing", "history missing", "update", "settings", "fork settings"].includes(event))) {
       const row = rewrites.get(event) || { event, removed: 0, from };
       row.from = Math.min(row.from, from);
       row.removed += beforeSummary ?? n;

@@ -4,19 +4,13 @@ import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "../../core/hash.js";
 import { namesBack } from "../../core/mcp-door.js";
 import { PARALLEL_CONSENT } from "../../core/task-graph.js";
-import { flatten, KNOBS, LOOP_TOOL_NAMES } from "../../services/session-settings.js";
+import { LOOP_TOOL_NAMES } from "../../services/session-settings.js";
+import { promptChoice, promptEdit } from "../../services/memory/prompt-settings.js";
+export { promptChoice };
 import { buildPrint } from "./prefix.js";
 import { PROMPT } from "./prompt.js";
 
 const digest = value => sha256(JSON.stringify(value));
-
-// The accepted pin carries the chat's own choices. An explicit choice counts even when it matches the inherited value.
-export function promptChoice(own) {
-  const flat = flatten(own);
-  const paths = Object.keys(flat).filter(path => KNOBS[path]?.prompt && path !== "loop.tools" && path !== "model.window").sort();
-  const tools = Object.fromEntries(LOOP_TOOL_NAMES.filter(name => typeof flat["loop.tools"]?.[name] === "boolean").map(name => [name, flat["loop.tools"][name]]));
-  return { settings: digest(paths.map(path => [path, flat[path]])), tools, window: flat["model.window"] ?? null };
-}
 
 // The switch for one tool cannot release a held change to an unrelated tool.
 function changedTool(before, after, held, current) {
@@ -75,7 +69,9 @@ function difference(held, current, overlay, bindings) {
  *   system: ReturnType<typeof import("./system.js").loopSystem>, tools: readonly any[], memory: readonly any[], names: import("./subagents.js").SentNames,
  *   connectors: readonly import("../../core/mcp-door.js").DoorTool[], destination: unknown, remoteAccess?: "fenced" | "full", tell: boolean, notice?: { pin: string, hash: string } }} args
  */
-export function warmPrefix({ archive, chain, choice = promptChoice(archive.chainSettings(chain)), root, model, head, prior, system, tools, memory, names, connectors, destination, remoteAccess, tell, notice }) {
+export function warmPrefix({ archive, chain, choice: snapshot = promptChoice(archive.chainSettings(chain)), root, model, head, prior, system, tools, memory, names, connectors, destination, remoteAccess, tell, notice }) {
+  const { values: effective, ...choice } = snapshot;
+  const values = effective && { ...effective, "subagents.parallelize": digest(system.parallel) };
   const build = buildPrint();
   const context = digest([root, model, destination]);
   const rules = { overlay: digest(system.overlay), parallel: system.parallel, trailer: system.trailer };
@@ -85,7 +81,7 @@ export function warmPrefix({ archive, chain, choice = promptChoice(archive.chain
   const sameChoice = isDeepStrictEqual(prior?.choice, choice);
   let event = !prior ? "" : prior.head !== head ? "compaction" : prior.build !== build ? "update"
     : prior.context !== context || prior.remoteAccess !== remoteAccess ? "destination"
-    : (prior.choice?.settings !== choice.settings || prior.choice?.window !== choice.window) && prior.sent !== sent ? "settings" : "";
+    : prior.sent !== sent ? promptEdit(prior, choice) : "";
   const told = notice && notice.pin === prior?.hash && notice.hash !== notice.pin ? notice.hash : null;
   let selected = current;
   let bindings;
@@ -113,17 +109,21 @@ export function warmPrefix({ archive, chain, choice = promptChoice(archive.chain
   return {
     ...selected, bindings, note, notice: note && !event ? { pin: prior.hash, hash } : undefined, event: noChange ? "" : event, held: selected !== current,
     keep(request = selected.request) {
-      if (selected !== current && sameChoice) return true;
+      if (selected !== current && sameChoice && !prior.written) return true;
       if (selected === current && prior && !prior.unavailable && !event && prior.hash === hash &&
-          sameChoice && request === current.request) return true;
+          sameChoice && !prior.written && request === current.request) return true;
       const actual = request === current.request ? current : { ...current, request };
       let saved = selected !== current
         ? { ...prior, choice }
-        : { choice, build, context, head, remoteAccess, hash: actual === current ? hash : digest(actual), sent: actual === current ? sent : sentBytes(actual) };
+        : { choice, values, build, context, head, remoteAccess, hash: actual === current ? hash : digest(actual), sent: actual === current ? sent : sentBytes(actual) };
       const changed = selected === current && (saved.hash !== prior?.hash || prior?.unavailable);
       try {
         return archive.transaction(() => {
           if (changed && !archive.keepLoopPrefix(chain, saved.hash, actual)) saved = { ...saved, unavailable: true };
+          // A settings edit can arrive while the request waits for its first answer.
+          const live = archive.metaOf?.(chain, ["loopPrefix"])?.loopPrefix?.written;
+          if (live && !isDeepStrictEqual(live.choice, choice)) saved.written = live;
+          else delete saved.written;
           archive.mergeMeta(chain, { loopPrefix: saved });
           return !saved.unavailable;
         });

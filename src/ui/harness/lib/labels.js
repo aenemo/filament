@@ -4018,6 +4018,7 @@ export function rewriteReasons(part = "") {
     "archive restored": "Filament restored " + (part || "part of the conversation"),
     "history missing": "Filament couldn’t verify which reasoning blocks the previous request kept",
     rules: "The operator’s rules changed reasoning or tool choice",
+    "fork settings": "The fork reset Parallelize tasks to its inherited setting",
     worker: "This worker’s tools or instructions changed",
     media: "An attachment changed" + (part ? " in " + part : ""), "project move": "The chat moved to another project",
     compaction: "The conversation was compacted", "undo compaction": "The previous conversation was restored",

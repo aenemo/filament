@@ -4,6 +4,7 @@
 // the session's text, the skills catalogue and the plugins on (a line each) — a skill the newest message calls as $<name> or /<name> rides that message (turn.js), never this prompt. The loop sends it; the New Task
 // board weighs it before the session exists — one function, so the figure the board shows is the one the loop's first
 // request carries.
+import { parallelSetting } from "../../services/memory/prompt-settings.js";
 import { systemPromptFor } from "./prompt.js";
 import { instructionsBlock } from "./instructions.js";
 import { environmentText } from "./environment.js";
@@ -45,7 +46,7 @@ ${hooksSaid}`] : [];
   // one (`subagents.parallelize`, its card's Always accept in this chat, the owner's of 11-16): the main agent's prompt
   // says it once. A warm chat hears a change on the new message until the prompt is rewritten.
   const own = doc?.subagents?.parallelize ?? null;
-  const parallel = own == null ? (metaParallel || cfg?.experimental?.parallelizeTasks === true) : own === true;
+  const parallel = parallelSetting(own, cfg, metaParallel);
   // Filament's co-author line on a commit, Settings › Agent loop's for every chat and on unless switched off (version
   // 108). A warm chat hears a change on the new message.
   const trailer = cfg?.sessions?.commitTrailer !== false;

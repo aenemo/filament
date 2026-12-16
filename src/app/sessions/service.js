@@ -50,7 +50,7 @@ import { goalBlockText, goalDeliveryProblem, goalFitProblem } from "../../servic
 import { loopToolArgs, askOf, shownCommand, shownChange, madeChange } from "../agent/tools.js";
 import { browserOffered } from "../agent/browser-tool.js";
 import { agentPrint, loopPrint, printChanges } from "../agent/prefix.js";
-import { promptChoice } from "../agent/warm-prefix.js";
+import { parallelSetting, promptChoice, writePromptSettings } from "../../services/memory/prompt-settings.js";
 import { markUndoable } from "../agent/subagents.js";
 import { adaptTurn, wireFormatOf } from "../../core/turn-adapter.js";
 import { toolsOfTurn, resultsOf, saidOf, workSteps, isModelMessage, kindOfName, WORK_PAGE } from "../../core/tool-vocab.js";
@@ -4357,7 +4357,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // them. None where the agent has no task graph.
       const ownParallel = eff?.subagents?.parallelize ?? null;
       const metaParallel = parallelWriters(activeMetaOf(eff));
-      const parallelOn = !graphOff && (ownParallel == null ? (metaParallel || cfg?.experimental?.parallelizeTasks === true) : ownParallel === true);
+      const parallelOn = !graphOff && parallelSetting(ownParallel, cfg, metaParallel);
       // `/plan [words]` (the owner's of 11-05): the developer asks the main agent to plan the work whole before any of it
       // starts — the checklist for a short job, the graph for complex work, the plan's summary kept behind it — and to end
       // its reply with the summary; the line ahead of the message says how, or that the chat's agent has no task graph.
@@ -5004,7 +5004,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // What the body's blocks weigh, as the composition weighed them: the loop's turn weighs its conversation by them.
         weights: keptWeights?.weights ?? null,
         settings: eff,
-        ...(!agentUp && { promptChoice: promptChoice(settings.layers.session) }),
+        ...(!agentUp && { promptChoice: promptChoice(settings.layers.session, settings.flat) }),
         ...(selected ? { accountRoute: selected } : {}),
         signal: live.cancel.signal,
         // What the turn waits on before its request is sent, said on its lock: memory's lookups, which the page may let
@@ -9454,8 +9454,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         if (!Object.keys(next.subagents).length) delete next.subagents;
       }
       // The fork's own layer names its model when the source's did not (a session opened from another client's chain).
-      if (Object.keys(flatten(next)).length) a.setChainSettings(forkId, next);
-      else if (layerMode === "project" || ownParallel) a.setChainSettings(forkId, null);
+      const hasSettings = Object.keys(flatten(next)).length > 0;
+      if (hasSettings || layerMode === "project" || ownParallel)
+        writePromptSettings(a, config.get(), forkId, hasSettings ? next : null, ownParallel);
       a.mergeMeta(forkId, { native: true, ...(setFork ? {} : { cwd: cwdOf(chain) }), forkStrategy: { transcript: transcriptMode, results: resultsMode || undefined } });
       // A fork of the person's chat in the copy Run on placed for it works in that copy too, unless it has a worktree of its own.
       adoptCopy(chain.id, forkId);

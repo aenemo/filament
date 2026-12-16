@@ -5,6 +5,7 @@
 // knob. With no chain (memory off, or a global-only read) the document is the global layer alone, and the reads return
 // the global answers. The goal stays on the chain's meta: it is state about the session, not a setting.
 import { isDeepStrictEqual } from "node:util";
+import { writePromptSettings } from "./prompt-settings.js";
 import { applyPatch, chainBeneath, flatten, globalLayer, resolveChainSettings, resolveSettings } from "../session-settings.js";
 
 /**
@@ -53,7 +54,7 @@ export class SessionPolicies {
     const beneath = head ? chainBeneath(this.archive(), this.config(), head) : null;
     const r = applyPatch(this.archive().chainSettings(ch.id) || {}, { patch, unset }, { at: "session", beneath });
     if (!r.errors.length && r.changes.length)
-      this.archive().setChainSettings(ch.id, r.layer && Object.keys(flatten(r.layer)).length ? r.layer : null);
+      writePromptSettings(this.archive(), this.config(), ch.id, r.layer && Object.keys(flatten(r.layer)).length ? r.layer : null);
     return r;
   }
 

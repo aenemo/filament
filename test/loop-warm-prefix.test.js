@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promptChoice } from "../src/app/agent/warm-prefix.js";
 import { wireChat, invalidAt, text, use, signed, reply, ticks } from "./helpers/loop-wire.js";
 
 test("a Reviewer edit between turns leaves the warm tool list alone and tells the model once", () => wireChat({}, async chat => {
@@ -257,6 +258,83 @@ for (const fault of ["lost", "corrupt"]) test("a " + fault + " tool list disclos
   assert.deepEqual(after.tools, changed.tools);
   assert.doesNotMatch(JSON.stringify(after.messages.at(-1)), /could not restore/i);
 }));
+
+for (const action of ["same value", "change back", "inherit on", "inherit off"])
+test("pending defaults survive unchanged chat settings and explain fork resets, " + action, async () => {
+  let update = false;
+  const fork = action.startsWith("inherit");
+  const reset = action === "inherit off";
+  await wireChat({
+    strict: true,
+    settings: fork ? { subagents: { parallelize: true } } : {},
+    configure: cfg => {
+      if (update) cfg.agentLoop.systemPrompt = "pending instructions";
+      if (action === "inherit on") cfg.experimental = { ...cfg.experimental, parallelizeTasks: true };
+    },
+    answer: (body, n) => signed(body, n === 1 ? use("check") : text()),
+  }, async chat => {
+    const first = await chat.send("first");
+    const pin = id => chat.archive.getChain(id).meta.loopPrefix;
+    update = true;
+    await chat.restart();
+    const held = await chat.send("wait");
+    assert.equal(JSON.stringify(held.system) === JSON.stringify(first.system), true);
+    let id = chat.id;
+    if (fork) {
+      const result = await chat.app.api(chat.api + "/fork", { method: "POST", body: { atTurn: 2 } });
+      assert.equal(result.status, 200);
+      id = (await result.json()).chainId;
+      assert.equal(chat.archive.chainSettings(id)?.subagents?.parallelize, undefined);
+    } else {
+      for (const browser of action === "same value" ? [true] : [false, true]) {
+        const result = await chat.app.api(chat.api + "/settings", { method: "PATCH", body: { patch: { plugins: { browser } } } });
+        assert.equal(result.status, 200);
+      }
+    }
+    await chat.restart();
+    const n = chat.rounds.length;
+    const result = await chat.app.api("/api/sessions/" + id + "/turns", { method: "POST", body: { content: "continue", stream: false } });
+    assert.equal(result.status, 200);
+    const next = chat.rounds[n];
+    assert.equal(JSON.stringify(next.system).includes("pending instructions"), reset);
+    assert.equal(JSON.stringify(next.system) === JSON.stringify(first.system), !reset);
+    assert.equal(invalidAt(next), -1);
+    assert.equal(next.messages.some(m => m.content.some?.(b => b.type === "thinking")), !reset);
+    const rows = () => chat.app.app.usage.records.flatMap(r => r.promptRewrites || []).map(r => [r.event, r.removed, r.changed]);
+    assert.deepEqual(rows(), reset ? [["fork settings", 1, "system.0"]] : []);
+    assert.equal(pin(id).choice.settings, promptChoice(chat.archive.chainSettings(id)).settings);
+    const again = await chat.send("continue in the original chat");
+    assert.equal(JSON.stringify(again.system) === JSON.stringify(first.system), true);
+    assert.equal(rows().length, Number(reset));
+  });
+});
+
+test("an edit while a request is in flight survives acceptance of the older choice", async () => {
+  let edit;
+  await wireChat({
+    strict: true,
+    answer: (body, n) => {
+      if (n === 2) edit();
+      return signed(body, text());
+    },
+  }, async chat => {
+    const browser = body => body.tools.some(t => t.name === "browser");
+    const first = await chat.send("first");
+    assert.ok(browser(first));
+    edit = () => {
+      const result = chat.app.app.memory.patchSessionSettings(chat.id, { patch: { plugins: { browser: true } } });
+      assert.deepEqual(result.errors, []);
+    };
+    const second = await chat.send("turn it off", { settingsPatch: { plugins: { browser: false } }, sendAsIs: true });
+    assert.equal(browser(second), false);
+    assert.equal(chat.archive.chainSettings(chat.id).plugins.browser, true);
+    const third = await chat.send("continue", { sendAsIs: true });
+    assert.ok(browser(third));
+    assert.deepEqual(ticks(chat).at(-1).promptChecks[0].changes.map(c => [c.at.split(".")[0], c.event]), [
+      ["tools", "settings"], ["system", "settings"],
+    ]);
+  });
+});
 
 test("a change to the global system prompt waits for a chat edit", () => wireChat({}, async chat => {
   const before = await chat.send("start");

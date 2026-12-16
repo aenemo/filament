@@ -2,7 +2,7 @@
 import { CliError } from "./client.js";
 
 const pageSize = 500;
-export const cacheReasons = new Set(["settings", "update", "upgrade", "destination", "prefix missing", "history missing", "worker", "archive gap", "archive restored",
+export const cacheReasons = new Set(["settings", "fork settings", "update", "upgrade", "destination", "prefix missing", "history missing", "worker", "archive gap", "archive restored",
   "results", "view", "media", "project move", "compaction", "undo compaction", "fork", "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "rules", "thinking off", "unexplained"]);
 const location = /^(?:thinking|tool_choice|output_config\.effort|(?:tools|system|messages|input)(?:\.\d{1,9}(?:\.content\.\d{1,9})?)?)$/;
 
@@ -60,6 +60,7 @@ export function cacheLine(e) {
     parts.push(e.retry === "accepted" ? "Retry accepted" : e.retry === "declined" ? "Retry declined" : e.retry === "failed" ? "Retry failed" : "No retry");
   }
   if (e.type === "prompt-rewrite") parts.push("History changed", e.event === "upgrade" ? "The earlier version kept no record of this chat’s tools and instructions, so Filament wrote them again once." :
+    e.event === "fork settings" ? "The fork reset Parallelize tasks to its inherited setting." :
     e.event === "rules" ? "The operator’s rules changed reasoning or tool choice." :
     e.event === "unexplained" ? "Unexplained change. Please report the round and address." : e.event);
   if (e.changed) parts.push("First change at " + e.changed);
