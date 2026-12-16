@@ -178,6 +178,7 @@ export function openingsOf(archive, chain, c, continued, missing = []) {
     said: 0,
     positions: owners.map(({ turnId, at, n }) => [turnId, at, n]),
     shownResults: c.shownResults,
+    hiddenThinking: c.hiddenThinking,
     folded(i) {
       folded ??= new Set(c.report?.turns.filter(t => t.shape !== "raw").map(t => t.n));
       return folded.has(c.places[i]);

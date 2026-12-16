@@ -61,6 +61,26 @@ test("a reopened line reports only the reasoning beyond the inherited request", 
   assert.deepEqual(rewrites(chat), []);
 }));
 
+test("a reopened line explains signed work hidden during composition with thinking off", () => wireChat({
+  strict: true, answer: exchange, settings: { model: { thinking: { keepInHistory: false } } },
+}, async chat => {
+  await chat.send("first");
+  const old = await chat.send("on the old line");
+  assert.deepEqual(thoughts(old), [5]);
+  const res = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+  assert.equal(res.status, 200);
+  await chat.send("new line");
+  const line = chat.archive.getTurns(chat.id).find(t => t.meta?.rewound)?.meta.rewound.line;
+  const forked = await chat.app.api(chat.api + "/lines/" + encodeURIComponent(line) + "/fork", { method: "POST", body: {} });
+  assert.equal(forked.status, 200);
+  const child = (await forked.json()).id;
+  const sent = await next(chat, child);
+  assert.deepEqual(thoughts(sent), []);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.changed]), [["fork", "messages.5"]]);
+  await next(chat, child);
+  assert.ok(!rewrites(chat).some(r => r.event === "fork"));
+}));
+
 for (const earlier of [false, true]) test("forking before the latest summary explains the fork" + (earlier ? " with an earlier summary" : ""), () => wireChat({
   strict: true, answer: exchange,
 }, async chat => {

@@ -56,6 +56,23 @@ test("a switch that preserves the prompt cannot clear an earlier pending update"
   assert.deepEqual(history.accepted("attempt").map(r => [r.event, r.removed]), [["update", 1]]);
 });
 
+test("a summary that shifts the retained turns still reports the reasoning they leave out", () => wireChat({
+  strict: true, settings: { model: { thinking: { keepInHistory: false } } },
+  answer: (body, n) => signed(body, n === 1 || n === 3 ? use("read" + n) : text()),
+}, async chat => {
+  await chat.send("one");
+  const before = await chat.send("two");
+  assert.deepEqual(thoughts(before), [5]);
+  chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: "Earlier work", kind: "autofit", method: "summary", window: "harness" });
+  const after = await chat.send("three");
+  assert.deepEqual(thoughts(after), []);
+  const at = after.messages.findIndex(m => m.content?.some?.(b => b.id === "read3"));
+  assert.ok(at >= 0 && at !== 5);
+  const last = chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf);
+  assert.deepEqual(last.promptRewrites?.map(r => [r.event, r.removed, r.changed]), [["thinking off", 1, "messages." + at + ".content.0"]]);
+  assert.deepEqual(chat.archive.lastPrompt(chat.id, "harness").omitted.map(o => o.at), [at]);
+}));
+
 test("turning reasoning back on after adoption preserves the later accepted tool round", () => wireChat({
   strict: true,
   settings: { model: { thinking: { keepInHistory: false } } },

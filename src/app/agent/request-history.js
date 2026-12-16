@@ -252,21 +252,49 @@ function substitutions(draft, sent, expanded) {
   return result;
 }
 
+// A summary can move a retained turn. Match its messages within that turn, never against a different one.
+function retainedPositions(was, now) {
+  if (was.head === now.head || !was.cuts?.length || !now.cuts?.length) return i => i;
+  if (!Array.isArray(was.cuts) || !was.cuts.every(row => Array.isArray(row) && Number.isSafeInteger(row[2]) && row[2] >= 0 && row[2] <= was.messages.length))
+    return () => undefined;
+  const starts = new Map(now.cuts.map(([turn, , at], i) => [turn, [at, now.cuts[i + 1]?.[2] ?? now.messages.length]]));
+  const positions = new Map();
+  for (const [n, [turn, , start]] of was.cuts.entries()) {
+    const next = starts.get(turn);
+    if (!next) continue;
+    const [at, end] = next;
+    const stop = Math.min(was.cuts[n + 1]?.[2] ?? was.messages.length, start + end - at);
+    for (let i = start; i < stop; i++) positions.set(i, at + i - start);
+  }
+  return i => positions.get(i);
+}
+
 // Carry an omission only as long as the accepted request still has its message.
 // A refusal also guards the same user request through a replacement of its reply.
-function omissions(was, now, removed, sentIndex) {
+function omissions(was, now, removed, sentIndex, original) {
   const translated = now.wire !== "anthropic";
   const saved = new Map();
+  let off;
   if (!translated && was?.wire === "anthropic") {
-    const same = i => was.messages[i] && now.messages[i] && first(was.messages[i], now.messages[i]) === -1;
+    const position = retainedPositions(was, now);
+    const same = (a, b) => was.messages[a] && now.messages[b] && first(was.messages[a], now.messages[b]) === -1;
     for (const entry of was.omitted || []) {
-      const { at, rejected } = entry;
-      if (same(at) || (rejected && now.messages[at] && same(at - 1))) saved.set(at, entry);
+      const at = position(entry.at);
+      if (same(entry.at, at) || (entry.rejected && now.messages[at] && same(entry.at - 1, at - 1)))
+        saved.set(at, at === entry.at ? entry : { ...entry, at });
     }
-    for (let i = 0; i < Math.min(was.messages.length, now.messages.length); i++) {
-      const message = was.messages[i];
-      if (!now.messages[i].some(reasoning) && message.some(reasoning) && thinkingLeft(message, now.messages[i])) {
-        saved.set(i, { at: i, keys: message.filter(reasoning) });
+    for (let old = 0; old < was.messages.length; old++) {
+      const message = was.messages[old];
+      if (!message.some(reasoning)) continue;
+      const i = position(old);
+      if (now.messages[i] && !now.messages[i].some(reasoning) && thinkingLeft(message, now.messages[i])) {
+        const keys = message.filter(reasoning);
+        saved.set(i, { at: i, keys });
+        // History can leave these out before omit() sees the draft.
+        if (now.scope && !now.scope.keep && i < now.scope.sentUser && !removed.has(original(i))) {
+          off ??= { event: "thinking off", removed: 0, from: original(i), changed: "messages." + i + ".content." + (message.findIndex(reasoning) - 1) };
+          off.removed += keys.length;
+        }
       }
     }
   }
@@ -276,6 +304,7 @@ function omissions(was, now, removed, sentIndex) {
     if (translated || (now.messages[at] && !now.messages[at].some(reasoning))) saved.set(at, { at, ...entry });
   }
   if (saved.size) now.omitted = [...saved.values()];
+  return off;
 }
 
 /** @typedef {((rec: any, body: any, wire: string, json: string) => void) & {
@@ -287,9 +316,9 @@ function omissions(was, now, removed, sentIndex) {
 
 /**
  * A turn's own model requests only. Forks, summaries and workers cannot replace a chat's last accepted request.
- * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean | { previous?: any, expected: boolean, keep: (accepted: any) => void }, alongside?: boolean, scope?: any, expected?: boolean, positions?: number[][], shownResults?: Set<any>, folded?: (i: number) => boolean }} options
+ * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean | { previous?: any, expected: boolean, keep: (accepted: any) => void }, alongside?: boolean, scope?: any, expected?: boolean, positions?: number[][], shownResults?: Set<any>, hiddenThinking?: Map<number, number>, folded?: (i: number) => boolean }} options
  */
-export function requestHistory({ archive, chain, window = "harness", parent, worker = false, alongside = false, scope = null, expected = false, positions = [], shownResults, folded }) {
+export function requestHistory({ archive, chain, window = "harness", parent, worker = false, alongside = false, scope = null, expected = false, positions = [], shownResults, hiddenThinking, folded }) {
   /** @type {any} */
   let previous = null;
   /** @type {any} */
@@ -541,7 +570,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         // A fork can have more history than its inherited request covers.
         if (!firstAccepted && previous?.wire === "anthropic" && scope && Number.isFinite(turnUser) && from > 0) {
           for (let i = 0; i < Math.min(turnUser, from); i++) {
-            if (draft.messages[i]?.content?.some?.(boundThought) && pastEffort(expanded(i), previous.effortAfter) >= previous.messages.length) {
+            if ((draft.messages[i]?.content?.some?.(boundThought) || (previous.inherited && hiddenThinking?.has(i))) && pastEffort(expanded(i), previous.effortAfter) >= previous.messages.length) {
               from = i;
               event = previous.inherited ? "fork" : "history missing";
               break;
@@ -571,7 +600,19 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       generation++;
       firstAccepted = true;
       pending.commit?.();
-      omissions(previous, pending.now, removed, pending.sentIndex);
+      // A reopened line can extend past its inherited request with reasoning already removed by composition.
+      if (previous?.inherited && hiddenThinking && pending.now.scope && pending.now.wire === "anthropic") {
+        for (const [from, count] of hiddenThinking) {
+          const at = pending.sentIndex(from);
+          if (at < previous.messages.length || !pending.now.messages[at] || at >= pending.now.scope.sentUser) continue;
+          const row = rewrites.get("fork") || { event: "fork", from, removed: 0 };
+          row.from = Math.min(row.from, from);
+          row.removed += count;
+          rewrites.set("fork", row);
+        }
+      }
+      const off = omissions(previous, pending.now, removed, pending.sentIndex, pending.original);
+      if (off) rewrites.set(off.event, off);
       removed.clear();
       previous = pending.now;
       retired.clear();

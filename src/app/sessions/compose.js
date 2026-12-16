@@ -16,6 +16,7 @@ import { ADAPTER_VERSION } from "../../core/turn-adapter.js";
 import { breather } from "../../core/breather.js";
 import { usableWindow, leadOf, summaryHead, copyWindow, cutTurn, madeDuring } from "./compaction.js";
 import { withLettersRecall, withRecall } from "./reattach.js";
+import { boundThought } from "../agent/bindings.js";
 
 export const DEFAULT_WINDOW = 200000;
 
@@ -37,7 +38,7 @@ export function personBlocksOf(t) {
  *   overLine: boolean, needsCompaction: boolean, thinking: number | null,
  *   window: number, usable: number, notes: string[] }} ComposeReport
  * @typedef {{ at: number, turnId: number, n: number, opening?: any, said?: any }} Opening
- * @typedef {{ body: any, report: ComposeReport, places: number[], openings: Opening[], shownResults?: Set<any> }} Composition
+ * @typedef {{ body: any, report: ComposeReport, places: number[], openings: Opening[], shownResults?: Set<any>, hiddenThinking?: Map<number, number> }} Composition
  *   `places`: the turn each of the body's messages ahead of the new one is from, in their order.
  */
 
@@ -263,19 +264,26 @@ export async function compose(args) {
   let turnOf = [];
   /** @type {Opening[]} */
   const openings = [];
+  const hiddenThinking = new Map();
   const assemble = () => {
     /** @type {any[]} */
     const history = [];
     turnOf = [];
     openings.length = 0;
+    hiddenThinking.clear();
     rendered.forEach((r, i) => {
       // The join (V6-11): an asking turn sent raw ends without its note when its answer goes raw too, and that answer
       // opens without the developer's message — the reply that asked follows the asking turn's own work.
       const from = i > 0 && asked[i - 1] && r.kind === "raw" && rendered[i - 1].kind === "raw" ? 1 : 0;
       const to = asked[i] && r.kind === "raw" && rendered[i + 1]?.kind === "raw" ? r.messages.length - 1 : r.messages.length;
       const t = inWindow[i];
+      const original = r.stripped ? rawMessages(t) : null;
       for (let j = from; j < to; j++) {
         const m = r.messages[j];
+        if (original && m.role === "assistant") {
+          const hidden = original[j]?.content?.filter?.(boundThought).length;
+          if (hidden) hiddenThinking.set(headMsgs.length + history.length, hidden);
+        }
         if (!j && m.role === "user" && !t.meta?.refused) openings.push({ at: headMsgs.length + history.length, turnId: t.turnId, n: t.n, opening: t.meta?.opening, said: t.meta?.said });
         // A fold joins the report blocks with the person's words. Read their boundary on the original message.
         const authored = !j && m.role === "user" ? authoredParts(r.kind === "raw" ? m.content : t.user.content, !TURN_BY[byOfTurn(t)].person || !!t.meta?.refused, t.meta?.refused ? null : personBlocksOf(t)) : undefined;
@@ -413,5 +421,5 @@ export async function compose(args) {
   // a turn of the window's.
   const headTurn = head ? (cutTurn(head) ?? Number(head.to_turn)) : 0;
   const places = [...(lead ? [headTurn, headTurn] : []), ...turnOf];
-  return { body, report, places, openings, ...(shownResults.size && { shownResults }) };
+  return { body, report, places, openings, ...(shownResults.size && { shownResults }), ...(hiddenThinking.size && { hiddenThinking }) };
 }

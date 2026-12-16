@@ -249,6 +249,8 @@ test("leaving thinking out of history is recorded on the next turn", () => wireC
   assert.deepEqual(thinkingAt(after.messages), [5]);
   assert.ok(check.changes.some(c => c.at === "messages.1.content.0" && c.event === "thinking off"), JSON.stringify(check.changes));
   assert.equal(check.unexplained, 0);
+  const rows = await notices(chat, parent(chat).id);
+  assert.deepEqual(rows.map(e => [e.event, e.removed, e.changed]), [["thinking off", 1, "messages.1.content.0"]]);
   await chat.restart();
   const next = await chat.send("third", { settingsPatch: { model: { thinking: { keepInHistory: true } } }, sendAsIs: true });
   assert.deepEqual(thinkingAt(next.messages), [5, 9]);
