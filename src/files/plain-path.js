@@ -1,6 +1,6 @@
 // @ts-check
-import { lstatSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, readdirSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /** macOS exposes these system folders through /private. @param {string} path */
 export const physical = path => process.platform === "darwin" ? path.replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1") : path;
@@ -17,6 +17,24 @@ export function plainPath(path, root = path) {
     const st = lstatSync(at, { throwIfNoEntry: false });
     if (!st) break;
     if (st.isSymbolicLink()) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether a file stands on disk under this very spelling of its name, each folder on its way too: a disk that ignores
+ * case finds it under another spelling as well. One whose folder cannot be read stands.
+ * @param {string} root @param {string} path  below `root`, "/" between its names
+ */
+export function spelledOnDisk(root, path) {
+  let dir = root;
+  for (const name of path.split("/")) {
+    try {
+      if (!readdirSync(dir).includes(name)) return false;
+    } catch (/** @type {any} */ e) {
+      return e?.code !== "ENOENT" && e?.code !== "ENOTDIR";
+    }
+    dir = join(dir, name);
   }
   return true;
 }

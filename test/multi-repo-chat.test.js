@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1346,6 +1346,30 @@ test("set rewind and undo survive restart and never replace an intervening edit"
   const restored = await next.post(path + "/undo", {});
   assert.equal(restored.status, 200, await restored.clone().text());
   assert.deepEqual(read(), ["changed", "changed"]);
+});
+
+// (fails before: yes — finding 6, reopened by the review of group A: a set's stage read a name by case alone as the
+// file under its twin's, and wrote the old name before it removed the new, on a disk that ignores case the same file)
+test("a set rewind names back a file its command renamed by case alone, and Undo renames it again", { skip: !hasGit }, async (t) => {
+  const f = await fixture(t);
+  const chat = await (await f.create()).json();
+  const first = await f.send(chat.id);
+  assert.equal(first.status, 200, await first.clone().text());
+  const copy = join(chat.cwd, "game");
+  const [turn] = f.archive.getTurns(chat.id);
+  const tree = createTurnTree({ memory: f.shim.app.memory, chainId: chat.id, root: chat.cwd, turnId: turn.id, turnNo: 1 });
+  await tree.begin();
+  await tree.before(1, { command: true });
+  git(copy, "mv", "version.txt", "Version.txt");
+  await tree.take(1, { command: true });
+  const names = () => readdirSync(copy).filter((n) => n.toLowerCase() === "version.txt");
+  const path = "/api/sessions/" + chat.id + "/rewind";
+  const back = await f.shim.post(path, { turn: 1, what: "both" });
+  assert.equal(back.status, 200, await back.clone().text());
+  assert.deepEqual([names(), readFileSync(join(copy, "version.txt"), "utf8")], [["version.txt"], "base-0"]);
+  const undo = await f.shim.post(path + "/undo", {});
+  assert.equal(undo.status, 200, await undo.clone().text());
+  assert.deepEqual(names(), ["Version.txt"]);
 });
 
 test("a sibling chat in the same set prevents exclusive attribution of command edits", { skip: !hasGit }, async (t) => {

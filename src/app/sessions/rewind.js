@@ -12,6 +12,7 @@
 // moved, and the answer says nothing did.
 import { createHash } from "node:crypto";
 import { removeFileSync } from "../../files/remove-tree.js";
+import { spelledOnDisk } from "../../files/plain-path.js";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ownChangesOf } from "../../adapters/git/changes.js";
@@ -119,6 +120,17 @@ const plainFile = (e) => !e || (e.type === "blob" && (e.mode === "100644" || e.m
  * through some — a junction on Windows — and the write would land wherever it points.
  */
 const LINKED = Object.freeze({ here: "a link, which Filament leaves to you", out: "a folder on its way is a link out of the project, which Filament leaves to you" });
+/**
+ * The spots whose names in one place differ by case alone: two names to git, one file on a disk that ignores case.
+ * @template {{ place: string, path: string }} S @param {readonly S[]} spots @returns {Set<S>}
+ */
+function caseTwins(spots) {
+  /** @type {Map<string, Set<string>>} */
+  const names = new Map();
+  const keyOf = (/** @type {S} */ s) => `${s.place}\n${s.path.toLowerCase()}`;
+  for (const s of spots) names.set(keyOf(s), (names.get(keyOf(s)) || new Set()).add(s.path));
+  return new Set(spots.filter((s) => /** @type {Set<string>} */ (names.get(keyOf(s))).size > 1));
+}
 /** @param {Entry | null | undefined} a @param {Entry | null | undefined} b */
 const same = (a, b) => (!a && !b) || (!!a && !!b && a.sha === b.sha && a.mode === b.mode);
 
@@ -144,7 +156,8 @@ export async function planFiles(rounds, { alone = null } = {}) {
     cannot: [],
     errors: [...own.errors],
   };
-  const keyOf = (place, path) => process.platform === "win32" ? join(place, path).toLowerCase() : join(place, path);
+  // A file by its name as git keeps it: two that differ by case alone are two files to git (`caseTwins`).
+  const keyOf = (place, path) => join(place, path);
   const kept = new Set();
   /** @param {string} place @param {string} path @param {number | null} [turn] */
   const keep = (place, path, turn = null) => {
@@ -215,7 +228,7 @@ export async function planFiles(rounds, { alone = null } = {}) {
         plan.cannot.push({ place, path: f.path, why: "another name on disk is the same file, which putting it back would change too" });
         continue;
       }
-      if (spots.some((p) => !nowE.entries.has(p) && existsSync(join(place, p)))) {
+      if (spots.some((p) => !nowE.entries.has(p) && spelledOnDisk(place, p))) {
         plan.cannot.push({ place, path: f.path, why: "the snapshot missed a file on disk, so Undo could not recover it" });
         continue;
       }
@@ -234,19 +247,19 @@ export async function planFiles(rounds, { alone = null } = {}) {
 
 const digest = (data) => data === null ? null : createHash("sha256").update(data).digest("hex");
 
-/** @param {Spot} spot */
-function capture(spot) {
+/** @param {Spot} spot @param {boolean} [twin]  another spot's name differs from its own by case alone (`caseTwins`) */
+function capture(spot, twin = false) {
   const abs = join(spot.place, spot.path);
   if (linkInTheWay(spot.place, abs)) throw new Error(spot.path + " changed to a link.");
-  const stat = lstatSync(abs, { throwIfNoEntry: false });
+  const stat = !twin || spelledOnDisk(spot.place, spot.path) ? lstatSync(abs, { throwIfNoEntry: false }) : undefined;
   if (!stat) return { after: null, mode: null };
   if (!stat.isFile() || stat.nlink > 1) throw new Error(spot.path + " is no longer a regular, unshared file.");
   return { after: digest(readFileSync(abs)), mode: stat.mode & 0o777 };
 }
 
-/** @param {Spot} spot */
-function checkCurrent(spot) {
-  const current = capture(spot);
+/** @param {Spot} spot @param {boolean} [twin] */
+function checkCurrent(spot, twin = false) {
+  const current = capture(spot, twin);
   if (spot.after === undefined) throw new Error("This older rewind has no record of the file after the change. Undo would risk newer edits to " + spot.path + ".");
   if (current.after !== spot.after || (process.platform !== "win32" && current.mode !== spot.mode))
     throw new Error(spot.path + " changed. Its newer edits are safe.");
@@ -283,26 +296,30 @@ async function putAs(spots, undo, stage, current) {
     writes.push({ place: s.place, path: s.path, abs, data: c.data, exec: entry.mode === "100755", eol: currentEol });
   }
   if (current && !current()) return { ok: false, error: "The chat or file ownership changed during the restore. Nothing moved." };
+  const twins = caseTwins(spots);
+  // Removals first: on a disk that ignores case, removing a name after its twin by case was written removes that file.
+  const order = [...writes.keys()].sort((i, j) => Number(writes[j].data == null) - Number(writes[i].data == null));
   if (stage) {
     try {
-      const moved = writes.map(({ place, path, eol, data, exec }, i) => ({ place, path, eol, ...stage.put(spots[i], data, exec) }));
+      const moved = order.map((i) => ({ place: writes[i].place, path: writes[i].path, eol: writes[i].eol, ...stage.put(spots[i], writes[i].data, writes[i].exec, twins.has(spots[i])) }));
       return { ok: true, moved };
     } catch (/** @type {any} */ e) {
       return { ok: false, error: e.message };
     }
   }
   try {
-    for (const spot of spots) checkCurrent(spot);
+    for (const spot of spots) checkCurrent(spot, twins.has(spot));
   } catch (/** @type {any} */ e) {
     return { ok: false, error: e.message };
   }
   /** @type {Spot[]} */
   const done = [];
-  for (const [i, w] of writes.entries()) {
+  for (const i of order) {
+    const w = writes[i];
     try {
-      checkCurrent(spots[i]);
+      checkCurrent(spots[i], twins.has(spots[i]));
       if (w.data == null) {
-        if (existsSync(w.abs) && !lstatSync(w.abs).isDirectory()) removeFileSync(w.abs);
+        if ((twins.has(spots[i]) ? spelledOnDisk(w.place, w.path) : existsSync(w.abs)) && !lstatSync(w.abs).isDirectory()) removeFileSync(w.abs);
       } else {
         mkdirSync(dirname(w.abs), { recursive: true });
         writeFileSync(w.abs, w.data, { flag: spots[i].after === null ? "wx" : "w" });
@@ -334,8 +351,9 @@ async function putAs(spots, undo, stage, current) {
 export async function putBack(plan, { name, stage, current }) {
   const spots = plan.files.flatMap((f) => f.paths.map((path, i) => ({ place: f.place, path, commit: f.from, expected: f.expected[i] })));
   // Check the backup against the plan, then check the exact bytes again immediately before writing.
+  const twins = caseTwins(spots);
   try {
-    for (const spot of spots) Object.assign(spot, stage ? stage.capture(spot) : capture(spot));
+    for (const spot of spots) Object.assign(spot, stage ? stage.capture(spot, twins.has(spot)) : capture(spot, twins.has(spot)));
   } catch (/** @type {any} */ e) {
     return { ok: false, error: e.message };
   }

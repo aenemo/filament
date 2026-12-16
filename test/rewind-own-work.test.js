@@ -5,7 +5,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fs, { chmodSync, linkSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, linkSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,16 +80,43 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["original\n", "original\n"]);
   });
 
-  // (fails before: no — finding 6 proved false: a rename by case alone is no rename to the turn's snapshots, which git
-  // takes on a file system that ignores case as it finds the name it had; nothing of it is kept, and nothing refused)
-  test("a file the chat renamed by its case alone is kept from no rewind and refused none", { skip: !["win32", "darwin"].includes(process.platform) && "a file system that ignores case" }, async () => {
+  /** The names "foo.txt" has in a folder, in any case. @param {string} root */
+  const foo = (root) => readdirSync(root).filter((n) => n.toLowerCase() === "foo.txt");
+
+  // (fails before: yes — finding 6, reopened by the review of group A: a rename by case alone that git's index saw was
+  // kept by its own two names, and putting it back would write one name over the other)
+  test("a file the chat's command renamed by its case alone goes back to its name, and Undo renames it again", async () => {
     const root = repo({ "foo.txt": "foo\n" });
-    const { id, tree } = chatTurn(root, "case-rename");
-    await tree.begin();
-    renameSync(join(root, "foo.txt"), join(root, "Foo.txt"));
+    const { id, tree } = chatTurn(root, "case-rename", { perRound: true });
+    await tree.before(1, { command: true });
+    git(root, ["mv", "foo.txt", "Foo.txt"]);
     await tree.take(1, { command: true });
     const plan = await planOf(id);
+    assert.deepEqual(lists(plan), { files: ["Foo.txt"], left: [], cannot: [] });
+    const back = await putBack(plan, { name: `${id}/rewind-case` });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    assert.deepEqual([foo(root), readFileSync(join(root, "foo.txt"), "utf8")], [["foo.txt"], "foo\n"]);
+    const undo = await putForward(back.spots, back.places);
+    assert.ok(undo.ok, !undo.ok ? undo.error : "");
+    assert.deepEqual(foo(root), ["Foo.txt"]);
+  });
+
+  // (fails before: yes — the same, read as two files: the name it left and the name it came to, one file on a disk that
+  // ignores case)
+  test("a rename by case alone over two rounds, through another name, goes back to its name", async () => {
+    const root = repo({ "foo.txt": "foo\n" });
+    const { id, tree } = chatTurn(root, "case-rename-two", { perRound: true });
+    await tree.before(1, { command: true });
+    git(root, ["mv", "foo.txt", "foo.tmp"]);
+    await tree.take(1, { command: true });
+    await tree.before(2, { command: true });
+    git(root, ["mv", "foo.tmp", "Foo.txt"]);
+    await tree.take(2, { command: true });
+    const plan = await planOf(id);
     assert.deepEqual([lists(plan).left, lists(plan).cannot, plan.errors], [[], [], []]);
+    const back = await putBack(plan, { name: `${id}/rewind-case-two` });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    assert.deepEqual([foo(root), readFileSync(join(root, "foo.txt"), "utf8"), readdirSync(root).includes("foo.tmp")], [["foo.txt"], "foo\n", false]);
   });
 
   // (fails before: yes — finding 8: a round's overlap was read from its turn's start, so another chat's write that had

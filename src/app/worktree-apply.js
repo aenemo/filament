@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { spelledOnDisk } from "../files/plain-path.js";
 import { DIFF_BYTES, applyTaskWork, changedFiles, compareApply, diffTaskWork, prepareTaskWork, previewApply, rebaseMarks } from "../adapters/git/worktree.js";
 import { snapshotTree } from "../adapters/git/snapshot.js";
 import { cleanSubmodule } from "../adapters/git/worktree-set.js";
@@ -339,15 +340,24 @@ export function stageRewind(run, heads) {
   const pending = { ...run, edit: { heads, started: 0, written: 0 } };
   /** @param {import("./sessions/rewind.js").Spot} spot */
   const fileOf = (spot) => ({ repo: spot.place, path: relative(run.root, join(spot.place, spot.path)).split(sep).join("/") });
-  /** @param {import("./sessions/rewind.js").Spot} spot */
-  const capture = (spot) => {
-    const { bytes, mode } = current(pending, fileOf(spot));
+  /**
+   * A spot as it stands under its own name: one whose name differs from another spot's by case alone (`twin`,
+   * rewind.js `caseTwins`) may stand under that one's on a disk that ignores case.
+   * @param {import("./sessions/rewind.js").Spot} spot @param {boolean} twin
+   */
+  const held = (spot, twin) => {
+    const now = current(pending, fileOf(spot));
+    return twin && !spelledOnDisk(spot.place, spot.path) ? { ...now, bytes: null, mode: null } : now;
+  };
+  /** @param {import("./sessions/rewind.js").Spot} spot @param {boolean} [twin] */
+  const capture = (spot, twin = false) => {
+    const { bytes, mode } = held(spot, twin);
     return { after: digest(bytes), mode };
   };
-  /** @param {import("./sessions/rewind.js").Spot} spot @param {Buffer | null} data @param {boolean} exec */
-  const put = (spot, data, exec) => {
+  /** @param {import("./sessions/rewind.js").Spot} spot @param {Buffer | null} data @param {boolean} exec @param {boolean} [twin] */
+  const put = (spot, data, exec, twin = false) => {
     const file = fileOf(spot);
-    const { bytes, mode } = current(pending, file);
+    const { bytes, mode } = held(spot, twin);
     if (digest(bytes) !== spot.after || (process.platform !== "win32" && mode !== spot.mode)) {
       throw new Error(file.path + " changed. Save that edit before trying again.");
     }
