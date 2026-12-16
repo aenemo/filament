@@ -208,33 +208,48 @@ test("dragging beyond the minimum hides the sidebar on release and keeps its pre
   assert.equal(kept.get("filament.harness.sidebar.width"), "264");
 });
 
-test("pinning stays with the chat selected before the read, even when another chat opens", async (t) => {
+// (fails before: yes — X10: the press read the server's pin and sent its opposite, whatever the page had offered, and
+// drew what it sent)
+test("pinning sends the opposite of what the page shows and stays with the chat selected as it was pressed, even when another chat opens", async (t) => {
   const { shell } = await drawn();
   const header = shell.header;
   const writes = /** @type {any[]} */ ([]);
-  const read = Promise.withResolvers();
-  const ready = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  const sent = Promise.withResolvers();
   t.mock.method(g, "fetch", async (/** @type {string} */ url, /** @type {any} */ init) => {
-    if (url.endsWith("/sessions/first/goal")) {
-      ready.resolve(true);
-      await read.promise;
+    const pinned = init?.method === "PATCH" ? JSON.parse(init.body).patch.display.pinned : null;
+    if (init?.method === "PATCH") writes.push([url, pinned]);
+    if (url.endsWith("/sessions/first/settings")) {
+      sent.resolve(true);
+      await held.promise;
     }
-    if (init?.method === "PATCH") writes.push([url, JSON.parse(init.body).patch.display.pinned]);
-    return { ok: true, status: 200, json: async () => ({ pinned: url.endsWith("/sessions/second/goal") }) };
+    return { ok: true, status: 200, json: async () => ({ flat: { "display.pinned": pinned } }) };
   });
   const first = { chainId: "first", pinned: false, pinChangedAt: 0 };
   const second = { chainId: "second", pinned: true };
   header.setChat(first);
   const pin = header.togglePinned();
-  await ready.promise;
+  await sent.promise;
   header.setChat(second);
-  read.resolve(true);
+  held.resolve(true);
   await pin;
   await header.togglePinned();
   assert.deepEqual(writes, [["/api/sessions/first/settings", true], ["/api/sessions/second/settings", false]]);
   header.setChat(first);
   assert.deepEqual([first.pinned, second.pinned], [true, false], "the cached chats reflect the writes on return");
   assert.ok(first.pinChangedAt > 0);
+});
+
+// (fails before: yes — X10: the page said Pinned and drew the chat pinned after a write the server answered with it
+// unpinned)
+test("a pin is drawn as the server answers it, never as the page sent it", async (t) => {
+  const { shell } = await drawn();
+  const header = shell.header;
+  t.mock.method(g, "fetch", async () => ({ ok: true, status: 200, json: async () => ({ pinned: false, flat: { "display.pinned": false } }) }));
+  const chat = { chainId: "kept", pinned: false, pinChangedAt: 0 };
+  header.setChat(chat);
+  await header.togglePinned();
+  assert.equal(chat.pinned, false, "the server's answer: still unpinned");
 });
 
 test("without saved preferences the sidebar still fits and keeps the preferred width", async () => {

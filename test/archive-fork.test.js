@@ -242,7 +242,7 @@ describe("archive fork", () => {
     const f2ctx = a.chainSettings(f2.id)?.context || {};
     assert.deepEqual(f2ctx.trim, { sequential: false }, "the /trim choice travels in the settings layer");
     assert.equal(f2ctx.strategy, "fold", "and the view strategy with it");
-    assert.equal(f2.meta.muted, false);
+    assert.equal(f2.meta.muted, undefined, "unmuted: the row's flag is what the fork's layer says, which holds no memory.enabled false");
     assert.deepEqual(f2.meta.briefingIds, ["i1", "i2"]);
     assert.ok(!(("view" in f2.meta) || ("trim" in f2.meta)), "the policies left the meta (Step 1: one store)");
     assert.equal(f2.meta.learnedThrough, 2, "the learner's cursor is clamped to the cut");

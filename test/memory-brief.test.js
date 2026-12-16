@@ -176,9 +176,9 @@ test("no brief where memory stays out — memory off, its autopilot off, the ses
     const brief = (/** @type {any} */ o = {}) => w.svc.scope({ role: "agent", project: projectId, chain: prep.chain }).brief({ purpose: "subagent", task: "lint it", ...o });
     const on = await brief();
     assert.ok(on.text.startsWith("Memory for your task (Filament), for a sub-agent that starts"), on.text);
-    w.svc.brain.mute(prep.chain, true);
+    w.svc.patchSessionSettings(prep.chain, { patch: { memory: { enabled: false } } });
     assert.deepEqual(await brief(), { text: "", ids: [], count: 0, tokens: 0, layers: {}, why: "memory is off for the session" });
-    w.svc.brain.mute(prep.chain, false);
+    w.svc.patchSessionSettings(prep.chain, { unset: ["memory.enabled"] });
     w.cfg.memory.autopilot.enabled = false;
     assert.equal((await brief()).why, "autopilot is off in Memory settings");
     w.cfg.memory.autopilot.enabled = true;

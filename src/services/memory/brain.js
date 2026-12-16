@@ -7686,9 +7686,6 @@ export class MemoryBrain {
     const since = this.now() - ERRATA_DAYS * 86400000;
     return list.filter((e) => e && e.ref && Number(e.at) >= since);
   }
-  mute(chainId, on) {
-    return !!this.archive.mergeMeta(chainId, { muted: !!on });
-  }
 }
 
 // ---------------------------------------------------------------------------------------------------

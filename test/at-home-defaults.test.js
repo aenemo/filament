@@ -314,7 +314,8 @@ describe("the session API at home (AH-D3, AH-D5, AH-D7, AH-D8)", () => {
     assert.equal(s.effective.context.results, "keep");
     assert.equal(s.sources["context.results"], "default", "the session's own choice went");
     assert.equal(s.effective.memory.enabled, true);
-    assert.equal(a.getChain(id)?.meta?.muted, false, "memory on: the session is muted no more");
+    // The row's flag is what the layer says: set where it holds memory.enabled false, absent else (session-settings.js `MIRRORS`).
+    assert.equal(a.getChain(id)?.meta?.muted, undefined, "memory on: the session is muted no more");
   });
 
   // (fails before: yes — AH-D7: no answer listed the rules in force, and only the Memory page or a hand-edited list

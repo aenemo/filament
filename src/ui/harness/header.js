@@ -161,7 +161,7 @@ export function createHeader(cb) {
       return;
     }
     titleMenu = menu([
-      { label: isPinned ? "Unpin" : "Pin", icon: "pin", disabled: !has, onClick: () => { if (c === chat) void togglePinned(); } },
+      { label: isPinned ? "Unpin" : "Pin", icon: "pin", disabled: !has, onClick: () => { if (c === chat) void togglePinned(!isPinned); } },
       { label: "Rename", icon: "pencil", disabled: !has, onClick: () => rename() },
       { label: "Archive", icon: "archive", disabled: !has, onClick: () => archive() },
       { type: "separator" },
@@ -205,20 +205,23 @@ export function createHeader(cb) {
       onClick: () => cb.onWatch?.(),
     };
   };
-  async function togglePinned() {
+  /**
+   * Pin or unpin the chat: `wanted`, what the press asked for — what the menu offered, else the opposite of what the
+   * page shows —, sent as it is, and the chat drawn as the server's answer has it (X10: a press read against a state
+   * that had moved wrote nothing, and the page said Pinned all the same). @param {boolean} [wanted]
+   */
+  async function togglePinned(wanted = !chat?.pinned) {
     if (!chat?.chainId || cb.viewOnly?.()) return;
     const selected = chat;
     const id = selected.chainId;
     try {
-      // Read off the chat alone: the whole session's answer builds its statistics.
-      const r = await api(`/sessions/${encodeURIComponent(chat.chainId)}/goal`);
-      const next = !r?.pinned;
-      await api(`/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: next } } } });
+      const r = await api(`/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: wanted } } } });
+      const pinned = r?.flat?.["display.pinned"] === true;
       if (selected.chainId === id) {
-        selected.pinned = next;
+        selected.pinned = pinned;
         selected.pinChangedAt = Date.now();
       }
-      cb.onToast(next ? "Pinned" : "Unpinned");
+      cb.onToast(pinned ? "Pinned" : "Unpinned");
     } catch (e) {
       cb.onToast(String(/** @type {any} */ (e)?.message || e), "err");
     }

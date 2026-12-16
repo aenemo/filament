@@ -2364,8 +2364,8 @@ export function createSidebar(host, cb, rail = null) {
         const s = sOf();
         if (!s) return;
         try {
-          await api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: !s.pinned } } } });
-          s.pinned = !s.pinned;
+          // What the button offered, and the chat as the server's answer has it (`markIn`).
+          s.pinned = markIn(await api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: !f.pinned } } } }), "display.pinned");
           load(query);
         } catch (err) {
           cb.onToast?.(String(/** @type {any} */ (err)?.message || err), "err");
@@ -2534,8 +2534,9 @@ export function createSidebar(host, cb, rail = null) {
       ], { anchor, side: "bottom", align: "start", width: 208 });
       return;
     }
+    const pinning = !s.pinned;
     menu([
-      { label: s.pinned ? "Unpin" : "Pin", icon: "pin", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: !s.pinned } } } }).then(() => load(query)).catch((e) => cb.onToast?.(errOf(e), "err")) },
+      { label: pinning ? "Pin" : "Unpin", icon: "pin", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: pinning } } } }).then((/** @type {any} */ r) => { s.pinned = markIn(r, "display.pinned"); load(query); }).catch((e) => cb.onToast?.(errOf(e), "err")) },
       { label: "Rename…", icon: "pencil", onClick: () => renameChat(s) },
       ...moves.items(s),
       // Archive asks first where the chat has threads, whether they go with it (archive-chat.js); Unarchive brings back
@@ -2549,7 +2550,12 @@ export function createSidebar(host, cb, rail = null) {
           }).catch((e) => cb.onToast?.(errOf(e), "err")) }
         : { label: "Archive", icon: "archive", onClick: () => void archiveChat({ id: String(s.id), name: labelOf(s, chatFor(s)) }, (text, kind) => cb.onToast?.(text, kind)).then((done) => { if (done) load(query); }) },
       // Unread, it waits under Now's Done until it is opened: the person's own press, so it moves at once.
-      { label: "Mark as unread", icon: "circle", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { unread: true } } } }).then(() => { s.unread = true; state.unreadChains.add(s.id); now.refresh(true); draw(); }).catch((e) => cb.onToast?.(errOf(e), "err")) },
+      { label: "Mark as unread", icon: "circle", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { unread: true } } } }).then((/** @type {any} */ r) => {
+          s.unread = markIn(r, "display.unread");
+          if (s.unread) state.unreadChains.add(s.id);
+          now.refresh(true);
+          draw();
+        }).catch((e) => cb.onToast?.(errOf(e), "err")) },
       // A thread becomes a chat of its own (the owner's design of 11-30, screen 8): letters with its lead stop, its
       // byline and its lead's count go as the list reads both again.
       ...(s.threadOf ? [{ label: "Detach from its lead", icon: "unlink", onClick: () => detachThread(s) }] : []),
@@ -2567,6 +2573,8 @@ export function createSidebar(host, cb, rail = null) {
 
   /** @param {any} e */
   const errOf = (e) => String(/** @type {any} */ (e)?.message || e);
+  /** A chat's mark (`display.pinned`, `display.unread`) as a write of its settings answers: never the page's own guess (X10). @param {any} r @param {string} path */
+  const markIn = (r, path) => r?.flat?.[path] === true;
 
   /**
    * A thread detached from its lead (POST /sessions/:id/detach): a chat of its own, in its folder still. Both rows are
