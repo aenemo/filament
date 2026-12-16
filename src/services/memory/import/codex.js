@@ -22,6 +22,7 @@ import { homedir } from "node:os";
 import { commandEnd } from "../../../core/tool-vocab.js";
 import { commandNote, changeInput, commandCall, fileCall, itemCall, itemFailed, itemResult } from "../../../core/codex-items.js";
 import { ownTurnText, textOfMessage } from "../../../core/messages.js";
+import { pointerLine } from "../../../core/pointer.js";
 import { Sink, expandHome, idsOf, noop, parseJson, pct, previewOf, readLines, scrub, shapeTurn, summary, throwIfStopped, toMs, turnFacts, unansweredLine } from "./sink.js";
 import { breather } from "../../../core/breather.js";
 
@@ -320,8 +321,8 @@ function messagesOf(steps, commandEnds) {
  *   failed, with its words (`meta.failed`), unless Codex went on in it. A turn that is over and never answered (its
  *   last word a call) keeps all it did as work and answers with Filament's line of how it ended (sink.js `shapeTurn`).
  *   A compaction's summary stands for the turns before it, between two turns or inside one, as Claude Code's. Codex
- *   0.15x seals its summary: between two turns the row then says the turns were compacted and keeps no summary, and
- *   inside one the turn is marked as Filament marks a turn of an agent that handed none over (`meta.ownCompaction`).
+ *   0.15x seals its summary: the row is then a pointer (compaction.js `pointerLine`), which the copy starts after all
+ *   the same — at its cut inside a turn, whose turn is marked too (`meta.ownCompaction`).
  *   An assistant line that follows nobody's message opens a turn the agent began by itself.
  *   A line written twice is read once (its `ordinal`; where lines have none, a call and its output by the call's id).
  *   Each message of the work is told by the step that began it (`ids`), and a turn the file ended inside is `open`.
@@ -517,7 +518,11 @@ export function codexReader({ before = null } = {}) {
         if (cur && cur.steps.at(-1)?.said?.type === "text") close();
         if (cur) {
           if (text) s.compactions.push({ during: s.turns + 1, cutAfter: lastCall(), toTurn: s.turns, text, at });
-          else cur.ownCompaction = { by: AGENT, left: "unsaid" };
+          else {
+            // Sealed: the copy starts at its cut all the same, a pointer in the summary's place (the lead's X12 A).
+            cur.ownCompaction = { by: AGENT, left: "unsaid", cutAfter: lastCall() };
+            s.compactions.push({ during: s.turns + 1, cutAfter: lastCall(), toTurn: s.turns, text: null, at });
+          }
         } else if (s.turns) s.compactions.push({ toTurn: s.turns, text, at });
         else if (text) s.compactions.push({ during: 1, cutAfter: null, toTurn: 0, text, at });
         return;
@@ -835,16 +840,22 @@ export async function importCodex({ archive, root = CODEX_ROOT, onProgress = noo
           const ns = /** @type {ReturnType<Sink["writer"]>} */ (/** @type {unknown} */ (writer)).end();
           const numberOf = (/** @type {number} */ count) => (count ? ns[count - 1] : after);
           const own = s.compactions.map((/** @type {any} */ c) => ({ ...c, toTurn: taken + c.toTurn, ...(c.during ? { during: taken + c.during } : {}) }));
-          for (const c of [...places, ...own])
+          for (const c of [...places, ...own]) {
+            // One whose summary Codex sealed is a pointer: the turns before it are not in the copy (compaction.js
+            // `pointerLine`), and the copy starts after them all the same.
+            const during = c.during ? numberOf(c.during) : null;
+            const toTurn = numberOf(c.toTurn);
+            const pointer = c.text == null;
             sink.compaction(chain, {
               fromTurn: 1,
-              toTurn: numberOf(c.toTurn),
-              text: c.text,
+              toTurn,
+              text: pointer ? pointerLine({ by: AGENT, from: 1, to: during != null ? during - 1 : toTurn, during }) : c.text,
               kind: "plain",
               method: "own",
-              detail: { ...(c.during ? { during: numberOf(c.during), cutAfter: c.cutAfter } : {}), by: AGENT, exact: true, how: "agent-own" },
+              detail: { ...(during != null ? { during, cutAfter: c.cutAfter } : {}), by: AGENT, exact: true, how: "agent-own", ...(pointer ? { pointer: true } : {}) },
               at: c.at,
             });
+          }
           // Named once, as it is made: a name the person gave it since is theirs.
           const title = taken && chain.isNew ? `${opening.slice(0, 48) || "untitled"} (fork at turn ${taken})` : null;
           sink.close(chain, { at: s.lastAt ?? f.mtime, title, mark: read, taken: taken || null });

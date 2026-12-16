@@ -28,6 +28,7 @@ import { here } from "../src/cli/update.js";
 import { SERVER_FEED, isNewer, serverAsset, serverTarball, shaIn } from "../src/services/updates.js";
 import { readStoreFile } from "../src/services/store-files.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { IN_THE_APP, ON_NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 
@@ -309,12 +310,12 @@ describe("filament update, on a server installed by install.sh", () => {
   /** Filament running under systemd, as the version current points at. @param {Record<string, any>} [more] */
   const running = (more = {}) => set({ running: true, mainPid: 4242, ran: current(), ...more });
 
-  /** @param {string[]} argv */
-  async function run(argv) {
+  /** On Node, as a server runs Filament, unless `o` says otherwise. @param {string[]} argv @param {{ runtime?: import("../src/core/runtime.js").Runtime }} [o] */
+  async function run(argv, o = {}) {
     /** @type {{ out: string[], err: string[] }} */
     const said = { out: [], err: [] };
     const term = /** @type {any} */ ({ input: null, output: { isTTY: false, write() {} }, tty: false });
-    const code = await runCli(argv, { dataDir: data, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: () => {} });
+    const code = await runCli(argv, { dataDir: data, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: () => {}, runtime: ON_NODE, ...o });
     return { code, out: said.out.join("\n"), err: said.err.join("\n") };
   }
 
@@ -1527,6 +1528,14 @@ describe("filament update, on a server installed by install.sh", () => {
     r = await run(["update"]);
     assert.equal(r.code, EXIT.failed);
     assert.equal(r.err, "filament update: The Filament app updates itself: Settings › About's Check now, or its tray's Check for updates.");
+    // A folder that is no build at all: the app's own command line says the app updates itself; Node's, that it is none.
+    const plain = join(dir, "plain");
+    mkdirSync(plain, { recursive: true });
+    here.root = plain;
+    r = await run(["update"], { runtime: IN_THE_APP });
+    assert.equal(r.err, "filament update: The Filament app updates itself: Settings › About's Check now, or its tray's Check for updates.");
+    r = await run(["update"]);
+    assert.match(r.err, /^filament update: This Filament \(.+\) is no server build: filament update updates Filament for servers/);
     const loose = join(dir, "opt", "filament");
     mkdirSync(join(loose, "bin"), { recursive: true });
     writeFileSync(join(loose, MARKER), JSON.stringify(markerOf("1.0.0", true, "2.35")));

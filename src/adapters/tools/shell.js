@@ -18,6 +18,7 @@ import { performance } from "node:perf_hooks";
 import { SHELL_STOP_MS } from "../../core/stop-limits.js";
 import { TASKKILL_MS, endWindowsTrees, keepEnding, killTree } from "./kill-tree.js";
 import { LIST_WAIT_MS, listProcesses, orphansOf } from "../agents/left-running.js";
+import { RUNTIME } from "../../core/runtime.js";
 
 /**
  * @typedef {object} Shell
@@ -385,6 +386,20 @@ const WATCHER_RETRY_MS = 60_000;
  * @type {{ proc: import("node:child_process").ChildProcess | null, listed: Map<string, any>, report: string, log: (level: string, text: string) => void, retryAt: number, script: string }}
  */
 const watcher = { proc: null, listed: new Map(), report: "", log: () => {}, retryAt: 0, script: REAPER_SCRIPT };
+/**
+ * How the watcher is started: Filament's own program as Node — the desktop app's told so — on its script.
+ * @param {string} script @param {import("../../core/runtime.js").Runtime} [runtime] @param {NodeJS.ProcessEnv} [env]
+ */
+export const watcherLaunch = (script, runtime = RUNTIME, env = process.env) => ({
+  command: runtime.execPath,
+  args: [script],
+  options: {
+    detached: true,
+    stdio: /** @type {import("node:child_process").StdioOptions} */ (["pipe", "ignore", "pipe"]),
+    windowsHide: true,
+    env: runtime.electron ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env,
+  },
+});
 /** A line to the watcher that runs, if one does. @param {WatchLine} line */
 const send = (line) => {
   try {
@@ -402,12 +417,8 @@ function startWatcher() {
   if (Date.now() < watcher.retryAt) return false;
   let proc;
   try {
-    proc = spawn(process.execPath, [watcher.script], {
-      detached: true,
-      stdio: ["pipe", "ignore", "pipe"],
-      windowsHide: true,
-      env: process.versions.electron ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env,
-    });
+    const { command, args, options } = watcherLaunch(watcher.script);
+    proc = spawn(command, args, options);
   } catch (/** @type {any} */ e) {
     watcher.retryAt = Date.now() + WATCHER_RETRY_MS;
     watcher.log("warn", `shells: the watcher that ends Filament's commands where Filament ends without stopping them could not start (${String(e?.message || e).slice(0, 200)})`);

@@ -610,7 +610,7 @@ describe("the session that goes on is told its place in the copy", () => {
     const conv = { seenUserTurns: 2, turns: 2 };
     const r = sent(copy, conv, { head: 7, seen: 2 });
     assert.equal(r.promptText, "next");
-    assert.deepEqual(r.notes, ["acp: Filament's copy of the chat starts from a summary written since this session's last prompt, while the session went on: its place in the copy is the harness's count"]);
+    assert.deepEqual(r.notes, ["acp: Filament's copy of the chat starts from a compaction made since this session's last prompt, while the session went on: its place in the copy is the harness's count"]);
     // Ten turns seen of a copy that now holds two: unsaid, the session would never read as behind again.
     const long = { seenUserTurns: 10, turns: 10 };
     assert.equal(sent(copy, long, { head: 7, seen: 2 }).promptText, "next");
@@ -784,7 +784,7 @@ describe("through the app", () => {
   /** A message as `role:words|[call name]|=result`. @param {any} m */
   const shown = (m) => `${m.role}:${(Array.isArray(m.content) ? m.content : [{ type: "text", text: m.content }]).map((/** @type {any} */ b) => (b.type === "text" ? b.text : b.type === "tool_use" ? `[${b.name}]` : `=${typeof b.content === "string" ? b.content : JSON.stringify(b.content)}`)).join("|")}`;
   const FOLLOWED = "acp: Claude Code compacted its own context during the turn and handed its summary over: Filament's copy of the chat starts from that summary, then this turn from there on";
-  const RECOUNTED = "acp: Filament's copy of the chat starts from a summary written since this session's last prompt, while the session went on: its place in the copy is the harness's count";
+  const RECOUNTED = "acp: Filament's copy of the chat starts from a compaction made since this session's last prompt, while the session went on: its place in the copy is the harness's count";
   const LEAD_2 = "[Claude Code compacted its own context during turn 2: its summary below stands for turn 1 and the work of turn 2 up to then. Carry on from it where the conversation stands, without recapping it.]\nKept: the readme says hello agent.";
   const MARK = "[Claude Code compacted its own context at this point of the turn: the work before it is in the summary above.]";
   /** What comes back with the agent's summary: the readme the turn read before it compacted (the review of cb2d2d1f0). */
@@ -957,20 +957,23 @@ describe("through the app", () => {
   /** A first message long enough that a summary of its turn makes the copy smaller (a summary is guessed at 1,000 tokens or more). */
   const LONG_ONE = `one ${"word ".repeat(1500)}`.trim();
 
-  test("Codex compacts without a summary: its thread continues and the full copy stays available at no charge", async () => {
+  // (fails before: yes — the lead's X12 A: the copy kept every turn, turn 1 whole beside a thread that had compacted it)
+  test("Codex compacts without a summary: its thread continues, and Filament's copy starts at its compaction, a pointer in the summary's place, at no charge", async () => {
     const id = await open("cx/gpt-6-astra");
     await say(id, LONG_ONE);
     up.received.length = 0;
     const two = await say(id, "~compact two");
-    assert.ok(two.notes.includes("acp: Codex compacted its own context during the turn and handed no summary over: Filament's copy keeps the turns as they were"), two.notes.join("\n"));
+    assert.ok(two.notes.includes("acp: Codex compacted its own context during the turn and handed no summary over: Filament's copy of the chat starts at that point all the same, this turn whole, as it came before any call of the turn; the turns before it are in the archive"), two.notes.join("\n"));
     const copy = (await copyOf(id, "three")).map(shown);
-    assert.deepEqual([copy.length, copy[0], copy[2], copy[4]], [5, "user:" + LONG_ONE, "user:~compact two", "user:three"]);
+    assert.deepEqual([copy.length, copy[0].split("|")[0], copy[1], copy[2], copy[4]], [5, "user:[Codex compacted its own context during turn 2 and handed Filament no summary: turn 1 and the work of turn 2 up to then are not in this copy. Carry on from where the conversation stands.]", "assistant:Understood — I continue from where the conversation stands.", "user:~compact two", "user:three"]);
     for (const text of ["three", "four"]) {
       const { notes } = await say(id, text);
       assert.ok(notes.some((n) => /^codex: thread \w+ reused/.test(n)), notes.join("\n"));
-      assert.ok(!notes.some((n) => /fresh|another assistant|turns it missed|its place in the copy/.test(n)), notes.join("\n"));
+      assert.ok(!notes.some((n) => /fresh|another assistant|turns it missed/.test(n)), notes.join("\n"));
+      // The thread that compacted goes on, told its place in the copy once, as after a summary handed over.
+      assert.equal(notes.some((n) => /its place in the copy/.test(n)), text === "three", notes.join("\n"));
     }
-    assert.deepEqual(rows(id), []);
+    assert.deepEqual(rows(id).map((/** @type {any} */ r) => [r.method, r.from_turn, r.to_turn, r.detail.during, r.detail.cutAfter, r.detail.pointer]), [["own", 1, 1, 2, null, true]]);
     assert.deepEqual((await json("/api/sessions/holders")).compacting, []);
     assert.equal(up.received.filter((c) => JSON.stringify(c.body?.messages).includes("## Turn")).length, 0);
   });
@@ -981,7 +984,8 @@ describe("through the app", () => {
     up.received.length = 0;
     for (const words of ["~compact two", "three", LONG_ONE, "five", "six"]) {
       await say(id, words);
-      assert.deepEqual(rows(id), []);
+      // The pointer Codex's compaction left, and no summary of Filament's: no model is asked for one.
+      assert.deepEqual(rows(id).map((/** @type {any} */ r) => [r.method, r.detail.pointer]), [["own", true]]);
       assert.ok(!up.received.some((c) => JSON.stringify(c.body?.messages ?? "").includes("## Turn 1")));
     }
   });
@@ -1008,7 +1012,7 @@ describe("through the app", () => {
     assert.equal(pv.current.compactedSince, false);
     const three = await say(id, "three");
     assert.ok(three.notes.some((n) => /^codex: thread \w+ reused/.test(n)), three.notes.join("\n"));
-    assert.ok(three.notes.includes("codex: Filament's copy of the chat starts from a summary written since this thread's last prompt, while the thread went on: its place in the copy is the harness's count"), three.notes.join("\n"));
+    assert.ok(three.notes.includes("codex: Filament's copy of the chat starts from a compaction made since this thread's last prompt, while the thread went on: its place in the copy is the harness's count"), three.notes.join("\n"));
     const four = await say(id, "four");
     assert.ok(four.notes.some((n) => /^codex: thread \w+ reused/.test(n)) && !four.notes.some((n) => /its place in the copy/.test(n)), four.notes.join("\n"));
     assert.equal(rows(id).length, 1);

@@ -330,6 +330,54 @@ function linkedTreeRemovals(file, source) {
   return links ? removals : [];
 }
 
+// (fails before: yes — the CLI, the shell's watcher and the command reader read Electron off the process itself, so a
+// test run under Electron as Node took the desktop app's branch: `filament stop` started the app)
+describe("ratchets: the runtime", () => {
+  test("src reads the program it runs on, and whether it is Electron, in core/runtime.js alone", () => {
+    assert.deepEqual(srcFiles.filter((f) => f !== "src/core/runtime.js").flatMap((f) => runtimeReads(f, read(f))), []);
+  });
+
+  test("the guard sees the executable, Electron's version however it is reached, and the versions handed on whole", () => {
+    for (const source of [
+      "spawn(process.execPath, [script])",
+      "if (process.versions.electron) quit()",
+      "const app = !!process.versions?.electron",
+      'const app = process.versions["electron"]',
+      "const { electron } = process.versions",
+      "function f({ versions = process.versions } = {}) {}",
+    ]) assert.equal(runtimeReads("src/example.js", source).length, 1, source);
+    assert.deepEqual(runtimeReads("src/example.js", "// process.execPath is the app\nconst major = Number(process.versions.node.split('.')[0]);"), []);
+  });
+});
+
+/**
+ * Where a source file reads the program this process runs on (`process.execPath`) or whether it is Electron
+ * (`process.versions.electron`, or the versions handed on whole), which core/runtime.js reads once.
+ * @param {string} file @param {string} source
+ */
+function runtimeReads(file, source) {
+  if (!/\bprocess\b/.test(source)) return [];
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  /** @type {string[]} */
+  const reads = [];
+  /** @param {ts.Node} node @param {string} what */
+  const say = (node, what) => reads.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1} reads ${what}: take the runtime from core/runtime.js`);
+  /** @param {ts.Node} node */
+  const visit = (node) => {
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "process") {
+      if (node.name.text === "execPath") say(node, "process.execPath");
+      if (node.name.text === "versions") {
+        const up = node.parent;
+        const named = ts.isPropertyAccessExpression(up) && up.expression === node ? up.name.text : null;
+        if (named === null || named === "electron") say(node, named ? "process.versions.electron" : "process.versions whole");
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  return reads;
+}
+
 // The application holds a Destination (core/ports.js) for every upstream and never asks what kind it is; and core
 // stays free of I/O, which the import rule alone cannot see when the call is a global (`fetch`).
 describe("ratchets: layer contracts", () => {

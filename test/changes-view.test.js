@@ -131,7 +131,7 @@ describe("the archive's rounds in a place", () => {
       const c2 = a.chainForKey("k2", { cwd: "C:\\p", client: "c", model: "m" }).id;
       /** The memory service's own, over this archive. */
       const memory = /** @type {any} */ ({ archive: a, log: () => {}, recordRoundChange: MemoryService.prototype.recordRoundChange });
-      const applied = (/** @type {string} */ chain, /** @type {string} */ agent, /** @type {string[]} */ own) => MemoryService.prototype.recordApplied.call(memory, chain, { place: "C:/p", agent, own });
+      const applied = (/** @type {string} */ chain, /** @type {string} */ agent, /** @type {string[]} */ own) => MemoryService.prototype.recordApplied.call(memory, chain, { place: "C:/p", agent, own, since: a.now() });
       assert.ok(applied(c1, "sa_1", ["made.txt"]), "kept, with no turn");
       assert.ok(applied(c2, "sa_2", ["other.txt"]), "a second chat's, beside it");
       a.beginTurn(c1, { requestId: "r1", model: "m", upstream: "u", userMessage: { role: "user", content: [{ type: "text", text: "go" }] } });

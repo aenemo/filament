@@ -409,7 +409,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
    * less than the whole chat (`partial`), whose summary is not the chat's. Where the first of them is none of this
    * turn's (Claude compacting at a turn's first request keeps the turn before's answer), `earlier` keeps them, for the
    * earlier turn whose record holds it (sessions/agent-copy.js `followOwnCompaction`).
-   * @type {{ id: string, summary: string, cutAfter: string | null, earlier: string[] | null, partial: boolean, manual: boolean, before: number, after: number, ms: number }[]}
+   * @type {{ id: string, inferred: boolean, summary: string, cutAfter: string | null, earlier: string[] | null, partial: boolean, manual: boolean, before: number, after: number, ms: number }[]}
    */
   const ownCompactions = [];
   /** The messages each of those says it kept whole outside its summary, by its id, as it said them (`kept`). @type {Map<string, string[]>} */
@@ -1198,8 +1198,13 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     if (ev.subagent) return;
     const id = String(ev.id || "");
     const was = compactions.get(id);
-    // What the archive keeps of it comes with its end, or after it (Claude's adapter sends its figures then).
-    if (ev.state === "completed" && !ownCompactions.some((c) => c.id === id)) ownCompactions.push({ id, summary: "", cutAfter: lastCall(), earlier: null, partial: false, manual: false, before: 0, after: 0, ms: 0 });
+    // What the archive keeps of it comes with its end, or after it (Claude's adapter sends its figures then). It falls
+    // between two of the agent's model calls: what comes after it is the next one's, a round of its own, even from an
+    // agent that names no call (Codex) — so the copy's cut after its last call keeps every call after it.
+    if (ev.state === "completed" && !ownCompactions.some((c) => c.id === id)) {
+      ownCompactions.push({ id, inferred: !!ev.inferred, summary: "", cutAfter: lastCall(), earlier: null, partial: false, manual: false, before: 0, after: 0, ms: 0 });
+      anew = true;
+    }
     if (Array.isArray(ev.kept) && ev.kept.length) keptSaid.set(id, ev.kept.map(String));
     const kept = ownCompactions.find((c) => c.id === id);
     if (kept) {
@@ -1235,8 +1240,11 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       ...(Number(ev.tokensAfter) > 0 ? { tokensAfter: Number(ev.tokensAfter) } : {}),
       ...(Number(ev.ms) > 0 ? { ms: Number(ev.ms) } : {}),
       ...(ev.manual ? { manual: true } : {}),
-      ...(ev.summary ? { summary: cut(String(ev.summary), KEPT_SUMMARY_CHARS) } : {}),
+      ...(ev.summary ? { summary: cut(String(ev.summary), KEPT_SUMMARY_CHARS), ...(String(ev.summary).length > KEPT_SUMMARY_CHARS ? { summaryCut: true } : {}) } : {}),
       ...(ev.state === "failed" ? { result: "failed", ...(ev.error ? { error: cut(String(ev.error), 300) } : {}) } : {}),
+      // Where its summary stops in the turn's work, and how it came to be known: what a turn a restart cut off is given
+      // from the log (sessions/cut-turns.js `keep`), as the run's own end gives it (`archive`).
+      ...(kept ? { cutAfter: kept.cutAfter, ...(kept.inferred ? { inferred: true } : {}), ...(kept.partial ? { partial: true } : {}) } : {}),
     };
     if (was === "ended" && compactionEnded) {
       Object.assign(compactionEnded.facts, facts);
@@ -1921,16 +1929,17 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
      * turn keeps whole of it (sessions/compactor.js `own`).
      * @returns {{ work: any[], final: any[], filamentWork?: number[], workAuthors?: Record<number, AuthorSpans>, commandEnds?: import("../core/tool-vocab.js").CommandEnd[],
      *   compacted: { summary: string, cutAfter: string | null, earlier?: string[], manual: boolean, before: number, after: number, ms: number } | null,
-     *   left: "partial" | "unsaid" | null, ends: import("../core/kept-marks.js").KeptMarks }}
+     *   left: "partial" | "unsaid" | null, cut?: { inferred?: boolean, cutAfter: string | null, earlier?: string[], summary?: string, before?: number, after?: number, ms?: number },
+     *   ends: import("../core/kept-marks.js").KeptMarks }}
      */
     archive() {
       const msgs = rawThread.length ? answered() : rebuilt();
       const last = msgs[msgs.length - 1];
       const closed = last?.role === "assistant" && !last.content.some((/** @type {any} */ b) => b?.type === "tool_use");
       // The agent's newest compaction of its own context that Filament's copy of the chat can start from (`compacted`):
-      // it handed its summary over, from a session that held the whole chat. Where it compacted and the copy cannot
-      // follow, `left` says why: its session held less than the chat (`partial`), or it hands no summary over
-      // (`unsaid`: Codex, Cursor).
+      // it handed its summary over, from a session that held the whole chat. Where its newest is another, `left` says
+      // why: its session held less than the chat (`partial`), or it handed no summary over (`unsaid`: Codex, Cursor) —
+      // whose cut the copy follows all the same, with a pointer in the summary's place —, and `cut` keeps that one's.
       const own = ownCompactions.findLast((c) => c.summary && !c.partial) || null;
       const newest = ownCompactions.at(-1) || null;
       // Count from the end so a fold or a summary can take the earlier rounds without shifting these marks.
@@ -1956,6 +1965,10 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
         final: closed ? last.content : [],
         compacted: own ? { summary: own.summary, cutAfter: own.cutAfter, ...(own.earlier ? { earlier: own.earlier } : {}), manual: own.manual, before: own.before, after: own.after, ms: own.ms } : null,
         left: /** @type {"partial" | "unsaid" | null} */ (!newest || newest === own ? null : newest.partial ? "partial" : newest.summary ? null : "unsaid"),
+        ...(newest && newest !== own ? { cut: {
+          cutAfter: newest.cutAfter, ...(newest.inferred ? { inferred: true } : {}), ...(newest.earlier ? { earlier: newest.earlier } : {}), ...(newest.summary ? { summary: newest.summary } : {}),
+          ...(newest.before ? { before: newest.before } : {}), ...(newest.after ? { after: newest.after } : {}), ...(newest.ms ? { ms: newest.ms } : {}),
+        } } : {}),
         ends: keptMarks.ends(),
       };
     },

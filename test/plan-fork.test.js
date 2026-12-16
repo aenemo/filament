@@ -6,7 +6,8 @@
 // the fork's first turn.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as tg from "../src/core/task-graph.js";
@@ -111,6 +112,51 @@ describe("the core", () => {
     assert.match(words, /parser changed \(done there, paused here\), tests added \(waiting\)/);
   });
 
+  // (fails before: no — held, and nothing held it: the review of d55c7e38e's mutations F9 and F10)
+  test("a task is told added by its add's time where it kept no turn, and changed by its turn where no time says so", () => {
+    const g = twoTurns();
+    assert.equal(tg.sinceTurn({ ...task(g, "tests"), addedTurn: undefined }, 1, END1), "added", "its add's time alone");
+    assert.equal(tg.sinceTurn({ ...task(g, "lexer"), changedTurn: 2 }, 1, END1), "changed", "its turn alone");
+  });
+
+  // (fails before: no — held, and nothing held it: the review's F3, F13 and F15)
+  test("the copy keeps nothing that was the chat's own: no folder a task stood in, no offer, nothing its answers told, its revisions counted afresh", () => {
+    const g = twoTurns();
+    const own = /** @type {any} */ ({ ...g, rev: 7, offer: { kind: "plan", at: T0 }, told: { stop: true }, tasks: g.tasks.map((/** @type {any} */ t) => (t.id === "parser" ? { ...t, base: "abc123" } : t)) });
+    const f = tg.forkedGraph(own, { at: T0 + 40 * MIN, from: FROM, turn: 2, end: T0 + 30 * MIN, files: "now" });
+    assert.deepEqual([f.graph.rev, "offer" in f.graph, "told" in f.graph, task(f.graph, "parser").base], [0, false, false, null]);
+  });
+
+  // (fails before: no — held, and nothing held it: the review's F4)
+  test("a task whose change waits in the chat it forked from — for an Apply that did not merge, or a rebase — waits paused in the copy", () => {
+    const g = twoTurns();
+    const waits = /** @type {any} */ ({
+      ...g,
+      tasks: g.tasks.map((/** @type {any} */ t) =>
+        t.id === "docs" ? { ...t, state: "failed", failures: { cause: "merge", count: 1 } } : t.id === "tests" ? { ...t, resume: { agent: "sa-2" }, earlier: { rebased: true } } : t,
+      ),
+    });
+    const f = tg.forkedGraph(waits, { at: T0 + 40 * MIN, from: FROM, turn: 2, end: T0 + 30 * MIN, files: "now" });
+    assert.deepEqual([f.graph.from?.fork?.stayed, task(f.graph, "docs").state, task(f.graph, "tests").state], [["docs", "tests"], "paused", "paused"]);
+  });
+
+  // (fails before: no — held, and nothing held it: the review's F5)
+  test("a fork that shares the files as they stand leaves a task added since as it stands there, and says nothing of it", () => {
+    const g = twoTurns();
+    const tested = /** @type {any} */ ({ ...g, tasks: g.tasks.map((/** @type {any} */ t) => (t.id === "tests" ? { ...t, state: "done", startedAt: T0 + 26 * MIN, endedAt: T0 + 28 * MIN, summary: "tested" } : t)) });
+    const f = tg.forkedGraph(tested, { at: T0 + 40 * MIN, from: FROM, turn: 1, end: END1, files: "now" });
+    assert.deepEqual([task(f.graph, "tests").state, task(f.graph, "tests").summary, f.notes], ["done", "tested", []]);
+  });
+
+  // (fails before: no — held, and nothing held it: the review's F7)
+  test("files as they were at the turn: a task not started yet, changed since, still waits, with its words", () => {
+    const g = twoTurns();
+    const edited = /** @type {any} */ ({ ...g, tasks: g.tasks.map((/** @type {any} */ t) => (t.id === "docs" ? { ...t, changedTurn: 2 } : t)) });
+    const f = tg.forkedGraph(edited, { at: T0 + 40 * MIN, from: FROM, turn: 1, end: END1, files: "turn" });
+    assert.equal(task(f.graph, "docs").state, "waiting");
+    assert.match(String(f.notes.find((n) => n.task === "docs")?.text), /^Changed after turn 1 in "The parser"/);
+  });
+
   // (fails before: yes — a graph kept before changedAt has no time of Filament's changes)
   test("a graph kept before Filament timed changes says its times do not reach back; a change with no time keeps its state", () => {
     const g = twoTurns();
@@ -168,6 +214,52 @@ describe("the runner", () => {
       void removeDirs(dir);
     }
   });
+
+  // (fails before: yes — the review of b5b6b5d49 (T1): x-sec-chat passed whole with the parent's src, so nothing held
+  // that a turn's start times no change of a task it only counts, or tells the planner was left idle)
+  test("a turn's start counts a running task's turns and tells the planner it was left idle, and times no change of its work", () => {
+    const meta = new Map([["c1", /** @type {any} */ ({})]]);
+    const archive = {
+      /** @param {string} id @param {readonly string[]} keys */
+      metaOf: (id, keys) => Object.fromEntries(keys.filter((k) => meta.get(id)?.[k] !== undefined).map((k) => [k, meta.get(id)[k]])),
+      /** @param {string} id @param {Record<string, any>} patch */
+      mergeMeta: (id, patch) => (meta.set(id, structuredClone({ ...meta.get(id), ...patch })), meta.get(id)),
+      openGraphs: () => [],
+    };
+    const registry = { launch: () => ({ ok: false, error: "none" }), slots: () => 4, tell: () => {}, stop: () => ({ ok: true }), resumable: () => null, checkProblem: () => null, guard: () => {} };
+    const runner = createGraphRunner({ archive: /** @type {any} */ (archive), registry: /** @type {any} */ (registry), events: { publish: () => {} }, log: () => {}, now: () => T0 + 50 * MIN });
+    const g = twoTurns();
+    const changedAt = T0 + 12 * MIN;
+    meta.get("c1").graph = { ...g, rev: 3, tasks: g.tasks.map((/** @type {any} */ t) => (t.id === "parser" ? { ...t, state: "running", endedAt: null, summary: "", idle: true, changedAt } : t)) };
+    runner.opening("c1").begun();
+    const parser = task(meta.get("c1").graph, "parser");
+    assert.deepEqual([parser.quiet, parser.idleTold, parser.idle, parser.changedAt], [1, true, undefined, changedAt]);
+  });
+
+  // (the review of b5b6b5d49: a mark of what the planner was told, added to a task later and left out of TOLD_MARKS,
+  // would be timed as a change of its work, and a fork at an earlier turn would name the task changed)
+  test("every field of a task is its work or what its planner was told of it: a new one is named one or the other here", () => {
+    const WORK = [
+      "id", "name", "needs", "writes", "acceptance", "check", "checkBy", "verdict", "by", "goal", "steps", "state", "summary", "why", "addedAt",
+      "startedAt", "endedAt", "agent", "tries", "resume", "failures", "unreviewed", "note", "report", "earlier", "rebases", "overlapped", "merged",
+      "stopped", "spentUsd", "ranAs", "review", "reviews", "reviewer", "step", "overruled", "overruledBy", "gate", "run", "items", "result",
+      "progress", "checklist", "took", "item", "blocked", "list", "againAt", "thread", "foundBy", "checkpoint", "evidence", "changed",
+      "changedMore", "base", "side", "helper", "slot", "proposed", "under", "round", "addedTurn", "changedTurn", "changedAt", "brought",
+      "uncommitted", "pendingPaths", "workspace",
+    ];
+    const source = readFileSync(new URL("../src/core/task-graph.js", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+    const block = source.slice(source.indexOf("@typedef {object} Task\n"), source.indexOf("*/", source.indexOf("@typedef {object} Task\n")));
+    /** Each property's name, past its type's braces, however they nest. @type {string[]} */
+    const fields = [];
+    for (const at of block.matchAll(/@property \{/g)) {
+      let i = /** @type {number} */ (at.index) + "@property {".length;
+      for (let depth = 1; depth; i++) depth += block[i] === "{" ? 1 : block[i] === "}" ? -1 : 0;
+      fields.push(/** @type {string} */ (/^\s*\[?([A-Za-z_]\w*)/.exec(block.slice(i))?.[1]));
+    }
+    assert.ok(fields.length > 60, `${fields.length} fields read`);
+    assert.deepEqual(fields.filter((f) => !tg.TOLD_MARKS.includes(f)).sort(), [...WORK].sort(), "a field neither named here nor in TOLD_MARKS");
+    assert.deepEqual(tg.TOLD_MARKS.filter((f) => !fields.includes(f)), [], "a told mark no task holds");
+  });
 });
 
 describe("end to end: a fork through a real Filament", () => {
@@ -194,6 +286,10 @@ describe("end to end: a fork through a real Filament", () => {
       if (resultOf(body, "keep") !== null) return reply([{ type: "tool_use", id: "start", name: "tasks", input: { action: "start", ids: ["lexer"] } }], "tool_use");
       if (resultOf(body, "add") !== null) return reply([{ type: "tool_use", id: "keep", name: "tasks", input: { action: "keep", title: "Plan", text: "# The plan" } }], "tool_use");
       if (JSON.stringify(body.messages.at(-1)).includes("Plan the parser")) return reply([{ type: "tool_use", id: "add", name: "tasks", input: { ...PLAN, tasks: PLAN.tasks.slice(0, 2) } }], "tool_use");
+      // A chat in a repository: its plan, then a file written, so its turn leaves a snapshot a fork checks out.
+      if (resultOf(body, "write") !== null) return reply([{ type: "text", text: "Written." }]);
+      if (resultOf(body, "plan") !== null) return reply([{ type: "tool_use", id: "write", name: "write", input: { path: "notes.md", content: "turn one\n" } }], "tool_use");
+      if (JSON.stringify(body.messages.at(-1)).includes("Plan the notes")) return reply([{ type: "tool_use", id: "plan", name: "tasks", input: { action: "add", goal: "The notes", tasks: [{ id: "notes", name: "Write the notes" }] } }], "tool_use");
       return reply([{ type: "text", text: "ok" }]);
     });
     shim = await startApp({
@@ -213,6 +309,26 @@ describe("end to end: a fork through a real Filament", () => {
   });
   /** @param {string} id */
   const graphOf = async (id) => /** @type {any} */ ((await (await shim.api(`/api/sessions/${encodeURIComponent(id)}`)).json()).inForce?.graph ?? null);
+
+  // (fails before: no — held, and nothing held it: the review of d55c7e38e's mutation F11, the fork's files always taken
+  // as they stand)
+  test("a fork with a worktree checked out from its turn's snapshot takes the plan as of files that were at that turn", async () => {
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    const git = (/** @type {string[]} */ ...args) => execFileSync("git", args, { cwd: repo, windowsHide: true, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(repo, "readme.md"), "the notes\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "first");
+    const created = await shim.api("/api/sessions", { method: "POST", body: { cwd: repo, model: "agent/brain-model", preset: "plain", settings: { loop: { permissions: "auto" } } } });
+    const path = `/api/sessions/${encodeURIComponent(String((await created.json()).id))}`;
+    for (const content of ["Plan the notes", "Thanks"]) assert.equal((await shim.api(`${path}/turns`, { method: "POST", body: { stream: false, content } })).status, 200);
+    const r = await shim.api(`${path}/fork`, { method: "POST", body: { atTurn: 1, worktree: true } });
+    assert.equal(r.status, 200, await r.clone().text());
+    const fork = await r.json();
+    assert.ok(fork.tree?.worktree, JSON.stringify(fork.tree));
+    assert.deepEqual([fork.graph?.fork?.files, fork.graph?.fork?.turn], ["turn", 1]);
+  });
 
   // (fails before: yes — X1: "No graph yet" in the fork, and its lead's notes were gone from it)
   test("a fork takes a copy of the plan and its notes, the chat's own staying open as it was; a worktree asked for with no snapshot shares the files as they stand", async () => {

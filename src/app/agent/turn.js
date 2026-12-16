@@ -2401,7 +2401,7 @@ export function createAgentLoopTurn(deps) {
     // The ref is named by the chain's turn number (the one a fork's `atTurn` takes); the archive row id is the
     // handle the snapshot is recorded under.
     const turnNo = memState?.prep?.turnN || turnId;
-    const tree = al.treeSnapshots !== false && chainId && turnId ? createTurnTree({ memory, chainId, turnId, turnNo, root, from: resume?.paused.treeFrom || null, waiting: resume?.paused.treeWaiting || null }) : null;
+    const tree = al.treeSnapshots !== false && chainId && turnId ? createTurnTree({ memory, chainId, turnId, turnNo, root, perRound: true, from: resume?.paused.treeFrom || null, waiting: resume?.paused.treeWaiting || null }) : null;
     // The client's own cap wins; else the model's stated maximum output, read off the model the loop runs (the name
     // asked, `agent/<model>`, is the loop's, which no route takes); else the 128,000 floor.
     const maxTokens = forked?.maxTokens ? forked.maxTokens : Number(body.max_tokens) > 0 ? Math.floor(Number(body.max_tokens)) : outputCeiling(cfg, model);

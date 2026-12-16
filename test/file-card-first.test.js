@@ -169,19 +169,35 @@ const settle = async () => {
 const seen = (card) => ({
   label: card.querySelector(".file-label").textContent,
   totals: card.querySelector("summary .file-counts").textContent,
-  lines: [...card.querySelectorAll(".file-during, .file-outside")].map((/** @type {any} */ l) => l.textContent),
+  lines: [...card.querySelectorAll(".file-during, .file-outside")].map((/** @type {any} */ l) => l.querySelector(".uncertain-label")?.textContent ?? l.textContent),
   rows: [...card.querySelectorAll(".file-row")].filter((/** @type {any} */ r) => !r.classList.contains("file-all")).length,
   all: card.querySelector(".file-all")?.textContent ?? null,
 });
 /** A card over run `id`, opened. @param {string} id */
 const opened = async (id) => {
-  const card = /** @type {any} */ (fileChangeCard([], { runId: id }));
+  const card = /** @type {any} */ (fileChangeCard([], { runId: id, onUndo: () => {} }));
   document.body.append(card);
   await settle();
   card.open = true;
   card.dispatch("toggle");
   return card;
 };
+
+test("a command alone cannot offer Undo for files that may be another chat's", async () => {
+  const answer = answerOf(0);
+  answer.whole.outside = [];
+  host.answers.set("unclaimed", answer);
+  const card = await opened("unclaimed");
+  assert.equal(card.hidden, false);
+  assert.match(seen(card).label, /2 files.*unclear/i);
+  assert.equal(seen(card).rows, 0);
+  assert.equal(card.querySelector(".file-undo").hidden, true);
+  assert.match(card.textContent, /another chat/);
+  assert.match(card.textContent, /d1/);
+  assert.match(card.textContent, /d2/);
+  host.answers.set("one-owner", answerOf(1));
+  assert.equal((await opened("one-owner")).querySelector(".file-undo").hidden, false);
+});
 
 // (fails before: yes — the card read every row: no first, no Show all)
 test("a turn of more than FILES_FIRST files: the head, lines and totals as every row said them; opened, its first rows and a row that reads the rest; pressed, every row", async () => {
@@ -192,7 +208,7 @@ test("a turn of more than FILES_FIRST files: the head, lines and totals as every
   const card = await opened("big");
   assert.deepEqual(host.asked, ["big?first=500"]);
   const before = seen(card);
-  assert.deepEqual(before, { label: "503 files changed", totals: "+503", lines: ["2 more changed while its commands ran — by them or by someone else", before.lines[1]], rows: 500, all: "Show all 503 files" });
+  assert.deepEqual(before, { label: "503 files changed", totals: "+503", lines: ["2 files changed while commands ran. These edits may be yours or another chat’s. Undo leaves them in place.", before.lines[1]], rows: 500, all: "Show all 503 files" });
   card.querySelector(".file-all").dispatch("click");
   assert.equal(card.querySelector(".file-all").textContent, "Reading all 503 files…");
   await settle();

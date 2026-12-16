@@ -2,14 +2,13 @@
 // The commands `filament` runs against the Filament that runs (the owner's of 11-05): each its usage, its line for
 // `--help`, more words for `filament help <command>`, and its run — the admin API over loopback (client.js), its words
 // for a person, `--json` for a script, and its exit code (client.js `EXIT`). The guided first run is setup.js.
-import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { BTW_WORD, joinChatWords, parseSubagentCommand } from "../app/commands/parse.js";
 import { CliError, EXIT, connect, whereFilament } from "./client.js";
 import { connectRemote, connectTo, disconnect, machineOf, readRemotes, remoteNamed, shownRemote } from "./remotes.js";
 import { askChoice, askLine, askYes, readAll } from "./ask.js";
 import { accountFlag, accountLabel, accountOf, accountWord, accountsNamed, addKey, flagValue, limitsOf, named, openPage, runAccount, signIn, signedInOf, signedInWords, tryKey } from "./flows.js";
-import { savedTools, toolLine, toolSummary } from "./chat-tools.js";
+import { savedTools, savedTurn, toolLine, toolSummary } from "./chat-tools.js";
 import { cacheLine, savedCache } from "./chat-cache.js";
 import { accountOrder } from "./account-order.js";
 import { learningModels, learningWords, modelWords, setLearningModel } from "./memory.js";
@@ -29,7 +28,7 @@ import { DESK_USAGE, runDesk } from "./desk-tools.js";
 /**
  * What a command is given: the words after its name, the flags, the data folder, the terminal, and where it writes —
  * a line (`out`), a line on stderr (`err`), words as they come (`write`, a reply streamed) —, and its Ctrl+C (`signal`).
- * @typedef {{ words: string[], flags: Record<string, string | true>, dataDir: string, term: import("./ask.js").Term, out: (s: string) => void, err: (s: string) => void, write: (s: string) => void, signal?: AbortSignal, quietMs?: number }} Run
+ * @typedef {{ words: string[], flags: Record<string, string | true>, dataDir: string, term: import("./ask.js").Term, out: (s: string) => void, err: (s: string) => void, write: (s: string) => void, signal?: AbortSignal, quietMs?: number, runtime: import("../core/runtime.js").Runtime, spawn: typeof import("node:child_process").spawn }} Run
  * @typedef {{ name: string, usage: string, summary: string, more?: string, run: (r: Run) => Promise<number | void> }} Command
  */
 
@@ -889,12 +888,13 @@ export const COMMANDS = [
   },
   {
     name: "chats",
-    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats tools <id> [turn] | chats cache <id> | chats context <id> [retry] | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
+    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats changes <id> [turn] | chats tools <id> [turn] | chats cache <id> | chats context <id> [retry] | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
     summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename or detach it",
     more: [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
       "filament chats show <id>           check an active chat’s project, folder and move receipt",
+      "filament chats changes <id> [turn]   list a turn’s saved changes and files with uncertain authorship",
       "filament chats tools <id> [turn]   inspect saved tool outcomes in a turn (latest by default), without inputs or output",
       "filament chats cache <id>          inspect the latest turn’s cache counts, rewrites and reasoning refusals",
       "filament chats context <id> [retry]  show the count after compaction, writer, calls and price, or let the same model try again at the next compaction",
@@ -936,10 +936,13 @@ export const COMMANDS = [
           tokens: (current.agentHeld ? current.agentHeld.held : current.whole) || null,
           estimated: current.agentHeld === null,
         } : null;
-        if (json(r, { id, compaction: plan || null, ...(after ? { after } : {}) })) return;
+        // A coding agent compacted its own context and handed no summary over: the copy starts there all the same.
+        const head = current?.head?.pointer ? current.head : null;
+        if (json(r, { id, compaction: plan || null, ...(after ? { after } : {}), ...(head ? { head } : {}) })) return;
         if (after) r.out(after.tokens
           ? `After compaction, ${after.estimated ? "about " : ""}${after.tokens.toLocaleString("en-US")} tokens.`
           : "After compaction, the coding agent did not report a count.");
+        if (head) r.out(`Filament's copy starts ${head.during != null ? `in turn ${head.during}` : `after turn ${head.toTurn}`}: ${head.by || "the agent"} compacted the turns before it in its own session and handed no summary over.`);
         if (!plan) return void r.out("The coding agent manages this chat's context.");
         const w = plan.writers;
         const summary = plan.methods?.summary;
@@ -971,6 +974,25 @@ export const COMMANDS = [
         if (result.turn != null) r.out("Turn " + result.turn);
         if (!result.events.some(e => e.type === "round-cache")) r.out("No per-request cache counts reported for this turn.");
         for (const event of result.events) r.out(cacheLine(event));
+        return;
+      }
+      if (sub === "changes") {
+        await chatRow(client, need(id, "chats changes <id> [turn]"));
+        const startedBusy = !!(await chatActivity(client, id));
+        const turn = await savedTurn(client, id, rest, "changes");
+        const got = turn == null ? {} : await client.get(`/memory/sessions/${encodeURIComponent(id)}/changes?turn=${turn}`);
+        const { files = [], during = [], outside = [], errors = [], note = null, folder = null } = got;
+        const busy = startedBusy || !!(await chatActivity(client, id));
+        if (json(r, { id, turn, busy, folder, files, during, outside, errors, note })) return;
+        if (busy) r.out("This chat was busy during the check. Saved results may be incomplete.");
+        if (turn == null) return r.out("This chat has no turns.");
+        r.out(`Turn ${turn} · ${files.length} file${files.length === 1 ? "" : "s"} changed`);
+        const pathOf = (f) => JSON.stringify(f.place && f.place !== folder ? f.place + "/" + f.path : f.path);
+        for (const f of files) r.out(`${f.status}  ${pathOf(f)}${f.via === "command" ? " · inferred from a command" : ""}${f.also ? " · shared edit" : ""}`);
+        for (const path of new Set(during.map(pathOf))) r.out("Author unclear · kept by Undo  " + path);
+        for (const f of outside) r.out("Outside Git  " + pathOf(f));
+        for (const e of errors) r.out("Could not read " + JSON.stringify(e.place) + " · " + JSON.stringify(e.error));
+        if (note) r.out(note);
         return;
       }
       if (sub === "tools") {
@@ -1521,9 +1543,9 @@ export const COMMANDS = [
       if (client.state?.supervisor === "desktop") {
         // Another machine's app is quit on that machine: this command line's app is not the one that runs it.
         if (client.remote) throw new CliError(`The Filament app on ${client.remote.name} runs that Filament, and starts it again when it stops: quit it from its tray there.`, EXIT.failed);
-        if (!process.versions.electron) throw new CliError("The Filament app runs this Filament, and starts it again when it stops: quit it from its tray (Quit).", EXIT.failed);
+        if (!r.runtime.electron) throw new CliError("The Filament app runs this Filament, and starts it again when it stops: quit it from its tray (Quit).", EXIT.failed);
         const { ELECTRON_RUN_AS_NODE: _asNode, ...env } = process.env;
-        spawn(process.execPath, ["--quit"], { detached: true, stdio: "ignore", env }).unref();
+        r.spawn(r.runtime.execPath, ["--quit"], { detached: true, stdio: "ignore", env }).unref();
         r.out("Asked the Filament app to quit: it asks you first where a turn runs.");
         return;
       }

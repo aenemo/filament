@@ -2696,15 +2696,16 @@ export class MemoryService {
   }
   // What a sub-agent's Apply wrote into a place (10-29): a round of the chat's newest turn there, base "apply", with no
   // snapshot — or, in a chat with no turn yet, the chat's own row (found driving the Apply, 10-29) — Changes reads its
-  // files as that sub-agent's until they are committed, across a restart. Never throws.
-  /** @param {string} chainId @param {{ place: string, agent: string, own: string[] }} c */
-  recordApplied(chainId, { place, agent, own }) {
+  // files as that sub-agent's until they are committed, across a restart. Its window begins `since`, before its first
+  // write. Never throws.
+  /** @param {string} chainId @param {{ place: string, agent: string, own: string[], since: number }} c */
+  recordApplied(chainId, { place, agent, own, since }) {
     if (!this.archive || !place || !own.length) return null;
     try {
       const n = this.archive.newestTurnN(chainId);
       const turnId = n ? this.archive.getTurns(chainId, { from: n, to: n })[0]?.id : null;
       /** @type {import("../../core/types.js").RoundChange} */
-      const c = { place, round: null, agent, before: null, after: null, base: "apply", own, command: false };
+      const c = { place, round: null, agent, before: null, after: null, base: "apply", own, command: false, since };
       if (!turnId) return this.archive.addChainChange(chainId, c);
       return this.recordRoundChange(turnId, c);
     } catch (e) {
@@ -2763,13 +2764,15 @@ export class MemoryService {
   // The places only this chat works in (HarnessV4_Git_Plan GW-D57): no other chat's folder is in it and no other
   // chat's agents wrote there, as `chatsIn` counts them. What its commands changed there is its own. Never throws:
   // where the chats cannot be read, none is its alone.
-  /** @param {string} chainId @param {string[]} places @returns {Set<string>} */
-  placesAlone(chainId, places) {
+  /** @param {string} chainId @param {string[]} places @param {number | null} [since] @returns {Set<string>} */
+  placesAlone(chainId, places, since = null) {
     const list = [...new Set(places.filter(Boolean))];
-    if (!list.length || !this.archive) return new Set();
+    const archive = this.archive;
+    if (!list.length || !archive) return new Set();
     try {
       const chats = this.#chatsIn(list);
-      return new Set(list.filter((p) => !(chats.get(p) || []).some((c) => c.id !== String(chainId))));
+      return new Set(list.filter((p) => !(chats.get(p) || []).some((c) => c.id !== String(chainId)) &&
+        (since === null || !archive.anotherWriter(String(chainId), p, since))));
     } catch (e) {
       this.log("warn", `memory: whose places these are not read (${String(/** @type {any} */ (e)?.message || e).slice(0, 120)})`);
       return new Set();

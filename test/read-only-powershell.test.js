@@ -122,6 +122,46 @@ describe("readOnlyPowerShell (HarnessV4_Tasks C10)", () => {
     assert.equal(reads("git diff", here).ok, false);
     assert.equal(reads("git status", { ...here, platform: "linux" }).ok, false);
   });
+  // (fails before: no — held, and nothing held them: the review of f4874ab81's mutations G1, G2, G4, G8, G12, G15 and
+  // G20. Another guard refused each case the test above holds, so each is read here by its own words)
+  test("each guard of Git in PowerShell says its own refusal: the PATH's, its extensions', the working folder's, a file that cannot be read, a word PowerShell reads its way", () => {
+    const repo = join(base, "guards");
+    const tools = join(base, "guards-git");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+    mkdirSync(join(repo, "bin"));
+    mkdirSync(tools);
+    writeFileSync(join(tools, "git.exe"), "");
+    const env = { ...ENV, PATH: tools };
+    const here = { root: repo, platform: "win32", env };
+    // G1: two PATH variables, which Windows takes as one by their case.
+    assert.match(why("git status", { ...here, env: { ...env, Path: join(base, "bin") } }), /^Git needs one PATH to check$/);
+    // G2: extensions with no .exe, or one that is no extension.
+    for (const PATHEXT of [".COM;.BAT", ".EXE;exe", ".EXE;.E XE"]) assert.match(why("git status", { ...here, env: { ...env, PATHEXT } }), /^Git's executable extensions are unclear$/, PATHEXT);
+    // G4: a folder of the working folder's before the one that holds Git, though it holds none — PowerShell named by its
+    // path, as Codex names it, so the PATH is Git's alone to judge.
+    assert.match(why("git status", { ...here, program, env: { ...env, PATH: [join(repo, "bin"), tools].join(delimiter) } }), /^the PATH could run Git from the working folder or a share$/);
+    // G20: Git found past folders that hold none.
+    assert.deepEqual(reads("git status", { ...here, env: { ...env, PATH: [join(base, "home"), join(base, "outside"), tools].join(delimiter) } }), { ok: true });
+    // G8: a file the PATH names that cannot be read, other than one that is not there.
+    const stat = fs.statSync;
+    /** @type {any} */ (fs).statSync = (/** @type {any[]} */ ...a) => {
+      if (String(a[0]).startsWith(tools)) throw Object.assign(new Error("i/o error"), { code: "EIO" });
+      return /** @type {any} */ (stat)(...a);
+    };
+    syncBuiltinESMExports();
+    try {
+      assert.match(why("git status", here), /^Git's program on the PATH cannot be checked$/);
+    } finally {
+      /** @type {any} */ (fs).statSync = stat;
+      syncBuiltinESMExports();
+    }
+    // G12: a word PowerShell reads its own way, quoted so its lexer lets it through to Git's rule.
+    for (const word of ["'--%'", "'\\x'", "'/x'", "'~/x'", "'x\\'"]) assert.match(why(`git log ${word}`, here), /^Git needs literal arguments in PowerShell$/, word);
+    // G15: off Windows Git is no command PowerShell's reader knows, whatever this machine is.
+    assert.match(why("git status", { ...here, platform: "linux" }), /^`git` is not one of the PowerShell commands known to only read$/);
+  });
+
   // (fails before: yes — the judge checked Filament's PATH instead of the coding agent's)
   test("the coding agent's Git reads use its launch environment for PowerShell", { skip: !WIN }, () => {
     const repo = join(base, "judge");

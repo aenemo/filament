@@ -43,7 +43,7 @@ test("a session alone in its folder whose commands touched 20,000 files: its pat
   const place = git(dir, ["rev-parse", "--show-toplevel"]);
   // Three of the turn's commands, each round seeing the same build's files changed.
   /** @type {import("../src/services/memory/archive.js").RoundChange[]} */
-  const rounds = [1, 2, 3].map((round) => ({ place, round, agent: "", before: base, after: after1, base: "round", own: [], command: true }));
+  const rounds = [1, 2, 3].map((round) => ({ place, round, agent: "", before: base, after: after1, base: "round", own: [], command: true, commandAlone: true }));
   // What it holds the server for: its git calls run beside it, the loop free; its own work between them is what counts.
   const delay = monitorEventLoopDelay({ resolution: 10 });
   delay.enable();

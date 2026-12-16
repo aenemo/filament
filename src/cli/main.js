@@ -6,7 +6,9 @@
 // (bin/filament.js): an agent's process or a timer still closing would trip Node's teardown on Windows.
 import { CliError, EXIT } from "./client.js";
 import { processTerm } from "./ask.js";
+import { spawn as childSpawn } from "node:child_process";
 import { COMMANDS } from "./commands.js";
+import { RUNTIME } from "../core/runtime.js";
 
 /**
  * A command line's words and flags: `--name value`, `--name=value`, and the flags `booleans` names alone.
@@ -54,11 +56,12 @@ const oneHelp = (c) => [`Usage: filament ${c.usage}`, "", c.summary, ...(c.more 
  * Run a command line past `start` (bin/filament.js): → its exit code. Null where it is none of these commands — bin's own
  * (start, print-key, where, doctor).
  * @param {readonly string[]} argv  the words after `filament`
- * @param {{ dataDir: string, term?: import("./ask.js").Term, out?: (s: string) => void, err?: (s: string) => void, write?: (s: string) => void, quietMs?: number }} o
- *   `quietMs`: how long a chat's reply may say nothing before the command says so and ends (commands.js `QUIET_MS`)
+ * @param {{ dataDir: string, term?: import("./ask.js").Term, out?: (s: string) => void, err?: (s: string) => void, write?: (s: string) => void, quietMs?: number, runtime?: import("../core/runtime.js").Runtime, spawn?: typeof childSpawn }} o
+ *   `quietMs`: how long a chat's reply may say nothing before the command says so and ends (commands.js `QUIET_MS`);
+ *   `runtime` and `spawn`: the program the command line runs on and how it starts one, which a test sets
  * @returns {Promise<number | null>}
  */
-export async function runCli(argv, { dataDir, term = processTerm(), out = (s) => console.log(s), err = (s) => console.error(s), write = (s) => void process.stdout.write(s), quietMs }) {
+export async function runCli(argv, { dataDir, term = processTerm(), out = (s) => console.log(s), err = (s) => console.error(s), write = (s) => void process.stdout.write(s), quietMs, runtime = RUNTIME, spawn = childSpawn }) {
   const { words, flags } = parseArgs(argv, new Set(GLOBAL_BOOLEANS));
   const [name, ...rest] = words;
   if (name === "help") {
@@ -83,7 +86,7 @@ export async function runCli(argv, { dataDir, term = processTerm(), out = (s) =>
   const onInt = () => stop.abort();
   process.on("SIGINT", onInt);
   try {
-    return (await c.run({ words: rest, flags, dataDir, term, out, err, write, signal: stop.signal, quietMs })) ?? EXIT.ok;
+    return (await c.run({ words: rest, flags, dataDir, term, out, err, write, signal: stop.signal, quietMs, runtime, spawn })) ?? EXIT.ok;
   } catch (/** @type {any} */ e) {
     if (e instanceof CliError) {
       err(`filament ${name}: ${e.message}`);

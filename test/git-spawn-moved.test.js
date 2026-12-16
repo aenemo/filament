@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { gitProgram } from "../src/adapters/git/snapshot.js";
 import { changedFiles, diffTaskWork } from "../src/adapters/git/worktree.js";
-import { putBack } from "../src/app/sessions/rewind.js";
+import { planFiles, putBack } from "../src/app/sessions/rewind.js";
 import { searchNames } from "../src/adapters/tools/workspace.js";
 import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 
@@ -125,15 +125,10 @@ test("a sub-agent's work read as bytes starts its gits on the pool's threads, an
 
 // (fails before: yes — a rewind read each file twice through git cat-file on the server's thread)
 test("a rewind reads each file's bytes on the pool's threads, and puts back what the commit holds byte for byte", { skip }, async (t) => {
-  const { dir, first } = repo();
+  const { dir, first, second } = repo();
   const paths = ["text.txt", "ünï 日本.txt", "bin.dat"];
-  const plan = {
-    files: paths.map((path) => ({ place: dir, path, oldPath: null, from: first, kind: /** @type {const} */ ("changed"), also: false, paths: [path] })),
-    left: [],
-    outside: [],
-    cannot: [],
-    errors: [],
-  };
+  const plan = await planFiles([{ place: dir, before: first, after: second, own: paths, agent: "", command: false, base: "round", round: 1 }]);
+  assert.equal(plan.files.length, paths.length);
   const r = await where(t, () => putBack(plan, { name: "moved/1" }));
   assert.equal(r.value.ok, true, JSON.stringify(r.value));
   assert.equal(r.here, 0, "no git started on this thread");

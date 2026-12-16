@@ -516,15 +516,18 @@ const sinceBlock = (v, r, w) =>
  * @property {(o: { chainId: string, agentId: string }) => string | null} [taskMark]  the session's graph's word on a mark
  *   of a graph task's sub-agent's work as applied (the graph runner's, the bug report of 11-10): null where the mark can
  *   end its task — its change waits for an apply — or no task of the graph waits on it, else why not, in words
+ * @property {() => number} [clock]  the clock a chat's rounds are kept by (the archive's), which an apply reads before it
+ *   writes: where another chat's writes meet its own
  * @property {(o: { chainId: string, agentId: string, reason: string | null }) => { ok: true, id: string, stands: boolean } | { ok: false, error: string } | null} [taskApply]
  *   the session's agent — or a lead — applies a sub-agent's work (the graph runner's, the owner's of 11-02): where its
  *   graph task's change waits for that apply, the task merges by the graph's checked merge (`mergeTask`), and its end is
  *   told with the verdict — `stands` where its planner asked it in as it stood — or a refusal, in words, where the task
  *   holds that worker for another step; null where the work is no graph task's
- * @property {(o: { chainId: string, agentId: string, repo: string, paths: string[] }) => Promise<void> | void} [appliedWrote]
+ * @property {(o: { chainId: string, agentId: string, repo: string, paths: string[], since: number }) => Promise<void> | void} [appliedWrote]
  *   what any apply of a sub-agent's work wrote into `repo` (paths from its top) — none the developer kept as theirs, none
- *   that came in the same — for Changes to keep under its name until committed, across a restart (10-29); awaited
- *   before the apply says itself, so a read of Changes on its word finds them its
+ *   that came in the same — for Changes to keep under its name until committed, across a restart (10-29), `since` the
+ *   moment before its first write (`clock`); awaited before the apply says itself, so a read of Changes on its word
+ *   finds them its
  * @property {(o: { chainId: string, agentId: string, taskId: string, note: string, merge?: import("../../core/task-graph.js").MergeBack | null }) => { ok: true, n?: number } | { ok: false, error: string }} [rebaseTask]
  *   a graph task's sub-agent whose change was sent back to rebase (the Designer's of 10-27): the graph runner sends the
  *   task back with `note`, as it sends tasks back, and it goes on in the conversation it has. `merge`: sent back from the
@@ -7904,15 +7907,16 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * @param {string} chain @param {string} key @param {string} repo
    * @param {readonly import("../../adapters/git/worktree.js").ChangedFile[]} files
    * @param {readonly import("../../adapters/git/worktree.js").Came[] | undefined} came
+   * @param {number} since  the moment before its first write (`writesFrom`)
    */
-  const wroteBy = async (chain, key, repo, files, came) => {
+  const wroteBy = async (chain, key, repo, files, came, since) => {
     const set = subs.get(key)?.work?.set;
     if (set && repo === subs.get(key)?.cwd) {
       for (const member of set.members) {
         const prefix = member.prefix + "/";
         const local = files.filter((f) => f.path.startsWith(prefix)).map((f) => ({ ...f, path: f.path.slice(prefix.length) }));
         const how = came?.filter((c) => c.path.startsWith(prefix)).map((c) => ({ ...c, path: c.path.slice(prefix.length) }));
-        await wroteBy(chain, key, member.repo, local, how);
+        await wroteBy(chain, key, member.repo, local, how, since);
       }
       return;
     }
@@ -7920,9 +7924,11 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const paths = files.map((f) => f.path).filter((p) => !not.has(p));
     if (!paths.length) return;
     try {
-      await ctx?.appliedWrote?.({ chainId: chain, agentId: key, repo, paths });
+      await ctx?.appliedWrote?.({ chainId: chain, agentId: key, repo, paths, since });
     } catch {}
   };
+  /** The moment an apply begins to write, by the clock the chat's rounds are kept by. */
+  const writesFrom = () => ctx?.clock?.() ?? now();
 
   /**
    * Accept a sub-agent's work: its pending changes, from its worktree into the session's folder — merged three ways
@@ -7993,20 +7999,22 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
           if (sa.work.head !== w.head || sa.work.base !== w.base) throw new Error("The worker's change moved. Review it again before applying.");
           const set = sa.work.set;
           const marks = await workerMarks(set);
+          const since = writesFrom();
           const out = await setsForWork().applyWorker(set, key, sa.worktreeSet || "", sa.cwd, { choices, overlap: merge, yours });
           if (!out.ok) return out;
           aside = await setAside(set, key, out.came);
-          await wroteBy(chain, key, w.repo, out.files, out.came);
+          await wroteBy(chain, key, w.repo, out.files, out.came, since);
           appliedTo(sa, w.head, out.files.length, by, { reason, came: out.came });
           return { ...out, came: withRebaseMarks(out.came, marks) };
         }
         const marks = await rebaseMarks(w.repo, w.head, w.base);
+        const since = writesFrom();
         const out = await applyTaskWork(w.repo, { base: w.base, head: w.head }, { choices, overlap: merge, yours });
         // Its change to the files kept as the folder had them stays readable: its commits held as a mark's are, for as
         // long, where they would otherwise go with its refs.
         aside = out.ok && merge && out.came.some((c) => c.how === "kept") ? { base: w.base, head: w.head } : null;
         if (out.ok && !(await (aside ? holdMarkedWork(w.repo, key, aside) : dropTaskRefs(w.repo, key)))) await markApplied(w.repo, key, w.head);
-        if (out.ok) await wroteBy(chain, key, w.repo, out.files, out.came);
+        if (out.ok) await wroteBy(chain, key, w.repo, out.files, out.came, since);
         return out.ok ? { ...out, came: withRebaseMarks(out.came, marks) } : out;
       });
       // The agent's own refused apply names its ways on (`overlapWays`); the developer has theirs in Changes.
@@ -8842,6 +8850,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       if (set && sa) {
         /** @type {{ ran?: Awaited<ReturnType<typeof folderRuns>> }} */
         const verdict = {};
+        const since = writesFrom();
         const out = await setsForWork().applyWorker(set, key, sa.worktreeSet || "", sa.cwd, {
           overlap: way, signal,
           check: !plan.run.length ? undefined : async (open, review) => {
@@ -8866,12 +8875,13 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         }
         if (!out.ok) return { r: notApplied(out) };
         const aside = await setAside(set, key, out.came);
-        await wroteBy(chain, key, repo, out.files, out.came);
+        await wroteBy(chain, key, repo, out.files, out.came, since);
         const entry = appliedTo(sa, head, out.files.length, "graph", { reason, came: out.came });
         state.command = null;
         return { r: null, files: out.files, came: out.came, aside, sa, entry, plan, before: null, after: null, cwd: sa.cwd, ran };
       }
       const before = ruled.run.length ? await folderSnapshot(repo, { name: `check-${key}-before` }) : null;
+      const since = writesFrom();
       const out = await applyTaskWork(repo, { base, head }, { overlap: way });
       // With no way of its planner's, it goes back the graph's way (`mergeBack`).
       if (!out.ok) return { r: notApplied(out) };
@@ -8879,7 +8889,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       // apply's with mine are.
       const aside = way && out.came.some((x) => x.how === "kept") ? { base, head } : null;
       if (!(await (aside ? holdMarkedWork(repo, key, aside) : dropTaskRefs(repo, key)))) await markApplied(repo, key, head);
-      await wroteBy(chain, key, repo, out.files, out.came);
+      await wroteBy(chain, key, repo, out.files, out.came, since);
       const entry = appliedTo(sa, head, out.files.length, "graph", { reason, came: out.came });
       const after = before?.ok ? await folderSnapshot(repo, { name: `check-${key}-after` }) : before;
       // Where the folder's version of some files was kept, its own check passed on a change that is not all in: it counts
@@ -11004,6 +11014,15 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     running: () => [...subs.values()].filter((sa) => sa.status === "running" && sa.run).length,
     /** The sessions whose sub-agents work now: no worktree they work in is removed (HarnessV4_Git_Plan GW-D39). */
     atWork: () => [...new Set([...subs.values()].filter((sa) => sa.status === "running" && sa.run).map((sa) => String(sa.chainId)))],
+    /**
+     * A session's sub-agents at work in its own folder: each that may edit and has no copy of its own, by its folder (a
+     * rewind of the files waits for them).
+     * @param {string} chainId @returns {{ id: string, description: string, folder: string }[]}
+     */
+    writingIn: (chainId) =>
+      [...subs.values()]
+        .filter((sa) => String(sa.chainId) === String(chainId) && sa.status === "running" && sa.run && sa.may === "edit" && !sa.work && sa.cwd)
+        .map((sa) => ({ id: sa.id, description: String(sa.description || ""), folder: String(sa.cwd) })),
     /** A flow reader can run in a writer's checkout under the lead's chat ID. @param {string} id */
     usingSet: (id) => [...subs.values()].filter((sa) =>
       (sa.worktreeSet === id && sa.status === "running" && sa.run) ||

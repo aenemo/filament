@@ -108,3 +108,18 @@ test("Find draws the rows of a closed card that hold its words — a hidden one'
   foldFiles(root);
   assert.equal(rows(shown).length, 0);
 });
+
+// (fails before: yes — the review of ea5e73420, finding 10.2: Undo waited for a run's answer, so a card of a turn with
+// files and no run kept it hidden for good)
+test("a card of a turn with no run to read offers Undo at once where it has files and an Undo; with a run, once it answers", async () => {
+  const undoOf = (/** @type {any} */ card) => card.querySelector(".file-undo");
+  const none = /** @type {any} */ (fileChangeCard(["a.js"], { onUndo: () => {} }));
+  assert.equal(undoOf(none).hidden, false, "no run: nothing to wait for");
+  assert.equal(undoOf(/** @type {any} */ (fileChangeCard(["a.js"], {}))).hidden, true, "no Undo to offer");
+  assert.equal(undoOf(/** @type {any} */ (fileChangeCard([], { onUndo: () => {} }))).hidden, true, "no file to take back");
+  answers.set("run-undo", { whole: { files: [{ path: "a.js", status: "modified", added: 1, removed: 0 }], totals: { added: 1, removed: 0 }, during: [], outside: [] } });
+  const read = /** @type {any} */ (fileChangeCard(["a.js"], { runId: "run-undo", onUndo: () => {} }));
+  assert.equal(undoOf(read).hidden, true, "a run's card waits for its answer");
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(undoOf(read).hidden, false);
+});

@@ -102,6 +102,26 @@ test("a run's folder older than a day goes with the next run whatever its runner
   assert.equal(readFileSync(join(outside, "kept.txt"), "utf8"), "kept");
 });
 
+// (fails before: no — held, and nothing held it: the review of 24407d3b5's mutation S2, `gone` answering yes to any
+// error, survived. A runner's id the system will not say of is a live process: only "no such process" lets it go early)
+test("a fresh run's folder whose runner's id the system will not say of (EPERM) is kept, as a live run's is", { timeout: RUN_BOUND_MS }, async (t) => {
+  const { base, outside } = places(t);
+  // The system's own process, which an account other than root may not signal: Windows' System is 4, elsewhere init is 1.
+  const pid = process.platform === "win32" ? 4 : 1;
+  let said = "";
+  try {
+    process.kill(pid, 0);
+  } catch (/** @type {any} */ e) {
+    said = e.code;
+  }
+  if (said !== "EPERM") return t.skip(`process ${pid} answers ${said || "this account"} here, not EPERM`);
+  const fresh = join(base, `filament-test-${pid}-cccccc`);
+  mkdirSync(fresh);
+  const r = await start(base, outside, "test/fixtures/run-folder/leaves.mjs").ended;
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(runFolders(base), [basename(fresh)]);
+});
+
 // (fails before: no — held: the runner removes its folder at any exit code)
 test("a run whose test file fails ends with its exit code, and its folder goes all the same, a link in it as a link", { timeout: RUN_BOUND_MS }, async (t) => {
   const { base, outside } = places(t);

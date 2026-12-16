@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { snapshotTree, placeOf } from "../src/adapters/git/snapshot.js";
 import { parseNameStatus, parseNumstat, diffFiles, ownChangesOf, roundFilesOf, inPlaces, turnsChanged, EMPTY_TREE } from "../src/adapters/git/changes.js";
 import { fewAtOnce } from "../src/core/at-once.js";
-import { createTurnTree } from "../src/app/turn-tree.js";
+import { createTurnTree, placeKey } from "../src/app/turn-tree.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { treeCard } from "../src/ui/harness/conversation/turn.js";
 import { forkTreeWords } from "../src/ui/harness/lib/labels.js";
@@ -81,6 +81,7 @@ function chainRecord() {
     recordTreeUnheld: (/** @type {number} */ turnId, /** @type {any} */ note) => unheld.push(note && { turnId, ...note }),
     lastInPlace: (/** @type {string} */ _chain, /** @type {string} */ place) => rows.filter((r) => r.place === place && r.after).at(-1)?.after || null,
     placesOf: () => [...places],
+    placesAlone: (/** @type {string} */ _chain, /** @type {string[]} */ folders) => new Set(folders),
     followPlace: (/** @type {string} */ _chain, /** @type {string} */ place) => void (places.includes(place) || places.push(place)),
     /** A turn's rows as the archive reads them back, or every turn's. @param {number | null} [turnId] */
     of: (turnId = null) => rows.filter((r) => turnId == null || r.turnId === turnId).map(({ turnId: n, ...r }) => ({ ...r, turn: n })),
@@ -334,6 +335,31 @@ describe("a turn's record: each agent's own files, per place", { skip: !hasGit &
 
   /** Each own file with its marks: agent, path, status, also, via. @param {any[]} files */
   const marked = (files) => files.map((f) => [f.agent, f.path, f.status, !!f.also, f.via || null]).sort((a, b) => `${a[0]}|${a[1]}`.localeCompare(`${b[0]}|${b[1]}`));
+
+  // (fails before: yes — the review of ea5e73420: this test made its resumed tree unlike the loop's (no `perRound`) and
+  // read no record of the command's credit nor of its round's window, which a paused turn's next round must have of its
+  // own: from its turn's start, a chat that wrote and went while it was paused took the credit)
+  test("a paused turn's next command gets its own checks before and after, its credit, and its round's own window", async () => {
+    const dir = repo("resumed-command-");
+    const place = top(dir);
+    const mem = chainRecord();
+    const args = { memory: mem, chainId: "resume", turnId: 1, turnNo: 1, root: dir };
+    /** @type {string[]} */
+    const checked = [];
+    mem.placesAlone = (/** @type {string} */ chain, /** @type {string[]} */ places) => (checked.push(chain), new Set(places));
+    const first = createTurnTree({ ...args, perRound: true });
+    await first.begin();
+    assert.deepEqual(checked, [], "no chat scan before a command is known");
+    const resumed = createTurnTree({ ...args, perRound: true, from: first.next() });
+    const resumedAt = Date.now();
+    await resumed.before(2, { command: true });
+    writeFileSync(join(dir, "own.txt"), "mine\n");
+    await resumed.take(2, { command: true });
+    assert.deepEqual(mem.rows.map((r) => [r.round, r.commandAlone, Number(r.since) >= resumedAt]), [[2, true, true]], "credited, from the resumed round's own snapshot");
+    const out = await ownChangesOf(mem.of(1), { alone: new Set([place]) });
+    assert.deepEqual(checked, ["resume", "resume"]);
+    assert.deepEqual(marked(out.files), [["", "own.txt", "added", false, "command"]]);
+  });
 
   // (fails before: yes — what a command changed was "whose, git cannot tell" everywhere: the owner's opus55 edits its
   // worktree through scripts, and its real work there sat under that line; HarnessV4_Git_Plan GW-D57)
@@ -707,16 +733,49 @@ describe("a turn's record: each agent's own files, per place", { skip: !hasGit &
     writeFileSync(join(dir, "wip.txt"), "not committed yet\n");
     const paused = createTurnTree({ memory: mem, chainId: "c7", turnId: 1, turnNo: 1, root: dir });
     await paused.begin();
-    const start = paused.next()[place];
+    const { at: start, taken } = paused.next()[place];
     assert.match(String(start), /^[0-9a-f]{40}$/);
     assert.equal(run(dir, ["rev-parse", `${start}^`]), run(dir, ["rev-parse", "HEAD"]), "the work not committed yet, on top of HEAD");
     assert.equal(run(dir, ["for-each-ref", "--points-at", String(start)]), "", "no ref names it");
     const answers = createTurnTree({ memory: mem, chainId: "c7", turnId: 2, turnNo: 2, root: dir, from: paused.next() });
     writeFileSync(join(dir, "d.txt"), "d\n");
     await answers.take(1, { own: [join(dir, "d.txt")] });
-    assert.deepEqual(mem.rows.map((r) => [r.before, r.base]), [[start, "last"]]);
+    assert.deepEqual(mem.rows.map((r) => [r.before, r.base, r.since]), [[start, "last", taken]], "its window from when the paused turn took it");
     assert.deepEqual(named((await ownChangesOf(mem.of(2))).files), [["", "d.txt", "added", 1, 0, false]]);
   });
+
+  // (fails before: no — the review of group A, A6: a pause parked before its places carried their time is read as it
+  // was, each place's commit and no window of its own, which the archive reads from the answer's turn's start)
+  test("a pause parked as each place's commit alone: the answer goes on from that commit, with no window of its own", async () => {
+    const dir = repo("filament-b2-bare-");
+    const place = top(dir);
+    const mem = chainRecord();
+    const paused = createTurnTree({ memory: mem, chainId: "c8", turnId: 1, turnNo: 1, root: dir });
+    await paused.begin();
+    const { at } = paused.next()[place];
+    const answers = createTurnTree({ memory: mem, chainId: "c8", turnId: 2, turnNo: 2, root: dir, from: { [place]: at } });
+    writeFileSync(join(dir, "d.txt"), "d\n");
+    await answers.take(1, { own: [join(dir, "d.txt")] });
+    assert.deepEqual(mem.rows.map((r) => [r.before, r.base, "since" in r]), [[at, "last", false]]);
+  });
+});
+
+// (fails before: yes — the review of group A, the reviewer's first unconfirmed finding: a place's key in a ref's name was
+// read with its case folded on every system, so two worktrees whose paths differ by case alone, two places where paths
+// keep case, wrote their snapshots under one ref)
+test("a place's key in a ref's name folds case only where the system's paths do", () => {
+  const was = /** @type {PropertyDescriptor} */ (Object.getOwnPropertyDescriptor(process, "platform"));
+  /** @param {string} platform @param {string} a @param {string} b */
+  const same = (platform, a, b) => {
+    Object.defineProperty(process, "platform", { ...was, value: platform });
+    try {
+      return placeKey(a) === placeKey(b);
+    } finally {
+      Object.defineProperty(process, "platform", was);
+    }
+  };
+  assert.equal(same("linux", "/work/wt", "/work/WT"), false, "two folders");
+  assert.equal(same("win32", "C:/Work/wt", "c:/work/WT"), true, "one folder, spelled two ways");
 });
 
 // (fails before: yes — there was no record of a round: a turn's files were read from the folder's snapshots alone)
@@ -759,6 +818,24 @@ describe("the archive keeps each round's record", () => {
   };
   const sha = (/** @type {string} */ c) => c.repeat(40);
 
+  test("a late record from an overlapping writer removes command credit after the writer is gone", () => {
+    const first = a.chainForKey("observer", { cwd: "C:/observer", client: "c", model: "m" });
+    const other = a.chainForKey("writer", { cwd: "C:/elsewhere", client: "c", model: "m" });
+    const place = "C:/observer";
+    const observer = turn(first.id);
+    const row = { place, round: 1, agent: "", before: sha("a"), after: sha("b"), base: "last", own: ["both.txt", "mine.txt"], command: true, commandAlone: true };
+    a.addRoundChange(observer, row);
+    const writer = turn(other.id);
+    a.addRoundChange(observer, { ...row, round: 2, before: sha("b"), after: sha("c") });
+    assert.deepEqual(a.roundChanges(first.id).map((r) => r.commandAlone), [true, true]);
+    a.addRoundChange(writer, { place: process.platform === "win32" ? "c:\\Observer" : place, round: 1, agent: "", before: sha("b"), after: sha("d"), base: "last", own: ["both.txt", "theirs.txt"] });
+    const also = a.roundChanges(other.id)[0].shared;
+    a.deleteChain(other.id);
+    assert.deepEqual(a.roundChanges(first.id).map((r) => [r.commandAlone, r.shared]), [[true, undefined], [undefined, ["both.txt"]]]);
+    assert.deepEqual(also, ["both.txt"]);
+    a.deleteChain(first.id);
+  });
+
   test("rows in the order taken, a turn's or the chat's; the newest snapshot of a place; gone with the chain, never forked", () => {
     const ch = a.chainForKey("k1", { cwd: "C:\\b2\\proj", client: "c", model: "m" });
     const t1 = turn(ch.id);
@@ -786,6 +863,25 @@ describe("the archive keeps each round's record", () => {
     assert.deepEqual(a.roundChanges(fork.id), [], "a fork's own turns only: the source's stay the source's");
     a.deleteChain(ch.id);
     assert.equal(a.lastInPlace(ch.id, "C:/p"), null, "deleted with its chain");
+  });
+
+  // (fails before: yes — the review of group A, A7: rounds' windows are compared by time, and a file opened on a clock
+  // set back handed out times behind the rounds it held)
+  test("an archive opened on a clock set back keeps its rounds on no time behind the newest round it holds", () => {
+    const file = join(dir, "set-back.db");
+    let t = 1_758_100_000_000;
+    const first = new (/** @type {any} */ (Archive))({ file, now: () => t });
+    const ch = first.chainForKey("set-back", { cwd: "C:/set-back", client: "c", model: "m" });
+    const { turnId } = first.beginTurn(ch.id, { requestId: "set-back-1", model: "m", upstream: "u", userMessage: { role: "user", content: [{ type: "text", text: "go" }] } });
+    first.addRoundChange(turnId, { place: "C:/set-back", round: 1, agent: "", before: sha("a"), after: sha("b"), base: "round", own: ["x.txt"], command: false });
+    const recorded = t;
+    first.close();
+    t -= 60_000;
+    const again = new (/** @type {any} */ (Archive))({ file, now: () => t });
+    after(() => again.close());
+    assert.equal(again.roundsNow(), recorded);
+    t = recorded + 5;
+    assert.equal(again.roundsNow(), recorded + 5, "and goes on with the clock once it has caught up");
   });
 });
 
@@ -905,11 +1001,18 @@ test("the turn's card: its agents' own files by place, a mark where someone else
     assert.equal(card.querySelector(".file-outside").textContent, "1 more written outside gitShow in Outputs", "one file, whoever wrote it");
     card.querySelector(".file-outputs").dispatch("click");
     assert.equal(opened, 1);
-    assert.equal(card.querySelectorAll(".tree-note")[0].textContent, "1 more changed while its commands ran — by them or by someone else");
+    assert.equal(card.querySelector(".tree-note .uncertain-label").textContent, "1 file changed while commands ran. These edits may be yours or another chat’s. Undo leaves them in place.");
+    assert.match(card.querySelector(".tree-note").textContent, /out\.log/);
     const loose = /** @type {any} */ (treeCard({ tree: { folder, totals: { files: 0, added: 0, removed: 0 }, files: [], outside: [{ agent: "", path: "C:/tmp/x.txt" }] } }, { onOutputs }));
     assert.equal(loose.querySelector(".tree-sum").textContent, "1 file written outside git", "a turn that wrote only outside any repository has its card");
     assert.equal(loose.querySelector(".file-outside").textContent, "Show in Outputs");
     assert.equal(treeCard({ tree: { folder, totals: { files: 0, added: 0, removed: 0 }, files: [], outside: [] } }), null);
+    const uncertain = /** @type {any} */ (treeCard({ tree: { folder, files: [], totals: { files: 0 }, during: [{ place: folder, path: "other.txt" }] } }));
+    assert.ok(uncertain);
+    assert.match(uncertain.querySelector(".tree-sum").textContent, /1 file.*unclear/i);
+    assert.match(uncertain.textContent, /other\.txt/);
+    assert.match(uncertain.textContent, /another chat/);
+    assert.equal(uncertain.querySelectorAll(".tree-file").length, 0);
   } finally {
     doc.restore();
   }

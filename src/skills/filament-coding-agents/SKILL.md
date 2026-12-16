@@ -5,14 +5,14 @@ description: Load it when the person asks to install, connect, sign in or update
 
 # Coding agents in Filament
 
-Filament runs coding agents such as Claude Code and Codex. Use the `filament` command in your Environment or connection instructions.
+Use the `filament` command from your Environment or connection instructions.
 
 ## Always
 
-1. Only start a requested sign-in. `filament agents sign-in <id>` opens the person's browser or gives them a command.
-2. Keys belong in the person's terminal (hidden input or `--key-stdin`) or a saved provider (`--from <provider id>`). Never put a key in arguments or chat.
+1. Only on request, `filament agents sign-in <id>` opens a browser or gives a command.
+2. Use hidden terminal input, `--key-stdin` or a saved provider (`--from <provider id>`). Never put keys in arguments or chat.
 3. Leave **Turned off** accounts off. They keep their sign-in.
-4. First run `filament agents` to check status, accounts, running and tested versions and updates.
+4. Run `filament agents` first for status, accounts, running and tested versions, and updates.
 
 ## The agents
 
@@ -195,13 +195,13 @@ sub-agents are off (Claude Code, Codex, Cursor's SDK, Qoder, Copilot CLI) or ref
 Cursor); Antigravity is only asked in words. A tool an agent's own list does not show is reached through
 Filament's `mcp` tool (skill **filament-tools**).
 
-Antigravity's own background commands (a `run_command` past its wait) hold agy's turn open until they end. Once its
-answer is in and only such commands still run, Filament ends the chat's turn with that answer, as Claude Code's ends,
-and never cancels it (agy's cancel ends the command). When one ends, what Antigravity says comes as a turn of its own,
-*Antigravity · a background task ended*; a message sent meanwhile takes the turn over in the same session.
+A background `run_command` can keep Antigravity busy after its answer. Filament ends the chat turn without
+cancelling those commands. Completion appears as *Antigravity · a background task ended* in its own turn.
+A message sent meanwhile takes over in the same session.
 
 ## Why an agent's turn failed
 
+Check `filament chats changes <id> [turn] --json`. Treat `during` as uncertain. Review `via: "command"` before Undo.
 For tool calls, use `filament chats tools <id> [turn] --json`. Read `status` alongside `isError`.
 Codex can report exit 1 for an empty search (`no-match`) or a capped result (`limited`). Check failures
 before retrying. For one file, prefer `rg -m 4 pattern file` to a PowerShell pipeline.
@@ -220,8 +220,8 @@ Its request's pill in the console's Traffic names the kind:
 - **Not signed in**: `filament agents sign-in <id>`; `filament agents check <id>` reads it again after a sign-in in
   another terminal. Codex "not logged in": `codex login`, or the sign-in above.
 - **Its context filled up** or compaction left the session too large. Next turn, Filament opens a fresh
-  session from its copy, making room first if needed. It keeps the summary and recent work. Check the
-  turn record for details. Use `/new` to start fresh by hand.
+  session from its copy, which starts at the agent's newest compaction, summary handed over or not, making
+  room first if needed. Check the turn record; `/new` starts fresh by hand.
 - **It works in the home folder**: no project folder reached it; start the chat in a folder.
 - **A new model is missing**: **Refresh** on its card; for Antigravity **Update** first.
 

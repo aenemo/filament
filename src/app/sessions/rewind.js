@@ -10,13 +10,17 @@
 // (changes.js `during`); one outside any repository has no snapshot to come back from. Before anything moves, each
 // place is snapshotted under a ref and every file's old content is read: a write that fails then puts back what had
 // moved, and the answer says nothing did.
+import { createHash } from "node:crypto";
 import { removeFileSync } from "../../files/remove-tree.js";
+import { gitMode, oneName, spelledOnDisk } from "../../files/plain-path.js";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ownChangesOf } from "../../adapters/git/changes.js";
+import { dropRefs } from "../../adapters/git/footprint.js";
 import { OWN_CONFIG, baseEnv, git, gitProgram, snapshotTree } from "../../adapters/git/snapshot.js";
 import { execFileOffThread } from "../../adapters/git/spawn-pool.js";
 import { linkInTheWay } from "../../adapters/git/worktree.js";
+import { placeKey } from "../turn-tree.js";
 
 /** What a rewind takes back: the files and the conversation, the conversation alone, or the files alone. */
 export const REWIND_WAYS = Object.freeze(/** @type {const} */ (["both", "conversation", "files"]));
@@ -29,14 +33,14 @@ const PATHS_PER_CALL = 100;
  * @typedef {{ mode: string, type: string, sha: string }} Entry  a path's entry in a commit
  * @typedef {"changed" | "deleted" | "restored" | "renamed"} RewindKind  changed back; deleted, new since; brought back,
  *   deleted since; renamed back
- * @typedef {{ place: string, path: string, oldPath: string | null, from: string | null, kind: RewindKind, also: boolean, paths: string[] }} RewindFile
- *   a file the rewind puts back: `from`, the snapshot it comes back from (null: the empty tree); `also`, someone else
- *   changed it too, between the turns' changes or since, and that goes with them; `paths`, what is written or removed
+ * @typedef {{ place: string, path: string, oldPath: string | null, from: string | null, kind: RewindKind, via?: "command", paths: string[], expected: (Entry | undefined)[] }} RewindFile
+ *   The paths to restore from `from`, and their expected entries when the backup is taken.
  * @typedef {{ files: RewindFile[], left: { place: string, path: string, turn: number | null }[], outside: string[],
  *   cannot: { place: string, path: string, why: string }[], errors: { place: string, error: string }[] }} FilesPlan
  * @typedef {ReturnType<typeof import("../worktree-apply.js").stageRewind>["stage"]} Stage
  * @typedef {{ place: string, path: string, eol?: "crlf" | "lf" | null, after?: string | null, mode?: number | null }} Spot  a file a rewind wrote or removed, as git
  *   names it in its place; `eol`, the line endings it had before (`eolOf`)
+ * @typedef {{ repo: string, ref: string, commit: string }} Kept  a place's snapshot from before a rewind, under its ref
  */
 
 /**
@@ -118,13 +122,24 @@ const plainFile = (e) => !e || (e.type === "blob" && (e.mode === "100644" || e.m
  * through some — a junction on Windows — and the write would land wherever it points.
  */
 const LINKED = Object.freeze({ here: "a link, which Filament leaves to you", out: "a folder on its way is a link out of the project, which Filament leaves to you" });
+/**
+ * The spots whose names in one place differ by case alone: two names to git, one file on a disk that ignores case.
+ * @template {{ place: string, path: string }} S @param {readonly S[]} spots @returns {Set<S>}
+ */
+function caseTwins(spots) {
+  /** @type {Map<string, Set<string>>} */
+  const names = new Map();
+  const keyOf = (/** @type {S} */ s) => `${s.place}\n${s.path.toLowerCase()}`;
+  for (const s of spots) names.set(keyOf(s), (names.get(keyOf(s)) || new Set()).add(s.path));
+  return new Set(spots.filter((s) => /** @type {Set<string>} */ (names.get(keyOf(s))).size > 1));
+}
 /** @param {Entry | null | undefined} a @param {Entry | null | undefined} b */
 const same = (a, b) => (!a && !b) || (!!a && !!b && a.sha === b.sha && a.mode === b.mode);
 
 /**
  * What a rewind to before a turn does to the files, read now: from that turn's rounds on (`roundsFrom`), each agent's
- * own file back to before its first change there; what changed while commands ran, in a place others work in too,
- * left (`left`); what was written outside any repository, which no snapshot holds (`outside`); a link — in git's
+ * own file back to before its first change there. Leave shared and subsequent edits alone (`left`).
+ * What was written outside any repository has no snapshot (`outside`). A link — in git's
  * entries, or on disk in the way of its write —, a submodule, or a place whose rounds started from its last commit
  * rather than a snapshot — Filament cannot tell how it was — listed as not put back (`cannot`). A file already as it
  * was is in none of them.
@@ -133,15 +148,27 @@ const same = (a, b) => (!a && !b) || (!!a && !!b && a.sha === b.sha && a.mode ==
  * @returns {Promise<FilesPlan>}
  */
 export async function planFiles(rounds, { alone = null } = {}) {
-  const own = await ownChangesOf(/** @type {RoundChange[]} */ ([...rounds]), { alone });
+  // A rewind takes back the chat's work, its helpers' with its agent's: one writer, whose spans of a file join up.
+  const own = await ownChangesOf(rounds.map((r) => ({ ...r, agent: "" })), { alone });
   /** @type {FilesPlan} */
   const plan = {
     files: [],
-    left: own.during.map((f) => ({ place: f.place, path: f.path, turn: f.turn ?? null })),
+    left: [],
     outside: [...new Set(own.outside.map((o) => o.path))],
     cannot: [],
     errors: [...own.errors],
   };
+  // A file by its name as git keeps it: two that differ by case alone are two files to git (`caseTwins`).
+  const keyOf = (place, path) => join(place, path);
+  const kept = new Set();
+  /** @param {string} place @param {string} path @param {number | null} [turn] */
+  const keep = (place, path, turn = null) => {
+    const key = keyOf(place, path);
+    if (kept.has(key)) return;
+    kept.add(key);
+    plan.left.push({ place, path, turn });
+  };
+  for (const f of own.during) keep(f.place, f.path, f.turn);
   const fromHead = new Set(own.places.filter((p) => p.start === "head").map((p) => p.place));
   /** @type {Map<string, typeof own.files>} */
   const byPlace = new Map();
@@ -156,30 +183,40 @@ export async function planFiles(rounds, { alone = null } = {}) {
       plan.errors.push({ place, error: now.error || "git could not read the folder as it stands" });
       continue;
     }
-    const paths = [...new Set(files.flatMap((f) => [f.path, ...(f.oldPath ? [f.oldPath] : [])]))];
-    const lastAfter = rounds.filter((r) => r.place === place && r.after).at(-1)?.after || null;
-    const [nowE, lastE] = await Promise.all([entriesAt(place, now.at, paths), entriesAt(place, lastAfter, paths)]);
-    if (!nowE.ok || !lastE.ok) {
-      plan.errors.push({ place, error: (!nowE.ok && nowE.error) || (!lastE.ok && lastE.error) || "git could not list the files" });
+    // Compare each file at its own last write. A later snapshot of the folder can already include someone else's edit.
+    const pathsOf = (f) => f.oldPath ? [f.path, f.oldPath] : [f.path];
+    // A file restored once must not be restored again by a helper or the other end of a rename.
+    const claimed = new Set();
+    for (const f of files) for (const p of pathsOf(f)) {
+      const key = keyOf(place, p);
+      if (claimed.has(key)) keep(place, p);
+      claimed.add(key);
+    }
+    const nowE = await entriesAt(place, now.at, [...new Set(files.flatMap(pathsOf))]);
+    if (!nowE.ok) {
+      plan.errors.push({ place, error: nowE.error });
       continue;
     }
-    /** Each snapshot's entries, read once. @type {Map<string, Map<string, Entry>>} */
-    const fromE = new Map();
+    /** @type {Map<string | null, Set<string>>} */
+    const needed = new Map();
+    for (const f of files) for (const at of [f.from, f.to]) {
+      const set = needed.get(at) || new Set();
+      for (const p of pathsOf(f)) set.add(p);
+      needed.set(at, set);
+    }
+    /** @type {Map<string | null, Map<string, Entry>>} */
+    const snapshots = new Map();
+    for (const [at, paths] of needed) {
+      const r = await entriesAt(place, at, [...paths]);
+      if (r.ok) snapshots.set(at, r.entries);
+      else plan.errors.push({ place, error: r.error });
+    }
     for (const f of files) {
-      const key = f.from || "";
-      if (!fromE.has(key)) {
-        const r = await entriesAt(place, f.from, files.filter((x) => (x.from || "") === key).flatMap((x) => [x.path, ...(x.oldPath ? [x.oldPath] : [])]));
-        if (!r.ok) {
-          plan.errors.push({ place, error: r.error });
-          fromE.set(key, new Map());
-          continue;
-        }
-        fromE.set(key, r.entries);
-      }
-      const was = /** @type {Map<string, Entry>} */ (fromE.get(key));
+      const was = snapshots.get(f.from);
+      const last = snapshots.get(f.to);
+      if (!was || !last) continue;
       const renamed = !!f.oldPath && f.oldPath !== f.path;
       const spots = renamed ? [/** @type {string} */ (f.oldPath), f.path] : [f.path];
-      if (spots.every((p) => same(was.get(p), nowE.entries.get(p)))) continue;
       if (spots.some((p) => !plainFile(was.get(p)) || !plainFile(nowE.entries.get(p)))) {
         plan.cannot.push({ place, path: f.path, why: "a link or a submodule, which Filament leaves to you" });
         continue;
@@ -189,12 +226,70 @@ export async function planFiles(rounds, { alone = null } = {}) {
         plan.cannot.push({ place, path: f.path, why: LINKED[linked] });
         continue;
       }
+      if (spots.some((p) => !nowE.entries.has(p) && spelledOnDisk(place, p))) {
+        plan.cannot.push({ place, path: f.path, why: "the snapshot missed a file on disk, so Undo could not recover it" });
+        continue;
+      }
+      if (spots.every((p) => same(was.get(p), nowE.entries.get(p)))) continue;
+      if (f.also || spots.some((p) => kept.has(keyOf(place, p)) || !same(last.get(p), nowE.entries.get(p)))) {
+        keep(place, f.path);
+        if (renamed) keep(place, /** @type {string} */ (f.oldPath));
+        continue;
+      }
+      const why = secondName(place, spots);
+      if (why) {
+        plan.cannot.push({ place, path: f.path, why });
+        continue;
+      }
       const kind = renamed && was.get(/** @type {string} */ (f.oldPath)) && !was.get(f.path) ? "renamed" : !was.get(f.path) ? "deleted" : !nowE.entries.get(f.path) ? "restored" : "changed";
-      const since = !!lastAfter && spots.some((p) => !same(lastE.entries.get(p), nowE.entries.get(p)));
-      plan.files.push({ place, path: f.path, oldPath: renamed ? f.oldPath : null, from: f.from, kind, also: !!f.also || since, paths: spots });
+      plan.files.push({ place, path: f.path, oldPath: renamed ? f.oldPath : null, from: f.from, kind, ...(f.via && { via: f.via }), paths: spots, expected: spots.map((p) => last.get(p)) });
     }
   }
   return plan;
+}
+
+const digest = (data) => data === null ? null : createHash("sha256").update(data).digest("hex");
+/** A file's permission bits on disk; null where they cannot be read. @param {string} abs */
+const modeOn = (abs) => {
+  try {
+    return lstatSync(abs).mode & 0o777;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Why a file to put back cannot be, as the disk holds it: another name for the same file, which its write would change
+ * too, or a read the disk refused. "" where neither. @param {string} place @param {string[]} spots
+ */
+function secondName(place, spots) {
+  try {
+    const shared = spots.some((p) => {
+      const st = lstatSync(join(place, p), { throwIfNoEntry: false });
+      return !!st?.isFile() && !oneName(st);
+    });
+    return shared ? "another name on disk is the same file, which putting it back would change too" : "";
+  } catch (/** @type {any} */ e) {
+    return `the folder would not let it be read (${e?.code || firstLine(e?.message || String(e))})`;
+  }
+}
+
+/** @param {Spot} spot @param {boolean} [twin]  another spot's name differs from its own by case alone (`caseTwins`) */
+function capture(spot, twin = false) {
+  const abs = join(spot.place, spot.path);
+  if (linkInTheWay(spot.place, abs)) throw new Error(spot.path + " changed to a link.");
+  const stat = !twin || spelledOnDisk(spot.place, spot.path) ? lstatSync(abs, { throwIfNoEntry: false }) : undefined;
+  if (!stat) return { after: null, mode: null };
+  if (!stat.isFile() || !oneName(stat)) throw new Error(spot.path + " is no longer a regular, unshared file.");
+  return { after: digest(readFileSync(abs)), mode: stat.mode & 0o777 };
+}
+
+/** @param {Spot} spot @param {boolean} [twin] */
+function checkCurrent(spot, twin = false) {
+  const current = capture(spot, twin);
+  if (spot.after === undefined) throw new Error("This older rewind has no record of the file after the change. Undo would risk newer edits to " + spot.path + ".");
+  if (current.after !== spot.after || (process.platform !== "win32" && current.mode !== spot.mode))
+    throw new Error(spot.path + " changed. Its newer edits are safe.");
 }
 
 /**
@@ -204,110 +299,186 @@ export async function planFiles(rounds, { alone = null } = {}) {
  * the line endings it gets back where the snapshot kept none (`contentAt`); left out, those it has on disk now.
  * @param {readonly (Spot & { commit: string | null })[]} spots
  * @param {Map<string, string> | null} undo  each place's commit as it stood before, to go back to on a failure
- * @param {Stage} [stage]
- * @returns {Promise<{ ok: true, moved: Spot[] } | { ok: false, error: string }>}  `moved`: each spot with the endings it had
+ * @param {Stage} [stage] @param {() => boolean} [current]
+ * @returns {Promise<{ ok: true, moved: Spot[] } | { ok: false, error: string, moved?: Spot[] }>}  `moved`: each spot with
+ *   the endings it had; on a failure, those it left as it wrote them
  */
-async function putAs(spots, undo, stage) {
+async function putAs(spots, undo, stage, current) {
   /** @type {{ place: string, path: string, abs: string, data: Buffer | null, exec: boolean, eol: "crlf" | "lf" | null }[]} */
   const writes = [];
   for (const s of spots) {
     const abs = join(s.place, s.path);
     const linked = linkInTheWay(s.place, abs);
     if (linked) return { ok: false, error: `${s.path}: ${LINKED[linked]}` };
-    const eol = s.eol !== undefined ? s.eol : eolOf(abs);
+    const currentEol = eolOf(abs);
+    const eol = s.eol !== undefined ? s.eol : currentEol;
     const e = await entriesAt(s.place, s.commit, [s.path]);
     if (!e.ok) return { ok: false, error: `${s.path} could not be read as it was (${e.error})` };
     const entry = e.entries.get(s.path) || null;
     if (!entry) {
-      writes.push({ place: s.place, path: s.path, abs, data: null, exec: false, eol: eolOf(abs) });
+      writes.push({ place: s.place, path: s.path, abs, data: null, exec: false, eol: currentEol });
       continue;
     }
     const c = await contentAt(s.place, /** @type {string} */ (s.commit), entry, s.path, eol);
     if (!c.ok) return { ok: false, error: `${s.path} could not be read as it was (${c.error})` };
-    writes.push({ place: s.place, path: s.path, abs, data: c.data, exec: entry.mode === "100755", eol: eolOf(abs) });
+    writes.push({ place: s.place, path: s.path, abs, data: c.data, exec: entry.mode === "100755", eol: currentEol });
   }
+  if (current && !current()) return { ok: false, error: "The chat or file ownership changed during the restore. Nothing moved." };
+  const twins = caseTwins(spots);
+  // Removals first: on a disk that ignores case, removing a name after its twin by case was written removes that file.
+  const order = [...writes.keys()].sort((i, j) => Number(writes[j].data == null) - Number(writes[i].data == null));
   if (stage) {
     try {
-      const moved = writes.map(({ place, path, eol, data, exec }, i) => ({ place, path, eol, ...stage.put(spots[i], data, exec) }));
+      const moved = order.map((i) => ({ place: writes[i].place, path: writes[i].path, eol: writes[i].eol, ...stage.put(spots[i], writes[i].data, writes[i].exec, twins.has(spots[i])) }));
       return { ok: true, moved };
     } catch (/** @type {any} */ e) {
       return { ok: false, error: e.message };
     }
   }
-  /** @type {typeof writes} */
+  try {
+    for (const spot of spots) checkCurrent(spot, twins.has(spot));
+  } catch (/** @type {any} */ e) {
+    return { ok: false, error: e.message };
+  }
+  /** @type {Spot[]} */
   const done = [];
-  for (const w of writes) {
+  for (const i of order) {
+    const w = writes[i];
+    let landed = false;
     try {
+      checkCurrent(spots[i], twins.has(spots[i]));
       if (w.data == null) {
-        if (existsSync(w.abs) && !lstatSync(w.abs).isDirectory()) removeFileSync(w.abs);
+        if ((twins.has(spots[i]) ? spelledOnDisk(w.place, w.path) : existsSync(w.abs)) && !lstatSync(w.abs).isDirectory()) removeFileSync(w.abs);
       } else {
         mkdirSync(dirname(w.abs), { recursive: true });
-        writeFileSync(w.abs, w.data);
-        if (w.exec && process.platform !== "win32") chmodSync(w.abs, 0o755);
+        writeFileSync(w.abs, w.data, { flag: spots[i].after === null ? "wx" : "w" });
+        landed = true;
+        if (process.platform !== "win32") {
+          // Git keeps a file executable or not: the bits set, or cleared, as its mode was.
+          const mode = lstatSync(w.abs).mode & 0o777;
+          const wanted = gitMode(mode, w.exec);
+          if (wanted !== mode) chmodSync(w.abs, wanted);
+        }
       }
-      done.push(w);
+      done.push({ place: w.place, path: w.path, eol: w.eol, after: digest(w.data), mode: w.data === null ? null : lstatSync(w.abs).mode & 0o777 });
     } catch (/** @type {any} */ e) {
       const why = `${w.path} could not be ${w.data == null ? "removed" : "written"} (${firstLine(e?.message || String(e))})`;
-      if (!done.length) return { ok: false, error: `Nothing moved: ${why}` };
-      if (!undo) return { ok: false, error: `${why}; ${done.length} file(s) had moved before it: ${done.map((d) => d.path).join(", ")}` };
-      const back = await putAs(done.map((d) => ({ place: d.place, path: d.path, commit: undo.get(d.place) || null, eol: d.eol })), null);
-      return { ok: false, error: back.ok ? `Nothing moved: ${why}, and the ${done.length} put back before it are as they were` : `${why}; ${done.length} file(s) had moved, and putting them back failed too: ${back.error}` };
+      // A write that landed before what follows it failed has moved its file: it goes back with those before it.
+      const moved = landed ? [...done, { place: w.place, path: w.path, eol: w.eol, after: digest(w.data), mode: modeOn(w.abs) }] : done;
+      if (!moved.length) return { ok: false, error: `Nothing moved: ${why}` };
+      if (!undo) return { ok: false, error: why, moved };
+      const back = await putAs(moved.map((d) => ({ ...d, commit: undo.get(d.place) || null })), null);
+      if (back.ok) {
+        const asTheyWere = !landed ? `the ${done.length} put back before it are as they were` : done.length ? `it and the ${done.length} put back before it are as they were` : "it is as it was";
+        return { ok: false, error: `Nothing moved: ${why}, and ${asTheyWere}` };
+      }
+      // What the roll-back did not reach stays as this wrote it.
+      const stuck = moved.filter((m) => !back.moved?.some((d) => d.place === m.place && d.path === m.path));
+      const n = stuck.length;
+      return { ok: false, error: `${why}, and ${n === 1 ? "1 file" : `${n} files`} could not be put back as ${n === 1 ? "it was" : "they were"} — ${stuck.map((d) => d.path).join(", ")}. Check ${n === 1 ? "it" : "them"} by hand; the rest are as they were`, moved: stuck };
     }
   }
-  return { ok: true, moved: done.map((d) => ({ place: d.place, path: d.path, eol: d.eol })) };
+  return { ok: true, moved: done };
+}
+
+/**
+ * Whether a place's snapshot holds each spot as the disk does: none under a folder it left out (any, for a set's whole
+ * write), and each there or not as it is on disk (`after`; one with none known is not asked). Names that differ by case
+ * alone are counted together: one file on a disk that ignores case, which a snapshot keeps under either name. → its
+ * entries of them, and the first it does not hold so (`off`).
+ * @param {string} place @param {{ at?: string | null, left?: { path: string }[] }} s @param {readonly Spot[]} here @param {boolean} whole
+ * @returns {Promise<{ ok: true, entries: Map<string, Entry>, off: Spot | undefined } | { ok: false, error: string }>}
+ */
+async function holdsAsTheyStand(place, s, here, whole) {
+  // A folder left out holds a spot as the disk names it: case folded where the system's paths ignore it (Windows).
+  const fold = (/** @type {string} */ p) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const under = (/** @type {string} */ folder) => here.some((x) => `${fold(x.path)}/`.startsWith(`${fold(folder)}/`));
+  if (s.left?.some(({ path }) => whole || under(path))) return { ok: false, error: "The snapshot left out files in " + place };
+  const held = await entriesAt(place, s.at || null, here.map((x) => x.path));
+  if (!held.ok) return held;
+  const twins = caseTwins(here);
+  const off = here.find((x) => {
+    if (x.after === undefined) return false;
+    const names = twins.has(x) ? here.filter((y) => y.path.toLowerCase() === x.path.toLowerCase()) : [x];
+    return names.filter((y) => y.after != null).length !== names.filter((y) => held.entries.has(y.path)).length;
+  });
+  return { ok: true, entries: held.entries, off };
+}
+
+/**
+ * Let go of the snapshots a rewind kept before it wrote (`putBack`'s `kept`), once it ended with nothing moved. A ref
+ * moved since stays.
+ * @param {readonly Kept[]} kept
+ */
+export async function letGo(kept) {
+  for (const k of kept) await dropRefs(k.repo, [k]);
 }
 
 /**
  * Put a plan's files back: each place snapshotted first under its own ref (`ref`, a name under the snapshots' prefix:
- * what Undo comes back to), then every file as it was.
- * @param {FilesPlan} plan @param {{ name: string, stage?: Stage }} o
- * @returns {Promise<{ ok: true, places: { place: string, pre: string }[], spots: Spot[] } | { ok: false, error: string }>}
+ * what Undo comes back to), then every file as it was. A rewind that ends with nothing moved keeps none of them; one
+ * that leaves files as it wrote them keeps them, to check those against.
+ * @param {FilesPlan} plan @param {{ name: string, stage?: Stage, current?: () => boolean }} o
+ * @returns {Promise<{ ok: true, places: { place: string, pre: string }[], spots: Spot[], kept: Kept[] } | { ok: false, error: string }>}
  */
-export async function putBack(plan, { name, stage }) {
-  const spots = plan.files.flatMap((f) => f.paths.map((path) => ({ place: f.place, path, commit: f.from })));
-  // Remember the exact files before waiting for Git to build the undo snapshots.
-  if (stage) {
-    try {
-      for (const spot of spots) Object.assign(spot, stage.capture(spot));
-    } catch (/** @type {any} */ e) {
-      return { ok: false, error: e.message };
-    }
+export async function putBack(plan, { name, stage, current }) {
+  const spots = plan.files.flatMap((f) => f.paths.map((path, i) => ({ place: f.place, path, commit: f.from, expected: f.expected[i] })));
+  // Check the backup against the plan, then check the exact bytes again immediately before writing.
+  const twins = caseTwins(spots);
+  try {
+    for (const spot of spots) Object.assign(spot, stage ? stage.capture(spot, twins.has(spot)) : capture(spot, twins.has(spot)));
+  } catch (/** @type {any} */ e) {
+    return { ok: false, error: e.message };
   }
   /** @type {Map<string, string>} */
   const pre = new Map();
-  for (const place of new Set(plan.files.map((f) => f.place))) {
-    const s = await snapshotTree(place, { name, message: "Filament: the files as they stood before a rewind", keep: true });
-    if (!s.ok || !s.at) return { ok: false, error: `Nothing moved: the folder ${place} could not be snapshotted first (${s.error || "unknown"})` };
-    if (stage && s.left?.length) return { ok: false, error: "The snapshot left out files in " + place };
-    if (stage) {
-      const here = spots.filter((x) => x.place === place);
-      const held = await entriesAt(place, s.at, here.map((x) => x.path));
-      if (!held.ok) return { ok: false, error: held.error };
-      for (const spot of here) {
-        const original = /** @type {Spot} */ (spot);
-        if ((original.after != null) !== held.entries.has(spot.path)) {
-          return { ok: false, error: "The undo snapshot does not match " + join(place, spot.path) };
-        }
-      }
-    }
+  /** @type {Kept[]} */
+  const kept = [];
+  /** @param {string} error */
+  const none = async (error) => (await letGo(kept), { ok: /** @type {const} */ (false), error });
+  const places = new Set(plan.files.map((f) => f.place));
+  for (const place of places) {
+    // Worktrees of one repository share its refs: each place's snapshot under a name of its own.
+    const s = await snapshotTree(place, { name: places.size > 1 ? `${name}-in-${placeKey(place)}` : name, message: "Filament: the files as they stood before a rewind", keep: true });
+    if (!s.ok || !s.at) return none(`Nothing moved: the folder ${place} could not be snapshotted first (${s.error || "unknown"})`);
+    if (s.ref && s.commit && s.repo) kept.push({ repo: s.repo, ref: s.ref, commit: s.commit });
+    const here = spots.filter((x) => x.place === place);
+    const held = await holdsAsTheyStand(place, s, here, !!stage);
+    if (!held.ok) return none(held.error);
+    const moved = held.off || here.find((x) => !same(x.expected, held.entries.get(x.path)));
+    if (moved) return none(moved.path + " changed after the preview. Nothing moved.");
     pre.set(place, s.at);
   }
-  const r = await putAs(spots, pre, stage);
-  if (!r.ok) return r;
-  return { ok: true, places: [...pre].map(([place, at]) => ({ place, pre: at })), spots: r.moved };
+  const r = await putAs(spots, pre, stage, current);
+  if (!r.ok) return r.moved?.length ? { ok: false, error: r.error } : none(r.error);
+  return { ok: true, places: [...pre].map(([place, at]) => ({ place, pre: at })), spots: r.moved, kept };
 }
 
 /**
- * Undo a rewind's files: each spot it wrote or removed as the snapshot taken before it holds it.
+ * Undo a rewind's files: each spot it wrote or removed as the snapshot taken before it holds it. Each place is
+ * snapshotted first, so a write that fails puts back what had moved before it.
  * @param {readonly Spot[]} spots @param {readonly { place: string, pre: string }[]} places
- * @param {Stage} [stage]
+ * @param {Stage} [stage] @param {() => boolean} [current]
  */
-export async function putForward(spots, places, stage) {
+export async function putForward(spots, places, stage, current) {
   const pre = new Map(places.map((p) => [p.place, p.pre]));
   if (spots.some((s) => !pre.get(s.place) || (stage && s.after === undefined))) {
     return { ok: /** @type {const} */ (false), error: "The rewind is missing a file snapshot." };
   }
-  return putAs(spots.map((s) => ({ ...s, commit: pre.get(s.place) || null })), null, stage);
+  /** @type {Map<string, string> | null} */
+  let undo = null;
+  if (!stage) {
+    undo = new Map();
+    for (const place of new Set(spots.map((s) => s.place))) {
+      const s = await snapshotTree(place, { name: "undo-look", message: "Filament: the files as an Undo of a rewind finds them", keep: false });
+      if (!s.ok || !s.at) return { ok: /** @type {const} */ (false), error: `Nothing moved: the folder ${place} could not be snapshotted first (${s.error || "unknown"})` };
+      const held = await holdsAsTheyStand(place, s, spots.filter((x) => x.place === place), false);
+      if (!held.ok) return { ok: /** @type {const} */ (false), error: held.error };
+      if (held.off) return { ok: /** @type {const} */ (false), error: `${held.off.path} is not in the folder's snapshot as it stands, so a write that failed could not put it back. Nothing moved.` };
+      undo.set(place, s.at);
+    }
+  }
+  return putAs(spots.map((s) => ({ ...s, commit: pre.get(s.place) || null })), undo, stage, current);
 }
 
 /** The words for each kind, as the confirm and the note say them. @type {Record<RewindKind, string>} */

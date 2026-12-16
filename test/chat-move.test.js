@@ -8,7 +8,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
@@ -198,6 +198,30 @@ describe("through the app", () => {
     const refused = await shim.api(at(id, "/move/back"), { method: "POST", body: { id: after1.id } });
     assert.equal(refused.status, 409);
     assert.match((await refused.json()).error, /a turn ran in p\d+-fix since/);
+  });
+
+  // (fails before: yes — the review of X4 group A, A3: a move's rows began their windows as they were recorded, after its
+  // files were written, so another chat's round that ended between the two never met them)
+  test("a move's rows begin their windows before its first write", async () => {
+    const r = repo();
+    const id = await chatThat(r, "write mine");
+    const memory = /** @type {any} */ (shim.app).memory;
+    const record = memory.recordRoundChange.bind(memory);
+    /** @type {number[]} */
+    const since = [];
+    memory.recordRoundChange = (/** @type {number} */ turnId, /** @type {any} */ c) => {
+      if (c.base === "move") since.push(c.since);
+      return record(turnId, c);
+    };
+    try {
+      const res = await move(id, { to: { name: "early" }, files: ["a.txt", "mine.txt"] });
+      assert.equal(res.status, 200, await res.clone().text());
+    } finally {
+      memory.recordRoundChange = record;
+    }
+    const wrote = Math.min(...["a.txt", "mine.txt"].map((f) => statSync(join(`${r}-early`, f)).mtimeMs));
+    assert.equal(since.length, 2, "its place and the worktree's");
+    assert.ok(since.every((s) => s <= wrote), `since ${since.join(", ")}, written ${wrote}`);
   });
 
   // (fails before: yes — GWC-176)

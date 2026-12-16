@@ -59,7 +59,7 @@ export function compositionReport(rec, { chainKind = null } = {}) {
   // The compaction in force is the head the composer found, whichever turn wrote it; the view's `compactions` are only
   // those this turn made (the bug report's P11).
   const headComp = view?.head && typeof view.head === "object" && view.head.toTurn != null
-    ? { fromTurn: int(view.head.fromTurn), toTurn: int(view.head.toTurn), kind: view.head.kind ? String(view.head.kind) : null }
+    ? { fromTurn: int(view.head.fromTurn), toTurn: int(view.head.toTurn), kind: view.head.kind ? String(view.head.kind) : null, ...(view.head.pointer === true ? { pointer: true, by: String(view.head.by || "") } : {}) }
     : null;
   return {
     requestId: String(rec.id),

@@ -807,12 +807,17 @@ export function createWorktreeSets({ config, memory, inUse }) {
     return make(run);
   }
 
-  /** Rewind commits the chat's new history and the journal's completion together.
+  /** Rewind commits the chat's new history and the journal's completion together. A commit that fails says whether
+   * files may stand as it wrote them (`moved`): its roll-back did not finish, and the set waits on `recover`.
    * @param {string} id @param {string} cwd @param {string} owner @param {string} projectId */
   async function rewind(id, cwd, owner, projectId) {
     const { run, heads } = await verified(id, cwd);
     if (run.owner !== owner || run.projectId !== projectId) throw new Error("The checkout belongs to another chat.");
     const { stage, writes } = stageRewind(run, heads);
+    /** @param {unknown} e @returns {never} */
+    const stopped = (e) => {
+      throw Object.assign(e instanceof Error ? e : new Error(String(e)), { moved: memory.archive.worktreeSets(id)[0]?.phase === "applying" });
+    };
     /** @template T @param {() => T} publish */
     const commit = async (publish) => exclusive(id, async () => {
       validate(run);
@@ -825,7 +830,7 @@ export function createWorktreeSets({ config, memory, inUse }) {
       const failed = writeChanges(memory.archive, run, heads, writes, () => { change.result = publish(); });
       if (failed) throw new Error(read(id).error || failed.conflicts[0].path + ": " + failed.conflicts[0].why);
       return /** @type {T} */ (change.result);
-    });
+    }).catch(stopped);
     return { stage, commit };
   }
 

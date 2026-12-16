@@ -8,7 +8,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { taskRefs } from "../src/adapters/git/worktree.js";
@@ -410,6 +410,21 @@ test("an Apply keeps what it wrote under its sub-agent's name before it says its
   assert.ok(a.ok, !a.ok ? a.error : "");
   assert.deepEqual(said.slice(0, 3), [`record ${id} c.txt`, "recorded", `event ${id}`], said.join(" · "));
   assert.equal(said.at(-1), "answered");
+});
+
+// (fails before: yes — the review of X4 group A, A3: an Apply was recorded with the time of its record, after it wrote,
+// and another chat's round that ended between the two never met it)
+test("an Apply hands on the moment before its first write, from the clock its record is kept by", async () => {
+  const dir = repo();
+  /** @type {any[]} */
+  const told = [];
+  const more = { clock: () => Date.now(), appliedWrote: async (/** @type {any} */ o) => void told.push(o) };
+  const registry = working(dir, ({ cwd }) => writeFileSync(join(cwd, "c.txt"), "sea\n"), { more });
+  const id = await launched(registry, "add c.txt");
+  const a = await registry.apply(id, "c1", "owner");
+  assert.ok(a.ok, !a.ok ? a.error : "");
+  assert.deepEqual(told.map((o) => o.paths), [["c.txt"]]);
+  assert.ok(told[0].since <= statSync(join(dir, "c.txt")).mtimeMs, `since ${told[0].since}, written ${statSync(join(dir, "c.txt")).mtimeMs}`);
 });
 
 // (fails before: yes — the Hunter's of 10-28: once its task failed or went to a new worker, its work stayed "sent back

@@ -5,20 +5,18 @@ description: Load it when the person asks how to start, steer, stop, undo or arc
 
 # Chats in Filament's harness
 
-Open the harness in the desktop app or a browser (`filament open`). Filament builds each request from the archived
-transcript and the chat's settings.
+Open the desktop app or use `filament open`. Requests use the archive and chat settings.
 
 ## In six lines
 
-1. The permission modes, by their labels and ids: **Read-only** (`read-only`), **Edit automatically** (`edit`, the
-   default), **Ask before changes** (`ask`), **Full access** (`auto`). "Plan" and "Full control" are not modes.
-2. A chat's mode is its own: the shield chip by the model, Ctrl+K (`ask`…), or `/set loop.permissions <mode>`. New
-   chats start in Settings › Permissions › **New chats start in**.
-3. Filament only reads git: it never commits, stages, pushes or merges. Commits are the person's (or the agent's,
-   when asked).
-4. `/rewind` (or Esc twice in an empty box) goes back to before a message: files, conversation, or both.
-5. A message past the chat's context line waits for room: the card offers the ways to make it.
-6. Read the instruments before guessing: the context ring, `/status`, `/cost`.
+1. **Read-only** (`read-only`), **Edit automatically** (`edit`, default), **Ask before changes** (`ask`),
+   **Full access** (`auto`). "Plan" and "Full control" aren’t modes.
+2. Change this chat’s mode via the shield chip, Ctrl+K or `/set loop.permissions <mode>`.
+   For defaults use Settings › Permissions › **New chats start in**.
+3. Filament reads Git. Only the person or an agent they ask stages, commits, pushes or merges.
+4. `/rewind` or Esc twice in an empty box restores files, conversation or both.
+5. Past the context line a message waits for room. The card offers ways to make it.
+6. Check the context ring, `/status` and `/cost`.
 
 ## The left bar
 
@@ -165,8 +163,9 @@ run inside the draft.
 - `/subagent <task>` (`model=`, `may=`, `start=ask|job|review|catchup`, `as=<tag>`…), `/subagent list|stop|apply <id>`;
   `/btw <question>` asks a read-only fork of this chat on the same model and effort. Its answer stays in Agents.
   If the fork is unavailable the draft comes back. The CLI uses `filament chat --chat <id> "/btw <question>"`.
-- `filament chats tools <id> [turn] --json` lists saved tool outcomes without inputs or output.
-  Defaults to the latest turn. Check `busy` before relying on the list.
+- `filament chats changes <id> [turn] --json` lists paths. Commands are inferred. Undo skips uncertain
+  (`during`) and newer edits. `filament chats tools <id> [turn] --json` lists outcomes without inputs or output.
+  Both default to the latest turn. Check `busy`.
 - Check `filament chats recovery <id> --json` after a limit. Wait if busy. When `agent` is set, review
   `filament agents order <agent>`. Check actual work even without a receipt. On request, send only what
   remains with `filament chat --chat <id> "<remaining task>"`.

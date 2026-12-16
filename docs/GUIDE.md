@@ -179,6 +179,7 @@ tool. This explains its options without starting work. Artifact guides cover one
 | `filament memory on` · `memory off` | Enable or disable Memory, including recall. Chat history stays available. |
 | `filament chats projects` · `filament chats show <id>` | Find a project by name, id and folder. Check a particular active chat’s project, working folder and whether it has an Undo receipt, even when it’s outside the newest 20. Both accept `--json`. |
 | `filament chats tools <id> [turn] --json` | List saved tool names, statuses, error flags and known exit codes for an active chat. Omit the turn number for the latest turn. A busy chat may have more results coming. |
+| `filament chats changes <id> [turn] [--json]` | See the files changed by a turn and edits of uncertain origin, without their contents. Defaults to the latest turn. |
 | `filament chats cache <id> [--json]` | Inspect cache counts and reasoning refusals from the latest turn without sending a message. |
 | `filament chats recovery <id> --json` | Check the latest turn and its account continuation. Wait if busy. When `agent` is set, use `filament agents order <agent>` to review the original account order. Neither command sends a message. |
 | `filament chats workers <id> --json` | List waiting workers and recent decisions. Add `<choice> --model <name>` to preview a worker, then `--confirm <target.version>` to start it. Use `<choice> --cancel` instead to cancel it. |
@@ -6501,10 +6502,14 @@ but its screenshots are files in the temp folder, outside the project, which the
   that turn. The card counts the files the
   turn's agents wrote and edited — its own and its helpers' — each once, in every repository or worktree they wrote
   in: a file in another one than the chat's folder says which, one someone else changed too while the turn ran is
-  marked, and one written outside any repository is listed with no counts. In a folder only this chat works in, what
-  its commands changed counts as the turn's, marked **via a command**; elsewhere what else changed while its commands
-  ran is a line of its own, never counted as the turn's, and an edit you made by hand meanwhile is not the turn's
-  either.
+  marked, and one written outside any repository is listed with no counts. **Via a command** means Filament
+  inferred the change from snapshots while the chat had the folder to itself. Review those paths before restoring.
+  In a shared folder, or for older command snapshots without that evidence, Filament shows uncertain edits
+  separately. Archiving the other chat won’t give this one its changes.
+  **Undo** previews a file rewind. It leaves uncertain and later edits in place. If you change a restored
+  file again, undoing the rewind stops to protect that edit. An older rewind without a record of the restored file can’t
+  safely undo that file change. In a set of worktrees, a conflict stops the whole file restore. While a helper of the
+  chat still works in its folder, the files and their Undo wait for it; the conversation alone can go back.
   Calls of one kind in a row fold
   into one row (Explore, Changes, Terminal), and so do calls of mixed kinds, in words: "Read 3 files and ran 2
   commands". A call joins its row as it starts, and the rows you watch only grow: a call that joins never reshuffles
@@ -6955,8 +6960,9 @@ What differs is how an agent takes your words while it works, and what it does n
   it happened, with the context before and after and the time it took where the agent gives them (Claude Code does).
   The mark is the compaction's own row, the moment the agent's compaction ends. When the turn ends it stays in view
   where it happened: the work before it folds above it, and the work after it folds under it as *The work after
-  it*. **Show summary** opens what the agent kept, and the row says what Filament's copy does with it. A turn whose
-  run is no longer kept shows the row under the turn instead.
+  it*. **Show summary** opens what the agent kept, and the row says what Filament's copy does with it; an agent that
+  hands no summary over (Codex, Cursor) has none to show, and its row says the copy starts there all the same. A turn
+  whose run is no longer kept shows the row under the turn instead.
 
 The agent's own slash commands open the composer's `/` menu, under the agent's name; one picked goes to the agent as
 you send it. The composer reserves `/workflow` and its alias `/flow` for Filament, even if the agent
@@ -9016,7 +9022,8 @@ The ring by the message box updates as soon as compaction finishes, even if a qu
 It keeps that count until the next request reports usage. For a coding agent, the ring shows the agent's own
 count when available. It marks Filament's estimate when a new session will start from Filament's copy.
 Run `filament chats context <id>` to check the count after compaction, the next writer and the estimated cost.
-Append `retry` to reset the decision without starting a compaction.
+After a coding agent compacted its own context and handed no summary over, it also says where Filament's copy
+starts. Append `retry` to reset the decision without starting a compaction.
 
 `filament chats cache <id>` reads the latest turn’s saved events. Each round that reports cache usage shows new
 input, tokens read and tokens written. Some coding agents supply no counts. A busy turn can still add requests.
@@ -9385,8 +9392,14 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   the box instead, with the same forms for a move ([Switching the model or effort while a turn
   runs](#switching-the-model-or-effort-while-a-turn-runs)).
 - **What happens to Filament's copy.** Filament saves every turn. When the agent shares its own summary,
-  Filament reuses it without a second model call. If the agent shares none, the saved history can grow larger than
-  the live context. Neither event starts a background summary. The context ring follows the live agent.
+  Filament reuses it without a second model call. If the agent shares none (Codex, Cursor), Filament's copy starts
+  where it compacted all the same, with a line in the summary's place that says the turns before it are not in the
+  copy; where in the turn it compacted is not known, that turn stays whole. An agent session that was never given
+  part of the chat (`acp.catchUp` or `acp.seedHistory` off, or a chat too long for it to take in) leaves the copy
+  as it was when it compacts. The saved history keeps every turn for recall, search and the page. Neither event
+  starts a background summary. The context ring follows the live agent. Codex chats from before this release are
+  moved to Codex's newest such compaction once, at their first read, where the records show its thread still holds
+  the chat and both settings are on.
 - **Starting again.** A session that can resume gets the work it missed. A fresh session reads the saved history
   in the chosen form. If it needs more room, your compaction and handoff settings apply. A summary starts
   from the previous summary and the turns since. You can still use **Compact now** yourself.

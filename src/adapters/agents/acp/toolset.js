@@ -21,6 +21,7 @@ import { RELAY_ADDRESS_VAR } from "./mcp-relay.js";
 import { limitsKey, withLifts } from "../../../core/tool-limits.js";
 import { HOOKS_FROM } from "./profile.js";
 import { FILAMENT_HANDS, handsOffOf } from "../../../core/tools-off.js";
+import { RUNTIME } from "../../../core/runtime.js";
 
 /** Filament's MCP relay over stdio (mcp-relay.js), for an agent that takes no MCP server over HTTP. */
 export const RELAY_SCRIPT = fileURLToPath(new URL("./mcp-relay.js", import.meta.url));
@@ -40,7 +41,7 @@ const relayAway = () => (process.env.FILAMENT_MCP_RELAY === "off" ? "is off here
  * review of 11-10). A chat's server at Filament's MCP door goes so too, under its own name (`relayGiven`).
  * @param {string} url @param {{ name?: string, execPath?: string, electron?: boolean }} [o]
  */
-export const relayServer = (url, { name = "filament", execPath = process.execPath, electron = !!process.versions.electron } = {}) => ({
+export const relayServer = (url, { name = "filament", execPath = RUNTIME.execPath, electron = RUNTIME.electron } = {}) => ({
   name,
   command: execPath,
   args: [RELAY_SCRIPT],

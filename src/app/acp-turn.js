@@ -619,9 +619,12 @@ export function createAcpTurn(deps) {
     const agentName = (upstream.name || upstream.id).replace(" (agent via ACP)", "");
     /**
      * The agent compacted its own context during the harness's turn (HarnessV4_Tasks C28): Filament's copy of the chat
-     * starts from the summary it handed over, written once the turn's work is archived. Where it handed none, or its
-     * session held less than the whole chat, the copy keeps the turn whole, the record says why, and the turn keeps
-     * that the agent compacted in it (`meta.ownCompaction`). For one after the turn,
+     * starts from the summary it handed over, written once the turn's work is archived. Where it handed none, the copy
+     * starts at its cut all the same, a pointer in the summary's place (the lead's X12 A of 12-16; sessions/agent-copy.js
+     * `followOwnCompaction`), the turn whole where its cut is not known — never for one Filament only inferred from a
+     * drop in what the agent held. Where its session held less than the whole chat (`partial`), the copy keeps the turn
+     * whole: its summary is not the chat's. The turn keeps that the agent compacted in it, with its cut
+     * (`meta.ownCompaction`). For one after the turn,
      * the turn keeps the marks of its newest messages in the agent's own conversation (`meta.keptMarks`), which place
      * what that one keeps whole of it (sessions/compactor.js `own`).
      * @param {ReturnType<NonNullable<ReturnType<typeof createAgentRun>["agent"]>["archive"]>} own
@@ -630,7 +633,13 @@ export function createAcpTurn(deps) {
     const followCompaction = (own, at) => {
       const blockAfter = deps.sessions?.blockAfterOwn ? (/** @type {number} */ toTurn, /** @type {any} */ cut) => /** @type {any} */ (deps.sessions).blockAfterOwn(at.chain, toTurn, cut) : null;
       const row = own.compacted ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, model: modelId, compacted: own.compacted, blockAfter }) : null;
-      if (own.left) memory.archive.mergeTurnMeta(at.turn, { ownCompaction: { by: agentName, left: own.left } });
+      const cut = own.cut || null;
+      const pointer = own.left === "unsaid" && cut && !cut.inferred
+        ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, model: modelId, pointer: true, compacted: { summary: "", cutAfter: cut.cutAfter ?? null, ...(cut.earlier ? { earlier: cut.earlier } : {}), before: cut.before, after: cut.after, ms: cut.ms }, blockAfter })
+        : null;
+      // Its cut is named, null where it came before any call of the turn: a mark that names none is one written before
+      // the copy followed such a compaction (sessions/agent-copy.js `markUnkept`).
+      if (own.left) memory.archive.mergeTurnMeta(at.turn, { ownCompaction: { by: agentName, left: own.left, cutAfter: cut?.cutAfter ?? null, ...(cut?.inferred ? { inferred: true } : {}) } });
       if (own.ends.length || own.commandEnds || own.filamentWork) memory.archive.mergeTurnMeta(at.turn, {
         filamentWork: own.filamentWork,
         workAuthors: own.workAuthors,
@@ -641,7 +650,11 @@ export function createAcpTurn(deps) {
       const said = [
         row && `acp: ${agentName} compacted its own context during the turn and handed its summary over: Filament's copy of the chat starts from that summary, then ${row.kept ? `what it kept whole from turn ${row.kept} on` : "this turn from there on"}`,
         own.left === "partial" && `acp: ${agentName} compacted its own context during the turn, in a session that held less than the whole chat: its summary is not the chat's — ${copy}`,
-        own.left === "unsaid" && `acp: ${agentName} compacted its own context during the turn and handed no summary over: ${copy}`,
+        own.left === "unsaid" && (pointer
+          ? `acp: ${agentName} compacted its own context during the turn and handed no summary over: Filament's copy of the chat starts at that point all the same, ${pointer.kept != null || cut?.cutAfter != null ? "this turn from there on" : "this turn whole, as it came before any call of the turn"}; the turns before it are in the archive`
+          : cut?.inferred
+            ? `acp: what ${agentName} held fell during the turn, with no compaction it said: ${copy}`
+            : `acp: ${agentName} compacted its own context during the turn and handed no summary over: ${copy}`),
       ].filter(Boolean);
       if (said.length) (rec.changes ||= []).push(...said);
     };
@@ -4256,7 +4269,10 @@ export function createAcpTurn(deps) {
           held: agent.held()?.tokens ?? null,
           window: agent.window(),
           facts: { upstream: String(rec.upstream || upstream.id), model: String(rec.upstreamModel || rec.model || ""), agentSession: !!rec.acp?.sessionId },
-          own: kept.compacted ? { by: agentName, model: modelId, compacted: kept.compacted } : null,
+          // The newest of them: one that handed none over moves the copy to its cut all the same (`followCompaction`).
+          own: kept.left === "unsaid" && kept.cut && !kept.cut.inferred
+            ? { by: agentName, model: modelId, pointer: true, compacted: { summary: "", cutAfter: kept.cut.cutAfter ?? null, ...(kept.cut.earlier ? { earlier: kept.cut.earlier } : {}), before: kept.cut.before, after: kept.cut.after, ms: kept.cut.ms } }
+            : kept.compacted ? { by: agentName, model: modelId, compacted: kept.compacted } : null,
         };
       });
       ownNow = ownCommands;
@@ -6707,6 +6723,10 @@ export function createAcpTurn(deps) {
               if (memory.archive?.putMessages) await memory.archive.putMessages(own.work).catch(() => {});
               memory.archive?.addWork?.(mem.prep.turn, own.work);
               memory.archive?.mergeTurnMeta?.(mem.prep.turn, { failed: { at: Date.now(), cause: String(failed), ...(closing ? { text: closing } : {}) } });
+              followCompaction(own, mem.prep);
+            } else if (own.compacted || own.left) {
+              // It did nothing but compact in its agent's session: the session left the turns before it all the same,
+              // and the copy follows (the lead's X12 A3), though the turn drops out.
               followCompaction(own, mem.prep);
             }
             if (accountRecovery) {

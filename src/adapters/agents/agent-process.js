@@ -10,6 +10,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, isAbsolute, relative } from "node:path";
 import { killTree } from "../tools/kill-tree.js";
+import { RUNTIME } from "../../core/runtime.js";
 import { withoutOwnSwitch } from "../tools/own-programs.js";
 import { withEnv } from "../tools/shell.js";
 import { KNOWN_AGENTS, agentTitle } from "../../core/catalogues.js";
@@ -120,14 +121,14 @@ export function pathNode({ env = process.env, exists = existsSync, win = process
 }
 
 /**
- * The Node Filament runs a script with: its own — except inside the desktop app (Electron), whose `process.execPath` is
- * the app itself — there the `node` on the PATH, the one npm installed the script for; null where there is none
+ * The Node Filament runs a script with: its own — except inside the desktop app (Electron), whose executable is the app
+ * itself — there the `node` on the PATH, the one npm installed the script for; null where there is none
  * (HarnessV3-Native NA-D5).
- * @param {{ versions?: Record<string, string | undefined>, env?: Record<string, string | undefined>, exists?: (file: string) => boolean, win?: boolean }} [o]
+ * @param {{ runtime?: import("../../core/runtime.js").Runtime, env?: Record<string, string | undefined>, exists?: (file: string) => boolean, win?: boolean }} [o]
  * @returns {string | null}
  */
-export function scriptNode({ versions = process.versions, ...o } = {}) {
-  return versions.electron ? pathNode(o) : process.execPath;
+export function scriptNode({ runtime = RUNTIME, ...o } = {}) {
+  return runtime.electron ? pathNode(o) : runtime.execPath;
 }
 
 // ---------------------------------------------------------------------------------------------------

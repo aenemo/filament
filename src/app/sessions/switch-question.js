@@ -55,7 +55,7 @@ import { CARRY_FORMS } from "../../services/session-settings.js";
  * model's summary or the instant fold can be made first, `suggested` is then "send", or "handoff" where the copy does
  * not fit under the line (the side model's summary where no handoff is listed). `handed`: from a coding
  * agent, what the handover will carry (`handedOf`), read from the handover itself.
- * @typedef {{ from: SwitchSide, to: SwitchSide, account: boolean, sameModel: boolean, resumes: boolean, compacted: boolean,
+ * @typedef {{ from: SwitchSide, to: SwitchSide, account: boolean, sameModel: boolean, resumes: boolean, compacted: boolean, pointer?: boolean,
  *   suggested: string, session: string, window: number | null, usable: number | null, own: number | null,
  *   handoff?: Handoff | null, side?: Handoff | null, fold?: FoldFirst | null, loop?: boolean, fromAgent?: boolean, answeredBefore?: boolean, held?: number | null, handed?: Handed[] }} SwitchQuestion
  */
@@ -109,7 +109,9 @@ const withModel = (s) => (s.model && s.model !== s.name ? `${s.name} on ${s.mode
  */
 export function switchWords(q) {
   const to = q.to.name;
-  const copy = q.compacted ? "the summary of the newest compaction, then every turn since" : "every turn so far";
+  const copy = q.pointer
+    ? "every turn since its agent compacted its own context, which handed no summary over"
+    : q.compacted ? "the summary of the newest compaction, then every turn since" : "every turn so far";
   const h = q.handoff;
   const s = q.side;
   const handoff = (h ? ` ${h.by} can write a summary of it first${h.cache?.state === "warm" ? ", from its cache while it is still warm" : ""}, for ${to} to start from.` : "")

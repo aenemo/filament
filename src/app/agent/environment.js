@@ -15,6 +15,7 @@ import { join, dirname, extname, basename, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 import { version as osVersion, release as osRelease, arch as osArch } from "node:os";
 import { SHELL, POWERSHELL } from "../../adapters/tools/shell.js";
+import { RUNTIME } from "../../core/runtime.js";
 import { git } from "../../adapters/git/snapshot.js";
 import { parsePorcelainV2, BASE_NAMES } from "../../adapters/git/inspect.js";
 import { cut } from "../../core/text.js";
@@ -388,7 +389,7 @@ export const CLI_SCRIPT = fileURLToPath(new URL("../../../bin/filament.js", impo
  * gets no FILAMENT_* variable.
  * @param {{ dataDir?: string | null, execPath?: string, electron?: boolean, platform?: string, script?: string, exists?: (p: string) => boolean }} [o]
  */
-export function cliCommand({ dataDir = null, execPath = process.execPath, electron = !!process.versions.electron, platform = process.platform, script = CLI_SCRIPT, exists = existsSync } = {}) {
+export function cliCommand({ dataDir = null, execPath = RUNTIME.execPath, electron = RUNTIME.electron, platform = process.platform, script = CLI_SCRIPT, exists = existsSync } = {}) {
   /** @param {string} a */
   const q = (a) => {
     const p = platform === "win32" ? a.replaceAll("\\", "/") : a;

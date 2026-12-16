@@ -15,6 +15,7 @@ import { classifyFailure, overflowSaid } from "../src/adapters/agents/acp/failur
 import { CONTEXT_HEAD, UPDATE_HEAD } from "../src/adapters/agents/context.js";
 import { agentContext } from "../src/app/agent-context.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { IN_THE_APP } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 
@@ -379,14 +380,12 @@ test("Filament's server given through the relay carries its address in a variabl
     const was = process.env[pathVar];
     writeFileSync(join(onPath, process.platform === "win32" ? "node.exe" : "node"), "");
     process.env[pathVar] = `${onPath}${process.platform === "win32" ? ";" : ":"}${was ?? ""}`;
-    Object.defineProperty(process.versions, "electron", { value: "39.0.0", configurable: true });
     try {
-      const own = relayServer("u");
-      assert.deepEqual([own.command, own.env.at(-1)], [process.execPath, { name: "ELECTRON_RUN_AS_NODE", value: "1" }], "the app's own program, as Node");
-      const hooks = /** @type {any} */ (agyHookFiles(join(onPath, "hooks"), { address: "x", platform: "win32", relay: "C:\\r.js" }));
-      assert.match(JSON.parse(hooks.files[join(onPath, "hooks", ".agents", "hooks.json")]).filament.Stop[0].command, new RegExp(`^set "ELECTRON_RUN_AS_NODE=1"&& "${process.execPath.replace(/[\\.]/g, "\\$&")}" `));
+      const own = relayServer("u", IN_THE_APP);
+      assert.deepEqual([own.command, own.env.at(-1)], [IN_THE_APP.execPath, { name: "ELECTRON_RUN_AS_NODE", value: "1" }], "the app's own program, as Node");
+      const hooks = /** @type {any} */ (agyHookFiles(join(onPath, "hooks"), { address: "x", platform: "win32", relay: "C:\\r.js", ...IN_THE_APP }));
+      assert.match(JSON.parse(hooks.files[join(onPath, "hooks", ".agents", "hooks.json")]).filament.Stop[0].command, new RegExp(`^set "ELECTRON_RUN_AS_NODE=1"&& "${IN_THE_APP.execPath.replace(/[\\.]/g, "\\$&")}" `));
     } finally {
-      delete (/** @type {any} */ (process.versions)).electron;
       process.env[pathVar] = was;
       rmSync(onPath, { recursive: true, force: true });
     }

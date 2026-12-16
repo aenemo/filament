@@ -35,6 +35,7 @@ import { ownerHeaders } from "../services/owner.js";
 import { UNIT, mainPid, onMac, onPath, onWindows, runTool, serviceNow, serviceSupervisor, tools, underSystemd, upWords } from "./service.js";
 import { pause } from "./flows.js";
 import { SUPERVISOR as TASK_SUPERVISOR } from "./service-task.js";
+import { RUNTIME } from "../core/runtime.js";
 
 /** The file at a server build's top that says what it is (scripts/dist-server.mjs MARKER). */
 const MARKER = "build-info.json";
@@ -156,16 +157,17 @@ const builtFrom = (dir, name) => {
  * The install this Filament is: its version's folder, the folder of its versions (`base`), its version, its kind, the
  * machine its build is for and the repository its releases are in. Refused in words where it is none install.sh
  * installed. `moved`: current may point at another server build of its versions — an update's, which this Filament
- * restarts on once no turn runs (`createSelfUpdate`); `pointed`: the version current points at.
- * @param {string} root @param {{ moved?: boolean }} [o]
+ * restarts on once no turn runs (`createSelfUpdate`); `pointed`: the version current points at; `runtime`: the one
+ * this Filament runs on (core/runtime.js).
+ * @param {string} root @param {{ moved?: boolean, runtime?: import("../core/runtime.js").Runtime }} [o]
  * @returns {{ dir: string, base: string, version: string, pointed: string, engine: boolean, target: string, owner: string, repo: string }}
  */
-function installOf(root, { moved = false } = {}) {
+function installOf(root, { moved = false, runtime = RUNTIME } = {}) {
   const dir = resolve(root);
   const build = buildOf(dir);
   if (build?.kind !== "server") {
     if (isCheckout(dir)) throw new CliError(`This Filament runs from a checkout (${dir}): git pull updates it, then filament restart.`, EXIT.failed);
-    if (process.versions.electron || existsSync(join(dir, "desktop", "main.js"))) throw new CliError("The Filament app updates itself: Settings › About's Check now, or its tray's Check for updates.", EXIT.failed);
+    if (runtime.electron || existsSync(join(dir, "desktop", "main.js"))) throw new CliError("The Filament app updates itself: Settings › About's Check now, or its tray's Check for updates.", EXIT.failed);
     throw new CliError(`This Filament (${dir}) is no server build: filament update updates Filament for servers, as ${installerOf(process.platform === "win32", "").name} installs it.`, EXIT.failed);
   }
   const owner = String(build.releases?.owner || ""),
@@ -828,7 +830,7 @@ async function updating(r, said) {
   const asked = typeof named === "string" ? named.replace(/^v/, "") : "";
   if (named !== undefined && !VERSION.test(asked)) throw new CliError("--version takes a release's version: --version 1.2.3", EXIT.usage);
   if (r.flags.back !== undefined && (named !== undefined || r.flags.check !== undefined)) throw new CliError("--back goes back to the version kept beside: it takes no --version or --check", EXIT.usage);
-  const { base, version: installed, engine, target, owner, repo } = installOf(here.root);
+  const { base, version: installed, engine, target, owner, repo } = installOf(here.root, { runtime: r.runtime });
   const json = r.flags.json === true;
   /** @param {string} s */
   const say = (s) => void (json ? said.push(s) : r.out(s));

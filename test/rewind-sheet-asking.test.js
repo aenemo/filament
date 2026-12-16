@@ -63,3 +63,18 @@ test("while a question waits: said up front, Files only not offered, the files c
   assert.equal(plain.way("Files only").attrs.has("disabled"), false);
   assert.equal(plain.way("Files only").getAttribute("aria-pressed"), "true");
 });
+
+// (fails before: yes — the review of ea5e73420, finding 10.4: a worktree set's files the server refuses to put back
+// whole were offered, said to go back, and a file kept named no repository)
+test("files that cannot go back whole: no rewind of the files offered, why said; a file kept named with its repository", async () => {
+  const blocked = "Some files cannot be restored. Some files may include newer edits or another chat’s work. Rewind the conversation alone.";
+  const s = await sheet({ ...PLAN, asking: undefined, files: [{ place: "/w", path: "a.txt", kind: "changed" }], left: [{ place: "/w/api", path: "b.txt", turn: 2 }], blocked });
+  assert.equal(s.way("Files only").attrs.has("disabled"), true);
+  assert.equal(s.way("Files and conversation").attrs.has("disabled"), true);
+  assert.equal(s.way("Conversation only").getAttribute("aria-pressed"), "true");
+  assert.equal(s.way("Files only").title, `Files can't go back: ${blocked}`);
+  assert.equal(s.body.querySelectorAll(".rw-sec-head").at(-1).textContent, "Files", "no file said to go back");
+  assert.ok(s.body.querySelectorAll(".muted.small").some((/** @type {any} */ x) => x.textContent === `Files can't go back: ${blocked}`), "why, said in the files");
+  assert.ok(s.body.querySelectorAll(".rw-file").some((/** @type {any} */ x) => x.textContent === "b.txt in api"), "the file kept, in its repository");
+  assert.equal(!!s.main.disabled, false, "the conversation alone may go back");
+});

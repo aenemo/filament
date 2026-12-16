@@ -4,12 +4,16 @@
 // of a history. The harness's compaction at turn start, Compact now, a fork's brief, the
 // agent loop's fold at the compaction line and /autofit all come here; none of them keeps a copy.
 import { filamentBlock, inBrief, textOfMessage, withoutArtifactFiles, withoutAskLine } from "../../core/messages.js";
-import { lazyOver } from "../../core/lazy.js";
+import { lazy, lazyOver } from "../../core/lazy.js";
 import { cut as cutWords } from "../../core/text.js";
 import { cutWeights, estimateTokens, joinedTokens, textWeight } from "../../core/tokens.js";
 import { SIDE_LINE_LEAST, SIDE_LINE_MOST } from "../../core/schema.js";
+import { pointedLine, pointerLine } from "../../core/pointer.js";
 import { rawMessages, renderTurn } from "./shapes.js";
 import { SUMMARY_SHAPE, summaryOfReply } from "../../core/summary.js";
+
+// The pointer's words are core's (core/pointer.js): an import of an agent's files writes them too.
+export { pointedLine, pointerLine };
 export { SUMMARY_KEEPS } from "../../core/summary.js";
 export { SUMMARY_SHAPE, summaryOfReply };
 
@@ -627,6 +631,29 @@ export function activeCompactions(records, rewound) {
 }
 
 /**
+ * A chat's compactions in force (`activeCompactions`), as the archive keeps them, with the whole summary text (the
+ * composer prepends it; a cap would cut the summary) and what came back after it — the files and plan a summary's row
+ * carries (HarnessV3-AtHome AH-D9 b) — as the text the head sends. A fold compaction's row has none: it marked turns
+ * instead. A row of door `now` is a preview no window adopted: it is archived to be read, and is no compaction here
+ * (HarnessV3-Launch RD-D4). Each text is opened when it is first read (core/lazy.js): a session's whole history of
+ * compactions is listed, and the head's summary is the one a composition reads. A row that names a summary the archive
+ * no longer holds still marks where the copy starts (the lead's X12 I2): its text says the summary is missing
+ * (`MISSING_SUMMARY`), and no older head is taken in its place.
+ * @param {any} archive @param {string} id
+ * @returns {{ from_turn: number, to_turn: number, kind: string, method?: string | null, text: string | null, attached: string | null, [k: string]: any }[]}
+ */
+export function compactionsInForce(archive, id) {
+  /** A stored message's text, or null where the row names none. @param {string | null | undefined} hash */
+  const textAt = (hash) => {
+    const m = hash ? archive.getMessage(hash) : null;
+    return m ? textOfMessage(m.message) : null;
+  };
+  return activeCompactions(archive.getCompactions(id), archive.rewoundOf?.(id) || []).map((c) =>
+    lazy(lazy({ ...c }, "text", () => (c.summary_hash ? textAt(c.summary_hash) ?? MISSING_SUMMARY : null)), "attached", () => textAt(c.detail?.attached?.hash)),
+  );
+}
+
+/**
  * The turn whose end a coding agent kept whole outside the summary of a compaction (`detail.kept.turn`), where that is
  * a turn before the one it compacted in the middle of: one it made between turns, on request or at its line
  * (compactor.js `own`; Claude Code keeps its newest answer), or at a turn's first request (agent-copy.js
@@ -662,7 +689,38 @@ const cutCall = (c) => {
  * @param {{ method?: string | null, text?: string | null, detail?: any } | null | undefined} c
  * @returns {string | null}
  */
-export const ownWriter = (c) => (c?.method === "own" && c.text != null ? String(c.detail?.by || "The agent") : null);
+export const ownWriter = (c) => (c?.method === "own" && c.text != null && !isPointer(c) ? String(c.detail?.by || "The agent") : null);
+
+/**
+ * Whether a compaction marks where a coding agent compacted its own context and handed Filament no summary (the lead's
+ * X12 A of 12-16): the copy's start moves there all the same — the turns before it are the agent's, compacted in its own
+ * session —, with no summary in their place, only the line that says so (`pointerLine`).
+ * @param {{ method?: string | null, detail?: any } | null | undefined} c
+ */
+export const isPointer = (c) => c?.method === "own" && c?.detail?.pointer === true;
+
+/**
+ * Where the turns a head stands for begin: the first a pointer before it stood for, where it is a summary written over
+ * one (`pointed`), else its own first. @param {{ from_turn?: any, detail?: any, [k: string]: any } | null | undefined} head
+ */
+export const headFrom = (head) => Number(head?.detail?.pointed?.from) || Number(head?.from_turn) || 1;
+
+/**
+ * Where a summary of Filament's written over the copy's head starts, and what a pointer before it stood for (the
+ * lead's X12 A11): over a pointer (`isPointer`) it stands for the turns from that pointer's cut on — the turn it was made
+ * in, or the one after where it was made between turns — and keeps the pointer's turns (`pointed`), which its lead
+ * still says are not in the copy (`pointedLine`); over a summary, from where that one starts, keeping what it kept;
+ * with no head, from `first`.
+ * @param {{ from_turn?: any, to_turn?: any, detail?: any, method?: string | null } | null | undefined} head @param {number} first
+ * @returns {{ fromTurn: number, pointed: { by: string | null, from: number, to: number } | null }}
+ */
+export function summaryStart(head, first) {
+  if (!head) return { fromTurn: first, pointed: null };
+  if (!isPointer(head)) return { fromTurn: Number(head.from_turn) || 1, pointed: head.detail?.pointed ?? null };
+  const during = madeDuring(head);
+  const to = during != null ? during - 1 : Number(head.to_turn) || 0;
+  return { fromTurn: during ?? to + 1, pointed: { by: head.detail?.by ?? null, from: headFrom(head), to } };
+}
 
 /**
  * Whether a compaction is of Filament's copy alone (HarnessV4_Tasks C28, C29): it changed where the copy of a coding
@@ -737,7 +795,7 @@ export function compactionBases(compactions, turns) {
  * `SEEN_HEADER` of adapters/agents/compactions.js).
  * @param {{ method?: string | null, text?: string | null, detail?: any } | null | undefined} head
  */
-export const sessionsWentOn = (head) => !!ownWriter(head) || !!head?.detail?.copy;
+export const sessionsWentOn = (head) => !!ownWriter(head) || isPointer(head) || !!head?.detail?.copy;
 
 /**
  * What a compaction's summary stands for, in words: its turns, for one whose end of a turn the agent kept (`keptTurn`)
@@ -760,8 +818,9 @@ export function standsFor(c) {
  * @param {{ from_turn?: any, to_turn?: any, text?: string | null, method?: string | null, detail?: any }} head
  */
 export function leadOf(head) {
+  if (isPointer(head)) return pointerLine({ by: head.detail?.by, from: Number(head.from_turn) || 1, to: Number(head.to_turn) || 0, during: madeDuring(head) });
   const who = ownWriter(head);
-  if (!who) return summaryLead(Number(head.from_turn) || 1, Number(head.to_turn), head.text);
+  if (!who) return summaryLead(Number(head.from_turn) || 1, Number(head.to_turn), pointedText(head));
   const during = madeDuring(head);
   return `[${who} compacted its own context${during == null ? "" : ` during turn ${during}`}: its summary below stands for ${standsFor(head)}. Carry on from it where the conversation stands, without recapping it.]\n${String(head.text || "").trim()}`;
 }
@@ -812,8 +871,9 @@ export const earlierSummary = (fromTurn, toTurn, text) => `[The summary an earli
  * @param {{ from_turn?: any, to_turn?: any, text?: string | null, method?: string | null, detail?: any }} head
  */
 export function earlierOf(head) {
+  if (isPointer(head)) return leadOf(head);
   const who = ownWriter(head);
-  if (!who) return earlierSummary(Number(head.from_turn) || 1, Number(head.to_turn), head.text);
+  if (!who) return earlierSummary(Number(head.from_turn) || 1, Number(head.to_turn), pointedText(head));
   return earlierOwnSummary(who, standsFor(head), head.text);
 }
 
@@ -825,6 +885,20 @@ export function earlierOf(head) {
 export const earlierOwnSummary = (who, stands, text) => `[The summary ${who} wrote as it compacted its own context: it stands for ${stands}]\n${String(text || "").trim()}`;
 
 export const SUMMARY_ACK = "Understood — I continue from that summary.";
+/**
+ * What a head says in its summary's place where the archive no longer holds that summary's message (the lead's X12 I2,
+ * A12): the copy still starts there — never back at an older head —, and the reader is told what is missing.
+ */
+export const MISSING_SUMMARY = "[Filament: this summary's text could not be read from the archive; the turns it stood for are not in this copy.]";
+/** The same where the head is a pointer (`isPointer`): there is no summary to continue from. */
+export const POINTER_ACK = "Understood — I continue from where the conversation stands.";
+
+/**
+ * A summary's text with the line that says which turns a pointer before it stood for (`pointed`, kept on the row of a
+ * summary Filament wrote over a pointer head: compactor.js `run`), ahead of it: the reader is told they are still not in
+ * the copy. @param {{ text?: string | null, detail?: any }} head
+ */
+const pointedText = (head) => (head.detail?.pointed ? `${pointedLine(head.detail.pointed)}\n${String(head.text || "").trim()}` : head.text);
 
 /** The model's line a fold leaves in place of the rounds it takes (`roundsHead`), ahead of their summary. */
 export const ROUNDS_LINE = "Working on it.";
@@ -832,8 +906,9 @@ export const ROUNDS_LINE = "Working on it.";
 /**
  * The summary a history starts from: the compaction with text that covers the most of the front (its `to_turn` the
  * highest), the newest of two that cover the same — the turns up to it are gone from the window, the summary stands
- * for them. A row with no text (its message gone, or a fold compaction that reshaped turns instead) stands for
- * nothing; one a coding agent made in the session's first turn stands for no whole turn, and for that turn's start
+ * for them. A row with no text (a fold compaction that reshaped turns instead, an agent's that moved nothing) stands
+ * for nothing — one whose summary's message is gone still marks the start (service.js `compactionsOf`,
+ * `MISSING_SUMMARY`); one a coding agent made in the session's first turn stands for no whole turn, and for that turn's start
  * (`madeDuring`). A row with no id is one being weighed, the newest there is. Null when no row does. The rows are
  * ranked before any text is asked for, and the first in rank that has one is the head: where a row's text is opened
  * on first read (service.js `compactionsOf`), no summary behind the head is opened to find it.
@@ -852,7 +927,10 @@ export function compactionHead(compactions) {
 }
 
 /** The words that stand in a turn where a coding agent compacted its own context. @param {string | null | undefined} by */
-export const ownCompactionMark = (by) => `[${by || "The agent"} compacted its own context at this point of the turn: the work before it is in the summary above.]`;
+export const ownCompactionMark = (by, pointer = false) =>
+  pointer
+    ? `[${by || "The agent"} compacted its own context at this point of the turn and handed Filament no summary: the work before it is not in this copy.]`
+    : `[${by || "The agent"} compacted its own context at this point of the turn: the work before it is in the summary above.]`;
 
 /**
  * A turn from where its agent's summary stops on (`cutTurn`: it compacted in the middle of the turn, or kept the turn's
@@ -865,11 +943,13 @@ export const ownCompactionMark = (by) => `[${by || "The agent"} compacted its ow
  * the work the summary stands for is not opened at each composition (the owner's of 11-17: a long chat's views opened
  * 3,616 messages of one turn to keep 146). The copy leaves what the turn has not opened unopened (`lazyOver`).
  * @template {{ work?: any[] }} T
- * @param {T} t @param {{ detail?: any }} head
+ * @param {T} t @param {{ method?: string | null, detail?: any }} head
  * @returns {T}
  */
 export function afterOwnCompaction(t, head) {
   const call = cutCall(head);
+  // A pointer whose cut is not known keeps its turn whole: nothing is cut on a guess (the lead's X12 A5).
+  if (call == null && isPointer(head)) return t;
   const answers = (/** @type {any} */ m) => m?.role === "user" && Array.isArray(m.content) && m.content.some((/** @type {any} */ b) => b?.type === "tool_result" && String(b.tool_use_id) === call);
   /** @type {any} */
   const listed = t;
@@ -887,7 +967,7 @@ export function afterOwnCompaction(t, head) {
     lazyOver(t, {
       work: [
         { role: "assistant", content: [{ type: "text", text: ROUNDS_LINE }] },
-        { role: "user", content: [{ type: "text", text: ownCompactionMark(head.detail?.by) }, ...said, ...(words || [])] },
+        { role: "user", content: [{ type: "text", text: ownCompactionMark(head.detail?.by, isPointer(head)) }, ...said, ...(words || [])] },
         ...(words ? rest.slice(1) : rest),
       ],
     })
@@ -949,13 +1029,14 @@ export function copyWindow(turns, compactions) {
  * The summary as the head of a history: its own user message and a one-line acknowledgment, so alternation holds
  * and the real user messages stay byte-clean. (Prepending it to a user message would archive the summary text into
  * that turn — the pipeline stores the newest user message as sent — and double it on the next request.) What came
- * back after the summary (`attached`, reattach.js) rides in the same message, as its second block.
- * @param {string} text @param {string | null} [attached]
+ * back after the summary (`attached`, reattach.js) rides in the same message, as its second block. `ack`: the model's
+ * line after it, another where the head is a pointer (`POINTER_ACK`).
+ * @param {string} text @param {string | null} [attached] @param {string} [ack]
  */
-export function summaryHead(text, attached = null) {
+export function summaryHead(text, attached = null, ack = SUMMARY_ACK) {
   return [
     { role: "user", content: [{ type: "text", text }, ...(attached ? [{ type: "text", text: attached }] : [])] },
-    { role: "assistant", content: [{ type: "text", text: SUMMARY_ACK }] },
+    { role: "assistant", content: [{ type: "text", text: ack }] },
   ];
 }
 

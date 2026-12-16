@@ -1024,6 +1024,21 @@ export function afterFold(turn, open) {
 /** The files a tree card lists; it counts the rest. */
 export const TREE_ROWS = 200;
 
+export const uncertainWords = (n) => `${fmt.n(n)} file${n === 1 ? "" : "s"} · author unclear`;
+
+/** @param {number} count @param {{ place: string, path: string }[]} files @param {string | null} folder */
+export function uncertainFiles(count, files, folder, cls = "tree-note muted") {
+  const names = new Set();
+  for (const { place, path } of files) {
+    names.add(place && place !== folder ? `${place}/${path}` : path);
+    if (names.size === 8) break;
+  }
+  return h("div", { class: cls },
+    h("div", { class: "uncertain-label" }, `${fmt.n(count)} ${count === 1 ? "file changed" : "files changed"} while commands ran. These edits may be yours or another chat’s. Undo leaves them in place.`),
+    ...Array.from(names, (path) => h("div", { class: "tree-path", title: path }, path)),
+    count > names.size ? h("div", {}, `… ${fmt.n(count - names.size)} more`) : null);
+}
+
 /**
  * What this turn changed, as a card: one collapsed line — "N files changed +A −R" — that opens into the
  * file rows. `turn.tree` is the changes route's answer (`/api/memory/sessions/:id/changes`): the turn's agents' own
@@ -1043,7 +1058,8 @@ export function treeCard(turn, { onOutputs } = {}) {
   const counts = t?.counts || null;
   const outside = counts ? Number(counts.outside) || 0 : new Set((t?.outside || []).map((/** @type {any} */ o) => String(o.path))).size;
   const count = Number(totals.files) || 0;
-  if (!count && !outside) return null;
+  const during = counts ? Number(counts.during) || 0 : new Set((t?.during || []).map((/** @type {any} */ d) => `${d.place}\n${d.path}`)).size;
+  if (!count && !outside && !during) return null;
   const files = [...(t.files || [])].sort((a, b) => String(a.place || "").localeCompare(String(b.place || "")) || String(a.path).localeCompare(String(b.path)));
   const rows = files.slice(0, TREE_ROWS).map((f) => {
     const where = f.place && t.folder && f.place !== t.folder ? `in ${placeName(f.place)}` : "";
@@ -1053,7 +1069,7 @@ export function treeCard(turn, { onOutputs } = {}) {
       where ? h("span", { class: "tree-place muted" }, where) : null,
       f.also ? h("span", { class: "tree-also muted", title: "someone else changed this file too while the turn ran: its diff holds both" }, "also changed by someone else") : null,
       f.via === "command"
-        ? h("span", { class: "tree-via muted", title: "its commands changed this file, not its edit calls; only this chat works in this folder, so it counts as its own" }, "via a command")
+        ? h("span", { class: "tree-via muted", title: "Filament inferred this change from snapshots because only this chat works in this folder. Check for your own edits too." }, "via a command")
         : null,
       h("span", { class: "tree-counts" },
         f.binary ? h("span", { class: "muted" }, "binary") : [
@@ -1062,7 +1078,6 @@ export function treeCard(turn, { onOutputs } = {}) {
         ]));
   });
   const more = count > rows.length ? h("div", { class: "tree-more muted" }, `… ${fmt.n(count - rows.length)} more files`) : null;
-  const during = counts ? Number(counts.during) || 0 : new Set((t.during || []).map((/** @type {any} */ d) => `${d.place}\n${d.path}`)).size;
   const ran = (counts ? !!counts.ran : files.some((f) => f.via === "command")) ? ", and what their commands changed where only this chat works" : "";
   return h("details", { class: "tree-card" },
     h("summary", {
@@ -1073,11 +1088,11 @@ export function treeCard(turn, { onOutputs } = {}) {
           `${fmt.n(count)} file${count === 1 ? "" : "s"} changed`,
           h("span", { class: "tree-add" }, ` +${fmt.n(totals.added || 0)}`),
           h("span", { class: "tree-del" }, ` −${fmt.n(totals.removed || 0)}`))
-        : h("span", { class: "tree-sum" }, outsideGitWords(outside, true)),
+        : h("span", { class: "tree-sum" }, outside ? outsideGitWords(outside, true) : uncertainWords(during)),
       h("span", { class: "work-chev", html: ICONS.chevronRight })),
     h("div", { class: "tree-files" }, ...rows, more, outside ? outsideLine(outside, !count, onOutputs) : null),
-    during ? h("div", { class: "tree-note muted" }, `${fmt.n(during)} more changed while its commands ran — by them or by someone else`) : null,
-    h("div", { class: "tree-note muted" }, `the files this turn's agents wrote and edited${ran}, each net over the turn — what someone else changed meanwhile is not the turn's`));
+    during ? uncertainFiles(during, t.during || [], t.folder) : null,
+    count ? h("div", { class: "tree-note muted" }, `the files this turn's agents wrote and edited${ran}, each net over the turn — what someone else changed meanwhile is not the turn's`) : null);
 }
 
 /**

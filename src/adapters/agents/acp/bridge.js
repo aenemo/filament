@@ -4773,7 +4773,7 @@ export class AcpBridge extends TurnBridge {
       const summary = owes(conv) ? "" : String(said.summary || "").trim();
       const kept = summary && Array.isArray(said.kept) && said.kept.length ? said.kept.map(String) : null;
       /** @type {import("../../../core/ports.js").AgentOwnCompaction} */
-      const facts = { tokensBefore: Number(said.tokensBefore) || 0, tokensAfter: Number(said.tokensAfter) || 0, ms: Number(said.ms) || Date.now() - started, usage: turnUsage([res], [], readProfile(proc.initResult, confirmedOf(upstream))).usage, forked: !!forkId, instructed: !!keep, ...(summary ? { summary } : {}), ...(kept ? { kept } : {}) };
+      const facts = { tokensBefore: Number(said.tokensBefore) || 0, tokensAfter: Number(said.tokensAfter) || 0, ms: Number(said.ms) || Date.now() - started, usage: turnUsage([res], [], readProfile(proc.initResult, confirmedOf(upstream))).usage, forked: !!forkId, instructed: !!keep, ...(summary ? { summary } : {}), ...(kept ? { kept } : {}), ...(owes(conv) ? { owes: true } : {}) };
       // The session as it stood before, with what it had of Filament's context then.
       const was = forkId ? { ...conv, sessionId: forkId, procKey: null, given: conv.given ? stateOf(conv.given) : conv.given, before: conv.before ?? null, made: true } : null;
       // What Filament said ahead of its prompts may be summarised away, steering too: the next prompt says it again

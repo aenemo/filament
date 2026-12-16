@@ -571,6 +571,22 @@ describe("the page", () => {
       dom.restore();
     }
   });
+
+  // (fails before: yes, with the line for several left out of the page's letter lines — the lead's N66)
+  test("the page reads each of Filament's lines for letters as letters' wake, the line for several too: where the turn counts none, one came at least", () => {
+    const dom = stubDocument();
+    try {
+      /** A turn Filament began by itself, `line` its message, no letter counted on its row. @param {string} line */
+      const turn = (line) => transcriptTurns({ turns: [{ n: 2, turnId: 9, requestIds: ["r9"], woke: true, user: { role: "user", content: [{ type: "text", text: line }] }, work: [], final: { role: "assistant", content: [{ type: "text", text: "Answered." }] } }] })[0];
+      for (const line of [LETTER_WAKE_LINE, wakeLines.LETTERS_WAKE_LINE]) {
+        const t = turn(line);
+        assert.equal(/** @type {any} */ (t).wakeLetter, true, line);
+        assert.equal(wokeRow(t).querySelector(".boundary-label").textContent, "Filament went on by itself — a letter came", line);
+      }
+    } finally {
+      dom.restore();
+    }
+  });
 });
 
 // (fails before: yes — the bug hunt of 11-04 on l-read: a chat tagged in a message sent into a running turn was never

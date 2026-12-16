@@ -64,14 +64,16 @@ import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, read
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { holdsKept, keptWords, landsAt, resolveInside } from "./fs-fence.js";
+import { RUNTIME } from "../../core/runtime.js";
 
 /** @typedef {{ ok: true } | { ok: false, why: string }} Verdict */
+/** @typedef {import("../../core/runtime.js").Runtime} Runtime */
 /** A word as the program receives it, and where its unquoted glob characters stand. @typedef {{ text: string, globs: number[], quoted: boolean }} Word */
 /** Where the command stands: the working folder (and its real path), the folder a command runs in, the shell's kind,
  * the folders added to it that a read may also land in (`readsAt`), and whether it runs for another machine's agents
- * (`theirs`: fs-fence.js `keptFromAgents`), whether its reads land anywhere (`anywhere`), and whether its programs are
- * BSD's (`bsd`: macOS's).
- * @typedef {{ root: string, realRoot: string, cwd: string, gitBash: boolean, reads: readonly Added[], theirs: boolean, anywhere: boolean, bsd: boolean }} Place */
+ * (`theirs`: fs-fence.js `keptFromAgents`), whether its reads land anywhere (`anywhere`), whether its programs are
+ * BSD's (`bsd`: macOS's), and the runtime Filament runs on (`runtime`, core/runtime.js).
+ * @typedef {{ root: string, realRoot: string, cwd: string, gitBash: boolean, reads: readonly Added[], theirs: boolean, anywhere: boolean, bsd: boolean, runtime?: Runtime }} Place */
 /** A folder added to the working folder (`loop.addedFolders`, and a run that only reads its repository's worktrees), by
  * its letters and by its real path. @typedef {{ dir: string, real: string }} Added */
 /** A folder the shell searches for a program; `note` when no program may be looked for past it. @typedef {{ dir: string, note?: string }} Searched */
@@ -1062,14 +1064,15 @@ function filamentByPath(prog, args, at) {
     }
   };
   const t = prog.text;
-  if (process.versions.electron && /[\\/]/.test(t)) {
-    const shim = join(dirname(process.execPath), "bin", "filament");
+  const { electron, execPath } = at.runtime ?? RUNTIME;
+  if (electron && /[\\/]/.test(t)) {
+    const shim = join(dirname(execPath), "bin", "filament");
     if ((same(t, shim) || same(t, `${shim}.cmd`)) && outside(resolve(t))) return { args, node: false };
   }
   const script = args[0]?.text || "";
   if (!script || args[0].globs.length || !same(script, CLI_SCRIPT) || !outside(CLI_SCRIPT)) return null;
   if (t === "node") return { args: args.slice(1), node: true };
-  if (/[\\/]/.test(t) && same(t, process.execPath) && outside(process.execPath)) return { args: args.slice(1), node: false };
+  if (/[\\/]/.test(t) && same(t, execPath) && outside(execPath)) return { args: args.slice(1), node: false };
   return null;
 }
 
@@ -1381,11 +1384,12 @@ function lookUp(prog, dirs, at, must = false) {
  * held to reading only reads wherever it reads, which its gate judges by the mode it reads under (agent/tools.js
  * `gate`'s `held`) —, never for another machine's agents. `platform`: the system it runs on, by Node's names (this
  * one's): on macOS (`darwin`) its programs are BSD's, and a command line is read as BSD's reads it too (`eachReading`).
+ * `runtime`: the one Filament runs on, whose own command line is a read (`filamentByPath`).
  * @param {string} command
- * @param {{ root: string, shell: import("./shell.js").Shell, env?: Record<string, string | undefined>, reads?: readonly string[], agentsDevice?: boolean, cwd?: string | null, anywhere?: boolean, platform?: string }} o
+ * @param {{ root: string, shell: import("./shell.js").Shell, env?: Record<string, string | undefined>, reads?: readonly string[], agentsDevice?: boolean, cwd?: string | null, anywhere?: boolean, platform?: string, runtime?: Runtime }} o
  * @returns {Verdict}
  */
-export function readOnlyCommand(command, { root, shell, env = {}, reads = [], agentsDevice = false, cwd = null, anywhere = false, platform = process.platform }) {
+export function readOnlyCommand(command, { root, shell, env = {}, reads = [], agentsDevice = false, cwd = null, anywhere = false, platform = process.platform, runtime = RUNTIME }) {
   if (!BASHES.has(shell.kind)) return no(`${shell.name} is not a bash: its syntax is not read here`);
   let realRoot = "";
   try {
@@ -1403,7 +1407,7 @@ export function readOnlyCommand(command, { root, shell, env = {}, reads = [], ag
     seps[seps.length - 1] = "";
   }
   /** @type {Place} */
-  const at = { root, realRoot, cwd: resolve(root), gitBash: shell.kind === "git-bash", reads: readsAt(reads), theirs: agentsDevice, anywhere: anywhere && !agentsDevice, bsd: platform === "darwin" };
+  const at = { root, realRoot, cwd: resolve(root), gitBash: shell.kind === "git-bash", reads: readsAt(reads), theirs: agentsDevice, anywhere: anywhere && !agentsDevice, bsd: platform === "darwin", runtime };
   if (cwd) {
     const v = runsIn(cwd, at);
     if (!v.ok) return v;

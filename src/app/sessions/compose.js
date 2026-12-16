@@ -14,7 +14,7 @@ import { TURN_BY, byOfTurn } from "../../core/turn-by.js";
 import { AUTHORS, authoredParts } from "../../core/wire/flatten.js";
 import { ADAPTER_VERSION } from "../../core/turn-adapter.js";
 import { breather } from "../../core/breather.js";
-import { usableWindow, leadOf, summaryHead, copyWindow, cutTurn, madeDuring } from "./compaction.js";
+import { POINTER_ACK, SUMMARY_ACK, usableWindow, leadOf, summaryHead, copyWindow, cutTurn, madeDuring, isPointer, headFrom } from "./compaction.js";
 import { withLettersRecall, withRecall } from "./reattach.js";
 import { boundThought } from "../agent/bindings.js";
 
@@ -272,12 +272,16 @@ export async function compose(args) {
   const lead = head ? leadOf(head) : null;
   // The summary's pair, what came back after it as this reader is told it: the turns the summary stands for come back
   // through filament_recall, said only where it has the tool (reattach.js `withRecall`; the owner's of 11-09, D6). Those
-  // it stands for whole: the turn a coding agent's summary stops in is the window's.
-  const from = Number(head?.from_turn) || 1;
+  // it stands for whole: the turn a coding agent's summary stops in is the window's. A pointer (`isPointer`) stands for no
+  // part of that turn: its work up to the cut comes back through recall too, as do the turns a pointer before a summary
+  // of Filament's stood for (`pointed`).
+  const pointer = isPointer(head);
+  const from = headFrom(head);
   // Continuing the summary's last row does not change the Recall link already sent with it.
-  const to = head?.id && inWindow[0]?.meta?.afterSummary === head.id ? fromN : fromN - 1;
+  // A pointer whose cut is not known keeps its turn whole: that turn is the window's, not recall's.
+  const to = (head?.id && inWindow[0]?.meta?.afterSummary === head.id) || (pointer && madeDuring(head) != null && head?.detail?.cutAfter != null) ? fromN : fromN - 1;
   const stands = head && to >= from ? { from, to } : null;
-  const headMsgs = lead ? summaryHead(lead, withRecall(head?.attached, args.recall === false ? null : stands) || null) : [];
+  const headMsgs = lead ? summaryHead(lead, withRecall(head?.attached, args.recall === false ? null : stands) || null, pointer ? POINTER_ACK : SUMMARY_ACK) : [];
   for (const m of headMsgs) if (m.role === "user") Object.assign(m, { [AUTHORS]: authoredParts(m.content, true) });
   /** @param {any[]} msgs */
   const bodyOf = (msgs) => {
@@ -447,7 +451,7 @@ export async function compose(args) {
     // The calibration factor these numbers carry (null = the plain heuristic): the meter can say which scale it is
     // showing instead of mixing one with the other unlabeled.
     factor: factor ?? null,
-    head: head ? { fromTurn: Number(head.from_turn) || 1, toTurn: Number(head.to_turn), kind: String(head.kind), ...(madeDuring(head) == null ? {} : { during: madeDuring(head) }) } : null,
+    head: head ? { fromTurn: Number(head.from_turn) || 1, toTurn: Number(head.to_turn), kind: String(head.kind), ...(madeDuring(head) == null ? {} : { during: madeDuring(head) }), ...(pointer ? { pointer: true, by: String(head.detail?.by || "") } : {}) } : null,
     overLine, needsCompaction, thinking,
     window, usable, notes,
   };

@@ -17,6 +17,8 @@ import { afterHead } from "./helpers/agent-head.js";
 import { EARLIER_WORDS } from "../src/adapters/agents/compactions.js";
 import { removeDirs } from "./helpers/wait.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { createTurnTree } from "../src/app/turn-tree.js";
+import { wireChat, signed, use, text } from "./helpers/loop-wire.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -25,6 +27,201 @@ const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type
 const reply = (/** @type {any[]} */ blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
 /** What the model was sent, as one string. @param {any} call */
 const said = (call) => JSON.stringify(call.body?.messages || []);
+
+test("the live card and Undo withdraw a command claim when a writer records late", () => wireChat({
+  answer: (b) => JSON.stringify(b.messages.at(-1)).includes("generate a file")
+    ? signed(b, use("make", "bash", { command: `node -e "require('fs').writeFileSync('generated.txt', 'kept')"` }))
+    : signed(b, text()),
+}, async (chat) => {
+  const { root, id, archive, app } = chat;
+  run(root, ["init", "-q", "-b", "main"]);
+  run(root, ["add", "a.txt"]);
+  run(root, ["commit", "-q", "-m", "init"]);
+  const later = archive.chainForKey("late", { cwd: root + "-other", client: "harness", model: "m" });
+  const { turnId } = archive.beginTurn(later.id, { requestId: "later", model: "m", upstream: "u", userMessage: { role: "user", content: "go" } });
+  await chat.send("generate a file");
+  const [row] = archive.roundChanges(id);
+  const [request] = archive.turnBodies(id)[0].requestIds;
+  const card = async () => (await (await app.api("/api/runs/" + request + "/changes?first=20")).json()).whole;
+  const paths = (whole) => [whole.files.map((f) => f.path), whole.during.map((f) => f.path)];
+  assert.deepEqual(paths(await card()), [["generated.txt"], []]);
+  const memory = app.app.memory;
+  const roundsOf = memory.roundsOf.bind(memory);
+  memory.roundsOf = (...args) => {
+    const read = roundsOf(...args);
+    memory.roundsOf = roundsOf;
+    archive.addRoundChange(turnId, { ...row, command: false, own: ["generated.txt"] });
+    archive.deleteChain(later.id);
+    return read;
+  };
+  const applied = await app.api(chat.api + "/rewind", { method: "POST", body: { turn: 1, what: "files" } });
+  assert.equal(applied.status, 409, await applied.clone().text());
+  assert.deepEqual(paths(await card()), [[], ["generated.txt"]]);
+  const plan = await (await app.api(chat.api + "/rewind?turn=1")).json();
+  assert.deepEqual([plan.files, plan.left.map((f) => f.path)], [[], ["generated.txt"]]);
+  assert.equal(readFileSync(join(root, "generated.txt"), "utf8"), "kept");
+}));
+
+for (const during of [false, true]) test("archiving a writer " + (during ? "during" : "after") + " a command never gives another chat its files", () => wireChat({
+  answer: (b) => JSON.stringify(b.messages.at(-1)).includes("make a note")
+    ? signed(b, use("w", "write", { path: "writer.txt", content: "other chat\n" }))
+    : signed(b, text()),
+}, async (chat) => {
+  run(chat.root, ["init", "-q", "-b", "main"]);
+  run(chat.root, ["add", "a.txt"]);
+  run(chat.root, ["commit", "-q", "-m", "init"]);
+  /** @param {string} path @param {any} [body] */
+  const api = async (path, body = undefined, method = body ? "POST" : "GET") => {
+    const r = await chat.app.api(path, { method, body });
+    assert.equal(r.status, 200, r.ok ? undefined : await r.text());
+    return r.json();
+  };
+  const { id, archive, app } = chat;
+  await chat.send("check the build");
+  const [{ id: turnId }] = archive.getTurns(id);
+  const tree = createTurnTree({ root: chat.root, memory: app.app.memory, chainId: id, turnId, turnNo: 1 });
+  if (during) await tree.begin();
+  const writer = await api("/api/sessions", { cwd: chat.root, model: "agent/brain-model", preset: "plain", settings: { loop: { permissions: "auto" } } });
+  const where = "/api/sessions/" + writer.id;
+  const closeWriter = () => api(where + "/settings", { patch: { display: { archived: true } } }, "PATCH");
+  if (!during) await tree.begin();
+  await api(where + "/turns", { content: "make a note", stream: false });
+  if (during) await closeWriter();
+  const { rows } = await tree.take(1, { command: true });
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].own, []);
+  assert.equal(rows[0].commandAlone, undefined);
+  const changes = "/api/memory/sessions/" + id + "/changes?turn=1";
+  const preview = "/api/sessions/" + id + "/rewind?turn=1";
+  const paths = (files) => files.map((f) => f.path);
+  const before = await api(changes);
+  assert.deepEqual([paths(before.files), paths(before.during)], [[], ["writer.txt"]]);
+  if (!during) await closeWriter();
+  assert.ok(app.app.memory.placesAlone(id, [rows[0].place]).has(rows[0].place));
+  await chat.restart();
+  const after = await api(changes);
+  const plan = await api(preview);
+  const apply = await chat.app.api("/api/sessions/" + id + "/rewind", { method: "POST", body: { turn: 1, what: "files" } });
+  assert.deepEqual({
+    files: paths(after.files), during: paths(after.during), restoring: paths(plan.files), left: paths(plan.left),
+    status: apply.status, kept: existsSync(join(chat.root, "writer.txt")),
+  }, { files: [], during: ["writer.txt"], restoring: [], left: ["writer.txt"], status: 409, kept: true });
+  assert.equal(readFileSync(join(chat.root, "writer.txt"), "utf8"), "other chat\n");
+}));
+
+describe("protect work in a shared repository", () => {
+  /** @param {(o: { root: string, rounds: any[], file: string }) => Promise<void>} check */
+  const replay = async (check) => {
+    const root = mkdtempSync(join(tmpdir(), "filament-rewind-share-"));
+    try {
+      run(root, ["init", "-q", "-b", "main"]);
+      const file = join(root, "first.txt");
+      writeFileSync(file, "original\n");
+      run(root, ["add", "."]);
+      run(root, ["commit", "-q", "-m", "init"]);
+      /** @type {any[]} */
+      const rounds = [];
+      const tree = createTurnTree({ root, memory: { recordRoundChange: (_, r) => rounds.push(r) }, chainId: "first", turnId: 1, turnNo: 1 });
+      await tree.begin();
+      writeFileSync(file, "first\n");
+      await tree.take(1, { own: [file] });
+      assert.equal(rounds.length, 1);
+      await check({ root, rounds, file });
+    } finally {
+      await removeDirs(root);
+    }
+  };
+
+  test("a coding agent's second turn does not hide an edit between turns", () => replay(async ({ rounds, root, file }) => {
+    writeFileSync(file, "other chat\n");
+    const gap = await snapshotTree(root, { name: "gap" });
+    writeFileSync(file, "other chat\nmy edit\n");
+    const last = await snapshotTree(root, { name: "again" });
+    assert.ok(gap.ok && last.ok);
+    const plan = await planFiles([{ ...rounds[0], turn: 1 }, { ...rounds[0], turn: 2, before: gap.at, after: last.at, base: "last" }]);
+    assert.deepEqual([plan.files, plan.left.map((f) => f.path)], [[], ["first.txt"]]);
+  }));
+
+  test("a shared path inside a single step is kept and an unrelated nested repository does not block Undo", () => replay(async ({ rounds, root, file }) => {
+    const shared = await planFiles([{ ...rounds[0], shared: ["first.txt"] }]);
+    assert.deepEqual([shared.files, shared.left.map((f) => f.path)], [[], ["first.txt"]]);
+    const nested = join(root, "nested");
+    mkdirSync(nested);
+    run(nested, ["init", "-q"]);
+    const back = await putBack(await planFiles(rounds), { name: "nested/before" });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    assert.equal(readFileSync(file, "utf8"), "original\n");
+    assert.equal(existsSync(join(nested, ".git")), true);
+  }));
+
+  // (fails before: yes — the review of ea5e73420: the test above put back no file in what the folder's snapshot leaves
+  // out, and a rewind with no stage never read what it left out before then)
+  test("a rewind whose file lies in a nested repository the folder's snapshot leaves out is refused, nothing moved", () => replay(async ({ rounds, root }) => {
+    const nested = join(root, "nested");
+    mkdirSync(nested);
+    run(nested, ["init", "-q"]);
+    writeFileSync(join(nested, "x.txt"), "the nested repository's\n");
+    const plan = { files: [{ place: rounds[0].place, path: "nested/x.txt", oldPath: null, from: rounds[0].before, kind: /** @type {const} */ ("changed"), paths: ["nested/x.txt"], expected: [undefined] }], left: [], outside: [], cannot: [], errors: [] };
+    const back = await putBack(plan, { name: "nested/left-out" });
+    assert.deepEqual(back, { ok: false, error: "The snapshot left out files in " + rounds[0].place });
+    assert.equal(readFileSync(join(nested, "x.txt"), "utf8"), "the nested repository's\n");
+  }));
+
+  test("an old command with no proof of isolation stays separate in an empty chat list", () => replay(async ({ rounds }) => {
+    const plan = await planFiles([{ ...rounds[0], own: [], command: true }], { alone: new Set([rounds[0].place]) });
+    assert.deepEqual([plan.files.length, plan.left.map((f) => f.path)], [0, ["first.txt"]]);
+  }));
+
+  test("a later command snapshot cannot hide another writer's edit to a named file", () => replay(async ({ rounds, root, file }) => {
+    writeFileSync(file, "later\n");
+    writeFileSync(join(root, "another.txt"), "new\n");
+    const snap = await snapshotTree(root, { name: "later" });
+    assert.ok(snap.ok);
+    const after = { ...rounds[0], round: 2, before: rounds[0].after, after: snap.at, own: [], command: true };
+    const plan = await planFiles([...rounds, after]);
+    assert.deepEqual([plan.files.length, plan.left.map((f) => f.path).sort()], [0, ["another.txt", "first.txt"]]);
+  }));
+
+  for (const command of [true, false]) test("a different writer between two edits stays safe during " + (command ? "a command" : "an unrelated write"), () => replay(async ({ rounds, root, file }) => {
+    const first = rounds[0];
+    writeFileSync(file, "from another chat\n");
+    writeFileSync(join(root, "second.txt"), "mine\n");
+    const middle = await snapshotTree(root, { name: "middle" });
+    assert.ok(middle.ok);
+    writeFileSync(file, "from another chat\nand my update\n");
+    const last = await snapshotTree(root, { name: "last" });
+    assert.ok(last.ok);
+    const plan = await planFiles([
+      first,
+      { ...first, round: 2, before: first.after, after: middle.at, own: ["second.txt"], command },
+      { ...first, round: 3, before: middle.at, after: last.at },
+    ]);
+    assert.deepEqual([plan.files.map((f) => f.path), plan.left.map((f) => f.path)], [["second.txt"], ["first.txt"]]);
+    const back = await putBack(plan, { name: "guard/middle" });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    assert.equal(readFileSync(file, "utf8"), "from another chat\nand my update\n");
+    assert.equal(existsSync(join(root, "second.txt")), false);
+  }));
+
+  test("an edit between the plan and the backup cancels the rewind", () => replay(async ({ rounds, file }) => {
+    const plan = await planFiles(rounds);
+    assert.equal(plan.files.length, 1);
+    writeFileSync(file, "later\n");
+    const done = await putBack(plan, { name: "check/before" });
+    assert.equal(done.ok, false);
+    assert.equal(readFileSync(file, "utf8"), "later\n");
+  }));
+
+  test("Undo after a rewind refuses to overwrite a newer edit", () => replay(async ({ rounds, file }) => {
+    const done = await putBack(await planFiles(rounds), { name: "undo/before" });
+    assert.ok(done.ok, !done.ok ? done.error : "");
+    assert.equal(readFileSync(file, "utf8"), "original\n");
+    writeFileSync(file, "later\n");
+    const undo = await putForward(done.spots, done.places);
+    assert.equal(undo.ok, false);
+    assert.equal(readFileSync(file, "utf8"), "later\n");
+  }));
+});
 
 describe("rewind in place, against a real Filament", () => {
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
@@ -241,7 +438,7 @@ describe("a coding agent's chat", () => {
     mkdirSync(projDir);
     shim = await startApp({
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "ag", name: "ag", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "ag", name: "ag", type: "acp", acp: { command: process.versions.electron ? "node" : process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "ag/*", upstream: "ag", upstreamModel: "{1}", enabled: true }];
       },
     });

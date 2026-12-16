@@ -36,11 +36,17 @@ const BEGIN_TIMEOUT_MS = 30_000;
  *   its snapshot then ran past its time: `timedOut`)
  * @typedef {Record<string, { from: string | null, base: RoundChange["base"], hands: Record<string, { paths: string[], command: boolean }> }>} Waiting
  *   what rounds whose snapshot of a place failed wrote there, by place, as a pause parks it (`missed`)
- * @typedef {{ begin: (leash?: Leash) => Promise<void>, before: (round: number, o?: { paths?: string[], command?: boolean } & Leash) => Promise<void>, take: (round: number, o?: { own?: string[], command?: boolean, writes?: Writes[] } & Leash) => Promise<Taken>, next: () => Record<string, string>, waiting: () => Waiting | null }} TurnTree
+ * @typedef {Record<string, string | { at: string, taken?: number }>} Parked
+ *   where each place stood as a pause parks it, by place, and when that snapshot was taken (the rounds' clock): a round
+ *   the answer goes on with begins there; a bare commit is a pause parked before its time was kept
+ * @typedef {{ begin: (leash?: Leash) => Promise<void>, before: (round: number, o?: { paths?: string[], command?: boolean } & Leash) => Promise<void>, take: (round: number, o?: { own?: string[], command?: boolean, writes?: Writes[] } & Leash) => Promise<Taken>, next: () => Record<string, { at: string, taken?: number }>, waiting: () => Waiting | null }} TurnTree
  */
 
-/** A place's key in a ref's name: worktrees of one repository share their refs, so each place's snapshots are apart. @param {string} place */
-const placeKey = (place) => createHash("sha1").update(place.toLowerCase()).digest("hex").slice(0, 8);
+/**
+ * A place's key in a ref's name: worktrees of one repository share their refs, so each place's snapshots are apart. Its
+ * case is folded where the system's paths ignore it (Windows), as the archive's places are. @param {string} place
+ */
+export const placeKey = (place) => createHash("sha1").update(process.platform === "win32" ? place.toLowerCase() : place).digest("hex").slice(0, 8);
 
 /**
  * A path inside a place, as git names it there; null when the place does not hold it.
@@ -52,15 +58,18 @@ const within = (place, path) => {
 };
 
 /**
- * @param {{ memory: any, chainId: string, turnId: number, turnNo: number, root: string, from?: Record<string, string> | null, waiting?: Waiting | null }} o
+ * @param {{ memory: any, chainId: string, turnId: number, turnNo: number, root: string, perRound?: boolean, from?: Parked | null, waiting?: Waiting | null }} o
  *   `turnId`: the archive row the records go under; `turnNo`: the chain's turn number, which names the refs; `root`:
  *   the chat's folder; `from`: where each place stood when a paused turn parked, and `waiting` what its failed
  *   snapshots left to name — the turn that answers the pause continues there
  * @returns {TurnTree}
  */
-export function createTurnTree({ memory, chainId, turnId, turnNo, root, from = null, waiting = null }) {
+export function createTurnTree({ memory, chainId, turnId, turnNo, root, perRound = false, from = null, waiting = null }) {
+  const parked = Object.entries(from && typeof from === "object" ? from : {})
+    .map(([place, p]) => /** @type {const} */ ([place, typeof p === "string" ? { at: p } : p]))
+    .filter(([, p]) => typeof p?.at === "string" && p.at);
   /** The newest snapshot this turn has of each place. @type {Map<string, string>} */
-  const last = new Map(from && typeof from === "object" ? Object.entries(from).filter(([, c]) => typeof c === "string" && c) : []);
+  const last = new Map(parked.map(([place, p]) => [place, p.at]));
   /** The places whose snapshot ran past its time this turn, with why: tried no more, as each try would wait as long. @type {Map<string, string>} */
   const broken = new Map();
   /**
@@ -92,10 +101,16 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, from = n
   const unsaid = [];
   /** What each path's place is, once asked. @type {Map<string, Promise<{ place: string | null, outside: boolean, error: string }>>} */
   const places = new Map();
+  const clock = () => memory.archive?.roundsNow?.() ?? Date.now();
+  const since = clock();
+  /** When this turn's tree last took each of its snapshots: a round's window, from which another chat's writes overlap it. @type {Map<string, number>} */
+  const takenAt = new Map(parked.filter(([, p]) => Number.isFinite(p.taken)).map(([, p]) => [p.at, Number(p.taken)]));
+  /** Places with an initial snapshot and no other chat at the start. @type {Set<string>} */
+  const solo = new Set();
   /**
    * The open round's starting snapshots, by place (`before`): each taken once, by whichever hand asks first — the
    * sub-agents of one round start together, and a later one's snapshot would hold what an earlier one wrote.
-   * @type {{ round: number, at: Map<string, Promise<string | null>> }}
+   * @type {{ round: number, solo?: Set<string>, at: Map<string, Promise<string | null>> }}
    */
   let held = { round: 0, at: new Map() };
   /** The snapshots one after another: two git runs on one repository at once are never asked for. */
@@ -164,6 +179,7 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, from = n
   const snap = async (place, { name, message, keep, leave = true, from: parent, timeoutMs, signal = null }) => {
     if (broken.has(place)) return null;
     const f = await folder();
+    const asked = clock();
     const s = await snapshotTree(place, { name: place === f ? name : `${name}-in-${placeKey(place)}`, previous: parent === undefined ? lastOf(place) : parent, message, keep, signal, ...(timeoutMs ? { timeoutMs } : {}) });
     if (copies) {
       if (!s.ok || !s.at || !s.head || s.left?.length) incomplete.add(place);
@@ -176,16 +192,23 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, from = n
       if (s.timedOut && leave) broken.set(place, s.error || "unknown");
       return s;
     }
-    if (s.at) last.set(place, s.at);
+    if (s.at) {
+      last.set(place, s.at);
+      // The newest time it was taken: a round that finds the tree as an earlier snapshot left it begins at its own.
+      takenAt.set(s.at, asked);
+    }
     return s;
   };
 
   return {
     /** The folder and each followed place as the turn begins, where they differ from where the chain left them. */
     async begin({ timeoutMs = BEGIN_TIMEOUT_MS, signal = null } = {}) {
-      for (const place of await followed()) {
+      const targets = await followed();
+      const alone = perRound ? null : memory.placesAlone?.(chainId, targets);
+      for (const place of targets) {
         const s = await snap(place, { name: refName("start"), message: `Filament: the working tree as session ${chainId}'s turn ${turnNo} began`, keep: !!copies, leave: false, timeoutMs, signal });
         // One the request's end abandoned is the stop's to say.
+        if (s?.ok && s.at && alone?.has(place)) solo.add(place);
         if (s && !s.ok && !signal?.aborted) unsaid.push({ place, error: s.error || "unknown", ...(s.timedOut ? { timedOut: true } : {}) });
       }
       rememberSet();
@@ -199,6 +222,8 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, from = n
       const open = held.at;
       /** @type {string[]} */
       const targets = command ? await followed() : [];
+      // The native loop can check when it has a command, even after a pause.
+      if (command && !held.solo) held.solo = memory.placesAlone?.(chainId, targets) || new Set();
       for (const path of paths) {
         const p = await placeOfPath(path);
         if (p.place) targets.push(p.place);
@@ -231,6 +256,7 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, from = n
       /** @type {Taken} */
       const out = { rows: [], snapshots: [], errors: unsaid.splice(0) };
       const f = await folder();
+      const beforeCommand = held.round === round ? held.solo : null;
       const open = held.round === round ? held.at : new Map();
       held = { round: 0, at: new Map() };
       /** The round's starting snapshot of each place that has one. @type {Map<string, string>} */
@@ -307,21 +333,27 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, from = n
           here.set(hand.agent, { paths: [...had.paths, ...(named.get(place)?.get(hand.agent) || [])], command: had.command || hand.command });
         }
         for (const [agent, had] of m?.hands || []) if (!here.has(agent)) here.set(agent, had);
+        const beganAlone = beforeCommand ? at.has(place) && beforeCommand.has(place) : solo.has(place);
+        const single = !m && beganAlone && [...here.values()].filter((h) => h.command).length === 1;
+        // Alone since the round's own window began, as its record says it: the tree's start where none is known.
+        const commandAlone = single && memory.placesAlone?.(chainId, [place], (before && takenAt.get(before)) ?? since)?.has(place);
         for (const [agent, { paths, command: ran }] of here) {
           if (!paths.length && !ran) continue;
-          out.rows.push({ place, round, agent, before, after, base, own: [...new Set(paths)], command: ran });
+          out.rows.push({ place, round, agent, before, after, base, own: [...new Set(paths)], command: ran, ...(ran && commandAlone && { commandAlone: true }) });
         }
       }
       for (const [agent, paths] of named.get("") || [])
         out.rows.push({ place: "", round, agent, before: null, after: null, base: "none", own: [...new Set(paths)], command: false });
       for (const row of out.rows) {
-        if (memory.recordRoundChange?.(turnId, row) == null) missingRound = true;
+        const window = row.before ? takenAt.get(row.before) : undefined;
+        if (memory.recordRoundChange?.(turnId, window === undefined ? row : { ...row, since: window }) == null) missingRound = true;
+        else row.turn = turnNo;
       }
       rememberSet();
       return out;
     },
-    /** Where each place stands as the turn goes on: a pause parks it, and the turn that answers continues there. */
-    next: () => Object.fromEntries(last),
+    /** Where each place stands as the turn goes on, and since when: a pause parks it, and the turn that answers continues there. */
+    next: () => Object.fromEntries([...last].map(([place, at]) => [place, takenAt.has(at) ? { at, taken: takenAt.get(at) } : { at }])),
     /** What failed snapshots left to name, as a pause parks it (`Waiting`); null where nothing waits. */
     waiting: () =>
       missed.size

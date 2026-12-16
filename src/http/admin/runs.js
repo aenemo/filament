@@ -45,7 +45,7 @@ export const RUN_FIRST_MOST = 1000;
  */
 function rowsDigest(rows) {
   const digest = createHash("sha1");
-  for (const x of rows) digest.update(`${JSON.stringify([x.place, x.round, x.agent, x.before, x.after, x.base, x.command, x.own])}\n`);
+  for (const x of rows) digest.update(`${JSON.stringify([x.place, x.round, x.agent, x.before, x.after, x.base, x.command, x.commandAlone, x.shared, x.own])}\n`);
   return digest.digest("hex");
 }
 
@@ -166,7 +166,7 @@ export function runRoutes(a) {
         /** @type {import("../../core/types.js").RoundChange[]} */
         const rows = page.events
           .filter((e) => e.type === "snapshot" && typeof e.place === "string")
-          .map((e) => ({ place: String(e.place), round: Number(e.round) || 0, agent: String(e.agent || ""), before: e.before || null, after: e.after || null, base: e.base, own: Array.isArray(e.own) ? e.own.map(String) : [], command: !!e.command }));
+          .map((e) => ({ place: String(e.place), round: Number(e.round) || 0, agent: String(e.agent || ""), before: e.before || null, after: e.after || null, base: e.base, own: Array.isArray(e.own) ? e.own.map(String) : [], command: !!e.command, ...(Number.isInteger(e.turn) && e.turn > 0 && { turn: e.turn }) }));
         const root = page.run?.meta?.root ? String(page.run.meta.root) : null;
         const none = (/** @type {string} */ note) => sendJson(r.res, 200, { runId: id, root, rounds: [], totals: { files: 0, added: 0, removed: 0 }, whole: null, note });
         if (!rows.length) return none(page.gap ? "the run's early events are no longer available, so its rounds cannot be listed" : "this run recorded no change of its own (no writing round, or agentLoop.treeSnapshots off)");
@@ -183,6 +183,20 @@ export function runRoutes(a) {
         const withRounds = one || !!named || q.get("rounds") === "1";
         // The places only the run's chat works in, where what its commands changed is its own (GW-D57).
         const chain = page.run?.meta?.chain;
+        // Snapshot events do not change when a second writer records later. Recheck their
+        // saved claims before using either the memory or disk cache.
+        if (!one && chain && memory?.archive) {
+          const keyOf = (row) => JSON.stringify([row.turn, row.round, row.agent, row.place, row.after]);
+          const claims = new Map();
+          for (const turn of new Set(rows.map((row) => row.turn).filter(Boolean))) {
+            for (const row of memory.archive.roundChanges(String(chain), { turn })) claims.set(keyOf(row), row);
+          }
+          for (const row of rows) {
+            const claim = claims.get(keyOf(row));
+            if (claim?.commandAlone) row.commandAlone = true;
+            if (claim?.shared) row.shared = claim.shared;
+          }
+        }
         const alone = !one && chain && memory?.placesAlone ? memory.placesAlone(String(chain), rows.map((x) => x.place)) : null;
         // Each place looked at off the server's thread, a moment at most: one on a share that does not answer is in the
         // basis apart, so an answer read while it did not is not served once it does.
@@ -194,7 +208,7 @@ export function runRoutes(a) {
         // (the slowness of 11-02: each round that landed threw every card's answer away, each asked of git again).
         const ownRows = one ? picked.map((x) => [x.place, x.agent, x.before, x.after, x.base, x.own.join("\0"), x.command].join("\0")).join("\n") : "";
         const key = one ? `${id}\nround` : id;
-        const basis = one ? gone : [rows.length, rows.at(-1)?.after || "", gone, [...(alone || [])].sort().join("|")].join("\n");
+        const basis = one ? gone : [rowsDigest(rows), gone, [...(alone || [])].sort().join("|")].join("\n");
         const query = [one ? round : "", where ? `${where.place}\n${where.path}` : "", patch, withRounds, ownRows].join("\n");
         const walk = async () => {
           /** @type {any[] | null} */
@@ -220,7 +234,7 @@ export function runRoutes(a) {
         // on disk where the walk was slow: read there before any walk, the run's folder read anew.
         if (Number.isInteger(first) && first > 0 && first <= RUN_FIRST_MOST && !one && !patch && !withRounds) {
           const out = await changeFirsts.get(id, basis, String(first), async () => {
-            const onDisk = [rowsDigest(rows), gone, [...(alone || [])].sort().join("|"), a.VERSION ?? "", WALK_VERSION].join("\n");
+            const onDisk = [basis, a.VERSION ?? "", WALK_VERSION].join("\n");
             const had = disk ? await disk.get(id, id, onDisk, String(first)) : null;
             if (Array.isArray(had?.whole?.files) && Array.isArray(had?.whole?.errors)) return { ...had, folder: root ? (await placeOf(root)).place : null };
             const answer = await changeAnswers.get(key, basis, query, walk, keep);
