@@ -38,7 +38,7 @@ export function personBlocksOf(t) {
  *   overLine: boolean, needsCompaction: boolean, thinking: number | null,
  *   window: number, usable: number, notes: string[] }} ComposeReport
  * @typedef {{ at: number, turnId: number, n: number, opening?: any, said?: any }} Opening
- * @typedef {{ body: any, report: ComposeReport, places: number[], openings: Opening[], shownResults?: Set<any>, hiddenThinking?: Map<number, number> }} Composition
+ * @typedef {{ body: any, report: ComposeReport, places: number[], openings: Opening[], shownResults?: Set<any>, hiddenThinking?: Map<number, { count: number, first: number }> }} Composition
  *   `places`: the turn each of the body's messages ahead of the new one is from, in their order.
  */
 
@@ -283,8 +283,9 @@ export async function compose(args) {
       for (let j = from; j < to; j++) {
         const m = r.messages[j];
         if (original && m.role === "assistant") {
-          const hidden = original[j]?.content?.filter?.(boundThought).length;
-          if (hidden) hiddenThinking.set(headMsgs.length + history.length, hidden);
+          const content = original[j]?.content;
+          const count = content?.filter?.(boundThought).length;
+          if (count) hiddenThinking.set(headMsgs.length + history.length, { count, first: content.findIndex(boundThought) });
         }
         if (!j && m.role === "user" && !t.meta?.refused) openings.push({ at: headMsgs.length + history.length, turnId: t.turnId, n: t.n, opening: t.meta?.opening, said: t.meta?.said });
         // A fold joins the report blocks with the person's words. Read their boundary on the original message.

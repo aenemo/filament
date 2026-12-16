@@ -325,7 +325,7 @@ function translatedOmissions(was, now, messages, restoredAt, sentIndex) {
 
 // Carry an omission only as long as the accepted request still has its message.
 // A refusal also guards the same user request through a replacement of its reply.
-function omissions(was, now, removed, { sentIndex, original, carried }) {
+function omissions(was, now, removed, { sentIndex, original, carried }, hiddenThinking) {
   const translated = now.wire !== "anthropic";
   const saved = carried || new Map();
   let off;
@@ -351,6 +351,16 @@ function omissions(was, now, removed, { sentIndex, original, carried }) {
         }
       }
     }
+    // A tool reply can survive Stop or failure without appearing in a subsequent accepted request.
+    const at = was.messages.length;
+    if (hiddenThinking && !was.inherited && was.head === now.head && now.scope && !now.scope.keep && at < now.scope.sentUser) {
+      const from = original(at);
+      const hidden = hiddenThinking.get(from);
+      if (hidden && sentIndex(from) === at && now.messages[at]?.some(b => kindOf(b) === "tool_use")) {
+        off ??= { event: "thinking off", removed: 0, from, changed: "messages." + at + ".content." + hidden.first };
+        off.removed += hidden.count;
+      }
+    }
   }
   for (const [i, entry] of removed) {
     // A translation can merge or discard messages. Its omitted keys belong to the loop draft.
@@ -370,7 +380,7 @@ function omissions(was, now, removed, { sentIndex, original, carried }) {
 
 /**
  * A turn's own model requests only. Forks, summaries and workers cannot replace a chat's last accepted request.
- * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean | { previous?: any, expected: boolean, keep: (accepted: any) => void }, alongside?: boolean, scope?: any, expected?: boolean, positions?: number[][], shownResults?: Set<any>, hiddenThinking?: Map<number, number>, folded?: (i: number) => boolean }} options
+ * @param {{ archive?: any, chain?: string | null, window?: string, parent: any, worker?: boolean | { previous?: any, expected: boolean, keep: (accepted: any) => void }, alongside?: boolean, scope?: any, expected?: boolean, positions?: number[][], shownResults?: Set<any>, hiddenThinking?: Map<number, { count: number, first: number }>, folded?: (i: number) => boolean }} options
  */
 export function requestHistory({ archive, chain, window = "harness", parent, worker = false, alongside = false, scope = null, expected = false, positions = [], shownResults, hiddenThinking, folded }) {
   /** @type {any} */
@@ -688,7 +698,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       pending.commit?.();
       // A reopened line can extend past its inherited request with reasoning already removed by composition.
       if (previous?.inherited && hiddenThinking && pending.now.scope && pending.now.wire === "anthropic") {
-        for (const [from, count] of hiddenThinking) {
+        for (const [from, { count }] of hiddenThinking) {
           const at = pending.sentIndex(from);
           if (at < previous.messages.length || !pending.now.messages[at] || at >= pending.now.scope.sentUser) continue;
           const row = rewrites.get("fork") || { event: "fork", from, removed: 0 };
@@ -704,7 +714,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         if (first) rewrites.set(split.event, { event: split.event, removed: previous.messages[split.at].filter(reasoning).length,
           changed: first.at, from: pending.original(split.at) });
       }
-      const off = omissions(previous, pending.now, removed, pending);
+      const off = omissions(previous, pending.now, removed, pending, hiddenThinking);
       if (off) rewrites.set(off.event, off);
       removed.clear();
       previous = pending.now;

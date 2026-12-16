@@ -61,6 +61,37 @@ test("the last accepted request covers its answer after " + edge + (effort ? " w
   }
 }));
 
+for (const edge of ["tool-start", "tool-end", "failure"]) for (const reads of [1, 2])
+test("the setting counts hidden tool reasoning once after " + edge + " at read " + reads, () => wireChat({
+  strict: true, settings: { model: { thinking: { keepInHistory: false } } },
+  answer(body, n) {
+    if (n === 1 && edge === "failure") return reply([text("Checking"), { type: "redacted_thinking", data: "sealed" }, use("read1")], "tool_use");
+    if (n <= reads) return signed(body, use("read" + n));
+    if (edge === "failure" && n === reads + 1)
+      return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not continue" } } };
+    return signed(body, text());
+  },
+}, async chat => {
+  const { events, runs } = chat.app.app;
+  let stopped = false;
+  const off = events.subscribe("*", (e, { topic }) => {
+    if (edge !== "failure" && e.type === edge && e.id === "read" + reads && topic.startsWith("run:"))
+      stopped = runs.steer(topic.slice(4), { kind: "stop" }).ok;
+  });
+  try {
+    const r = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: "read" } });
+    assert.equal(r.status, edge === "failure" ? 502 : 200);
+    assert.equal(stopped, edge !== "failure");
+  } finally { off(); }
+  await chat.restart();
+  const sent = await chat.send("continue");
+  assert.deepEqual(thoughts(sent), []);
+  assert.ok(!sent.messages.some(m => m.content?.some?.(b => b.type === "redacted_thinking")));
+  assert.equal(sent.messages.filter(m => m.content?.some?.(b => b.type === "tool_use")).length, reads);
+  await chat.send("one more turn");
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [["thinking off", reads, edge === "failure" ? "messages.1.content.1" : "messages.1.content.0"]]);
+}));
+
 for (const model of ["brain-model", "claude-sonnet-5-5", "claude-fable-5-2"])
 test("operator rules explain only the changes they make on " + model, () => wireChat({
   model, strict: true,
