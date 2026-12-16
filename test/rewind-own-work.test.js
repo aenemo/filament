@@ -516,6 +516,56 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual(back.places.map((p) => kept.includes(p.pre)), [true, true]);
   });
 
+  // (fails before: yes — the review of group A, the reviewer's second unconfirmed finding: a rewind that stopped after a
+  // place's snapshot from before was kept left that snapshot's ref behind, though nothing had moved)
+  test("a rewind stopped at its second place moves nothing and leaves no snapshot of its own behind", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const other = `${root}-worktree`;
+    made.push(other);
+    git(root, ["worktree", "add", "-q", "--detach", other]);
+    const [here, there] = [join(root, "a.txt"), join(other, "a.txt")];
+    const { id, tree } = chatTurn(root, "second-place-changed");
+    await tree.begin();
+    await tree.before(1, { paths: [here, there] });
+    writeFileSync(here, "here\n");
+    writeFileSync(there, "there\n");
+    await tree.take(1, { own: [here, there] });
+    const plan = await planOf(id);
+    assert.equal(new Set(plan.files.map((/** @type {any} */ f) => f.place)).size, 2);
+    const last = /** @type {any} */ (plan.files.at(-1));
+    writeFileSync(join(last.place, last.path), "newer\n");
+    const r = await putBack(plan, { name: `${id}/rewind-second` });
+    assert.match(r.ok ? "" : r.error, /changed after the preview\. Nothing moved\.$/);
+    assert.equal(git(root, ["for-each-ref", `refs/filament/snapshots/${id}/rewind-*`]), "");
+  });
+
+  // (fails before: yes — the same finding: a rewind whose first write failed kept its snapshot from before)
+  test("a rewind whose first write fails moves nothing and leaves no snapshot of its own behind", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const a = join(root, "a.txt");
+    const { id, tree } = chatTurn(root, "first-write-fails");
+    await tree.begin();
+    writeFileSync(a, "changed\n");
+    await tree.take(1, { own: [a] });
+    const plan = await planOf(id);
+    const write = fs.writeFileSync;
+    /** @type {any} */ (fs).writeFileSync = (/** @type {any[]} */ ...args) => {
+      if (String(args[0]) === a) throw Object.assign(new Error("the file is busy"), { code: "EBUSY" });
+      return /** @type {any} */ (write)(...args);
+    };
+    syncBuiltinESMExports();
+    /** @type {any} */
+    let failed;
+    try {
+      failed = await putBack(plan, { name: `${id}/rewind-busy` });
+    } finally {
+      /** @type {any} */ (fs).writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+    assert.equal(failed.error, "Nothing moved: a.txt could not be written (the file is busy)");
+    assert.equal(git(root, ["for-each-ref", `refs/filament/snapshots/${id}/rewind-*`]), "");
+  });
+
   // (fails before: yes — finding 11: a renamed file kept from the rewind was kept by its new name alone)
   test("a file the chat renamed and someone changed since is kept by both its names", async () => {
     const root = repo({ "a.txt": "original\n" });

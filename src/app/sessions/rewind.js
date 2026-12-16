@@ -16,6 +16,7 @@ import { gitMode, oneName, spelledOnDisk } from "../../files/plain-path.js";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ownChangesOf } from "../../adapters/git/changes.js";
+import { dropRefs } from "../../adapters/git/footprint.js";
 import { OWN_CONFIG, baseEnv, git, gitProgram, snapshotTree } from "../../adapters/git/snapshot.js";
 import { execFileOffThread } from "../../adapters/git/spawn-pool.js";
 import { linkInTheWay } from "../../adapters/git/worktree.js";
@@ -39,6 +40,7 @@ const PATHS_PER_CALL = 100;
  * @typedef {ReturnType<typeof import("../worktree-apply.js").stageRewind>["stage"]} Stage
  * @typedef {{ place: string, path: string, eol?: "crlf" | "lf" | null, after?: string | null, mode?: number | null }} Spot  a file a rewind wrote or removed, as git
  *   names it in its place; `eol`, the line endings it had before (`eolOf`)
+ * @typedef {{ repo: string, ref: string, commit: string }} Kept  a place's snapshot from before a rewind, under its ref
  */
 
 /**
@@ -402,10 +404,20 @@ async function holdsAsTheyStand(place, s, here, whole) {
 }
 
 /**
+ * Let go of the snapshots a rewind kept before it wrote (`putBack`'s `kept`), once it ended with nothing moved. A ref
+ * moved since stays.
+ * @param {readonly Kept[]} kept
+ */
+export async function letGo(kept) {
+  for (const k of kept) await dropRefs(k.repo, [k]);
+}
+
+/**
  * Put a plan's files back: each place snapshotted first under its own ref (`ref`, a name under the snapshots' prefix:
- * what Undo comes back to), then every file as it was.
+ * what Undo comes back to), then every file as it was. A rewind that ends with nothing moved keeps none of them; one
+ * that leaves files as it wrote them keeps them, to check those against.
  * @param {FilesPlan} plan @param {{ name: string, stage?: Stage, current?: () => boolean }} o
- * @returns {Promise<{ ok: true, places: { place: string, pre: string }[], spots: Spot[] } | { ok: false, error: string }>}
+ * @returns {Promise<{ ok: true, places: { place: string, pre: string }[], spots: Spot[], kept: Kept[] } | { ok: false, error: string }>}
  */
 export async function putBack(plan, { name, stage, current }) {
   const spots = plan.files.flatMap((f) => f.paths.map((path, i) => ({ place: f.place, path, commit: f.from, expected: f.expected[i] })));
@@ -418,21 +430,26 @@ export async function putBack(plan, { name, stage, current }) {
   }
   /** @type {Map<string, string>} */
   const pre = new Map();
+  /** @type {Kept[]} */
+  const kept = [];
+  /** @param {string} error */
+  const none = async (error) => (await letGo(kept), { ok: /** @type {const} */ (false), error });
   const places = new Set(plan.files.map((f) => f.place));
   for (const place of places) {
     // Worktrees of one repository share its refs: each place's snapshot under a name of its own.
     const s = await snapshotTree(place, { name: places.size > 1 ? `${name}-in-${placeKey(place)}` : name, message: "Filament: the files as they stood before a rewind", keep: true });
-    if (!s.ok || !s.at) return { ok: false, error: `Nothing moved: the folder ${place} could not be snapshotted first (${s.error || "unknown"})` };
+    if (!s.ok || !s.at) return none(`Nothing moved: the folder ${place} could not be snapshotted first (${s.error || "unknown"})`);
+    if (s.ref && s.commit && s.repo) kept.push({ repo: s.repo, ref: s.ref, commit: s.commit });
     const here = spots.filter((x) => x.place === place);
     const held = await holdsAsTheyStand(place, s, here, !!stage);
-    if (!held.ok) return { ok: false, error: held.error };
+    if (!held.ok) return none(held.error);
     const moved = held.off || here.find((x) => !same(x.expected, held.entries.get(x.path)));
-    if (moved) return { ok: false, error: moved.path + " changed after the preview. Nothing moved." };
+    if (moved) return none(moved.path + " changed after the preview. Nothing moved.");
     pre.set(place, s.at);
   }
   const r = await putAs(spots, pre, stage, current);
-  if (!r.ok) return r;
-  return { ok: true, places: [...pre].map(([place, at]) => ({ place, pre: at })), spots: r.moved };
+  if (!r.ok) return r.moved?.length ? { ok: false, error: r.error } : none(r.error);
+  return { ok: true, places: [...pre].map(([place, at]) => ({ place, pre: at })), spots: r.moved, kept };
 }
 
 /**

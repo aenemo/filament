@@ -12,7 +12,7 @@ import { nameIn, CARRY_WORDS } from "../../core/context-words.js";
 import { codingAgentOf, agentModeOf, agentSessionOf, harnessRunsLoop, upstreamsOffProblem } from "../engine.js";
 import { COMPACTION_HEADER, EARLIER_TRY_HEADER, LINE_HEADER, SEEN_HEADER, STANDS_ON_HEADER, standsOn, standsOnHeader } from "../../adapters/agents/compactions.js";
 import { agentHeld, agentLine, agentSpent, agentWay, endedAtOf, hadSession, heldWords, namedWindow, ownShareOf, seedRoom, seenBy, startsFromOurs } from "./agent-line.js";
-import { REWIND_WAYS, planFiles, putBack, putForward, rewindNote, roundsFrom } from "./rewind.js";
+import { REWIND_WAYS, letGo, planFiles, putBack, putForward, rewindNote, roundsFrom } from "./rewind.js";
 import { resolveRange } from "../hunt-range.js";
 import { isRangeBlock } from "../../core/hunt-range.js";
 import { PAST_TEAM_WORDS } from "../../core/legacy-teams.js";
@@ -8373,8 +8373,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const plan = await rewindFiles(chain, n, turns);
     const blocked = what === "conversation" ? null : filesBlocked(chain, plan);
     if (blocked) throw refusal(409, blocked);
-    /** @type {{ places: { place: string, pre: string }[], spots: import("./rewind.js").Spot[] }} */
-    let moved = { places: [], spots: [] };
+    /** @type {{ places: { place: string, pre: string }[], spots: import("./rewind.js").Spot[], kept: import("./rewind.js").Kept[] }} */
+    let moved = { places: [], spots: [], kept: [] };
     if (what !== "conversation" && plan.files.length) {
       const r = await putBack(plan, { name: `${chain.id}/rewind-${n}-${now().toString(36)}`, stage: edit?.stage, current: plan.current });
       if (!r.ok) throw refusal(409, r.error);
@@ -8393,7 +8393,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       archive().mergeMeta(chain.id, { rewind: record, ...(takesAsking ? { paused: undefined } : {}) });
       return { line, record };
     };
-    const { line, record } = edit ? await edit.commit(recordRewind).catch(rewindFailed) : recordRewind();
+    /** A set's commit that failed and put its files back has moved nothing: the snapshots from before go with it. @param {any} e */
+    const notCommitted = async (e) => {
+      if (!e?.moved) await letGo(moved.kept);
+      return rewindFailed(e);
+    };
+    const { line, record } = edit ? await edit.commit(recordRewind).catch(notCommitted) : recordRewind();
     // The turn that asked went with its question: it is over, and what waited on its question goes.
     if (takesAsking) questionOver(chain.id, "rewound");
     const span = line ? (line.to !== n ? `turns ${n}–${line.to}` : `turn ${n}`) : null;

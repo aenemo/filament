@@ -1346,6 +1346,53 @@ test("set rewind restores both files and the conversation if recording it fails"
   assert.equal(archive.worktreeSets(chat.worktree.setId)[0].phase, "ready");
 });
 
+// (fails before: yes — the review of group A, the reviewer's second unconfirmed finding: a set's rewind whose commit
+// failed and put its files back kept each copy's snapshot from before, though nothing had moved)
+test("set rewind put back whole after its commit failed leaves no snapshot of its own behind", { skip: !hasGit }, async (t) => {
+  const { archive, shim, copies, path, chat, read } = await turnAcrossCopies(t);
+  const merge = archive.mergeMeta.bind(archive);
+  archive.mergeMeta = (id, patch) => {
+    if (patch.rewind) throw new Error("cannot record rewind");
+    return merge(id, patch);
+  };
+  const result = await shim.post(path, { turn: 1, what: "both" });
+  assert.equal(result.status, 409, await result.clone().text());
+  assert.deepEqual(read(), ["changed", "changed"]);
+  assert.deepEqual(copies.map((cwd) => git(cwd, "for-each-ref", `refs/filament/snapshots/${chat.id}/rewind-*`)), ["", ""]);
+});
+
+test("set rewind whose roll-back could not finish keeps each copy's snapshot from before, to check against", { skip: !hasGit }, async (t) => {
+  const { archive, shim, copies, path, chat } = await turnAcrossCopies(t);
+  const files = copies.map((cwd) => join(cwd, "version.txt"));
+  const write = fs.writeFileSync;
+  /** @type {string[]} */
+  const written = [];
+  // The second file's write fails after someone wrote the first again, so the roll-back leaves that one alone.
+  /** @type {any} */ (fs).writeFileSync = (/** @type {any[]} */ ...args) => {
+    const at = String(args[0]);
+    if (!files.includes(at)) return /** @type {any} */ (write)(...args);
+    if (written.length) {
+      write(written[0], "someone's");
+      throw Object.assign(new Error("the file is busy"), { code: "EBUSY" });
+    }
+    written.push(at);
+    return /** @type {any} */ (write)(...args);
+  };
+  syncBuiltinESMExports();
+  /** @type {any} */
+  let result;
+  try {
+    result = await shim.post(path, { turn: 1, what: "both" });
+  } finally {
+    /** @type {any} */ (fs).writeFileSync = write;
+    syncBuiltinESMExports();
+  }
+  assert.equal(result.status, 409, await result.clone().text());
+  assert.match((await result.json()).error, /could not be restored safely/);
+  assert.equal(archive.worktreeSets(chat.worktree.setId)[0].phase, "applying");
+  assert.deepEqual(copies.map((cwd) => git(cwd, "for-each-ref", `refs/filament/snapshots/${chat.id}/rewind-*`) !== ""), [true, true]);
+});
+
 test("set rewind refuses an ignored file that Undo could not recover", { skip: !hasGit }, async (t) => {
   const { shim, copies, path, read } = await turnAcrossCopies(t);
   git(copies[1], "rm", "--cached", "-q", "version.txt");
