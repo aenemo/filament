@@ -5,7 +5,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fs, { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -767,6 +767,35 @@ describe("Undo takes back the chat's own work", () => {
     const r = await putBack(plan, { name: `${id}/rewind-left-out` });
     assert.match(r.ok ? "" : r.error, /^The snapshot left out files in /);
     assert.equal(readFileSync(file, "utf8"), "new\n");
+  });
+
+  /** A repository whose folder dir holds a.txt and b.txt, beside c.txt. */
+  const withDir = () => {
+    const root = repo({ "c.txt": "original\n" });
+    mkdirSync(join(root, "dir"));
+    for (const f of ["a.txt", "b.txt"]) writeFileSync(join(root, "dir", f), "original\n");
+    git(root, ["add", "."]);
+    git(root, ["commit", "-q", "-m", "dir"]);
+    return root;
+  };
+
+  // (fails before: yes — found by the lead's owed test for A1 (M9): a path that was a folder in the snapshot read as a file
+  // where git was asked of it alone, so a rewind of a folder the chat replaced by a file stopped, reading it)
+  test("a file the chat removed with its folder, a file of the folder's name in its place, goes back", async () => {
+    const root = withDir();
+    const [dir, a, b] = [join(root, "dir"), join(root, "dir", "a.txt"), join(root, "dir", "b.txt")];
+    const { id, tree } = chatTurn(root, "folder-gone");
+    await tree.begin();
+    for (const f of [a, b]) unlinkSync(f);
+    rmdirSync(dir);
+    writeFileSync(dir, "a file\n");
+    await tree.take(1, { own: [a, b, dir] });
+    const plan = await planOf(id);
+    assert.deepEqual(lists(plan).files.sort(), ["dir", "dir/a.txt", "dir/b.txt"]);
+    const r = await putBack(plan, { name: `${id}/rewind-folder-gone` });
+    assert.ok(r.ok, !r.ok ? r.error : "");
+    // A file not on disk comes back with the endings a checkout gives it.
+    assert.deepEqual([a, b].map((f) => readFileSync(f, "utf8").replace(/\r\n/g, "\n")), ["original\n", "original\n"]);
   });
 
   // (fails before: no — a guard the review of group A's test table asked for: a plan read through to its writes, with a

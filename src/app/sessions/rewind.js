@@ -54,7 +54,8 @@ export const roundsFrom = (rounds, from) => rounds.filter((r) => Number(r.turn) 
 const firstLine = (s) => String(s || "").split(/\r?\n/)[0].slice(0, 200);
 
 /**
- * Each path's entry in a commit, where it has one (`commit` null: the empty tree, which has none).
+ * Each path's entry in a commit, where it has one (`commit` null: the empty tree, which has none). A path that is a
+ * folder there has none: git names it as a tree only where none of its files is asked with it.
  * @param {string} place @param {string | null} commit @param {readonly string[]} paths
  * @returns {Promise<{ ok: true, entries: Map<string, Entry> } | { ok: false, error: string }>}
  */
@@ -67,7 +68,7 @@ async function entriesAt(place, commit, paths) {
     if (r.code !== 0) return { ok: false, error: firstLine(r.err || r.error || `git ls-tree exited ${r.code}`) };
     for (const rec of r.out.split("\0")) {
       const m = /^(\d{6}) (\w+) ([0-9a-f]+)\t([\s\S]+)$/.exec(rec);
-      if (m) entries.set(m[4], { mode: m[1], type: m[2], sha: m[3] });
+      if (m && m[2] !== "tree") entries.set(m[4], { mode: m[1], type: m[2], sha: m[3] });
     }
   }
   return { ok: true, entries };
