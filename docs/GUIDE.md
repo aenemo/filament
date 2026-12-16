@@ -7995,15 +7995,19 @@ then pick it under *Chats* — and say what to ask: *ask @"Parser review" whethe
 letter with its `envelope` tool: a subject, the words, and whether it wants a reply. A cheap model can check something
 with a strong one this way, each in its own chat.
 
-- **It arrives as an envelope.** The other chat's agent sees one line — *envelope 3, sealed — from the chat "Cheap
-  model": Is 7 prime?* — and opens it when it chooses. Unlike another agent's result, a letter stays sealed while the
-  agent waits and as its turn ends: only the agent opens it. A chat at rest is woken for it: its turn opens with
-  Filament's line that a letter came, and the letter waits sealed in the list below it. One that comes while the chat
-  waits on your answer to a question is told at its next step once you answer. A chat that has never had a turn is
-  not woken: its agent finds the letter once you first write there, and the sender is told so.
+- **It arrives as an envelope.** While the other chat's agent works, it sees one line — *envelope 3, sealed — from the
+  chat "Cheap model": Is 7 prime?* — and opens it with its envelope tool. Unlike another agent's result, a letter stays
+  sealed while the agent waits: while it works, only the agent opens it. A chat never rests on an unread letter: one
+  that comes while it rests, or that its agent left sealed as its turn ended, wakes it, and the letter comes open in
+  that wake — its subject and words, then Filament's line to handle it now; several come open together. That holds
+  even if the agent was asked to pause; limits you set on what it may do still hold. After your Stop, the chat is woken
+  for it once your next message's turn ends. One that comes while the chat waits on your answer to a question is told
+  at its next step once you answer. One whose wake the model's provider refused stays sealed, listed at the next
+  turn's start, and wakes the chat no more. A chat that has never had a turn is not woken: its
+  agent finds the letter once you first write there, and the sender is told so.
 - **A reply goes back the same way.** A letter that asks for one ends with its id; the agent answers with the envelope
   tool (`answer` and the id), once, and the reply reaches your chat as a letter: sealed while your agent works, or
-  waking it. A reply asks for none.
+  open in the wake it brings. A reply asks for none.
 - **Whom it may write.** Only a chat you tagged in its own chat — in a message, or one you sent while it worked — or
   one that wrote to it; never a chat it found by itself, nor one tagged inside code you pasted. A watcher's woken
   agent may also write the chat that watcher may guide, while it is switched on and not paused (Watchers). Anything
@@ -8013,14 +8017,15 @@ with a strong one this way, each in its own chat.
 - Chats can keep exchanging letters while you're away. There is no limit on the number of letters between messages from you.
 - **In the chat**, the sender's call is a row — *Wrote a letter · Is 7 prime? · to “Good model”*, *Replied to a
   letter*, or *Letter not sent* — with Filament's answer behind it. The other chat's card says *Envelope 3 from the
-  chat “Cheap model”*, and its **Open** goes to that chat. A turn a sealed letter woke begins *Filament went on by
-  itself — a letter from another chat came*.
+  chat “Cheap model”*, and its **Open** goes to that chat. A turn a letter woke begins *Filament went on by itself — a
+  letter came* (*2 letters came* for several), and its card says *Opened when the chat woke*.
 - **Coding agents too**: Claude Code, Codex and Cursor write and answer letters through Filament's `envelope` over its
   MCP server. A chat whose agent has no `envelope` tool — a model that takes no tools, a coding agent Filament's
   tools do not reach — or one set to *Whole*, gets letters whole.
 - **Inside a chat, your agent and its sub-agents write each other.** A sub-agent your agent sent in the background,
   or one working a task of the task graph, writes the agent that launched it with `to: "lead"`: the letter comes
-  sealed — *Envelope 2 from “Config helper”* — and its **Open** goes to the sub-agent's thread. Your agent writes a
+  sealed — *Envelope 2 from “Config helper”* — and its **Open** goes to the sub-agent's thread; at rest, your agent is
+  woken with it open, as for another chat's letter. Your agent writes a
   sub-agent of its own that still runs by its id (`sa_…`): the sub-agent reads it whole at its next step, as it reads
   your messages, and its thread heads it *From the main agent*. Either may ask for a reply, which goes back the same
   way; one meant for a sub-agent that has already reported is refused, and your agent is told to follow it up with its
@@ -8155,8 +8160,8 @@ another machine of yours to run it on.
   and its hover card where it runs, that branch and its state. In Now, at work there it stands under Working with your
   chat, and asking there, the row of its chat on Studio stays under Needs you with its **Allow once** / **Deny** cards
   — where no such row shows, its own row does, *asks you on Studio*. Ctrl+K offers no setting rows on its page: they
-  are its chat's on Studio. The desk does not list Studio's chat of it again. Its page here keeps the *Thread* tag
-  but no model or account pill (they are Studio's), its brief's foot says *Runs on Studio* and its branch, and its
+  are its chat's on Studio. The desk does not list Studio's chat of it again. Its page here keeps the *Thread* tag,
+  its brief's foot says *Runs on Studio* and its branch, and its
   box takes no words: its bar says *This thread runs on Studio. Write in it there; its lead's agent writes to it by
   letter.*, with Open on Studio and Bring back. Each move there reaches the page at once.
 - **On the machine it runs on** it is a thread of your chat there: its row, its card and its header's chip say
@@ -8180,10 +8185,8 @@ another machine of yours to run it on.
   In a narrow window the chip keeps its glyph alone. In your chat, the call's row says *Started a thread* with the
   thread's name (pressed, it opens it), its model, effort and branch (or folder), or why it was not started.
 - **Inside a thread** its header tags it *Thread* after its name (left out where the name stands in the left bar's
-  narrow top row, which it would cut; the chip says *Thread of …* there all the same), and at its end says the model
-  it runs on with its effort and, on a coding agent's account, that account's fullest window (*Codex · 5h 22%*);
-  pressed, each opens the box's own control for it, the model picker or the Account instrument. Its brief's card says
-  at its head when it came
+  narrow top row, which it would cut; the chip says *Thread of …* there all the same). The model it runs on and the
+  account it spends are under its box, as in any chat. Its brief's card says at its head when it came
   (*22 min ago*) and ends with how it asks (*Edit, same as its lead* while your chat's mode is the same), its branch and
   *Writes to the lead by letter*; while nothing runs, its box says *Write in this thread. What you write counts before
   the lead's brief.* A chat that is no thread says none of it.
@@ -9228,6 +9231,11 @@ Through the API a turn's `carry`, `sendAsIs` or Compact and send is followed as 
   button reads **Send**; a way picked makes room first. **Just send from now on**, under
   More ways, stops that question
   (switch it back in **How earlier turns are kept › Back after a break**).
+- The card asks only where a way could leave the chat smaller, and lists only those ways. After a compaction that
+  covers every finished turn — just now or an hour ago — nothing is left to make room from, so your message goes as
+  **Send it as it is** would, with no card; the same holds for the update question below. A lost session's card asks
+  where a way could leave the chat smaller or where its forms would carry the chat differently; with no way to make
+  room it asks only *What should the agent carry into its new session?*
 - **After an update**, the same card asks *Update the session before this message?*, and says what changed: "What this
   chat sends ahead of its history changed — MCP server linear connected — so going on writes all ≈96K to its cache
   again". Every request of Filament's own chats sends its instructions and tools as they are now, so going on while

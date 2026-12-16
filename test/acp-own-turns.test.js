@@ -226,6 +226,30 @@ describe("a coding agent's own turns (HarnessV3-ACP AC3-9)", () => {
     assert.match(JSON.stringify(prompts().at(-1)), /rewound the conversation to before their message of turn 1/, "the next message says what the rewind did");
   });
 
+  // (fails before: yes — the review of the wake follow-up of 12-16: a turn of the agent's own ended past the turn-end path,
+  // so a letter left sealed through it owed no wake, while its Stop's reminder said Filament wakes the agent with it open)
+  test("a letter left sealed through a turn of the agent's own wakes the chat with it open once that turn ends", async () => {
+    const id = await session();
+    asks.hold = id;
+    await turn(id, "~wake please");
+    const cycle = await until(() => asks.held.find((a) => a.chain === id) || null, "the cycle's ask");
+    asks.held.splice(asks.held.indexOf(cycle), 1);
+    asks.hold = "";
+    // A letter taken sealed and left so, as a turn's take leaves one: it owes no wake yet.
+    const registry = /** @type {any} */ (shim.app).subagents;
+    const sealing = registry.openTurn({ chainId: id, runId: "sealing", cwd: projDir, mode: "edit", model: "haiku", thinking: null, fork: null, opens: () => true });
+    registry.letter(id, { text: "OWN-TURN-LETTER: are you there?", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "Through the cycle" });
+    assert.deepEqual(sealing.inbox.take({ seal: true }).map((/** @type {any} */ t) => t.kind), ["envelope"]);
+    sealing.close();
+    assert.equal(registry.lettersDue(id), false, "sealed, owing no wake yet");
+    asks.real(cycle);
+    const tr = await settled(id, 3);
+    assert.ok(tr.turns[1].own, "the agent's own turn");
+    assert.equal(tr.turns[2].woke, true, "then Filament's wake");
+    assert.match(asked(tr.turns[2]), /envelope 1, opened — from the chat "B"\]\nSubject: Through the cycle\n\nOWN-TURN-LETTER/);
+    assert.deepEqual(registry.envelopes(id), [], "read");
+  });
+
   // (fails before: no — a guard the mutation pass asked for: no turn of the agent's own ran with memory's autopilot on)
   test("with memory's autopilot on, a turn of the agent's own is archived only: nothing recalled into it, so its record names no memory it never showed", async () => {
     const st = await (await shim.api("/api/state")).json();

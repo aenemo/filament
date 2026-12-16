@@ -2,8 +2,8 @@
 // Letters between chats (the owner's of 11-04: "agents should be able to send a message to other threads … in form of
 // an envelope so that agent decides to open that whenever it wants and main agent should be able to reply back to that
 // envelope letter if reply is requested"): a chat's agent writes another chat a letter with its envelope tool; that
-// chat's agent finds it sealed among its envelopes — at its next step while it works, or woken for it while it rests
-// (subagents.js `letter`) — opens it when it chooses, and answers it where the letter asks for a reply. An agent writes
+// chat's agent finds it sealed at its next step while it works, or open in the wake it brings while it rests
+// (subagents.js `wakeLetters`; the owner's of 12-16), and answers it where the letter asks for a reply. An agent writes
 // without asking only to a chat the person tagged in its own chat, or one that wrote to it (the owner's pick of 11-04),
 // or a thread that links the two (core/threads.js, the owner's of 11-11), or the chat a watcher of its own may guide
 // while the person has it switched on (app/watchers/guidance.js). Chat metadata keeps the tags, correspondents,
@@ -316,7 +316,7 @@ export function createLetters(deps) {
     keepOnLink({ id, from, to, subject: w.subject, body: w.body });
     deps.there?.queued(to);
     log("info", `letters: chat ${from} wrote its thread ${to} on ${far.machine} letter ${id}${reply ? ", asking for a reply" : ""} (held for it)`);
-    const waits = reply ? " You asked for a reply: it comes to you as a letter, sealed like an envelope, and may take a while. Carry on meanwhile; with nothing else to do, end your turn — Filament wakes you with it." : "";
+    const waits = reply ? " You asked for a reply. Carry on while you wait. If you finish first, end your turn and Filament will wake you with the reply." : "";
     return { ok: true, text: `Sent: letter ${id} to ${farWords(to, title, far)}. ${goesFar(to, far)}${waits}`, sent: { id, to, title, subject: w.subject, reply } };
   };
   /** The reads of a thread's outbox that wait for a letter, by the thread's chat: each woken as one lands. @type {Map<string, Set<() => void>>} */
@@ -361,7 +361,7 @@ export function createLetters(deps) {
     });
     keep({ id, from, to: lead.key, subject: w.subject, body: w.body });
     log("info", `letters: chat ${from} wrote its lead on ${lead.machine} letter ${id}${reply ? ", asking for a reply" : ""} (outbox)`);
-    const waits = reply ? " You asked for a reply: it comes to you as a letter, sealed like an envelope, and may take a while. Carry on meanwhile; with nothing else to do, end your turn — Filament wakes you with it." : "";
+    const waits = reply ? " You asked for a reply. Carry on while you wait. If you finish first, end your turn and Filament will wake you with the reply." : "";
     return { ok: true, text: `Sent: letter ${id} to ${leadThereWords(lead)}. ${goesThere(lead)}${waits}`, sent: { id, to: lead.chat, title: lead.title, subject: w.subject, reply } };
   };
 
@@ -411,7 +411,7 @@ export function createLetters(deps) {
     at === "turn"
       ? "Its agent is at work: the letter reaches it at its next step."
       : at === "sealed"
-        ? "Its agent was at rest: Filament wakes it, and it opens the letter when it chooses."
+        ? "Filament wakes the resting chat with the full letter."
         : at === "queue"
           ? "Its agent was at rest, and its chat takes letters whole: Filament wakes it with the letter."
           : "That chat has had no turn yet: nothing wakes it, and its agent finds the letter once its person first writes there.";
@@ -596,7 +596,7 @@ export function createLetters(deps) {
       r.alone += 1;
     });
     log("info", `letters: chat ${from} wrote ${to} letter ${id}${reply ? ", asking for a reply" : ""} (${at})`);
-    const waits = reply ? " You asked for a reply: it comes to you as a letter, sealed like an envelope, and may take a while. Carry on meanwhile; with nothing else to do, end your turn — Filament wakes you with it." : "";
+    const waits = reply ? " You asked for a reply. Carry on while you wait. If you finish first, end your turn and Filament will wake you with the reply." : "";
     return { ok: true, text: `Sent: letter ${id} to ${chatWords(to, target.title)}. ${wentWords(at)}${waits}`, sent: { id, to, title: target.title, subject, reply } };
   };
 

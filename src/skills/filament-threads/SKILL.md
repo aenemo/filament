@@ -135,16 +135,18 @@ that lets this machine's **Agents** in (skill **filament-machines**):
 - With `notify`, its first finished reply comes as a letter once its first turn ends, never a question it stops on;
   a longer one as its beginning. Filament still owes it after a restart and also reports a failed start.
 - Resting while threads it started are at work or ask, the lead's last line says *Waiting for 2 threads. It continues
-  when one of them writes.*; a letter wakes it, and the person's Stop ends the wait.
+  when one of them writes.*; a letter wakes it, open in that wake's own message, and so does one it left sealed as its
+  turn ended: handle it then, even after a pause you were asked for (limits on what you may do still hold). The
+  person's Stop ends the wait.
 
 ## On the page
 
 - **The left bar**: a thread stands a step under its lead, folded into the lead's row until its chevron opens it; a
   thread of a thread a second step in, never deeper. Those finished and seen fold into one line, *12 finished*.
-- **Inside it** the header says *Thread*, its model and its account's fullest window (each pill opens the box's model
-  picker or Account instrument); the brief's card says when it came, how it asks (*Edit, same as its lead*), its branch
-  and *Writes to the lead by letter*; its box says the person's words count before the brief. The header's chip
-  (*Thread of …*, *2 threads*) opens the linked chats. In the lead, the call's row names the thread and its branch.
+- **Inside it** the header says *Thread*; its model and account are under its box, as in any chat. The brief's card
+  says when it came, how it asks (*Edit, same as its lead*), its branch and *Writes to the lead by letter*; its box says
+  the person's words count before the brief. The header's chip (*Thread of …*, *2 threads*) opens the linked chats.
+  In the lead, the call's row names the thread and its branch.
 - **Letters in both transcripts**: each letter is a card (*From Owner gate · 12 min ago*, *To the lead*), six lines
   until **Show all**, in the work of the turn it went in, right after the step running then, so what the agent does
   after it comes below it, and folded with that work once the turn is over; one that came between turns stands after

@@ -363,8 +363,6 @@ const shell = createShell(must("app"), {
       if (c?.chainId) openMoveSheet(c);
     },
     // A thread's header pills open the box's own controls (`paintThreadHead`): the model picker, the Account instrument.
-    onRunModel: () => composer.openModel(),
-    onRunAccount: () => widgets.show("account"),
     // The linked chats' chip's Show in the Threads pane: offered while the pane lists a thread of the chat, its header
     // button showing (`paintThreadsButton`), and opening it.
     threadsListed: () => !!paneButtons?.offers("threads"),
@@ -1830,7 +1828,6 @@ const accountsMoved = () => {
   views.draw();
   composer.setPlanNotice(noticeOf(spendsAgent()));
   composer.setAccounts(state.accounts);
-  paintThreadHead(chatOf(state.currentId));
   accountsHeard.hand(undefined);
 };
 /**
@@ -2986,7 +2983,7 @@ const transcript = createTimeline(shell.convFrame, {
     const agentName = chosenAgent()?.agentName || "The agent";
     return {
       // What the chat sends ahead changed, on its own card or a cold one: a compaction of Filament's is recommended.
-      ways: askChoices({ plan, agent: !!plan.agent, agentName, now: Date.now(), chosen: sessionKind(chat.view), changed: ask.kind === "changed" || !!ask.changes?.length }),
+      ways: askChoices({ plan, agent: !!plan.agent, agentName, now: Date.now(), chosen: sessionKind(chat.view), changed: ask.kind === "changed" || !!ask.changes?.length, allowed: ask.ways }),
       // The card's sentence names the agent that makes room, or starts fresh from Filament's summary (U11).
       ...(plan.agent ? { agentName } : {}),
       writable: true,
@@ -7823,25 +7820,17 @@ function paintThreads(chat) {
   threadsSoon();
 }
 /**
- * A thread's own words (lib/thread-head.js; the owner's design of 12-01, screen 7): the header's tag and its pills — the
- * model the box's next turn runs on, with its effort, and the account it spends (`chosenAgent`, as the Account
- * instrument's) —, its brief's foot — its mode beside its lead's (the transcript's `threads.from.permissions`), the
- * branch the header read its folder on —, and its box's words. Painted with the linked chats, and again as the chat's
- * settings, the accounts or the model move, and as its place is read; none of it for a chat that is no thread.
+ * A thread's own words (lib/thread-head.js; the owner's design of 12-01, screen 7): the header's tag, its brief's foot —
+ * its mode beside its lead's (the transcript's `threads.from.permissions`), the branch the header read its folder on —,
+ * and its box's words. Its model and account are the box's own to say (the owner's of 12-16). Painted with the linked
+ * chats, and again as the chat's settings move and as its place is read; none of it for a chat that is no thread.
  * @param {any} chat
  */
 function paintThreadHead(chat) {
   const from = threadsLinked(chat?.chainId, chat?.threads, state.sessions || []).from;
-  const account = from ? chosenAgent() : null;
   const p = from ? headerModule.placeOf(chat) : null;
   const head = threadHeadOf({
     from,
-    model: composer.modelName(),
-    agent: account?.agent || null,
-    words: composer.modelWords(),
-    effort: chat?.view?.settings?.effective?.model?.effort ?? null,
-    account,
-    rows: state.accounts,
     mode: chat?.view?.settings?.effective?.loop?.permissions ?? null,
     lead: chat?.threads?.from?.permissions ?? null,
     branch: p?.ok ? branchWords(p) : "",
@@ -8944,6 +8933,8 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
         if (marks.flowStarts) turn.flowStarts = marks.flowStarts;
         // The word of a flow it drives In place that waited for this message (OA4).
         if (marks.flowNews) turn.flowNews = marks.flowNews;
+        // The letters that rode open with it, whole from the queue: said as letters.
+        if (marks.letters) turn.letters = marks.letters;
         // A rewind's line rode with it; and the rewind's Undo ended with this message (rewind.js).
         if (marks.rewindNote) turn.rewindNote = true;
         // The line on why the goal's drive halted rode with it (core/goal-drive.js `haltLine`).

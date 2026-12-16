@@ -108,11 +108,12 @@ describe("Claude Code over ACP, through the app", () => {
     assert.deepEqual(await spaceAt(second.mcpUrl), [true, true], "the space tool, and the server's words name it");
     assert.match(made, /resumed again: the task graph, memory's tools, what Filament's agent tool offers it, or the project's Space, changed the tools it takes$/m);
 
-    const kept = await said(id, "the Space as it was");
+    // The agent holds enough that making room first would leave less: a chat nothing can make smaller is not asked (X11).
+    const kept = await said(id, "the Space as it was ~holds 40000");
     assert.equal(/** @type {any} */ (promptWith("the Space as it was")).mcpUrl, second.mcpUrl, `nothing moved: the session, and its cache, stay as they were\n${kept}`);
 
     await switchTo(false);
-    await askedThenSent("switched off", "tools switched off: space");
+    await askedThenSent("switched off ~holds 40000", "tools switched off: space");
     const third = /** @type {any} */ (promptWith("switched off"));
     assert.equal(third.sessionId, first.sessionId);
     assert.notEqual(third.mcpUrl, second.mcpUrl, "opened again without it");

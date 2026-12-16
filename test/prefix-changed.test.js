@@ -89,7 +89,8 @@ describe("a chat of the loop", () => {
   // (fails before: yes — the message went, and the warm cache was written whole again unasked)
   test("a tool switched off while the cache is warm: the next message asks, Send as it is goes, and the one after goes unasked", async () => {
     const id = await chat();
-    assert.equal((await send(id, "one")).status, 200);
+    // Long enough that a summary makes room: a chat nothing can make smaller is not asked (X11, below).
+    assert.equal((await send(id, `one ${"words ".repeat(800)}`)).status, 200);
     const kept = archive().getChain(id).meta.prefixSent;
     assert.equal(kept?.v, 1, "the turn kept the print it sent");
     assert.equal(kept.head, 0, "standing on no compaction");
@@ -112,7 +113,7 @@ describe("a chat of the loop", () => {
   // (fails before: yes — nothing was weighed against what the chat last sent)
   test("Filament updated: the print the chat kept is no longer the build's — asked while warm, never once switched off", async () => {
     const id = await chat();
-    assert.equal((await send(id, "one")).status, 200);
+    assert.equal((await send(id, `one ${"words ".repeat(800)}`)).status, 200);
     const old = () => archive().mergeMeta(id, { prefixSent: { ...archive().getChain(id).meta.prefixSent, build: "0000000000000000" } });
     old();
     const warm = await send(id, "two");
@@ -171,6 +172,9 @@ describe("a coding agent's session", () => {
     const created = await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "ag/fake-a", preset: "plain" } });
     const id = String((await created.json()).id);
     assert.equal((await send(id, "one ~holds 5000")).status, 200);
+    // The chat grew past what the agent brings of its own (its first count, the share no way removes): making room first
+    // would leave less, so the next message asks (X11).
+    assert.equal((await send(id, "grew ~holds 40000")).status, 200);
     const kept = archive().getChain(id).meta.agentPrintSent;
     assert.equal(kept?.v, 1, "its fresh session's print is kept");
     assert.equal(archive().getChain(id).meta.prefixSent, undefined, "the loop's is not an agent's");
@@ -194,7 +198,7 @@ describe("a coding agent's session", () => {
     const kept = archive().getChain(id).meta.agentPrintSent;
     const OLD = "0000000000000000";
     archive().mergeMeta(id, { agentPrintSent: { ...kept, build: OLD }, letters: { tagged: [], wrote: [], alone: 3, asks: {} } });
-    const own = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { stream: false, content: "go on", byFilament: true } });
+    const own = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { stream: false, content: "go on ~holds 40000", byFilament: true } });
     assert.equal(own.status, 200, await own.clone().text());
     assert.equal(archive().getChain(id).meta.agentPrintSent.build, OLD, "the session went on with what it had loaded: no new print is kept");
     assert.equal(archive().getChain(id).meta.letters?.alone, 3, "no message of the person's: its letters since they wrote count on");
@@ -267,6 +271,9 @@ describe("a coding agent's session", () => {
     const created = await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "ag/fake-a", preset: "plain" } });
     const id = String((await created.json()).id);
     assert.equal((await send(id, "one ~holds 5000")).status, 200);
+    // The chat grew past what the agent brings of its own (its first count, the share no way removes): making room first
+    // would leave less, so the next message asks (X11).
+    assert.equal((await send(id, "grew ~holds 40000")).status, 200);
     /** What the chat's session holds of what its print weighs, as its bridge keeps it. */
     const holds = () => {
       const c = /** @type {any} */ ([...shim.app.acp.convs.values()].find((x) => x.sessionId && x.toolsChain === id) || null);

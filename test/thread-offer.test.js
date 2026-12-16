@@ -16,6 +16,7 @@ import { pinnedFetch } from "../src/services/machines/pinned.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { BRIEF_HEAD } from "../src/core/threads.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
+import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 
@@ -38,8 +39,8 @@ const systemOf = (s) => (typeof s === "string" ? s : (Array.isArray(s) ? s : [])
  * A model on its calls: `HELPER CHECK` in a first message is a sub-agent's, answered at once; `LAUNCH A HELPER` launches
  * one and waits for its report; `START A THREAD` calls the thread tool with a brief — `IN <folder>` there, `ON <model> IN
  * <folder>` on that model, `A NOTIFYING THREAD SAYING <<brief>>` with notify, `THAT STARTS ONE` with a brief that asks
- * its thread to start one —; woken for a letter it opens what waits sealed; a thread's own agent does what its brief
- * says (`FIRST WRITE <file>`, `ANSWER AT LENGTH`, `then say <word>.`); anything else is answered in words.
+ * its thread to start one —; a thread's own agent does what its brief says (`FIRST WRITE <file>`, `ANSWER AT LENGTH`,
+ * `then say <word>.`); anything else is answered in words, a wake a letter brought too: the letter rides open in it.
  * @param {Call[]} calls
  */
 const brainOn = (calls) => async (/** @type {any} */ call) => {
@@ -52,7 +53,6 @@ const brainOn = (calls) => async (/** @type {any} */ call) => {
   const use = (name, input) => anthropicReply("", { model: "m-1", stop: "tool_use", blocks: [{ type: "tool_use", id: `tu_${calls.length}`, name, input }] });
   if (c.first.includes("HELPER CHECK")) return anthropicReply("hi", { model: "m-1" });
   if (c.last.includes("LAUNCH A HELPER")) return use("agent", { description: "Say hi", prompt: "HELPER CHECK: say hi.", run_in_background: false });
-  if (c.last.includes("a letter from another chat has come for you")) return use("envelope", { all: true });
   const on = /START A THREAD ON (\S+) IN (\S+)/.exec(c.last);
   if (on) return use("thread", { title: "Site builder", brief: "Build the site in its own folder.", model: on[1], folder: on[2] });
   const notifying = /START A NOTIFYING THREAD SAYING <<([\s\S]+?)>>/.exec(c.last)?.[1];
@@ -68,6 +68,12 @@ const brainOn = (calls) => async (/** @type {any} */ call) => {
   if (says) return anthropicReply(says, { model: "m-1" });
   return anthropicReply("Done.", { model: "m-1" });
 };
+/**
+ * The wakes a letter brought whose words hold `words`, each as its model read it: the letter open in the wake's own
+ * message, with no call of the envelope tool before it.
+ * @param {Call[]} calls @param {string} words
+ */
+const wokeWith = (calls, words) => calls.map((c) => c.last).filter((t) => t.includes(LETTER_WAKE_LINE) && t.includes(words));
 /** The opens (new, load, resume) a fake coding agent was sent, in order. @param {string} file */
 const opensIn = (file) =>
   (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []).filter((c) => ["session/new", "session/load", "session/resume"].includes(c.method));
@@ -371,7 +377,7 @@ describe("threads at work in a running Filament", () => {
     assert.equal(existsSync(out), false);
     await turn(t, "yes", { allow: true });
     assert.equal(existsSync(out), true, "the person's yes ran the call");
-    const letter = String(await until(() => handed("WROTE-IT-7")[0] || null, "the starter's agent, woken, reading the thread's first reply", { timeoutMs: 20_000 }));
+    const letter = String(await until(() => wokeWith(calls, "WROTE-IT-7")[0] || null, "the starter's agent, woken, reading the thread's first reply", { timeoutMs: 20_000 }));
     assert.doesNotMatch(letter, /May I|Allow/, "the reply, not the question");
     assert.equal(app().memory.archive.metaOf(t, ["threadStart"])?.threadStart, undefined, "the start is settled");
   });
@@ -382,7 +388,7 @@ describe("threads at work in a running Filament", () => {
     const id = chat();
     await turn(id, "START A NOTIFYING THREAD SAYING <<ANSWER AT LENGTH, please.>>");
     const [t] = threadsOf(id);
-    const letter = String(await until(() => handed("more than a letter holds")[0] || null, "the long first reply's letter", { timeoutMs: 20_000 }));
+    const letter = String(await until(() => wokeWith(calls, "more than a letter holds")[0] || null, "the long first reply's letter", { timeoutMs: 20_000 }));
     assert.ok(letter.includes("many words many words"), "how it begins");
     assert.ok(letter.includes(`[Filament: its reply is 32,999 characters, more than a letter holds: this is how it begins, and the rest is in its chat (${t}).]`), letter.slice(-400));
   });
@@ -427,7 +433,7 @@ describe("threads across a restart", () => {
       assert.deepEqual(app().memory.archive.threadsOf(id).started.map(String), [t], "the thread that got its brief stands");
       const yes = await shim.api(`${S(t)}/turns`, { method: "POST", body: { content: "yes", stream: false, allow: true } });
       assert.equal(yes.status, 200, await yes.clone().text());
-      await until(() => calls.some((c) => c.results.some((x) => x.includes("BACK-AFTER-RESTART"))), "the starter's agent, woken, reading the first reply owed since before the restart", { timeoutMs: 20_000 });
+      await until(() => wokeWith(calls, "BACK-AFTER-RESTART").length > 0, "the starter's agent, woken, reading the first reply owed since before the restart", { timeoutMs: 20_000 });
       assert.equal(app().memory.archive.metaOf(t, ["threadStart"])?.threadStart, undefined, "settled once sent");
     } finally {
       await shim.stop();

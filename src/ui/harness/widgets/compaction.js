@@ -341,10 +341,10 @@ function agentWays(plan, a, agentName, now) {
  * ahead of its history changed (`changed`, the owner's of 11-06): the instant fold, else the side model's summary, is
  * recommended — the kind the session chose where it is one of them — and an agent's own compaction is not offered: its
  * session goes on, what it already loaded keeping its old form, where Filament's ways start a fresh one.
- * @param {{ plan: any, agent: boolean, agentName: string, now: number, chosen?: string | null, changed?: boolean }} o
+ * @param {{ plan: any, agent: boolean, agentName: string, now: number, chosen?: string | null, changed?: boolean, allowed?: string[] | null }} o
  * @returns {WayChoice[]}
  */
-export function askChoices({ plan, agent, agentName, now, chosen = null, changed = false }) {
+export function askChoices({ plan, agent, agentName, now, chosen = null, changed = false, allowed = null }) {
   if (!plan?.native || !plan.methods) return [];
   const a = agent ? plan.agent : null;
   const who = agentName || "The agent";
@@ -388,10 +388,10 @@ export function askChoices({ plan, agent, agentName, now, chosen = null, changed
   const kinds = order.map(kind);
   // The one rule the server answers by where no card asks (lib/card-picks.js): a fold past the instant line is offered,
   // never recommended, and an agent's own way comes before the kind chosen, which is its copy's (Ours).
-  const pick = roomPick({ plan, agent, now, chosen, changed });
+  const pick = roomPick({ plan, agent, now, chosen, changed, allowed });
   // A kind the session chose stays first on a cold cache, and still says what it costs.
   for (const r of [...own, ...kinds]) if (r.id === pick) Object.assign(r, { recommended: true, tag: r.tag || "Recommended" });
-  return [...own, ...kinds.filter((k) => k.id === pick), ...kinds.filter((k) => k.id !== pick)];
+  return [...own, ...kinds.filter((k) => k.id === pick), ...kinds.filter((k) => k.id !== pick)].filter((r) => !allowed || (allowed.includes(r.id) && !r.disabled));
 }
 
 /**

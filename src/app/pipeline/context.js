@@ -73,6 +73,7 @@
  *   the turn it begins is marked so (the archive's `brief`), none of the person's to quote
  * @property {(goal: import("../../services/memory/goal.js").Goal, drive: import("../../core/goal-drive.js").Drive) => string} [goalRoundProblem]  can the command start a round?
  * @property {(instructions: string | null) => string} [checkGoal]  an automatic round checks its instructions before dispatch
+ * @property {import("../agent/subagents.js").Envelope[]} [wakeEnvelopes]  the cards whose letters this wake opened
  * @property {import("../../core/wire/flatten.js").PersonBlocks | null} [personBlocks]  the person's words in a mixed message
  * @property {import("../../core/turn-by.js").TurnBy | null} [by]  a session turn's: who began it where it is not the
  *   person (core/turn-by.js) — the turn it begins is marked so (the archive's `by`), none of the person's to quote
