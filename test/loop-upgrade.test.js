@@ -13,6 +13,23 @@ import { cacheReasons, cacheLine, savedCache } from "../src/cli/chat-cache.js";
 import { rewriteWords, rewriteReasons } from "../src/ui/harness/lib/labels.js";
 import { invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
 
+test("each turn explains the standing choice to leave out earlier reasoning", () => wireChat({
+  strict: true, settings: { model: { thinking: { keepInHistory: false } } },
+  answer: (b, n) => signed(b, n % 2 ? use("step" + n) : text()),
+}, async chat => {
+  for (const prompt of ["first", "second", "third"]) await chat.send(prompt);
+  const rows = chat.app.app.usage.records.flatMap(r => r.promptRewrites || []);
+  assert.deepEqual(rows.map(r => [r.event, r.removed]), [["thinking off", 1], ["thinking off", 1]]);
+  for (const row of rows) {
+    const event = { ...row, type: "prompt-rewrite" };
+    for (const line of [rewriteWords(event), cacheLine(event)]) {
+      assert.match(line, /setting.*earlier reasoning/i);
+      assert.doesNotMatch(line, /no longer|history changed/i);
+      assert.match(line, /1 reasoning block/);
+    }
+  }
+}));
+
 test("the CLI and the chat explain every rewrite and call out unexplained changes", async () => {
   const reasons = [...REWRITE_EVENTS].sort();
   assert.deepEqual(Object.keys(rewriteReasons()).sort(), reasons);

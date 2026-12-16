@@ -59,7 +59,8 @@ export function cacheLine(e) {
     parts.push("Reasoning refused", e.at && (e.verified ? e.at : e.at + " (unverified)"));
     parts.push(e.retry === "accepted" ? "Retry accepted" : e.retry === "declined" ? "Retry declined" : e.retry === "failed" ? "Retry failed" : "No retry");
   }
-  if (e.type === "prompt-rewrite") parts.push("History changed", e.event === "upgrade" ? "The earlier version kept no record of this chat’s tools and instructions, so Filament wrote them again once." :
+  if (e.type === "prompt-rewrite" && e.event === "thinking off") parts.push("This chat’s settings exclude earlier reasoning.");
+  else if (e.type === "prompt-rewrite") parts.push("History changed", e.event === "upgrade" ? "The earlier version kept no record of this chat’s tools and instructions, so Filament wrote them again once." :
     e.event === "fork settings" ? "The fork reset Parallelize tasks to its inherited setting." :
     e.event === "rules" ? "The operator’s rules changed reasoning or tool choice." :
     e.event === "unexplained" ? "Unexplained change. Please report the round and address." : e.event);
