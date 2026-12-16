@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
+import { requestHistory } from "../src/app/agent/request-history.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
 import { heldOf, sameCalls } from "../src/app/agent/turn.js";
@@ -237,6 +238,31 @@ test("after the earlier turns gave way, the turn's first fold comes at the line:
   assert.deepEqual(folds.map(e => [e.round, e.fromRound, e.toRound]), [[2, 1, 1], [5, 2, 4]]);
   assert.ok(folds.every(e => e.tokensBefore >= usable && e.tokensAfter < usable));
   assert.ok(starts.every(t => t < usable), `every request under the line: ${starts.join(", ")}`);
+});
+
+test("a worker counts signed answers from both the summarized and retained rounds", async () => {
+  const promptHistory = requestHistory({ parent: {}, worker: { expected: false, keep() {} } });
+  const rows = [];
+  let n = 0;
+  const out = await runAgentTurn(/** @type {any} */ (argsOf({
+    promptHistory, messages: [{ role: "user", content: [{ type: "text", text: "read" }] }],
+    call: async ({ body }) => {
+      const id = "request" + ++n;
+      promptHistory.sending(body, 0)({ id, upstream: "local", upstreamModel: "m" }, body, "anthropic", JSON.stringify(body));
+      for (const row of promptHistory.accepted(id)) if (row.event === "rounds") rows.push([n, row.removed]);
+      return n <= 5 ? reply([{ type: "thinking", thinking: "checking", signature: "sig-" + n },
+        toolUse("read" + n, "read", { path: "f" + n + ".txt" })]) : reply([{ type: "text", text: "Done." }]);
+    },
+    runHand: async () => wordsOf("RESULT", 2_000),
+    compact: {
+      usable: 9_000, window: 200_000, target: 4_500, source: "operator", fixed: 0, factor: null,
+      summarize: async () => ({ text: "Earlier rounds summarized", by: "m" }),
+    },
+  })));
+  assert.equal(out.status, "done");
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0][0] > 2);
+  assert.equal(rows[0][1], rows[0][0] - 1);
 });
 
 // The run says a summary moves while it is written, and says its end when it came back empty.

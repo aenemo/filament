@@ -50,6 +50,21 @@ test("operator rules explain forced tool choice without hiding unrelated edits",
   assert.equal(run("three", true, true).changed, 0);
 });
 
+test("a rule change labels an effort entry that stays in place", () => {
+  const history = requestHistory({ parent: {} });
+  function request(id, effort) {
+    const draft = { messages: [{ role: "user", content: "choose" }] };
+    const inspect = history.sending(draft, 0);
+    const shaped = { messages: [...draft.messages, { role: "system", content: [], output_config: { effort } }] };
+    inspect.prepare?.(draft, "local", "test", false, { rules: {}, caps: { efforts: ["low", effort] } });
+    inspect.protect?.(shaped, JSON.stringify(shaped), [0]);
+    inspect({ id, upstream: "local", upstreamModel: "test" }, shaped, "anthropic", JSON.stringify(shaped));
+    return history.accepted(id);
+  }
+  assert.deepEqual(request("before", "high"), []);
+  assert.deepEqual(request("after", "medium").map(r => [r.event, r.changed]), [["rules", "messages.1"]]);
+});
+
 test("the saved operator digest follows the selected model and keeps the inputs private", () => {
   const fingerprint = (edit = plan => {}) => {
     const saved = [];
@@ -198,6 +213,23 @@ test("a new converted PDF after an in-place effort entry cannot rewrite an older
   const inspect = watch.sending(draft, 3);
   assert.equal(inspect.prepare?.(converted, "local", "test", true), converted);
   assert.equal(inspect.cacheBefore, Infinity);
+});
+
+test("a new summary cannot inherit an interrupted answer's count at the same position", () => {
+  let saved;
+  const archive = { lastPrompt: () => saved, keepPrompt: (_chain, _window, next) => { saved = next; } };
+  const options = { archive, chain: "chat", parent: {} };
+  const before = requestHistory({ ...options, scope: { head: 0, keep: false } });
+  const user = content => ({ role: "user", content });
+  const assistant = content => ({ role: "assistant", content });
+  send(before, "first", { messages: [user("first"), assistant("done"), user("second")] });
+  const after = requestHistory({ ...options, scope: { head: 1, keep: false }, hiddenThinking: new Map([[3, { first: 0, count: 1 }]]) });
+  const next = { messages: [user("summary"), assistant("ack"), user("second"), assistant("partial"), user("next")] };
+  after.prefixChanged("compaction", 1);
+  const record = /** @type {any} */ ({ id: "next", upstream: "local", upstreamModel: "test" });
+  after.sending(next, 4)(record, next, "anthropic", JSON.stringify(next));
+  assert.equal(record.promptChecks[0].changes[0].event, "compaction");
+  assert.deepEqual(after.accepted("next"), []);
 });
 
 test("only the first accepted request looks back for reasoning omitted by the chat setting", () => {
@@ -712,6 +744,26 @@ for (const wire of ["openai", "responses"]) for (const earlier of [false, true])
     open().sending(later);
     assert.ok(!hasThinking(later.messages[1]));
   });
+
+for (const wire of ["openai", "responses"])
+test(wire + " retires restored positions after acceptance before a mid-turn summary", () => {
+  const open = storedHistory();
+  const first = open({ head: 0, keep: true });
+  const original = sample();
+  first.omit(original.messages, 1, "refusal");
+  send(first, "first", original);
+  const turn = open({ head: 0, keep: true });
+  const body = wire === "responses" ? { input: [] } : { messages: [] };
+  const draft = sample();
+  send(turn, "accepted", body, { wire, draft });
+  assert.ok(!hasThinking(draft.messages[1]));
+  turn.prefixChanged("compaction", 1);
+  const summary = { messages: [{ role: "user", content: "summary" }, { role: "assistant", content: "ack" }] };
+  send(turn, "after", body, { wire, draft: summary });
+  const replacement = sample();
+  open({ head: 1, keep: true }).sending(replacement);
+  assert.ok(hasThinking(replacement.messages[1]));
+});
 
 test("a translated request retires only the omissions that survive its summary", () => {
   const open = storedHistory();
