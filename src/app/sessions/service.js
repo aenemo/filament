@@ -6524,7 +6524,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // archive will add it, so the sessions it moves are weighed as they will stand (compaction.js `compactionBases`
     // moves none on a row with no id).
     const own = so.own
-      ? ownCompactionRow({ archive: archive(), chainId: chain.id, during: Number(ran.row.n), by: so.own.by, model: so.own.model, pointer: so.own.pointer === true, compacted: so.own.compacted, blockAfter: (toTurn, cut) => blockAfterOwn(chain.id, toTurn, cut, viewedWith) })
+      ? ownCompactionRow({ archive: archive(), chainId: chain.id, during: Number(ran.row.n), by: so.own.by, upstream: so.facts.upstream ? String(so.facts.upstream) : null, model: so.own.model, pointer: so.own.pointer === true, compacted: so.own.compacted, blockAfter: (toTurn, cut) => blockAfterOwn(chain.id, toTurn, cut, viewedWith) })
       : null;
     const written = compactionsOf(chain.id);
     const compactions = [

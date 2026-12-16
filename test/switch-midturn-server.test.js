@@ -780,6 +780,26 @@ describe("the switch on the server", () => {
     }
   });
 
+  // (fails before: no — the lead's mutation pass on X2 (Y6): an answer to a change whose step waited kept that word, and
+  // the card and the line went on saying the step answered before waits of a change the person had just answered)
+  test("X2: an answer to a change whose step waited clears that word, at its next step or for the next turn", async () => {
+    for (const when of ["step", "next"]) {
+      const t = await held("opus");
+      try {
+        t.s.patchSettings(t.id, { patch: { model: { effort: "high" } } });
+        assert.equal(t.s.answerSwitch(t.id, { when: "step", id: t.s.switchOf(t.id)?.pending?.id }).pending?.follows, true);
+        t.s.patchSettings(t.id, { patch: { model: { effort: "low" } }, runningTurn: "next" });
+        const waited = t.s.switchOf(t.id)?.pending;
+        assert.deepEqual([waited?.follows, waited?.waited], [false, true], when);
+        const view = t.s.answerSwitch(t.id, { when, id: waited?.id });
+        assert.deepEqual([view.pending?.follows, view.pending?.waited], [when === "step", undefined], when);
+        assert.equal(t.s.switchOf(t.id)?.pending?.waited, undefined, when);
+      } finally {
+        await t.end();
+      }
+    }
+  });
+
   // (fails before: no — pins that a write without --now joins only a change that moves a knob it set: the lead's X2)
   test("X2, Ask before a handoff off: a write without --now that moves nothing of the change waiting leaves its answer", async () => {
     cfg.experimental.askHandoff = false;

@@ -14,6 +14,8 @@ import { CALL_CUT, exchangeOfRun, workOfRun } from "../src/core/run-work.js";
 import { LEFT_OPEN, keepCutTurns } from "../src/app/sessions/cut-turns.js";
 import { CUT_OFF_LINE, modelTurnsOf, renderTurn, trajectoryProblem } from "../src/app/sessions/shapes.js";
 import { agentHeld } from "../src/app/sessions/agent-line.js";
+import { compactionBases } from "../src/app/sessions/compaction.js";
+import { standsOn } from "../src/adapters/agents/compactions.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { createEventBus } from "../src/services/events.js";
 import { createRunLog } from "../src/services/runs.js";
@@ -285,12 +287,16 @@ describe("at start: the turns the last process left running (app/sessions/cut-tu
       assert.deepEqual(await keepCutTurns({ runs, archive: a }), { kept: 1, closed: 1 });
       await runs.close();
       const rows = a.getCompactions(chain).map((/** @type {any} */ r) => [r.method, r.from_turn, r.to_turn, r.detail.during, r.detail.cutAfter, r.detail.pointer ?? false, r.detail.by, r.summary_hash ? textOfMessage(a.getMessage(r.summary_hash).message) : null]);
-      return { rows, mark: a.turnBodies(chain).at(-1)?.meta.ownCompaction };
+      const { base, rows: on } = compactionBases(a.getCompactions(chain), modelTurnsOf(a.turnBodies(chain), Date.now()));
+      return { rows, mark: a.turnBodies(chain).at(-1)?.meta.ownCompaction, upstream: a.getCompactions(chain)[0]?.detail.upstream, cx: standsOn(base, on, "cx") };
     };
     const pointed = await kept({ cutAfter: "c1" });
     const line = "[Codex compacted its own context during turn 2 and handed Filament no summary: turn 1 and the work of turn 2 up to then are not in this copy. Carry on from where the conversation stands.]";
     assert.deepEqual(pointed.rows, [["own", 1, 1, 2, "c1", true, "Codex", line]]);
     assert.deepEqual(pointed.mark, { by: "Codex", left: "unsaid", cutAfter: "c1" });
+    // (fails before: yes — the lead's H1: no figure in the log named the turn's agent, so the row moved Codex too, whose
+    // session was let go with its own compaction) The row names its agent from the run, which stands where it stood.
+    assert.deepEqual([pointed.upstream, pointed.cx], ["cx", 0]);
     const summarized = await kept({ cutAfter: "c1", summary: "Kept: the listing." });
     assert.deepEqual([summarized.rows, summarized.mark], [[["own", 1, 1, 2, "c1", false, "Codex", "Kept: the listing."]], undefined]);
     assert.deepEqual((await kept({ cutAfter: "c1", summary: "Kept: the start of it", summaryCut: true })).rows.map((r) => r[5]), [true], "a summary the log cut short is no summary to start from");

@@ -39,7 +39,7 @@ import { countTaken, doorBlocks, missedTurns, modeBlocks, ownTurnsSeen, recounte
 import { addedBlocks } from "../../../core/added-folders.js";
 import { toolsOffBlocks } from "../../../core/tools-off.js";
 import { MCP_CHANGE_BLOCK, mcpChangeNote } from "../../../core/mcp-change.js";
-import { COMPACTED_WORDS, EARLIER_WORDS, compactionOf, earlierTriesOf, lineOf, moveFor, owes, seenOf } from "../compactions.js";
+import { COMPACTED_WORDS, EARLIER_WORDS, compactionOf, earlierTriesOf, lineOf, moveFor, owes, seenOf, takenInOwes } from "../compactions.js";
 import { idleDropOp, idleStep } from "../idle.js";
 import { sessionSaves, writeWhole } from "../whole-file.js";
 import { CodexProcess, codexProfile } from "./app-server.js";
@@ -55,12 +55,13 @@ import { CODEX_HOOK_MOST, FILAMENT_SERVER, codexHookAnswer, codexHookFlags, hook
  *   modelId: string | null, mode: string, title: string | null, seenUserTurns: number | null, policy: string | null,
  *   effort?: string | null, context?: { used: number, size?: number } | null, placed?: { at: number, hash: string },
  *   given?: import("../context.js").ContextState, toolsGraph?: boolean, toolsMemory?: boolean, toolsReport?: boolean, toolsAsksLead?: string, toolsLaunch?: string, toolsVisuals?: boolean, toolsArtifacts?: boolean, toolsThread?: boolean, toolsFlow?: boolean, toolsBrowser?: boolean, toolsSkills?: boolean, toolsSpace?: boolean, toolsOffNamed?: string[], toolsMcp?: string, toolsShape?: string | null, toolsDoor?: import("../../../core/ports.js").McpDoor | null,
- *   sessionPurpose?: "chat" | "worker" | "job", mcpToken?: string | null, basedOn?: number, before?: any, made?: boolean, fresh?: boolean, harness?: boolean,
+ *   sessionPurpose?: "chat" | "worker" | "job", mcpToken?: string | null, basedOn?: number, before?: any, made?: boolean, fresh?: boolean, partial?: boolean, harness?: boolean,
  *   instructed?: import("../context.js").ContextState["sys"],
  *   opened?: any, chatServers?: string[], fenced?: boolean, ownAtDoor?: boolean, said?: { model: string, asked: string | null } | null,
  *   threadSpeed?: "standard" | "fast" | null, readOnlySaid?: boolean, mcpHeard?: string[] }} CodexConv
  *   `said`: the model the thread said it is on as it last opened, with the one it was asked for then.
  *   `readOnlySaid`: the chat was told that Codex works read-only in it (`#sandboxNote`).
+ *   `partial`: the thread holds less than the chat, for good (../compactions.js `owes`).
  *   `given`: what the thread has of Filament's context; `instructed`: the blocks of it its newest open named in its
  *   instructions, which Codex rebuilds the thread's from as it compacts (`codexCompacted`). `toolsGraph`: whether it was given the task graph's tool as it
  *   last opened; `toolsMemory`, memory's tools (D4 of 11-01); `toolsReport`, a graph task's report (AC6-1); `toolsAsksLead`, the id of the team's worker whose ask_lead it was given before teams became orchestrators (the plan's p8), which opens it again once, "" for none; `toolsLaunch`, the
@@ -1393,7 +1394,8 @@ export class CodexBridge extends TurnBridge {
             ? `"${sessionId}" matches ${candidates.length} Codex threads; use more of the id or title`
             : `no Codex thread matches "${sessionId}" (${l.sessions.length} known; /sessions lists them)`,
       };
-    this.convs.set(conversationKey(upstream.id, cwd, flat, conversationId), this.#newConv(upstream, found.sessionId, found.cwd || cwd, found.title, compactionOf(headers, upstream.id) ?? 0));
+    // A thread from elsewhere holds none of a chat that had turns before it (`takenInOwes`).
+    this.convs.set(conversationKey(upstream.id, cwd, flat, conversationId), { ...this.#newConv(upstream, found.sessionId, found.cwd || cwd, found.title, compactionOf(headers, upstream.id) ?? 0), ...(takenInOwes(flat, headers) ? { partial: true } : {}) });
     this.#save();
     return { ok: true, session: found, cwd: found.cwd || cwd };
   }
@@ -2660,7 +2662,7 @@ export class CodexBridge extends TurnBridge {
         notes.push(`codex: no Codex thread matches "${resumeSessionId}"; starting a new one`);
         onEvent({ type: "text", own: true, text: `⚠ No Codex thread matches "${resumeSessionId}"${candidates.length > 1 ? " uniquely" : ""} (Home → Agents lists them). Continuing in a new one.\n\n` });
       } else {
-        conv = this.#newConv(upstream, found.sessionId, found.cwd || cwd, found.title, base ?? 0);
+        conv = { ...this.#newConv(upstream, found.sessionId, found.cwd || cwd, found.title, base ?? 0), ...(takenInOwes(flat, headers) ? { partial: true } : {}) };
         this.convs.set(convKey, conv);
         resumed = true;
         notes.push(`codex: resumed Codex thread ${short(found.sessionId)}${found.title ? ` “${String(found.title).slice(0, 60)}”` : ""}`);
@@ -2976,8 +2978,12 @@ export class CodexBridge extends TurnBridge {
         promptText = promptText ? `${prior}\n\n---\nLatest user message:\n\n${promptText}` : prior;
         notes.push(`codex: ${carried}, in the user role (Codex refused them as history: ${String(e.message).slice(0, 120)})`);
       }
+    // The history step is kept whole where it is taken, before anything that may still stop the turn (the lead's H3): the
+    // turns counted as the thread's, and those it is left without for good (`skipped`, ../compactions.js `owes`). A stop
+    // after it leaves the thread with the credit it was given (the bug report's L21), never short of the mark.
     if (!inPrompt) {
       conv.seenUserTurns = history.filter(isUserTurn).length - tried;
+      if (skipped) conv.partial = true;
       delete conv.placed;
       delete conv.fresh;
     }

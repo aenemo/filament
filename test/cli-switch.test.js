@@ -160,6 +160,24 @@ describe("filament set while a chat's turn runs", () => {
     });
   });
 
+  // (fails before: no — the lead's mutation pass on X2 (Y6): an answer to a change whose step waited took back nothing of
+  // that word, and the command went on saying the step answered before waits once the person had answered it)
+  test("an answer to a change whose step waited clears that word: the command no longer says it", async () => {
+    const id = await chat();
+    await heldTurn(id, async () => {
+      assert.equal((await run(["set", "model.effort", "high", "--chat", id, "--now"])).code, EXIT.ok);
+      assert.equal((await run(["set", "model.effort", "low", "--chat", id])).code, EXIT.ok);
+      const p = (await switchOf(id))?.pending;
+      assert.deepEqual([p?.follows, p?.waited], [false, true]);
+      const answered = await shim.api(`/api/sessions/${encodeURIComponent(id)}/switch`, { method: "POST", body: { when: "next", id: p?.id } });
+      assert.equal(answered.status, 200, await answered.clone().text());
+      assert.equal((await answered.json()).switch?.pending?.waited, undefined, "the view the card is drawn from");
+      const said = await run(["set", "model.effort", "high", "--chat", id]);
+      assert.equal(said.code, EXIT.ok, said.text);
+      assert.match(said.out.join("\n"), /\nA turn runs in this chat on agent\/brain-model: it goes on there, and its next turn uses \S+\. --now switches it at its next step\.$/);
+    });
+  });
+
   // (fails before: yes — the owner's of 12-07: with Ask before a handoff off, Filament took the command's change at the
   // turn's next step by itself, where the command said the running turn goes on as it is)
   test("Ask before a handoff off: without --now the running turn still goes on as it is, as the command says; with --now it follows", async () => {

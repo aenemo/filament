@@ -806,7 +806,8 @@ describe("through the app", () => {
     assert.deepEqual(more, []);
     assert.deepEqual([row.method, row.kind, row.window, row.from_turn, row.to_turn], ["own", "plain", "harness", 1, 1]);
     const { attached, ...detail } = row.detail;
-    assert.deepEqual(detail, { during: 2, cutAfter: "mc_r1", by: "Claude Code", before: 180_000, after: 31_000, exact: true, model: "haiku", how: "agent-own", ms: 42_000 });
+    // The row names the agent that wrote it, which goes on past it whatever its turn became (the lead's H1).
+    assert.deepEqual(detail, { during: 2, cutAfter: "mc_r1", by: "Claude Code", upstream: "cc", before: 180_000, after: 31_000, exact: true, model: "haiku", how: "agent-own", ms: 42_000 });
     // (fails before: yes — the review of cb2d2d1f0) The readme the turn read before it compacted comes back with the summary.
     assert.deepEqual([attached?.shown, attached?.named, attached?.plan], [1, 0, false], JSON.stringify(attached));
     // The copy under Words, the default: the summary, then turn 2 from the compaction on, its one call since counted.

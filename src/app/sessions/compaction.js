@@ -748,8 +748,10 @@ const reaches = (c) => cutTurn(c) ?? (Number(c.to_turn) || 0);
  * agents that had not seen all it stands for as it was written — their newest turn begun by then was before the newest
  * it reaches (`reaches`): a session of theirs holds less than its summary stands for, and starts fresh from the copy
  * rather than be handed the summary on top of what it holds. The agent that compacted, and one that took a turn of the
- * chat while the copy's summary was written, saw all of it, and their sessions go on. Only rows that say otherwise than
- * `base` are kept (adapters/agents/compactions.js `standsOn` reads them).
+ * chat while the copy's summary was written, saw all of it, and their sessions go on: the agent a row names as the one
+ * that compacted (`detail.upstream`) whatever became of its turn — one that failed having done nothing else, which the
+ * model's turns leave out, or one a restart cut before any figure named its agent (the lead's H1). Only rows that say
+ * otherwise than `base` are kept (adapters/agents/compactions.js `standsOn` reads them).
  * @param {readonly { id?: any, created_at?: any, [k: string]: any }[]} compactions
  * @param {readonly { n: number, startedAt?: any, meta?: any }[]} turns
  * @returns {{ base: number, rows: Map<string, number> }}
@@ -766,7 +768,9 @@ export function compactionBases(compactions, turns) {
   }
   /** @param {any} t @returns {string | null} */
   const upOf = (t) => t.meta?.facts?.upstream ?? t.meta?.cut?.held?.upstream ?? null;
-  const ups = [...new Set(turns.map(upOf).filter((u) => u != null).map(String))];
+  /** The agent that wrote a row, where it names one. @param {any} c @returns {string | null} */
+  const writer = (c) => (c.detail?.upstream != null ? String(c.detail.upstream) : null);
+  const ups = [...new Set([...turns.map(upOf), ...alone.map(writer)].filter((u) => u != null).map(String))];
   /** Each agent's rows: the newest that moved it, from `base` on. @type {Map<string, number>} */
   const on = new Map([["", base], ...ups.map((u) => /** @type {[string, number]} */ ([u, base]))]);
   // The rows as they were written, beside the turns as they began: each agent's newest turn begun by then.
@@ -779,7 +783,7 @@ export function compactionBases(compactions, turns) {
       const up = upOf(begun[i]);
       if (up != null) newest.set(String(up), Math.max(newest.get(String(up)) || 0, Number(begun[i].n) || 0));
     }
-    for (const [up, at] of on) if ((up ? newest.get(up) || 0 : 0) < reaches(c)) on.set(up, Math.max(at, Number(c.id)));
+    for (const [up, at] of on) if (up !== writer(c) && (up ? newest.get(up) || 0 : 0) < reaches(c)) on.set(up, Math.max(at, Number(c.id)));
   }
   const any = on.get("") ?? base;
   /** @type {Map<string, number>} */

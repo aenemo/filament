@@ -83,6 +83,21 @@ describe("the pointer's words and what reads it", () => {
     assert.deepEqual([...rows], [["", 5], ["cx", 0]], "cc moves to the pointer; cx, which compacted, stands where it stood");
   });
 
+  // (fails before: yes — the lead's H1: the turn the agent compacted in failed having done nothing else, and the model's
+  // turns leave such a turn out, or a restart cut it before any figure named its agent: the row moved the agent that wrote
+  // it, whose session was let go with its own compaction)
+  test("H1: the agent that wrote the row goes on, whether its turn is among the model's turns or not", () => {
+    const own = { ...POINTER, detail: { ...POINTER.detail, upstream: "cx" } };
+    const before = [
+      { n: 1, startedAt: 100, meta: { facts: { upstream: "cc" } } },
+      { n: 2, startedAt: 200, meta: { facts: { upstream: "cx" } } },
+    ];
+    assert.deepEqual([...compactionBases([own], before).rows], [["", 5], ["cx", 0]], "its turn left out as failed with no work");
+    const cut = [...before, { n: 8, startedAt: 700, meta: { cutOff: true, cut: {} } }];
+    assert.deepEqual([...compactionBases([own], cut).rows], [["", 5], ["cx", 0]], "its turn cut by a restart before any figure named its agent");
+    assert.deepEqual([...compactionBases([own], [before[0]]).rows], [["", 5], ["cx", 0]], "an agent with no other turn of the chat");
+  });
+
   // (fails before: no — a row's rewind is the row's own; pinned for the pointer: the lead's X12 A8)
   // (fails before: no — no block rode after a pointer; pinned: one that says no summary is still read as a block)
   test("the block after it says no summary, and is read as any block: its plan, and what recall brings back", () => {
@@ -178,6 +193,9 @@ describe("A9: a mark written before the copy followed it", () => {
     assert.equal(written.length, 1);
     const [row] = written;
     assert.deepEqual([row.fromTurn, row.toTurn, row.method, row.detail.during, row.detail.cutAfter, row.detail.pointer, row.detail.by], [1, 4, "own", 5, null, true, "Codex"]);
+    // (fails before: yes — the lead's H1: the adopted row named no agent, so one whose marked turn the model's turns leave
+    // out was moved by its own row) It names the agent the turns since ran on.
+    assert.equal(row.detail.upstream, "cx");
     assert.equal(row.summaryText, pointerLine({ by: "Codex", from: 1, to: 4, during: 5 }));
     assert.deepEqual(decide([turn(1, "cx")]).d, null, "no such mark: nothing to decide");
     const kept = { ownCompaction: { by: "Codex", left: "unsaid", cutAfter: null } };
@@ -330,7 +348,8 @@ describe("through the app, on Codex", () => {
     const [row, ...more] = rows(id);
     assert.deepEqual(more, []);
     assert.deepEqual([row.method, row.kind, row.from_turn, row.to_turn], ["own", "plain", 1, 7]);
-    assert.deepEqual(row.detail, { during: 8, cutAfter: "cmd_c1", by: "Codex", exact: true, model: "gpt-6-astra", how: "agent-own", pointer: true });
+    // The row names the agent that wrote it, which goes on past it whatever its turn became (the lead's H1).
+    assert.deepEqual(row.detail, { during: 8, cutAfter: "cmd_c1", by: "Codex", upstream: "cx", exact: true, model: "gpt-6-astra", how: "agent-own", pointer: true });
     // The turn's mark names its cut: one that names none is from before the copy followed it, and is adopted (A9).
     const mark = /** @type {any} */ (shim.app.memory.archive).turnBodies(id).find((/** @type {any} */ t) => t.n === 8)?.meta.ownCompaction;
     assert.deepEqual(mark, { by: "Codex", left: "unsaid", cutAfter: "cmd_c1" });
@@ -395,6 +414,12 @@ describe("through the app, on Codex", () => {
       "assistant:Understood — I continue from where the conversation stands.",
       "user:three",
     ]);
+    // (fails before: yes — the lead's H1: the failed turn is not among the model's turns, so the row moved Codex too, and
+    // its next turn let the thread that compacted go) The thread goes on: the next turn reuses it, its prompt as typed.
+    const three = await say(id, "three");
+    assert.ok(three.notes.some((n) => /^codex: thread \w+ reused/.test(n)), three.notes.join("\n"));
+    assert.ok(!three.notes.some((n) => /fresh|let go|another assistant|turns it missed|seeded/.test(n)), three.notes.join("\n"));
+    assert.equal(prompts().at(-1), "three");
   });
 
   // (fails before: yes — the row Compact wrote kept no text, so the copy kept every turn)
@@ -634,6 +659,33 @@ describe("through the app, on Codex", () => {
     } finally {
       await codexAs(null);
     }
+  });
+
+  // (fails before: yes — the lead's H2: a Codex thread taken into a chat that had turns, by /resume or by a model that
+  // names it, was never said to hold less than the chat: its compaction moved the copy past turns it never held)
+  test("H2: a Codex thread taken in from elsewhere — by /resume, or by a turn that names it — moves nothing as it compacts", async () => {
+    /** The newest turn's mark of its agent's own compaction. @param {string} id */
+    const markOf = (id) => /** @type {any} */ (shim.app.memory.archive).getTurns(id).at(-1)?.meta?.ownCompaction;
+    /** A thread of another chat's: its id as the chat's note shortens it. */
+    const threadOf = async () => {
+      const { notes } = await say(await open("cx/gpt-6-astra"), "elsewhere");
+      const thread = /^codex: new Codex thread (\S+)$/.exec(notes.find((n) => n.startsWith("codex: new Codex thread")) || "")?.[1];
+      assert.ok(thread, notes.join("\n"));
+      return thread;
+    };
+    const attached = await open("cx/gpt-6-astra");
+    await say(attached, "one");
+    await say(attached, "two");
+    await say(attached, `/resume ${await threadOf()}`);
+    await say(attached, "~compact ~aftercall three");
+    assert.deepEqual([rows(attached), markOf(attached)?.left], [[], "partial"], "/resume");
+    const named = await open("cx/gpt-6-astra");
+    await say(named, "one");
+    await say(named, "two");
+    const set = await shim.api(`${at(named)}/settings`, { method: "PATCH", body: { patch: { model: { name: `cx/gpt-6-astra#${await threadOf()}` } } } });
+    assert.equal(set.status, 200, await set.clone().text());
+    await say(named, "~compact ~aftercall three");
+    assert.deepEqual([rows(named), markOf(named)?.left], [[], "partial"], "#id");
   });
 
   // (fails before: yes — a fork carried no pointer: its copy began at turn 1)

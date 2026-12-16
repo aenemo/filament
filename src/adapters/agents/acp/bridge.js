@@ -26,7 +26,7 @@ import { agentArgs, agentFollowsInTurn, agentKey, agentLaunchEnv, agentTitle, ca
 import { accountRecord, agyEveryModel, agyIdentity, claudeExtra, claudeIdentity, claudeUsageExtra, claudeUsageWindows, claudeWindow, mergeWindows, sameIdentity } from "../../../core/agent-limits.js";
 import { classifyFailure, saysSignedOut } from "./failures.js";
 import { SummaryRefusal } from "../../../core/failure.js";
-import { flattenMessages, isUserTurn, textOf } from "../../../core/wire/flatten.js";
+import { flattenMessages, textOf } from "../../../core/wire/flatten.js";
 import { conversationKey } from "../../../core/conversation.js";
 import { tookWords } from "../../../core/routines.js";
 import { AcpProcess, clientCapabilitiesFor } from "./process.js";
@@ -53,7 +53,7 @@ import { createQueued } from "./queued.js";
 import { createOpenEnd } from "./open-end.js";
 import { LIST_WAIT_MS, leftRunning, leftRunningWords, startedSince } from "../left-running.js";
 import { ENVELOPES_TOOL, agentCompacted, commandNameOf, contextUpdate, givenNote, givenRecord, givenSays, givenTools, memoryChanges, isAgentCommand, openedWith, ownRead, promptFor, readAgain, readingFor, said, standingFor, standingText, stateOf, steeringAgain } from "../context.js";
-import { compactionOf, earlierTriesOf, lineOf, moveFor, owes, seenOf } from "../compactions.js";
+import { compactionOf, earlierTriesOf, lineOf, moveFor, owes, seenOf, takenInOwes } from "../compactions.js";
 import { idleDropOp } from "../idle.js";
 import { widenFor } from "../../git/worktree.js";
 // Re-exported for the Cursor SDK bridge and the old import path; both live in their own modules now.
@@ -2020,7 +2020,7 @@ export class AcpBridge extends TurnBridge {
         mine.basedOn = base;
         delete mine.seenUserTurns;
         delete mine.heard;
-        if (flat.filter(isUserTurn).length > 1) mine.partial = true;
+        if (takenInOwes(flat, headers)) mine.partial = true;
         this.convs.save();
       }
       if (step.move === "back") {
@@ -2053,8 +2053,8 @@ export class AcpBridge extends TurnBridge {
       const at = opened?.proc ?? chosen;
       const res = opened?.res ?? null;
       const offer = readSessionOffer(res || {});
-      // A session from elsewhere holds none of a chat that had turns before it (`owes`).
-      const conv = { ...resumedConversation({ found, proc: at, upstream, acp, cwd: useCwd, offer }), basedOn: compactionOf(headers, upstream.id) ?? 0, procKey: null, ...(flat.filter(isUserTurn).length > 1 ? { partial: true } : {}) };
+      // A session from elsewhere holds none of a chat that had turns before it (`takenInOwes`).
+      const conv = { ...resumedConversation({ found, proc: at, upstream, acp, cwd: useCwd, offer }), basedOn: compactionOf(headers, upstream.id) ?? 0, procKey: null, ...(takenInOwes(flat, headers) ? { partial: true } : {}) };
       this.#replace(convKey, conv);
       if (!known) await this.#closeSession(at.key, found.sessionId, look);
       this.convs.save();
@@ -5995,7 +5995,8 @@ export class AcpBridge extends TurnBridge {
           offeredNow = true;
           this.#sessionOp(upstream, method, found.sessionId);
           const offer = readSessionOffer(res || {});
-          conv = { ...resumedConversation({ found, proc, upstream, acp, cwd: useCwd, offer }), basedOn: base ?? 0, openedAs: "reopened", openedAt: Date.now(), queryFrom: "saved" };
+          // It holds none of a chat that had turns before it (`takenInOwes`).
+          conv = { ...resumedConversation({ found, proc, upstream, acp, cwd: useCwd, offer }), basedOn: base ?? 0, openedAs: "reopened", openedAt: Date.now(), queryFrom: "saved", ...(takenInOwes([...history, last], headers) ? { partial: true } : {}) };
           this.#replace(convKey, conv);
           resumed = true;
           reused = true;

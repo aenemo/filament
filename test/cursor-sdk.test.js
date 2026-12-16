@@ -170,6 +170,57 @@ test("a Cursor agent that began without the chat before it says its compaction f
   }
 });
 
+// (fails before: yes — the lead's H2: a Cursor agent taken into a chat that had turns, by /resume or by a turn that names
+// it, was never said to hold less than the chat: its compaction would have moved Filament's copy past turns it never held)
+test("a Cursor agent taken in from elsewhere — attached, or named by a turn — says its compaction for one that holds less than the chat", async () => {
+  const bridge = new CursorSdkBridge(/** @type {any} */ ({ log: () => {}, stateFile: join(dataDir, "sdk-taken-in.json"), loader: () => import(FAKE) }));
+  try {
+    const up = { id: "csdk", name: "csdk", type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: projDir } };
+    const known = async () => new Set((await bridge.listSessions(up)).sessions.map((/** @type {any} */ s) => s.sessionId));
+    const had = await known();
+    await bridge.run(/** @type {any} */ ({ upstream: up, modelId: "composer-2.5", format: "anthropic", body: { model: "m", max_tokens: 100, messages: [{ role: "user", content: "elsewhere" }] }, conversationId: "taken-src", headers: {}, onEvent: () => {} }));
+    const [agent] = [...(await known())].filter((id) => !had.has(id));
+    assert.ok(agent, "the other chat's agent");
+    const before = [{ role: "user", content: "zero" }, { role: "assistant", content: "zero said" }];
+    /** Whether each compaction a run says is of a session that holds less than the chat. @param {string} conversationId @param {any} [more] */
+    const said = async (conversationId, more = {}) => {
+      /** @type {boolean[]} */
+      const s = [];
+      await bridge.run(/** @type {any} */ ({ upstream: up, modelId: "composer-2.5", format: "anthropic", body: { model: "m", max_tokens: 100, messages: [...before, { role: "user", content: "~compact one" }] }, conversationId, headers: {}, ...more, onEvent: (/** @type {any} */ ev) => void (ev.type === "compaction" && ev.state === "completed" && s.push(ev.partial === true)) }));
+      return s;
+    };
+    assert.deepEqual(await said("taken-named", { resumeSessionId: agent }), [true], "named by a turn");
+    const attached = await bridge.attach(/** @type {any} */ ({ upstream: up, format: "anthropic", body: { model: "m", max_tokens: 100, messages: [...before, { role: "user", content: `/resume ${agent}` }] }, cwdHint: null, conversationId: "taken-attached", sessionId: agent, headers: {} }));
+    assert.equal(attached.ok, true, JSON.stringify(attached));
+    assert.deepEqual(await said("taken-attached"), [true], "attached by /resume");
+  } finally {
+    bridge.shutdown();
+  }
+});
+
+// (fails before: yes — the lead's H3: a send that threw took back what the agent was marked as told, save the word that
+// the turns it went without, its catch-up off, were gone for good; a next turn that caught it up still said its
+// compaction for one that holds less than the chat, and Filament's copy never followed it)
+test("a Cursor send that never started leaves no word that the agent went without the chat's turns", async () => {
+  const bridge = new CursorSdkBridge(/** @type {any} */ ({ log: () => {}, stateFile: join(dataDir, "sdk-nostart.json"), loader: () => import(FAKE) }));
+  try {
+    /** @param {boolean} catchUp @param {string} text @param {(ev: any) => void} [onEvent] */
+    const run = (catchUp, text, onEvent = () => {}) => {
+      const messages = text === "zero" ? [{ role: "user", content: "zero" }] : [{ role: "user", content: "zero" }, { role: "assistant", content: "zero said" }, { role: "user", content: "one" }, { role: "assistant", content: "one said" }, { role: "user", content: text }];
+      const upstream = { id: "csdk", name: "csdk", type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: projDir, catchUp } };
+      return bridge.run(/** @type {any} */ ({ upstream, modelId: "composer-2.5", format: "anthropic", body: { model: "m", max_tokens: 100, messages }, conversationId: "nostart-partial", headers: {}, onEvent }));
+    };
+    await run(true, "zero");
+    await assert.rejects(run(false, "~nostart two"), /cursor unreachable/);
+    /** @type {boolean[]} */
+    const said = [];
+    await run(true, "~compact two", (ev) => void (ev.type === "compaction" && ev.state === "completed" && said.push(ev.partial === true)));
+    assert.deepEqual(said, [false], "caught up with the turn it missed, it holds the whole chat");
+  } finally {
+    bridge.shutdown();
+  }
+});
+
 // (fails before: yes — the review of 11-11: a compaction's id stayed on the prompt once it completed, so a second one in
 // the same prompt whose end came with no start said was given the first's, and acp-turn's `compactedAfter` let it go)
 test("a second compaction in one prompt, its start unsaid, has an id of its own", async () => {

@@ -550,6 +550,20 @@ describe("Codex's fresh thread", () => {
     assert.deepEqual(heard("thread/inject_items").at(-1).params.items.map((/** @type {any} */ i) => [i.role, i.content[0].text]), [["user", "three"]]);
   });
 
+  // (fails before: yes — the lead's H3: the history step counted the chat before a thread whose seed is off as the
+  // thread's, but its word that the thread went without those turns came only with the message: a turn stopped between
+  // left a thread that never held the chat counted whole, and its compaction would have moved Filament's copy past them)
+  test("a turn stopped after a thread went on without the chat before it leaves its compaction said for that", async () => {
+    const unseeded = { ...up, id: "cx-unseeded", acp: { ...up.acp, seedHistory: false } };
+    const stop = new AbortController();
+    const r = await bridge.run({ upstream: unseeded, modelId: "gpt-6-astra", format: "anthropic", body: bodyOf("three", CHAT), conversationId: "unseeded-stopped", headers: naming(0), signal: stop.signal, onEvent: stopAtSession(stop) });
+    assert.equal(r.stopReason, "cancelled");
+    /** @type {boolean[]} */
+    const said = [];
+    await bridge.run({ upstream: unseeded, modelId: "gpt-6-astra", format: "anthropic", body: bodyOf("~compact three", CHAT), conversationId: "unseeded-stopped", headers: naming(0), onEvent: (/** @type {any} */ ev) => void (ev.type === "compaction" && ev.state === "completed" && said.push(ev.partial === true)) });
+    assert.deepEqual(said, [true], "the thread holds none of the chat before its first message");
+  });
+
   test("a refused mixed seed reaches the turn once with the person's message and a record of the fallback", async () => {
     const refusing = { ...up, id: "cx-refuses-history", acp: { ...up.acp, env: { ...up.acp.env, FAKE_CODEX_INJECT_FAIL: "1" } } };
     const earlier = { turnId: 1, n: 1, meta: { by: "wake" }, user: { role: "user", content: "wake" }, work: [], final: { role: "assistant", content: "answer" } };

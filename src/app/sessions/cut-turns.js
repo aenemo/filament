@@ -113,7 +113,7 @@ function keep(runs, archive, o) {
   if (own?.own && own.cutAfter !== undefined && !own.inferred && !own.partial) {
     const whole = !!own.summary && !own.summaryCut;
     const by = own.by || "The agent";
-    followOwnCompaction({ archive, chainId: String(o.meta?.chain ?? ""), turnId, by, ...(whole ? {} : { pointer: true }), compacted: { summary: whole ? own.summary : "", cutAfter: own.cutAfter ?? null } });
+    followOwnCompaction({ archive, chainId: String(o.meta?.chain ?? ""), turnId, by, upstream: o.meta?.upstream ? String(o.meta.upstream) : null, ...(whole ? {} : { pointer: true }), compacted: { summary: whole ? own.summary : "", cutAfter: own.cutAfter ?? null } });
     if (!whole) archive.mergeTurnMeta(turnId, { ownCompaction: { by, left: "unsaid", cutAfter: own.cutAfter ?? null } });
   }
   return { chainId: String(o.meta?.chain ?? ""), turnId, run: o.id, tools: w.tools };

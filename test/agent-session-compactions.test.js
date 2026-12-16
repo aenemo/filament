@@ -17,7 +17,7 @@ import { afterHead } from "./helpers/agent-head.js";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
-import { COMPACTED_WORDS, COMPACTION_HEADER, STANDS_ON_HEADER, compactionOf, moveFor, standsOn, standsOnHeader, standsOnOf } from "../src/adapters/agents/compactions.js";
+import { COMPACTED_WORDS, COMPACTION_HEADER, EARLIER_TRY_HEADER, STANDS_ON_HEADER, compactionOf, moveFor, standsOn, standsOnHeader, standsOnOf } from "../src/adapters/agents/compactions.js";
 import { admitHeaders, houseAuth } from "../src/services/house.js";
 import { SUMMARY_ACK, compactionBases, summaryHead, summaryLead } from "../src/app/sessions/compaction.js";
 import { agentHeld, agentLine, agentWay, hadSession, seedRoom } from "../src/app/sessions/agent-line.js";
@@ -325,6 +325,48 @@ describe("an ACP agent's session (AC5-1)", () => {
     const two = await turn("go on", 6, COMPOSED, "chat3");
     assert.equal(two.sessionId, "sess_old1", "kept, not let go for a fresh one");
     assert.equal(prompts().at(-1), "go on", "the turns it counted were the copy's from before: none handed back on that count");
+  });
+
+  // (fails before: yes — the lead's H2: a session a turn named into a chat that had turns was never said to hold less than
+  // the chat: its compaction would have moved Filament's copy past turns it never held)
+  test("a session a turn takes in from elsewhere says its compaction for one that holds less than the chat", async () => {
+    /** @type {boolean[]} */
+    const said = [];
+    const r = await bridge.run(/** @type {any} */ ({ upstream: up(), modelId: "fake-a", format: "anthropic", body: bodyOf("~compact", [{ role: "user", content: "zero" }, { role: "assistant", content: "zero said" }]), conversationId: "chat-taken", headers: naming(0), resumeSessionId: "sess_old2", onEvent: (/** @type {any} */ ev) => void (ev.type === "compaction" && said.push(ev.partial === true)) }));
+    assert.equal(r.sessionId, "sess_old2", r.notes?.join("\n"));
+    assert.ok(said.length && said.every(Boolean), JSON.stringify(said));
+  });
+
+  // (fails before: no — guards the lead's H2 rule on each way it reaches, which the mutation pass found unpinned: /resume of
+  // a session from elsewhere, and of the chat's own after a compaction it stands on neither, say it holds less than a
+  // chat that had turns; a first message tried again is no turn before it)
+  test("a session /resume takes in, or the chat's own it resumes onto a newer compaction, holds less than a chat with turns; a first message tried again is none", async () => {
+    /** Whether each compaction a turn says is of a session that holds less than the chat. @param {any} o */
+    const compacted = async (o) => {
+      /** @type {boolean[]} */
+      const said = [];
+      const r = await bridge.run(/** @type {any} */ ({ upstream: up(), modelId: "fake-a", format: "anthropic", onEvent: (/** @type {any} */ ev) => void (ev.type === "compaction" && said.push(ev.partial === true)), ...o }));
+      return { id: r.sessionId, said };
+    };
+    /** @param {string} chat @param {string} sessionId @param {any[]} history @param {number} base */
+    const resume = async (chat, sessionId, history, base) => {
+      const at = await bridge.attach({ upstream: up(), modelId: "fake-a", format: "anthropic", body: bodyOf(`/resume ${sessionId}`, history), cwdHint: null, conversationId: chat, sessionId, headers: naming(base) });
+      assert.equal(at.ok, true, JSON.stringify(at));
+    };
+    const before = [{ role: "user", content: "zero" }, { role: "assistant", content: "zero said" }];
+    await resume("chat-attached", "sess_old2", before, 0);
+    const attached = await compacted({ body: bodyOf("~compact", before), conversationId: "chat-attached", headers: naming(0) });
+    assert.ok(attached.id === "sess_old2" && attached.said.length && attached.said.every(Boolean), `from elsewhere: ${JSON.stringify(attached)}`);
+
+    await resume("chat-own", "sess_old1", [], 0);
+    assert.equal((await turn("one", 0, [], "chat-own")).sessionId, "sess_old1");
+    await resume("chat-own", "sess_old1", COMPOSED, 6);
+    const own = await compacted({ body: bodyOf("~compact", COMPOSED), conversationId: "chat-own", headers: naming(6) });
+    assert.ok(own.id === "sess_old1" && own.said.length && own.said.every(Boolean), `its own, onto a newer compaction: ${JSON.stringify(own)}`);
+
+    const tried = { model: "m", max_tokens: 100, messages: [{ role: "user", content: "~compact" }, { role: "user", content: "~compact" }] };
+    const again = await compacted({ body: tried, conversationId: "chat-retried", headers: { ...naming(0), [EARLIER_TRY_HEADER]: "1" }, resumeSessionId: "sess_old1" });
+    assert.ok(again.id === "sess_old1" && again.said.length && !again.said.some(Boolean), `a first message tried again: ${JSON.stringify(again)}`);
   });
 });
 

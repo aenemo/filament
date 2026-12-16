@@ -632,10 +632,10 @@ export function createAcpTurn(deps) {
      */
     const followCompaction = (own, at) => {
       const blockAfter = deps.sessions?.blockAfterOwn ? (/** @type {number} */ toTurn, /** @type {any} */ cut) => /** @type {any} */ (deps.sessions).blockAfterOwn(at.chain, toTurn, cut) : null;
-      const row = own.compacted ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, model: modelId, compacted: own.compacted, blockAfter }) : null;
+      const row = own.compacted ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, upstream: upstream.id, model: modelId, compacted: own.compacted, blockAfter }) : null;
       const cut = own.cut || null;
       const pointer = own.left === "unsaid" && cut && !cut.inferred
-        ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, model: modelId, pointer: true, compacted: { summary: "", cutAfter: cut.cutAfter ?? null, ...(cut.earlier ? { earlier: cut.earlier } : {}), before: cut.before, after: cut.after, ms: cut.ms }, blockAfter })
+        ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, upstream: upstream.id, model: modelId, pointer: true, compacted: { summary: "", cutAfter: cut.cutAfter ?? null, ...(cut.earlier ? { earlier: cut.earlier } : {}), before: cut.before, after: cut.after, ms: cut.ms }, blockAfter })
         : null;
       // Its cut is named, null where it came before any call of the turn: a mark that names none is one written before
       // the copy followed such a compaction (sessions/agent-copy.js `markUnkept`).

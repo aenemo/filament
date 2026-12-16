@@ -28,15 +28,17 @@ import { compactionHead, headFrom, pointerLine } from "./compaction.js";
  * `pointer`: it handed no summary over (the lead's X12 A of 12-16): the copy's start moves to its cut all the same, the
  * row's text the line that says so (compaction.js `pointerLine`, `isPointer`) — where its cut is not known, the turn
  * stays whole (`afterOwnCompaction`).
- * @param {{ archive: any, chainId: string, turnId: number, by: string, model?: string | null, pointer?: boolean,
+ * `upstream`: the agent that compacted, as a turn's facts name it, kept on the row (`detail.upstream`): its session holds
+ * all the row stands for, whatever became of the turn it compacted in (the lead's H1; compaction.js `compactionBases`).
+ * @param {{ archive: any, chainId: string, turnId: number, by: string, upstream?: string | null, model?: string | null, pointer?: boolean,
  *   compacted: { summary: string, cutAfter: string | null, earlier?: readonly string[], manual?: boolean, before?: number, after?: number, ms?: number },
  *   blockAfter?: ((toTurn: number, cut: { during: number, cutAfter: string | null, by: string, pointer?: boolean }) => { text: string, files: readonly { shown: boolean }[], plan: boolean, graph?: boolean, tokens: number } | null) | null }} o
  * @returns {{ id: number, kept?: number } | null}
  */
-export function followOwnCompaction({ archive, chainId, turnId, by, model = null, pointer = false, compacted, blockAfter = null }) {
+export function followOwnCompaction({ archive, chainId, turnId, by, upstream = null, model = null, pointer = false, compacted, blockAfter = null }) {
   const text = String(compacted?.summary || "").trim();
   const turn = text || pointer ? archive?.getTurn?.(turnId) : null;
-  const row = ownCompactionRow({ archive, chainId, during: Number(turn?.n) || 0, by, model, pointer, compacted, blockAfter });
+  const row = ownCompactionRow({ archive, chainId, during: Number(turn?.n) || 0, by, upstream, model, pointer, compacted, blockAfter });
   if (!row) return null;
   const { kept, ...fields } = row;
   const { id } = archive.addCompaction(chainId, fields);
@@ -48,10 +50,10 @@ export function followOwnCompaction({ archive, chainId, turnId, by, model = null
  * archive's row would be written, written nowhere: what a change of the chat's model made while that turn runs weighs
  * the copy at (sessions/service.js `switchWeights`), as the turn's end will write it. `kept`: the turn the agent kept
  * whole from, where it kept one. Null where there is neither a summary nor a pointer (`pointer`), or no such turn.
- * @param {{ archive: any, chainId: string, during: number, by: string, model?: string | null, pointer?: boolean,
+ * @param {{ archive: any, chainId: string, during: number, by: string, upstream?: string | null, model?: string | null, pointer?: boolean,
  *   compacted: Parameters<typeof followOwnCompaction>[0]["compacted"], blockAfter?: Parameters<typeof followOwnCompaction>[0]["blockAfter"] }} o
  */
-export function ownCompactionRow({ archive, chainId, during, by, model = null, pointer = false, compacted, blockAfter = null }) {
+export function ownCompactionRow({ archive, chainId, during, by, upstream = null, model = null, pointer = false, compacted, blockAfter = null }) {
   const summary = String(compacted?.summary || "").trim();
   if ((!summary && !pointer) || !(during >= 1)) return null;
   // Where the copy started: the head it stood on (a row with a summary; a preview no window adopted, door `now`, is none).
@@ -77,7 +79,7 @@ export function ownCompactionRow({ archive, chainId, during, by, model = null, p
   const from = head ? headFrom(head) : 1;
   const text = summary || pointerLine({ by, from, to: cut.during - 1, during: cut.during });
   const detail = {
-    during, cutAfter: compacted.cutAfter ?? null, by, ...(before ? { before } : {}), ...(after ? { after } : {}), exact: true, ...(model ? { model } : {}), how: "agent-own", ...(ms ? { ms } : {}),
+    during, cutAfter: compacted.cutAfter ?? null, by, ...(upstream ? { upstream: String(upstream) } : {}), ...(before ? { before } : {}), ...(after ? { after } : {}), exact: true, ...(model ? { model } : {}), how: "agent-own", ...(ms ? { ms } : {}),
     ...(summary ? {} : { pointer: true }),
     ...(kept ? { kept: { turn: kept.turn, cutAfter: kept.cutAfter, ...(kept.placed ? {} : { placed: false }) } } : {}),
   };
@@ -136,6 +138,6 @@ export function adoptOwnMark({ archive, chainId, turns, compactions, sure, moved
   if (held !== true)
     return { turn, adopted: false, why: held === false ? `the agent no longer holds the session it compacted in turn ${turn}` : `nothing can say whether the agent still holds the session it compacted in turn ${turn}` };
   const mark = k.meta.ownCompaction;
-  const row = followOwnCompaction({ archive, chainId, turnId: k.turnId, by: String(mark.by || "The agent"), model: k.meta?.facts?.model || null, pointer: true, compacted: { summary: "", cutAfter: null }, blockAfter });
+  const row = followOwnCompaction({ archive, chainId, turnId: k.turnId, by: String(mark.by || "The agent"), upstream: since.upstream, model: k.meta?.facts?.model || null, pointer: true, compacted: { summary: "", cutAfter: null }, blockAfter });
   return row ? { turn, adopted: true, row: row.id } : { turn, adopted: false, why: `turn ${turn} is no longer in the archive` };
 }

@@ -8,6 +8,7 @@
 // AC-R1): the harness composed the whole chat for the agent's model, as its line left it. The three bridges keep their
 // own records of a chat's session; this is the rule they share, and the words a fresh session's first prompt opens
 // with.
+import { isUserTurn } from "../../core/wire/flatten.js";
 
 /** The house header a harness turn names its chat's newest compaction in: its row's id, 0 before any. */
 export const COMPACTION_HEADER = "x-filament-compaction";
@@ -160,6 +161,15 @@ export function seenOf(headers) {
  * @param {{ fresh?: boolean, heard?: number[], partial?: boolean } | null | undefined} conv
  */
 export const owes = (conv) => !!(conv?.partial || conv?.fresh || conv?.heard?.length);
+
+/**
+ * Whether a session taken into a chat from elsewhere — attached by `/resume`, or named by a turn that goes on in it
+ * (`#id`, a resumed session's id) — holds less than the chat (`owes`'s `partial`): it holds none of the chat's turns
+ * before the request's own message, an earlier try of that message aside (`earlierTriesOf`), and where there are any it
+ * is never told them (the lead's H2). Every bridge's taking in of such a session asks this, the one rule.
+ * @param {readonly any[]} messages  the request's, flattened @param {Record<string, string> | null | undefined} headers
+ */
+export const takenInOwes = (messages, headers) => messages.filter(isUserTurn).length - earlierTriesOf(headers) > 1;
 
 /**
  * Whether an agent's mark of an own compaction that handed no summary over, written before Filament's copy followed one

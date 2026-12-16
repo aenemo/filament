@@ -27,7 +27,7 @@ import { SETTINGS_UNREAD } from "../../core/redact.js";
 import { handCardOff } from "../../core/tools-off.js";
 import { composePrompt, countTaken, told } from "./acp/prompt.js";
 import { ARTIFACT_TOOL_NAME, ENVELOPES_TOOL, GRAPH_TOOL, LAUNCH_TOOL, SERVED_ASK_TOOL, SKILLS_TOOL, THREAD_TOOL_NAME, agentCompacted, contextUpdate, givenNote, givenRecord, givenSays, givenTools, promptFor, said, standingFor, stateOf, steeringAgain } from "./context.js";
-import { compactionOf, earlierTriesOf, moveFor, owes, seenOf } from "./compactions.js";
+import { compactionOf, earlierTriesOf, moveFor, owes, seenOf, takenInOwes } from "./compactions.js";
 import { idleDropOp, idleStep } from "./idle.js";
 import { sessionSaves, writeWhole } from "./whole-file.js";
 import { conversationKey } from "../../core/conversation.js";
@@ -968,6 +968,8 @@ export class CursorSdkBridge extends TurnBridge {
       title: found.title || null,
       resumedFrom: found.sessionId,
       basedOn: compactionOf(headers, upstream.id) ?? 0,
+      // An agent from elsewhere holds none of a chat that had turns before it (`takenInOwes`).
+      ...(takenInOwes(flat, headers) ? { partial: true } : {}),
     });
     this.#save();
     return { ok: true, session: found, cwd: found.cwd || cwd };
@@ -1266,6 +1268,7 @@ export class CursorSdkBridge extends TurnBridge {
           title: found.title || null,
           resumedFrom: found.sessionId,
           basedOn: base ?? 0,
+          ...(takenInOwes(flat, headers) ? { partial: true } : {}),
         };
         this.convs.set(convKey, conv);
         resumed = true;
@@ -1665,8 +1668,10 @@ export class CursorSdkBridge extends TurnBridge {
       const message = images.length ? { text: promptText, images } : promptText;
       // The agent has what the message carries once it goes out: a turn stopped before this told it nothing, and the
       // next tells it again (the bug report's L21). A send that throws never started a run, so the mark is taken back.
-      // A run that starts and then fails stays heard. A startup error the SDK marks retryable is tried once more.
-      const heardBefore = { seenUserTurns: conv.seenUserTurns, heard: conv.heard ? [...conv.heard] : undefined, fresh: conv.fresh };
+      // A run that starts and then fails stays heard. A startup error the SDK marks retryable is tried once more. The
+      // word that the turns it went without are gone for good (`told`'s `skipped`) is taken back with it: the next turn
+      // may tell them (the lead's H3).
+      const heardBefore = { seenUserTurns: conv.seenUserTurns, heard: conv.heard ? [...conv.heard] : undefined, fresh: conv.fresh, partial: conv.partial };
       const restoreHeard = () => {
         if (heardBefore.seenUserTurns === undefined) delete conv.seenUserTurns;
         else conv.seenUserTurns = heardBefore.seenUserTurns;
@@ -1674,6 +1679,8 @@ export class CursorSdkBridge extends TurnBridge {
         else conv.heard = [...heardBefore.heard];
         if (heardBefore.fresh) conv.fresh = true;
         else delete conv.fresh;
+        if (heardBefore.partial) conv.partial = true;
+        else delete conv.partial;
       };
       const wedgedRun = (e) => e?.name === "AgentBusyError" || /busy|active run|already running|wedged/i.test(String(e?.message));
       const deliver = async (opts) => {
