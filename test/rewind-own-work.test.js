@@ -798,6 +798,38 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual([a, b].map((f) => readFileSync(f, "utf8").replace(/\r\n/g, "\n")), ["original\n", "original\n"]);
   });
 
+  // (fails before: no — the same (M9, M9b): a folder on the way the disk will not list is not there where it is gone, and
+  // stands where the disk will not say, its file refused in words and never written)
+  for (const [code, back] of /** @type {[string, boolean][]} */ ([["ENOENT", true], ["EACCES", false], ["EBUSY", false]]))
+    test(`a file the chat removed from a folder the disk lists with ${code} ${back ? "goes back" : "is refused in words, never written"}`, async () => {
+      const root = withDir();
+      const [dir, a, c] = [join(root, "dir"), join(root, "dir", "a.txt"), join(root, "c.txt")];
+      const { id, tree } = chatTurn(root, `unlisted-${code}`);
+      await tree.begin();
+      unlinkSync(a);
+      writeFileSync(c, "changed\n");
+      await tree.take(1, { own: [a, c] });
+      const readdir = fs.readdirSync;
+      /** @type {any} */ (fs).readdirSync = (/** @type {any[]} */ ...args) => {
+        if (String(args[0]) === dir) throw Object.assign(new Error(`${code}: the folder could not be read`), { code });
+        return /** @type {any} */ (readdir)(...args);
+      };
+      syncBuiltinESMExports();
+      /** @type {any} */
+      let plan;
+      try {
+        plan = await planOf(id);
+      } finally {
+        /** @type {any} */ (fs).readdirSync = readdir;
+        syncBuiltinESMExports();
+      }
+      assert.deepEqual({ ...lists(plan), files: lists(plan).files.sort() }, back ? { files: ["c.txt", "dir/a.txt"], left: [], cannot: [] } : { files: ["c.txt"], left: [], cannot: ["dir/a.txt"] });
+      if (!back) assert.equal(plan.cannot[0].why, "the snapshot missed a file on disk, so Undo could not recover it");
+      const r = await putBack(plan, { name: `${id}/rewind-unlisted` });
+      assert.ok(r.ok, !r.ok ? r.error : "");
+      assert.deepEqual([readFileSync(c, "utf8"), existsSync(a)], ["original\n", back]);
+    });
+
   // (fails before: no — a guard the review of group A's test table asked for: a plan read through to its writes, with a
   // second file beside the one left out)
   test("a rewind whose file came to lie in a repository with no commit after the preview moves nothing, its other file included", async () => {

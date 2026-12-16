@@ -26,7 +26,7 @@ const hasGit = (() => {
   try { return !!git(tmpdir(), "--version"); } catch { return false; }
 })();
 
-/** @param {import("node:test").TestContext} t @param {{agent?: boolean | "codex" | "cursor-sdk", restricted?: boolean, tools?: boolean | (() => string), hold?: Promise<unknown> | null, foldersOf?: (home: string, base: string) => string[], script?: { name: string, input: object }[]}} [options] */
+/** @param {import("node:test").TestContext} t @param {{agent?: boolean | "codex" | "cursor-sdk", restricted?: boolean, tools?: boolean | (() => string), hold?: Promise<unknown> | (() => Promise<unknown> | null) | null, foldersOf?: (home: string, base: string) => string[], script?: { name: string, input: object }[]}} [options]  `hold`: what each model call waits for, or what says it as each comes */
 async function fixture(t, { agent = false, restricted = false, tools = false, hold = null, foldersOf, script } = {}) {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), "filament-multi-")));
   /** @type {(() => Promise<unknown>)[]} */
@@ -57,7 +57,7 @@ async function fixture(t, { agent = false, restricted = false, tools = false, ho
   const calls = [];
   const up = await fakeUpstream(async (call) => {
     calls.push(call.body);
-    if (hold) await hold;
+    if (hold) await (typeof hold === "function" ? hold() : hold);
     if (script?.length && call.kind === "anthropic" && call.body.tools?.some((/** @type {any} */ tool) => tool.name === script[0].name)) {
       const blocks = script.splice(0).map((tool, i) => ({ type: "tool_use", id: "op" + calls.length + "_" + i, ...tool }));
       return anthropicReply("", { model: "brain-model", stop: "tool_use", blocks });
@@ -1184,9 +1184,9 @@ test("a flow counts and brings both members' uncommitted files to one coordinate
   }
 });
 
-/** @param {import("node:test").TestContext} t */
-async function turnAcrossCopies(t) {
-  const f = await fixture(t);
+/** @param {import("node:test").TestContext} t @param {Parameters<typeof fixture>[1]} [options] */
+async function turnAcrossCopies(t, options) {
+  const f = await fixture(t, options);
   const chat = await (await f.create()).json();
   const first = await f.send(chat.id);
   assert.equal(first.status, 200, await first.clone().text());
@@ -1416,6 +1416,31 @@ test("set rewind whose roll-back could not finish keeps each copy's snapshot fro
   assert.match((await result.json()).error, /could not be restored safely/);
   assert.equal(archive.worktreeSets(chat.worktree.setId)[0].phase, "applying");
   assert.deepEqual(copies.map((cwd) => git(cwd, "for-each-ref", `refs/filament/snapshots/${chat.id}/rewind-*`) !== ""), [true, true]);
+});
+
+// (fails before: no — the lead's owed test for A2 (H7): a set's copies lie inside its folder, where a helper of the chat
+// works, so the helper's folder holds each place)
+test("set rewind waits for a helper at work in the set's folder, in its words, the preview saying so", { skip: !hasGit }, async (t) => {
+  /** @type {Promise<unknown> | null} */
+  let held = null;
+  let release = () => {};
+  const { shim, calls, path, chat, read } = await turnAcrossCopies(t, { hold: () => held });
+  held = new Promise((resolve) => (release = () => resolve(null)));
+  const before = calls.length;
+  const launch = shim.app.subagents.launch({ origin: "agent", chainId: chat.id, prompt: "Hold the folder.", description: "Holder", may: "edit", worktree: false, cwd: chat.cwd, parentModel: "brain-model", deliver: false });
+  if (!launch.ok) assert.fail(launch.error);
+  try {
+    await until(() => calls.length > before, "the helper at its first call");
+    const preview = await (await shim.api(path + "?turn=1")).json();
+    assert.match(String(preview.blocked), /^The helper "Holder" \(sa_[0-9a-f]+\) is still working in this folder: stop it or wait for it\.$/);
+    const r = await shim.post(path, { turn: 1, what: "files" });
+    assert.equal(r.status, 409, await r.clone().text());
+    assert.equal((await r.json()).error, preview.blocked);
+    assert.deepEqual(read(), ["changed", "changed"]);
+  } finally {
+    release();
+    await launch.done;
+  }
 });
 
 test("set rewind refuses an ignored file that Undo could not recover", { skip: !hasGit }, async (t) => {
