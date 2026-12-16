@@ -65,9 +65,8 @@ test("the sidebar shown: the crumb stands in its top row and the tabs at the hea
   shell.setSidebar(true);
   assert.equal(crumb().parentNode, slot, "shown: in the sidebar's top row");
   assert.ok(slot.contains(shell.titleEl) && slot.contains(shell.folderLeaf), "the one crumb moves, with its title and folder name");
-  // …and the linked chats' chip after them (thread-ui.test.js), then a thread's pills (thread-head.test.js), each hidden
-  // in a chat no thread links.
-  assert.deepEqual(left.children.map((/** @type {any} */ c) => c.className), ["ghost icon hdr-back", "c-mid", "c-thread hidden", "c-run hidden"], "the header's left holds the tabs");
+  // …and the linked chats' chip after them (thread-ui.test.js), hidden in a chat no thread links.
+  assert.deepEqual(left.children.map((/** @type {any} */ c) => c.className), ["ghost icon hdr-back", "c-mid", "c-thread hidden"], "the header's left holds the tabs");
   assert.equal(shell.header.el.classList.contains("crumb-away"), true, "the tabs stand at its left (`.crumb-away`)");
   shell.setSidebar(false);
   assert.equal(left.children[1], crumb(), "hidden: back in the header, after ← and before the tabs");

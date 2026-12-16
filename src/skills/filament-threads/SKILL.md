@@ -142,10 +142,10 @@ that lets this machine's **Agents** in (skill **filament-machines**):
 
 - **The left bar**: a thread stands a step under its lead, folded into the lead's row until its chevron opens it; a
   thread of a thread a second step in, never deeper. Those finished and seen fold into one line, *12 finished*.
-- **Inside it** the header says *Thread*, its model and its account's fullest window (each pill opens the box's model
-  picker or Account instrument); the brief's card says when it came, how it asks (*Edit, same as its lead*), its branch
-  and *Writes to the lead by letter*; its box says the person's words count before the brief. The header's chip
-  (*Thread of …*, *2 threads*) opens the linked chats. In the lead, the call's row names the thread and its branch.
+- **Inside it** the header says *Thread*; its model and account are under its box, as in any chat. The brief's card
+  says when it came, how it asks (*Edit, same as its lead*), its branch and *Writes to the lead by letter*; its box says
+  the person's words count before the brief. The header's chip (*Thread of …*, *2 threads*) opens the linked chats.
+  In the lead, the call's row names the thread and its branch.
 - **Letters in both transcripts**: each letter is a card (*From Owner gate · 12 min ago*, *To the lead*), six lines
   until **Show all**, in the work of the turn it went in, right after the step running then, so what the agent does
   after it comes below it, and folded with that work once the turn is over; one that came between turns stands after

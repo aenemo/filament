@@ -8155,8 +8155,8 @@ another machine of yours to run it on.
   and its hover card where it runs, that branch and its state. In Now, at work there it stands under Working with your
   chat, and asking there, the row of its chat on Studio stays under Needs you with its **Allow once** / **Deny** cards
   — where no such row shows, its own row does, *asks you on Studio*. Ctrl+K offers no setting rows on its page: they
-  are its chat's on Studio. The desk does not list Studio's chat of it again. Its page here keeps the *Thread* tag
-  but no model or account pill (they are Studio's), its brief's foot says *Runs on Studio* and its branch, and its
+  are its chat's on Studio. The desk does not list Studio's chat of it again. Its page here keeps the *Thread* tag,
+  its brief's foot says *Runs on Studio* and its branch, and its
   box takes no words: its bar says *This thread runs on Studio. Write in it there; its lead's agent writes to it by
   letter.*, with Open on Studio and Bring back. Each move there reaches the page at once.
 - **On the machine it runs on** it is a thread of your chat there: its row, its card and its header's chip say
@@ -8180,10 +8180,8 @@ another machine of yours to run it on.
   In a narrow window the chip keeps its glyph alone. In your chat, the call's row says *Started a thread* with the
   thread's name (pressed, it opens it), its model, effort and branch (or folder), or why it was not started.
 - **Inside a thread** its header tags it *Thread* after its name (left out where the name stands in the left bar's
-  narrow top row, which it would cut; the chip says *Thread of …* there all the same), and at its end says the model
-  it runs on with its effort and, on a coding agent's account, that account's fullest window (*Codex · 5h 22%*);
-  pressed, each opens the box's own control for it, the model picker or the Account instrument. Its brief's card says
-  at its head when it came
+  narrow top row, which it would cut; the chip says *Thread of …* there all the same). The model it runs on and the
+  account it spends are under its box, as in any chat. Its brief's card says at its head when it came
   (*22 min ago*) and ends with how it asks (*Edit, same as its lead* while your chat's mode is the same), its branch and
   *Writes to the lead by letter*; while nothing runs, its box says *Write in this thread. What you write counts before
   the lead's brief.* A chat that is no thread says none of it.

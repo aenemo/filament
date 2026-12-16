@@ -22,11 +22,9 @@ import { chooseEditor, chosenEditor, editorsHere, fileManagerName, openInEditor 
 import { HOST } from "./lib/host-profile.js";
 import { gitMovedFor } from "./lib/git-moved.js";
 import { machineChip } from "./lib/machine-chip.js";
-import { makerMark } from "./lib/makers.js";
 import { THREAD_TAG } from "./lib/thread-head.js";
 import { openChatThere, opensThere } from "./lib/chat-open.js";
 import { archiveChat } from "./archive-chat.js";
-import { gaugeSvg, stateColor } from "./widgets/kit.js";
 
 /** A mouse's single press on the title waits this long for a second one, which renames instead of opening the menu. */
 const DOUBLE_PRESS_MS = 240;
@@ -36,12 +34,11 @@ const DOUBLE_PRESS_MS = 240;
  *   onToast: (msg: string, kind?: string) => void, getChat: () => any, onOpenChanges?: () => void, onPlace?: () => void,
  *   onMove?: () => void, closedCards?: () => number, onShowClosedCards?: () => void, platform?: () => string,
  *   onOpenFolder?: (path: string) => void, onWelcome?: () => void, viewOnly?: () => boolean,
- *   watchable?: () => true | "project" | "make" | "deleted", onWatch?: () => void, onRunModel?: () => void,
- *   onRunAccount?: () => void, threadsListed?: () => boolean, onShowThreads?: () => void,
+ *   watchable?: () => true | "project" | "make" | "deleted", onWatch?: () => void,
+ *   threadsListed?: () => boolean, onShowThreads?: () => void,
  *   onBack?: () => void, onMore?: (anchor: HTMLElement) => void }} cb
  *   `onBack`, `onMore`: a narrow page's ← and ⋮ (shell.js width class), the page back a step and its views and panes;
- *   `onRunModel`, `onRunAccount`: a thread's model pill and account pill pressed, which open the box's own model picker
- *   and Account instrument; `threadsListed`: whether the Threads pane lists a thread of the chat shown, which the linked
+ *   `threadsListed`: whether the Threads pane lists a thread of the chat shown, which the linked
  *   chats' chip's Show in the Threads pane opens (`onShowThreads`);
  *   `onOpenChanges`: the `+N −N`'s press and the place card's Open Changes; `onPlace`: where the chat shown works was
  *   read (`placeOf`); `onMove`: Move to a worktree…, the chat menu's and the place card's; `closedCards`: how many of
@@ -505,43 +502,24 @@ export function createHeader(cb) {
     threadEl.setAttribute("aria-label", said);
     threadEl.title = tip ? `${tip}: open one` : "";
   };
-  // A thread's own words (lib/thread-head.js; the owner's design of 12-01, screen 7): its tag after its name; at the
-  // header's end the model it runs on and the plan window its account spends; its brief's card's foot — how it asks, its
-  // branch, its letters —, which the timeline puts under the brief (`briefFoot`). None of it for a chat that is no thread.
+  // A thread's own words (lib/thread-head.js; the owner's design of 12-01, screen 7): its tag after its name; its brief's
+  // card's foot — how it asks, its branch, its letters —, which the timeline puts under the brief (`briefFoot`). The model
+  // it runs on and the account it spends are the message box's to say, as in any chat (the owner's of 12-16: "this
+  // information is already present in composer"). None of it for a chat that is no thread.
   const threadTag = h("span", { class: "c-thread-tag hidden" }, THREAD_TAG);
-  // Each pill pressed opens the box's own control for it (the owner's answer of 12-02): the model picker, the Account
-  // instrument.
-  const runModel = h("button", { class: "c-run-pill", type: "button", onclick: () => cb.onRunModel?.() });
-  const runAccount = h("button", { class: "c-run-pill hidden", type: "button", onclick: () => cb.onRunAccount?.() });
-  const runPills = h("span", { class: "c-run hidden" }, runModel, runAccount);
   const briefFoot = h("div", { class: "brief-foot hidden" });
   /** What the thread's parts say now: a paint that changes nothing draws nothing. */
   let headShown = "";
   /** @param {import("./lib/thread-head.js").ThreadHead | null} head */
   const setThreadHead = (head) => {
-    const key = head ? JSON.stringify([head.maker.key, head.maker.letter, head.model, head.account, head.asks, head.branch, head.letters, head.there || ""]) : "";
+    const key = head ? JSON.stringify([head.asks, head.branch, head.letters, head.there || ""]) : "";
     if (key === headShown) return;
     headShown = key;
     for (const el of [threadTag, briefFoot]) el.classList.toggle("hidden", !head);
-    // A thread on another machine's model and account are that machine's: no pill of this page's says them.
-    runPills.classList.toggle("hidden", !head || !!head.there);
     if (!head) {
-      runModel.replaceChildren();
-      runAccount.replaceChildren();
       briefFoot.replaceChildren();
       return;
     }
-    runModel.replaceChildren(makerMark(h, head.maker, { tip: false }), h("span", { class: "c-run-words" }, head.model));
-    runModel.title = `Runs on ${head.model}: change the model`;
-    const a = head.account;
-    runAccount.classList.toggle("hidden", !a);
-    runAccount.classList.toggle("is-warn", a?.tone === "warn");
-    runAccount.classList.toggle("is-error", a?.tone === "error");
-    runAccount.replaceChildren(...(a
-      ? [h("span", { class: "c-run-gauge", html: gaugeSvg({ width: 16, stroke: 2.5, f: a.share, color: stateColor(a.reads, "var(--color-foreground-subtle)") }) }),
-        h("span", { class: "c-run-words" }, [a.name, a.glance].filter(Boolean).join(" · "))]
-      : []));
-    runAccount.title = a ? `Spends ${a.name}'s plan${a.glance ? `, its fullest window ${a.glance}` : ""}: see or switch the account` : "";
     /** @param {Parameters<typeof icon>[0]} ic @param {string} words */
     const fact = (ic, words) => (words ? [h("span", { class: "brief-fact" }, h("span", { class: "brief-fact-ic", html: icon(ic) }), words)] : []);
     briefFoot.replaceChildren(...fact("monitor", head.there || ""), ...fact("shieldCheck", head.asks), ...fact("gitBranch", head.branch), ...fact("mail", head.letters));
@@ -550,7 +528,7 @@ export function createHeader(cb) {
   // The place chip and its branch's count, under the message box: the app mounts them in the composer's strip.
   const place = h("span", { class: "strip-place" }, placeChip, statsBtn);
   // One row (the owner's look at the design pass, 10-24: a row of the title's own left empty room over the tabs).
-  const left = h("div", { class: "c-left" }, backBtn, crumb, h("div", { class: "c-mid" }, viewsSlot), threadEl, runPills);
+  const left = h("div", { class: "c-left" }, backBtn, crumb, h("div", { class: "c-mid" }, viewsSlot), threadEl);
   const el = h("header", { class: "c-bar" },
     left,
     h("div", { class: "c-right" }, statusSlot, h("span", { class: "c-sp" }), machine?.el ?? null, paneSlot, h("span", { class: "c-div", "aria-hidden": "true" }), layoutSlot, editorBtn, helpBtn, moreBtn));
