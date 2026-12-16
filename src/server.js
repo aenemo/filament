@@ -2940,8 +2940,10 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     // no turn yet — kept before the apply says itself, which awaits it (found reviewing the Changes tab, 10-29).
     appliedWrote: (o) =>
       placeOf(o.repo).then((at) => {
-        if (at.place) memory?.recordApplied(o.chainId, { place: at.place, agent: o.agentId, own: o.paths });
+        if (at.place) memory?.recordApplied(o.chainId, { place: at.place, agent: o.agentId, own: o.paths, since: o.since });
       }, () => {}),
+    // The archive's clock, read by an apply before it writes: where another chat's rounds meet its window.
+    clock: () => memory?.archiveTurnTime() ?? Date.now(),
     // A graph task's change sent back to rebase goes back the graph's way (the Designer's of 10-27, built 10-28).
     rebaseTask: (o) => graphs.rebaseTask(o),
     // One sent back to rebase is due only while its graph task waits for it to go on (the Hunter's of 10-28).

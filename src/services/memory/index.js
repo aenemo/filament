@@ -2696,15 +2696,16 @@ export class MemoryService {
   }
   // What a sub-agent's Apply wrote into a place (10-29): a round of the chat's newest turn there, base "apply", with no
   // snapshot — or, in a chat with no turn yet, the chat's own row (found driving the Apply, 10-29) — Changes reads its
-  // files as that sub-agent's until they are committed, across a restart. Never throws.
-  /** @param {string} chainId @param {{ place: string, agent: string, own: string[] }} c */
-  recordApplied(chainId, { place, agent, own }) {
+  // files as that sub-agent's until they are committed, across a restart. Its window begins `since`, before its first
+  // write. Never throws.
+  /** @param {string} chainId @param {{ place: string, agent: string, own: string[], since: number }} c */
+  recordApplied(chainId, { place, agent, own, since }) {
     if (!this.archive || !place || !own.length) return null;
     try {
       const n = this.archive.newestTurnN(chainId);
       const turnId = n ? this.archive.getTurns(chainId, { from: n, to: n })[0]?.id : null;
       /** @type {import("../../core/types.js").RoundChange} */
-      const c = { place, round: null, agent, before: null, after: null, base: "apply", own, command: false, since: this.archive.now() };
+      const c = { place, round: null, agent, before: null, after: null, base: "apply", own, command: false, since };
       if (!turnId) return this.archive.addChainChange(chainId, c);
       return this.recordRoundChange(turnId, c);
     } catch (e) {

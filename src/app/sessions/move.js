@@ -367,6 +367,8 @@ export function createChatMove({ memory, config, sessionTurns = null, cwdOf, bus
       if (!current.ok || !at.ok) return { error: current.ok ? (at.ok ? "" : at.error) : current.error };
       return { path: paths.find((x) => !same(current.blobs.get(x), at.blobs.get(x))) || null };
     };
+    // The move's rounds' window begins before its first snapshot and its first write, in either place.
+    const since = archive().now();
     // The chat's place as it stands: every carried byte is read from this commit.
     let from = null;
     if (paths.length) {
@@ -444,7 +446,7 @@ export function createChatMove({ memory, config, sessionTurns = null, cwdOf, bus
             { place: p.from.place, before: from, after: snaps.fromAfter },
             { place: target, before: toBefore, after: snaps.toAfter },
           ]) {
-            const seq = memory.recordRoundChange(turnId, { ...r, round: null, agent, base: "move", own, command: false, since: archive().now() });
+            const seq = memory.recordRoundChange(turnId, { ...r, round: null, agent, base: "move", own, command: false, since });
             if (seq != null) seqs.push(seq);
           }
         }
