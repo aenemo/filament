@@ -554,3 +554,23 @@ test("changing the folded view explains the changed stub even without a signatur
     assert.equal(parent(chat).promptRewrites, undefined);
   });
 });
+
+test("retyping a message whose second round was declined keeps the decline and its retry apart", () => wireChat({
+  strict: true,
+  answer(body, n) {
+    if (n === 1) return signed(body, use("r1"));
+    if (n === 2) return { json: { ...signed(body, text("Cannot comply")).json, stop_reason: "refusal" } };
+    if (n === 3) return signed(body, use("r2"));
+    return signed(body, text("Done " + n));
+  },
+}, async chat => {
+  const r = await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "try this", stream: false } });
+  assert.equal(r.ok, false, await r.text());
+  const retry = await chat.send("try this");
+  const next = await chat.send("continue");
+  const [declined, retyped] = chat.archive.getTurns(chat.id);
+  assert.equal(declined.meta.facts.stopReason, "refusal");
+  assert.equal(retyped.work.length, 2);
+  for (const body of [retry, next]) assert.match(JSON.stringify(body.messages[0]), /provider refused the turn/);
+  assert.ok(ticks(chat)[2].promptChecks[0].changes.every(c => c.event === "declined"));
+}));
