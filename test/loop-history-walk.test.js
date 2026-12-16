@@ -24,6 +24,8 @@ const original = ["new", "new", "same", "same", "wake", "wake", "restart", "card
   "compaction", "effort", "budget", "tools", "build", "move", "upgrade", "briefing", "overlay"];
 const extended = [...original, "fork", "connector", "global-briefing", "file", "memory-tools", "aside", "results", "reader", "parallel"];
 const deeper = [...extended, "rewind-fork", "fork-before", "held-edit", "held-connector"];
+const recovery = ["tool-start", "tool-end", "provider-error", "ask-fork", "ask-rewind", "permission-fork", "permission-rewind",
+  "worker-summary", "worker-error", "worker-file", "rule", "parallel-fork"];
 const model = process.env.WALK_MODEL || "claude-fable-5-2";
 const fixture = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 const server = { name: "sample", command: process.versions.electron ? "node" : process.execPath, args: [fixture], load: "core" };
@@ -94,6 +96,11 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
       tool = "";
       const id = "w" + seed + "u" + ++uses;
       switch (op) {
+        case "fail": return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not continue" } } };
+        case "read-error": tool = "fail"; return signed(b, use(id));
+        case "long-review": tool = "report"; return signed(b, use(id));
+        case "report": return signed(b, text("The report covers the file and the outcomes of the checks on the project. ".repeat(10700)));
+        case "permission": return signed(b, use(id, "bash", { command: 'node -e "console.log(42)"' }));
         case "lookup": {
           const name = b.tools.find(t => t.name.endsWith("memory_search"))?.name;
           assert.ok(name);
@@ -112,21 +119,25 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
     // Give every project something to brief, even when the memory tools are turned off.
     const seedRule = () => chat.archive.items.add({ projectId: chat.archive.getChain(id).project_id, kind: "rule", origin: "person", status: "confirmed", text: "Use parser mode when exporting." });
     seedRule();
-    const request = async (path, body = {}, method = "POST") => {
+    const request = async (path, body = {}, method = "POST", status = 200) => {
       const r = await chat.app.api(path, { method, body });
-      assert.equal(r.status, 200, r.ok ? path : await r.text());
+      assert.equal(r.status, status, r.ok ? path : await r.text());
       return r;
     };
     const seen = new Set();
-    const post = async (path, body = {}) => {
+    const checked = async (run, history) => {
       const usage = chat.app.app.usage;
       const start = usage.records.length, n = chat.rounds.length;
-      const result = await request("/api/sessions/" + id + path, body);
-      const attempts = usage.records.slice(start).filter(r => r.agentOf || r.forkFor);
+      const result = await run();
+      const records = usage.records.slice(start);
+      const missing = records.flatMap(r => r.promptRewrites || []).filter(r => r.event === "unexplained" || r.event === "history missing");
+      assert.deepEqual(missing, []);
+      const attempts = records.filter(r => r.agentOf || r.forkFor);
       assert.equal(attempts.length, chat.rounds.length - n, "one usage record for each request");
-      attempts.forEach((r, i) => verify(chat.rounds[n + i], r, usage.byId.get(r.agentOf || r.forkFor), seen));
+      attempts.forEach((r, i) => verify(chat.rounds[n + i], r, usage.byId.get(r.agentOf || r.forkFor), history));
       return result;
     };
+    const post = (path, body = {}, status = 200) => checked(() => request("/api/sessions/" + id + path, body, "POST", status), seen);
     /** @param {any} content @param {any} [settingsPatch] @param {string} [forced] */
     const send = async (content, settingsPatch, forced) => {
       tool = forced ?? (rand() < 0.7 ? "read" : "");
@@ -134,7 +145,7 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
       await post("/turns", { stream: false, content, ...(settingsPatch && { settingsPatch, sendAsIs: true }) });
       assert.ok(chat.rounds.length > n, "a turn should reach the provider");
       explicit(chat.rounds[n], settingsPatch);
-      if (forced && !["question", "unsigned"].includes(forced)) {
+      if (forced && !["question", "permission", "unsigned"].includes(forced)) {
         const last = chat.rounds.at(-1).messages.at(-1);
         assert.ok(last.content.some?.(b => b.type === "tool_result" && !b.is_error), forced);
         if (forced === "worker") assert.equal(chat.rounds.length - n, 3);
@@ -154,6 +165,79 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
       const op = script[step] ?? (step < 2 ? "new" : pick(choices));
       trace.push(op);
       switch (op) {
+        case "tool-start": case "tool-end": case "provider-error": {
+          const { events, runs } = chat.app.app;
+          const n = chat.rounds.length;
+          const failing = op === "provider-error";
+          const read = "w" + seed + "u" + (uses + 1);
+          let stopped = false;
+          const off = events.subscribe("*", (e, { topic }) => {
+            if (!failing && e.type === op && e.id === read && topic.startsWith("run:"))
+              stopped = runs.steer(topic.slice(4), { kind: "stop" }).ok;
+          });
+          try {
+            tool = failing ? "read-error" : "read";
+            await post("/turns", { stream: false, content: "read before interruption" }, failing ? 502 : 200);
+          } finally { off(); }
+          assert.equal(stopped, !failing);
+          assert.equal(chat.rounds.length - n, failing ? 2 : 1);
+          await send("continue after interruption");
+          break;
+        }
+        case "ask-fork": case "ask-rewind": case "permission-fork": case "permission-rewind": {
+          const permission = op.startsWith("permission");
+          if (permission) bash = true;
+          await send("check before proceeding", permission ? { loop: { permissions: "edit", tools: { bash: true } } } : undefined, permission ? "permission" : "question");
+          assert.equal(chat.archive.getChain(id).meta.paused?.kind, permission ? "permission" : "ask");
+          const paused = last();
+          await send("no", undefined, "");
+          const answered = last();
+          await send("after the answer");
+          if (op.endsWith("fork")) id = (await (await post("/fork", { atTurn: paused })).json()).chainId;
+          else await post("/rewind", { turn: answered, what: "conversation" });
+          await send("take the other path");
+          break;
+        }
+        case "rule": {
+          const { config } = await (await chat.app.api("/api/state")).json();
+          const { rules } = config;
+          const mode = rules.thinking.mode === "disabled" ? "pass" : "disabled";
+          await request("/api/config", { ...config, rules: { ...rules, thinking: { ...rules.thinking, mode } } }, "PUT");
+          await send("after the rule change");
+          break;
+        }
+        case "parallel-fork":
+          await change({ subagents: { parallelize: true } });
+          id = (await (await post("/fork", { atTurn: last() })).json()).chainId;
+          assert.equal(chat.archive.chainSettings(id)?.subagents?.parallelize, undefined);
+          parallel = false;
+          await send("continue after the parallel setting reset");
+          break;
+        case "worker-summary": case "worker-error": case "worker-file": {
+          const earlier = new Set();
+          const agent = chat.app.app.subagents;
+          const follow = async (worker = "", fail = false) => {
+            tool = fail ? "fail" : worker ? "" : op === "worker-file" ? "read" : "long-review";
+            const status = await checked(async () => {
+              const sent = worker
+                ? agent.followUp(worker, { prompt: "Check again", chainId: id, deliver: false })
+                : agent.launch({ origin: "agent", chainId: id, worker: "reviewer", may: "read", cwd: folder, parentModel: model, deliver: false, prompt: "Review a.txt" });
+              if (!sent.ok) assert.fail(sent.error);
+              const result = await sent.done;
+              return { id: sent.id, status: result.status };
+            }, earlier);
+            assert.equal(status.status, fail ? "failed" : "done");
+            return status.id;
+          };
+          const first = await follow();
+          if (op === "worker-error") await follow(first, true);
+          if (op === "worker-file") writeFileSync(join(folder, "AGENTS.md"), "Review changes in a.txt " + step);
+          const n = chat.rounds.length;
+          await follow(first);
+          if (op !== "worker-file") assert.equal(chat.rounds[n].messages.length, 3);
+          await follow(first);
+          break;
+        }
         case "machine": {
           const machine = { id: "other", name: "Other" };
           const device = { id: "test", name: "Test", scope: "agent" };
@@ -340,9 +424,12 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
 if (process.env.WALK_SEEDS) {
   const [lo, hi = lo] = process.env.WALK_SEEDS.split("-").map(Number);
   assert.ok(Number.isSafeInteger(lo) && Number.isSafeInteger(hi) && hi >= lo);
-  const ops = process.env.WALK_OPS ? process.env.WALK_OPS.split(",") : deeper;
+  const ops = process.env.WALK_OPS ? process.env.WALK_OPS.split(",") : [...deeper, ...recovery];
   for (let seed = lo; seed <= hi; seed++) test("signed history " + seed, () => walk(seed, ops));
 } else {
+  test("signed history across interruptions, answered pauses, continued workers, rules and fork settings", () => walk(36, [], [
+    "new", "read", ...recovery, "restart", "same",
+  ]));
   test("signed history across recall, pending loads, tool and permission changes", () => walk(13, [], [
     "new", "machine", "goal", "recall", "lookup", "load", "user-file", "graph", "memo", "restart", "unsigned", "attachment", "worker",
     "question", "web", "hands", "agents", "library", "hook", "cap", "read", "mode", "fork", "same", "restart", "same",
