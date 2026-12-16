@@ -246,6 +246,8 @@ import { PAST_TEAM_WORDS } from "./core/legacy-teams.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const VERSION = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8")).version;
+/** The most of an alert's words its banner keeps. */
+export const ALERT_CHARS = 300;
 const LEVELS = { error: 0, warn: 1, info: 2, debug: 3 };
 /** How often the marks' holds past their time are swept after the start's sweep (the owner's of 11-09). */
 const MARKS_SWEEP_EVERY_MS = 6 * 3600_000;
@@ -1235,7 +1237,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
       detail: { alertKey: k },
     });
     if (alerts.seen.size > 600) alerts.seen = new Set([...alerts.seen].slice(-300));
-    alerts.list.push({ id: k, at: new Date().toISOString(), kind, text: String(text).slice(0, 300) });
+    alerts.list.push({ id: k, at: new Date().toISOString(), kind, text: String(text).slice(0, ALERT_CHARS) });
     if (alerts.list.length > 100) alerts.list.shift();
     log("warn", `alert [${kind}]: ${text}`);
   };

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { MemoryService as Service } from "../src/services/memory/index.js";
 import { MemoryService } from "../src/memory-service.js";
-import { createApp } from "../src/server.js";
+import { ALERT_CHARS, createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { DEFAULT_VERSION, engineIsBundles, engineSource } from "../src/adapters/sidecar/install.js";
 import { FAKE_SIDECAR } from "./helpers/app.js";
@@ -704,7 +704,8 @@ test("through the server: armed only once it listens and only when asked; the en
     assert.deepEqual(calls, [], "no job that can only fail");
     assert.deepEqual(started.engine, { state: "missing", error: null, why });
     const { alerts } = await (await fetch(`http://127.0.0.1:${started.port}/api/alerts`, { headers: { "x-api-key": "k" } })).json();
-    assert.deepEqual(alerts.filter((/** @type {any} */ a) => a.kind === "memory").map((/** @type {any} */ a) => [a.id, a.text]), [["memory-no-bundle", `memory's engine isn't installed, and can't be: ${why}; memory runs on the archive alone`]]);
+    // As the banner keeps it: the folder's path is the temp folder's, as long as that is.
+    assert.deepEqual(alerts.filter((/** @type {any} */ a) => a.kind === "memory").map((/** @type {any} */ a) => [a.id, a.text]), [["memory-no-bundle", `memory's engine isn't installed, and can't be: ${why}; memory runs on the archive alone`.slice(0, ALERT_CHARS)]]);
   } finally {
     await app.stop();
     if (savedBundle === undefined) delete process.env.FILAMENT_MEMORY_BUNDLE;
