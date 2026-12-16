@@ -52,7 +52,7 @@ export function writePromptSettings(archive, cfg, id, layer, fork = false) {
   });
 }
 
-export function promptEdit(pin, choice) {
+function settingsEdit(pin, choice) {
   if (pin.choice?.settings === choice.settings && pin.choice?.window === choice.window) return "";
   const written = pin.written;
   if (!written || written.choice.settings !== choice.settings || written.choice.window !== choice.window) return "settings";
@@ -63,4 +63,17 @@ export function promptEdit(pin, choice) {
     event = edit.event;
   }
   return event;
+}
+
+// Only a switch for the affected tool can release a held tool change.
+/** @param {any} pin @param {ReturnType<typeof promptChoice>} choice
+ * @param {() => { held: readonly any[], current: readonly any[] } | null} [tools] */
+export function promptEdit(pin, choice, tools) {
+  const event = settingsEdit(pin, choice);
+  if (event || !tools) return event;
+  const switches = LOOP_TOOL_NAMES.filter(name => pin.choice?.tools?.[name] !== choice.tools[name]);
+  if (!switches.length) return "";
+  const lists = tools();
+  if (!lists) return "prefix missing";
+  return switches.some(name => lists.held.some(t => t.name === name) !== lists.current.some(t => t.name === name)) ? "settings" : "";
 }

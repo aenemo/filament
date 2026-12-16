@@ -40,7 +40,7 @@ import { calibFactor } from "../../services/token-calib.js";
 import { pinHashOf } from "../../core/fold.js";
 import { textOfMessage, askLine, useLine, withoutAskLine, ownTurnText } from "../../core/messages.js";
 import { lazy, lazyOver } from "../../core/lazy.js";
-import { PAUSE_KINDS, parseAgentModel, realFolder, loopConfig, disabledTools, folderVerdict, outsideRootsWords, shareKeptOut } from "../agent/turn.js";
+import { AGENTS_CHAT_OFF, PAUSE_KINDS, parseAgentModel, realFolder, loopConfig, disabledTools, folderVerdict, outsideRootsWords, shareKeptOut } from "../agent/turn.js";
 import { rulesFrom, permissionOf, mirrorLearnedRule } from "../agent/rules.js";
 import { ALWAYS_MAX, ALWAYS_RUN, folderIs, keepsOf, keptOf, withKept, withoutKept } from "../agent/chat-always.js";
 import { plain } from "../agent/grants.js";
@@ -50,7 +50,7 @@ import { goalBlockText, goalDeliveryProblem, goalFitProblem } from "../../servic
 import { loopToolArgs, askOf, shownCommand, shownChange, madeChange } from "../agent/tools.js";
 import { browserOffered } from "../agent/browser-tool.js";
 import { agentPrint, loopPrint, printChanges } from "../agent/prefix.js";
-import { parallelSetting, promptChoice, writePromptSettings } from "../../services/memory/prompt-settings.js";
+import { parallelSetting, promptChoice, promptEdit, writePromptSettings } from "../../services/memory/prompt-settings.js";
 import { markUndoable } from "../agent/subagents.js";
 import { adaptTurn, wireFormatOf } from "../../core/turn-adapter.js";
 import { toolsOfTurn, resultsOf, saidOf, workSteps, isModelMessage, kindOfName, WORK_PAGE } from "../../core/tool-vocab.js";
@@ -2584,9 +2584,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * words — none where the loop compacted since its last print, whose history is small to write again. `agentUp`: the
    * coding agent's upstream the chat runs on, none for the loop, whose bridge says which switches open its session again
    * (`agentReopensOn`; prefix.js `agentPrint`, k13).
-   * @param {any} chain @param {any} eff @param {string | null | undefined} agentUp @param {any[]} compactions
+   * @param {any} chain @param {any} settings @param {string | null | undefined} agentUp @param {any[]} compactions
    */
-  function printOf(chain, eff, agentUp, compactions) {
+  function printOf(chain, settings, agentUp, compactions) {
+    const eff = settings.effective;
     const agent = !!agentUp;
     const key = agent ? "agentPrintSent" : "prefixSent";
     const newest = Math.max(0, ...compactions.map((/** @type {any} */ k) => Number(k?.id) || 0));
@@ -2604,9 +2605,26 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const up = agentUp ? findUpstream(cfg, agentUp) || null : null;
     const now = agentUp ? agentPrint(doc, { reopens: agentReopensOn?.(agentUp) || [], memory: memoryGives(), upstream: up, cwd: cwdOf(chain), own: ownPluginsFor(chain, up) }) : loopPrint(doc);
     const was = chain.meta?.[key] || null;
-    const pin = !agent && chain.meta?.loopPrefix;
+    const pin = !agent && archive().metaOf(chain.id, ["loopPrefix"])?.loopPrefix;
     const remoteAccess = typeof chain.meta?.agentDevice === "string" ? (agentsFenced?.(chain.id) ? "fenced" : "full") : undefined;
-    const held = pin && pin.remoteAccess === remoteAccess && pin.head === newest && pin.build === now.build && was?.build === now.build && isDeepStrictEqual(pin.choice, promptChoice(archive().chainSettings(chain.id)));
+    // Read the saved descriptions only when a specific tool switch differs.
+    const lists = () => {
+      let held;
+      try { held = archive().readLoopPrefix(chain.id, pin.hash)?.tools; } catch {}
+      if (!Array.isArray(held)) return null;
+      const model = modelNameOf(eff, chain.model);
+      if (modelCapsFor(cfg, parseAgentModel(model)?.model || model)?.tools?.available === false) return { held, current: [] };
+      const al = loopConfig(cfg.agentLoop, doc.loop);
+      const reader = String(al.readerModel || "").trim();
+      const disabled = disabledTools(al.tools);
+      if (remoteAccess) disabled.push("secret", "thread");
+      if (remoteAccess === "fenced") disabled.push(...AGENTS_CHAT_OFF);
+      const current = loopToolArgs({ disabled, web: doc.plugins?.web, graph: true, comeBack: true,
+        delegateRead: !!reader && !parseAgentModel(reader) && !modelProblem?.(reader) });
+      return { held, current };
+    };
+    const held = pin && pin.remoteAccess === remoteAccess && pin.head === newest && pin.build === now.build && was?.build === now.build &&
+      !promptEdit(pin, promptChoice(settings.layers.session), lists);
     const changes = !held && (agent || Number(was?.head ?? 0) === newest) ? printChanges(was, now) : [];
     return { key, now, was, newest, changes, held };
   }
@@ -4284,7 +4302,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // hands a reopened session the chat's MCP servers as they are, but a resumed Claude Code session keeps the tool
       // definitions its transcript holds), so only a fresh one surely reads them. Either asks first (`context.compaction.changeQuestion`). A compaction since the loop's last print made
       // the history it writes again small: nothing is asked of it.
-      const print = typedCommand ? null : printOf(chain, eff, agentUp, compactions);
+      const print = typedCommand ? null : printOf(chain, settings, agentUp, compactions);
       const changeAsks = !!print && !answering && !goingOn && !unattended && who.person && input?.sendAsIs !== true && compactionSettingsOf(eff).changeQuestion;
       const changes = print && changeAsks && (!agentUp || (!switchedIn && !seeds)) ? print.changes : [];
       // The turn Filament sends to go on with one a restart cut off, into a coding agent's session that would go on as it
@@ -8908,7 +8926,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // What the chat sends ahead of its history changed since it last sent it (the owner's of 11-06), where the next
       // message asks of it: the question on, and an agent's session going on (a fresh one reads it all anew). The
       // loop's next request writes the whole history to the cache again; an agent's session keeps what it already loaded.
-      ...(!pending && compactionSettingsOf(settings.effective).changeQuestion && (!agentUp || at) ? { printChanged: printOf(chain, settings.effective, agentUp, compactionsOf(chain.id)).changes } : {}),
+      ...(!pending && compactionSettingsOf(settings.effective).changeQuestion && (!agentUp || at) ? { printChanged: printOf(chain, settings, agentUp, compactionsOf(chain.id)).changes } : {}),
     };
     /** @type {Record<string, any>} */
     const byForm = {};

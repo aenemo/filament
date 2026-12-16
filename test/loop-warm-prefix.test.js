@@ -86,6 +86,47 @@ test("only a switch for the newly available tool releases its deferred descripti
   });
 });
 
+for (const change of ["another tool", "fenced memory", "browser back", "web_search", "delegate_read", "write"])
+test("the update question agrees with the tool list after " + change, async () => {
+  let enabled = false;
+  await wireChat({
+    strict: true,
+    configure: cfg => { cfg.sessions = { ...cfg.sessions, defaults: { plugins: { web: { search: false } }, loop: { tools: { write: enabled } } } }; },
+  }, async chat => {
+    const fence = () => {
+      if (change !== "fenced memory") return;
+      const fenced = chat.archive.fenced.bind(chat.archive);
+      chat.archive.fenced = id => id === chat.id || fenced(id);
+    };
+    fence();
+    const first = await chat.send("first");
+    assert.ok(!first.tools.some(t => t.name === "write"));
+    if (change === "delegate_read" || change === "web_search") assert.ok(!first.tools.some(t => t.name === change));
+    enabled = true;
+    await chat.restart();
+    fence();
+    const patch = async patch => {
+      const result = await chat.app.api(chat.api + "/settings", { method: "PATCH", body: { patch } });
+      assert.equal(result.status, 200);
+    };
+    if (change === "browser back") {
+      await patch({ plugins: { browser: false } });
+      await patch({ plugins: { browser: true } });
+    } else if (change === "delegate_read" || change === "web_search") {
+      await patch({ loop: { tools: { [change]: false } } });
+    } else if (change !== "fenced memory") {
+      await patch({ loop: { tools: change === "write" ? { write: true } : { read: true } } });
+    }
+    const preview = await chat.app.app.sessions.preview(chat.id, {});
+    const released = change === "write";
+    assert.deepEqual(preview.current.printChanged, released ? ["tools switched on: write"] : []);
+    const request = await chat.send("continue", { sendAsIs: released });
+    assert.equal(request.tools.some(t => t.name === "write"), released);
+    if (!released) assert.deepEqual(request.tools, first.tools);
+    assert.deepEqual(ticks(chat).at(-1).promptChecks[0].changes.some(c => c.event === "settings"), released);
+  });
+});
+
 test("the preview and the loop both ignore a compaction record outside the visible history", () => wireChat({}, async chat => {
   const before = await chat.send("start");
   chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: null, method: "fold", window: "harness", detail: { door: "now" } });

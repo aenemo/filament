@@ -4,7 +4,6 @@ import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "../../core/hash.js";
 import { namesBack } from "../../core/mcp-door.js";
 import { PARALLEL_CONSENT } from "../../core/task-graph.js";
-import { LOOP_TOOL_NAMES } from "../../services/session-settings.js";
 import { promptChoice, promptEdit } from "../../services/memory/prompt-settings.js";
 export { promptChoice };
 import { buildPrint } from "./prefix.js";
@@ -12,11 +11,6 @@ import { PROMPT } from "./prompt.js";
 
 const digest = value => sha256(JSON.stringify(value));
 
-// The switch for one tool cannot release a held change to an unrelated tool.
-function changedTool(before, after, held, current) {
-  return LOOP_TOOL_NAMES.some(name => before?.[name] !== after[name] &&
-    held.some(t => t.name === name) !== current.some(t => t.name === name));
-}
 const sentBytes = p => digest([p.request + p.system, [...p.tools, ...p.memory]]);
 
 const toolNames = list => new Map(list.map(t => [t.name, JSON.stringify(t)]));
@@ -93,7 +87,7 @@ export function warmPrefix({ archive, chain, choice: snapshot = promptChoice(arc
       if (body && digest(body) === prior.hash) held = body;
     } catch {}
     if (held && typeof held.request === "string" && typeof held.system === "string" && Array.isArray(held.tools) && Array.isArray(held.memory) && held.names && held.rules) {
-      if (!sameChoice && prior.sent !== sent && changedTool(prior.choice?.tools, choice.tools, held.tools, current.tools)) {
+      if (!sameChoice && prior.sent !== sent && promptEdit(prior, choice, () => ({ held: held.tools, current: current.tools }))) {
         event = "settings";
       } else {
         selected = held;
