@@ -318,6 +318,40 @@ describe("a coding agent's turn as a run (HarnessV3-ACP AC1)", () => {
     assert.match(blocksOf(parseSse(await next.text()).filter((f) => f.event !== "filament_run")).map(([, w]) => w).join(""), /hello again/, "and takes the next turn");
   });
 
+  // (fails before: yes — the review of X4 group A, A2: a rewind of the files went on while the chat's coding agent had
+  // agents of its own at work in its folder, which may write there still)
+  test("a rewind of the files waits for the coding agent's own agents at work in its folder, in words, the preview saying so; the conversation alone goes", async () => {
+    const dir = join(root, "own-agents-at-work");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "README.md"), "hello agent\n");
+    const git = (/** @type {string[]} */ ...args) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
+    git("init", "-q");
+    git("add", ".");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init");
+    const id = await session("claude/haiku", dir);
+    const at = `/api/sessions/${encodeURIComponent(id)}`;
+    const readme = join(dir, "README.md");
+    await (await turn(id, "~editnative README.md")).text();
+    assert.equal(readFileSync(readme, "utf8"), "hello agent\na line of the agent's own\n");
+    await (await turn(id, "~rfdsub-bg please")).text();
+    await until(async () => ((await (await shim.api(`${at}/transcript`)).json()).agentTasks?.length ? true : null), "its own agent at work");
+    try {
+      const preview = await (await shim.api(`${at}/rewind?turn=1`)).json();
+      assert.equal(preview.blocked, "Its coding agent's own agents are still working in this folder: wait for them.");
+      assert.equal(preview.busy, undefined, "the conversation is not held");
+      for (const what of ["files", "both"]) {
+        const r = await shim.api(`${at}/rewind`, { method: "POST", body: { turn: 1, what } });
+        assert.equal(r.status, 409, await r.clone().text());
+        assert.equal((await r.json()).error, preview.blocked, what);
+      }
+      assert.equal(readFileSync(readme, "utf8"), "hello agent\na line of the agent's own\n", "nothing moved");
+      const conversation = await shim.api(`${at}/rewind`, { method: "POST", body: { turn: 1, what: "conversation" } });
+      assert.equal(conversation.status, 200, await conversation.clone().text());
+    } finally {
+      await shim.api(`${at}/agent-tasks/a7f00d/stop`, { method: "POST" });
+    }
+  });
+
   // (fails before: no — a guard the mutation pass asked for: the fake agent never surfaced a call before its own
   // message)
   test("Claude's call surfaced before its own message waits for it, and lands in its model call's round", async () => {
