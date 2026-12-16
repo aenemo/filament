@@ -391,6 +391,40 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "changed\n"]);
   });
 
+  // (fails before: yes — the review of group A, the reviewer's fourth unconfirmed finding: a roll-back that itself failed
+  // was said as one error inside another, and no word said which file was left as the rewind wrote it)
+  test("a rewind whose roll-back fails too names the file left as it wrote it, and keeps its snapshot from before", async () => {
+    const root = repo({ "a.txt": "original\n", "b.txt": "original\n", "c.txt": "original\n" });
+    const [a, b, c] = [join(root, "a.txt"), join(root, "b.txt"), join(root, "c.txt")];
+    const { id, tree } = chatTurn(root, "roll-back-fails");
+    await tree.begin();
+    for (const f of [a, b, c]) writeFileSync(f, "changed\n");
+    await tree.take(1, { own: [a, b, c] });
+    const plan = await planOf(id);
+    const write = fs.writeFileSync;
+    /** @type {Map<string, number>} */
+    const writes = new Map();
+    /** @type {any} */ (fs).writeFileSync = (/** @type {any[]} */ ...args) => {
+      const at = String(args[0]);
+      writes.set(at, (writes.get(at) || 0) + 1);
+      if (at === c || (at === b && writes.get(at) === 2)) throw Object.assign(new Error("the file is busy"), { code: "EBUSY" });
+      return /** @type {any} */ (write)(...args);
+    };
+    syncBuiltinESMExports();
+    /** @type {any} */
+    let failed;
+    try {
+      failed = await putBack(plan, { name: `${id}/rewind-stuck` });
+    } finally {
+      /** @type {any} */ (fs).writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual([a, b, c].map((f) => readFileSync(f, "utf8")), ["changed\n", "original\n", "changed\n"]);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error, "c.txt could not be written (the file is busy), and 1 file could not be put back as it was — b.txt. Check it by hand; the rest are as they were");
+    assert.notEqual(git(root, ["for-each-ref", `refs/filament/snapshots/${id}/rewind-stuck`]), "", "its snapshot from before, to check it against");
+  });
+
   // (fails before: yes — the review of group A, A10: a file written whose mode could not then be set, or read, was not
   // counted as moved, so a rewind that stopped there left it put back and said nothing had moved)
   test("a write that lands and then fails to be finished is put back with those before it", async () => {

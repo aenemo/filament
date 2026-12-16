@@ -298,7 +298,8 @@ function checkCurrent(spot, twin = false) {
  * @param {readonly (Spot & { commit: string | null })[]} spots
  * @param {Map<string, string> | null} undo  each place's commit as it stood before, to go back to on a failure
  * @param {Stage} [stage] @param {() => boolean} [current]
- * @returns {Promise<{ ok: true, moved: Spot[] } | { ok: false, error: string }>}  `moved`: each spot with the endings it had
+ * @returns {Promise<{ ok: true, moved: Spot[] } | { ok: false, error: string, moved?: Spot[] }>}  `moved`: each spot with
+ *   the endings it had; on a failure, those it left as it wrote them
  */
 async function putAs(spots, undo, stage, current) {
   /** @type {{ place: string, path: string, abs: string, data: Buffer | null, exec: boolean, eol: "crlf" | "lf" | null }[]} */
@@ -363,10 +364,16 @@ async function putAs(spots, undo, stage, current) {
       // A write that landed before what follows it failed has moved its file: it goes back with those before it.
       const moved = landed ? [...done, { place: w.place, path: w.path, eol: w.eol, after: digest(w.data), mode: modeOn(w.abs) }] : done;
       if (!moved.length) return { ok: false, error: `Nothing moved: ${why}` };
-      if (!undo) return { ok: false, error: `${why}; ${moved.length} file(s) had moved${landed ? ", it among them" : " before it"}: ${moved.map((d) => d.path).join(", ")}` };
+      if (!undo) return { ok: false, error: why, moved };
       const back = await putAs(moved.map((d) => ({ ...d, commit: undo.get(d.place) || null })), null);
-      const asTheyWere = !landed ? `the ${done.length} put back before it are as they were` : done.length ? `it and the ${done.length} put back before it are as they were` : "it is as it was";
-      return { ok: false, error: back.ok ? `Nothing moved: ${why}, and ${asTheyWere}` : `${why}; ${moved.length} file(s) had moved, and putting them back failed too: ${back.error}` };
+      if (back.ok) {
+        const asTheyWere = !landed ? `the ${done.length} put back before it are as they were` : done.length ? `it and the ${done.length} put back before it are as they were` : "it is as it was";
+        return { ok: false, error: `Nothing moved: ${why}, and ${asTheyWere}` };
+      }
+      // What the roll-back did not reach stays as this wrote it.
+      const stuck = moved.filter((m) => !back.moved?.some((d) => d.place === m.place && d.path === m.path));
+      const n = stuck.length;
+      return { ok: false, error: `${why}, and ${n === 1 ? "1 file" : `${n} files`} could not be put back as ${n === 1 ? "it was" : "they were"} — ${stuck.map((d) => d.path).join(", ")}. Check ${n === 1 ? "it" : "them"} by hand; the rest are as they were`, moved: stuck };
     }
   }
   return { ok: true, moved: done };
