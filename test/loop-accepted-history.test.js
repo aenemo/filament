@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { callsOn, invalidAt, reply, signed, text, ticks, use, upgradeWorker, wireChat } from "./helpers/loop-wire.js";
 import { upstreamControls, readEvents, until } from "./helpers/wait.js";
-import { textOpen, textDelta } from "./helpers/sse.js";
+import { messageStart, sse, textOpen, textDelta, thinkingDelta } from "./helpers/sse.js";
 import { modelTurnsOf } from "../src/app/sessions/shapes.js";
 import { newGoal } from "../src/services/memory/goal.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
@@ -1014,5 +1014,35 @@ for (const retrying of [true, false]) test("Stop while streaming preserves the "
     assert.equal(accepted.id, interrupted.id);
     assert.equal(accepted.omitted.length, 1);
     assert.equal(invalidAt(next), -1);
+  });
+});
+
+// A stop after the provider began answering accepts the round; the stop's line closes it.
+for (const round of [1, 2])
+test("a worker stopped while it thought in round " + round + " takes its follow-up after the line that closed it", async () => {
+  const { feed, letGo } = upstreamControls();
+  await wireChat({
+    strict: true,
+    answer(body, n) {
+      if (n < round) return signed(body, use("w" + n));
+      if (n === round) return feed([messageStart("msg_w"), sse("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } }), thinkingDelta("weighing the file")]);
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    const agents = chat.app.app.subagents;
+    let thought = false;
+    const off = chat.app.app.events.subscribe("*", e => { if (e.type === "subagent-progress" && e.progress?.call?.thinking > 0) thought = true; });
+    try {
+      const sent = agents.launch({ origin: "agent", chainId: chat.id, worker: "reviewer", may: "read", cwd: chat.root, parentModel: "brain-model", deliver: false, prompt: "Review a.txt" });
+      if (!sent.ok) assert.fail(sent.error);
+      await until(() => thought, "the worker's thinking");
+      assert.ok(agents.stop(sent.id).ok);
+      assert.equal((await sent.done).status, "stopped");
+      const follow = agents.followUp(sent.id, { chainId: chat.id, prompt: "continue", deliver: false });
+      if (!follow.ok) assert.fail(follow.error);
+      assert.equal((await follow.done).status, "done");
+      const stopped = chat.rounds[round - 1].messages.length;
+      assert.equal(chat.rounds[round].messages[stopped].role, "assistant", "the stop's line closes the stopped round");
+    } finally { off(); letGo(); }
   });
 });
