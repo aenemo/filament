@@ -128,11 +128,12 @@
  * has so far, where its engine keeps them apart; `held`, what its context carries now in tokens, as its engine weighs it
  * for its own line, null where it says none; `window`, the window it runs in, as its engine knows it (null where none
  * is known); `facts`, what its row's facts would name: the upstream its turn runs on (`agent-loop` for Filament's loop),
- * the model its newest call went to, and for a coding agent whether its session is up; `own`, a coding agent's own
- * compaction of its context in the turn that handed its summary over, by the agent's name (`by`) and its model, which
- * the turn's end follows in the chat's copy (sessions/agent-copy.js `followOwnCompaction`).
+ * the model its newest call went to, and for a coding agent whether its session is up; `own`, a coding agent's newest
+ * own compaction of its context in the turn — one that handed its summary over, or none (`pointer`) — by the agent's
+ * name (`by`) and its model, which the turn's end follows in the chat's copy (sessions/agent-copy.js
+ * `followOwnCompaction`).
  * @typedef {{ work: any[], final?: any[], held: number | null, window: number | null, facts: { upstream: string, model: string, agentSession?: boolean },
- *   own?: { by: string, model: string | null, compacted: Parameters<typeof import("../sessions/agent-copy.js").followOwnCompaction>[0]["compacted"] } | null }} SwitchSoFar
+ *   own?: { by: string, model: string | null, pointer?: boolean, compacted: Parameters<typeof import("../sessions/agent-copy.js").followOwnCompaction>[0]["compacted"] } | null }} SwitchSoFar
  */
 
 /**
@@ -201,6 +202,7 @@
  * @property {WeakRef<object>} [forkSettings]  connection and routing settings of a side question's parent
  * @property {import("../agent/request-history.js").InspectPrompt} [inspectPrompt]
  * @property {(body: any) => void} [onStanding]
+ * @property {{ openings: any, before: string | null } | null} [opening]  the turn's opening a loop's first request carries
  * @property {import("../../services/house.js").SetAside} setAside  what a client's request sent that only a house call
  *   may carry: the headers dropped, and the Filament user agent kept only as unverified
  * @property {boolean} [reads]  whether the caller reaches every session's memory (`readsEverySession`; a house call, as

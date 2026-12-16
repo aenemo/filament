@@ -26,7 +26,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
 import { ownTurnText } from "../../../core/messages.js";
-import { Sink, expandHome, noop, parseJson, pct, previewOf, readLines, scrub, shapeTurn, summary, throwIfStopped, turnFacts, unansweredLine } from "./sink.js";
+import { Sink, expandHome, idsOf, noop, parseJson, pct, previewOf, readLines, scrub, shapeTurn, summary, throwIfStopped, turnFacts, unansweredLine } from "./sink.js";
 import { breather } from "../../../core/breather.js";
 
 export const CURSOR_ROOT = join(homedir(), ".cursor", "projects");
@@ -281,6 +281,8 @@ function callOf(name, input) {
  *   the only number of a turn Cursor's file tells is how many steps its model took). A turn that is over and never answered keeps all it did as work
  *   and answers with Filament's line of how it ended (sink.js `shapeTurn`). Lines of the model where no turn is open
  *   are the agent's own turn (`meta.own`).
+ *   Each message of the work is told by its line's place (`ids`): Cursor writes a step whole, and only ever adds lines.
+ *   A turn the file ended inside is `open`.
  * @param {{ at?: number | null, picture?: ((path: string) => any) | null }} [o]  `at`: the time of a turn the file
  *   stamps none for, until a stamp is read (the file's own time)
  */
@@ -311,9 +313,9 @@ export function cursorReader({ at: fileAt = null, picture = null } = {}) {
     };
     // A failed turn has no answer: what it did is its work, whole.
     const shaped = t.failed
-      ? { user: t.user, at: t.at, model: null, work: t.items.map((/** @type {any} */ i) => i.msg), workAt: t.at, final: undefined, endAt: t.at }
+      ? { user: t.user, at: t.at, model: null, work: t.items.map((/** @type {any} */ i) => i.msg), ids: idsOf(t.items), workAt: t.at, final: undefined, endAt: t.at }
       : shapeTurn({ user: t.user, at: t.at, model: null, items: t.items, closing: over || t.stopped ? unansweredLine(AGENT, !!t.stopped) : null });
-    closed.push({ ...shaped, meta });
+    closed.push({ ...shaped, ...(over ? {} : { open: true }), meta });
   };
   const take = (/** @type {string} */ raw) => {
     if (!raw.trim()) return;
@@ -356,7 +358,7 @@ export function cursorReader({ at: fileAt = null, picture = null } = {}) {
     if (!content.length) return;
     // The model's lines after nobody's message: the agent went on by itself.
     if (!cur) open({ role: "user", content: [{ type: "text", text: ownTurnText(AGENT, []) }] }, s.lastAt ?? fileAt, { own: { agent: AGENT } });
-    cur.items.push({ msg: { role: "assistant", content }, at: cur.at });
+    cur.items.push({ msg: { role: "assistant", content }, at: cur.at, id: String(s.lines) });
   };
   return {
     s,

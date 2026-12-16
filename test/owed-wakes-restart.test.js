@@ -500,6 +500,60 @@ test("a chat the start holds is woken by what comes since: another chat's letter
   }
 });
 
+// (fails before: yes — the lead's of 12-16 on the wake follow-up: a queue 0.9.93 kept held letters its turns had listed
+// and left owing no wake; the build that wakes a chat for every letter still sealed woke it for each of them, maybe days
+// old, as its next turn ended. And a letter whose wake its provider refused lost that mark across a restart)
+test("letters an older Filament left sealed and owing no wake are settled at this one's first start: listed, never woken for; the one still owed rides open in its wake; a second start changes nothing", async () => {
+  const r = await restartRig();
+  try {
+    const c = await r.chat();
+    await r.send(c, "hello");
+    /** A letter another chat wrote it, kept as 0.9.93 kept it: `owed`, still owing its wake. @param {number} n @param {string} subject @param {boolean} owed */
+    const kept = (n, subject, owed) => /** @type {any} */ ({ text: `OLD-LETTER-${n}: ${subject}.`, subject, from: "chat-b", description: "Chat B", kind: "result", seal: true, sender: 'the chat "B"', via: "chat", envelope: n, ...(owed ? { wakes: true, fresh: true } : {}) });
+    r.shim.app.sessions.saveSubagentQueue(c, [kept(1, "Listed long ago", false), kept(2, "Listed too", false), kept(3, "Still owed", true)]);
+    /** The archive of the Filament running now. @returns {any} */
+    const archive = () => r.shim.app.memory.archive;
+    archive().mergeMeta(c, { subagentQueueRules: undefined });
+    // And a letter refused under this build's rules, in a chat of its own: the mark goes through the restart.
+    const d = await r.chat();
+    await r.send(d, "hello");
+    r.shim.app.sessions.saveSubagentQueue(d, [{ ...kept(1, "Refused", false), refused: true }]);
+    // And one this build kept sealed owing no wake yet (its turn took it at a step): no older build's, never settled.
+    const e = await r.chat();
+    await r.send(e, "hello");
+    r.shim.app.sessions.saveSubagentQueue(e, [kept(1, "Kept by this build", false)]);
+    await r.again();
+    const t = await r.turnsDone(c, 2);
+    assert.equal(t.turns[1].woke, true, "a turn of Filament's");
+    const woke = JSON.stringify(t.turns[1].user);
+    assert.ok(woke.includes("OLD-LETTER-3: Still owed.") && !woke.includes("OLD-LETTER-1:") && !woke.includes("OLD-LETTER-2:"), `the owed one open, the settled ones not: ${woke}`);
+    const meta = archive().metaOf(c, ["subagentQueue", "subagentQueueRules"]);
+    assert.equal(meta.subagentQueueRules, 2, "kept under this build's rules now");
+    assert.ok((meta.subagentQueue || []).some((/** @type {any} */ e) => e.envelope === 2 && e.settled === true), JSON.stringify(meta.subagentQueue));
+    await sleepMs(2 * STAGGER_MS);
+    assert.equal((await r.transcript(c)).turns.length, 2, "the wake's end owes the settled ones none");
+    assert.deepEqual((await r.transcript(d)).turns.length, 1, "nor is the refused one woken for");
+    assert.equal(r.shim.app.sessions.loadSubagentQueue(d)[0]?.refused, true, "kept refused");
+    assert.equal((await r.transcript(e)).turns.length, 1);
+    await r.send(e, "go on");
+    const te = await r.turnsDone(e, 3);
+    assert.ok(te.turns[2].woke && JSON.stringify(te.turns[2].user).includes("OLD-LETTER-1: Kept by this build."), "this build's letter owes its wake at the next turn's end");
+    await r.again();
+    await sleepMs(2 * STAGGER_MS);
+    assert.equal((await r.transcript(c)).turns.length, 2, "a second start wakes nothing");
+    const sealed = /** @type {any[]} */ ((await (await r.shim.api(`/api/sessions/${c}/subagents`)).json()).envelopes || []);
+    assert.ok(sealed.some((e) => e.n === 2 && e.settled === true), `still listed, settled: ${JSON.stringify(sealed)}`);
+    // The person's next message lists it at its start; its end wakes nothing for it.
+    await r.send(c, "and now");
+    const asked = r.up.received.filter((/** @type {any} */ x) => x.kind === "anthropic" && x.body?.tools?.length && lastSaid(x.body).includes("and now")).at(-1);
+    assert.ok(JSON.stringify(asked?.body.messages).includes("Listed too"), "listed at its start");
+    await sleepMs(2 * STAGGER_MS);
+    assert.equal((await r.transcript(c)).turns.length, 3, "and its end wakes nothing for it");
+  } finally {
+    await r.close();
+  }
+});
+
 // (fails before: yes — the same: nothing but a turn let go of the start's hold, so a chat the person archived and
 // brought back stayed held for as long as Filament ran)
 test("un-archiving a chat lets go of the start's hold on it: its come-back armed again wakes it at its time; one that came while it was archived waits for its next turn", async () => {

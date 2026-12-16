@@ -3,19 +3,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { promptChoice } from "../../src/services/memory/prompt-settings.js";
 import { estimateBodyTokens, estimateTokens } from "../../src/core/tokens.js";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { EARLIER_FORK_INSTRUCTION } from "../../src/app/sessions/compactor.js";
 import { KNOBS, flatten, unflatten } from "../../src/services/session-settings.js";
 import { chatToResponse } from "../../src/core/wire/responses.js";
 import { openaiReply } from "./app.js";
 import { callsOn, signed, text, use, wireChat } from "./loop-wire.js";
 
-const states = ["idle", "ask", "permission", "stopped", "failed", "worker-ok", "worker-failed", "worker-summary"];
+const states = ["idle", "ask", "permission", "stopped", "failed", "worker-ok", "worker-failed", "worker-summary", "declined"];
 const formats = ["anthropic", "openai", "responses"];
 const knobs = Object.keys(KNOBS).filter(path => KNOBS[path].prompt);
 const actions = [
-  "send", "answer", "stop", "rewind", "undo-rewind", "fork", "line", "fold", "summary", "undo-summary", "late-undo",
-  "effort", "step-window", "rules", "model", "upstream", "launch", "follow", "stop-worker",
+  "send", "retype", "answer", "stop", "rewind", "undo-rewind", "fork", "line", "fold", "summary", "undo-summary", "late-undo",
+  "effort", "step-window", "room", "overflow", "rules", "model", "upstream", "launch", "follow", "stop-worker",
   ...["set", "same", "unset"].flatMap(mode => knobs.map(path => mode + " " + path)),
 ];
 
@@ -23,8 +25,9 @@ const actions = [
 const paused = ["ask", "permission"];
 const unavailable = {
   answer: { states: states.filter(s => !paused.includes(s)), status: 409 },
-  fork: { states: ["failed"], status: 409 },
-  line: { states: ["failed"], status: 404 },
+  // A failed or declined turn stays open: no fork is made at it.
+  fork: { states: ["failed", "declined"], status: 409 },
+  line: { states: ["failed", "declined"], status: 404 },
   fold: { states: paused, status: 409 },
   summary: { states: paused, status: 409 },
   "undo-summary": { states: paused, status: 409 },
@@ -51,24 +54,43 @@ function prefix(body) {
   return JSON.stringify([header, body.tools]);
 }
 
+const STEER = "Also check the second file.";
+// A fork of the turn that writes the summary of the turns before it.
+const summaryAsk = body => JSON.stringify((body.messages ?? body.input).at(-1)).includes(EARLIER_FORK_INSTRUCTION.slice(0, 40));
+
 const effortOf = body => body.messages?.findLast(m => m.role === "system" && m.output_config?.effort)?.output_config.effort
   ?? body.output_config?.effort ?? body.reasoning?.effort ?? body.reasoning_effort;
 
 function axes(seed) {
-  // The stride across actions must be coprime to the 24 format and setting combinations.
+  // The stride across actions (nine states plus two) must be coprime to the 24 format and setting combinations.
   const index = seed % pairs.length, pass = Math.floor(seed / pairs.length);
   const action = Math.floor(index / states.length);
-  const n = index + 3 * action + pass;
+  const n = index + 2 * action + pass;
   const phase = (index + action + Math.floor((action + pass) / (formats.length * 8))) % 4;
   return { wire: formats[n % formats.length], keep: !!(n & 1), exact: !!(n & 2), listed: !!(n & 4), phase };
 }
 
 function answer(body, blocks) {
   if (!body.input && body.tools?.[0]?.input_schema) return signed(body, ...blocks);
-  if (blocks[0].type === "tool_use") return callsOn(body, blocks);
+  // Every reply counts its prompt, as a provider's does: the loop's line weighs by it.
   const prompt_tokens = estimateTokens(JSON.stringify(body));
-  const completion_tokens = estimateBodyTokens({ messages: [{ role: "assistant", content: blocks[0].text }] });
-  const chat = openaiReply(blocks[0].text, { model: body.model, usage: { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens } });
+  const completion_tokens = estimateBodyTokens({ messages: [{ role: "assistant", content: blocks[0].type === "tool_use" ? blocks : blocks[0].text }] });
+  const usage = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
+  if (blocks[0].type === "tool_use") return callsOn(body, blocks, usage);
+  const chat = openaiReply(blocks[0].text, { model: body.model, usage });
+  return body.input ? { json: chatToResponse(chat.json, body, { id: "resp_matrix", created: 1700000000 }) } : chat;
+}
+
+/** A refusal for size, in the wire's own words. */
+function tooLong(body) {
+  if (!body.input && body.tools?.[0]?.input_schema) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 250000 tokens > 200000 maximum" } } };
+  return { status: 400, json: { error: { message: "This model's maximum context length is 200000 tokens; the messages hold 250000.", type: "invalid_request_error", code: "context_length_exceeded" } } };
+}
+
+/** The provider's refusal, in the wire's own words. */
+function refused(body) {
+  if (!body.input && body.tools?.[0]?.input_schema) return { json: { ...signed(body, text("Cannot help with that.")).json, stop_reason: "refusal" } };
+  const chat = openaiReply("Cannot help with that.", { model: body.model, finish: "content_filter" });
   return body.input ? { json: chatToResponse(chat.json, body, { id: "resp_matrix", created: 1700000000 }) } : chat;
 }
 
@@ -77,6 +99,7 @@ function run(seed, state, action, model, verify) {
   let step = 0, next = "", switchWindow, stopWorker;
   const trace = [];
   const respond = async (body, n) => {
+    if (summaryAsk(body)) return answer(body, [text("<summary>Earlier work on the project.</summary>")]);
     const op = next;
     next = "";
     const id = "step" + n;
@@ -86,6 +109,21 @@ function run(seed, state, action, model, verify) {
     if (op === "step-window") await switchWindow();
     if (op === "stop-worker") stopWorker();
     if (op === "fail-after") next = "error";
+    if (op === "decline") next = "refuse";
+    if (op === "too-long") return tooLong(body);
+    if (op === "read-too-long") next = "too-long";
+    // Two rounds, then a refusal for size: the first round folds to make room, and the request sent again fails.
+    if (op === "fold-fail") next = "fold-fail-2";
+    if (op === "fold-fail-2") next = "too-long-fail";
+    if (op === "too-long-fail") {
+      next = "error";
+      return tooLong(body);
+    }
+    if (op === "refuse") return refused(body);
+    if (op === "page") {
+      next = "read";
+      return answer(body, ["page1.txt", "page2.txt"].map((path, i) => use(id + "p" + i, "read", { path })));
+    }
     if (op === "long") next = "report";
     if (op === "detailed") return answer(body, [text("Walk through each step, its result and the notes from the project. ".repeat(1800))]);
     if (op === "report") return answer(body, [text("The report covers the file and the outcomes of the checks on the project. ".repeat(10700))]);
@@ -153,12 +191,15 @@ function run(seed, state, action, model, verify) {
         await chat.restart();
       }
     };
+    let said = "";
     const send = async (op = "", content = "continue", extra = {}) => {
+      said = content;
       const n = chat.rounds.length;
       next = op;
-      await checked(op || "send", () => post("/turns", { content, stream: false, sendAsIs: true, ...extra }, op === "fail-after" ? 502 : 200));
+      const failing = op === "fail-after" || op === "decline" || op === "fold-fail";
+      await checked(op || "send", () => post("/turns", { content, stream: false, sendAsIs: true, ...extra }, failing ? 502 : 200));
       assert.ok(chat.rounds.length > n, "no provider request");
-      lastParent = op === "fail-after" ? chat.rounds[n] : chat.rounds.at(-1);
+      lastParent = failing ? chat.rounds[n] : chat.rounds.at(-1);
       await restart();
       return chat.rounds[n];
     };
@@ -206,15 +247,26 @@ function run(seed, state, action, model, verify) {
     }
     const compacting = ["fold", "summary", "undo-summary", "late-undo"].includes(action);
     if (compacting) writeFileSync(join(chat.root, "a.txt"), Array.from({ length: 1500 }, (_, i) => "Check the project line " + i + " and its result.").join("\n"));
+    if (action === "room" || action === "overflow") {
+      // A repository whose reading memory says again as the compaction renews the briefing.
+      const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: chat.root });
+      git("init", "-q");
+      git("add", "a.txt");
+      git("commit", "-q", "-m", "start");
+      chat.archive.items.add({ projectId: chain().project_id, kind: "rule", origin: "person", status: "confirmed", text: "Use parser mode when exporting." });
+      for (const page of ["page1.txt", "page2.txt"])
+        writeFileSync(join(chat.root, page), Array.from({ length: 290 }, (_, i) => page + " line " + i + " The parser reads each row to its end and keeps a comma inside quotes.").join("\n"));
+    }
     if (action === "rules") await edits("model.effort", "low");
     await send("read", "first");
-    await send(action === "fold" ? "read" : compacting ? "detailed" : "", "second");
+    await send(action === "fold" ? "read" : compacting || action === "room" || action === "overflow" ? "detailed" : "", "second");
     if (action === "rules") await edits("model.effort", "high");
     if (paused.includes(state)) {
       await send(state, "ask before continuing");
       assert.equal(chain().meta.paused?.kind, state);
     } else if (state === "stopped") await stopRead();
     else if (state === "failed") await send("fail-after");
+    else if (state === "declined") await send("decline", "try this");
     else if (state.startsWith("worker-")) {
       await startWorker(state === "worker-failed" ? "error" : state === "worker-summary" ? "long" : "read");
       if (state === "worker-summary") {
@@ -227,11 +279,12 @@ function run(seed, state, action, model, verify) {
     const target = chat.archive.getTurns(id).at(-1).n;
     const block = unavailable[action];
     const blocked = block?.states?.includes(state);
+    const refusedWith = blocked ? block.status : 200;
     const fork = async turn => (await post("/fork", { atTurn: turn })).chainId;
     // A summary covers a prefix. A fold can start anywhere after an earlier summary.
     const ranges = async method => {
       const parent = id;
-      const end = state === "failed" ? target - 1 : target;
+      const end = state === "failed" || state === "declined" ? target - 1 : target;
       for (let toTurn = 1; toTurn <= end; toTurn++) {
         for (let fromTurn = 1; fromTurn <= (method === "fold" ? toTurn : 1); fromTurn++) {
           id = await fork(end);
@@ -255,9 +308,10 @@ function run(seed, state, action, model, verify) {
     };
     switch (action) {
       case "send": break;
+      case "retype": await send("read", said); break;
       case "answer": {
         const card = chain().meta.paused?.pending?.id;
-        if (blocked) await post("/turns", { stream: false, content: "no", allow: false, card: "expired" }, block.status);
+        if (blocked) await post("/turns", { stream: false, content: "no", allow: false, card: "expired" }, refusedWith);
         else {
           assert.ok(card);
           await send("", "no", state === "permission" ? { allow: false, card } : {});
@@ -284,7 +338,7 @@ function run(seed, state, action, model, verify) {
           const line = chat.archive.getTurns(id).find(t => t.n === cut)?.meta?.rewound?.line;
           assert.ok(line);
           await send("", "replacement");
-          const child = await post("/lines/" + encodeURIComponent(line) + "/fork", {}, blocked ? block.status : 200);
+          const child = await post("/lines/" + encodeURIComponent(line) + "/fork", {}, refusedWith);
           if (!blocked) {
             assert.ok(child.id);
             histories.set(child.id, new Set(histories.get(id)));
@@ -297,7 +351,7 @@ function run(seed, state, action, model, verify) {
         const parent = id;
         for (const turn of chat.archive.getTurns(parent)) {
           if (blocked && turn.n === target) {
-            await post("/fork", { atTurn: turn.n }, block.status);
+            await post("/fork", { atTurn: turn.n }, refusedWith);
             continue;
           }
           id = await fork(turn.n);
@@ -331,7 +385,7 @@ function run(seed, state, action, model, verify) {
         await restart();
         if (action === "late-undo" && !waiting) await send("", "past the summary");
         if (action.endsWith("undo") || action === "undo-summary")
-          await post("/compactions/" + head.id + "/undo", {}, blocked ? block.status : 200);
+          await post("/compactions/" + head.id + "/undo", {}, refusedWith);
         break;
       }
       case "effort":
@@ -355,6 +409,43 @@ function run(seed, state, action, model, verify) {
         assert.match(JSON.stringify(chat.rounds.at(-1)), /context window 100,000 tokens/);
         await edits("model.window");
         assert.match(JSON.stringify(await send()), /context window 200,000 tokens/);
+        break;
+      }
+      case "room": {
+        if (chain().meta.paused) await send("", "no");
+        // The next turn's first results cross the line: the earlier turns give way while a steer waits.
+        const { events, runs } = chat.app.app;
+        // The line a little past the session's own weight of the next message: its first results cross it.
+        const { current } = await api(session() + "/compose?prompt=1&text=past%20the%20line", undefined, "GET");
+        const thresholdPercent = Math.ceil((current.whole + 3_000) * 100 / current.window);
+        await api(session() + "/settings", { patch: { context: { compaction: { thresholdPercent } } } }, "PATCH");
+        const said = [];
+        const off = events.subscribe("*", (e, { topic }) => {
+          if (!topic.startsWith("run:")) return;
+          if (e.type === "compacting") said.push(runs.steer(topic.slice(4), { kind: "note", text: STEER, from: "harness" }).ok);
+          if (e.type === "compaction") said.push(e);
+        });
+        try { await send("page", "past the line"); } finally { off(); }
+        assert.equal(said.shift(), true, "steered while the summary was written");
+        assert.deepEqual(said.map(e => [!!e.earlier, e.toTurn > 0]), [[true, true]], "the earlier turns gave way in the turn");
+        assert.ok(JSON.stringify(chat.rounds.at(-1)).includes(STEER), "the steer rode the round after");
+        break;
+      }
+      case "overflow": {
+        if (chain().meta.paused) await send("", "no");
+        // Refused for size on a turn's first request, then on a later round: room is made and the request goes again.
+        const goesAgain = async (op, content) => {
+          let again = 0;
+          // A send may restart the app after its turn: each listens on the app its turn runs on.
+          const off = chat.app.app.events.subscribe("*", (e, { topic }) => void (topic.startsWith("run:") && e.why === "overflow-refusal" && again++));
+          const n = chat.rounds.length;
+          try { await send(op, content); } finally { off(); }
+          assert.deepEqual([again, chat.rounds.length >= n + 2], [1, true], op + ": room made and the request sent again");
+        };
+        await goesAgain("too-long", "past the window");
+        await goesAgain("read-too-long", "and again in a later round");
+        // A rewrite of the turn's work no request accepted: the next send carries it as the archive keeps it.
+        await goesAgain("fold-fail", "and once more, failing after room is made");
         break;
       }
       case "rules": case "model": case "upstream": {
@@ -442,10 +533,14 @@ export function matrix(model, verify) {
         assert.equal(new Set(draws.map(d => d.phase)).size, 4);
       }
     });
-    const sample = ["fork", "rules", "set loop.readerModel", "model", "rules", "effort", "follow", "line"];
+    const sample = ["fork", "rules", "set loop.readerModel", "model", "rules", "effort", "follow", "line", "retype"];
     for (const [i, state] of states.entries()) {
       const seed = pairs.findIndex(p => p.state === state && p.action === sample[i]);
       assert.ok(seed >= 0);
+      add(seed, pairs[seed]);
+    }
+    for (const action of ["room", "overflow"]) {
+      const seed = pairs.findIndex(p => p.state === "idle" && p.action === action);
       add(seed, pairs[seed]);
     }
   }

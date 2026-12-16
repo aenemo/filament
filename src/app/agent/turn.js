@@ -42,7 +42,7 @@ import { waitedCommands } from "./commands.js";
 import { runHand, RESULT_BUDGET_BYTES, createSightingsKeeper, attendShells, takeShellExits, peekShellExits, tellShellExits, untellShellExits, changedSightings, peekSightings, forgetSighting, runningShellsOf, wakes, comeBackOf } from "../../adapters/tools/hands.js";
 import { staleNote } from "./stale.js";
 import { putSaidBack } from "./turn-said.js";
-import { readSaid } from "./openings.js";
+import { additionsTo, readSaid } from "./openings.js";
 import { runWebHand, isWebTool } from "../../adapters/tools/web-hands.js";
 import { callRoom, contextWindowForModel, findUpstream, outputCeiling } from "../../core/routing.js";
 import { sessionWindowFor } from "../../core/model-families.js";
@@ -1484,6 +1484,8 @@ export function createAgentLoopTurn(deps) {
     // turn's message (turn-said.js `turnsOf`), before anything is put on it; a fork's messages hold them already.
     const saidChain = !host && !forked && sessionChain && archiveOf?.saidOf && archiveOf?.getMessage ? sessionChain : null;
     const openings = memState?.sit?.openings;
+    /** Whether this run keeps its turn's opening: a start of its own, neither a resume nor a try it goes on with. */
+    const opens = anew && !!openings;
     let restored = openings?.said || 0;
     if (!openings?.restored && saidChain) {
       // A turn that goes on after its failed try sends that try's message with what its start said on it, as the try
@@ -1956,7 +1958,7 @@ export function createAgentLoopTurn(deps) {
       try {
         if (!memState?.prep?.turn) return;
         const hasStart = keepsSaid && !!(said.head.length || said.tail.length || said.mark);
-        const opening = openings?.restored && anew ? openings.keep(hasStart) : null;
+        const opening = openings?.restored && opens ? openings.keep(hasStart) : null;
         if (!opening && !hasStart) return;
         const stored = hasStart && archiveOf.putMessage("user", { role: "user", content: [...[...said.head, ...said.tail].map((text) => ({ type: "text", text })), ...(said.mark ? [said.mark] : [])] });
         const start = { ...(opening && { opening }), ...(stored && { said: { head: said.head.length, hash: stored.hash, ...(notice && { notice }), ...(files && { files }) } }) };
@@ -2019,7 +2021,16 @@ export function createAgentLoopTurn(deps) {
       let sentOn = cacheTtlMs === profile.cacheTtlMs ? profile : Object.freeze({ ...profile, cacheTtlMs });
       // On renewal memory prepares only the leading request. A first briefing belongs ahead of the standing instructions.
       const tick = native && refresh ? { ...b, system: standing && request ? request.slice(0, -2) : request } : b;
+      const inspectPrompt = history.sending(b, at);
+      // Until its first accepted request the turn's message is the newest and still its opening: what memory places there
+      // goes ahead of the start's lines and is kept with the opening.
+      const newest = b.messages.length - 1;
+      const opening = native && opens && !saidKept ? { openings, before: said.tail[0] ?? null } : null;
       const onStanding = (/** @type {any} */ prepared) => {
+        // What memory's pass added to the newest message goes on in the loop's own; what nothing keeps shows on this request.
+        const added = additionsTo(b.messages[newest], prepared.messages?.at(-1));
+        if (added && "content" in added) b.messages[newest] = { ...b.messages[newest], content: added.content };
+        if (added && "unkept" in added) inspectPrompt.unkept?.(newest);
         // An outside caller has no saved prefix. Capture what memory offered for any fork of this round.
         if (!native && !forked) {
           const memoryTools = (prepared.tools || []).filter(t => isMemoryTool(t.name));
@@ -2049,7 +2060,7 @@ export function createAgentLoopTurn(deps) {
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
       host?.reservation?.verify();
       const r = await internalCall({
-        body: tick, inspectPrompt: history.sending(b, at), onStanding,
+        body: tick, inspectPrompt, onStanding, opening,
         onInterrupted: id => { tickIds.push(id); accept(id); },
         reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending,
         headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() },
@@ -3329,9 +3340,15 @@ export function createAgentLoopTurn(deps) {
     // The developer's Stop holds the graph and stops its sub-agents (G2-8); a hang-up is no stop, and the work goes on.
     if (graphTurn && out.status === "stopped" && out.stoppedBy) graphTurn.graphs.stop(graphTurn.chainId);
     const t = out.totals;
-    // Keep the conversation the worker actually edited, including summaries and withdrawn media.
+    // A turn Filament's stop cut (`cutAll`) ends as a hang-up ends it, yet keeps its work as a failed turn does: the next
+    // start goes on with it (memory `cutAtStop`), its work and why it ended in its history (t-stop-loop). A hang-up's
+    // turn keeps nothing.
+    const byStop = out.status === "aborted" && cutByStop(clientAbort?.signal);
+    // Keep the conversation the worker actually edited, including summaries and withdrawn media; and a chat turn's
+    // wherever the archive keeps its work as the loop left it for the next request: never a hang-up's, one its provider
+    // refused (Filament's line stands for it) or an outside client's (its history is its own).
+    if (host || (native && (out.status !== "aborted" || byStop) && out.failure?.code !== "refusal")) history.finish(turnUser);
     if (host) {
-      history.finishWorker();
       registry?.finish(host.id, {
         status: out.status,
         error: out.error,
@@ -3495,10 +3512,6 @@ export function createAgentLoopTurn(deps) {
     const prep = memState?.prep;
     if (ended && prep?.chain && !prep.silent)
       memory.recordOutcome({ chain: prep.chain, turn: prep.turn || prep.launchTurn || null, request: rec.id, kind: host ? "subagent" : "turn", agent: host ? host.card.tag : null, model: endedOn, counts: spent.counts, ended, rounds: t.rounds, tokensIn: spent.tokensIn, tokensOut: spent.tokensOut, usd: spent.usd, ms: spent.ms });
-    // A turn Filament's stop cut (`cutAll`) ends as a hang-up ends it, yet keeps its work as a failed turn does: the next
-    // start goes on with it (memory `cutAtStop`), its work and why it ended in its history (t-stop-loop). A hang-up's
-    // turn keeps nothing.
-    const byStop = out.status === "aborted" && cutByStop(clientAbort?.signal);
     if (out.status === "aborted" && !byStop) return failWith("client disconnected", "aborted", { input: t.firstIn, output: t.totalOut });
     if (out.status === "failed" || byStop) {
       // Its sub-agents at work may meet what it failed on — the same provider's limit: the next turn's start says where

@@ -117,13 +117,13 @@ export const isLetter = (d) => d.via === "chat" || d.via === "steer" || d.via ==
 /**
  * The turn's end with envelopes still sealed (EN-D5, case 11): said once a turn, and the agent may end all the same.
  * A letter it leaves sealed wakes the chat with it open once the turn ends (subagents.js `oweLetters`, the lead's of
- * 12-16: a chat never rests on an unread letter) — not one whose wake its provider refused (`refused`); the others wait
- * for its next turn. "" for none.
+ * 12-16: a chat never rests on an unread letter) — not one whose wake its provider refused (`refused`), nor one settled
+ * (`settled`); the others wait for its next turn. "" for none.
  * @param {readonly Envelope[]} list
  */
 export const sealedReminder = (list) => {
   if (!list.length) return "";
-  const wakes = list.filter((e) => isLetter(e) && !e.refused).length;
+  const wakes = list.filter((e) => isLetter(e) && !e.refused && !e.settled).length;
   const one = list.length === 1;
   const then = !wakes
     ? `${one ? "it waits" : "they wait"} for your next one`

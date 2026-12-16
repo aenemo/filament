@@ -169,9 +169,10 @@ async function runningSwitch(client, chat, { now, carry, sideModel, path, wrote,
   // command's own.
   if (p.asks === false && p.follows === true && !carry)
     return { lines: stepLines(p), json: { running: true, pending: p, answered: null } };
+  // A step answered before that this write joined waits for that turn too (`waited`, the lead's X2): said, as the card says it.
   if (!now)
     return {
-      lines: [`A turn runs in this chat on ${sw.on.name}: it goes on there, and its next turn uses ${p.name}. --now switches it at its next step${moves ? `: it ends there, and the next turn goes on on ${p.name} (--carry <form> says what it carries)` : ""}.`],
+      lines: [`A turn runs in this chat on ${sw.on.name}: it goes on there, and its next turn uses ${p.name}${p.waited ? `; the ${moves ? "move" : "switch"} at its next step answered before waits for that turn too` : ""}. --now switches it at its next step${moves ? `: it ends there, and the next turn goes on on ${p.name} (--carry <form> says what it carries)` : ""}.`],
       json: { running: true, pending: p, answered: null },
     };
   const notNow = `${said} --now did not switch the running turn:`;

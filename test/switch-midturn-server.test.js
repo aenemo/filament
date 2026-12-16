@@ -633,17 +633,196 @@ describe("the switch on the server", () => {
         delete c.sessions;
         t.s.weighSwitch(t.id);
         assert.equal(t.s.switchOf(t.id)?.pending ?? null, null);
-        // The page's change, then a command's write of another knob without --now: the change waiting is the two, and
-        // the page's stands as Filament took it.
+        // The page's change, then a command's write of another knob without --now: the change waiting is the two, and it
+        // waits for the next turn whatever it joins (the lead's X2) — the step Filament had taken waits too, said so.
         t.s.patchSettings(t.id, { patch: { model: { effort: "high" } } });
         assert.equal(t.s.switchOf(t.id)?.pending?.follows, true);
         t.s.patchSettings(t.id, { patch: { model: { name: "sonnet" } }, runningTurn: "next" });
-        assert.deepEqual([t.s.switchOf(t.id)?.pending?.name, t.s.switchOf(t.id)?.pending?.follows], ["sonnet-high", true], "more than the command's own: as taken");
+        const joined = t.s.switchOf(t.id)?.pending;
+        assert.deepEqual([joined?.name, joined?.follows, joined?.waited], ["sonnet-high", false, true], "joined by a command's next turn: it waits, the step before it too");
+        assert.equal(t.hook.now(), null);
         // A command's write that changes nothing leaves the change waiting as it is.
         t.s.patchSettings(t.id, { patch: { model: { name: "sonnet" } }, runningTurn: "next" });
-        assert.equal(t.s.switchOf(t.id)?.pending?.follows, true);
+        assert.equal(t.s.switchOf(t.id)?.pending?.follows, false);
       } finally {
         delete c.sessions;
+        await t.end();
+      }
+    } finally {
+      cfg.experimental.askHandoff = true;
+    }
+  });
+
+  // (fails before: yes — the lead's X2: two `filament set` writes without --now while a turn ran, the model then its
+  // level; the second weighed a change of its own, which Filament took at the turn's next step by itself, and the turn
+  // moved — the command had said it goes on there)
+  test("X2: writes without --now wait for the next turn whatever they join: the model then its level, each next, and no step is handed the move", async () => {
+    cfg.experimental.askHandoff = false;
+    try {
+      const t = await held("opus");
+      try {
+        t.s.patchSettings(t.id, { patch: { model: { name: "a/opus" } }, runningTurn: "next" });
+        t.s.patchSettings(t.id, { patch: { model: { effort: "high" } }, runningTurn: "next" });
+        const p = t.s.switchOf(t.id)?.pending;
+        assert.deepEqual([p?.kind, p?.follows], ["engine", false], "both wait for the next turn");
+        assert.equal(t.hook.now(), null, "no step is handed the move");
+        t.s.weighSwitch(t.id);
+        assert.equal(t.hook.now(), null, "weighed again, still none");
+      } finally {
+        await t.end();
+      }
+    } finally {
+      cfg.experimental.askHandoff = true;
+    }
+  });
+
+  // (fails before: yes — the lead's X2, its second case: a write without --now while no turn could run on the change left
+  // it unanswered, and once the change could run, the same change weighed again was taken at the next step)
+  test("X2: a write without --now no turn could run on yet still waits once it can", async () => {
+    cfg.experimental.askHandoff = false;
+    const gone = /** @type {any} */ (cfg.upstreams.find((u) => u.id === "off"));
+    try {
+      const t = await held("opus");
+      try {
+        t.s.patchSettings(t.id, { patch: { model: { name: "gone" } }, runningTurn: "next" });
+        assert.deepEqual([t.s.switchOf(t.id)?.pending?.problem != null, t.s.switchOf(t.id)?.pending?.follows], [true, false], "no turn could run on it: it waits");
+        gone.enabled = true;
+        t.s.weighSwitch(t.id);
+        const p = t.s.switchOf(t.id)?.pending;
+        assert.deepEqual([p?.name, p?.problem, p?.follows], ["gone", null, false], "it can run now, and still waits for the next turn");
+        assert.equal(t.hook.now(), null);
+      } finally {
+        await t.end();
+      }
+    } finally {
+      gone.enabled = false;
+      cfg.experimental.askHandoff = true;
+    }
+  });
+
+  // (fails before: yes — the lead's X2 on 12-16, Ask before a handoff on: a write without --now left the card asking,
+  // its step one press away, while the command said the turn goes on there)
+  test("X2, Ask before a handoff on: a write without --now answers the card next; the person's step still moves the turn, and none moves it otherwise", async () => {
+    const t = await held("opus");
+    try {
+      t.s.patchSettings(t.id, { patch: { model: { name: "a/opus" } }, runningTurn: "next" });
+      const p = t.s.switchOf(t.id)?.pending;
+      assert.deepEqual([p?.kind, p?.asks, p?.follows], ["engine", true, false], "answered next: the card says From its next turn");
+      assert.equal(t.hook.now(), null, "no press, no move");
+      assert.equal(t.s.answerSwitch(t.id, { when: "step", id: p?.id }).pending?.follows, true, "the person's step");
+      assert.equal(t.hook.now()?.kind, "engine", "handed at its next step");
+    } finally {
+      await t.end();
+    }
+  });
+
+  // (fails before: yes — the lead's X2: a write without --now that joined a change the person had answered step to left
+  // that step standing, and the turn moved at its next step though the command said it goes on there)
+  test("X2: a write without --now joining a step answered before makes that step wait too, said so; the person's step takes it back in one answer", async () => {
+    const t = await held("opus");
+    try {
+      t.s.patchSettings(t.id, { patch: { model: { name: "a/opus" } } });
+      const asked = t.s.switchOf(t.id)?.pending;
+      assert.equal(t.s.answerSwitch(t.id, { when: "step", id: asked?.id }).pending?.follows, true);
+      t.s.patchSettings(t.id, { patch: { model: { effort: "high" } }, runningTurn: "next" });
+      const p = t.s.switchOf(t.id)?.pending;
+      assert.deepEqual([p?.kind, p?.follows, p?.waited], ["engine", false, true], "the step answered before waits for the next turn, said so");
+      assert.equal(t.hook.now(), null);
+      // The page's change of another knob while the command's level still waits: the step answered before waits still.
+      t.s.patchSettings(t.id, { patch: { model: { name: "a/sonnet" } } });
+      const moved = t.s.switchOf(t.id)?.pending;
+      assert.deepEqual([moved?.name, moved?.follows, moved?.waited], ["a/sonnet-high", false, true], "another change, the wait and its words kept");
+      assert.equal(t.hook.now(), null);
+      // The page writes the level the command set: its value takes the command's place, the wait ends, and the card asks.
+      t.s.patchSettings(t.id, { patch: { model: { effort: "low" } } });
+      const asks = t.s.switchOf(t.id)?.pending;
+      assert.deepEqual([asks?.name, asks?.follows, asks?.waited], ["a/sonnet-low", null, undefined], "the wait and its words gone");
+      const again = t.s.answerSwitch(t.id, { when: "step", id: asks?.id }).pending;
+      assert.deepEqual([again?.follows, again?.waited], [true, undefined], "taken back");
+      assert.equal(t.hook.now()?.kind, "engine");
+    } finally {
+      await t.end();
+    }
+  });
+
+  // (fails before: yes — the lead's X2: a write without --now of the value the chat had from your defaults weighed the
+  // same change, which kept its answer: the card still asked, or the step answered before stood and the turn moved)
+  test("X2: a write without --now of a value the chat had from below answers the change next too, a step answered before waiting", async () => {
+    const c = /** @type {any} */ (cfg);
+    try {
+      const t = await held("opus");
+      try {
+        c.sessions = { defaults: { model: { effort: "high" } } };
+        t.s.weighSwitch(t.id);
+        assert.equal(t.s.switchOf(t.id)?.pending?.follows, null, "from your defaults: the card asks");
+        t.s.patchSettings(t.id, { patch: { model: { effort: "high" } }, runningTurn: "next" });
+        const p = t.s.switchOf(t.id)?.pending;
+        assert.deepEqual([p?.name, p?.follows, p?.waited], ["opus-high", false, undefined], "answered next; no step was answered before");
+      } finally {
+        await t.end();
+      }
+      delete c.sessions;
+      const u = await held("opus");
+      try {
+        c.sessions = { defaults: { model: { effort: "high" } } };
+        u.s.weighSwitch(u.id);
+        const asked = u.s.switchOf(u.id)?.pending;
+        assert.equal(u.s.answerSwitch(u.id, { when: "step", id: asked?.id }).pending?.follows, true);
+        u.s.patchSettings(u.id, { patch: { model: { effort: "high" } }, runningTurn: "next" });
+        const p = u.s.switchOf(u.id)?.pending;
+        assert.deepEqual([p?.id, p?.follows, p?.waited], [asked?.id, false, true], "the same change, its step waiting, said so");
+        assert.equal(u.hook.now(), null);
+      } finally {
+        await u.end();
+      }
+    } finally {
+      delete c.sessions;
+    }
+  });
+
+  // (fails before: no — pins that a write without --now joins only a change that moves a knob it set: the lead's X2)
+  test("X2, Ask before a handoff off: a write without --now that moves nothing of the change waiting leaves its answer", async () => {
+    cfg.experimental.askHandoff = false;
+    try {
+      const t = await held("opus");
+      try {
+        t.s.patchSettings(t.id, { patch: { model: { name: "sonnet", effort: "high" } } });
+        assert.deepEqual([t.s.switchOf(t.id)?.pending?.name, t.s.switchOf(t.id)?.pending?.follows], ["sonnet-high", true]);
+        // The command takes the level back to what the turn runs on: the model the page changed is no change of its.
+        t.s.patchSettings(t.id, { unset: ["model.effort"], runningTurn: "next" });
+        const p = t.s.switchOf(t.id)?.pending;
+        assert.deepEqual([p?.name, p?.follows, p?.waited], ["sonnet", true, undefined]);
+        assert.equal(t.hook.now()?.kind, "model");
+      } finally {
+        await t.end();
+      }
+    } finally {
+      cfg.experimental.askHandoff = true;
+    }
+  });
+
+  // (fails before: yes — the lead's X2: a write's wait must end where its knob is written again, or the change is answered
+  // with a step; past that, Filament takes the change as Ask before a handoff says)
+  test("X2, Ask before a handoff off: a write's wait ends at the page's write of its knob, or at a step answer", async () => {
+    cfg.experimental.askHandoff = false;
+    try {
+      const t = await held("opus");
+      try {
+        t.s.patchSettings(t.id, { patch: { model: { effort: "high" } }, runningTurn: "next" });
+        assert.equal(t.s.switchOf(t.id)?.pending?.follows, false);
+        // The page writes the same knob: its value takes the command's place, and Filament takes it at the next step.
+        t.s.patchSettings(t.id, { patch: { model: { effort: "low" } } });
+        assert.deepEqual([t.s.switchOf(t.id)?.pending?.follows, t.hook.now()?.kind], [true, "effort"], "the page's change, taken");
+        t.s.patchSettings(t.id, { patch: { model: { name: "sonnet" } }, runningTurn: "next" });
+        const joined = t.s.switchOf(t.id)?.pending;
+        assert.deepEqual([joined?.follows, joined?.waited, t.hook.now()], [false, true, null], "Filament's step waits with it");
+        assert.equal(t.s.answerSwitch(t.id, { when: "step", id: joined?.id }).pending?.follows, true);
+        // A step answer ends every wait: the page's change after it is taken at the next step.
+        t.s.patchSettings(t.id, { patch: { model: { effort: "high" } } });
+        const after = t.s.switchOf(t.id)?.pending;
+        assert.deepEqual([after?.name, after?.follows, after?.waited], ["sonnet-high", true, undefined]);
+        assert.equal(t.hook.now()?.kind, "model");
+      } finally {
         await t.end();
       }
     } finally {

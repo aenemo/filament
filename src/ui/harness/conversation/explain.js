@@ -94,7 +94,7 @@ export function renderExplain(report) {
       ])
     : null;
   const comp = section("compaction", [
-    kv("in force", r.compaction.head ? `turns ${r.compaction.head.fromTurn}–${r.compaction.head.toTurn} stand as a ${r.compaction.head.kind || "compaction"} summary` : null),
+    kv("in force", r.compaction.head ? (r.compaction.head.pointer ? `turns ${r.compaction.head.fromTurn}–${r.compaction.head.toTurn} are not in the copy: ${r.compaction.head.by || "the agent"} compacted them and handed no summary` : `turns ${r.compaction.head.fromTurn}–${r.compaction.head.toTurn} stand as a ${r.compaction.head.kind || "compaction"} summary`) : null),
     kv("mode", r.compaction.mode && !r.compaction.head ? r.compaction.mode : null),
     kv("cut", r.compaction.cut ? `the summary stopped at the output cap (${r.compaction.cut.stop}, ${fmt.n(r.compaction.cut.outputTokens)} tok)` : null),
   ]);

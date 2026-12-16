@@ -1404,10 +1404,11 @@ export function switchCard(message, ask, cb = {}) {
  * carries, `cannot` why the turn said it could not follow it, `stays` why the turn's engine follows no such change
  * inside a turn, as it said at the turn's start (its next turn runs on it); `asks`, whether a card asks the person
  * (Settings › Experimental › Ask before a handoff, the owner's of 12-07): where none does, Filament answered it as the
- * card recommends, and a line says what the turn does.
+ * card recommends, and a line says what the turn does; `waited`, a step it was answered that a write without --now made
+ * wait for the next turn (the lead's X2), said, with the step offered again.
  * @typedef {{ id: number, kind: "effort" | "model" | "engine", changed: string[], cache: "keeps" | "rewrites" | "cold",
  *   account: boolean, name: string, to: RunsOnView, problem: string | null, follows: boolean | null, carry: string | null, sideModel?: string | null,
- *   cannot: string | null, stays?: string | null, asks?: boolean }} PendingSwitchView
+ *   cannot: string | null, stays?: string | null, asks?: boolean, waited?: boolean }} PendingSwitchView
  */
 
 /**
@@ -1589,7 +1590,8 @@ const carrySaid = (carry, w, { sideModel = null, loop = false } = {}) => {
 export function switchNowLine(sw, p) {
   const { to } = switchSides(sw, null);
   const what = switchedWhat(sw.on, p);
-  const why = p.problem ? `this turn cannot run on ${to} (${p.problem.replace(/\.$/, "")})` : p.cannot ? `this turn could not switch (${p.cannot.replace(/\.$/, "")})` : p.stays ? p.stays.replace(/\.$/, "") : "";
+  const why = p.problem ? `this turn cannot run on ${to} (${p.problem.replace(/\.$/, "")})` : p.cannot ? `this turn could not switch (${p.cannot.replace(/\.$/, "")})` : p.stays ? p.stays.replace(/\.$/, "")
+    : p.waited ? `the ${p.kind === "engine" ? "move" : "switch"} at its next step answered before waits for that turn too` : "";
   const words = p.follows === true
     ? p.kind === "engine" ? `Moving to ${to} at its next step` : `Switching ${what} at its next step`
     : `${what.replace(/^./, (c) => c.toUpperCase())} at the next turn${why ? `: ${why}` : ""}`;
@@ -1717,6 +1719,9 @@ export function switchNowCard(sw, cb = {}) {
   });
   const again = button("ghost sm", "Try at its next step again", "The turn weighs it again at its next step: what kept it may be gone", () => answer("step", p?.carry ?? null, p?.sideModel ?? null));
   const instead = button("ghost sm", "Wait for its next turn", "This turn finishes as it runs now; its next turn runs on the change", () => answer("next", null));
+  // A step answered before that a write without --now made wait for the next turn (`waited`, the lead's X2): taken back
+  // in one press.
+  const stepAgain = button("ghost sm", engine ? "Move at its next step" : "Switch at its next step", "As answered before: the turn follows the change at its next step", () => answer("step", p?.carry ?? null, p?.sideModel ?? null));
   const paintWaits = () => {
     const show = !!p && !move && !p.problem && !p.cannot && !p.stays && (asking() ? whenNow() === "step" : p.follows === true);
     waitsEl.classList.toggle("hidden", !show);
@@ -1726,7 +1731,7 @@ export function switchNowCard(sw, cb = {}) {
     const { from, to } = switchSides(sw, w);
     // Into Filament's loop, where a fold is the copy folded first, not a form a coding agent's session carries.
     const intoLoop = move ? !!move.loop : w?.question ? !!w.question.loop : !!p && !p.to?.agent;
-    for (const b of [act, change, again, instead]) b.classList.add("hidden");
+    for (const b of [act, change, again, instead, stepAgain]) b.classList.add("hidden");
     waysEl.classList.add("hidden");
     carryEl.classList.add("hidden");
     if (move) {
@@ -1805,7 +1810,10 @@ export function switchNowCard(sw, cb = {}) {
       change.classList.remove("hidden");
     } else if (p) {
       title.textContent = "From its next turn";
-      msg.textContent = `You changed ${switchedWhat(sw.on, p)}. This turn finishes as it runs now, and your next message runs on the change.`;
+      msg.textContent = p.waited
+        ? `You changed ${switchedWhat(sw.on, p)} for the next turn, so the ${engine ? "move" : "switch"} at its next step answered before waits for that turn too. This turn finishes as it runs now.`
+        : `You changed ${switchedWhat(sw.on, p)}. This turn finishes as it runs now, and your next message runs on the change.`;
+      if (p.waited) stepAgain.classList.remove("hidden");
       change.classList.remove("hidden");
     }
     const fig = w?.running && Number(w.held) > 0 ? [`This turn holds ≈${tok(Number(w.held))}`] : [];
@@ -1818,7 +1826,7 @@ export function switchNowCard(sw, cb = {}) {
     h("span", { class: "ix-error-words" }, msg, note, waitsEl),
     waysEl,
     carryEl,
-    h("div", { class: "ix-ask-foot" }, facts, h("span", { class: "ix-error-acts" }, again, instead, change, act)));
+    h("div", { class: "ix-ask-foot" }, facts, h("span", { class: "ix-error-acts" }, again, instead, stepAgain, change, act)));
   paint();
   // The figures, once for the card: what the step costs, and on a move each form the next turn carries. A change the
   // turn cannot follow costs nothing now.

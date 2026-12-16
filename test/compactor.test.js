@@ -555,7 +555,8 @@ test("the agent's own compaction that kept the newest turn's end outside its sum
   const none = await compacted({});
   assert.deepEqual([none.detail.kept, none.asked], [undefined, [[3, null]]], "it kept none: the summary stands for all of turn 3");
   const unsaid = await compacted({ summary: undefined, kept: ["ans3"] });
-  assert.deepEqual([unsaid.detail.kept, unsaid.asked], [undefined, []], "no summary handed over: the copy keeps its turns, and nothing is kept of one");
+  // (fails before: yes — the lead's X12 A2: the copy kept every turn where the agent handed no summary over)
+  assert.deepEqual([unsaid.detail.kept, unsaid.detail.pointer, unsaid.asked], [undefined, true, [[3, { pointer: true }]]], "no summary handed over: a pointer after the turns it compacted, the block after them with it; nothing kept of a summary");
 });
 
 // (fails before: yes — each cut the plan weighed read back every file its turns used again: a long chat's files, most of

@@ -391,16 +391,17 @@ export class Sink {
   }
   /**
    * The chat's turns, written in the chat's order: `put(turn)` per turn, where a turn is
-   * `{ user, work: [msg…], final?, at, workAt, endAt, model, cut?, meta?, visuals? }`; `visuals` are pictures drawn in
-   * it, kept on the turn as a visual of Filament's is (archive.js `addTurnVisual`). `meta` is what Filament keeps on a
-   * turn of its own, so the chat reads as one made here: its wire format, whether it is a command's
+   * `{ user, work: [msg…], ids?, final?, at, workAt, endAt, model, cut?, open?, meta?, visuals? }`; `ids` are the
+   * source's ids of the work's messages (`idsOf`), `open` that the file ended inside the turn; `visuals` are pictures
+   * drawn in it, kept on the turn as a visual of Filament's is (archive.js `addTurnVisual`). `meta` is what Filament
+   * keeps on a turn of its own, so the chat reads as one made here: its wire format, whether it is a command's
    * (`command`, and the agent that answered it: `commandBy`) or one the agent began by itself (`own`), that the person
    * stopped it (`stopped`), that it failed (`failed`), that the agent compacted its own context in it and kept no
    * summary (`ownCompaction`), and its numbers (`facts`). Turns already in the chain are matched by position and by
    * the message's identity, as the archive tells one message from another (its words: `pinOfTurn`), so a picture
-   * whose file is gone since the last read loses no turn its place. A chat's file only ever grows: a matched turn
-   * only gains the work and final it was missing, and its marks as the file has them now; past the chat's last turn,
-   * turns are appended.
+   * whose file is gone since the last read loses no turn its place. A chat's file only ever grows: a matched turn's
+   * work is what the file holds of it now, told by the source's ids (`#workOf`), and it gains the final it was missing
+   * and its marks as the file has them now; past the chat's last turn, turns are appended.
    * A message sent again while its turn had no answer is that turn going on, as the archive keeps a resent message
    * (`beginTurn`): a turn with no answer is held until the next one tells, and the two are written as one — the
    * work of both, the answer, the model and the marks of the second. `end()` writes a turn still held and gives the
@@ -496,17 +497,11 @@ export class Sink {
           this.stats.messages++;
         }
       } else if (t.model && have.model !== t.model) this.a.setTurnModel(turnId, t.model); // read before its answer was written: who answered is known now
-      if (work.length) {
-        const before = (have ?? this.a.getTurn(turnId)).work.length;
-        // A turn an earlier run closed short (`cut`) gets its work laid out again in order, so the call that stood as
-        // its final comes before the result that answered it — only when the file still holds at least what the
-        // archive has; a file that shrank (rotated, truncated) never takes work away.
-        const all =
-          have?.meta?.cut && work.length >= before
-            ? this.#at(t.workAt ?? t.at, () => this.a.setWork(turnId, work))
-            : this.#at(t.workAt ?? t.at, () => this.a.addWork(turnId, work));
-        this.stats.messages += Math.max(0, all.length - before);
-      }
+      // The work as the file holds it now, over what the archive holds of the turn (`#workOf`).
+      const row = have ?? this.a.getTurn(turnId);
+      const heldIds = Array.isArray(row.meta?.readOpen) ? row.meta.readOpen : null;
+      const kept = work.length ? this.#at(t.workAt ?? t.at, () => this.#workOf(turnId, row.work, work, t.ids || null, heldIds)) : { work: row.work, ids: row.work.length ? heldIds : [] };
+      this.stats.messages += Math.max(0, kept.work.length - row.work.length);
       // A different final re-finishes the turn: the session grew an answer where an earlier run saw a loop cut short
       // (its tool call, then the final, has moved into the work above).
       if (final !== undefined && !(have && have.final_hash === hashOf(final))) {
@@ -523,6 +518,10 @@ export class Sink {
       /** @type {Record<string, any>} */
       const marks = {};
       for (const k of ["facts", "stopped", "failed", "own", "commandBy", "ownCompaction", "commandEnds"]) if (JSON.stringify(m[k] ?? null) !== JSON.stringify(was[k] ?? null)) marks[k] = m[k] ?? undefined;
+      // A turn the file ended inside may still change: the source's ids of its work, which the next read tells its
+      // messages by.
+      const readOpen = t.open && kept.ids ? kept.ids : undefined;
+      if (JSON.stringify(readOpen ?? null) !== JSON.stringify(heldIds)) marks.readOpen = readOpen;
       if (Object.keys(marks).length) this.a.mergeTurnMeta(turnId, marks);
       // A turn both have: the newest with an answer is where a fork would start.
       if (have && (have.ended_at != null || final !== undefined)) {
@@ -558,7 +557,8 @@ export class Sink {
         const pin = pinHashOf(t.user);
         let at = [given++];
         if (held && held.pin === pin) {
-          t = { ...t, at: held.t.at, model: t.model ?? held.t.model ?? null, work: [...held.t.work, ...t.work], visuals: [...held.t.visuals, ...t.visuals] };
+          const ids = held.t.ids && t.ids ? [...held.t.ids, ...t.ids] : undefined;
+          t = { ...t, at: held.t.at, model: t.model ?? held.t.model ?? null, work: [...held.t.work, ...t.work], ids, visuals: [...held.t.visuals, ...t.visuals] };
           at = [...held.at, ...at];
           held = null;
         } else flush();
@@ -576,6 +576,32 @@ export class Sink {
         return ns;
       },
     };
+  }
+  /**
+   * A turn's work as its file holds it now (`work`, with the source's ids, `ids`, where its reader gives them) over
+   * what the archive holds of it (`held`, with `heldIds` where the file ended inside the turn at the read that wrote
+   * it). A source writes in order, and a message grows in place as more of it is written: a reply's next block, the
+   * output a script was waited on for, a final that became work before the results after it. So where the file still
+   * holds every message the archive holds of the turn, the work is the file's, as one read of it is, and what only
+   * follows the work held is added after it. A message the file no longer holds (a file rotated, cut short or written
+   * again) is never taken away: the work stays, and what the file holds that the archive does not follows it. Without
+   * the ids, a message is told by its place, and the file must hold at least as many. → the work's hashes, and the
+   * source's ids of its messages (null where not known).
+   * @param {number} turnId @param {string[]} held @param {any[]} work @param {(string | null)[] | null} ids
+   * @param {(string | null)[] | null} heldIds @returns {{ work: string[], ids: (string | null)[] | null }}
+   */
+  #workOf(turnId, held, work, ids, heldIds) {
+    const hashes = work.map(hashOf);
+    let k = 0;
+    while (k < held.length && k < hashes.length && held[k] === hashes[k]) k++;
+    if (k === held.length) return { work: k === work.length ? held : this.a.addWork(turnId, work.slice(k), { after: k }), ids };
+    const known = !!ids && !!heldIds && heldIds.length === held.length && ids.every((x) => x != null) && heldIds.every((x) => x != null);
+    if (!known) return work.length >= held.length ? { work: this.a.setWork(turnId, work), ids } : { work: held, ids: null };
+    const inFile = new Set(ids);
+    if (heldIds.every((x) => inFile.has(x))) return { work: this.a.setWork(turnId, work), ids };
+    const inHeld = new Set(heldIds);
+    const more = work.filter((_, i) => !inHeld.has(/** @type {string} */ (ids[i])));
+    return { work: more.length ? this.a.addWork(turnId, more, { after: held.length }) : held, ids: [...heldIds, ...ids.filter((x) => !inHeld.has(x))] };
   }
   /**
    * A whole chat's turns at once (a source that holds them in memory already) → each one's number in the chain.
@@ -638,6 +664,13 @@ export class Sink {
   }
 }
 
+/**
+ * The source's id of each message of a turn's work, as its reader gave it, null where it gave none: the record a later
+ * read of the file tells that message by (`writer`), however the message grew since.
+ * @param {readonly { id?: string | null }[]} items
+ */
+export const idsOf = (items) => items.map((i) => (i.id == null ? null : String(i.id)));
+
 // The turn's final is its last assistant message — the answer when the model answered, its last tool call when the
 // session ended mid-loop (HarnessV2 Phase 6: a tool-only turn closes like a live proxied turn does, with the newest
 // reply as its final). Everything else is work, in order — the results of that last call, when the session stopped
@@ -648,6 +681,8 @@ export class Sink {
 // model spoke last through a call never answered, and no more of it will come. All it did is its work, in order,
 // and the line is its final (`unansweredLine`), so the last call is a card like the others and a model that reads
 // the chat hears of the turn.
+//
+// `ids`: the source's id of each message of the work, as its reader gave it (`idsOf`).
 export function shapeTurn(t) {
   const items = t.items.slice();
   let final;
@@ -655,7 +690,7 @@ export function shapeTurn(t) {
   const said = lastAssistant >= 0 ? items[lastAssistant].msg.content : null;
   if (t.closing && Array.isArray(said) && said.some((/** @type {any} */ b) => b?.type === "tool_use")) {
     const end = items.at(-1)?.at ?? t.at;
-    return { user: t.user, at: t.at, model: t.model ?? null, work: items.map((i) => i.msg), workAt: end, final: { role: "assistant", content: [{ type: "text", text: String(t.closing) }] }, endAt: end };
+    return { user: t.user, at: t.at, model: t.model ?? null, work: items.map((i) => i.msg), ids: idsOf(items), workAt: end, final: { role: "assistant", content: [{ type: "text", text: String(t.closing) }] }, endAt: end };
   }
   if (lastAssistant >= 0) final = items.splice(lastAssistant, 1)[0];
   const cut = lastAssistant >= 0 && lastAssistant < items.length;
@@ -665,6 +700,7 @@ export function shapeTurn(t) {
     at: t.at,
     model: t.model ?? null,
     work: items.map((i) => i.msg),
+    ids: idsOf(items),
     workAt: items.at(-1)?.at ?? t.at,
     final: final?.msg,
     endAt: times.length ? Math.max(...times) : t.at,

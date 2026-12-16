@@ -11,6 +11,7 @@ import { Archive } from "../src/services/memory/archive.js";
 import { world, lineWith } from "./fixtures/memory-world.mjs";
 import { projectIdOf } from "../src/core/project-id.js";
 import { agentContext } from "../src/app/agent-context.js";
+import { EFFORT_MARK, effortMark } from "../src/core/effort-marks.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("keywordsOf: stop words out, code tokens first, order kept, no duplicates", () => {
@@ -1181,6 +1182,15 @@ test("placement: system briefing is idempotent and replaceable; user block appen
   const replay = { messages: [{ role: "user", content: "first question about tray" }, { role: "assistant", content: "answer" }, { role: "user", content: [{ type: "text", text: "second question" }] }, { role: "assistant", content: "a2" }, { role: "user", content: "third" }] };
   const n = reattachBlocks("anthropic", replay, { [h0]: "related: X", [h2]: "related: Y" });
   assert.equal(n, 2); assert.equal(replay.messages[0].content, body.messages[0].content); assert.deepEqual(replay.messages[2].content, body.messages[2].content); assert.equal(replay.messages[4].content, "third");
+});
+
+// The loop keeps what memory places on its newest message, whose effort mark stays its last block (agent/loop.js).
+test("a block put on a message goes ahead of its effort mark, ahead of a block it names wherever that stands", () => {
+  const mark = effortMark("low", "high", "m");
+  const body = { messages: [{ role: "user", content: [{ type: "text", text: "go" }, { type: "text", text: "said" }, mark] }] };
+  assert.equal(applyUserBlock(body, 0, "related: X"), true);
+  assert.equal(applyUserBlock(body, 0, "the repo", "repo", "said"), true);
+  assert.deepEqual(body.messages[0].content.map((b) => b.type === "text" ? /kind="(\w+)"/.exec(b.text)?.[1] ?? b.text : b.type), ["go", "repo", "said", "turn", EFFORT_MARK]);
 });
 
 // (fails before: yes — a memory holding </filament-memory> ended its block there: the strip left the rest in the

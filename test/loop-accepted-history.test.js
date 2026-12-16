@@ -4,11 +4,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { callsOn, invalidAt, reply, signed, text, ticks, use, upgradeWorker, wireChat } from "./helpers/loop-wire.js";
-import { upstreamControls, readEvents, until } from "./helpers/wait.js";
-import { textOpen, textDelta } from "./helpers/sse.js";
+import { gate, upstreamControls, readEvents, until } from "./helpers/wait.js";
+import { messageStart, sse, textOpen, textDelta, thinkingDelta } from "./helpers/sse.js";
 import { modelTurnsOf } from "../src/app/sessions/shapes.js";
 import { newGoal } from "../src/services/memory/goal.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
+import { roundsForkInstruction } from "../src/app/sessions/compactor.js";
+import { houseAuth } from "../src/services/house.js";
 
 function afterFailure(body, n) {
   if (n === 1) return signed(body, use("inspect"));
@@ -81,6 +83,79 @@ test("cancelling a retyped message after acceptance keeps the earlier work", asy
     assert.equal(JSON.stringify(next.messages).split("read again").length - 1, 2);
   });
 });
+
+// A turn ended from outside while a reply it asked for streams: that request was accepted, and the provider's cache
+// holds what it sent. Traffic's cancel row and a flow's stop end the turn as a hang-up does; the page's Stop steers.
+const doors = {
+  "the cancel row": async chat => {
+    const id = chat.app.app.usage.records.filter(r => r.api === "session").at(-1).id;
+    assert.equal((await chat.app.api("/api/requests/" + encodeURIComponent(id) + "/cancel", { method: "POST", body: {} })).status, 200);
+  },
+  "a flow's stop": async chat => assert.equal(chat.app.app.sessions.cancelTurn(chat.id), true),
+  "the page's Stop": async chat => assert.equal((await chat.app.api(chat.api + "/stop", { method: "POST", body: {} })).status, 200),
+};
+for (const [door, end] of Object.entries(doors)) for (const variant of ["turn round 1", "turn round 2", "retyped", "answer"])
+test(door + " ends a " + variant + " after its request was accepted: the next turn sends what went out", async () => {
+  const { feed, letGo } = upstreamControls();
+  const partial = () => feed([...textOpen(), textDelta("Partial reply")]);
+  await wireChat({
+    strict: true,
+    answer(body, n) {
+      if (variant === "retyped") return n === 3 ? signed(body, use("again")) : n === 4 ? partial() : afterFailure(body, n);
+      if (variant === "answer") return n === 1 ? signed(body, use("q", "ask", { question: "Go on?" })) : n === 2 ? partial() : signed(body, text("Done " + n));
+      if (variant === "turn round 2" && n === 2) return signed(body, use("again"));
+      return n === (variant === "turn round 1" ? 2 : 3) ? partial() : signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    if (variant === "retyped") await failOnce(chat);
+    else await chat.send(variant === "answer" ? "ask me" : "first");
+    if (variant === "answer") assert.equal(chat.archive.getChain(chat.id).meta.paused?.kind, "ask");
+    try {
+      const content = variant === "retyped" ? "read again" : variant === "answer" ? "yes" : "read a.txt";
+      const response = await chat.app.api(chat.api + "/turns", { method: "POST", body: { content, stream: true } });
+      assert.equal(response.status, 200);
+      const reading = readEvents(response);
+      await until(() => reading.ended || reading.events.some(e => e.data?.delta?.text?.includes("Partial reply")), "the partial reply");
+      assert.equal(reading.ended, false);
+      await end(chat);
+      await until(() => reading.ended, "ended");
+    } finally { letGo(); }
+    // The person sees one end for every door: the turn stopped, as the page's Stop ends it.
+    const root = chat.app.app.usage.records.filter(r => r.api === "session").at(-1).id;
+    await until(() => chat.app.app.runs.getRun(root)?.status === "stopped", "the turn's run ended stopped");
+    await chat.send("continue");
+  });
+});
+
+// Still composing, the turn has sent nothing: no run is under it, each door cancels it, and nothing went out to keep.
+for (const [door, end] of Object.entries(doors))
+test(door + " ends a turn still composing: nothing of it went out, and the next turn sends what went out before", () => wireChat({
+  strict: true,
+}, async chat => {
+  await chat.send("first");
+  const memory = chat.app.app.memory;
+  const prepare = memory.prepare;
+  /** @type {() => void} */
+  let release = () => {};
+  const held = new Promise(entered => {
+    const go = new Promise(r => { release = () => r(undefined); });
+    memory.prepare = async (/** @type {any} */ at, /** @type {any} */ o) => {
+      memory.prepare = prepare;
+      entered(undefined);
+      await go;
+      return prepare.call(memory, at, o);
+    };
+  });
+  const before = chat.rounds.length;
+  const sent = chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "read a.txt", stream: false } });
+  try {
+    await held;
+    await end(chat);
+  } finally { release(); }
+  await sent;
+  assert.equal(chat.rounds.length, before, "no request of the turn went out");
+  await chat.send("continue");
+}));
 
 test("a retyped message keeps its own opening outside archived work", () => wireChat({
   strict: true, answer: afterFailure,
@@ -1014,5 +1089,261 @@ for (const retrying of [true, false]) test("Stop while streaming preserves the "
     assert.equal(accepted.id, interrupted.id);
     assert.equal(accepted.omitted.length, 1);
     assert.equal(invalidAt(next), -1);
+  });
+});
+
+// A stop after the provider began answering accepts the round; the stop's line closes it.
+for (const round of [1, 2])
+test("a worker stopped while it thought in round " + round + " takes its follow-up after the line that closed it", async () => {
+  const { feed, letGo } = upstreamControls();
+  await wireChat({
+    strict: true,
+    answer(body, n) {
+      if (n < round) return signed(body, use("w" + n));
+      if (n === round) return feed([messageStart("msg_w"), sse("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } }), thinkingDelta("weighing the file")]);
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    const agents = chat.app.app.subagents;
+    let thought = false;
+    const off = chat.app.app.events.subscribe("*", e => { if (e.type === "subagent-progress" && e.progress?.call?.thinking > 0) thought = true; });
+    try {
+      const sent = agents.launch({ origin: "agent", chainId: chat.id, worker: "reviewer", may: "read", cwd: chat.root, parentModel: "brain-model", deliver: false, prompt: "Review a.txt" });
+      if (!sent.ok) assert.fail(sent.error);
+      await until(() => thought, "the worker's thinking");
+      assert.ok(agents.stop(sent.id).ok);
+      assert.equal((await sent.done).status, "stopped");
+      const follow = agents.followUp(sent.id, { chainId: chat.id, prompt: "continue", deliver: false });
+      if (!follow.ok) assert.fail(follow.error);
+      assert.equal((await follow.done).status, "done");
+      const stopped = chat.rounds[round - 1].messages.length;
+      assert.equal(chat.rounds[round].messages[stopped].role, "assistant", "the stop's line closes the stopped round");
+    } finally { off(); letGo(); }
+  });
+});
+
+// The turn's work rewritten to make room for a request its provider never accepted: the turn ends with the rewrite
+// archived, and the request after it sends that work as the archive keeps it.
+const roundsAsk = JSON.stringify(roundsForkInstruction(1).slice(0, 40)).slice(1, -1);
+const refusedFor = (/** @type {string} */ message) => ({ status: 400, json: { type: "error", error: { type: "invalid_request_error", message } } });
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+for (const variant of ["folded", "folded, unsigned", "cleared and folded", "folded, then stopped", "folded, then cut by a restart", "an image withdrawn", "folded, then declined"])
+test("a turn whose work was " + variant + " for a request never accepted: the next turn sends what the archive keeps", async () => {
+  const { hold, letGo } = upstreamControls();
+  const held = hold(body => signed(body, text("Too late")));
+  const cut = variant === "folded, then stopped" || variant === "folded, then cut by a restart";
+  // Work with no reasoning in it: the fold alone explains the change.
+  const said = (/** @type {any} */ body, /** @type {any[]} */ ...blocks) => variant === "folded, unsigned" ? reply(blocks, "tool_use") : signed(body, ...blocks);
+  let step = 0;
+  await wireChat({
+    strict: true,
+    answer(body, n) {
+      if (JSON.stringify(body.messages.at(-1)).includes(roundsAsk)) return signed(body, text("<summary>Read the files.</summary>"));
+      step++;
+      const reads = variant === "cleared and folded" ? 6 : 1;
+      if (step === 1) return variant === "an image withdrawn" ? signed(body, use("r1", "read", { path: "pic.png" })) : said(body, ...Array.from({ length: reads }, (_, i) => use("r1-" + i)));
+      if (step === 2) return said(body, use("r2"));
+      if (step === 3) return refusedFor(variant === "an image withdrawn" ? "This model does not support image input." : "prompt is too long: 250000 tokens > 200000 maximum");
+      if (step === 4 && cut) return held.script(body);
+      if (step === 4 && variant === "folded, then declined") return { json: { ...signed(body, text("declined")).json, stop_reason: "refusal" } };
+      if (step === 4) return refusedFor("Controlled failure");
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "a.txt"), "x".repeat(4000));
+    writeFileSync(join(chat.root, "pic.png"), PNG);
+    try {
+      const sent = chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "work", stream: false } });
+      // The page's Stop, or Filament's own stop, while the request sent again waits for its reply's first byte.
+      if (variant === "folded, then stopped") {
+        await held.arrived;
+        assert.equal((await chat.app.api(chat.api + "/stop", { method: "POST", body: {} })).status, 200);
+      }
+      if (variant === "folded, then cut by a restart") {
+        await held.arrived;
+        await Promise.all([sent.catch(() => {}), chat.restart({ drainMs: 0 })]);
+      } else assert.equal((await sent).status, variant === "folded, then stopped" ? 200 : 502);
+    } finally { letGo(); }
+    // The next start goes on with the turn the restart cut: its request sent again is the next one.
+    const restarted = variant === "folded, then cut by a restart";
+    if (restarted) await until(() => step === 5 && !chat.app.app.usage.records.some(r => r.status === "pending"), "the cut turn went on to its end");
+    else {
+      assert.equal(step, 4);
+      await chat.send("continue");
+    }
+    // What the turn rewrote explains the change, as an accepted request of that turn would have carried it. A turn its
+    // provider refused sends none of its work after (Filament's line stands for it): nothing of the rewrite rides.
+    const { changes } = ticks(chat).at(-1).promptChecks[0];
+    const event = variant === "an image withdrawn" ? "media" : variant === "folded, then declined" ? "declined" : "rounds";
+    assert.ok(changes.length && changes.every(c => c.event === event), JSON.stringify(changes));
+    const rows = chat.app.app.usage.records.filter(r => !r.agentOf && !r.forkFor).at(-1).promptRewrites || [];
+    // A clear takes the round's reasoning before the fold: the row names the step that removed it.
+    const expected = { "folded, unsigned": [], "cleared and folded": ["cleared"], "an image withdrawn": ["media"], "folded, then declined": [] }[variant] ?? ["rounds"];
+    assert.deepEqual(rows.map(r => r.event), expected);
+    if (restarted) await chat.send("continue");
+  });
+});
+
+// An outside client's history is its own: a fold its loop made for a request never accepted, then its hang-up or the
+// turn's failure, leaves nothing of the fold with the chat's request history, and its next request carries no row for it.
+for (const end of ["hung up", "failed"])
+test("an outside client's loop that folded, then " + end + ": nothing of the fold is kept for its next request", async () => {
+  const { hold, letGo } = upstreamControls();
+  const held = hold(body => signed(body, text("Too late")));
+  let step = 0;
+  await wireChat({
+    answer(body, n) {
+      if (JSON.stringify(body.messages.at(-1)).includes(roundsAsk)) return signed(body, text("<summary>Read the files.</summary>"));
+      step++;
+      if (step === 1) return signed(body, use("r1"));
+      if (step === 2) return signed(body, use("r2"));
+      if (step === 3) return refusedFor("prompt is too long: 250000 tokens > 200000 maximum");
+      if (step === 4) return end === "hung up" ? held.script(body) : refusedFor("Controlled failure");
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "a.txt"), "x".repeat(4000));
+    const headers = { "x-filament-cwd": chat.root, "x-session-id": "outside-fold" };
+    /** @param {any[]} messages @param {AbortSignal} [signal] */
+    const ask = (messages, signal) => fetch(chat.app.url + "/v1/messages", {
+      method: "POST", signal, headers: { "content-type": "application/json", ...headers, ...houseAuth() },
+      body: JSON.stringify({ model: "agent/brain-model", max_tokens: 400, stream: true, messages }),
+    });
+    const hangUp = new AbortController();
+    const sent = ask([{ role: "user", content: [text("work")] }], hangUp.signal).then(r => r.text()).catch(e => e.name);
+    try {
+      if (end === "hung up") {
+        await held.arrived;
+        hangUp.abort();
+        assert.equal(await sent, "AbortError");
+      } else await sent;
+    } finally { letGo(); }
+    const root = () => chat.app.app.usage.records.filter(r => r.clientSession === "outside-fold" && !r.agentOf && !r.forkFor).at(-1);
+    await until(() => root()?.status !== "pending", "the turn ended");
+    assert.equal(step, 4);
+    await (await ask([{ role: "user", content: [text("work")] }, { role: "assistant", content: [text("(no reply)")] }, { role: "user", content: [text("continue")] }])).text();
+    assert.deepEqual((root().promptRewrites || []).filter(r => ["rounds", "cleared", "media"].includes(r.event)), []);
+  });
+});
+
+// The provider's refusal of images withdraws them from all the loop holds, an earlier turn's too. The archive keeps that
+// turn as it was, and the next turn composes it again: only the rewrite of the turn's own work rides, its row counting it.
+test("a turn that withdrew an earlier turn's image for a request never accepted: only its own work's rewrite rides", () => {
+  let step = 0;
+  return wireChat({
+    strict: true,
+    answer(body, n) {
+      step++;
+      if (step === 1) return signed(body, use("r0", "read", { path: "pic.png" }));
+      if (step === 3) return signed(body, use("r1"));
+      if (step === 4) return refusedFor("This model does not support image input.");
+      if (step === 5) return refusedFor("Controlled failure");
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "pic.png"), PNG);
+    await chat.send("look");
+    assert.equal((await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "work", stream: false } })).status, 502);
+    assert.equal(step, 5);
+    const images = (/** @type {any} */ body) => JSON.stringify(body.messages).split('"type":"image"').length - 1;
+    assert.deepEqual([images(chat.rounds[3]), images(chat.rounds[4])], [1, 0], "the refusal withdrew the earlier turn's image");
+    const next = await chat.send("continue");
+    assert.equal(images(next), 1);
+    assert.deepEqual(ticks(chat).at(-1).promptChecks[0].changes, []);
+    // Nothing before the failed turn's message changed: the provider's cache is read up to it.
+    const marked = next.messages.flatMap((/** @type {any} */ m, /** @type {number} */ i) => JSON.stringify(m).includes('"cache_control"') ? [i] : []);
+    assert.equal(marked[0], chat.rounds[2].messages.length - 1, JSON.stringify(marked));
+    const rows = chat.app.app.usage.records.filter(r => !r.agentOf && !r.forkFor).at(-1).promptRewrites || [];
+    assert.deepEqual(rows.map(r => [r.event, r.removed]), [["media", 1]]);
+  });
+});
+
+// A refused signature in the turn's own work, beside a rewrite never accepted: the archive keeps that work without the
+// reasoning, and the refusal explains it in the next turn as it would have in an accepted request of this one.
+test("a turn whose own round's signature was refused, its image withdrawn, before a request never accepted: the next turn sends what the archive keeps", () => {
+  let step = 0;
+  return wireChat({
+    strict: true,
+    answer(body, n) {
+      step++;
+      if (step === 1) return signed(body, use("r1", "read", { path: "pic.png" }));
+      if (step === 2) return signed(body, use("r2"));
+      if (step === 3) return refusedFor("This model does not support image input.");
+      if (step === 4) return refusedFor("messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.");
+      if (step === 5) return refusedFor("Controlled failure");
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "pic.png"), PNG);
+    assert.equal((await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "look", stream: false } })).status, 502);
+    assert.equal(step, 5);
+    await chat.send("continue");
+    const { changes } = ticks(chat).at(-1).promptChecks[0];
+    assert.deepEqual(changes.map(c => [c.at, c.event]), [["messages.1.content.0", "refusal"], ["messages.2.content.0", "media"]]);
+    // The refusal is no rewrite of Filament's: as in an accepted request, it explains the change and adds no row.
+    const rows = chat.app.app.usage.records.filter(r => !r.agentOf && !r.forkFor).at(-1).promptRewrites || [];
+    assert.deepEqual(rows.map(r => r.event), ["media"]);
+  });
+});
+
+// A message sent again after its turn failed: both tries are the turn's work, kept in order. The second try's fold
+// writes the same opening line the first try's fold did, and that line is the second try's own.
+test("a retyped message whose two tries each folded keeps both folds' lines: the next turn sends the tries as they went", () => {
+  let step = 0;
+  return wireChat({
+    strict: true,
+    answer(body, n) {
+      if (JSON.stringify(body.messages.at(-1)).includes(roundsAsk)) return signed(body, text("<summary>Read the files.</summary>"));
+      step++;
+      if (step === 1 || step === 5) return signed(body, use("a" + step));
+      if (step === 2 || step === 6) return signed(body, use("b" + step));
+      if (step === 3 || step === 7) return refusedFor("prompt is too long: 250000 tokens > 200000 maximum");
+      if (step === 4) return refusedFor("Controlled failure");
+      if (step === 8) return signed(body, use("c" + step));
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "a.txt"), "x".repeat(4000));
+    assert.equal((await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "work", stream: false } })).status, 502);
+    await chat.send("work");
+    assert.equal(step, 9);
+    const [turn] = chat.archive.getTurns(chat.id);
+    assert.equal(turn.meta.retyped?.length, 1);
+    await chat.send("continue");
+  });
+});
+
+// The developer's notes come as the replies end: the turn goes on with each, and its replies say the same words. A try
+// that fails then is gone on with, its work put whole.
+for (const fails of [false, true]) test("a turn whose replies repeat word for word keeps each" + (fails ? ", its failed try gone on with" : "") + ": the next turn sends them as they went", () => {
+  let step = 0;
+  const notes = ["and the docs", "and the tests"];
+  const asked = notes.map(() => gate()), told = notes.map(() => gate());
+  return wireChat({
+    strict: true,
+    async answer() {
+      step++;
+      if (step <= notes.length) {
+        asked[step - 1].open();
+        await told[step - 1].promise;
+      }
+      if (fails && step === 3) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not finish" } } };
+      return reply([text("Done.")]);
+    },
+  }, async chat => {
+    const sent = chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "work", stream: false } });
+    for (const [i, words] of notes.entries()) {
+      await asked[i].promise;
+      const { runs } = await (await chat.app.api("/api/runs?kind=agent-turn")).json();
+      const live = runs.find(x => x.status === "running");
+      assert.equal((await chat.app.api("/api/runs/" + live.id + "/steer", { method: "POST", body: { kind: "note", text: words, from: "harness" } })).status, 200);
+      told[i].open();
+    }
+    assert.equal((await sent).status, fails ? 502 : 200);
+    if (fails) await chat.send("work", { continues: 1 });
+    assert.equal(step, fails ? 4 : 3);
+    const [turn] = chat.archive.getTurns(chat.id);
+    assert.deepEqual([turn.work.length, turn.meta.retyped, turn.meta.failed], [4, undefined, undefined]);
+    await chat.send("continue");
   });
 });

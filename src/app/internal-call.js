@@ -45,6 +45,8 @@ import { mediaWithin, sizeWords } from "./pipeline/dispatch/pdfs.js";
  * @property {WeakRef<object>} [forkSettings]  the configuration that produced the parent request
  * @property {import("./agent/request-history.js").InspectPrompt} [inspectPrompt]
  * @property {(body: any) => void} [onStanding]  the native tick's declarations and system after memory preparation
+ * @property {{ openings: any, before: string | null } | null} [opening]  the turn's opening, where the request is still
+ *   its first: memory places on the turn's message there and records it with the opening, ahead of `before`
  * @property {import("../core/tokens.js").BlockWeights | null} [weights]  a keeper with a name for each of the body's
  *   blocks (tokens.js `everyNamed`): the front door reads the body back as a copy, and weighs each block of it by what
  *   its block weighed (`sentThrough`)
@@ -53,7 +55,7 @@ import { mediaWithin, sizeWords } from "./pipeline/dispatch/pdfs.js";
 /**
  * The destination and block weights of an internal call on its way through the front door.
  * Only a body sent unchanged can share weights. The destination holds even if the body shrank.
- * @type {Map<string, { reservedUpstream?: string | null, forkSettings?: WeakRef<object>, inspectPrompt?: InternalCallArgs["inspectPrompt"], onStanding?: InternalCallArgs["onStanding"], messages: any[], weights: import("../core/tokens.js").BlockWeights | null }>}
+ * @type {Map<string, { reservedUpstream?: string | null, forkSettings?: WeakRef<object>, inspectPrompt?: InternalCallArgs["inspectPrompt"], onStanding?: InternalCallArgs["onStanding"], opening?: InternalCallArgs["opening"], messages: any[], weights: import("../core/tokens.js").BlockWeights | null }>}
  */
 const sending = new Map();
 
@@ -103,7 +105,7 @@ export async function withinFrontDoor(body, most) {
  * @returns {(args: InternalCallArgs) => Promise<InternalCallResult>}
  */
 export function createInternalCall({ config, log, selfBase = () => selfAddress(config().server) }) {
-  return async ({ body, headers = {}, signal = null, onDelta = null, onBytes = null, onCall = null, onQueue = null, onMemory = null, onAsked = null, weights = null, reservedUpstream = null, forkSettings, inspectPrompt, onStanding, onInterrupted }) => {
+  return async ({ body, headers = {}, signal = null, onDelta = null, onBytes = null, onCall = null, onQueue = null, onMemory = null, onAsked = null, weights = null, reservedUpstream = null, forkSettings, inspectPrompt, onStanding, opening = null, onInterrupted }) => {
     const callId = randomUUID();
     /** @type {import("../core/failure.js").FailedOn[]} */
     const failedBefore = [];
@@ -125,7 +127,7 @@ export function createInternalCall({ config, log, selfBase = () => selfAddress(c
       const shared = !within.notes.length && Array.isArray(body?.messages) ? weights : null;
       if (inspectPrompt?.prepare) inspectPrompt.trimmed = !!within.notes.length;
       if (forkSettings && within.notes.length) throw new Error("The fork exceeds the request size limit. Shorten the question or attachments.");
-      if (reservedUpstream || shared || forkSettings || inspectPrompt || onStanding) sending.set(callId, { reservedUpstream, forkSettings, inspectPrompt, onStanding, messages: shared ? body.messages.slice() : [], weights: shared });
+      if (reservedUpstream || shared || forkSettings || inspectPrompt || onStanding) sending.set(callId, { reservedUpstream, forkSettings, inspectPrompt, onStanding, opening, messages: shared ? body.messages.slice() : [], weights: shared });
       const r = await loopbackPost(`${selfBase()}/v1/messages`, {
         headers: {
           "content-type": "application/json",

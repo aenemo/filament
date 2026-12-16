@@ -92,6 +92,7 @@ export async function parseAndAuthenticate(ctx, { config, checkInboundAuth, read
   ctx.forkSettings = sent?.forkSettings;
   ctx.inspectPrompt = sent?.inspectPrompt;
   ctx.onStanding = sent?.onStanding;
+  ctx.opening = sent?.opening ?? null;
   if (ctx.forkSettings && ctx.forkSettings.deref() !== cfg) {
     sendJson(res, 409, errorBody(format, 409, "The conversation's connection changed before the question could be sent."));
     return "replied";

@@ -150,6 +150,26 @@ test("each of Cursor's compactions has an id of its own across a chat's prompts"
   }
 });
 
+// (fails before: yes — a Cursor agent that began without the chat before it, its seed off, said its compaction as one of
+// the whole chat's: Filament's copy would have moved past turns the agent never held)
+test("a Cursor agent that began without the chat before it says its compaction for that; one seeded does not", async () => {
+  const bridge = new CursorSdkBridge(/** @type {any} */ ({ log: () => {}, stateFile: join(dataDir, "sdk-partial.json"), loader: () => import(FAKE) }));
+  try {
+    /** Whether each compaction it says is of a session that holds less than the chat. @param {boolean} seedHistory */
+    const partial = async (seedHistory) => {
+      const up = { id: "csdk", name: "csdk", type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: projDir, seedHistory } };
+      const messages = [{ role: "user", content: "zero" }, { role: "assistant", content: "zero said" }, { role: "user", content: "~compact one" }];
+      /** @type {boolean[]} */
+      const said = [];
+      await bridge.run(/** @type {any} */ ({ upstream: up, modelId: "composer-2.5", format: "anthropic", body: { model: "m", max_tokens: 100, messages }, conversationId: `partial-${seedHistory}`, headers: {}, onEvent: (/** @type {any} */ ev) => void (ev.type === "compaction" && ev.state === "completed" && said.push(ev.partial === true)) }));
+      return said;
+    };
+    assert.deepEqual([await partial(false), await partial(true)], [[true], [false]]);
+  } finally {
+    bridge.shutdown();
+  }
+});
+
 // (fails before: yes — the review of 11-11: a compaction's id stayed on the prompt once it completed, so a second one in
 // the same prompt whose end came with no start said was given the first's, and acp-turn's `compactedAfter` let it go)
 test("a second compaction in one prompt, its start unsaid, has an id of its own", async () => {

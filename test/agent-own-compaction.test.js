@@ -165,6 +165,19 @@ describe("an ACP agent: Claude Code's /compact", () => {
     await until(() => calls().some((c) => c.method === "session/delete" && c.sessionId === fork.sessionId), "the fork deleted: the compaction can no longer be undone");
   });
 
+  // (fails before: yes — a session that began without the chat before it, its seed off, was said to hold the whole
+  // chat: its compaction would have moved Filament's copy past turns it never held)
+  test("a session that began without the chat before it says so of its compaction: it holds less than the chat", async () => {
+    const plain = upstream("owed");
+    const up = { ...plain, acp: { ...plain.acp, seedHistory: false } };
+    const where = { upstream: up, conversationId: "owed", base: 0 };
+    const messages = [{ role: "user", content: "zero" }, { role: "assistant", content: "zero said" }, { role: "user", content: "one" }];
+    const one = await said(bridge, { upstream: up, modelId: "fake-a", conversationId: "owed", format: "anthropic", body: { model: "m", max_tokens: 100, messages }, headers: { [COMPACTION_HEADER]: "0" } });
+    await until(() => bridge.commandsOf(up.id, one.sessionId).length, "the agent's commands");
+    const facts = await bridge.compactOwn({ ...where, keep: "", fork: true, record: () => 8 });
+    assert.equal(facts.owes, true);
+  });
+
   test("the summary it kept comes with its end, as ACP's compaction updates say it (claude-agent-acp 0.87, AC5-7)", async () => {
     const up = upstream("kept", { FAKE_ACP_COMPACT_CHUNKS: "1" });
     await opened(up);
@@ -906,8 +919,9 @@ describe("through the app", () => {
   });
 
   // (fails before: yes — the review of the first round: the copy a fresh session started from was never weighed, so one
-  // that kept every turn, the agent having handed no summary over, went out past the line)
-  test("at the line, an own compaction that leaves the session past it and hands no summary over: Filament makes room on its copy, and the fresh session starts from that", async () => {
+  // that kept every turn, the agent having handed no summary over, went out past the line; then the lead's X12 A: Filament
+  // made room on a copy that kept the turns the agent had compacted)
+  test("at the line, an own compaction that leaves the session past it and hands no summary over: the fresh session starts from Filament's copy, which starts after the turns it compacted, with no summary to write", async () => {
     const id = await open("ownbare/fake-a", { agent: "own", thresholdPercent: 20 });
     const known = new Set(calls("ownbare").map((c) => c.sessionId));
     const long = Array.from({ length: 30_000 }, (_, i) => `word${i}`).join(" ");
@@ -915,16 +929,15 @@ describe("through the app", () => {
     await say(id, "two ~holds 180000");
     const { rec } = await say(id, "three");
     const said = composed(rec);
-    assert.equal(said.length, 3, said.join("\n"));
-    assert.match(said[0], /^compose: compaction: turns 1–2 compacted at the compaction line by the agent itself \(ownbare\/fake-a\), in its own session — 180,000 → 175,000 tokens; it handed no summary over/, said[0]);
-    assert.match(said[1], /^compose: compaction: .* by m-1/, said[1]);
-    assert.equal(said[2], "compose: agent: the agent's context holds 180,000 of its 200,000-token window, past the 40,000-token compaction line — the agent's own compaction (context.compaction.agent: own); its own compaction left it holding 175,000 tokens, past the line still, so that session is let go and this turn starts a fresh agent session from Filament's copy, which was past the line too, so Filament made room on it first");
-    assert.deepEqual(rows(id).map((/** @type {any} */ c) => c.method), ["own", "summary"]);
+    assert.equal(said.length, 2, said.join("\n"));
+    assert.equal(said[0], "compose: compaction: turns 1–2 compacted at the compaction line by the agent itself (ownbare/fake-a), in its own session — 180,000 → 175,000 tokens; it handed no summary over: Filament's copy starts after turn 2 all the same, the turns before it in the archive");
+    assert.equal(said[1], "compose: agent: the agent's context holds 180,000 of its 200,000-token window, past the 40,000-token compaction line — the agent's own compaction (context.compaction.agent: own); its own compaction left it holding 175,000 tokens, past the line still, so that session is let go and this turn starts a fresh agent session from Filament's copy");
+    assert.deepEqual(rows(id).map((/** @type {any} */ c) => [c.method, c.detail.pointer]), [["own", true]]);
     const made = calls("ownbare").filter((c) => c.method === "session/new" && !known.has(c.sessionId)).map((c) => c.sessionId);
     assert.equal(made.length, 2, "the session it compacted, then a fresh one");
     const seed = String(prompts("ownbare").at(-1)?.text);
     assert.equal(prompts("ownbare").at(-1)?.sessionId, made[1]);
-    assert.ok(seed.includes(SUMMARY) && !seed.includes("word29999"), seed.slice(0, 400));
+    assert.ok(seed.includes("[ownbare compacted its own context and handed Filament no summary: turns 1–2 are not in this copy. Carry on from where the conversation stands.]") && !seed.includes("word29999"), seed.slice(0, 400));
     await until(() => calls("ownbare").some((c) => c.method === "session/close" && c.sessionId === made[0]), "the compacted session let go");
   });
 
@@ -1098,7 +1111,8 @@ describe("through the app", () => {
   /** A first message long enough that a summary of its turn makes the copy smaller (a summary is guessed at 1,000 tokens or more). */
   const LONG_ONE = `one ${"word ".repeat(1500)}`.trim();
 
-  test("Compact now on Codex asks only Codex, keeps the turns and supports Undo without a background job", async () => {
+  // (fails before: yes — the lead's X12 A2: the row kept no text, and the copy kept every turn)
+  test("Compact now on Codex asks only Codex: the copy starts after the turns it compacted, a pointer in the summary's place, with Undo and no background job", async () => {
     for (const first of ["one", LONG_ONE]) {
       const id = await open("cx/gpt-6-astra");
       await say(id, first);
@@ -1107,7 +1121,8 @@ describe("through the app", () => {
       const res = await compact(id, { way: "own" });
       const done = await res.json();
       assert.equal(res.status, 200, JSON.stringify(done));
-      assert.match(done.note, /^compaction: turns 1–2 compacted on request by the agent itself .*so Filament's copy keeps the turns as they were/);
+      assert.match(done.note, /^compaction: turns 1–2 compacted on request by the agent itself .*; it handed no summary over: Filament's copy starts after turn 2 all the same, the turns before it in the archive/);
+      assert.deepEqual(rows(id).map((/** @type {any} */ r) => [r.method, r.detail.pointer]), [["own", true]]);
       assert.doesNotMatch(done.note, /in the background|no summary is written for the copy yet/);
       assert.deepEqual((await json("/api/sessions/holders")).compacting, []);
       const marks = (await json(`${at(id)}/transcript`)).boundaries.filter((b) => b.type === "compaction").map((b) => [b.method, b.afterTurn, b.undoable]);

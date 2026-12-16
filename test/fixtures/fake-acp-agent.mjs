@@ -3806,6 +3806,13 @@ async function handle(m) {
       ];
       return reply({ stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 20, cachedReadTokens: 1000, cachedWriteTokens: 0, totalTokens: 1120 }, _meta: { quota: { model_usage } } });
     }
+    // `~fell`: what its context holds falls from 60,000 to 10,000 tokens in the turn with no compaction said, as Gemini
+    // CLI compresses its history (acp/updates.js takes it as one, inferred).
+    if (/~fell\b/i.test(text)) {
+      notify(sessionId, { sessionUpdate: "usage_update", used: 60000, size: 200000 });
+      notify(sessionId, { sessionUpdate: "usage_update", used: 10000, size: 200000 });
+      return reply({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 20, cachedReadTokens: 9990, cachedWriteTokens: 0, totalTokens: 10020 } });
+    }
     // `~holds <n>`: the context holds n tokens of its 200,000-token window as the turn ends, as Claude's adapter counts
     // it (`usage_update`): an agent's line and the resume question (AC5-3).
     const holds = /~holds (\d+)/i.exec(text);

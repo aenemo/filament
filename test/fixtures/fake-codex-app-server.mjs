@@ -22,6 +22,7 @@
 //   ~fail-unsaid     the same, its end leaving the error to the notification before it
 //   ~fail-spent      the same after a model call — its words, its usage — as a turn whose next call hits the limit
 //   ~fail-tool       the same after a completed command, with no answer text
+//   ~fail-compact    the same after Codex compacted its context at the turn's start, with nothing else done
 //   ~fail-read       the same after a file read with a confirmed result
 //   ~fail-ps         the same after a PowerShell file read
 //   ~fail-bash       the same after a Bash file read
@@ -46,7 +47,8 @@
 //   ~mcp-approve     an MCP server's tool, Codex asking first as it does: the item started, then a form that asks
 //                    nothing with the approval in its `_meta`; the tool runs on an accept, else fails as Codex says
 //   ~compact         Codex compacts its context; with ~afterwords, after its first words, as between two model calls;
-//                    with ~twice, twice in a row
+//                    with ~twice, twice in a row; with ~aftercall, a command before each compaction (`cmd_c1`, `cmd_c2`)
+//                    and one after the last (`cmd_after`)
 //   ~rename          Codex names the thread
 //   ~limits          an update of the plan's windows, then words
 //   ~account-change  another account signs in (account/updated); words once Filament has read its windows
@@ -59,7 +61,8 @@
 //   ~steer           words, then nothing until the person's words come in (turn/steer), said back as `heard:<words>`;
 //                    the turn ends after them unless they say ~again; a command each time the test ticks
 //                    (FAKE_CODEX_TICK_DIR); with ~mcpcall <tool> <json>, a call of Filament's tool first (as
-//                    ~mcpcall's below); with ~compactfirst, Codex compacts its context before its words; with
+//                    ~mcpcall's below); with ~compactfirst, Codex compacts its context before its words (with
+//                    ~aftercall, after a command of its own, `cmd_s1`); with
 //                    ~twoedits (~threeedits), it changes two files (three) after them; with ~threefails, `npm test` fails three times in a
 //                    row after them — with ~editbetween, a patch of a.txt, then of b.txt, between the runs
 //                    — with ~threefolders, it fails once in each of three folders; with ~onerun, it runs once and passes;
@@ -472,6 +475,13 @@ const heardBy = (threadId, text) => {
  * @param {(input: any) => Promise<unknown>} run
  * @returns {Promise<{ refused?: string, result?: string, context?: string }>}
  */
+/** A command that echoes `out`, as one of the turn's calls. @param {string} threadId @param {string} turnId @param {string} id @param {string} out */
+const echoed = (threadId, turnId, id, out) =>
+  called(threadId, turnId, { id, tool: "Bash", input: { command: `echo ${out}` } }, async () => {
+    whole(threadId, turnId, { type: "commandExecution", id, command: `echo ${out}`, cwd: ".", status: "completed", commandActions: [{ type: "unknown", command: `echo ${out}` }], aggregatedOutput: `${out}\n`, exitCode: 0, durationMs: 2 });
+    return `${out}\n`;
+  });
+
 async function called(threadId, turnId, { id, tool, input }, run, o = {}) {
   calling.set(threadId, (calling.get(threadId) || 0) + 1);
   try {
@@ -1087,7 +1097,11 @@ async function play(threadId, turnId, text) {
     await say(threadId, turnId, `the sub-agent's decision: ${JSON.stringify(decision)}`);
     return end(threadId, turnId, "completed");
   }
-  if (script === "fail" || script === "fail-unsaid" || script === "fail-spent" || script === "fail-calls" || script === "fail-tool" || script === "fail-open" || script === "fail-edit" || script === "fail-read" || script === "fail-effect" || script === "fail-ps" || script === "fail-bash") {
+  if (script === "fail" || script === "fail-unsaid" || script === "fail-spent" || script === "fail-calls" || script === "fail-tool" || script === "fail-open" || script === "fail-edit" || script === "fail-read" || script === "fail-effect" || script === "fail-ps" || script === "fail-bash" || script === "fail-compact") {
+    if (script === "fail-compact") {
+      whole(threadId, turnId, { type: "contextCompaction", id: "cmp_f" });
+      notify("thread/compacted", { threadId, turnId });
+    }
     if (["fail-read", "fail-effect", "fail-ps", "fail-bash"].includes(script)) {
       const cmd = script === "fail-ps" ? "powershell.exe -Command 'Get-Content notes.txt'" :
         script === "fail-bash" ? "/bin/bash -lc 'cat notes.txt'" :
@@ -1136,8 +1150,10 @@ async function play(threadId, turnId, text) {
     }
     // `~mcpcall <tool> <json>`: its first step a call of one of Filament's tools (`mcpCall`), before the rest.
     if (/~mcpcall\b/.test(text)) await mcpCall(threadId, turnId, text);
-    // `~compactfirst`: Codex compacts its context before its words, as it does before a model call.
+    // `~compactfirst`: Codex compacts its context before its words, as it does before a model call; with `~aftercall`,
+    // after a command of its own (`cmd_s1`).
     if (/~compactfirst\b/.test(text)) {
+      if (/~aftercall\b/.test(text)) await echoed(threadId, turnId, "cmd_s1", "before");
       whole(threadId, turnId, { type: "contextCompaction", id: "cmp_s" });
       notify("thread/compacted", { threadId, turnId });
     }
@@ -1287,11 +1303,14 @@ async function play(threadId, turnId, text) {
   }
   if (script === "compact") {
     if (/~afterwords\b/.test(text)) await say(threadId, turnId, "Working on it…");
-    for (const id of /~twice\b/.test(text) ? ["cmp_1", "cmp_2"] : ["cmp_1"]) {
+    const calls = /~aftercall\b/.test(text);
+    for (const [k, id] of (/~twice\b/.test(text) ? ["cmp_1", "cmp_2"] : ["cmp_1"]).entries()) {
+      if (calls) await echoed(threadId, turnId, `cmd_c${k + 1}`, `before ${k + 1}`);
       await hook(threadId, turnId, "PreCompact", { trigger: "auto" });
       whole(threadId, turnId, { type: "contextCompaction", id });
       notify("thread/compacted", { threadId, turnId });
     }
+    if (calls) await echoed(threadId, turnId, "cmd_after", "after");
     await say(threadId, turnId, "Compacted.");
     return end(threadId, turnId, "completed");
   }

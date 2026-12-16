@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { Archive } from "../src/services/memory/archive.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
+import { additionsTo } from "../src/app/agent/openings.js";
 import { mergeRules, parseModelSuffix, shapeAnthropic } from "../src/core/shaping.js";
 
 const sample = (signature = "private signature") => ({
@@ -260,6 +261,51 @@ test("an unexplained change after eight known edits still has an address even wi
   assert.deepEqual(report && [report.event, report.changed, report.removed], ["unexplained", "messages.8.content.0", 0]);
 });
 
+// A chat turn's rewrite no request accepted: the next turn composes again from the archive all up to the turn's message,
+// so what is kept is the rewrite of the turn's own work, and only the window's owner keeps it.
+for (const alongside of [false, true])
+test("a turn's rewrite never accepted is kept for its own work" + (alongside ? ", never by a request beside the window's turn" : ""), () => {
+  /** @type {any[]} */
+  const saved = [];
+  const archive = { newestCompactionId: () => 0, lastPrompt: () => saved.at(-1), keepPrompt: (_chain, _window, p) => { saved.push(structuredClone(p)); } };
+  const body = sample();
+  body.messages.push(...sample("own").messages.slice(1));
+  // With no accepted request to build on, there is nothing to keep it with.
+  const first = requestHistory({ archive, chain: "c", parent: {}, alongside });
+  first.omit(structuredClone(body.messages), 0, "destination");
+  first.finish(2);
+  assert.equal(saved.length, 0);
+  send(requestHistory({ archive, chain: "c", parent: {} }), "one", body);
+  const turn = requestHistory({ archive, chain: "c", parent: {}, alongside });
+  assert.equal(turn.omit(body.messages, 0, "destination"), 2);
+  turn.finish(2);
+  assert.equal(saved.length, alongside ? 1 : 2);
+  if (alongside) return;
+  const { rewriteFrom, removed, retired, rewrites } = saved[1].workerChanges;
+  assert.deepEqual([rewriteFrom, removed.map(([i]) => i), retired], [3, [3], [[3, "destination"]]]);
+  assert.deepEqual(rewrites.map(([, row]) => [row.event, row.removed, row.from]), [["destination", 1, 3]]);
+});
+
+test("a turn's row counts every key one event removed, from its lowest message, whatever order it removed them in", () => {
+  /** @type {any[]} */
+  const saved = [];
+  const archive = { newestCompactionId: () => 0, lastPrompt: () => saved.at(-1), keepPrompt: (_chain, _window, p) => { saved.push(structuredClone(p)); } };
+  const thought = (/** @type {string[]} */ ...signatures) => ({ role: "assistant", content: [...signatures.map(signature => ({ type: "thinking", signature })), { type: "text", text: "done" }] });
+  const result = { role: "user", content: [{ type: "tool_result", content: "private result" }] };
+  const body = /** @type {{ messages: any[] }} */ (sample());
+  body.messages.push(thought("a", "b"), result, thought("c", "d", "e"), result);
+  send(requestHistory({ archive, chain: "c", parent: {} }), "one", body);
+  const turn = requestHistory({ archive, chain: "c", parent: {} });
+  assert.equal(turn.omit(body.messages, 5, "destination"), 3);
+  assert.equal(turn.omit(body.messages, 3, "destination"), 2);
+  body.messages.push(thought("f"), result);
+  assert.equal(turn.omit(body.messages, 7, "destination"), 1);
+  turn.finish(2);
+  const { rewriteFrom, removed, rewrites } = saved[1].workerChanges;
+  assert.deepEqual([rewriteFrom, removed.map(([i, { keys }]) => [i, keys.length])], [3, [[5, 3], [3, 2], [7, 1]]]);
+  assert.deepEqual(rewrites.map(([, row]) => [row.event, row.removed, row.from]), [["destination", 6, 3]]);
+});
+
 function storedHistory() {
   let saved;
   const archive = {
@@ -419,7 +465,7 @@ for (const event of ["media", "cleared", "rounds"]) test("a worker keeps " + eve
   body.messages[2].content[0].content = "replacement";
   if (event !== "rounds") first.edited(2, event);
   first.omit(body.messages, 2, event);
-  first.finishWorker();
+  first.finish();
   assert.equal(saved.id, "one");
   assert.doesNotMatch(JSON.stringify(saved), /private|replacement/);
   for (const accept of [false, true]) {
@@ -429,7 +475,7 @@ for (const event of ["media", "cleared", "rounds"]) test("a worker keeps " + eve
     assert.deepEqual(check.changes.map(c => [c.at, c.event]), [["messages.2.content.0", event], ["messages.3.content.0", event]]);
     assert.equal(check.unexplained, 0);
     if (accept) assert.deepEqual(next.accepted("two"), [{ event, from: 2, removed: 1, changed: "messages.2" }]);
-    next.finishWorker();
+    next.finish();
   }
   assert.equal(saved.id, "two");
   assert.equal(send(resume(), "three", sample()).changes[0].event, undefined);
@@ -445,7 +491,7 @@ for (const signed of [false, true]) test("worker compaction survives stopping be
   const summary = { ...body, messages: [{ role: "user", content: "summary" }] };
   const count = signed ? first.beforeSummary(body.messages, 0) : undefined;
   first.omit(summary.messages, 0, "compaction", count);
-  first.finishWorker();
+  first.finish();
   const next = resume();
   const check = send(next, "after", summary, { accept: false });
   assert.equal(check.previous, "before");
@@ -797,4 +843,42 @@ for (const wire of ["openai", "responses"]) test(wire + " counts no omitted reas
   const later = sample();
   open().sending(later);
   assert.equal(hasThinking(later.messages[1]), false, "returning to signed history must not revive an invalid signature");
+});
+
+test("only memory's text additions to the newest message are taken; any other difference is unkept", () => {
+  const own = { role: "user", content: [{ type: "tool_result", tool_use_id: "a", content: "x" }, { type: "text", text: "said" }] };
+  const block = { type: "text", text: "<filament-memory kind=\"repo\">r</filament-memory>" };
+  assert.equal(additionsTo(own, structuredClone(own)), null);
+  // Ahead of a block the message holds: matched by what each block is, not where it stands.
+  assert.deepEqual(additionsTo(own, { ...own, content: [own.content[0], block, own.content[1]] }), { content: [own.content[0], block, own.content[1]] });
+  assert.deepEqual(additionsTo({ role: "user", content: "words" }, { role: "user", content: "words\n\n" + block.text }), { content: "words\n\n" + block.text });
+  const said = { role: "user", content: "words\n\nsaid" };
+  assert.deepEqual(additionsTo(said, { role: "user", content: "words\n\n" + block.text + "\n\nsaid" }), { content: "words\n\n" + block.text + "\n\nsaid" });
+  const unkept = [
+    { ...own, content: [own.content[0], { type: "text", text: "changed" }] },
+    { ...own, content: [own.content[1], own.content[0]] },
+    { ...own, content: [...own.content, { type: "image", source: {} }] },
+    { ...own, content: null },
+    { ...own, role: "assistant" },
+    { ...own, name: "other" },
+  ];
+  for (const sent of unkept) assert.deepEqual(additionsTo(own, sent), { unkept: true });
+  for (const content of ["other words", "words said", "said\n\nwords", [{ type: "text", text: "words\n\nsaid" }]])
+    assert.deepEqual(additionsTo(said, { role: "user", content }), { unkept: true });
+});
+
+// Named where it went out: a translated wire puts the system message ahead of the conversation.
+for (const [wire, at] of [["anthropic", "messages.2"], ["openai", "messages.3"], ["responses", "input.3"]])
+test(wire + ": a message that went out with what its keeper does not hold is unexplained on that request", () => {
+  const watch = requestHistory({ parent: {} });
+  const draft = sample();
+  const key = wire === "responses" ? "input" : "messages";
+  const body = wire === "anthropic" ? draft : { [key]: [{ role: "system", content: "rules" }, { role: "user", content: "start" }, { role: "assistant", content: "call" }, { role: "user", content: "result" }] };
+  const row = /** @type {any} */ ({ id: "after", upstream: "local", upstreamModel: "test" });
+  const inspect = watch.sending(draft);
+  inspect.unkept?.(2);
+  inspect(row, body, wire, JSON.stringify(body), wire === "anthropic" ? undefined : [1, 2, 3]);
+  assert.deepEqual(row.promptChecks[0].changes, [{ at }]);
+  assert.equal(row.promptChecks[0].unexplained, 1);
+  assert.deepEqual(watch.accepted("after").map(r => [r.event, r.changed]), [["unexplained", at]]);
 });

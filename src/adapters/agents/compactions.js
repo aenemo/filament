@@ -154,8 +154,22 @@ export function seenOf(headers) {
 /**
  * Whether a session holds less than the whole chat: its seed or the turns another engine answered still wait for its
  * next prompt (`fresh`, `heard`: its own command went as typed, the bug report's L20), or it was never told some
- * (`partial`: catch-up is off, or it was a session from elsewhere taken into a chat that had turns). The summary such
- * a session writes as it compacts its own context stands for less than the chat, so Filament's copy does not follow it.
+ * (`partial`: catch-up is off; it began without the chat before it, its seed off or that chat too long for the agent to
+ * take in; or it was a session from elsewhere taken into a chat that had turns). The summary such a session writes as
+ * it compacts its own context stands for less than the chat, so Filament's copy does not follow it.
  * @param {{ fresh?: boolean, heard?: number[], partial?: boolean } | null | undefined} conv
  */
 export const owes = (conv) => !!(conv?.partial || conv?.fresh || conv?.heard?.length);
+
+/**
+ * Whether an agent's mark of an own compaction that handed no summary over, written before Filament's copy followed one
+ * (a turn's `meta.ownCompaction` that names no cut), is sure to be of a compaction the agent said, in a session that
+ * held the whole chat (sessions/agent-copy.js `adoptOwnMark`): Codex's app-server says each one, and a thread it runs is
+ * told every turn of the chat while its seed and its catch-up are on — save one that went on without the chat before it,
+ * too long for Codex to take in after Filament could not make room for it (turn-bridge.js `retrySeed`), which no record
+ * of that time shows: the turns it left are recall's. An ACP agent's bridge also takes a fall in what the agent holds
+ * for one it never said (acp/updates.js), and an ACP or a Cursor session can hold less than the chat (`owes`) with
+ * nothing on the record of that time to say so.
+ * @param {{ type?: string, acp?: { catchUp?: boolean, seedHistory?: boolean } } | null | undefined} upstream  its config
+ */
+export const marksSure = (upstream) => upstream?.type === "codex" && upstream.acp?.catchUp !== false && upstream.acp?.seedHistory !== false;

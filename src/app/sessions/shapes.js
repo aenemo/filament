@@ -15,6 +15,7 @@ import { estimateTokens } from "../../core/tokens.js";
 import { callsMade } from "../../core/messages.js";
 import { kindOfName, pathsWritten } from "../../core/tool-vocab.js";
 import { SHAPE_RANK } from "../../services/session-settings.js";
+import { refusedAfterWork, refusedOn } from "../../core/turn-facts.js";
 
 export { VIEW_VERSION };
 /** The shapes a turn renders at. `rounds` only an older fold's mark gives (its `cutAfter`): no form plans it. */
@@ -60,12 +61,8 @@ export const cutOffBefore = (t, bootAt) => !t.final && Number(t.meta?.running) <
  */
 export const failedLine = (failed) => `${failed.text ? `${failed.text}\n\n` : ""}[this turn failed: ${failed.cause}]`;
 
-/**
- * Whether the model's provider refused a turn: its newest request ended with the stop reason `refusal` (a safety
- * filter's verdict, Claude's `refusal`, OpenAI's `content_filter`), as the turn's facts keep it.
- * @param {TurnBody} t
- */
-export const refusedTurn = (t) => t.meta?.facts?.stopReason === "refusal";
+/** Whether the model's provider refused a turn (core/turn-facts.js `refusedOn`). @param {TurnBody} t */
+export const refusedTurn = (t) => refusedOn(t.meta);
 
 /** What a refused turn's message is in the history (`modelTurnsOf`): Filament's words, never the person's. */
 export const REFUSED_USER = "(Filament: this turn's message is left out: the model's provider refused the turn.)";
@@ -130,7 +127,7 @@ export function modelTurnsOf(bodies, bootAt) {
     t.meta?.command || t.meta?.rewound
       ? []
       : refusedTurn(t)
-        ? t.work?.length
+        ? refusedAfterWork(t.meta, t.work?.length ?? 0)
           ? [lazyOver(t, { user: { role: "user", content: REFUSED_USER }, work: [], final: { role: "assistant", content: refusedLine(t.work) }, summary: null, meta: { ...t.meta, refused: true } })]
           : []
       : (t.finished ?? !!t.final)

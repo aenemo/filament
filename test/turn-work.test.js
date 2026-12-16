@@ -68,9 +68,46 @@ describe("a turn's work counted as a page heads it", () => {
     a.addWork(turnId, []);
     assert.deepEqual(tally(), { legs: 2, calls: 3 });
     a.setWork(turnId, [...LOOP.slice(2), ...LOOP.slice(2)]);
-    assert.deepEqual([tally(), a.getTurn(turnId).work.length], [{ legs: 1, calls: 1 }, 2], "replaced: counted from what is kept, each message once");
+    assert.deepEqual([tally(), a.getTurn(turnId).work.length], [{ legs: 2, calls: 2 }, 4], "replaced: counted from what is kept, whole");
     a.setWork(turnId, []);
     assert.deepEqual(tally(), { legs: 0, calls: 0 });
+  });
+
+  // (fails before: yes — a hash the turn held anywhere was dropped: a reply said again after a note, and a retyped
+  // try's line the first try wrote too, went missing from the history the next request sends)
+  test("the work keeps every message in order: a leg sent again adds what follows it, a message said again is its own", () => {
+    const a = open();
+    const chain = a.chainForKey("k:order", { cwd: "C:\\x" });
+    const { turnId } = a.beginTurn(chain.id, { requestId: "r1", model: "m", upstream: "u", userMessage: user("fix it") });
+    const hashes = (/** @type {any[]} */ list) => list.map((m) => a.putMessage(m.role, m).hash);
+    const done = says(text("Done.")), note = user("and the docs"), more = user("and the tests");
+    const loop = [...LOOP, done, note, done, more];
+    assert.deepEqual(a.addWork(turnId, loop.slice(0, 5)), hashes(loop.slice(0, 5)));
+    assert.deepEqual(a.addWork(turnId, loop), hashes(loop), "the leg sent again from its start adds what follows it, the reply said again kept");
+    assert.deepEqual(a.addWork(turnId, loop.slice(4)), hashes(loop), "from its middle to its end: nothing");
+    assert.deepEqual(a.addWork(turnId, loop.slice(0, 3)), hashes(loop), "its head: nothing");
+    const next = [says(text("Next."), use("d", "read")), result("d", "DDD")];
+    assert.deepEqual(a.addWork(turnId, [...loop.slice(6), ...next]), hashes([...loop, ...next]), "its end, then more");
+    assert.deepEqual(a.addWork(turnId, [done]), hashes([...loop, ...next, done]), "said again after other work");
+    const held = a.getTurn(turnId).work.length;
+    a.mergeTurnMeta(turnId, { retyped: [{ after: held }] });
+    const again = [done, note];
+    assert.deepEqual(a.addWork(turnId, again).slice(held), hashes(again), "a try of the same words sent again holds its own");
+    assert.deepEqual(a.addWork(turnId, again).slice(held), hashes(again), "and only its own is sent again");
+    assert.deepEqual(a.getTurn(turnId).meta.tally, { legs: 3, calls: 4 });
+  });
+
+  // (fails before: yes — the lead's of 12-17: an import's read handed the work whole and the archive guessed what of it
+  // was sent again; the import says where its messages go, as its source's ids tell it)
+  test("an import's messages follow the work it says they follow, all of them; work that changed since its read refuses them", () => {
+    const a = open();
+    const chain = a.chainForKey("k:after", { cwd: "C:\\x" });
+    const { turnId } = a.beginTurn(chain.id, { requestId: "r1", model: "m", upstream: "u", userMessage: user("fix it") });
+    const hashes = (/** @type {any[]} */ list) => list.map((m) => a.putMessage(m.role, m).hash);
+    assert.deepEqual(a.addWork(turnId, LOOP.slice(0, 2), { after: 0 }), hashes(LOOP.slice(0, 2)));
+    assert.deepEqual(a.addWork(turnId, LOOP.slice(0, 2), { after: 2 }), hashes([...LOOP.slice(0, 2), ...LOOP.slice(0, 2)]), "said again in the file: kept again");
+    assert.throws(() => a.addWork(turnId, LOOP.slice(2), { after: 2 }), /holds 4 messages, not the 2/, "the work changed since the import read it");
+    assert.deepEqual(a.getTurn(turnId).meta.tally, tallyOfWork([...LOOP.slice(0, 2), ...LOOP.slice(0, 2)]));
   });
 
   // (fails before: yes — a turn's body opened every message of its work to say how many there were)

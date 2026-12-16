@@ -46,7 +46,7 @@ import { COMPACTION_PROMPT_RE } from "../trim.js";
 import { localDay } from "../daily-usage.js";
 import { METRIC_DAYS, METRIC_DAYS_MAX, memoryMetrics } from "./metrics.js";
 import { normWords, segmentsOf, segmentCounts, shortestWord } from "./words.js";
-import { withoutMarks } from "../../core/effort-marks.js";
+import { isEffortMark, withoutMarks } from "../../core/effort-marks.js";
 
 export const MEMORY_TAG = "filament-memory";
 /** @param {string} t */
@@ -904,9 +904,10 @@ export function applyUserBlock(body, index, text, kind = "turn", before = null) 
   }
   if (Array.isArray(m.content)) {
     if (m.content.some((x) => x?.type === "text" && (x.text || "").includes(b))) return false;
-    const at = before ? m.content.findIndex((x) => x?.type === "text" && x.text === before) : -1;
-    if (at >= 0) m.content.splice(at, 0, { type: "text", text: b });
-    else m.content.push({ type: "text", text: b });
+    let at = before ? m.content.findIndex((x) => x?.type === "text" && x.text === before) : -1;
+    // An effort mark is its message's last block (core/effort-marks.js): a block goes ahead of it.
+    if (at < 0) for (at = m.content.length; at > 0 && isEffortMark(m.content[at - 1]); ) at--;
+    m.content.splice(at, 0, { type: "text", text: b });
     return true;
   }
   if (m.content == null) {
@@ -3123,7 +3124,7 @@ export class MemoryBrain {
      * @param {string} h @param {"own" | "standing" | "tool"} placing
      */
     const laterBlock = (h, placing) => {
-      if (managed) return openings?.before(order[placing]) ?? null;
+      if (managed) return openings?.before(order[placing]) ?? sit.openingBefore ?? null;
       const nth = nthHere(h, newestMsg ? "turn" : "tool");
       const later = [standingSlot(h, nth), toolSlot(h, nth), loadSlot(h, nth)];
       for (const key of later.slice(placing === "own" ? 0 : placing === "standing" ? 1 : 2)) {

@@ -5,6 +5,7 @@ import { pastEffort } from "../../core/effort-marks.js";
 import { matchingPricingRows } from "../../core/pricing.js";
 import { bareModel, strippedFields } from "../../core/shaping.js";
 import { mediaIn } from "../../core/media.js";
+import { refusedOn } from "../../core/turn-facts.js";
 import { bindingRefusal, boundThought, restoreOmissions, unbindAt, unbindThinking } from "./bindings.js";
 
 export const REWRITE_EVENTS = Object.freeze(["settings", "fork settings", "update", "upgrade", "destination", "remote access", "prefix missing", "history missing", "worker",
@@ -437,7 +438,8 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
  *   protect?: (body: any, json: string, effortAfter?: number[], canReplan?: boolean) => any,
  *   cacheBefore?: number, previousTurn?: number,
  *   expanded?: (indexOf: (at: number) => number, messages: any[]) => void,
- *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean, plan?: { rules: any, caps?: any, upstream?: any }) => any
+ *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean, plan?: { rules: any, caps?: any, upstream?: any }) => any,
+ *   unkept?: (at: number) => void
  * }} InspectPrompt */
 
 /** @typedef {{ previous?: any, expected: boolean | undefined, keep: (accepted: any) => void,
@@ -474,7 +476,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
     if (!previous && ((thread ? thread.expected : expected) || parent.promptCheckFailed)) prefixEvent = "history missing";
     else if (!previous && thread && thread.expected === undefined) prefixEvent = "upgrade";
   }
-  const work = thread && (previous?.workerChanges || thread.pending);
+  const work = previous?.workerChanges || thread?.pending;
   let foldedFrom = work?.foldedFrom ?? Infinity;
   let rewriteFrom = work?.rewriteFrom ?? Infinity;
   const removed = new Map(work?.removed);
@@ -524,15 +526,40 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       }
       return n;
     },
-    // A stopped worker keeps the edited conversation. Only an accepted request consumes its changes.
-    finishWorker() {
-      if (!thread || !Number.isFinite(rewriteFrom)) return;
-      const workerChanges = {
-        rewriteFrom, ...(Number.isFinite(foldedFrom) && { foldedFrom }),
-        removed: [...removed], retired: [...retired], edits: [...edits], rewrites: [...rewrites],
-      };
-      if (previous) thread.keep({ ...previous, workerChanges });
-      else thread.defer?.(workerChanges);
+    /**
+     * A worker or a chat's turn that ends keeps the conversation it edited. Only an accepted request consumes its changes,
+     * and only the window's owner advances its history. A chat's next turn composes again from the archive all up to its
+     * message and finds again what changed there: the turn keeps what it rewrote in its own work, after its message,
+     * which the archive keeps as the loop left it, its rows counted from that.
+     * @param {number} [turnUser]  a chat turn's message
+     */
+    finish(turnUser) {
+      if (!Number.isFinite(rewriteFrom) || (!thread && (alongside || !previous))) return;
+      if (thread) {
+        const workerChanges = { rewriteFrom, ...(Number.isFinite(foldedFrom) && { foldedFrom }), removed: [...removed], retired: [...retired], edits: [...edits], rewrites: [...rewrites] };
+        if (previous) thread.keep({ ...previous, workerChanges });
+        else thread.defer?.(workerChanges);
+        return;
+      }
+      const own = (/** @type {[number, any]} */ [i]) => i > (turnUser ?? Infinity);
+      const kept = { removed: [...removed].filter(own), retired: [...retired].filter(own), edits: [...edits].filter(own) };
+      /** @type {Map<string, { event: string, removed: number, from: number }>} */
+      const rows = new Map();
+      for (const [i, { keys }] of kept.removed) {
+        const event = retired.get(i);
+        if (!event || event === "refusal") continue;
+        const row = rows.get(event) || { event, removed: 0, from: i };
+        row.from = Math.min(row.from, i);
+        row.removed += keys.length;
+        rows.set(event, row);
+      }
+      const from = Math.min(...[kept.removed, kept.retired, kept.edits].flatMap(m => m.map(([i]) => i)), foldedFrom);
+      if (!Number.isFinite(from)) return;
+      try {
+        archive.keepPrompt(chain, window, { ...previous, workerChanges: { rewriteFrom: from, ...(Number.isFinite(foldedFrom) && { foldedFrom }), ...kept, rewrites: [...rows] } });
+      } catch {
+        missed();
+      }
     },
     edited(at, event) {
       edits.set(at, event);
@@ -608,6 +635,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       let checked = null;
       /** @type {Change | undefined} */
       let insertion;
+      /** Messages that went out with what the loop could not keep on them. @type {number[]} */
+      const unkept = [];
       /** @type {InspectPrompt} */
       const inspect = (rec, body, wire, json, translated) => {
         const sentIndex = translated ? i => translated[expanded(i)] ?? expanded(i) : anthropicIndex;
@@ -634,12 +663,13 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           if (insertion) changes.push(insertion);
           // A decline after a successful tool round replaces that turn's work with a notice on the next send.
           if (prior?.turn && prior.turn !== scope?.turn && changes.some(c => !c.event) &&
-              archive.turnMeta?.(prior.turn)?.facts?.stopReason === "refusal") {
+              refusedOn(archive.turnMeta?.(prior.turn))) {
             for (const change of changes) {
               const m = /^(?:messages|input)\.(\d+)/.exec(change.at);
               if (m && Number(m[1]) >= (prior.sentUser ?? prior.turnUser)) change.event ||= "declined";
             }
           }
+          for (const i of unkept) changes.push({ at: messageField(wire) + "." + sentIndex(i) });
           const check = {
             previous: previous?.id || null, provider: now.provider, model: now.model, wire,
             messages: now.messages.length, systemChars: now.system.chars, toolsChars: now.tools.chars,
@@ -715,6 +745,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         checked = { json, value };
         return body;
       };
+      inspect.unkept = at => void (unkept.includes(at) || unkept.push(at));
       let before = Infinity;
       const markers = (indexOf, messages) => {
         expanded = indexOf;

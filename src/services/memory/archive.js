@@ -26,6 +26,7 @@ import { cryptLayer } from "../mcp-servers.js";
 import { KNOBS, MIRRORS, flagsOf, flatten, forkLayer, unflatten } from "../session-settings.js";
 import { hasUnspaced, shortUnspaced, trigramsOf } from "./words.js";
 import { breather } from "../../core/breather.js";
+import { refusedAfterWork } from "../../core/turn-facts.js";
 
 export const SCHEMA_VERSION = 17;
 /**
@@ -418,6 +419,21 @@ const GREP_PLACES = 3;
 /** A work message's role where it names none (a Responses item): a call's result is the user's, the rest the assistant's.
  *  @param {any} m */
 const workRole = (m) => m?.role || (m?.type === "tool_result" || m?.type === "function_call_output" ? "user" : "assistant");
+/**
+ * How many of a leg's first messages send again what a try's work holds: the work from its start (the loop sent again
+ * whole, or its head), or up to its end (a leg that carries the loop from part way).
+ * @param {string[]} held @param {string[]} leg
+ */
+function replayed(held, leg) {
+  const agrees = (/** @type {number} */ j, /** @type {number} */ n) => {
+    for (let i = 0; i < n; i++) if (held[j + i] !== leg[i]) return false;
+    return true;
+  };
+  const head = Math.min(held.length, leg.length);
+  if (agrees(0, head)) return head;
+  for (let j = Math.max(1, held.length - leg.length); j < held.length; j++) if (agrees(j, held.length - j)) return held.length - j;
+  return 0;
+}
 /** How long `putMessages` writes before the server has its turn, in ms. */
 const PUT_SLICE_MS = 20;
 /** How many turns a grep reads at a time, newest first: no long chat's every turn parsed before its first is searched. */
@@ -2501,6 +2517,16 @@ export class Archive {
       .all(String(chainId))
       .map((/** @type {any} */ r) => ({ n: Number(r.n), at: Number(r.at) || 0 }));
   }
+  /**
+   * Whether a chain's turns may hold a mark of a coding agent's own compaction that handed no summary over and names no
+   * cut (`meta.ownCompaction`), read off the turns' meta in SQLite alone: what adopting such marks asks before it reads
+   * a chat's turns (sessions/agent-copy.js `markUnkept`, which decides). @param {string} chainId
+   */
+  mayHoldUnkeptMark(chainId) {
+    const m = (/** @type {string} */ path) => `CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '${path}') END`;
+    const t = (/** @type {string} */ path) => `CASE WHEN json_valid(meta_json) THEN json_type(meta_json, '${path}') END`;
+    return !!this.#q(`SELECT 1 AS x FROM turns WHERE chain_id = ? AND ${m("$.ownCompaction.left")} = 'unsaid' AND ${t("$.ownCompaction.cutAfter")} IS NULL LIMIT 1`).get(String(chainId));
+  }
   // The chain's turns as a request's messages are matched to them (agent/turn-said.js `turnsOf`): each standing turn's
   // number and its message's pin (`meta.key`), oldest first — a turn rewound away is none of them.
   /** @param {string} chainId @returns {{ id: string, n: number, key: string }[]} */
@@ -3922,10 +3948,13 @@ export class Archive {
       const pin = pinHashOf(userMessage);
       // The turn this message goes on with: the chain's newest, still open — or, for a second send of a running
       // request's message, the window's newest that request runs.
-      const cols = "SELECT id, n, user_hash, ended_at, request_ids_json, meta_json FROM turns WHERE chain_id = ?";
+      const cols = "SELECT id, n, user_hash, ended_at, request_ids_json, meta_json, CASE WHEN json_valid(work_json) THEN json_array_length(work_json) ELSE 0 END AS works FROM turns WHERE chain_id = ?";
       const newest = this.#q(`${cols} ORDER BY n DESC LIMIT 1`).get(chainId);
       let sameMeta = newest ? parseJson(newest.meta_json, null) || {} : {};
-      let same = newest && newest.ended_at == null && this.pinOfTurn({ id: newest.id, user_hash: newest.user_hash, meta: sameMeta }) === pin ? newest : null;
+      // A turn the provider refused after it did work stands as Filament's line on that work: a message after it, its own
+      // words too, is a turn of its own.
+      const refused = !!newest && refusedAfterWork(sameMeta, newest.works);
+      let same = newest && newest.ended_at == null && !refused && this.pinOfTurn({ id: newest.id, user_hash: newest.user_hash, meta: sameMeta }) === pin ? newest : null;
       if (!same && joinsRunning) {
         const m = (/** @type {string} */ path) => `CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '${path}') END`;
         same =
@@ -4158,51 +4187,41 @@ export class Archive {
     const row = this.#q("SELECT t.id FROM turns t, json_each(t.request_ids_json) j WHERE t.chain_id = ? AND j.value = ? ORDER BY t.n DESC LIMIT 1").get(String(chainId), String(requestId));
     return row ? Number(row.id) : null;
   }
-  // Everything between the user message and the final answer (tool calls, tool results, thinking), in order; hashes
-  // already on the turn are not repeated, so replaying a whole loop leg is harmless. → the turn's work hashes.
+  // Everything between the user message and the final answer (tool calls, tool results, thinking), in order. A loop's
+  // leg that sends again what the turn's try holds adds only what follows it; a message said again later in the try,
+  // or in a try of the same words sent again (`retyped`), is its own. An import says where its messages go (`after`:
+  // how many of the work's messages they follow, all it holds), as its source's ids tell it (import/sink.js `writer`).
+  // → the turn's work hashes.
   // The work's tool legs and calls are counted as it is written (`meta.tally`, core/tool-vocab.js `tallyOfWork`):
   // a page heads the turn's work with them, and reading them opens no message.
-  addWork(turnId, messages) {
+  /** @param {number} turnId @param {any[]} messages @param {{ after?: number | null }} [o] */
+  addWork(turnId, messages, { after = null } = {}) {
     return this.#tx(() => {
       const row = this.#q("SELECT work_json, meta_json FROM turns WHERE id = ?").get(turnId);
       if (!row) throw new Error(`Archive: no turn ${turnId}`);
       const work = parseJson(row.work_json, []);
-      const seen = new Set(work);
-      /** @type {any[]} */
-      const added = [];
-      for (const m of messages || []) {
-        const { hash } = this.putMessage(workRole(m), m);
-        if (!seen.has(hash)) {
-          seen.add(hash);
-          work.push(hash);
-          added.push(m);
-        }
-      }
+      if (after != null && after !== work.length) throw new Error(`Archive: turn ${turnId}'s work holds ${work.length} messages, not the ${after} its new ones follow`);
       const meta = parseJson(row.meta_json, null) || {};
+      const list = messages || [];
+      const hashes = list.map((m) => this.putMessage(workRole(m), m).hash);
+      const skip = after != null ? 0 : replayed(work.slice(Math.min(work.length, Number(meta.retyped?.at(-1)?.after) || 0)), hashes);
+      const added = list.slice(skip);
+      work.push(...hashes.slice(skip));
       const more = tallyOfWork(added);
       meta.tally = { legs: (Number(meta.tally?.legs) || 0) + more.legs, calls: (Number(meta.tally?.calls) || 0) + more.calls };
       this.#q("UPDATE turns SET work_json = ?, meta_json = ? WHERE id = ?").run(JSON.stringify(work), JSON.stringify(meta), turnId);
       return work;
     });
   }
-  // The turn's work replaced whole, in the order given (an import re-run closing a loop an earlier run saw cut short:
-  // the call that stood as the final takes its place before its result). → the turn's work hashes.
+  // The turn's work replaced whole, in the order given, a message said twice kept twice (a turn that goes on after its
+  // failed try; an import re-run closing a loop an earlier run saw cut short: the call that stood as the final takes
+  // its place before its result). → the turn's work hashes.
   setWork(turnId, messages) {
     return this.#tx(() => {
       const row = this.#q("SELECT meta_json FROM turns WHERE id = ?").get(turnId);
       if (!row) throw new Error(`Archive: no turn ${turnId}`);
-      /** @type {string[]} */
-      const work = [];
-      const seen = new Set();
-      /** @type {any[]} */
-      const kept = [];
-      for (const m of messages || []) {
-        const { hash } = this.putMessage(workRole(m), m);
-        if (seen.has(hash)) continue;
-        seen.add(hash);
-        work.push(hash);
-        kept.push(m);
-      }
+      const kept = messages || [];
+      const work = kept.map((m) => this.putMessage(workRole(m), m).hash);
       const meta = { ...(parseJson(row.meta_json, null) || {}), tally: tallyOfWork(kept) };
       this.#q("UPDATE turns SET work_json = ?, meta_json = ? WHERE id = ?").run(JSON.stringify(work), JSON.stringify(meta), turnId);
       return work;
@@ -5583,7 +5602,8 @@ export class Archive {
       // and a preview no window adopted (door `now`) is no compaction (the bug report's L17). The summary a coding agent wrote
       // in the middle of a turn (`detail.during`), or after a turn whose end it kept whole outside it (`detail.kept.turn`,
       // before that turn where it was written in the middle of one: app/sessions/compaction.js `keptTurn`), stands for
-      // that turn's start too: the turn follows it whole here.
+      // that turn's start too: the turn follows it whole here. Where an agent compacted its own context and handed no
+      // summary over (`detail.pointer`), no summary stands for the turns: memory reads them whole.
       const during = (/** @type {any} */ c) => (Number(c.detail?.during) > 0 ? Number(c.detail.during) : 0);
       const keptIn = (/** @type {any} */ c) => (Number(c.detail?.kept?.turn) > 0 && (!during(c) || Number(c.detail.kept.turn) < during(c)) ? Number(c.detail.kept.turn) : 0);
       const cutIn = (/** @type {any} */ c) => keptIn(c) || during(c);
@@ -5591,7 +5611,7 @@ export class Archive {
       const overApart = (c) => !!apartNs && [...apartNs].some((n) => n <= Math.max(Number(c.to_turn) || 0, during(c)));
       const comp =
         this.getCompactions(chainId)
-          .filter((c) => c.detail?.door !== "now" && c.summary_hash && (Number(c.to_turn) > 0 || during(c)) && !overApart(c))
+          .filter((c) => c.detail?.door !== "now" && c.summary_hash && c.detail?.pointer !== true && (Number(c.to_turn) > 0 || during(c)) && !overApart(c))
           .map((c) => ({ c, m: this.getMessage(c.summary_hash) }))
           .filter((x) => x.m)
           .sort((x, y) => Number(y.c.to_turn) - Number(x.c.to_turn) || Number(y.c.id) - Number(x.c.id))[0] || null;

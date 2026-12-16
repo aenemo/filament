@@ -214,6 +214,47 @@ describe("stopping a harness turn in its first seconds", () => {
     assert.equal(tr.turns?.[0]?.stopped?.forced, true, "stamped force-stopped, not lost");
   });
 
+  // (fails before: no — the review of fb2690ff1: nothing told a stop of Filament's own from the person's)
+  // A thread another machine's agents started here: archived there, its turn stops as their Stop stops one
+  // (`archiveTheirs`); their device revoked, it is forced (`stopDeviceChats`). Either is Filament's stop, never the person's.
+  for (const force of [false, true])
+  test("a stop Filament makes for its own reasons ends the harness turn stopped by Filament" + (force ? ", forced" : ""), async () => {
+    const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain" } });
+    const id = (await r.json()).id;
+    /** @param {string} path @param {string} token @param {unknown} body */
+    const as = (path, token, body) => fetch(shim.url + path, { method: "POST", headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify(body) });
+    const { code } = await (await shim.api("/api/remote/pair", { method: "POST", body: { scope: "full" } })).json();
+    const laptop = await (await as("/api/remote/claim", "", { code, name: "Laptop" })).json();
+    const agents = await (await as("/api/remote/agent-device", laptop.token, {})).json();
+    assert.ok(agents.token, JSON.stringify(agents));
+    const on = await shim.api(`/api/remote/devices/${encodeURIComponent(agents.device.id)}`, { method: "PATCH", body: { grants: { agents: true, full: true } } });
+    assert.equal(on.status, 200, await on.clone().text());
+    shim.app.memory.archive?.mergeMeta(id, { agentDevice: agents.device.id, agentLead: { chat: "their-lead", title: "Their lead" } });
+    brain = () => reply([toolUse("b5", "bash", { command: `node -e "setTimeout(()=>{},15000)"` })], "tool_use");
+    up.reset();
+    const turn = shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content: "run the long command", stream: false } });
+    const run = /** @type {any} */ (await until(async () => {
+      const list = (await (await shim.api("/api/runs?kind=agent-turn")).json()).runs || [];
+      return list.find((/** @type {any} */ x) => x.meta?.chain === id && x.endedAt == null) || null;
+    }, "the turn's run"));
+    const events = async () => (await (await shim.api(`/api/runs/${encodeURIComponent(run.id)}/events?since=0&limit=500`)).json()).events || [];
+    await until(async () => (await events()).some((/** @type {any} */ e) => e.type === "tool-start" && e.name === "bash"), "the command to start");
+    if (force) assert.equal((await shim.api(`/api/remote/devices/${encodeURIComponent(agents.device.id)}`, { method: "DELETE" })).status, 200);
+    else {
+      const archived = await as(`/api/sessions/${encodeURIComponent(id)}/archive`, agents.token, {});
+      assert.equal(archived.status, 200, await archived.clone().text());
+      assert.equal((await archived.json()).stopped, "steered");
+    }
+    const done = await within(turn, 8000, "the turn's end after the stop");
+    assert.equal(done.status, 200, await done.clone().text());
+    assert.equal((await events()).some((/** @type {any} */ e) => e.type === "force-stop"), force);
+    const rec = await shim.record(run.id);
+    assert.deepEqual([rec.agent?.status, rec.agent?.stoppedBy], ["stopped", "filament"]);
+    await until(async () => (await (await shim.api(`/api/sessions/${encodeURIComponent(id)}/transcript`)).json()).live === null, "the session to be free again");
+    const { turns } = await (await shim.api(`/api/sessions/${encodeURIComponent(id)}/transcript`)).json();
+    assert.deepEqual([turns?.[0]?.stopped?.by, !!turns?.[0]?.stopped?.forced], ["filament", force]);
+  });
+
   // (fails before: yes — on b4ee117a2 a Stop with no turn running answered `pending: true` and left `meta.pendingStop` on
   // the chat, which answered an outside client's next tool-call leg with the stop in the model's place)
   test("the session's stop with no turn running reaches none and leaves nothing waiting", async () => {
