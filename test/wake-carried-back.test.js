@@ -538,6 +538,31 @@ describe("what a turn told goes back untold", () => {
     assert.match(sealedReminder([view]), /or end your turn and it waits for your next one\.\]$/);
     assert.deepEqual(kept.saved.map((/** @type {any} */ d) => [d.envelope, d.settled === true]), [[1, true]], "kept settled for the next restart");
   });
+
+  // (fails before: yes, with oweLetters keeping nothing for a restart — the lead's N25)
+  test("a letter a kept end made owe its wake is kept so: Filament restarts with no other write between, and the chat's wake carries it open", () => {
+    const before = registryOf();
+    const door = before.registry.openTurn({ chainId: "c", runId: "turn-1", cwd: tmpdir(), mode: "edit", model: "m", thinking: null, fork: null, opens: () => true });
+    before.registry.letter("c", { text: "Mid-turn.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "One" });
+    assert.deepEqual(door.inbox.take({ seal: true }).map((/** @type {any} */ t) => t.kind), ["envelope"], "taken sealed at its next step");
+    door.close();
+    assert.equal(before.registry.oweLetters("c"), 1);
+    const { registry } = registryOf({ saved: before.kept.saved });
+    assert.equal(registry.lettersDue("c"), true, "it still owes its wake");
+    assert.deepEqual(registry.wakeLetters("c").map((/** @type {any} */ l) => l.view.subject), ["One"], "the wake carries it open");
+  });
+
+  // (fails before: yes, with a refused letter kept for a restart as any other — the lead's N26)
+  test("a letter whose wake its provider refused is kept so: after a restart it still owes no wake, at any end", () => {
+    const before = registryOf();
+    before.registry.letter("c", { text: "Refused.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "One" });
+    const opened = before.registry.wakeLetters("c").map((/** @type {any} */ l) => l.delivery);
+    before.registry.ackQueued("c", [], opened);
+    before.registry.backQueued("c", [], [], opened.map(({ wakes: _wakes, ...d }) => ({ ...d, fresh: true, refused: true })));
+    const { registry } = registryOf({ saved: before.kept.saved });
+    assert.deepEqual([registry.lettersDue("c"), registry.oweLetters("c"), registry.wakeLetters("c").length], [false, 0, 0], "no wake, and no end makes it owe one");
+    assert.deepEqual(registry.envelopes("c").map((/** @type {any} */ e) => [e.n, e.refused]), [[1, true]], "listed, and known as refused");
+  });
 });
 
 const NOT_NOW = { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "not now" } } };
@@ -1106,6 +1131,106 @@ describe("a chat on Filament's loop: no letter left unread", () => {
     const both = textsOf((await app.transcript(id)).turns.at(-1).user);
     assert.ok(both.some((t) => t.includes("REPORT-F")) && both.some((t) => t.includes("LETTER-F2: whole too.")));
     assert.deepEqual(both.slice(-2), [wakes.REPORT_WAKE_LINE, wakes.LETTER_WAKE_LINE], "the report's line, then the letter's");
+  });
+
+  /** The chat's newest turn's text blocks, once its wake for `mark` came and its turn ended. @param {string} id @param {string} mark */
+  const wokenWith = async (id, mark) => {
+    await until(() => (app.wakesOf(mark).length ? true : null), "the wake", { timeoutMs: 20_000 });
+    await app.rests(id);
+    assert.equal(app.wakesOf(mark).length, 1, "one wake");
+    const turn = (await app.transcript(id)).turns.at(-1);
+    assert.equal(turn.woke, true);
+    return { turn, texts: textsOf(turn.user) };
+  };
+
+  // (fails before: yes, with the wake's count of the letters a chat takes whole as 1 whatever the queue holds — the
+  // lead's N7b)
+  test("two letters a chat takes whole wake it under the line for several", async () => {
+    const id = await app.create({ envelopes: "whole" });
+    assert.equal((await app.send(id, "hello")).status, 200);
+    app.state.brain = (call) => said(isWakeMessage(lastOf(call)) ? "HANDLED" : "HI");
+    letterTo(id, { text: "LETTER-N7A: one.", subject: "One" });
+    letterTo(id, { text: "LETTER-N7B: two.", subject: "Two" });
+    const { texts } = await wokenWith(id, "LETTER-N7A");
+    const at = (/** @type {string} */ w) => texts.findIndex((t) => t.includes(w));
+    assert.ok(at("LETTER-N7A") >= 0 && at("LETTER-N7A") < at("LETTER-N7B"), `both whole, in their order: ${JSON.stringify(texts)}`);
+    assert.deepEqual(texts.slice(at("LETTER-N7B") + 1), [wakes.LETTERS_WAKE_LINE], "the line for several alone");
+  });
+
+  // (fails before: yes, with the row counting only the letters the wake carried open — the lead's N13)
+  test("the letters a chat takes whole ride its wake from the queue, and the turn's row counts them: the page says how many came", async () => {
+    const id = await app.create({ envelopes: "whole" });
+    assert.equal((await app.send(id, "hello")).status, 200);
+    app.state.brain = (call) => said(isWakeMessage(lastOf(call)) ? "HANDLED" : "HI");
+    letterTo(id, { text: "LETTER-N13A: one.", subject: "One" });
+    letterTo(id, { text: "LETTER-N13B: two.", subject: "Two" });
+    const { turn } = await wokenWith(id, "LETTER-N13A");
+    assert.equal(turn.letters, 2, "both, carried whole from the queue");
+    assert.equal(wokeLabel(turn), "Filament went on by itself — 2 letters came");
+  });
+
+  // (fails before: yes, with the send's `x-filament-letters` left out — the lead's N14)
+  test("the person's message that carries the letters a chat took whole answers with their count, the row's", async () => {
+    const id = await app.create({ envelopes: "whole" });
+    assert.equal((await app.send(id, "hello")).status, 200);
+    // Their Stop: no turn of Filament's own goes until their next message, which carries what came.
+    const stop = await app.shim.api(`/api/sessions/${encodeURIComponent(id)}/stop`, { method: "POST", body: {} });
+    assert.equal(stop.status, 200, await stop.clone().text());
+    letterTo(id, { text: "LETTER-N14A: one.", subject: "One" });
+    letterTo(id, { text: "LETTER-N14B: two.", subject: "Two" });
+    assert.equal(await app.queued(id), 2, "both wait whole");
+    app.state.brain = () => said("HI");
+    const r = await app.send(id, "go on");
+    assert.equal(r.status, 200, await r.clone().text());
+    await app.rests(id);
+    const turn = (await app.transcript(id)).turns.at(-1);
+    assert.ok(!turn.woke, "the person's turn");
+    assert.ok(["LETTER-N14A", "LETTER-N14B"].every((w) => wordsOf(turn.user).includes(w)), "both whole in their message");
+    assert.equal(turn.letters, 2);
+    assert.equal(r.headers.get("x-filament-letters"), "2", "the page counts them as the row does");
+    assert.equal(app.wakesOf("LETTER-N14").length, 0, "no wake went");
+  });
+
+  // (fails before: yes, with only another chat's letter counted as one in the queue — the lead's N22b)
+  test("a sub-agent's letter and a steering fork's, which a chat takes whole, wake it as letters: the letters' line, not a report's", async () => {
+    const id = await app.create({ envelopes: "whole" });
+    assert.equal((await app.send(id, "hello")).status, 200);
+    app.state.brain = (call) => said(isWakeMessage(lastOf(call)) ? "HANDLED" : "HI");
+    letterTo(id, { text: "LETTER-N22A: the config is done.", subject: "Done", via: "agent", from: "sa_1", sender: "your sub-agent sa_1" });
+    letterTo(id, { text: "LETTER-N22B: weigh it later.", subject: "Weighed", via: "steer", from: "fork", sender: "your fork" });
+    const { turn, texts } = await wokenWith(id, "LETTER-N22A");
+    assert.ok(texts.some((t) => t.includes("LETTER-N22B")), "both whole");
+    assert.equal(texts.at(-1), wakes.LETTERS_WAKE_LINE);
+    assert.ok(!texts.includes(wakes.REPORT_WAKE_LINE), `no report's line: ${JSON.stringify(texts)}`);
+    assert.equal(wokeLabel(turn), "Filament went on by itself — 2 letters came");
+  });
+
+  // (fails before: yes, with the refused end weighed as a failed one — the lead's O8c: the waker counted a failure, and
+  // what came during the turn waited out WAKE_AGAIN_MS' first wait)
+  test("a turn its provider refused counts no failure: a report that came during it wakes the chat at once, and no wait to try again is said", async () => {
+    const id = await app.create();
+    assert.equal((await app.send(id, "hello")).status, 200);
+    /** @type {(number | null)[]} */
+    const waits = [];
+    const off = /** @type {any} */ (app.shim.app).events.subscribe("turns", (/** @type {any} */ p) => p?.type === "wake-again" && p.chainId === id && waits.push(p.wakeAgain?.at ?? null));
+    try {
+      app.state.brain = (call) => {
+        const words = wordsOf(lastOf(call));
+        if (words.includes("REFUSE THIS")) {
+          app.report(id, "[Filament: t1 is done: REPORT-O8C]");
+          return refused();
+        }
+        return said(isWakeMessage(lastOf(call)) ? "READ IT" : "HI");
+      };
+      await app.send(id, "REFUSE THIS");
+      await app.rests(id);
+      assert.equal(/** @type {any} */ ((await app.transcript(id)).turns.at(-1)).woke ?? false, false, "the refused turn is the person's");
+      const { turn } = await wokenWith(id, "REPORT-O8C");
+      assert.match(JSON.stringify(turn.final), /READ IT/);
+    } finally {
+      off();
+    }
+    assert.deepEqual(waits, [], "the waker never waited to try the chat again");
   });
 });
 
