@@ -6,7 +6,7 @@
 // the temp folder — never this one, never the data folder.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -189,7 +189,7 @@ test("walkOf: a walk's time, and whether it was told less than git knows — a g
   assert.deepEqual([gap.errors, walkOf(gap)?.partly], [[], true]);
   // A blob git no longer holds: its names are read, its counts are not, and the file is listed with none.
   const blob = git(w.a, ["rev-parse", `${w.s2}:b.txt`]);
-  rmSync(join(w.a, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+  renameSync(join(w.a, ".git", "objects", blob.slice(0, 2), blob.slice(2)), join(w.a, ".git", "missing-blob"));
   const zeros = await ownChangesOf(w.rounds);
   assert.deepEqual([zeros.errors, zeros.files.find((f) => f.path === "b.txt")?.added, walkOf(zeros)?.partly], [[], 0, true], "listed with no counts, and said so here alone");
   // The same, read as what a command changed while it ran.

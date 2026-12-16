@@ -8,7 +8,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { taskRefs } from "../src/adapters/git/worktree.js";
@@ -250,7 +250,7 @@ test("git failing under the dry run is said in words", async () => {
   const refs = await taskRefs(dir, id);
   assert.ok(refs);
   // Its work's commit is gone from the repository.
-  rmSync(join(dir, ".git", "objects", refs.head.slice(0, 2), refs.head.slice(2)));
+  renameSync(join(dir, ".git", "objects", refs.head.slice(0, 2), refs.head.slice(2)), join(dir, ".git", "missing-head"));
   const p = await registry.preview(id, "c1");
   assert.match(!p.ok ? p.error : "", /^Filament could not work out what an apply would do \(git could not list the changed files/);
 });

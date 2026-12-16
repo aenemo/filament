@@ -8,7 +8,7 @@
 // repository is a throwaway under the temp folder — never this one.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -250,7 +250,7 @@ test("a read its own diff told less than git knows says so beside the pieces ser
   const c2 = snap(dir, { "p.txt": "p2\n", "q.txt": "q2\n" });
   const rows = [row(dir, { round: 1, before: c0, after: c1, own: ["p.txt"] }), row(dir, { round: 2, before: c1, after: c2, agent: "h1", own: ["p.txt"] }), row(dir, { round: 2, before: c1, after: c2, agent: "h2", own: ["q.txt"] })];
   const blob = git(dir, ["rev-parse", `${c1}:p.txt`]).trim();
-  rmSync(join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+  renameSync(join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), join(dir, ".git", "missing-blob"));
   const { today, walk, shut } = await both(rows);
   assert.deepEqual(today.files.map((f) => [f.path, f.agent, f.added]), [["p.txt", "", 0], ["p.txt", "h1", 0], ["q.txt", "h2", 1]], "p.txt listed with no counts");
   assert.equal(walk?.served, 1, "q.txt from the whole, which never needs the blob");
