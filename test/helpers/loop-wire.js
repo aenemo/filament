@@ -26,10 +26,10 @@ export const signed = (body, ...blocks) =>
 export const invalidAt = body =>
   body.messages.findIndex((m, i) => m.role === "assistant" && Array.isArray(m.content) && m.content.some(b => b.type === "thinking" && b.signature !== signature(body, i)));
 
-/** Tool calls in the format of a translated request. */
-export function callsOn(body, blocks) {
+/** Tool calls in the format of a translated request. @param {any} body @param {any[]} blocks @param {any} [usage] */
+export function callsOn(body, blocks, usage) {
   const toolCalls = blocks.map(b => ({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input) } }));
-  const chat = openaiReply("", { model: body.model, finish: "tool_calls", toolCalls });
+  const chat = openaiReply("", { model: body.model, finish: "tool_calls", toolCalls, ...(usage && { usage }) });
   return body.input ? { json: chatToResponse(chat.json, body, { id: "resp_test", created: 1700000000 }) } : chat;
 }
 

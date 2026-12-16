@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { promptChoice } from "../../src/services/memory/prompt-settings.js";
 import { estimateBodyTokens, estimateTokens } from "../../src/core/tokens.js";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { EARLIER_FORK_INSTRUCTION } from "../../src/app/sessions/compactor.js";
 import { KNOBS, flatten, unflatten } from "../../src/services/session-settings.js";
 import { chatToResponse } from "../../src/core/wire/responses.js";
 import { openaiReply } from "./app.js";
@@ -15,7 +17,7 @@ const formats = ["anthropic", "openai", "responses"];
 const knobs = Object.keys(KNOBS).filter(path => KNOBS[path].prompt);
 const actions = [
   "send", "answer", "stop", "rewind", "undo-rewind", "fork", "line", "fold", "summary", "undo-summary", "late-undo",
-  "effort", "step-window", "rules", "model", "upstream", "launch", "follow", "stop-worker",
+  "effort", "step-window", "room", "rules", "model", "upstream", "launch", "follow", "stop-worker",
   ...["set", "same", "unset"].flatMap(mode => knobs.map(path => mode + " " + path)),
 ];
 
@@ -51,6 +53,10 @@ function prefix(body) {
   return JSON.stringify([header, body.tools]);
 }
 
+const STEER = "Also check the second file.";
+// A fork of the turn that writes the summary of the turns before it.
+const summaryAsk = body => JSON.stringify((body.messages ?? body.input).at(-1)).includes(EARLIER_FORK_INSTRUCTION.slice(0, 40));
+
 const effortOf = body => body.messages?.findLast(m => m.role === "system" && m.output_config?.effort)?.output_config.effort
   ?? body.output_config?.effort ?? body.reasoning?.effort ?? body.reasoning_effort;
 
@@ -65,10 +71,12 @@ function axes(seed) {
 
 function answer(body, blocks) {
   if (!body.input && body.tools?.[0]?.input_schema) return signed(body, ...blocks);
-  if (blocks[0].type === "tool_use") return callsOn(body, blocks);
+  // Every reply counts its prompt, as a provider's does: the loop's line weighs by it.
   const prompt_tokens = estimateTokens(JSON.stringify(body));
-  const completion_tokens = estimateBodyTokens({ messages: [{ role: "assistant", content: blocks[0].text }] });
-  const chat = openaiReply(blocks[0].text, { model: body.model, usage: { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens } });
+  const completion_tokens = estimateBodyTokens({ messages: [{ role: "assistant", content: blocks[0].type === "tool_use" ? blocks : blocks[0].text }] });
+  const usage = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
+  if (blocks[0].type === "tool_use") return callsOn(body, blocks, usage);
+  const chat = openaiReply(blocks[0].text, { model: body.model, usage });
   return body.input ? { json: chatToResponse(chat.json, body, { id: "resp_matrix", created: 1700000000 }) } : chat;
 }
 
@@ -77,6 +85,7 @@ function run(seed, state, action, model, verify) {
   let step = 0, next = "", switchWindow, stopWorker;
   const trace = [];
   const respond = async (body, n) => {
+    if (summaryAsk(body)) return answer(body, [text("<summary>Earlier work on the project.</summary>")]);
     const op = next;
     next = "";
     const id = "step" + n;
@@ -86,6 +95,10 @@ function run(seed, state, action, model, verify) {
     if (op === "step-window") await switchWindow();
     if (op === "stop-worker") stopWorker();
     if (op === "fail-after") next = "error";
+    if (op === "page") {
+      next = "read";
+      return answer(body, ["page1.txt", "page2.txt"].map((path, i) => use(id + "p" + i, "read", { path })));
+    }
     if (op === "long") next = "report";
     if (op === "detailed") return answer(body, [text("Walk through each step, its result and the notes from the project. ".repeat(1800))]);
     if (op === "report") return answer(body, [text("The report covers the file and the outcomes of the checks on the project. ".repeat(10700))]);
@@ -206,9 +219,19 @@ function run(seed, state, action, model, verify) {
     }
     const compacting = ["fold", "summary", "undo-summary", "late-undo"].includes(action);
     if (compacting) writeFileSync(join(chat.root, "a.txt"), Array.from({ length: 1500 }, (_, i) => "Check the project line " + i + " and its result.").join("\n"));
+    if (action === "room") {
+      // A repository whose reading memory says again as the compaction renews the briefing.
+      const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: chat.root });
+      git("init", "-q");
+      git("add", "a.txt");
+      git("commit", "-q", "-m", "start");
+      chat.archive.items.add({ projectId: chain().project_id, kind: "rule", origin: "person", status: "confirmed", text: "Use parser mode when exporting." });
+      for (const page of ["page1.txt", "page2.txt"])
+        writeFileSync(join(chat.root, page), Array.from({ length: 290 }, (_, i) => page + " line " + i + " The parser reads each row to its end and keeps a comma inside quotes.").join("\n"));
+    }
     if (action === "rules") await edits("model.effort", "low");
     await send("read", "first");
-    await send(action === "fold" ? "read" : compacting ? "detailed" : "", "second");
+    await send(action === "fold" ? "read" : compacting || action === "room" ? "detailed" : "", "second");
     if (action === "rules") await edits("model.effort", "high");
     if (paused.includes(state)) {
       await send(state, "ask before continuing");
@@ -357,6 +380,26 @@ function run(seed, state, action, model, verify) {
         assert.match(JSON.stringify(await send()), /context window 200,000 tokens/);
         break;
       }
+      case "room": {
+        if (chain().meta.paused) await send("", "no");
+        // The next turn's first results cross the line: the earlier turns give way while a steer waits.
+        const { events, runs } = chat.app.app;
+        // The line a little past the session's own weight of the next message: its first results cross it.
+        const { current } = await api(session() + "/compose?prompt=1&text=past%20the%20line", undefined, "GET");
+        const thresholdPercent = Math.ceil((current.whole + 3_000) * 100 / current.window);
+        await api(session() + "/settings", { patch: { context: { compaction: { thresholdPercent } } } }, "PATCH");
+        const said = [];
+        const off = events.subscribe("*", (e, { topic }) => {
+          if (!topic.startsWith("run:")) return;
+          if (e.type === "compacting") said.push(runs.steer(topic.slice(4), { kind: "note", text: STEER, from: "harness" }).ok);
+          if (e.type === "compaction") said.push(e);
+        });
+        try { await send("page", "past the line"); } finally { off(); }
+        assert.equal(said.shift(), true, "steered while the summary was written");
+        assert.deepEqual(said.map(e => [!!e.earlier, e.toTurn > 0]), [[true, true]], "the earlier turns gave way in the turn");
+        assert.ok(JSON.stringify(chat.rounds.at(-1)).includes(STEER), "the steer rode the round after");
+        break;
+      }
       case "rules": case "model": case "upstream": {
         const { config } = await (await chat.app.api("/api/state")).json();
         const up = config.upstreams[0];
@@ -448,5 +491,7 @@ export function matrix(model, verify) {
       assert.ok(seed >= 0);
       add(seed, pairs[seed]);
     }
+    const room = pairs.findIndex(p => p.state === "idle" && p.action === "room");
+    add(room, pairs[room]);
   }
 }

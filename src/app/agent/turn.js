@@ -2020,6 +2020,7 @@ export function createAgentLoopTurn(deps) {
       // On renewal memory prepares only the leading request. A first briefing belongs ahead of the standing instructions.
       const tick = native && refresh ? { ...b, system: standing && request ? request.slice(0, -2) : request } : b;
       const onStanding = (/** @type {any} */ prepared) => {
+        keepPlaced(b.messages, prepared.messages);
         // An outside caller has no saved prefix. Capture what memory offered for any fork of this round.
         if (!native && !forked) {
           const memoryTools = (prepared.tools || []).filter(t => isMemoryTool(t.name));
@@ -3657,6 +3658,26 @@ export function createAgentLoopTurn(deps) {
  * @returns {Promise<string>}
  */
 const hand = (name, input, root, o = {}) => /** @type {any} */ (runHand)(name, input, { root, ...o });
+
+/**
+ * Text memory's pass added to the newest message, which had not gone out (a renewed briefing's repository reading),
+ * kept on the loop's copy so every later request sends it again. Additions only.
+ * @param {any[]} messages  the loop's @param {any[] | undefined} prepared  the request's, as memory's pass left it
+ */
+function keepPlaced(messages, prepared) {
+  const at = messages.length - 1;
+  const own = messages[at]?.content;
+  const sent = prepared?.[at]?.content;
+  if (prepared?.length !== messages.length || messages[at]?.role !== "user" || !Array.isArray(own) || !Array.isArray(sent) || sent.length <= own.length) return;
+  const content = [];
+  let i = 0;
+  for (const b of sent) {
+    if (i < own.length && JSON.stringify(b) === JSON.stringify(own[i])) content.push(own[i++]);
+    else if (b?.type === "text") content.push(structuredClone(b));
+    else return;
+  }
+  if (i === own.length) messages[at] = { ...messages[at], content };
+}
 
 /**
  * Why `name` cannot be the model behind the loop (or its reader): it has no route, or its route — primary or any
