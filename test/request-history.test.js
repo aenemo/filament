@@ -5,12 +5,12 @@ import { randomBytes } from "node:crypto";
 import { Archive } from "../src/services/memory/archive.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
 
-const sample = () => ({
+const sample = (signature = "private signature") => ({
   system: [{ type: "text", text: "private instructions" }],
   tools: [{ name: "example", description: "private description" }],
   messages: [
     { role: "user", content: "continue" },
-    { role: "assistant", content: [{ type: "thinking", signature: "private signature" }, { type: "tool_use", input: { cache_control: "input" } }] },
+    { role: "assistant", content: [{ type: "thinking", signature }, { type: "tool_use", input: { cache_control: "input" } }] },
     { role: "user", content: [{ type: "tool_result", content: "private result" }, { type: "text", text: "private note" }] },
   ],
 });
@@ -420,6 +420,51 @@ test("rewrites leave unsigned reasoning to the provider's history setting", () =
   assert.equal(row.removed, 1);
   assert.deepEqual(next.messages, sent.messages);
   assert.equal(watch.omit(next.messages, 0, "settings"), 0);
+});
+
+for (const wire of ["openai", "responses"]) for (const earlier of [false, true])
+  test(wire + " keeps omitted reasoning across translated requests" + (earlier ? " after an earlier omission" : ""), () => {
+    const open = storedHistory();
+    const first = open();
+    const source = sample();
+    if (earlier) first.omit(source.messages, 1, "refusal");
+    send(first, "one", source);
+    const draft = sample();
+    const translated = open();
+    const input = [{ role: "user", content: "continue" }];
+    const body = wire === "responses" ? { input } : { messages: input };
+    translated.prefixChanged("destination");
+    send(translated, "two", body, { wire, draft });
+    assert.ok(!hasThinking(draft.messages[1]));
+    send(translated, "three", body, { wire, draft });
+    send(open(), "four", body, { wire, draft: sample() });
+    const back = open();
+    const next = sample();
+    next.messages.push({ role: "assistant", content: [{ type: "thinking", signature: "new" }] });
+    back.prefixChanged("destination");
+    send(back, "back", next, { accept: false });
+    assert.deepEqual(back.accepted("back").map(r => [r.event, r.removed]), [["destination", 1]]);
+    const later = sample();
+    open().sending(later);
+    assert.ok(!hasThinking(later.messages[1]));
+  });
+
+test("a translated request retires only the omissions that survive its summary", () => {
+  const open = storedHistory();
+  const source = sample();
+  const second = sample("later");
+  source.messages.push(...second.messages);
+  const first = open({ head: 0, keep: true });
+  first.omit(source.messages, 0, "refusal");
+  send(first, "one", source);
+  const next = open({ head: 1, keep: true });
+  send(next, "failed", { input: [] }, { wire: "responses", draft: second, accept: false });
+  send(next, "two", { input: [] }, { wire: "responses", draft: second });
+  const after = sample();
+  after.messages.push(...sample("later").messages);
+  open({ head: 1, keep: true }).sending(after);
+  assert.ok(hasThinking(after.messages[1]), "the first signature left with the summarized exchange");
+  assert.ok(!hasThinking(after.messages[4]), "the second signature is still retired after moving twice");
 });
 
 for (const wire of ["openai", "responses"]) test(wire + " counts no omitted reasoning when translation always leaves it out", () => {

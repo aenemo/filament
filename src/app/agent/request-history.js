@@ -307,11 +307,27 @@ function retainedPositions(was, now) {
   return i => positions.get(i);
 }
 
+// Across formats only the draft keeps the original message positions. After a summary match by signature.
+function translatedOmissions(was, now, messages, restoredAt, sentIndex) {
+  if (!was?.omitted || (was.wire === "anthropic" && now.wire === "anthropic")) return;
+  const saved = new Map();
+  for (const entry of was.omitted) {
+    let i = restoredAt?.get(entry.keys.find(k => restoredAt.has(k)));
+    if (i == null && was.head === now.head)
+      i = was.wire === "anthropic" ? originalIndex(entry.at, n => pastEffort(n, was.effortAfter)) : entry.at;
+    const m = messages?.[i];
+    if (m?.role !== "assistant" || m.content?.some?.(boundThought)) continue;
+    const at = now.wire === "anthropic" ? sentIndex(i) : i;
+    if (now.wire !== "anthropic" || now.messages[at]) saved.set(at, { ...entry, at });
+  }
+  return saved;
+}
+
 // Carry an omission only as long as the accepted request still has its message.
 // A refusal also guards the same user request through a replacement of its reply.
-function omissions(was, now, removed, sentIndex, original) {
+function omissions(was, now, removed, { sentIndex, original, carried }) {
   const translated = now.wire !== "anthropic";
-  const saved = new Map();
+  const saved = carried || new Map();
   let off;
   if (!translated && was?.wire === "anthropic") {
     const position = retainedPositions(was, now);
@@ -364,6 +380,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   const results = shownResults && new Set(Array.from(shownResults, b => stamp("tool_result", JSON.stringify(unmarked(b)))));
   let prefixEvent = "";
   let firstSend = true;
+  let restoredAt;
   let firstAccepted = false;
   let generation = 0;
   const thread = typeof worker === "object" ? worker : null;
@@ -449,7 +466,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       if (firstSend) {
         firstSend = false;
         if (previous?.omitted?.length && Array.isArray(draft.messages)) {
-          restoreOmissions(draft.messages, new Set(previous.omitted.flatMap(o => o.keys)));
+          restoredAt = restoreOmissions(draft.messages, new Set(previous.omitted.flatMap(o => o.keys)));
         }
         const gaps = parent.historyGaps || [];
         const old = previous?.gaps || [];
@@ -542,9 +559,10 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
               check.unexplained++;
             }
           }
+          const carried = translatedOmissions(previous, now, draft.messages, restoredAt, sentIndex);
           check.ms = Math.round((performance.now() - start + prepareMs) * 1000) / 1000;
           (rec.promptChecks ||= []).push(check);
-          pending = { now, check, commit, changes, split, original, sentIndex };
+          pending = { now, check, commit, changes, split, original, sentIndex, carried };
         } catch {
           rec.promptCheckFailed = true;
           missed();
@@ -666,6 +684,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       }
       generation++;
       firstAccepted = true;
+      restoredAt = undefined;
       pending.commit?.();
       // A reopened line can extend past its inherited request with reasoning already removed by composition.
       if (previous?.inherited && hiddenThinking && pending.now.scope && pending.now.wire === "anthropic") {
@@ -685,7 +704,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         if (first) rewrites.set(split.event, { event: split.event, removed: previous.messages[split.at].filter(reasoning).length,
           changed: first.at, from: pending.original(split.at) });
       }
-      const off = omissions(previous, pending.now, removed, pending.sentIndex, pending.original);
+      const off = omissions(previous, pending.now, removed, pending);
       if (off) rewrites.set(off.event, off);
       removed.clear();
       previous = pending.now;

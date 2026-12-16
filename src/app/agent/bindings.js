@@ -81,9 +81,14 @@ export function archivedWork(messages, previous) {
 }
 
 export function restoreOmissions(messages, saved) {
+  const restored = new Map();
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
     if (m?.role !== "assistant" || !Array.isArray(m.content) || !m.content.some(boundThought)) continue;
-    if (keysOf(m.content).some(key => saved.has(key))) remove(messages, i);
+    const key = keysOf(m.content).find(key => saved.has(key));
+    if (!key) continue;
+    restored.set(key, i);
+    remove(messages, i);
   }
+  return restored;
 }
