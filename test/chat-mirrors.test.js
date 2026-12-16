@@ -135,11 +135,14 @@ describe("the archive keeps a chat's row with its layer", () => {
     assert.deepEqual([b.chainSettings(agree.id), flagsSet(b, agree.id)], [{ display: { pinned: true }, context: { strategy: "fold" } }, { pinned: true }], "one that agreed, as it was");
     assert.deepEqual(apart(b), []);
     assert.equal(b.schemaMetaGet("mirrorsAligned"), 1);
-    // Once: a later disagreement is no file of 0.9.93's.
+    // Once: a later disagreement is no file of 0.9.93's — the review of 816e892fd's mutation M5, the mark dropped, read
+    // the row alone, which a mark's walk leaves as it was. Each way of the walk is read here.
     b.db.prepare("UPDATE chains SET meta_json = ? WHERE id = ?").run(JSON.stringify({ pinned: true }), side.id);
+    b.db.prepare("UPDATE chains SET meta_json = ? WHERE id = ?").run(JSON.stringify({ native: true }), quiet.id);
     b.close();
     const c = open(file);
-    assert.deepEqual(flagsSet(c, side.id), { pinned: true }, "not run again");
+    assert.deepEqual([c.chainSettings(side.id), flagsSet(c, side.id)], [{ display: { archived: true } }, { pinned: true }], "a mark's layer not written from its row again");
+    assert.deepEqual([c.chainSettings(quiet.id), flagsSet(c, quiet.id)], [{ memory: { enabled: false } }, {}], "memory's row not written from its layer again");
   });
 });
 
@@ -269,6 +272,20 @@ describe("through the app: every path that makes a chat leaves its row and layer
       await new Promise((r) => setTimeout(r, 50));
     }
     await call(`/api/sessions/${encodeURIComponent(id)}/settings`, { patch: { display: { archived: true } } }, "PATCH");
+    assert.deepEqual(apart(archive()), []);
+  });
+
+  // (fails before: no — held, and nothing held it: the review of 816e892fd's mutation M12. No chat is made beside another
+  // any more, Teams having given way to orchestrators, but an archive keeps those made before)
+  test("a chat an older Filament made beside another goes to the archive with it and comes back with it, its row and layer alike", async () => {
+    const main = await create({ title: "the chat" });
+    const team = await create({ title: "its team" });
+    archive().link(team, main, "beside");
+    const archivedNow = async () => [!!archive().metaOf(team, ["archived"])?.archived, (await call(`/api/sessions/${encodeURIComponent(team)}/settings`)).flat["display.archived"]];
+    await call(`/api/sessions/${encodeURIComponent(main)}/settings`, { patch: { display: { archived: true } } }, "PATCH");
+    assert.deepEqual(await archivedNow(), [true, true]);
+    await call(`/api/sessions/${encodeURIComponent(main)}/settings`, { unset: ["display.archived"] }, "PATCH");
+    assert.deepEqual(await archivedNow(), [false, false]);
     assert.deepEqual(apart(archive()), []);
   });
 });
