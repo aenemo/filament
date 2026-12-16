@@ -42,8 +42,11 @@ const BEGIN_TIMEOUT_MS = 30_000;
  * @typedef {{ begin: (leash?: Leash) => Promise<void>, before: (round: number, o?: { paths?: string[], command?: boolean } & Leash) => Promise<void>, take: (round: number, o?: { own?: string[], command?: boolean, writes?: Writes[] } & Leash) => Promise<Taken>, next: () => Record<string, { at: string, taken?: number }>, waiting: () => Waiting | null }} TurnTree
  */
 
-/** A place's key in a ref's name: worktrees of one repository share their refs, so each place's snapshots are apart. @param {string} place */
-export const placeKey = (place) => createHash("sha1").update(place.toLowerCase()).digest("hex").slice(0, 8);
+/**
+ * A place's key in a ref's name: worktrees of one repository share their refs, so each place's snapshots are apart. Its
+ * case is folded where the system's paths ignore it (Windows), as the archive's places are. @param {string} place
+ */
+export const placeKey = (place) => createHash("sha1").update(process.platform === "win32" ? place.toLowerCase() : place).digest("hex").slice(0, 8);
 
 /**
  * A path inside a place, as git names it there; null when the place does not hold it.

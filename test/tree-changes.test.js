@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { snapshotTree, placeOf } from "../src/adapters/git/snapshot.js";
 import { parseNameStatus, parseNumstat, diffFiles, ownChangesOf, roundFilesOf, inPlaces, turnsChanged, EMPTY_TREE } from "../src/adapters/git/changes.js";
 import { fewAtOnce } from "../src/core/at-once.js";
-import { createTurnTree } from "../src/app/turn-tree.js";
+import { createTurnTree, placeKey } from "../src/app/turn-tree.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { treeCard } from "../src/ui/harness/conversation/turn.js";
 import { forkTreeWords } from "../src/ui/harness/lib/labels.js";
@@ -758,6 +758,24 @@ describe("a turn's record: each agent's own files, per place", { skip: !hasGit &
     await answers.take(1, { own: [join(dir, "d.txt")] });
     assert.deepEqual(mem.rows.map((r) => [r.before, r.base, "since" in r]), [[at, "last", false]]);
   });
+});
+
+// (fails before: yes — the review of group A, the reviewer's first unconfirmed finding: a place's key in a ref's name was
+// read with its case folded on every system, so two worktrees whose paths differ by case alone, two places where paths
+// keep case, wrote their snapshots under one ref)
+test("a place's key in a ref's name folds case only where the system's paths do", () => {
+  const was = /** @type {PropertyDescriptor} */ (Object.getOwnPropertyDescriptor(process, "platform"));
+  /** @param {string} platform @param {string} a @param {string} b */
+  const same = (platform, a, b) => {
+    Object.defineProperty(process, "platform", { ...was, value: platform });
+    try {
+      return placeKey(a) === placeKey(b);
+    } finally {
+      Object.defineProperty(process, "platform", was);
+    }
+  };
+  assert.equal(same("linux", "/work/wt", "/work/WT"), false, "two folders");
+  assert.equal(same("win32", "C:/Work/wt", "c:/work/WT"), true, "one folder, spelled two ways");
 });
 
 // (fails before: yes — there was no record of a round: a turn's files were read from the folder's snapshots alone)
