@@ -160,6 +160,26 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual(credit(), [true], "an Apply after it takes none of that from it");
   });
 
+  // (fails before: yes — the review of group A, A5: a snapshot met again kept the time it was first taken, so a round
+  // whose before found the tree its turn began with took its window from the turn's start)
+  test("a round's window begins at its own before, though the tree it finds is the one its turn began with", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const a = join(root, "a.txt");
+    const mine = chatTurn(root, "began-early", { perRound: true });
+    await mine.tree.begin();
+    await tick();
+    const other = chatTurn(repo({ "b.txt": "b\n" }), "wrote-and-undid");
+    await other.tree.before(1, { paths: [a] });
+    writeFileSync(a, "theirs\n");
+    await other.tree.take(1, { own: [a] });
+    writeFileSync(a, "original\n");
+    await tick();
+    await mine.tree.before(1, { paths: [a] });
+    writeFileSync(a, "mine\n");
+    await mine.tree.take(1, { own: [a] });
+    assert.deepEqual(lists(await planOf(mine.id)), { files: ["a.txt"], left: [], cannot: [] });
+  });
+
   // (fails before: yes — the review of group A, A4: a round's credit asked whether another chat wrote since its turn's
   // tree began, not since the round's own window did)
   test("a command alone in a later round keeps its credit though another chat wrote, and left, earlier in the turn", async () => {

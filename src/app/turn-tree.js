@@ -94,7 +94,7 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, perRound
   const places = new Map();
   const clock = () => memory.archive?.now?.() ?? Date.now();
   const since = clock();
-  /** When this turn's tree took each of its snapshots: a round's window, from which another chat's writes overlap it. @type {Map<string, number>} */
+  /** When this turn's tree last took each of its snapshots: a round's window, from which another chat's writes overlap it. @type {Map<string, number>} */
   const takenAt = new Map();
   /** Places with an initial snapshot and no other chat at the start. @type {Set<string>} */
   const solo = new Set();
@@ -185,7 +185,8 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, perRound
     }
     if (s.at) {
       last.set(place, s.at);
-      if (!takenAt.has(s.at)) takenAt.set(s.at, asked);
+      // The newest time it was taken: a round that finds the tree as an earlier snapshot left it begins at its own.
+      takenAt.set(s.at, asked);
     }
     return s;
   };
