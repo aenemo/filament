@@ -7,7 +7,7 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toolSetFor } from "../src/app/agent/tools.js";
@@ -16,13 +16,14 @@ import { createAgentTools } from "../src/app/agent-tools.js";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { createAgentCardStore } from "../src/services/agent-cards.js";
 import { RUN_CHECK, RUN_CHECK_OFF, runCheckAnswer } from "../src/app/agent/run-check.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 

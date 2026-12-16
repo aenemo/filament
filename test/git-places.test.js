@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import { forksOf, goesWith, heldBack, markFork, parseWorktrees, putBack, readWorktree, removeFork, removeWorktree, worktreesOf } from "../src/adapters/git/places.js";
 import { taskWorktreePath } from "../src/adapters/git/worktree.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -101,7 +102,7 @@ describe("a repository's worktrees, read", { skip: !hasGit && "git is not on PAT
     run(repo, ["worktree", "add", "-q", "-b", "busy", join(base, "proj-busy")]);
     commit(join(base, "proj-busy"), "b.txt");
     run(repo, ["worktree", "add", "-q", "-b", "gone", join(base, "proj-gone")]);
-    rmSync(join(base, "proj-gone"), { recursive: true, force: true });
+    removeTreeSync(join(base, "proj-gone"));
     run(repo, ["worktree", "add", "-q", "-b", "kept", join(base, "proj-kept")]);
     run(repo, ["worktree", "lock", "--reason", "on a stick", join(base, "proj-kept")]);
     const copy = /** @type {string} */ (await taskWorktreePath(repo, "helper1"));
@@ -194,7 +195,7 @@ describe("a repository's worktrees, read", { skip: !hasGit && "git is not on PAT
       assert.equal(goes?.more, 0);
       assert.equal(heldBack(await readWorktree(await listed(repo, wt)), []), null, "ignored files are not uncommitted work");
     } finally {
-      for (const p of ["node_modules", ".env", "build"]) rmSync(join(wt, p), { recursive: true, force: true });
+      for (const p of ["node_modules", ".env", "build"]) removeTreeSync(join(wt, p));
     }
   });
 });

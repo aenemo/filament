@@ -31,6 +31,7 @@ import { removeSheet } from "../src/ui/harness/panes/changes-data.js";
 import { copiesOf, copyMeta, copyState } from "./helpers/copies.js";
 import { startApp } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -325,14 +326,14 @@ describe("forks", () => {
     const dir = repo();
     const away = join(fresh("filament-away-"), "dev-wt");
     git(dir, "worktree", "add", "-q", "-b", "dev", away);
-    rmSync(away, { recursive: true, force: true });
+    removeTreeSync(away);
     git(dir, "update-ref", "refs/filament/snapshots/c/1", "HEAD");
     const a = await addWorktree(dir, { ref: "refs/filament/snapshots/c/1", suffix: "chainA" });
     assert.ok(a.ok, !a.ok ? a.error : "");
     const listed = () => git(dir, "worktree", "list", "--porcelain").replace(/\\/g, "/").toLowerCase();
     assert.ok(listed().includes(away.replace(/\\/g, "/").toLowerCase()), "the developer's record stays");
     // Its own folder deleted by hand: the same name works again.
-    rmSync(a.path, { recursive: true, force: true });
+    removeTreeSync(a.path);
     const b = await addWorktree(dir, { ref: "refs/filament/snapshots/c/1", suffix: "chainA" });
     assert.deepEqual([b.ok, b.ok && b.path], [true, a.path]);
     assert.ok(listed().includes(away.replace(/\\/g, "/").toLowerCase()), "and still stays");
@@ -449,7 +450,7 @@ describe("forks", () => {
     const f = await forkOf(dir, "chat-lost");
     commit(f.path, "made-there.txt");
     const tip = git(f.path, "rev-parse", "HEAD");
-    rmSync(f.path, { recursive: true, force: true });
+    removeTreeSync(f.path);
     const r = await dropForksOf(["chat-lost"], { folders: [dir] });
     assert.deepEqual(r.gone.map((g) => [g.chain, g.kept]), [["chat-lost", forkKeptRef("chat-lost")]]);
     assert.equal(git(dir, "rev-parse", forkKeptRef("chat-lost")), tip, "the commit made on it is kept");
@@ -465,7 +466,7 @@ describe("forks", () => {
     const record = String(/^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(join(a.path, ".git"), "utf8"))?.[1]);
     // As git 2.48 writes it with worktree.useRelativePaths on: this machine's git writes them whole.
     writeFileSync(join(record, "gitdir"), `${relative(record, join(a.path, ".git")).replace(/\\/g, "/")}\n`);
-    rmSync(a.path, { recursive: true, force: true });
+    removeTreeSync(a.path);
     const b = await addWorktree(dir, { ref: "refs/filament/snapshots/chat-rel/1", suffix: "chat-rel" });
     assert.ok(b.ok, !b.ok ? b.error : "");
     const records = join(dir, ".git", "worktrees");

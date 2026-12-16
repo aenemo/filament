@@ -12,7 +12,7 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { distServer, FEED, feedName, feedOf, LAUNCHER, MARKER, SERVER_TARGETS, serverDir, tarballName, topOf, untar, writeTarGz } from "../scripts/dist-server.mjs";
 import { findGitBash } from "../src/adapters/tools/shell.js";
 import { lookForUpdate, serverAsset, serverFeed, serverTarball, SERVER_TARGETS as UPDATE_TARGETS } from "../src/services/updates.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WIN = process.platform === "win32";
@@ -119,7 +120,7 @@ describe("dist:server on linux-arm64", () => {
       const marker = JSON.parse(readFileSync(join(top, MARKER), "utf8"));
       assert.deepEqual([marker.kind, marker.target, marker.file, marker.feed, marker.engine], ["server", ARM, whole, feed, true]);
     } finally {
-      rmSync(at, { recursive: true, force: true });
+      removeTreeSync(at);
     }
   });
 
@@ -139,13 +140,13 @@ describe("dist:server on linux-arm64", () => {
         assert.equal(said.at(-1), `Filament's server build is for linux-x64, linux-arm64, win32-x64 and darwin-arm64, each built on the machine it is for: the memory engine's bundle is built there, and npm ci builds node-pty there, so no machine builds another's. This machine is ${machine}; build it on Linux x64 or arm64, on Windows x64, or on a Mac with Apple silicon.`);
       }
       // node-pty with x64's prebuilt binary alone: none for arm64
-      rmSync(join(root, "node_modules", "node-pty", "build"), { recursive: true });
-      rmSync(join(root, "node_modules", "node-pty", "prebuilds", ARM), { recursive: true });
+      removeTreeSync(join(root, "node_modules", "node-pty", "build"));
+      removeTreeSync(join(root, "node_modules", "node-pty", "prebuilds", ARM));
       assert.equal(await distServer(io), 1);
       assert.match(said.at(-1) || "", /^node-pty is not built for linux-arm64 in this checkout: npm ci builds it/);
       assert.ok(!existsSync(join(root, "dist")), "nothing made");
     } finally {
-      rmSync(at, { recursive: true, force: true });
+      removeTreeSync(at);
     }
   });
 });
@@ -313,11 +314,11 @@ describe("install.sh on arm64", { skip: !SH && "no POSIX sh on this machine (on 
     mkdirSync(join(at, "d"));
     const r = await sh({ PATH: (SH?.tools || []).join(delimiter), HOME: at }, 'cd "$HOME" && ln -s d l && [ -L l ]');
     links = r.code === 0 && lstatSync(join(at, "l")).isSymbolicLink();
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   });
   after(async () => {
     await new Promise((done) => server.close(() => done(null)));
-    rmSync(rel, { recursive: true, force: true });
+    removeTreeSync(rel);
   });
 
   /**
@@ -370,7 +371,7 @@ describe("install.sh on arm64", { skip: !SH && "no POSIX sh on this machine (on 
         assert.deepEqual(hits, [`/latest/download/${feedName(target)}`, `/download/v0.9.0/${name}`], arch);
         assert.match(r.err, new RegExp(`^The download of ${name.replace(/\./g, "\\.")} is not the file ${feedName(target).replace(/\./g, "\\.")} describes: its SHA-512 differs\\. Nothing was installed; `, "m"), arch);
       } finally {
-        rmSync(h.at, { recursive: true, force: true });
+        removeTreeSync(h.at);
       }
     }
   });
@@ -390,7 +391,7 @@ describe("install.sh on arm64", { skip: !SH && "no POSIX sh on this machine (on 
       assert.equal(ran.code, 0, ran.err);
       assert.equal(ran.out.trim(), `1.0.0 ${ARM}`);
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -407,7 +408,7 @@ describe("install.sh on arm64", { skip: !SH && "no POSIX sh on this machine (on 
       assert.deepEqual(hits, ["/latest/download/latest-server-arm64.yml"]);
       assert.deepEqual(readdirSync(h.home), [], "nothing made");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -429,7 +430,7 @@ describe("install.sh on arm64", { skip: !SH && "no POSIX sh on this machine (on 
       assert.deepEqual(hits, []);
       assert.deepEqual(readdirSync(h.home), [], "nothing made");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 });

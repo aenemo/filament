@@ -5,13 +5,14 @@
 // from) surviving every sweep; and the card of an agent whose program is Filament's copy, here though no PATH has it.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInstalls } from "../src/adapters/agents/installs.js";
 import { readTested, testedInstallable } from "../src/adapters/agents/tested.js";
 import { createCodingAgents } from "../src/app/coding-agents.js";
 import { npmOnPath } from "./helpers/npm-on-path.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const win = process.platform === "win32";
 const CLAUDE_PKG = "@agentclientprotocol/claude-agent-acp";
@@ -30,7 +31,7 @@ before(() => {
 });
 after(() => {
   putBack();
-  rmSync(root, { recursive: true, force: true });
+  removeTreeSync(root);
 });
 
 /** A throwaway installs folder. */

@@ -5,7 +5,7 @@
 // row under its chat in the sidebar.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
@@ -16,6 +16,7 @@ import { agentsBadge, mineAtWork, sideGroups, withTeams } from "../src/ui/harnes
 import { createSideView, LIST_LINE, NO_THREADS } from "../src/ui/harness/views/side.js";
 import { fakeH, textOf } from "./helpers/fake-dom.js";
 import { agentRow, menuRows, NOW, sideIO, sideSeams } from "./helpers/side-view.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Every node under `n` that `pred` picks. @param {any} n @param {(x: any) => boolean} pred @param {any[]} [out] @returns {any[]} */
 const all = (n, pred, out = []) => {
@@ -168,7 +169,7 @@ describe("the sidebar: an older chat's team on the side under its chat's row", (
       brain.stop();
     } finally {
       archive.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

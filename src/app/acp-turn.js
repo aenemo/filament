@@ -235,8 +235,8 @@ export function asOneMessage(format, body) {
 const effortModelId = (effortTemplate, template, base, captures, effort) =>
   effortTemplate.replace(/\{model\}/g, renderUpstreamModel(template, base, captures).replace(/@[A-Za-z][\w-]*$/, "")).replace(/\{effort\}/g, effort);
 
-/** The switch a call of Filament's own is judged under: read-only, no rule and nothing learned. */
-const READS_ONLY = () => createAgentPermits({ rules: [], modeNow: () => /** @type {const} */ ("read-only"), learned: null });
+/** The switch a call of Filament's own is judged under: read-only, no rule and nothing learned. @param {Record<string, string>} launchEnv */
+const READS_ONLY = (launchEnv) => createAgentPermits({ launchEnv, rules: [], modeNow: () => /** @type {const} */ ("read-only"), learned: null });
 
 /**
  * Why a request the chat's mode asks about is refused on a turn sent unattended (HarnessV4_Overnight_Plan OV-D34), in
@@ -4616,6 +4616,7 @@ export function createAcpTurn(deps) {
       const browsers = deps.browsers || null;
       const moded = sessionMode({ config, archive, chain: chain || chainRef || null, sit: mem?.sit, header: modeAsked, devices: deps.devices ?? null, device: agentDevice, readsAs });
       return createAgentPermits({
+        launchEnv,
         rules: rulesFrom(mem?.sit?.settings || null),
         modeNow: moded.modeNow,
         // A run its launch holds to reading: a command that only reads past its folder is judged as its reads mode judges.
@@ -5828,7 +5829,7 @@ export function createAcpTurn(deps) {
       // A turn the session made read-only — a /plan's (the owner's plan mode of 11-06) — launches its helpers read-only
       // too, as the loop's door does; any other follows the session's mode at each launch.
       const fixed = sessionMode({ config, archive: /** @type {any} */ (memory).archive || null, chain: chainId, sit: mem?.sit, header: modeAsked }).fixed;
-      const door = sa.openTurn({ chainId, workerChoices: workerChoices && !unattended, runId: rec.id, cwd: String(cwdHint || ""), mode: fixed === "read-only" ? "read-only" : null, readsAs: metaReads, model: accountRoute?.workerModel() ?? String(body.model), thinking: null, runsNow: () => ({ model: accountRoute?.workerModel() ?? nameNow, thinking: null }), fork: null, cache: null, side, emit, round: at, owes: null, before: null, opens: opensNow, attach: attachOf(String(cwdHint || "")) });
+      const door = sa.openTurn({ chainId, workerChoices: workerChoices && !unattended, runId: rec.id, cwd: String(cwdHint || ""), mode: fixed === "read-only" ? "read-only" : null, readsAs: metaReads, model: accountRoute?.workerModel() ?? String(body.model), thinking: null, runsNow: () => ({ model: accountRoute?.workerModel() ?? nameNow, thinking: null }), fork: null, cache: null, side, emit, round: at, owes: null, before: null, wakeEnvelopes: mem?.sit?.wakeEnvelopes, opens: opensNow, attach: attachOf(String(cwdHint || "")) });
       turnInbox = door.inbox;
       const lt = createLaunchTurn({
         registry: sa,
@@ -6402,7 +6403,7 @@ export function createAcpTurn(deps) {
             // unattended has nobody to ask (HarnessV4_Overnight_Plan OV-D32 to OV-D34).
             asks,
             asker: harness ? askPage : host && registry ? workerAsker(registry, host, runs ? (text, from) => runs.steer(rec.id, { kind: "note", text, from }) : null) : chatTurn ? (unattended ? askNobody : askPage) : null,
-            permits: chatTurn || host ? sessionPermits() : ownCall ? READS_ONLY() : null,
+            permits: chatTurn || host ? sessionPermits() : ownCall ? READS_ONLY(launchEnv) : null,
             // A call of Filament's own answers in its words: no prompt carries it on past a call it was kept from.
             carriesOn: !ownCall,
             // The harness chat the turn runs in: the agent's own turns show there (AC3-9).

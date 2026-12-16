@@ -6,7 +6,7 @@
 import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -16,6 +16,7 @@ import { FAKE_ACP_AGENT, startApp, fakeUpstream, anthropicReply } from "./helper
 import { afterHead } from "./helpers/agent-head.js";
 import { EARLIER_WORDS } from "../src/adapters/agents/compactions.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -351,7 +352,7 @@ describe("a rewind's files where a link stands in the way", () => {
       /** @type {any[]} */
       const rounds = [{ place, round: 1, agent: "", before: before.at, after: after.at, base: "round", own: ["a.txt", "sub/file.txt"], command: false, turn: 1 }];
       // Since: its folder is a link to one outside the repository, whose file is someone else's.
-      rmSync(join(dir, "sub"), { recursive: true });
+      removeTreeSync(join(dir, "sub"));
       writeFileSync(join(outside, "file.txt"), "someone's, outside\n");
       try {
         symlinkSync(outside, join(dir, "sub"), "junction");

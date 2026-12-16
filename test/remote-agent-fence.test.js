@@ -12,7 +12,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, parse, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,7 @@ import { anthropicReply, fakeUpstream } from "./helpers/app.js";
 import { pinnedFetch } from "../src/services/machines/pinned.js";
 import { removeDirs } from "./helpers/wait.js";
 import { AGENT_TAKES, agentFileRefusal, agentFolderRefusal, agentModelRefusal, aliasedPath, copiesRefusal, notRooted, viewFolderRefusal } from "../src/http/admin/remote.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
@@ -458,7 +459,7 @@ test("the folder fence for another machine's agents: never a credentials folder,
     assert.equal(agentFolderRefusal(join(project, "src"), { ...o, roots: [project], folders: [] }), null);
     assert.match(String(agentFolderRefusal(dirname(project), { ...o, roots: [project] })), /not under any folder listed in agentLoop\.roots/);
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    removeTreeSync(base);
   }
 });
 
@@ -479,7 +480,7 @@ test("Google Cloud's and Docker's folders under AppData's Roaming are credential
     mkdirSync(join(roaming, "Code"), { recursive: true });
     assert.equal(agentFolderRefusal(join(roaming, "Code"), o), null);
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    removeTreeSync(base);
   }
 });
 
@@ -510,7 +511,7 @@ test("the folder fence reads a folder's names as the filesystem would: a name en
     assert.match(agentFileRefusal(project, ".ssh./id_rsa"), /ends in a dot or a space/);
     assert.match(agentFileRefusal(project, "src/../.ssh/id_rsa"), /never read a credentials folder; src\/\.\.\/\.ssh\/id_rsa is in \.ssh/);
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    removeTreeSync(base);
   }
 });
 
@@ -556,7 +557,7 @@ test("the fence after the swarm's review: a folder named as another system write
     assert.deepEqual(fencedAdded([project, home], (f) => agentFolderRefusal(f, o), rec), [project]);
     assert.match(String(rec.changes?.[0]), /an added folder is left out — .*another machine's agents' fence keeps it/);
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    removeTreeSync(base);
   }
 });
 
@@ -576,7 +577,7 @@ test("a short name Windows made for a credentials folder is refused, and the fol
     // A view device's fence keys its folder by its long name: the short one is the same folder.
     assert.equal(viewFolderRefusal(join(project, short), { folders: [join(project, ".ssh")], dataDir: o.dataDir, home: o.home }), null);
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    removeTreeSync(base);
   }
 });
 

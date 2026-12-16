@@ -66,6 +66,7 @@ import { summarizeInSlices, estTokens } from "../trim.js";
 import { SessionPolicies } from "./policy.js";
 import {
   KNOBS,
+  MIRRORS,
   applyPatch,
   chainBeneath,
   flatten,
@@ -1924,46 +1925,39 @@ export class MemoryService {
   }
 
   /**
-   * The knobs whose effect lives outside the document, mirrored where their readers look (D7): memory.enabled into the
-   * chain's muted flag, display.* into the sidebar's chain-meta flags, model.name into the chain's model column, privacy into the learner's guard and the search index. The mirror is written, never
-   * read back. `muted` mirrors the session's OWN choice only — set exactly when the session's layer holds
-   * memory.enabled false — so a global off/on never leaves a session muted behind it.
+   * What a change of the knobs whose effect lives outside the document writes where their readers look (D7,
+   * session-settings.js `MIRRORS`): a name or model into the chain's column, privacy into the learner's guard and the
+   * search index. The row's flags (memory.enabled's muted, display.*'s pinned, archived, unread) the archive writes
+   * with the layer itself (archive.js `setChainSettings`): what the session's OWN layer says, so a global off/on never
+   * leaves a session muted behind it. The mirror is written, never read back.
    * @param {string} chainId @param {{ path: string, to: any }[]} changes
    */
   #mirrorSession(chainId, changes) {
     const a = this.archive;
     if (!a) return;
     let learn = false, index = false;
-    /** @type {Record<string, any>} */
-    const flags = {};
     for (const c of changes) {
-      if (c.path === "memory.enabled") {
-        try {
-          this.brain?.mute(chainId, c.to === false);
-        } catch (/** @type {any} */ e) {
-          this.log("warn", `memory: ${chainId} mirror of memory.enabled failed: ${e.message}`);
-        }
-      }
-      if (c.path === "display.pinned") flags.pinned = c.to ? true : undefined;
-      if (c.path === "display.archived") flags.archived = c.to ? true : undefined;
-      if (c.path === "display.unread") flags.unread = c.to ? true : undefined;
-      if (c.path === "display.title") {
+      const m = MIRRORS.find((x) => x.path === c.path);
+      const column = m && "column" in m ? m.column : null;
+      if (column === "title") {
         a.setTitle(chainId, typeof c.to === "string" && c.to ? c.to : null);
         // A name of the person's: Filament's mark goes, and the side model never names the chat (app/chat-namer.js).
-        flags.autoNamed = undefined;
+        a.mergeMeta(chainId, { autoNamed: undefined });
       }
-      if (c.path === "model.name") a.setChainModel(chainId, typeof c.to === "string" && c.to ? c.to : null);
+      if (column === "model") a.setChainModel(chainId, typeof c.to === "string" && c.to ? c.to : null);
       if (c.path === "memory.learn" || c.path === "privacy.learn") learn = true;
       if (c.path === "memory.index" || c.path === "privacy.index") index = true;
     }
-    if (Object.keys(flags).length)
-      try {
-        a.mergeMeta(chainId, flags);
-        // The teams beside a chat are archived with it, and come back with it (team_v2_plan §9 Q9).
-        if ("archived" in flags) for (const id of a.besideOf(chainId)) a.mergeMeta(id, { archived: flags.archived });
-      } catch (/** @type {any} */ e) {
-        this.log("warn", `memory: ${chainId} mirror of ${Object.keys(flags).join(", ")} failed: ${e.message}`);
-      }
+    // The teams beside a chat are archived with it, and come back with it (team_v2_plan §9 Q9): in their own layer, as
+    // any chat is.
+    const archived = changes.find((c) => c.path === "display.archived");
+    if (archived)
+      for (const id of a.besideOf(chainId))
+        try {
+          this.policies.patchSession(id, archived.to ? { patch: { display: { archived: true } } } : { unset: ["display.archived"] });
+        } catch (/** @type {any} */ e) {
+          this.log("warn", `memory: ${id}, beside ${chainId}, was not ${archived.to ? "archived" : "brought back"} with it: ${e.message}`);
+        }
     if (learn || index) this.assertPrivacy(chainId, { learn, index });
   }
   /**

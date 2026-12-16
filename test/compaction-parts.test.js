@@ -358,6 +358,13 @@ const COLD_PLAN = Object.freeze({
 /** The card's choices for a plan of Filament's loop. @param {any} plan @param {string | null} [chosen] */
 const kindsOf = (plan, chosen = null) => askChoices({ plan, agent: false, agentName: "", now: 0, chosen });
 
+test("a resume card offers only the ways that make the chat smaller", () => {
+  const ways = (allowed) => askChoices({ plan: COLD_PLAN, agent: false, agentName: "", now: 0, chosen: "side", allowed });
+  assert.deepEqual(ways(["same", "fold"]).map((w) => [w.id, w.recommended]), [["fold", true], ["same", false]]);
+  assert.deepEqual(ways(["same"]).map((w) => w.id), ["same"]);
+  assert.deepEqual(ways([]), []);
+});
+
 // (fails before: yes — the owner's rules of 10-31: the card offered five ways against a target, Least lossy and the
 // tail among them; it offers the three kinds — the same model recommended while its cache is warm, the side model once
 // it is cold — with the instant fold, and the same model costly on a cold cache)

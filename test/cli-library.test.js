@@ -84,6 +84,7 @@ describe("filament library, against a running Filament", () => {
     let card = (await read("/agents")).saved.find((/** @type {any} */ c) => c.tag === "qa");
     assert.deepEqual([card.name, card.may, card.models, card.sees.view, card.thinks], ["QA", "read", ["brain-a", "brain-b"], "folded", "You check."]);
     const show = await run(["library", "agents", "show", "qa"]);
+    assert.match(show.out.join("\n"), /Git history and diffs/);
     assert.match(show.out.join("\n"), /^@qa — QA \(yours\)\n {2}good for: checks a change against its tests\n {2}may: read\n {2}models: brain-a, brain-b\n {2}sees: folded\n/);
     const edit = await run(["library", "agents", "edit", "qa", "--models", "brain-c", "--tools-off", "browser,web", "--json"]);
     assert.equal(edit.code, EXIT.ok, edit.text);

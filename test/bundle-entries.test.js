@@ -6,10 +6,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { bundleEntries } from "../scripts/bundle-entries.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** An app's folder of modules, as electron-builder packs it: written, then bundled in place. @param {Record<string, string>} files */
 function appOf(files) {
@@ -62,7 +63,7 @@ test("each module of a bundled entry finds its own files, and one that runs as a
     const relay = spawnSync(process.execPath, [join(appDir, "src", "relay.js")], { encoding: "utf8" });
     assert.match(relay.stdout, /RELAY RAN/, "and its own file, left beside the bundle, still runs as one");
   } finally {
-    rmSync(appDir, { recursive: true, force: true });
+    removeTreeSync(appDir);
   }
 });
 
@@ -86,8 +87,8 @@ test("an app reached through a link keeps each module's own place", async () => 
       if (process.platform === "win32") rmdirSync(link);
       else unlinkSync(link);
     } catch {}
-    rmSync(dirname(link), { recursive: true, force: true });
-    rmSync(appDir, { recursive: true, force: true });
+    removeTreeSync(dirname(link));
+    removeTreeSync(appDir);
   }
 });
 
@@ -98,6 +99,6 @@ test("a module that reads import.meta.dirname stops the build, in words, and not
     await assert.rejects(bundleEntries({ appDir, entries: ["bin/cli.js"] }), /src[\\/]dir\.js reads import\.meta\.dirname/);
     assert.equal(readFileSync(join(appDir, "bin", "cli.js"), "utf8"), entry, "the entry as it was");
   } finally {
-    rmSync(appDir, { recursive: true, force: true });
+    removeTreeSync(appDir);
   }
 });

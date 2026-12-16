@@ -4,10 +4,11 @@
 // Mac terminal starts through without its execute bits: after an install, and before a build, they are set.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ptyHelpers, ptyHelpersRunnable } from "../scripts/pty-helper.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A folder with node-pty installed in it, its helpers as npm leaves them: read and written, never run. */
 function installed() {
@@ -39,7 +40,7 @@ test("node-pty's helpers are made runnable where they are not, once; on Windows 
     }
     assert.deepEqual(ptyHelpers(mkdtempSync(join(tmpdir(), "fl-nopty-"))), [], "no node-pty: none");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -63,7 +64,7 @@ test("a Linux prebuild's helper is made runnable too, as one built from source i
       }
     }
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 

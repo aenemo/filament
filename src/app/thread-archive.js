@@ -405,14 +405,16 @@ export function createThreadArchive(deps) {
      * A chat archived, and with `threads` every thread under it not archived yet (Archive all), else it alone (Only
      * this chat) — each as the page's Archive writes it. Each thread Archive all takes is marked archived with it
      * (`archivedWith`), to come back with it; the chat itself is its own. → the chats archived, and what became of each
-     * thread's folder, once each is settled. Refused where the chat itself could not be archived; a thread that could
-     * not be is logged.
+     * thread's folder, once each is settled, and `already` where the chat itself was archived before, which a press of
+     * Archive on a row that had not heard so asks (X6: the page and the command said "archived" of nothing done).
+     * Refused where the chat itself could not be archived; a thread that could not be is logged.
      * @param {string} id @param {{ threads?: boolean }} [o]
-     * @returns {Promise<{ archived: string[], folders: FolderDone[] }>}
+     * @returns {Promise<{ archived: string[], folders: FolderDone[], already?: true }>}
      */
     async archive(id, { threads = false } = {}) {
       const chainId = String(id || "");
       if (!(deps.archive().hasChain ? deps.archive().hasChain(chainId) : deps.archive().getChain(chainId))) throw refused(404, "no such session");
+      const already = archivedOf(chainId);
       const ids = [chainId, ...(threads ? threadsUnder(chainId).filter((t) => !archivedOf(t)) : [])];
       /** @type {string[]} */
       const archived = [];
@@ -440,7 +442,7 @@ export function createThreadArchive(deps) {
         going.push(put(x));
       }
       const folders = /** @type {FolderDone[]} */ ((await Promise.all(going)).filter(Boolean));
-      return { archived, folders };
+      return { archived, folders, ...(already ? { already: /** @type {const} */ (true) } : {}) };
     },
     /**
      * A thread detached from its lead: a chat of its own, letters between the two no longer flowing. Its folder stays

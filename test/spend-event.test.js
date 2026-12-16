@@ -4,11 +4,12 @@
 // ledger on the events feed every page holds, `{ type: "spend", chainId, usage }`, and the page puts it in the view.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { until, readEvents } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const reply = (/** @type {any[]} */ blocks, stop = "end_turn") =>
   anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
@@ -35,7 +36,7 @@ describe("a session's spend on the events feed", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 
   // (fails before: yes — nothing said a booking: the feed carried no spend message, and the page's Spend waited for

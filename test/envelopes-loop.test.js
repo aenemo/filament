@@ -284,6 +284,19 @@ test("a turn that would end with one still sealed is told once, then ends; the n
   assert.deepEqual(s.registry.envelopes("c1").map((e) => e.n), [1], "none opened for it");
 });
 
+// (fails before: yes — the lead's of 12-16: the reminder told the agent a letter it left sealed waited for its next turn,
+// where its end now wakes the chat with it open)
+test("the turn's end says a letter left sealed comes back open in a wake; a report, or a letter whose wake was refused, waits for the next turn", () => {
+  const env = (/** @type {number} */ n, /** @type {any} */ more = {}) => ({ n, from: `x${n}`, description: "D", sender: `the chat "C${n}"`, subject: `S${n}`, ...more });
+  const said = (/** @type {any[]} */ list) => sealedReminder(list).replace(/^\[Filament: .*?\): open (it|them) now with Filament's envelope tool, or end your turn and /, "");
+  assert.equal(said([env(1, { via: "chat" })]), "Filament wakes you with it open.]");
+  assert.equal(said([env(1, { via: "agent" }), env(2, { via: "steer" })]), "Filament wakes you with them open.]");
+  assert.equal(said([env(1, { via: "chat" }), env(2)]), "Filament wakes you with the letter among them open, and the other waits for your next turn.]");
+  assert.equal(said([env(1, { via: "chat" }), env(2, { via: "agent" }), env(3, { via: "chat", refused: true }), env(4, { via: "team" })]), "Filament wakes you with the letters among them open, and the others wait for your next turn.]");
+  assert.equal(said([env(1, { via: "chat", refused: true })]), "it waits for your next one.]");
+  assert.equal(sealedReminder([]), "");
+});
+
 // (fails before: yes — the fold took the line, and nothing said it again)
 test("after a compaction the sealed ones are listed again, after the summary", async () => {
   const s = scripted();

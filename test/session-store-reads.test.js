@@ -319,11 +319,12 @@ describe("the goal", () => {
     } finally {
       memory.sessionTruth = real;
     }
-    // The header's Pin reads it there: the whole answer builds the chat's statistics, and its Still open is not waited for.
+    // The header's Pin reads nothing before its write (X10): it sends what the page offered and draws what the write
+    // answers — neither the whole answer, which builds the chat's statistics, nor this one.
     const header = readFileSync(new URL("../src/ui/harness/header.js", import.meta.url), "utf8");
-    const toggle = header.slice(header.indexOf("async function togglePinned()"), header.indexOf("async function archive()"));
-    assert.ok(toggle.includes("api(`/sessions/${encodeURIComponent(chat.chainId)}/goal`)"), "the pin's read");
-    assert.ok(toggle.includes("const next = !r?.pinned;"), "what it says, as the route gives it");
+    const toggle = header.slice(header.indexOf("async function togglePinned("), header.indexOf("async function archive()"));
+    assert.ok(!/\/goal`|api\(`\/sessions\/\$\{encodeURIComponent\([^)]*\)\}`\)/.test(toggle), "no read of the chat before the write");
+    assert.ok(toggle.includes('r?.flat?.["display.pinned"]'), "the chat drawn as the write answers");
     assert.deepEqual(await get("/sessions/nope/goal"), { status: 404, json: { error: "no such session" } });
     assert.deepEqual(await get("/sessions/nope"), { status: 404, json: { error: "no such session" } });
   });

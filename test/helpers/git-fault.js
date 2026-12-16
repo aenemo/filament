@@ -19,13 +19,14 @@
 // end, on a BroadcastChannel. A git call started on the process's own thread — one whose time runs past git()'s own, a
 // checkout, or that reads a stream (snapshot.js `execFileHere`) — is armed alike: its execFile is wrapped there.
 import cp, { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { BroadcastChannel, isMainThread, threadId } from "node:worker_threads";
+import { removeTreeSync } from "../../src/files/remove-tree.js";
 
 /**
  * The git call whose words are `ask`, started with `instead`; `input`, where given, a pattern in what it reads on its
@@ -210,7 +211,7 @@ let here = null;
 export function gitFaultsHere() {
   if (here) return here;
   const dir = mkdtempSync(join(tmpdir(), "filament-git-faults-"));
-  process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+  process.on("exit", () => removeTreeSync(dir));
   Object.assign(process.env, {
     FILAMENT_GIT_FAULTS: dir,
     FILAMENT_GIT_FAULTS_PID: String(process.pid),

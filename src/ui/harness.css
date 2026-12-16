@@ -568,22 +568,8 @@ button.sm.ghost[aria-disabled="true"]:hover { background: none; color: var(--col
 .c-thread-chev { opacity: 0.7; }
 .c-thread-chev svg { width: 12px; height: 12px; }
 .c-thread-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A thread's tag after its name (lib/thread-head.js; the owner's design of 12-01, screen 7), in a thread's indigo; and at
-   the header's end, the model it runs on and the plan window its account spends, pills that give up their room long
-   before the title does: the gauge amber from 80 %, red when spent, as the Account instrument's. */
+/* A thread's tag after its name (lib/thread-head.js; the owner's design of 12-01, screen 7), in a thread's indigo. */
 .c-thread-tag { flex: none; margin-left: 4px; padding: 0 6px; border-radius: 5px; line-height: 18px; font-size: var(--text-ui-xs); font-weight: 600; color: var(--color-sys-indigo-text); background: color-mix(in oklab, var(--color-sys-indigo) 16%, transparent); }
-.c-run { flex: 0 1000 auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
-.c-run-pill { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 9px; border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent); border-radius: 8px; background: transparent; font: inherit; font-size: var(--text-ui-sm); color: var(--color-foreground-subtle); white-space: nowrap; cursor: pointer; }
-.c-run-pill:hover { background: var(--color-hover); color: var(--color-foreground); }
-.c-run-pill:focus-visible { outline: 2px solid color-mix(in oklab, var(--color-sys-blue) 70%, transparent); outline-offset: 1px; }
-.c-run-pill .mk { width: 14px; height: 14px; color: var(--color-foreground); }
-.c-run-pill .mk-g { width: 12px; height: 12px; }
-.c-run-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.c-run-gauge { flex: none; display: inline-flex; }
-.c-run-gauge svg { display: block; overflow: visible; }
-.c-run-gauge .inst-track { stroke: var(--inst-track); }
-.c-run-pill.is-warn { color: var(--color-sys-orange-text); }
-.c-run-pill.is-error { color: var(--color-sys-red-text); }
 /* The one place chip (M2): the chat's branch, or the place its agent works in now — green, live — while elsewhere. It
    stands under the box with the last turn's count, after Overview's button (the owner's of 10-30). */
 .composer-strip .slot-place { display: contents; }
@@ -1242,7 +1228,7 @@ html.app-frame .zc-sheet { height: calc(100dvh - var(--bar-h) - 20px); }
 .app-shell:is(.w-compact, .w-medium) .c-bar .hdr-more { display: grid; }
 .app-shell:is(.w-compact, .w-medium).can-back .c-bar .hdr-back { display: grid; }
 .app-shell:is(.w-compact, .w-medium) .c-left { gap: 4px; padding-left: 6px; }
-.app-shell:is(.w-compact, .w-medium) .c-bar :is(.view-tabs-slot, .c-mid, .c-thread, .c-run, .hdr-machine, .hdr-panes, .hdr-layout, .hdr-editor, .hdr-help, .c-div) { display: none; }
+.app-shell:is(.w-compact, .w-medium) .c-bar :is(.view-tabs-slot, .c-mid, .c-thread, .hdr-machine, .hdr-panes, .hdr-layout, .hdr-editor, .hdr-help, .c-div) { display: none; }
 .app-shell:is(.w-compact, .w-medium) .c-crumb > :is(.ws-chip, .c-sep) { display: none; }
 .transcript {
   flex: 1; overflow-y: auto; min-height: 0; scroll-behavior: auto; scrollbar-gutter: stable;

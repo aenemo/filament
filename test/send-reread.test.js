@@ -15,6 +15,7 @@ import { KEY_FILE_MAX_BYTES, bundleSnapshot, captureCopy, checkoutCopy, importBu
 import { createRemoteAgents, sendsKept } from "../src/app/agent/remote-agents.js";
 import { MIRROR } from "../src/services/transfers.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @param {import("node:test").TestContext} t @param {string} name */
 const folder = (t, name) => {
@@ -46,7 +47,7 @@ const copyOf = async (t, dir) => {
   const base = folder(t, "there");
   const b = await bundleSnapshot(dir, { machine: "m", project: "p", haves: [] });
   assert.ok(b.ok && b.file, b.ok ? "" : b.error);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   const mirror = join(base, "m", MIRROR);
   assert.ok((await importBundle(mirror, String(b.file))).ok);
   const copy = join(base, "copies", "From Laptop", "p", "1");
@@ -69,7 +70,7 @@ test("a junction in the project: what it leads to is not sent, said by the junct
   symlinkSync(join(dir, "src"), join(dir, "again"), "junction");
   const b = await bundleSnapshot(dir, { machine: "m", project: "p" });
   assert.ok(b.ok, b.ok ? "" : b.error);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   assert.deepEqual(filesOf(dir, b.commit), [".gitignore", "src/a.js"], "nothing read through a junction goes");
   assert.deepEqual(b.left, [
     { path: "again", why: "a junction: what it leads to is not sent" },
@@ -89,14 +90,14 @@ test("a junction in a copy refuses its capture, as a link out of its tree does; 
   symlinkSync(theirs, join(copy, "vendor"), "junction");
   assert.deepEqual(await captureCopy(mirror, copy, { pin: "1" }), { ok: false, error: "the copy holds a junction (vendor): what changed in it stays there" });
   unlinkSync(join(copy, "vendor"));
-  rmSync(join(copy, "src"), { recursive: true, force: true });
+  removeTreeSync(join(copy, "src"));
   symlinkSync(theirs, join(copy, "src"), "junction");
   assert.deepEqual(await captureCopy(mirror, copy, { pin: "1" }), { ok: false, error: "the copy holds a junction (src): what changed in it stays there" });
   unlinkSync(join(copy, "src"));
   writeFileSync(join(copy, "made.txt"), "made there\n");
   const cap = await captureCopy(mirror, copy, { pin: "1" });
   assert.ok(cap.ok && cap.file, JSON.stringify(cap));
-  t.after(() => cap.ok && cap.dir && rmSync(cap.dir, { recursive: true, force: true }));
+  t.after(() => cap.ok && cap.dir && removeTreeSync(cap.dir));
   assert.deepEqual(filesOf(mirror, cap.commit), [".gitignore", "made.txt"]);
   assert.equal(existsSync(join(theirs, "keep.txt")), true, "what the junction led to is kept");
 });
@@ -143,7 +144,7 @@ test("a private key by its first lines stays here, whatever its name: a small fi
   writeFileSync(join(dir, "plain.txt"), "nothing secret\n");
   const b = await bundleSnapshot(dir, { machine: "m", project: "p" });
   assert.ok(b.ok, b.ok ? "" : b.error);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   assert.deepEqual(b.left, [
     { path: "notes/backup.txt", why: "a private key, by its first lines" },
     { path: "src/config.txt", why: "a secret's file changed here: the committed one goes" },
@@ -158,7 +159,7 @@ test("a private key by its first lines stays here, whatever its name: a small fi
   writeFileSync(join(copy, "host-key.txt"), KEY);
   const cap = await captureCopy(mirror, copy, { pin: "1" });
   assert.ok(cap.ok && cap.file, JSON.stringify(cap));
-  t.after(() => cap.ok && cap.dir && rmSync(cap.dir, { recursive: true, force: true }));
+  t.after(() => cap.ok && cap.dir && removeTreeSync(cap.dir));
   assert.deepEqual(cap.left, [{ path: "host-key.txt", why: "a private key, by its first lines" }]);
   assert.deepEqual(filesOf(mirror, cap.commit), [".gitignore", "made.txt", "plain.txt", "src/a.js", "src/config.txt"]);
 });
@@ -187,7 +188,7 @@ test("the files in no commit that go are named: by the copy made, and to the per
   writeFileSync(join(dir, "node_modules", "i.js"), "ignored\n");
   const b = await bundleSnapshot(dir, { machine: "m", project: "p" });
   assert.ok(b.ok, b.ok ? "" : b.error);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   assert.deepEqual(b.untracked, ["draft.md", "dumps/customers.csv"], "what goes that HEAD does not hold: no changed file, none that stays, none ignored");
 
   /** @type {any[]} */
@@ -262,7 +263,7 @@ test("a repository made in a copy, with no commit even, stays there, said, and t
   writeFileSync(join(copy, "made.txt"), "made there\n");
   const cap = await captureCopy(mirror, copy, { pin: "1" });
   assert.ok(cap.ok && cap.file, JSON.stringify(cap));
-  t.after(() => cap.ok && cap.dir && rmSync(cap.dir, { recursive: true, force: true }));
+  t.after(() => cap.ok && cap.dir && removeTreeSync(cap.dir));
   assert.deepEqual(cap.left, [
     { path: "tools/empty", why: "a repository of its own: none is sent yet" },
     { path: "vendored", why: "a repository of its own: none is sent yet" },
@@ -281,7 +282,7 @@ test("what stays in a copy by its name is never read into the mirror: its captur
   writeFileSync(join(copy, "made.txt"), "made there\n");
   const cap = await captureCopy(mirror, copy, { pin: "1" });
   assert.ok(cap.ok && cap.file, JSON.stringify(cap));
-  t.after(() => cap.ok && cap.dir && rmSync(cap.dir, { recursive: true, force: true }));
+  t.after(() => cap.ok && cap.dir && removeTreeSync(cap.dir));
   assert.deepEqual(cap.left, [
     { path: ".aws/credentials", why: "in a credentials folder (.aws)" },
     { path: ".env.local", why: "a secret's file by its name" },

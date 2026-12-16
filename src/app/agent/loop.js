@@ -4440,7 +4440,8 @@ async function loopTurn(a, ctl) {
         continue;
       }
       // Envelopes still sealed as the turn would end (HarnessV4_Envelopes_Plan EN-D5, case 11): said once, and the next
-      // end is the agent's — they wait for its next turn, which lists them.
+      // end is the agent's — a letter wakes the chat with it open once the turn ends, the rest wait for its next turn,
+      // which lists them (envelopes.js `sealedReminder`).
       if (inbox && !reminded) {
         const list = inbox.sealed?.() || [];
         const r = sealedReminder(list);

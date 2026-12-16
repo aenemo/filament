@@ -601,14 +601,14 @@ test("a briefing is tried on turns memory takes part in: three muted turns first
   const texts = ["what does the tray watchdog restart?", "and how often does it check?", "where does it log?", "why did Filament restart twice?"];
   const at = (/** @type {number} */ n) => req(texts.slice(0, n), { cwd: "C:\\muted-first", headers: { ...CC_UA, "x-session-id": "muted-first" } });
   const chain = svc.chainFor(svc.situate(at(1)));
-  svc.brain.mute(chain.id, true);
+  svc.patchSessionSettings(chain.id, { patch: { memory: { enabled: false } } });
   for (let n = 1; n <= 3; n++) {
     const prep = await svc.prepare(svc.situate(at(n)), { requestId: `mf${n}` });
     assert.equal(prep.chain, chain.id); assert.equal(prep.muted, true);
     svc.afterReply({ chainId: prep.chain, turnId: prep.turn, requestId: `mf${n}`, finalMessage: { role: "assistant", content: [{ type: "text", text: "Done." }] }, replyText: "Done.", outputChars: 5 });
   }
   assert.equal(svc.archive.getChain(chain.id).turns, 3, "three turns recorded while muted");
-  svc.brain.mute(chain.id, false);
+  svc.patchSessionSettings(chain.id, { unset: ["memory.enabled"] });
   const r4 = at(4); const prep4 = await svc.prepare(svc.situate(r4), { requestId: "mf4" });
   assert.ok(prep4.briefing > 0, prep4.notes.join(" | "));
   // The system prompt went out without one three times: it rides the message it was built on (t418).

@@ -5,10 +5,11 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSkillStore, shownAddress, skillFoldersUnder } from "../src/app/skill-store.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A temporary home with Claude Code's, Codex's and Cursor's skill folders, a data folder and a shipped folder. */
 function world() {
@@ -30,7 +31,7 @@ function world() {
   skill("shipped/opus-rules", "opus-rules", "How Opus works");
   put("mine/empty/README.md", "nothing");
   const store = (/** @type {any} */ o = {}) => createSkillStore({ dataDir: join(root, "data"), shippedDir: join(root, "shipped"), home: join(root, "home"), env: {}, now: () => 1000, ...o });
-  return { root, store, done: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, store, done: () => removeTreeSync(root) };
 }
 
 describe("the skill store (S1-6)", () => {
@@ -244,7 +245,7 @@ describe("the skill store (S1-6)", () => {
     assert.deepEqual(off.skills.library.map((/** @type {any} */ l) => l.name).sort(), ["books", "dashboards", "opus-rules"]);
     assert.ok(off.skills.library.every((/** @type {any} */ l) => l.path.endsWith("SKILL.md") && typeof l.description === "string"));
     assert.deepEqual(none, { skills: {} }, "the document given is left as it was");
-    rmSync(join(w.root, "mine/books"), { recursive: true });
+    removeTreeSync(join(w.root, "mine/books"));
     assert.deepEqual(s.into(doc).skills.gone, ["Books", "nope"], "a skill whose folder is gone is named as the place names it");
     w.done();
   });

@@ -1221,6 +1221,19 @@ const PROGRAMS = {
   filament: filamentCli,
 };
 
+/** The variables that change which repository, config, programs or output a Git read has. */
+const GIT_CHANGES = /^GIT_(?:DIR|WORK_TREE|COMMON_DIR|CONFIG(?:_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM))?|EXEC_PATH|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|EXTERNAL_DIFF|TRACE.*|PAGER|ATTR_SOURCE|DIFF_OPTS|GRAFT_FILE|SHALLOW_FILE|NAMESPACE)$/i;
+
+/**
+ * Both shells use the same Git checks after splitting the command into literal arguments.
+ * @param {Word[]} args @param {Place} at @param {Record<string, string | undefined>} env
+ */
+export function readOnlyGit(args, at, env) {
+  if (Object.keys(env).some((k) => GIT_CHANGES.test(k) && env[k]))
+    return no("the environment changes Git's repository, config, programs or output");
+  return PROGRAMS.git(args, at);
+}
+
 /**
  * `cd <folder>`, first and before the commands it runs in: one folder, inside the working folder or a folder added to
  * it, with no link on the way (a later path's leading `..` is read by its letters from it). A pipe runs it apart from what follows, which stays in the working
@@ -1423,7 +1436,7 @@ export function readOnlyCommand(command, { root, shell, env = {}, reads = [], ag
     }
     // A word with a glob keeps the glob's characters, which no program's name holds: it is refused here too.
     if (!Object.hasOwn(PROGRAMS, prog.text)) return no(`\`${prog.text}\` is not one of the programs known to only read`);
-    const v = PROGRAMS[prog.text](args, at);
+    const v = prog.text === "git" ? readOnlyGit(args, at, env) : PROGRAMS[prog.text](args, at);
     if (!v.ok) return v;
     if (failed) {
       const there = PROGRAMS[prog.text](args, failed.at);

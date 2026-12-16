@@ -9,12 +9,13 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, lstatSync, realpathSync, renameSync, rmSync, openSync, closeSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, lstatSync, realpathSync, renameSync, openSync, closeSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadKey, seal, sealConfig } from "../src/services/config/secrets.js";
 import { loadConfig } from "../src/services/config/store.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "reset.mjs");
 const KEPT = ["config.json", "memory-engine", "models-cache.json", "reset-backups", "secret.key", "token-calib.json"];
@@ -153,7 +154,7 @@ async function install(port, body, { sealed = true, host = "0.0.0.0" } = {}) {
     writeFileSync(join(dir, "config.json"), JSON.stringify(sealed ? sealConfig(cfg, loadKey(dir)) : cfg, null, 2) + "\n");
     await body({ root, dir, memory, backups, foreign });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 }
 

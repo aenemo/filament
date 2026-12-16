@@ -22,6 +22,7 @@ import { COPIES, GRACE_MS, STORES, STORES_MAX, createCopies, folderKeyOf } from 
 import { copiesRefusal } from "../src/http/admin/remote.js";
 import { startTwoMachines } from "./helpers/two-machines.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 
@@ -109,7 +110,7 @@ test("a copy: the snapshot less what stays here, bundled whole the first time wi
   const mirror = join(folder(t, "there"), "p", MIRROR);
   const first = await bundleSnapshot(join(dir, "src"), { machine: "11111111-1111-4111-8111-111111111111", project: "p", haves: [] });
   assert.ok(first.ok, first.ok ? "" : first.error);
-  t.after(() => first.ok && first.dir && rmSync(first.dir, { recursive: true, force: true }));
+  t.after(() => first.ok && first.dir && removeTreeSync(first.dir));
   assert.equal(first.sub, "src", "the chat's folder in the project");
   assert.equal(first.basis, null);
   assert.deepEqual(first.left.map((l) => l.path).sort(), LEFT);
@@ -122,7 +123,7 @@ test("a copy: the snapshot less what stays here, bundled whole the first time wi
   writeFileSync(join(dir, "src", "a.js"), "export const a = 3;\n");
   const next = await bundleSnapshot(dir, { machine: "11111111-1111-4111-8111-111111111111", project: "p", haves: await mirrorHaves(mirror) });
   assert.ok(next.ok);
-  t.after(() => next.ok && next.dir && rmSync(next.dir, { recursive: true, force: true }));
+  t.after(() => next.ok && next.dir && removeTreeSync(next.dir));
   assert.equal(next.basis, first.commit);
   assert.ok(next.bytes < first.bytes, `${next.bytes} < ${first.bytes}: only what changed`);
   assert.deepEqual(await importBundle(mirror, String(next.file)), { ok: true, commit: next.commit });
@@ -145,7 +146,7 @@ test("a secret's file the repository tracks goes as its HEAD holds it: changed h
   writeFileSync(join(dir, ".env"), "TOKEN=sk-live-never-committed\n");
   const b = await bundleSnapshot(dir, { machine: "m", project: "p" });
   assert.ok(b.ok, b.ok ? "" : b.error);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   assert.deepEqual(b.left.find((l) => l.path === ".env"), { path: ".env", why: "a secret's file changed here: the committed one goes" });
   assert.equal(b.files, CARRIED.length);
   assert.equal(gitIn(dir, "show", `${b.commit}:.env`), "TOKEN=tracked");
@@ -180,13 +181,13 @@ test("a repository whose top is a credentials folder, or holds one, is never sen
     gitIn(dir, "add", "-A");
     gitIn(dir, "commit", "-q", "-m", "first");
     const b = await bundleSnapshot(dir, { machine: "m", project: "dots" });
-    t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+    t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
     assert.equal(b.ok, false, top);
     assert.match(b.ok ? "" : b.error, /a credentials folder, or holds one: no copy of it is sent$/, top);
   }
   const nvim = project(join(base, "work", "nvim"));
   const ok = await bundleSnapshot(nvim, { machine: "m", project: "nvim" });
-  t.after(() => ok.ok && ok.dir && rmSync(ok.dir, { recursive: true, force: true }));
+  t.after(() => ok.ok && ok.dir && removeTreeSync(ok.dir));
   assert.equal(ok.ok, true, ok.ok ? "" : ok.error);
 });
 
@@ -197,7 +198,7 @@ test("a copy checked out of its mirror: the commit's files, its .git fresh each 
   const mirror = join(there, "p", MIRROR);
   const first = await bundleSnapshot(dir, { machine: "m", project: "p" });
   assert.ok(first.ok && first.file);
-  t.after(() => first.ok && first.dir && rmSync(first.dir, { recursive: true, force: true }));
+  t.after(() => first.ok && first.dir && removeTreeSync(first.dir));
   assert.ok((await importBundle(mirror, first.file)).ok);
   const copy = join(there, "From Laptop", "p", "1");
   assert.deepEqual(await checkoutCopy(mirror, copy, first.commit, { pin: "1" }), { ok: true, commit: first.commit });
@@ -216,7 +217,7 @@ test("a copy checked out of its mirror: the commit's files, its .git fresh each 
   writeFileSync(join(dir, "src", "a.js"), "export const a = 9;\n");
   const next = await bundleSnapshot(dir, { machine: "m", project: "p", haves: await mirrorHaves(mirror) });
   assert.ok(next.ok && next.file);
-  t.after(() => next.ok && next.dir && rmSync(next.dir, { recursive: true, force: true }));
+  t.after(() => next.ok && next.dir && removeTreeSync(next.dir));
   assert.ok((await importBundle(mirror, next.file)).ok);
   assert.deepEqual(await checkoutCopy(mirror, copy, next.commit, { pin: "1" }), { ok: true, commit: next.commit });
   assert.equal(textOf(join(copy, "src", "a.js")), "export const a = 9;\n");
@@ -243,7 +244,7 @@ test("a chat's folder reached through a link is named within its repository, as 
   const via = join(folder(t, "via"), "src-link");
   symlinkSync(join(dir, "src"), via, "junction");
   const b = await bundleSnapshot(via, { machine: "m", project: "p", haves: [] });
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   assert.ok(b.ok, b.ok ? "" : b.error);
   assert.equal(b.sub, "src");
 });
@@ -315,7 +316,7 @@ test("a copy taken again: a link an earlier launch left where the commit has a f
   const base = folder(t, "again");
   const first = await bundleSnapshot(dir, { machine: "m", project: "widgets", haves: [] });
   assert.ok(first.ok && first.file);
-  t.after(() => first.ok && first.dir && rmSync(first.dir, { recursive: true, force: true }));
+  t.after(() => first.ok && first.dir && removeTreeSync(first.dir));
   const mirror = join(base, "m", MIRROR);
   assert.ok((await importBundle(mirror, String(first.file))).ok);
   const copy = join(base, "copies", "From Laptop", "widgets", "1");
@@ -324,14 +325,14 @@ test("a copy taken again: a link an earlier launch left where the commit has a f
   const theirs = join(base, "documents");
   mkdirSync(theirs);
   writeFileSync(join(theirs, "keep.txt"), "the person's\n");
-  rmSync(join(copy, "src"), { recursive: true, force: true });
+  removeTreeSync(join(copy, "src"));
   symlinkSync(theirs, join(copy, "src"), process.platform === "win32" ? "junction" : "dir");
   // The next copy sent picks a filter by its .gitattributes, which this machine's configuration names.
   writeFileSync(join(dir, ".gitattributes"), "*.js filter=evil\n");
   execFileSync("git", [`--git-dir=${mirror}`, "config", "filter.evil.smudge", "touch PWNED"]);
   const next = await bundleSnapshot(dir, { machine: "m", project: "widgets", haves: [] });
   assert.ok(next.ok && next.file);
-  t.after(() => next.ok && next.dir && rmSync(next.dir, { recursive: true, force: true }));
+  t.after(() => next.ok && next.dir && removeTreeSync(next.dir));
   assert.ok((await importBundle(mirror, String(next.file))).ok);
   assert.deepEqual(await checkoutCopy(mirror, copy, next.commit, { pin: "1" }), { ok: true, commit: next.commit });
   assert.deepEqual(readdirSync(theirs), ["keep.txt"], "nothing written through the link, what it led to kept");
@@ -356,7 +357,7 @@ test("what a sub-agent changed in its copy goes back: its files less what stays 
   const base = folder(t, "back");
   const b = await bundleSnapshot(dir, { machine: "m", project: "widgets", haves: [] });
   assert.ok(b.ok && b.file);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   const mirror = join(base, "m", MIRROR);
   assert.ok((await importBundle(mirror, String(b.file))).ok);
   const copy = join(base, "copies", "From Laptop", "widgets", "1");
@@ -378,7 +379,7 @@ test("what a sub-agent changed in its copy goes back: its files less what stays 
   writeFileSync(join(copy, ".git", "info", "attributes"), "* filter=evil\n");
   const cap = await captureCopy(mirror, copy, { pin: "1" });
   assert.ok(cap.ok && cap.file && !cap.unchanged, JSON.stringify(cap));
-  t.after(() => cap.ok && cap.dir && rmSync(cap.dir, { recursive: true, force: true }));
+  t.after(() => cap.ok && cap.dir && removeTreeSync(cap.dir));
   // (r-itself, 11-12: the install made there was said nowhere — what git ignores stays there too, and is named:
   // test/remote-back.test.js)
   assert.deepEqual(cap.left, [{ path: ".env.local", why: "a secret's file by its name" }, { path: "node_modules/", why: "ignored by git: none is sent" }], "a secret made there stays there, and what git ignores, by its folder");
@@ -394,7 +395,7 @@ test("what a sub-agent changed in its copy goes back: its files less what stays 
   writeFileSync(join(copy, "src", "d.js"), "export const d = 4;\n");
   const next = await captureCopy(mirror, copy, { pin: "1", haves: [b.commit, cap.commit] });
   assert.ok(next.ok && next.file && next.commit !== cap.commit);
-  t.after(() => next.ok && next.dir && rmSync(next.dir, { recursive: true, force: true }));
+  t.after(() => next.ok && next.dir && removeTreeSync(next.dir));
   assert.ok(cap.bytes > 300_000 && next.bytes < 10_000, `${next.bytes} bytes, after ${cap.bytes}`);
   assert.deepEqual(await importBack(dir, String(next.file), { base: b.commit }), { ok: true, commit: next.commit });
   assert.deepEqual(gitIn(dir, "diff", "--name-status", cap.commit, next.commit), "A\tsrc/d.js");
@@ -412,7 +413,7 @@ test("what comes back is checked apart: no filter of this machine's runs on the 
   const base = folder(t, "back");
   const b = await bundleSnapshot(dir, { machine: "m", project: "widgets", haves: [] });
   assert.ok(b.ok && b.file);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   const mirror = join(base, "m", MIRROR);
   assert.ok((await importBundle(mirror, String(b.file))).ok);
   const copy = join(base, "copies", "From Laptop", "widgets", "1");
@@ -428,11 +429,11 @@ test("what comes back is checked apart: no filter of this machine's runs on the 
   // (fails before: yes — the review of cp-back: a file the copy was sent with that stays there now came back as
   // deleted, and Apply deleted it here) A sent file grown past 100 MB, and a sent folder made a file that stays there.
   writeFileSync(join(copy, ".env.example"), Buffer.alloc(FILE_MAX_BYTES + 1));
-  rmSync(join(copy, "src"), { recursive: true, force: true });
+  removeTreeSync(join(copy, "src"));
   writeFileSync(join(copy, "src"), Buffer.alloc(FILE_MAX_BYTES + 1));
   const cap = await captureCopy(mirror, copy, { pin: "1" });
   assert.ok(cap.ok && cap.file, JSON.stringify(cap));
-  t.after(() => cap.ok && cap.dir && rmSync(cap.dir, { recursive: true, force: true }));
+  t.after(() => cap.ok && cap.dir && removeTreeSync(cap.dir));
   assert.equal(existsSync(join(copy, "PWNED")), false, "no filter ran");
   assert.deepEqual(
     cap.left.map((l) => l.path),
@@ -469,7 +470,7 @@ test("a capture reads the copy against the commit it was checked out at, whateve
   const base = folder(t, "back");
   const b = await bundleSnapshot(dir, { machine: "m", project: "widgets", haves: [] });
   assert.ok(b.ok && b.file);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   const mirror = join(base, "m", MIRROR);
   assert.ok((await importBundle(mirror, String(b.file))).ok);
   const copy = join(base, "copies", "From Laptop", "widgets", "1");
@@ -505,7 +506,7 @@ test("what comes back holding two paths this machine's disk reads as one is refu
   const dir = project(folder(t, "repo"));
   const b = await bundleSnapshot(dir, { machine: "m", project: "widgets", haves: [] });
   assert.ok(b.ok && b.file);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   // Whether this disk reads a name's two cases as one, as git's init of the project found it.
   const folds = gitIn(dir, "config", "--type=bool", "--default", "false", "--get", "core.ignorecase") === "true";
   // Captures made there, on a disk that tells the two apart: `onto`'s tree with files of their own at its top.
@@ -616,7 +617,7 @@ test("a send there: opened, in parts at its offset alone, taken up again where i
   const root = folder(t, "copies");
   const b = await bundleSnapshot(dir, { machine: "m", project: "p", haves: [] });
   assert.ok(b.ok && b.file);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   const bytes = readFileSync(String(b.file));
   const half = Math.floor(bytes.length / 2);
   let s = service(root);
@@ -656,7 +657,7 @@ test("a send there, robust: two opens of one are one transfer; its commit asked 
   const root = folder(t, "copies");
   const b = await bundleSnapshot(dir, { machine: "m", project: "p", haves: [] });
   assert.ok(b.ok && b.file);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   const data = readFileSync(String(b.file)).toString("base64");
   let at = 1_000_000;
   let room = "";
@@ -708,7 +709,7 @@ test("a copy placed for a launch: taken in its machine's folder and checked out 
   const s = createTransfers({ copies, take: importBundle, haves: mirrorHaves, has: mirrorHas, checkout: checkoutCopy });
   const b = await bundleSnapshot(dir, { machine: "m", project: "widgets", haves: [] });
   assert.ok(b.ok && b.file);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   const opened = await s.open(device, { project: "widgets", bytes: b.bytes, sha256: b.sha256 });
   assert.ok("id" in opened);
   await s.part(device, opened.id, { offset: 0, data: readFileSync(String(b.file)).toString("base64") });
@@ -794,7 +795,7 @@ test("a send opened again while its take runs is answered at once, and its commi
   const root = folder(t, "copies");
   const b = await bundleSnapshot(dir, { machine: "m", project: "p", haves: [] });
   assert.ok(b.ok && b.file);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   /** @type {() => void} */
   let let_ = () => {};
   const gate = new Promise((r) => (let_ = () => r(undefined)));
@@ -998,7 +999,7 @@ test("a store being removed is refused for a moment, made again once it is gone;
     now: () => at,
     removeFolder: async (f) => {
       if (held && f.includes(STORES)) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
-      rmSync(f, { recursive: true, force: true });
+      removeTreeSync(f);
     },
   });
   const named = copies.storeOf(device, "asked", { make: false });

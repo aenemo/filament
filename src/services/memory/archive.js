@@ -23,6 +23,7 @@ import { headChars, tailChars } from "../../core/text.js";
 import { unnoticed } from "../../core/notices.js";
 import { normalizeCwd, projectIdOf, projectNameOf } from "../../core/project-id.js";
 import { cryptLayer } from "../mcp-servers.js";
+import { KNOBS, MIRRORS, flagsOf, flatten, forkLayer, unflatten } from "../session-settings.js";
 import { hasUnspaced, shortUnspaced, trigramsOf } from "./words.js";
 import { breather } from "../../core/breather.js";
 
@@ -1588,6 +1589,7 @@ export class Archive {
     // Counted as it opens, so a page that asks later finds the figures there.
     if (!this.#q("SELECT counted FROM message_totals WHERE id = 1").get()?.counted) this.#countMessages();
     this.#fillTrigrams();
+    this.#alignMirrors();
   }
 
   /**
@@ -1931,7 +1933,8 @@ export class Archive {
   // held them at the cut (the fork re-attaches byte for byte, so the provider's cached prefix survives the fork), the
   // compactions that end within
   // the kept turns, the briefing (built once at the session's start, stable after), the settings layer (the session's
-  // choices with it), and the meta the fork inherits — mute, the briefing's item ids, and the learner's cursor clamped
+  // choices with it, not its pin, marks or name), and the meta the fork inherits — the flags its layer decides (mute),
+  // the briefing's item ids, and the learner's cursor clamped
   // to atTurn (a state learned from turns the fork does not have is NOT inherited). The fork is linked
   // `forked` → source; it gets no parent_id and no `continues` link on purpose: those make the source an ANCESTOR, and
   // recall would then walk into the turns the fork rewound away from. `key` is the fork's chain key (unique), the
@@ -1965,8 +1968,11 @@ export class Archive {
       const id = this.#newChainId(t);
       const srcMeta = src.meta || {};
       const learnedThrough = Math.min(Number(srcMeta.learnedThrough) || 0, at);
-      // The session's settings layer travels whole (HarnessV3 Step 1).
-      const settingsJson = src.settings_json ?? null;
+      // The session's settings layer travels (HarnessV3 Step 1), but for what a chat holds of its own alone — its pin,
+      // its archive and unread marks, its name (`forkLayer`) —, and the row's flags are what that layer says (`flagsOf`).
+      const sealed = parseJson(src.settings_json, null);
+      const layer = forkLayer(sealed);
+      const settingsJson = layer === sealed ? (src.settings_json ?? null) : layer && Object.keys(layer).length ? JSON.stringify(layer) : null;
       // The working tree as the fork turn left it (WP-J.2): the newest snapshot among the kept turns, null when the
       // source never wrote under the loop (or had no git). The worktree itself is the caller's to check out.
       const tree = this.treeAtTurn(src.id, at);
@@ -1981,7 +1987,7 @@ export class Archive {
       const firstApart = !title && !src.title && apartTurn({ meta: parseJson(turns[0]?.meta_json, null) });
       const theirs = typeof srcMeta.agentDevice === "string";
       const meta = {
-        muted: srcMeta.muted,
+        ...flagsOf(layer),
         ...(srcMeta.worktreeSet ? { cwd: srcMeta.cwd, worktreeSet: srcMeta.worktreeSet, worktreeSetOwner: srcMeta.worktreeSetOwner || src.id } : {}),
         agentDevice: theirs ? srcMeta.agentDevice : undefined,
         agentFrom: theirs && typeof srcMeta.agentFrom === "string" ? srcMeta.agentFrom : undefined,
@@ -2249,6 +2255,33 @@ export class Archive {
       this.#q("DELETE FROM fts_tri").run();
       this.#q("INSERT INTO fts_tri (chain_id, turn_id, role, text) SELECT chain_id, turn_id, role, text FROM fts_text WHERE filament_unspaced(text)").run();
       this.schemaMetaSet("trigramFilled", 1);
+    });
+  }
+  /**
+   * Once, for a file written before every writer of a layer kept the row's flags with it (`setChainSettings`; 0.9.93's
+   * forks took their source's pin and marks into their layer alone, X10): each chat whose layer and row say two things
+   * of a flag (session-settings.js `MIRRORS`) is brought to one. A knob the screens alone read is what the chat's row
+   * showed — the lists drew it so, and the person acted on that —, so the layer takes the row's; any other is what the
+   * chat's turns went under, so the row takes the layer's. Marked in schema_meta (`mirrorsAligned`), so it runs once.
+   */
+  #alignMirrors() {
+    if (this.schemaMetaGet("mirrorsAligned") === 1) return;
+    const flags = MIRRORS.flatMap((m) => ("meta" in m ? [m] : []));
+    const read = flags.map((m) => `CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.${m.meta}') END AS "${m.meta}"`).join(", ");
+    this.#tx(() => {
+      for (const r of this.#q(`SELECT id, settings_json, ${read} FROM chains`).all()) {
+        const layer = cryptLayer(parseJson(r.settings_json, null), this.secretKey, "open");
+        const flat = flatten(layer);
+        const apart = flags.filter((m) => (flat[m.path] === m.on) !== !!r[m.meta]);
+        const shown = apart.filter((m) => KNOBS[m.path].reach === "screens");
+        for (const m of shown) {
+          if (r[m.meta]) flat[m.path] = m.on;
+          else delete flat[m.path];
+        }
+        if (shown.length) this.setChainSettings(String(r.id), Object.keys(flat).length ? unflatten(flat) : null);
+        else if (apart.length) this.#mirrorFlags(String(r.id), layer);
+      }
+      this.schemaMetaSet("mirrorsAligned", 1);
     });
   }
   /** Whether the chain opted out of the search index (`meta.noIndex`, the mirror of a session's `memory.index: false`). */
@@ -2694,19 +2727,31 @@ export class Archive {
     return !!(chosen("chains") || chosen("projects"));
   }
   /**
-   * Replace the chain's settings layer whole (the resolver merges layers; the archive stores documents). `null`
-   * clears it. False when there is no such chain.
+   * Replace the chain's settings layer whole (the resolver merges layers; the archive stores documents), and with it
+   * the flags of its row the layer decides (session-settings.js `MIRRORS`): no writer of a layer leaves the two apart.
+   * `null` clears it. False when there is no such chain.
    * @param {string} chainId @param {Record<string, unknown> | null} settings
    */
   setChainSettings(chainId, settings) {
     const id = String(chainId);
-    const ok =
-      this.#q("UPDATE chains SET settings_json = ? WHERE id = ?").run(
-        settings ? JSON.stringify(cryptLayer(settings, this.secretKey, "seal")) : null,
-        id,
-      ).changes > 0;
-    if (ok) this.#chainLayer.delete(id);
-    return ok;
+    return this.#tx(() => {
+      const ok =
+        this.#q("UPDATE chains SET settings_json = ? WHERE id = ?").run(
+          settings ? JSON.stringify(cryptLayer(settings, this.secretKey, "seal")) : null,
+          id,
+        ).changes > 0;
+      if (!ok) return false;
+      this.#chainLayer.delete(id);
+      this.#mirrorFlags(id, settings);
+      return true;
+    });
+  }
+  /** The row's flags as `layer` decides them (`flagsOf`), written where they differ. @param {string} id @param {any} layer */
+  #mirrorFlags(id, layer) {
+    const want = flagsOf(layer);
+    const had = this.metaOf(id, Object.keys(want)) || {};
+    const differ = Object.keys(want).filter((k) => !!had[k] !== !!want[k]);
+    if (differ.length) this.mergeMeta(id, Object.fromEntries(differ.map((k) => [k, want[k]])));
   }
   // 8 base36 chars: 4 from the time (seconds) so ids sort roughly by age, 4 random; regenerated on the rare collision.
   #newChainId(t) {

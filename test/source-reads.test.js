@@ -23,6 +23,7 @@ import { artifactCall } from "../src/app/agent/artifacts.js";
 import { dashboardWords, dashboardsWords } from "../src/app/agent/space-dashboard.js";
 import { createArtifactsHandler } from "../src/http/artifacts.js";
 import { callWords, keepLines } from "../src/ui/harness/lib/space-dashboards.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 /** Junctions made, each taken away alone before its folder: what they lead to is never touched. */
@@ -32,7 +33,7 @@ after(() => {
     try {
       rmdirSync(l);
     } catch {}
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 function fresh() {
   const d = mkdtempSync(join(tmpdir(), "filament-source-reads-"));

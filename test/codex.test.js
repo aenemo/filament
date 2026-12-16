@@ -22,8 +22,10 @@ import { PROBED_TOOL_LIMITS } from "../src/core/tool-limits-probed.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { classifyFailure } from "../src/adapters/agents/acp/failures.js";
 import { commandLine } from "../src/core/catalogues.js";
+import { scriptNode } from "../src/adapters/agents/agent-process.js";
 
 const FAKE = join(FIXTURES, "fake-codex-app-server.mjs");
+const NODE = scriptNode() || "node";
 const quiet = () => {};
 
 /** A token count as Codex reports one. @param {number} input @param {number} cached @param {number} output */
@@ -580,7 +582,7 @@ describe("Codex's bridge against a fake app-server", () => {
     id,
     name: id,
     type: "codex",
-    acp: { command: process.execPath, args: [FAKE], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`), ...env }, cwdDefault: dir, permissions: "allow-all", ...acp },
+    acp: { command: NODE, args: [FAKE], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`), ...env }, cwdDefault: dir, permissions: "allow-all", ...acp },
   });
   /** What Filament sent the upstream's fake: its requests and notifications, oldest first. @param {string} id @returns {any[]} */
   const heard = (id) =>
@@ -931,7 +933,7 @@ describe("Codex's bridge against a fake app-server", () => {
   test("signed out: the turn is refused in words, as an auth failure, and the test says how to sign in", async () => {
     const up = fake("cx-out", {}, { FAKE_CODEX_SIGNED_OUT: "1" });
     // Its own sign-in, as Filament runs Codex: here the fake under node.
-    const login = commandLine([process.execPath, FAKE, "login"], {}, process.platform);
+    const login = commandLine([NODE, FAKE, "login"], {}, process.platform);
     await assert.rejects(send(up, "hello", { conversationId: "c-out" }), (/** @type {any} */ e) => {
       assert.equal(e.code, "CODEX_AUTH");
       assert.equal(e.message, `cx-out is not signed in. Sign in under Settings → Coding agents in Filament's harness, or run \`${login}\` in a terminal, then send your message again.`);
@@ -1130,6 +1132,8 @@ describe("Codex's bridge against a fake app-server", () => {
       // "rejected by user" and gave up; Codex carries no reason back, so the thread is told ahead which commands run)
       const told = (/** @type {string} */ id) => String(sent(id, "thread/start")[0].params.developerInstructions || "");
       assert.equal(told("cx-ps-ro").includes(READS_ON_WINDOWS), process.platform === "win32", "a thread that only reads, on Windows, is told which commands run");
+      assert.match(READS_ON_WINDOWS, /git status/);
+      assert.doesNotMatch(READS_ON_WINDOWS, /rg, git/);
       assert.ok(!told("cx-ps-read").includes(READS_ON_WINDOWS), "a session that asks is told nothing of it: its person answers");
       const yes = page(() => ({ outcome: "answered", answers: { permission: { chosen: ["allow"] } } }));
       const a = await send(fake("cx-ps-ask", {}, env), "~ps-approve", { conversationId: "c-ps-ask", asker: yes.asker, permits: switchAt("ask") });

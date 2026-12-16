@@ -17,6 +17,9 @@ import { gate, removeDirs, until } from "./helpers/wait.js";
 import * as hands from "../src/adapters/tools/hands.js";
 import * as wakes from "../src/app/sessions/wake.js";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
+import { transcriptTurns } from "../src/ui/harness/conversation/history.js";
+import { wokeRow } from "../src/ui/harness/conversation/turn.js";
+import { stubDocument } from "./helpers/dom-stub.js";
 
 const { createWaker, isWakeMessage } = wakes;
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
@@ -131,6 +134,20 @@ describe("the waker tries a failed wake again", () => {
     await sleep(120);
     assert.deepEqual([n.posts.length, n.waker.coming("C")], [0, false]);
     for (const x of [m, k, n]) x.waker.stop();
+  });
+
+  // (fails before: yes — a chat's letter sealed while a turn was on its way, before it opened, was only listed in it, and
+  // once that turn ended nothing woke the chat for it)
+  test("a kept turn's end wakes the chat for what still waits for a wake, and for nothing where nothing does", async () => {
+    const m = made();
+    m.waker.ended("A", true);
+    await posted(m, 1);
+    await settled(m, "the wake sent");
+    m.state.due = false;
+    m.waker.ended("A", true);
+    await sleep(60);
+    assert.equal(m.posts.length, 1, "nothing owed: no wake");
+    m.waker.stop();
   });
 
   // (fails before: yes — the turn's failure reached the waker as its post's answer, a 502, and was final)
@@ -427,20 +444,84 @@ describe("what a turn told goes back untold", () => {
     assert.equal(registry.queued("c"), 3, "each once");
   });
 
-  // (fails before: yes — a letter's wake went as its turn began, whatever became of the turn)
-  test("a letter the turn's start took as told: it wakes the chat again, and is told as new again", () => {
+  // (fails before: yes — a letter's wake went as its turn began, whatever became of the turn; and the lead's of 12-16: a
+  // sub-agent's letter a turn only listed lost its wake there, and its chat rested on it unread.) A turn's start that
+  // lists a letter tells it, and takes none of its wake: a wake carries it open (the tests below).
+  test("a letter the turn's start lists is told and keeps its wake; a turn that failed before any work tells it as new again", () => {
     const { registry } = registryOf();
-    assert.deepEqual(registry.letter("c", { text: "The letter.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "A question" }), { ok: true, at: "sealed" });
+    assert.deepEqual(registry.letter("c", { text: "The letter.", from: "sa_1", description: "Worker", sender: "your sub-agent sa_1", subject: "A question", via: "agent" }), { ok: true, at: "sealed" });
     assert.equal(registry.lettersDue("c"), true);
     const owed = registry.lettersOwed("c");
     assert.deepEqual(owed, [{ n: 1, wakes: true, fresh: true }]);
     const door = registry.openTurn({ chainId: "c", runId: "turn-1", cwd: tmpdir(), mode: "edit", model: "m", thinking: null, fork: null });
     assert.equal(door.inbox.fresh([1]).length, 1, "the turn's start lists it");
     door.close();
-    assert.deepEqual([registry.lettersDue("c"), registry.lettersOwed("c")], [false, []], "told, and it wakes nothing more");
+    assert.deepEqual([registry.lettersDue("c"), registry.lettersOwed("c")], [true, [{ n: 1, wakes: true, fresh: false }]], "told, and still owed its wake: listed is not read");
     registry.backQueued("c", [], owed);
     assert.deepEqual([registry.lettersDue("c"), registry.lettersOwed("c")], [true, owed], "owed its wake and its telling again");
     assert.deepEqual(registry.envelopes("c").map((/** @type {any} */ e) => e.n), [1], "still sealed, in its place");
+  });
+
+  // (fails before: yes — a chat's letter woke its chat only to wait sealed, and the woken agent could leave it unread;
+  // the owner's of 12-16: "if a thread woke you up then you fucking wake up"; and the lead's of 12-16: a steering fork's
+  // letter, and a sub-agent's, still woke the chat sealed)
+  test("the letters a wake carries open, every kind's, leave the envelopes; a wake that fails before any work seals them again in their places, still owed their wake — once —, and the queue's messages stay the queue's", () => {
+    const { registry } = registryOf();
+    registry.letter("c", { text: "First.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "One" });
+    registry.tell("c", word("[Filament: t1 is done]"));
+    registry.letter("c", { text: "Second.", from: "chat-d", description: "Chat D", sender: 'the chat "D"', subject: "Two" });
+    registry.letter("c", { text: "Your fork's verdict.", from: "fork", description: "Fork", sender: "your fork", subject: "Weighed", via: "steer" });
+    const wake = registry.wakeLetters("c");
+    assert.deepEqual(wake.map((/** @type {any} */ l) => [l.view.n, l.view.subject]), [[1, "One"], [2, "Two"], [3, "Weighed"]], "a chat's letters and a steering fork's");
+    assert.match(wake[0].text, /^\[Filament: envelope 1, opened — from the chat "B"\]\nSubject: One\n\nFirst\.$/);
+    const queued = registry.peekQueued("c");
+    const opened = wake.map((/** @type {any} */ l) => l.delivery);
+    registry.ackQueued("c", queued, opened);
+    assert.deepEqual([registry.envelopes("c").map((/** @type {any} */ e) => e.n), registry.queued("c")], [[], 0], "carried: nothing waits sealed");
+    registry.letter("c", { text: "Third.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "Three" });
+    registry.backQueued("c", queued, [], opened);
+    assert.deepEqual(registry.envelopes("c").map((/** @type {any} */ e) => e.n), [1, 2, 3, 4], "sealed again in their places, the one that came since after them");
+    assert.deepEqual(registry.wakeLetters("c").map((/** @type {any} */ l) => l.view.n), [1, 2, 3, 4], "each still owes its wake");
+    assert.deepEqual(registry.peekQueued("c").map((/** @type {any} */ d) => d.text), ["[Filament: t1 is done]"], "the queue's message back in the queue");
+    registry.backQueued("c", queued, [], opened);
+    assert.deepEqual([registry.envelopes("c").length, registry.queued("c")], [4, 1], "each once");
+  });
+
+  // (fails before: yes — the review of 12-16: a chat's letter that came after the wake chose what to carry, before its
+  // turn opened, lost its wake there and was only listed sealed; a paused agent could leave it unread for good — and a
+  // sub-agent's always did, the lead's of 12-16)
+  test("a letter a turn only lists still owes its wake, a chat's and a sub-agent's: the next wake carries each open", () => {
+    const { registry } = registryOf();
+    registry.letter("c", { text: "First.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "One" });
+    const wake = registry.wakeLetters("c");
+    registry.ackQueued("c", [], wake.map((/** @type {any} */ l) => l.delivery));
+    registry.letter("c", { text: "Second.", from: "chat-d", description: "Chat D", sender: 'the chat "D"', subject: "Two" });
+    registry.letter("c", { text: "Done.", from: "sa_1", description: "Worker", sender: "your sub-agent sa_1", subject: "Done", via: "agent" });
+    const door = registry.openTurn({ chainId: "c", runId: "turn-1", cwd: tmpdir(), mode: "edit", model: "m", thinking: null, fork: null, wakeEnvelopes: wake.map((/** @type {any} */ l) => l.view) });
+    assert.deepEqual(door.inbox.fresh([2, 3]).map((/** @type {any} */ e) => e.n), [2, 3], "the turn's start lists both");
+    door.close();
+    assert.deepEqual(registry.wakeLetters("c").map((/** @type {any} */ l) => [l.view.n, l.view.subject]), [[2, "Two"], [3, "Done"]], "each still owes its wake");
+    assert.deepEqual(registry.lettersOwed("c").map((/** @type {any} */ l) => [l.n, l.wakes, l.fresh]), [[2, true, false], [3, true, false]], "told, and owed");
+  });
+
+  // (fails before: yes — the lead's of 12-16: a letter that came while a turn ran, taken sealed, owed no wake as the turn
+  // ended, and its chat rested on it unread until the person wrote)
+  test("a turn's kept end makes each letter still sealed owe a wake — not a report, not one whose wake its provider refused —, and says how many", () => {
+    const { registry } = registryOf();
+    const door = registry.openTurn({ chainId: "c", runId: "turn-1", cwd: tmpdir(), mode: "edit", model: "m", thinking: null, fork: null, opens: () => true });
+    registry.letter("c", { text: "Mid-turn.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "One" });
+    registry.letter("c", { text: "Worker's.", from: "sa_1", description: "Worker", sender: "your sub-agent sa_1", subject: "Two", via: "agent" });
+    assert.deepEqual(door.inbox.take({ seal: true }).map((/** @type {any} */ t) => [t.kind, t.envelope]), [["envelope", 1], ["envelope", 2]], "taken sealed at its next step");
+    door.close();
+    assert.deepEqual([registry.lettersDue("c"), registry.wakeLetters("c").length], [false, 0], "sealed in the turn: no wake owed yet");
+    assert.equal(registry.oweLetters("c"), 2);
+    assert.deepEqual(registry.wakeLetters("c").map((/** @type {any} */ l) => l.view.subject), ["One", "Two"], "each owes its wake now");
+    assert.equal(registry.oweLetters("c"), 0, "once");
+    const opened = registry.wakeLetters("c").map((/** @type {any} */ l) => l.delivery);
+    registry.ackQueued("c", [], opened);
+    registry.backQueued("c", [], [], opened.map(({ wakes: _wakes, ...d }) => ({ ...d, fresh: true, refused: true })));
+    assert.deepEqual([registry.oweLetters("c"), registry.lettersDue("c")], [0, false], "a refused letter owes no wake, at a later end either");
+    assert.deepEqual(registry.envelopes("c").map((/** @type {any} */ e) => [e.n, e.refused]), [[1, true], [2, true]], "listed, and known as refused");
   });
 });
 
@@ -488,8 +569,9 @@ const loopApp = async ({ againMs } = {}) => {
     up,
     shim,
     root,
-    create: async () => {
-      const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings: { subagents: { worktree: false } } } });
+    /** A chat, its sub-agents' settings `subagents` beside Filament's own for the test. @param {Record<string, unknown>} [subagents] */
+    create: async (subagents = {}) => {
+      const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings: { subagents: { worktree: false, ...subagents } } } });
       if (r.status !== 200) assert.fail(`HTTP ${r.status}: ${await r.text()}`);
       return String((await r.json()).id);
     },
@@ -718,6 +800,241 @@ describe("a chat on Filament's loop: the wake is tried again", () => {
     assert.ok(again >= reset * 1000 - 20, `at the reset (${reset * 1000}), not ${AGAIN[0]} ms after the failure: ${again} (the first at ${first})`);
     await app.rests(id);
     assert.equal(await app.queued(id), 0, "the try carried the report");
+  });
+});
+
+// A chat never rests on an unread letter (the lead's of 12-16; the owner's of 12-16: "if a thread woke you up then you
+// fucking wake up"): every letter that wakes it — another chat's, a sub-agent's, a steering fork's — rides open in the
+// wake, and one its agent left sealed as its turn ended wakes it too. What becomes of a letter a wake carried where the
+// wake's turn is refused, fails, or is stopped. Through a running Filament, the letters handed in as app/letters.js hands
+// them (subagents.js `letter`).
+describe("a chat on Filament's loop: no letter left unread", () => {
+  const AGAIN = [1500, 2000, 2500];
+  /** @type {Awaited<ReturnType<typeof loopApp>>} */
+  let app;
+  before(async () => {
+    app = await loopApp({ againMs: AGAIN });
+  });
+  after(() => app.stop());
+  /**
+   * A letter for the chat, another chat's unless `via` says whose.
+   * @param {string} id @param {{ text: string, subject: string, via?: "agent" | "steer", from?: string, sender?: string }} l
+   */
+  const letterTo = (id, l) =>
+    /** @type {any} */ (app.shim.app).subagents.letter(id, { text: l.text, subject: l.subject, from: l.from || "chat-b", description: "Chat B", sender: l.sender || 'the chat "B"', ...(l.via ? { via: l.via } : {}) });
+  /** The numbers of the chat's sealed envelopes, as the page lists them. @param {string} id */
+  const sealedOf = async (id) => /** @type {any[]} */ ((await (await app.shim.api(`/api/sessions/${encodeURIComponent(id)}/subagents`)).json()).envelopes || []).map((e) => e.n);
+  /** A message's text blocks. @param {any} m @returns {string[]} */
+  const textsOf = (m) => (Array.isArray(m?.content) ? m.content : [{ type: "text", text: String(m?.content ?? "") }]).filter((/** @type {any} */ b) => b?.type === "text").map((/** @type {any} */ b) => String(b.text));
+  /** The page's line over a turn Filament began by itself. @param {any} turn */
+  const wokeLabel = (turn) => {
+    const dom = stubDocument();
+    try {
+      return wokeRow(/** @type {any} */ (transcriptTurns({ turns: [turn] })[0])).querySelector(".boundary-label").textContent;
+    } finally {
+      dom.restore();
+    }
+  };
+  const refused = () => anthropicReply("", { model: "brain-model", stop: "refusal", blocks: [{ type: "text", text: "No." }], usage: { input_tokens: 30, output_tokens: 3 } });
+
+  // (fails before: yes — the lead's of 12-16: a sub-agent's letter to its lead and a steering fork's woke the chat with
+  // "it waits sealed … open it when you choose", and an agent asked to pause left them unread)
+  test("a sub-agent's letter and a steering fork's wake a resting chat and ride open in that wake, under one line for both; the page's list drops them, and the page says two letters came", async () => {
+    const id = await app.create();
+    assert.equal((await app.send(id, "Pause until you hear back.")).status, 200);
+    app.state.brain = (call) => said(isWakeMessage(lastOf(call)) ? "HANDLED" : "HI");
+    /** @type {number[]} */
+    const moved = [];
+    const off = /** @type {any} */ (app.shim.app).events.subscribe("subagents", (/** @type {any} */ p) => p?.type === "subagent-envelopes" && p.chainId === id && moved.push(Date.now()));
+    try {
+      letterTo(id, { text: "LETTER-A1: the config is done.", subject: "Done", via: "agent", from: "sa_1", sender: "your sub-agent sa_1" });
+      letterTo(id, { text: "LETTER-A2: weigh it later.", subject: "Weighed", via: "steer", from: "fork", sender: "your fork" });
+      const shelved = moved.length;
+      await until(() => (app.wakesOf("LETTER-A1").length ? true : null), "the wake", { timeoutMs: 20_000 });
+      await app.rests(id);
+      const wake = app.wakesOf("LETTER-A1");
+      assert.equal(wake.length, 1, "one wake");
+      assert.ok(moved.slice(shelved).some((at) => at <= wake[0].at), "the page heard its envelopes moved as the wake took them, before the model was asked");
+    } finally {
+      off();
+    }
+    const turn = (await app.transcript(id)).turns.at(-1);
+    assert.equal(turn.woke, true);
+    assert.match(JSON.stringify(turn.final), /HANDLED/);
+    const texts = textsOf(turn.user);
+    const at = (/** @type {string} */ w) => texts.findIndex((t) => t.includes(w));
+    assert.match(texts[at("LETTER-A1")], /^\[Filament: envelope \d+, opened — from your sub-agent sa_1\]\nSubject: Done\n\nLETTER-A1/);
+    assert.match(texts[at("LETTER-A2")], /^\[Filament: envelope \d+, opened — from your fork\]\nSubject: Weighed\n\nLETTER-A2/);
+    assert.deepEqual(texts.slice(at("LETTER-A2") + 1), [wakes.LETTERS_WAKE_LINE], "both open, in their order, then the line for several and no other");
+    assert.ok(at("LETTER-A1") < at("LETTER-A2"));
+    assert.deepEqual(await sealedOf(id), [], "nothing waits sealed");
+    assert.equal(wokeLabel(turn), "Filament went on by itself — 2 letters came");
+  });
+
+  // (fails before: yes — F4 of the lead's of 12-16: the line said "a letter … it is open above" of several)
+  test("two letters and a report in one wake: each letter open, the report, then the report's line and the letters' — in that order", async () => {
+    const id = await app.create();
+    assert.equal((await app.send(id, "hello")).status, 200);
+    app.state.brain = (call) => said(isWakeMessage(lastOf(call)) ? "HANDLED" : "HI");
+    app.report(id, "[Filament: t1 is done: REPORT-H]");
+    letterTo(id, { text: "LETTER-H1: one.", subject: "One" });
+    letterTo(id, { text: "LETTER-H2: two.", subject: "Two", via: "agent", from: "sa_2", sender: "your sub-agent sa_2" });
+    await until(() => (app.wakesOf("REPORT-H").length ? true : null), "the wake", { timeoutMs: 20_000 });
+    await app.rests(id);
+    assert.equal(app.wakesOf("REPORT-H").length, 1, "one wake for all three");
+    const turn = (await app.transcript(id)).turns.at(-1);
+    const texts = textsOf(turn.user);
+    const at = (/** @type {string} */ w) => texts.findIndex((t) => t.includes(w));
+    const order = [at("LETTER-H1"), at("LETTER-H2"), at("REPORT-H"), texts.indexOf(wakes.REPORT_WAKE_LINE), texts.indexOf(wakes.LETTERS_WAKE_LINE)];
+    assert.ok(order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1])), `what the agent reads, in order: ${JSON.stringify(texts)}`);
+    assert.equal(texts.at(-1), wakes.LETTERS_WAKE_LINE);
+    assert.equal(wokeLabel(turn), "Filament went on by itself — what the agent waited on came", "several kinds came");
+  });
+
+  // (fails before: yes — F2 of the lead's of 12-16: a letter that came while a turn ran, sealed in it and left sealed as
+  // it ended, owed no wake, and the chat rested on it until the person wrote)
+  test("a letter that came while the turn ran, left sealed as it ended, wakes the chat with it open; the turn's end told the agent so", async () => {
+    const id = await app.create();
+    let sent = false;
+    app.state.brain = (call) => {
+      const words = wordsOf(lastOf(call));
+      if (isWakeMessage(lastOf(call))) return said(words.includes("LETTER-B") ? "READ IT" : "HI");
+      if (words.includes("WORK A WHILE") && !sent) {
+        sent = true;
+        letterTo(id, { text: "LETTER-B: are you there?", subject: "Mid-turn" });
+        return anthropicReply("", { model: "brain-model", stop: "tool_use", blocks: [{ type: "tool_use", id: "r1", name: "read", input: { path: "note.txt" } }], usage: { input_tokens: 30, output_tokens: 7 } });
+      }
+      return said("DONE");
+    };
+    assert.equal((await app.send(id, "WORK A WHILE")).status, 200);
+    const reminded = app.up.received.filter((c) => c.kind === "anthropic" && c.body?.tools?.length && wordsOf(lastOf(c)).includes("Mid-turn): open it now"));
+    assert.equal(reminded.length, 1, "the turn's end said the letter was still sealed");
+    assert.match(wordsOf(lastOf(reminded[0])), /Mid-turn\): open it now with Filament's envelope tool, or end your turn and Filament wakes you with it open\./);
+    await until(() => (app.wakesOf("LETTER-B").length ? true : null), "the wake its end brings", { timeoutMs: 20_000 });
+    await app.rests(id);
+    const turn = (await app.transcript(id)).turns.at(-1);
+    assert.equal(turn.woke, true);
+    assert.match(JSON.stringify(turn.final), /READ IT/);
+    assert.match(wordsOf(turn.user), /envelope 1, opened — from the chat \\"B\\"/);
+    assert.equal(textsOf(turn.user).at(-1), wakes.LETTER_WAKE_LINE);
+    assert.deepEqual(await sealedOf(id), []);
+    await sleep(1200);
+    assert.equal(app.wakesOf("LETTER-B").length, 1, "once");
+  });
+
+  // (fails before: yes — F3 of the lead's of 12-16: a refused wake's letter could be resealed still owing its wake, and a
+  // later wake for anything else carried it open into the same refusal)
+  test("a wake its provider refused seals its letter again: never woken for, listed at the next turn's start, and carried by no later wake — a report's or another letter's", async () => {
+    const id = await app.create();
+    assert.equal((await app.send(id, "hello")).status, 200);
+    app.state.brain = (call) => (isWakeMessage(lastOf(call)) && wordsOf(lastOf(call)).includes("REFUSED-LETTER") ? refused() : said("HI"));
+    letterTo(id, { text: "REFUSED-LETTER: something.", subject: "Refused one" });
+    await until(() => (app.wakesOf("REFUSED-LETTER").length ? true : null), "the wake", { timeoutMs: 20_000 });
+    await app.rests(id);
+    const asked = app.wakesOf("REFUSED-LETTER").length;
+    assert.deepEqual(await sealedOf(id), [1], "sealed again");
+    await sleep(AGAIN[0] + 1000);
+    assert.equal(app.wakesOf("REFUSED-LETTER").length, asked, "the chat is not woken for it again");
+    // The refusal cools the route down for a while: the next wake goes once it is over. A message that lists the sealed
+    // letter does so below Filament's line, so each request is found by what woke it.
+    const askedWith = (/** @type {string} */ mark) => app.up.received.filter((c) => c.kind === "anthropic" && c.body?.tools?.length && wordsOf(lastOf(c)).includes(mark));
+    app.report(id, "[Filament: t1 is done: REPORT-C]");
+    await until(() => (askedWith("REPORT-C").length ? true : null), "a wake for a report", { timeoutMs: 30_000 });
+    await app.rests(id);
+    const heard = askedWith("REPORT-C")[0];
+    assert.ok(!wordsOf(heard.body.messages).includes("REFUSED-LETTER: something"), "the report's wake does not carry it open");
+    assert.ok(wordsOf(heard.body.messages).includes("Refused one"), "it lists it, sealed, at its start");
+    letterTo(id, { text: "OTHER-LETTER: another.", subject: "Another one" });
+    await until(() => (askedWith("OTHER-LETTER").length ? true : null), "a wake for another letter", { timeoutMs: 30_000 });
+    await app.rests(id);
+    assert.ok(!wordsOf(askedWith("OTHER-LETTER")[0].body.messages).includes("REFUSED-LETTER: something"), "nor another letter's wake, which carries that one open");
+    await sleep(AGAIN[0] + 1000);
+    assert.equal(app.wakesOf("REFUSED-LETTER").length, asked, "those turns' kept ends wake the chat for it no more either");
+    assert.deepEqual(await sealedOf(id), [1], "it waits for its agent to open it");
+  });
+
+  // (fails before: yes — F3 of the lead's of 12-16: a wake's turn that failed before its model worked lost the letters it
+  // had carried open)
+  test("a wake's turn that fails before its model works seals its letter again; the waker tries again, and its wake carries it open — once", async () => {
+    const id = await app.create();
+    assert.equal((await app.send(id, "hello")).status, 200);
+    let fails = 1;
+    app.state.brain = (call) => (isWakeMessage(lastOf(call)) && fails-- > 0 ? NOT_NOW : said(wordsOf(lastOf(call)).includes("LETTER-D") ? "READ IT" : "HI"));
+    letterTo(id, { text: "LETTER-D: hello.", subject: "Again" });
+    await until(() => (app.wakesOf("LETTER-D").length ? true : null), "the first wake", { timeoutMs: 20_000 });
+    await app.rests(id);
+    assert.deepEqual(await sealedOf(id), [1], "sealed again, before the waker's next try");
+    await until(() => (app.wakesOf("LETTER-D").length === 2 ? true : null), "the try again", { timeoutMs: 20_000 });
+    await app.rests(id);
+    const turn = (await app.transcript(id)).turns.at(-1);
+    assert.match(JSON.stringify(turn.final), /READ IT/);
+    assert.equal(wordsOf(turn.user).split("LETTER-D: hello.").length - 1, 1, "open in its message, once");
+    assert.deepEqual(await sealedOf(id), []);
+    await sleep(AGAIN[1] + 1000);
+    assert.equal(app.wakesOf("LETTER-D").length, 2, "no third wake");
+  });
+
+  // (fails before: yes — the same, with the person's Stop: the letter the stopped wake carried was gone)
+  test("the person's Stop before the wake's run began seals its letter again; no wake until their next message, whose turn's end wakes the chat with it open", async () => {
+    const id = await app.create();
+    // A command's turn: the chat has had a turn, and its loop has not read this machine yet — its first run is the wake's.
+    assert.equal((await app.send(id, "/status")).status, 200);
+    const reached = gate();
+    const go = gate();
+    let held = false;
+    // Read as the loop's first run starts: held once the wake took the letter out of the sealed ones, before the run is
+    // there for a Stop to reach.
+    app.state.environment = async (root) => {
+      if (!held && /** @type {any} */ (app.shim.app).subagents.envelopes(id).length === 0) {
+        held = true;
+        reached.open();
+        await go.promise;
+      }
+      return TEST_ENVIRONMENT(root);
+    };
+    try {
+      letterTo(id, { text: "LETTER-E: after the stop.", subject: "Stopped" });
+      await reached.promise;
+      const stop = await app.shim.api(`/api/sessions/${encodeURIComponent(id)}/stop`, { method: "POST", body: {} });
+      assert.equal(stop.status, 200, await stop.clone().text());
+      assert.equal((await stop.json()).stopped, "cancelled", "no run yet: the session's stop cancels the turn");
+      go.open();
+      await app.rests(id);
+      assert.deepEqual(await sealedOf(id), [1], "sealed again");
+      await sleep(AGAIN[0] + 1000);
+      assert.equal(app.wakesOf("LETTER-E").length, 0, "the model was asked nothing, and their Stop holds the wake back");
+    } finally {
+      go.open();
+      app.state.environment = TEST_ENVIRONMENT;
+    }
+    app.state.brain = (call) => said(isWakeMessage(lastOf(call)) && wordsOf(lastOf(call)).includes("LETTER-E") ? "READ IT" : "HI");
+    const r = await app.send(id, "go on");
+    assert.equal(r.status, 200, await r.clone().text());
+    await until(() => (app.wakesOf("LETTER-E").length ? true : null), "the wake their turn's end brings", { timeoutMs: 20_000 });
+    await app.rests(id);
+    const turn = (await app.transcript(id)).turns.at(-1);
+    assert.match(JSON.stringify(turn.final), /READ IT/);
+    assert.deepEqual(await sealedOf(id), []);
+  });
+
+  // (fails before: yes — F3 of the lead's of 12-16: nothing pinned what a chat that takes letters whole is woken with)
+  test("a chat that takes letters whole is woken with the letter whole and the letter's line, not a report's; with a report beside it, both lines", async () => {
+    const id = await app.create({ envelopes: "whole" });
+    assert.equal((await app.send(id, "hello")).status, 200);
+    app.state.brain = (call) => said(isWakeMessage(lastOf(call)) ? "HANDLED" : "HI");
+    letterTo(id, { text: "LETTER-F1: whole.", subject: "Whole" });
+    await until(() => (app.wakesOf("LETTER-F1").length ? true : null), "the wake", { timeoutMs: 20_000 });
+    await app.rests(id);
+    const alone = textsOf((await app.transcript(id)).turns.at(-1).user);
+    assert.ok(alone.some((t) => t.includes("LETTER-F1: whole.")), "the letter whole");
+    assert.deepEqual(alone.slice(alone.findIndex((t) => t.includes("LETTER-F1")) + 1), [wakes.LETTER_WAKE_LINE], "the letter's line alone");
+    app.report(id, "[Filament: t1 is done: REPORT-F]");
+    letterTo(id, { text: "LETTER-F2: whole too.", subject: "Beside" });
+    await until(() => (app.wakesOf("LETTER-F2").length ? true : null), "the wake", { timeoutMs: 20_000 });
+    await app.rests(id);
+    const both = textsOf((await app.transcript(id)).turns.at(-1).user);
+    assert.ok(both.some((t) => t.includes("REPORT-F")) && both.some((t) => t.includes("LETTER-F2: whole too.")));
+    assert.deepEqual(both.slice(-2), [wakes.REPORT_WAKE_LINE, wakes.LETTER_WAKE_LINE], "the report's line, then the letter's");
   });
 });
 

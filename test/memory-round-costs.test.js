@@ -446,8 +446,9 @@ test("a write of a few meta keys writes them in place: the rest byte for byte, n
 test("the session list's rows read the keys a list shows of each chat's meta, and no meta whole", async () => {
   await withArchive(async (a) => {
     const big = a.chainForKey("big", { project: null, client: "harness", model: "m" });
-    a.mergeMeta(big.id, { big: "x".repeat(BIG + 10), pinned: true, cwd: "C:/w", fork: null, places: ["C:/x"] });
-    a.setChainSettings(big.id, { model: { name: "m" } });
+    a.mergeMeta(big.id, { big: "x".repeat(BIG + 10), cwd: "C:/w", fork: null, places: ["C:/x"] });
+    // Its pin is its layer's, which the archive writes onto the row with it.
+    a.setChainSettings(big.id, { model: { name: "m" }, display: { pinned: true } });
     const bare = a.chainForKey("bare", { project: null, client: "harness", model: "m" });
     a.db.prepare("UPDATE chains SET meta_json = ? WHERE id = ?").run("not json", bare.id);
     const { value: rows, n } = await bigParses(() => a.listChains({ archived: "all", keys: ["pinned", "cwd", "fork", "places", "absent"] }));

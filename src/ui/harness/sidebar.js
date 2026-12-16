@@ -1337,6 +1337,9 @@ export function createSidebar(host, cb, rail = null) {
         if (ask !== wholeAsk) return;
         for (const m of more) for (const s of m?.sessions || []) if (!seen.has(s.id)) { seen.add(s.id); state.sessions.push(s); }
       }
+      const archivedNow = listIsWhole ? await readOpenArchived(state.sessions, kinds) : new Map();
+      if (ask !== wholeAsk) return;
+      openArchived = archivedNow;
     } catch (e) {
       if (ask !== wholeAsk) return;
       loadFailed = `the sessions list failed: ${String(/** @type {any} */ (e)?.message || e)}`;
@@ -1599,6 +1602,23 @@ export function createSidebar(host, cb, rail = null) {
   };
   /** The server reads a hundred chats at most at once (http/admin/memory.js). */
   const READ_ALONE_MOST = 100;
+  /**
+   * The chats open in this tab that the whole list leaves out as archived, by id, as the server has them: their rows
+   * say so and offer Unarchive (X6: drawn as a new chat's row, it offered Archive again, which had nothing left to do).
+   * @type {Map<string, any>}
+   */
+  let openArchived = new Map();
+  /**
+   * Those chats read alone: each open in this tab with turns of its own whose row the list `sessions` does not hold.
+   * @param {any[]} sessions @param {string} kinds @returns {Promise<Map<string, any>>}
+   */
+  async function readOpenArchived(sessions, kinds) {
+    const listed = new Set(sessions.map((s) => String(s.id)));
+    const open = [...new Set([...state.chats.values()].filter((c) => c.chainId && hasOwnTurns(c) && !listed.has(String(c.chainId))).map((c) => String(c.chainId)))].slice(0, READ_ALONE_MOST);
+    if (!open.length) return new Map();
+    const got = await api(inScopeRead(`/memory/sessions?kind=${kinds}&archived=all&ids=${open.map(encodeURIComponent).join(",")}`)).catch(() => null);
+    return new Map((got?.sessions || []).filter((/** @type {any} */ s) => s.archived).map((/** @type {any} */ s) => [String(s.id), s]));
+  }
   /** The chats waiting to be read, read now: whole where a read of the whole list is owed, which holds them. */
   const readEnded = () => {
     clearTimeout(listTimer);
@@ -2048,17 +2068,25 @@ export function createSidebar(host, cb, rail = null) {
   /** The first thing the developer typed in a chat — the row's title until the archive names it. @param {any} c */
   const typedTitle = (c) => firstMessageName(c.turns, (/** @type {any} */ t) => !t.past).slice(0, 48);
 
+  /** Whether a chat of this tab has turns of its own, which its row in the bar stands for. @param {any} c */
+  const hasOwnTurns = (c) => c.turns.some((/** @type {any} */ t) => !t.past);
   /**
    * Chats of this tab that have a turn but no archive row yet (the first turn is still streaming, or the archive is
-   * catching up): drawn as rows from what the developer typed, never invented, under their project (`localProject`).
+   * catching up): drawn as rows from what the developer typed, never invented, under their project (`localProject`). One
+   * the list leaves out as archived is drawn as the server has it (`openArchived`).
    * @param {any[]} sessions
    */
   function localRows(sessions) {
     const known = new Set(sessions.map((s) => s.id));
     const rows = [];
     for (const c of state.chats.values()) {
-      if (!c.turns.some((/** @type {any} */ t) => !t.past)) continue;
+      if (!hasOwnTurns(c)) continue;
       if (c.chainId && known.has(c.chainId)) continue;
+      const archived = c.chainId ? openArchived.get(String(c.chainId)) : null;
+      if (archived) {
+        rows.push(archived);
+        continue;
+      }
       const at = new Date(c.createdAt || Date.now()).toISOString();
       rows.push({ id: c.chainId || `local:${c.id}`, title: c.forkedFrom ? `fork @ turn ${c.forkedFrom.atTurn}` : c.title || typedTitle(c) || (c.kind === "open" ? "opened session" : c.load ? "new chat with a loaded session" : "new chat"),
         ...localProject(c, sessions), cwd: c.cwd || null,
@@ -2364,8 +2392,8 @@ export function createSidebar(host, cb, rail = null) {
         const s = sOf();
         if (!s) return;
         try {
-          await api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: !s.pinned } } } });
-          s.pinned = !s.pinned;
+          // What the button offered, and the chat as the server's answer has it (`markIn`).
+          s.pinned = markIn(await api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: !f.pinned } } } }), "display.pinned");
           load(query);
         } catch (err) {
           cb.onToast?.(String(/** @type {any} */ (err)?.message || err), "err");
@@ -2534,8 +2562,9 @@ export function createSidebar(host, cb, rail = null) {
       ], { anchor, side: "bottom", align: "start", width: 208 });
       return;
     }
+    const pinning = !s.pinned;
     menu([
-      { label: s.pinned ? "Unpin" : "Pin", icon: "pin", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: !s.pinned } } } }).then(() => load(query)).catch((e) => cb.onToast?.(errOf(e), "err")) },
+      { label: pinning ? "Pin" : "Unpin", icon: "pin", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: pinning } } } }).then((/** @type {any} */ r) => { s.pinned = markIn(r, "display.pinned"); load(query); }).catch((e) => cb.onToast?.(errOf(e), "err")) },
       { label: "Rename…", icon: "pencil", onClick: () => renameChat(s) },
       ...moves.items(s),
       // Archive asks first where the chat has threads, whether they go with it (archive-chat.js); Unarchive brings back
@@ -2549,7 +2578,12 @@ export function createSidebar(host, cb, rail = null) {
           }).catch((e) => cb.onToast?.(errOf(e), "err")) }
         : { label: "Archive", icon: "archive", onClick: () => void archiveChat({ id: String(s.id), name: labelOf(s, chatFor(s)) }, (text, kind) => cb.onToast?.(text, kind)).then((done) => { if (done) load(query); }) },
       // Unread, it waits under Now's Done until it is opened: the person's own press, so it moves at once.
-      { label: "Mark as unread", icon: "circle", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { unread: true } } } }).then(() => { s.unread = true; state.unreadChains.add(s.id); now.refresh(true); draw(); }).catch((e) => cb.onToast?.(errOf(e), "err")) },
+      { label: "Mark as unread", icon: "circle", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { unread: true } } } }).then((/** @type {any} */ r) => {
+          s.unread = markIn(r, "display.unread");
+          if (s.unread) state.unreadChains.add(s.id);
+          now.refresh(true);
+          draw();
+        }).catch((e) => cb.onToast?.(errOf(e), "err")) },
       // A thread becomes a chat of its own (the owner's design of 11-30, screen 8): letters with its lead stop, its
       // byline and its lead's count go as the list reads both again.
       ...(s.threadOf ? [{ label: "Detach from its lead", icon: "unlink", onClick: () => detachThread(s) }] : []),
@@ -2567,6 +2601,8 @@ export function createSidebar(host, cb, rail = null) {
 
   /** @param {any} e */
   const errOf = (e) => String(/** @type {any} */ (e)?.message || e);
+  /** A chat's mark (`display.pinned`, `display.unread`) as a write of its settings answers: never the page's own guess (X10). @param {any} r @param {string} path */
+  const markIn = (r, path) => r?.flat?.[path] === true;
 
   /**
    * A thread detached from its lead (POST /sessions/:id/detach): a chat of its own, in its folder still. Both rows are

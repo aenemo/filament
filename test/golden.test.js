@@ -9,7 +9,7 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { startApp, fakeUpstream, parseSse, FIXTURES } from "./helpers/app.js";
 import { profiles, cases } from "./fixtures/golden/cases.js";
 
@@ -18,17 +18,20 @@ const UPDATE = process.env.UPDATE_GOLDEN === "1";
 mkdirSync(EXPECTED_DIR, { recursive: true });
 
 // The capture masks the data folder's path, but some of what it keeps are counts of text that holds it (a system
-// prompt's characters, a request's bytes, the settings' hash): a data folder at a path of the same length wherever the
-// suite runs keeps those the same whatever the temp folder's random name and the machine's temp folder are. Two
-// things still move them: a temp folder longer than that, used as it is, and on Windows one nested deeper than the
-// usual (a request escapes each backslash, so its bytes grow by one a level).
+// prompt's characters, a request's bytes, the settings' hash), some counted as JSON, which escapes each backslash: a
+// data folder whose path has the same length and as many levels wherever the suite runs keeps those the same whatever
+// the temp folder's random name, the machine's temp folder and the run's own folder in it are. A temp folder longer or
+// deeper than that, used as it is, still moves them.
 const DATA_PATH_LENGTH = 120;
+const DATA_PATH_DEPTH = 7;
 function dataFolder() {
-  const base = mkdtempSync(join(tmpdir(), "filament-golden-"));
-  const pad = DATA_PATH_LENGTH - base.length - 1;
-  if (pad < 1) return { base, dir: base };
-  const dir = join(base, "d".repeat(pad));
-  mkdirSync(dir);
+  const temp = resolve(tmpdir());
+  // mkdtemp's folder, its name padded to the length, then a "d" a level down to the depth.
+  const levels = Math.max(1, DATA_PATH_DEPTH - (temp.split(sep).length - 1));
+  const pad = Math.max(0, DATA_PATH_LENGTH - temp.length - `${sep}filament-golden-XXXXXX`.length - 2 * (levels - 1));
+  const base = mkdtempSync(join(temp, `filament-golden-${"d".repeat(pad)}`));
+  const dir = join(base, ...Array(levels - 1).fill("d"));
+  mkdirSync(dir, { recursive: true });
   return { base, dir };
 }
 

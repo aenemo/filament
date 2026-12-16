@@ -477,6 +477,11 @@ describe("filament chats, against a running Filament", () => {
     const archived = await run(["chats", "archive", id]);
     assert.equal(archived.code, EXIT.ok, archived.text);
     assert.match(archived.out[0], /is archived: filament chats archived lists it/);
+    // (fails before: yes — X6: a chat archived already was said archived again, of nothing done)
+    const again = await run(["chats", "archive", id]);
+    assert.equal(again.code, EXIT.ok, again.text);
+    assert.deepEqual(again.out, [`Chat ${id} was archived already: filament chats unarchive ${id} brings it back.`]);
+    assert.deepEqual(JSON.parse((await run(["chats", "archive", id, "--json"])).out.join("\n")), { archived: [], folders: [], already: true });
     assert.doesNotMatch((await run(["chats"])).out.join("\n"), new RegExp(id), "left out of the list");
     assert.match((await run(["chats", "archived"])).out.join("\n"), new RegExp(`\\n${id} `));
     await run(["chats", "unarchive", id]);
@@ -526,11 +531,12 @@ describe("filament chats, against a running Filament", () => {
     ]);
     assert.deepEqual([archivedOf(lead.id), archivedOf(sync.id), archivedOf(banner.id), existsSync(sync.folder)], [true, false, false, true]);
 
-    // Archive all, the flag before the id: the threads it left go now, as the page's Archive all takes them.
+    // Archive all, the flag before the id: the threads it left go now, as the page's Archive all takes them; the chat
+    // itself was archived already, which is said (X6).
     const all = await run(["chats", "archive", "--threads", lead.id]);
     assert.equal(all.code, EXIT.ok, all.text);
     const said = all.out.join("\n");
-    assert.match(said, new RegExp(`^Chat ${lead.id} and its 2 threads are archived: filament chats archived lists them; filament chats unarchive ${lead.id} brings them back\\.`));
+    assert.match(said, new RegExp(`^Chat ${lead.id} was archived already, and 2 of its threads are archived now: filament chats unarchive ${lead.id} brings it back\\.`));
     assert.match(said, /\n {2}thread\/offline-sync's folder is put away, its branch kept(\n|$)/);
     assert.match(said, /\n {2}thread\/offline-banner has uncommitted changes: its folder is kept(\n|$)/);
     assert.doesNotMatch(said, /stay as they are/);

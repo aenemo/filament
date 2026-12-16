@@ -29,6 +29,7 @@ import { gitRoutes } from "../src/http/admin/git.js";
 import { createRouter } from "../src/http/router.js";
 import { copiesOf as copyStates, copyMeta } from "./helpers/copies.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 let hasGit = true;
 try {
@@ -744,7 +745,7 @@ describe("GET /api/git/footprint and POST /api/git/footprint/clean", () => {
       recordAs(live, { owner: "aaaaaaaa-live-filament" });
       recordAs(stopped, { owner: "bbbbbbbb-stopped-filament" });
       recordAs(goneCopy, { owner: "cccccccc-gone-filament" });
-      rmSync(goneData, { recursive: true, force: true });
+      removeTreeSync(goneData);
       // Each one's chats wrote Undo points and a way back; this one's own deleted chat too.
       for (const ref of ["snapshots/live0009/1-start", "snapshots/stop0009/1-start", "snapshots/gone0009/1-start", "moves/stop0009/u1/from", "snapshots/mine0001/1-start"])
         git(repo, "update-ref", `refs/filament/${ref}`, head);

@@ -8,7 +8,7 @@
 // not pass is not listed, said once in the log. Every folder here is a temp folder the test made.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { directoryOf } from "../src/core/plugins.js";
@@ -16,6 +16,7 @@ import { createPluginSources } from "../src/app/plugin-sources.js";
 import { createPlugins } from "../src/app/plugins.js";
 import { createSkillStore } from "../src/app/skill-store.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
@@ -194,7 +195,7 @@ describe("skills/skills.json: a cloned skill's folder is a name Filament makes",
     stands();
     assert.ok(lines.some((l) => /^warn skills: deep's folder/.test(l) && !/a program holds/.test(l)), `said as what it is: ${lines.join(" | ")}`);
     // The folder itself a link: the link goes, what it leads to stays — as before.
-    rmSync(first.path, { recursive: true, force: true });
+    removeTreeSync(first.path);
     symlinkSync(outside, first.path, "junction");
     assert.deepEqual(store.remove("first"), { removed: "first", files: true });
     assert.ok(!existsSync(first.path), "the link went");

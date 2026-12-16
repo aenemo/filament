@@ -4,7 +4,7 @@
 // temp folder; every row is fenced by agentLoop.roots the way the loop itself is.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import fs, { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -17,6 +17,7 @@ import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { parsePorcelainV2, statusOf, diffOf, logOf, branchesOf } from "../src/adapters/git/inspect.js";
 import { folderVerdict, newFolderRefusal, underRoots } from "../src/app/agent/turn.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -79,7 +80,7 @@ describe("the workspace adapter", () => {
   /** @type {string} */
   let dir;
   before(() => (dir = project()));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => removeTreeSync(dir));
 
   test("the tree: one level by default, folders first, .git never, sizes on files; depth nests; a path outside is refused", async () => {
     const top = await listTree(dir);
@@ -258,7 +259,7 @@ describe("the workspace adapter", () => {
       assert.equal(broken.total, 0, "no character cut in two");
     } finally {
       gits.done();
-      rmSync(big, { recursive: true, force: true });
+      removeTreeSync(big);
     }
   });
 
@@ -280,7 +281,7 @@ describe("the workspace adapter", () => {
     } finally {
       /** @type {any} */ (fs).readdirSync = real;
       syncBuiltinESMExports();
-      rmSync(plain, { recursive: true, force: true });
+      removeTreeSync(plain);
     }
   });
 
@@ -304,8 +305,8 @@ describe("the workspace adapter", () => {
       assert.equal(said, "git is not installed or not on PATH — a git repository's files are listed by git alone, which leaves out what .gitignore hides");
     } finally {
       process.env.PATH = path;
-      rmSync(broken, { recursive: true, force: true });
-      rmSync(nowhere, { recursive: true, force: true });
+      removeTreeSync(broken);
+      removeTreeSync(nowhere);
     }
   });
 
@@ -322,7 +323,7 @@ describe("the workspace adapter", () => {
       assert.deepEqual(r.files.map((f) => f.path), ["README.md"]);
       assert.equal(fs.existsSync(mark), false, "the configured fsmonitor did not run");
     } finally {
-      rmSync(own, { recursive: true, force: true });
+      removeTreeSync(own);
     }
   });
 
@@ -385,7 +386,7 @@ describe("the workspace adapter", () => {
       const hung = listDirs({ path: join(base, "real"), roots: [base], allowed, there: { ms: 50, statOf: (p) => (/[\\/]real$/.test(p) ? new Promise(() => {}) : stat(p)) } });
       await assert.rejects(hung, /does not answer/);
     } finally {
-      rmSync(base, { recursive: true, force: true });
+      removeTreeSync(base);
     }
   });
 
@@ -485,7 +486,7 @@ describe("the git inspector", { skip: !hasGit && "git is not on PATH" }, () => {
   /** @type {string} */
   let dir;
   before(() => (dir = project()));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => removeTreeSync(dir));
 
   test("porcelain v2 parses: the branch block, ordinary and renamed entries, unmerged, untracked, ignored", () => {
     const z = [
@@ -553,7 +554,7 @@ describe("the git inspector", { skip: !hasGit && "git is not on PATH" }, () => {
       run(p, ["config", "status.showUntrackedFiles", "no"]);
       assert.deepEqual(untracked(await statusOf(p, { eachFile: true })), [], "git's setting lists none: none are read again");
     } finally {
-      rmSync(p, { recursive: true, force: true });
+      removeTreeSync(p);
     }
   });
 
@@ -608,7 +609,7 @@ describe("the git inspector", { skip: !hasGit && "git is not on PATH" }, () => {
       assert.equal((await branchesOf(plain)).ok, false);
       assert.equal((await diffOf(plain, "x")).ok, false);
     } finally {
-      rmSync(plain, { recursive: true, force: true });
+      removeTreeSync(plain);
     }
   });
 });
@@ -631,8 +632,8 @@ describe("the files and git areas against a real app", () => {
   });
   after(async () => {
     await shim.stop();
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(outside, { recursive: true, force: true });
+    removeTreeSync(dir);
+    removeTreeSync(outside);
   });
   const cwd = () => encodeURIComponent(dir);
 

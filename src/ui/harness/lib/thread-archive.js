@@ -60,13 +60,17 @@ export function archiveAsk(name, plan) {
 
 /**
  * What the toast says once a chat is archived: that the archive keeps it — or how many went, with its threads —, and
- * each folder that stayed, as the dialog said it.
- * @param {{ archived: string[], folders: ({ id: string, branch: string } & FolderFate)[] }} done  the server's answer
+ * each folder that stayed, as the dialog said it; or that it was archived already (`already`), and which of its
+ * threads went now.
+ * @param {{ archived: string[], folders: ({ id: string, branch: string } & FolderFate)[], already?: boolean }} done  the
+ *   server's answer
  * @param {{ lead: PlanRow, threads: PlanRow[] } | null} [plan]  the plan it was asked with, which names each chat
  */
 export function archivedWords(done, plan = null) {
   const n = done?.archived?.length || 0;
-  const head = n > 1 ? `${n} chats archived. The archive keeps them` : "Chat archived. The archive keeps it";
+  const head = done?.already
+    ? `This chat was archived already${n ? `, and ${n === 1 ? "its thread is" : `${n} of its threads are`} archived now` : ""}. Unarchive brings it back`
+    : n > 1 ? `${n} chats archived. The archive keeps them` : "Chat archived. The archive keeps it";
   const rows = new Map([...(plan ? [plan.lead, ...plan.threads] : [])].map((r) => [r.id, r]));
   const kept = (done?.folders || []).map((f) => folderKeptWords({ title: rows.get(f.id)?.title || "", branch: f.branch || null, folder: f })).filter(Boolean);
   return [head, ...kept].join(". ");

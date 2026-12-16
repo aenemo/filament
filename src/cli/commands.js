@@ -287,16 +287,18 @@ const table = (rows) => {
  * What `filament chats archive` says once the server archived a chat (app/thread-archive.js `archive`), in the words the
  * page says it in (ui/harness/lib/thread-archive.js): the chats archived, then each thread's own folder put away with its
  * branch kept, or kept and why; and, where threads under it stay as they are (Only this chat), how many and how to take
- * them too.
- * @param {string} id @param {any} done  the route's answer: `{ archived, folders }`
+ * them too. A chat archived already (`already`) is said so, and its threads archived now with it.
+ * @param {string} id @param {any} done  the route's answer: `{ archived, folders, already? }`
  * @param {number} stay  the threads under it not archived, as the plan read before named them
  */
 const archivedSaid = (id, done, stay) => {
   const n = (Array.isArray(done?.archived) ? done.archived : []).filter((/** @type {any} */ x) => String(x) !== id).length;
   const lines = [
-    n
-      ? `Chat ${id} and its ${n === 1 ? "thread are" : `${n} threads are`} archived: filament chats archived lists them; filament chats unarchive ${id} brings them back.`
-      : `Chat ${id} is archived: filament chats archived lists it; filament chats unarchive ${id} brings it back.`,
+    done?.already
+      ? `Chat ${id} was archived already${n ? `, and ${n === 1 ? "its thread is" : `${n} of its threads are`} archived now` : ""}: filament chats unarchive ${id} brings it back.`
+      : n
+        ? `Chat ${id} and its ${n === 1 ? "thread are" : `${n} threads are`} archived: filament chats archived lists them; filament chats unarchive ${id} brings them back.`
+        : `Chat ${id} is archived: filament chats archived lists it; filament chats unarchive ${id} brings it back.`,
   ];
   for (const f of Array.isArray(done?.folders) ? done.folders : [])
     lines.push(`  ${f.away ? `${f.branch}'s folder is put away, its branch kept` : f.uncommitted ? `${f.branch} has uncommitted changes: its folder is kept` : `${f.branch}'s folder is kept: ${f.why}`}`);

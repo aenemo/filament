@@ -10,7 +10,7 @@ import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -38,6 +38,7 @@ import { normalizeConfig, withoutRetiredAgents } from "../src/services/config/st
 import { startApp, FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { webStandIn } from "./helpers/web-stand-in.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const win = process.platform === "win32";
 /** An icon at the registry's own address. @param {string} id */
@@ -298,7 +299,7 @@ describe("ACP's registry as read (adapters/agents/registry.js)", () => {
       assert.deepEqual([reg.view().at, reg.view().agents.map((a) => a.id), reg.view().error], [t, ["two"], null]);
       assert.equal(reg.iconOf("one"), null, "an agent no longer listed loses its icon");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -325,7 +326,7 @@ describe("ACP's registry as read (adapters/agents/registry.js)", () => {
       await moved.refresh();
       assert.deepEqual([moved.view().error, web.asked], [null, [REGISTRY_URL, "https://cdn.example.test/registry.json"]]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -440,7 +441,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       assert.equal(t.ins.settle(r).command, join(r.folder, "program", exe("raw-agent-amd64")));
       assert.deepEqual(t.ins.all().map((x) => x.id).sort(), ["raw-agent", "zip-agent"]);
     } finally {
-      rmSync(t.dir, { recursive: true, force: true });
+      removeTreeSync(t.dir);
     }
   });
 
@@ -462,7 +463,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       });
       assert.equal(existsSync(join(p.folder, "program", exe("agy"))), false, "the program refused is not there");
     } finally {
-      rmSync(t.dir, { recursive: true, force: true });
+      removeTreeSync(t.dir);
     }
   });
 
@@ -496,7 +497,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       stop.abort();
       await assert.rejects(t.download(t.planOf("a", { cmd: exe("a") }), stop.signal), { name: "AbortError" });
     } finally {
-      rmSync(t.dir, { recursive: true, force: true });
+      removeTreeSync(t.dir);
     }
   });
 
@@ -535,7 +536,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       if (canLink) await t.download(inside);
       if (canLink) assert.equal(readFileSync(join(inside.folder, "program", "lib", exe("inside")), "utf8"), "ok");
     } finally {
-      rmSync(t.dir, { recursive: true, force: true });
+      removeTreeSync(t.dir);
     }
   });
 
@@ -549,7 +550,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       await assert.rejects(t.download(p), { message: "the download isn't at an https address" });
       assert.deepEqual([t.asked, existsSync(join(p.folder, "program"))], [[], false]);
     } finally {
-      rmSync(t.dir, { recursive: true, force: true });
+      removeTreeSync(t.dir);
     }
   });
 
@@ -567,7 +568,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       linkSync(join(dir, "authorized_keys"), join(root, "bin", "keys"));
       assert.equal(linkOut(root), join("bin", "keys"));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -587,7 +588,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       await assert.rejects(t.download(out), /couldn't unpack it|the download holds key, a link that leads outside its folder: nothing was installed/);
       assert.deepEqual([readFileSync(join(t.dir, "loot", "secret"), "utf8"), Number(statSync(join(t.dir, "loot", "secret")).nlink)], ["outside", 1]);
     } finally {
-      rmSync(t.dir, { recursive: true, force: true });
+      removeTreeSync(t.dir);
     }
   });
 
@@ -603,7 +604,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       await assert.rejects(t.download(p), /couldn't read it: it printed more than 2048 bytes$/);
       assert.equal(existsSync(join(p.folder, "program", exe("many"))), false, "nothing installed");
     } finally {
-      rmSync(t.dir, { recursive: true, force: true });
+      removeTreeSync(t.dir);
     }
   });
 
@@ -638,7 +639,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
         assert.deepEqual(ins.all().map((r) => r.id).sort(), ["one", "two"]);
       }
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -669,7 +670,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       assert.deepEqual(["b", "c", "d", "e", "f", "g", "h", "../a"].map((id) => ins.receipt(id)), Array(8).fill(null));
       assert.deepEqual(ins.all().map((r) => r.id), ["a", "p"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -707,7 +708,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       writeFileSync(join(dir, "p", "install.json"), JSON.stringify({ ...r, program: { size: "big" } }));
       assert.deepEqual([ins.receipt("p")?.version, ins.receipt("p")?.program, ins.changed("p")], ["1", undefined, null]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -732,7 +733,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       assert.equal(ins.settle(again).command, join(again.folder, "program", exe("p")));
       assert.deepEqual([await ins.dropOthers("p"), readdirSync(join(dir, "p")).sort()], [[], ["1.0.0+1000", "install.json"]], "settled, the old one goes");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -763,7 +764,7 @@ describe("Filament's installs of the registry's agents (adapters/agents/installs
       assert.deepEqual([existsSync(join(dir, "one")), ins.receipt("one")], [false, null]);
       assert.deepEqual(await ins.remove("nope"), { folder: null, kept: null });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

@@ -8,13 +8,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import fs, { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import fs, { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDevices } from "../src/services/devices.js";
 import { loadKey } from "../src/services/config/secrets.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** @param {string} dir @param {string[]} [out] @returns {string[]} */
@@ -183,7 +184,7 @@ test("a pairing's devices.json and a new secret.key reach the disk before they t
     assert.equal(loadKey(dir)?.length, 32, "the key kept is the one read back");
     assert.deepEqual(readdirSync(dir).filter((n) => n.endsWith(".tmp")), [], "nothing left beside");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -210,6 +211,6 @@ test("a new secret.key never replaces one another start named meanwhile: the key
     assert.equal(readFileSync(file, "utf8").trim(), theirs.toString("base64"), "kept on the disk");
     assert.deepEqual(readdirSync(dir).filter((n) => n.endsWith(".tmp")), [], "nothing left beside");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

@@ -2209,6 +2209,76 @@ describe("native sessions: the service", () => {
     assert.equal(pipe.calls.length, sent + 1, "with no question waiting, it goes");
   });
 
+  describe("making room on resume", () => {
+    function loop({ work = true, large = false, fold = true } = {}) {
+      let skew = 0;
+      const pipe = fakePipeline({ work, resultText: () => "reading ".repeat(2500) });
+      const cfg = {
+        ...config.get(),
+        upstreams: [{ id: "u", type: "anthropic" }],
+        routes: [{ match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }],
+      };
+      const s = createSessions({ ...deps(pipe), config: { get: () => cfg }, now: () => Date.now() + skew });
+      const { id } = s.create({ cwd: folder, model: "agent/m", settings: { context: { compaction: { model: "w-1", ...(!fold && { instantTokens: 0 }) } } } });
+      const send = async (content, sendAsIs = false) => {
+        const res = new FakeRes();
+        await s.turn(id, { content, sendAsIs }, fakeReq(), res);
+        assert.equal(res.status, 200);
+        archive.mergeTurnMeta(archive.turnBodies(id).at(-1).turnId, { facts: { upstream: "u", model: "m", tokens: { cacheRead: 900, cacheWrite: 100 } } });
+        return pipe.calls.at(-1).pre.body.messages;
+      };
+      return { s, id, send, first: () => send(large ? "request ".repeat(2500) : "one"), idle: () => { skew = 2 * 3_600_000; } };
+    }
+
+    for (const writer of ["model", "session", "fold"]) test(`no cold question when ${writer} left no smaller way`, async () => {
+      const { s, id, send, first, idle } = loop({ fold: writer === "fold" });
+      await first();
+      idle();
+      const made = await s.compact(id, writer === "fold" ? { method: "fold" } : { method: "summary", once: { writer } });
+      assert.equal(made.compaction.method, writer === "fold" ? "fold" : "summary");
+      if (writer !== "fold") assert.equal(summaries.at(-1).model, writer === "model" ? "w-1" : "m");
+      const count = summaries.length;
+      const messages = await send("two");
+      assert.equal(textOfMessage(messages.at(-1)), "two");
+      assert.equal(summaries.length, count);
+      assert.equal(archive.getCompactions(id).length, 1);
+    });
+
+    test("no warm change question with every turn under the summary", async () => {
+      const { s, id, first, send } = loop({ fold: false });
+      await first();
+      const made = await s.compact(id, { method: "summary" });
+      archive.mergeMeta(id, { prefixSent: { ...archive.getChain(id).meta.prefixSent, head: made.compaction.id, build: "0000000000000000" } });
+      assert.equal((await s.preview(id, {})).current.printChanged.length, 1);
+      await send("take the change");
+      assert.deepEqual((await s.preview(id, {})).current.printChanged, []);
+    });
+
+    test("a cold chat with no tool calls whose summary would grow it sends directly", async () => {
+      const { first, send, idle } = loop({ work: false });
+      await first();
+      idle();
+      await send("two");
+    });
+
+    test("each cold option saves room, both before a summary and after the next completed turn", async () => {
+      const { s, id, first, send, idle } = loop({ work: false, large: true });
+      await first();
+      idle();
+      for (let n = 1; n <= 2; n++) {
+        await assert.rejects(send("go on"), (e) => {
+          assert.equal(e.status, 409);
+          assert.equal(e.extra.resumeQuestion.why, "cold");
+          assert.deepEqual((e.extra.resumeQuestion.ways || []).slice().sort(), ["same", "side"]);
+          return true;
+        });
+        const made = await s.compact(id, { method: "summary", once: { writer: n === 1 ? "session" : "model" } });
+        assert.equal(made.compaction.method, "summary");
+        if (n === 1) await send("more ".repeat(2500), true);
+      }
+    });
+  });
+
   // (fails before: yes — HarnessV4_Tasks C26: only a coding agent's session asked; a model Filament calls went on
   // into a cold cache without a word)
   test("the cold question for a model Filament calls: asked once its route's cache life has run out since the last turn — five minutes, or the hour its rules give; never where the replies used no cache, nor after another model answered", async () => {
@@ -2660,6 +2730,85 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
   };
   const say = (/** @type {any} */ s, /** @type {string} */ id, /** @type {string} */ content, extra = {}) => s.turn(id, { content, ...extra }, fakeReq(), new FakeRes());
 
+  for (const why of ["cold", "changed", "lost"]) test(`making room on resume skips a covered agent session when ${why}`, async () => {
+    idle(0);
+    const pipe = fakePipeline({ resultText: () => "tool report ".repeat(1200) });
+    const agentSelf = /** @type {any} */ ({ holds: () => why !== "lost", how: () => null, compacts: () => null });
+    const s = createSessions({ ...deps(pipe), config: agentConfig, agentSelf, now: () => Date.now() + skew });
+    const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { compaction: { model: "w-1" } } } });
+    await say(s, id, "one");
+    holds(id, 50_000);
+    archive.addCompaction(id, { fromTurn: 1, toTurn: 1, summaryText: "Agent summary", method: "own", detail: { by: "ag", after: 10_000 } });
+    if (why === "cold") idle(2 * 3_600_000);
+    const kept = archive.getChain(id).meta.agentPrintSent;
+    if (why === "changed") archive.mergeMeta(id, { agentPrintSent: { ...kept, build: "0000000000000000" } });
+    await say(s, id, "two");
+    assert.equal(pipe.calls.length, 2);
+    assert.equal(archive.getChain(id).meta.agentPrintSent.build, kept.build);
+    const prompt = JSON.stringify(pipe.calls.at(-1).pre.body.messages);
+    assert.match(prompt, /two/);
+    if (why === "lost") {
+      assert.match(prompt, /Agent summary/);
+      assert.doesNotMatch(prompt, /tool report/);
+    }
+  });
+
+  test("making room on resume asks about distinct lost-session copies even with no writer or instant fold", async () => {
+    idle(0);
+    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null });
+    const s = createSessions({ ...deps(fakePipeline({ resultText: () => "long result ".repeat(1000) })), agentSelf, config: agentConfig });
+    const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { compaction: { instantTokens: 0 } } } });
+    await say(s, id, "one");
+    holds(id, 5_000);
+    await assert.rejects(say(s, id, "two"), (e) => {
+      assert.equal(e.extra.resumeQuestion.why, "lost");
+      assert.ok(e.extra.forms.plain.whole > e.extra.forms.words.whole);
+      assert.deepEqual(e.extra.resumeQuestion.ways, []);
+      return true;
+    });
+  });
+
+  // (fails before: yes — the review of X11: what the agent holds counts its own prompt and tools, which no way removes,
+  // so a fold that left the chat no smaller was offered and asked about, the card calling it no smaller)
+  test("making room on resume counts the agent's own share on both sides: a way that leaves it no smaller asks nothing", async () => {
+    // What it holds is its own prompt and tools alone, then mostly the chat: no way removes the first.
+    for (const [own, asks] of /** @type {const} */ ([[19_000, false], [1_000, true]])) {
+      idle(0);
+      const pipe = fakePipeline({ resultText: () => "tool report ".repeat(1200) });
+      const agentSelf = /** @type {any} */ ({ holds: () => true, how: () => null, compacts: () => null });
+      const s = createSessions({ ...deps(pipe), config: agentConfig, agentSelf, now: () => Date.now() + skew });
+      const { id } = s.create({ cwd: folder, model: "ag/sonnet" });
+      await say(s, id, "one");
+      const t = archive.turnBodies(id).at(-1);
+      archive.mergeTurnMeta(t.turnId, { facts: { upstream: "ag", agentSession: true, context: { held: 19_000, own, window: 200_000, usable: null, verdict: null, source: "agent" } } });
+      idle(2 * 3_600_000);
+      if (asks) {
+        await assert.rejects(say(s, id, "two"), (/** @type {any} */ e) => e.status === 409 && e.extra.resumeQuestion.why === "cold" && e.extra.resumeQuestion.ways.includes("fold"));
+      } else {
+        await say(s, id, "two");
+        assert.equal(pipe.calls.length, 2, "sent as it is: the fold would leave it no smaller");
+      }
+    }
+  });
+
+  // (fails before: yes — the review of X11: a lost session was weighed by what the session that went held, so a summary
+  // far larger than the copy its fresh session carries was offered as room)
+  test("making room on resume weighs a lost session as the copy its fresh session carries, not the session that went", async () => {
+    idle(0);
+    const pipe = fakePipeline();
+    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null });
+    const s = createSessions({ ...deps(pipe), agentSelf, config: agentConfig });
+    const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { compaction: { model: "w-1", instantTokens: 0 } } } });
+    await say(s, id, "one");
+    holds(id, 60_000);
+    // Its copy is a few words, which no summary makes smaller: the card may ask what to carry, never to make room.
+    await assert.rejects(say(s, id, "two"), (/** @type {any} */ e) => {
+      assert.equal(e.extra.resumeQuestion.why, "lost");
+      assert.deepEqual(e.extra.resumeQuestion.ways, [], "weighed by the 60,000 the session that went held, the side model's summary looked like room");
+      return true;
+    });
+  });
+
   test("a fresh agent switch weighs every form with the pending text and attachment, exactly as sent", async () => {
     const pipe = fakePipeline({ resultText: () => "x".repeat(40000) });
     const s = createSessions({ ...deps(pipe), config: { get: () => ({ ...agentConfig.get(), experimental: { askHandoff: true, askCompaction: true } }) } });
@@ -2999,8 +3148,10 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
     await say(s, id, "compacted since: this turn starts a fresh agent session");
     // (fails before: yes — C26: a session whose agent named no count was never asked)
     idle(0);
-    const quiet = open(fakePipeline());
-    await say(quiet.s, quiet.id, "turn 1");
+    // A summary would leave it smaller — its side model w-1 writes one, its turn is long —: a chat nothing can make smaller
+    // is not asked (X11).
+    const quiet = open(fakePipeline(), { context: { compaction: { model: "w-1" } } });
+    await say(quiet.s, quiet.id, `turn 1 ${"words ".repeat(8000)}`);
     archive.mergeTurnMeta(archive.turnBodies(quiet.id).at(-1).turnId, { facts: { upstream: "ag" } });
     idle(61 * 60_000);
     await assert.rejects(say(quiet.s, quiet.id, "turn 2"), (/** @type {any} */ e) => e.status === 409 && e.extra.resumeQuestion.held === null && /^This session has been idle 1 h 1 m, and ag has not said how much it holds: /.test(e.message));

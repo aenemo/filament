@@ -412,13 +412,13 @@ describe("through the app", () => {
 
   // (fails before: yes — the review of 11-04 on letters: a letter that woke a coding agent's chat drew no card at its
   // turn's start, only a line that envelopes were listed, where a loop's turn draws the letter's card)
-  test("a letter that wakes Claude Code's chat is listed with its first prompt and drawn as its card, from the chat that wrote it", async () => {
+  test("a letter that wakes Claude Code's chat is opened with its first prompt and drawn as its card, from the chat that wrote it", async () => {
     const other = await newSession({}, "steerer-1");
     assert.equal((await whole(other, "hello")).status, 200);
     const asker = await newSession({}, "steerer-1");
     const ask = { to: other, subject: "Is 7 prime?", text: "Please confirm: is 7 prime?" };
     const sent = await whole(asker, `[Good](chat:${other}) ~mcpcall envelope ${JSON.stringify(ask)}`);
-    assert.match(sent.text, /mcp:Sent: letter lt_[0-9a-f]+ to the chat "hello" \([^)]+\)\. Its agent was at rest: Filament wakes it, and it opens the letter when it chooses\./);
+    assert.match(sent.text, /mcp:Sent: letter lt_[0-9a-f]+ to the chat "hello" \([^)]+\)\. Filament wakes the resting chat with the full letter\./);
     const turns = await until(async () => {
       const t = /** @type {any} */ (await (await shim.api(`/api/sessions/${encodeURIComponent(other)}/transcript`)).json()).turns || [];
       return t.length >= 2 && t[1].final ? t : null;
@@ -428,7 +428,11 @@ describe("through the app", () => {
     const events = await runEvents(runId);
     assert.deepEqual(events.filter((e) => e.type === "envelope-sealed").map((e) => [e.envelope, e.via, e.subject]), [[1, "chat", "Is 7 prime?"]]);
     assert.equal(events.filter((e) => e.type === "envelope-list").length, 0, "no line that envelopes were listed again");
-    assert.ok((await notesOf(runId)).includes("acp: 1 envelope still sealed, listed with steerer's first prompt of the turn"));
+    assert.deepEqual(events.filter((e) => e.type === "envelope-opened").map((e) => [e.envelope, e.by]), [[1, "wake"]]);
+    const prompt = promptWith("a letter has come for you; it is open above");
+    assert.match(String(prompt?.text), /envelope 1, opened/);
+    assert.match(String(prompt?.text), /Please confirm: is 7 prime\?/);
+    assert.doesNotMatch(String(prompt?.text), /still sealed|when you choose/);
   });
 
   // (fails before: no — a guard: EN-D10, an agent that cannot call the envelope tool must still hear every result)

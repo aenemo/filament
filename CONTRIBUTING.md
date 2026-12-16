@@ -35,7 +35,9 @@ with JSDoc types and no build step; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 `npm test -- test/a.test.js test/b.test.js` runs those files alone. A test file whose process still runs a minute
 after its tests ended is held by something it left open (a server with a request on it, a socket, a timer, a child
 process): it fails, naming what holds it, so close that in the test's own teardown. A test or hook that runs past five
-minutes fails too ([scripts/test.mjs](scripts/test.mjs)).
+minutes fails too ([scripts/test.mjs](scripts/test.mjs)). A run keeps what its tests write in one temp folder of its
+own, removed as it ends (one a killed run left goes with the next run), in the system's temp folder, or in
+`FILAMENT_TEST_TMP` where you set it: another drive's folder when the system drive is short of room.
 
 `npm run test:covering` lists the test files that cover what you changed (the working tree, files git does not know
 yet among them; `--since <ref>`, `--commit <ref>` or the files named), and `npm run test:covering -- --run` runs the

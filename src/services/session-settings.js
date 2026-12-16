@@ -59,12 +59,14 @@ export const WINDOW_VIEW = "window";
 /**
  * @typedef {{ type: "string" | "int" | "number" | "bool" | "enum" | "list" | "json", default: any, phase: number,
  *   scope: KnobScope, reach: KnobReach, options?: string[], nullable?: boolean, min?: number, max?: number,
- *   example?: string, turns?: false, prompt?: true, doc: string }} Knob
+ *   example?: string, turns?: false, prompt?: true, mirror?: KnobMirror, fork?: false, doc: string }} Knob
  * `prompt` means this setting can change the native loop's tools or standing instructions.
  * `example`: a value to show where the type's own would say too little.
  * `turns: false` marks a knob that shapes nothing a chat's turns send or do (a new worktree's copy): its change is no
  * boundary between turns, so `settingsHash` leaves it out.
+ * `mirror`: where the chat's row mirrors it (`MIRRORS`). `fork: false`: a fork starts without its source's choice of it.
  */
+/** @typedef {{ meta: string, on: boolean } | { column: "title" | "model" }} KnobMirror */
 
 /** @type {(type: Knob["type"], def: any, phase: number, doc: string, extra?: Partial<Knob> & Pick<Knob, "scope" | "reach">) => Knob} */
 const K = (type, def, phase, doc, extra = /** @type {any} */ ({})) => ({ type, default: def, phase, doc, ...extra });
@@ -250,7 +252,7 @@ const REACHES = Object.freeze(["every", "filament", "screens"]);
 /** Every knob by its dotted path (§5's tables). @type {Record<string, Knob>} */
 export const KNOBS = {
   // 5.1 model
-  "model.name": K("string", null, 2, "The model this session's turns go to.", { nullable: true, scope: "session", reach: "filament" }),
+  "model.name": K("string", null, 2, "The model this session's turns go to.", { nullable: true, scope: "session", reach: "filament", mirror: { column: "model" } }),
   "model.accountPriority": K("string", null, 5, "Use this coding agent's account order in this chat. A manual model pick clears the choice.", { nullable: true, scope: "session", reach: "filament", turns: false }),
   "model.accountRecovery": K("bool", false, 5, "After a confirmed plan limit interrupts work, allow one new turn on another eligible account if the work can be verified.", { scope: "session", reach: "filament", turns: false }),
   "model.meta": K("string", null, 5, "The card this session runs as, by its tag: an orchestrator preset (for example orchestrator or bughunter), or a worker agent of yours or Filament's as a Custom agent (for example reviewer); null = a plain model chat. Its backing model is model.name and its effort is model.effort.", { nullable: true, scope: "session", reach: "filament" }),
@@ -301,7 +303,7 @@ export const KNOBS = {
   "context.view.stubChars": K("int", 160, 2, "Characters per stub line in a fold.", { min: 60, max: 600, scope: "mode", reach: "filament" }),
   "context.view.foldImages": K("bool", true, 2, "Images in folded turns become a line.", { scope: "mode", reach: "filament" }),
   // 5.5 memory
-  "memory.enabled": K("bool", true, 2, "Memory for this session. Off = muted, the state @mem off sets: nothing new is recalled into the window and nothing is learned from the session; recording continues (the archive keeps every turn), and blocks earlier turns received (and a briefing built before) still ride so the provider's cache holds.", { prompt: true, scope: "mode", reach: "every" }),
+  "memory.enabled": K("bool", true, 2, "Memory for this session. Off = muted, the state @mem off sets: nothing new is recalled into the window and nothing is learned from the session; recording continues (the archive keeps every turn), and blocks earlier turns received (and a briefing built before) still ride so the provider's cache holds.", { prompt: true, scope: "mode", reach: "every", mirror: { meta: "muted", on: false } }),
   "memory.briefing": K("bool", true, 3, "The briefing block at the end of the system prompt (built once per session; off = not built, and one built earlier is not placed).", { prompt: true, scope: "mode", reach: "every" }),
   "memory.turnBlock": K("bool", true, 3, "The per-turn recall block on the newest user message (blocks earlier turns received still re-attach).", { scope: "mode", reach: "every" }),
   "memory.tools": K("bool", true, 3, "Memory tools offered to the model, on the loop's ticks too.", { prompt: true, scope: "mode", reach: "every" }),
@@ -334,10 +336,10 @@ export const KNOBS = {
   "privacy.index": K("bool", true, 3, "This session's text is in the search index. Off here or in memory.index = out.", { scope: "repo", reach: "every" }),
   "privacy.redact": K("list", [], 5, "Regular expressions (as strings) replaced with [redacted] in tool results and hook notes before any model reads them — the loop's hands, MCP and web results, the files delegate_read hands its reader — and in the whole results archived for filament_recall. A background shell's output is redacted whole, never one read's slice alone, and while it runs its unfinished last line waits for its end, so a secret it is printing is never shown half.", { scope: "repo", reach: "filament" }),
   "privacy.bashDeny": K("list", [], 5, "Command globs the loop refuses, in words (judged like a loop.rules deny on bash, ahead of the rules).", { scope: "repo", reach: "filament" }),
-  "display.pinned": K("bool", false, 2, "Pinned in the sidebar.", { scope: "session", reach: "screens" }),
-  "display.title": K("string", null, 2, "The session's name.", { nullable: true, scope: "session", reach: "screens" }),
-  "display.archived": K("bool", false, 2, "Hidden from the tree.", { scope: "session", reach: "screens" }),
-  "display.unread": K("bool", false, 2, "Unread mark.", { scope: "session", reach: "screens" }),
+  "display.pinned": K("bool", false, 2, "Pinned in the sidebar.", { scope: "session", reach: "screens", mirror: { meta: "pinned", on: true }, fork: false }),
+  "display.title": K("string", null, 2, "The session's name.", { nullable: true, scope: "session", reach: "screens", mirror: { column: "title" }, fork: false }),
+  "display.archived": K("bool", false, 2, "Hidden from the tree.", { scope: "session", reach: "screens", mirror: { meta: "archived", on: true }, fork: false }),
+  "display.unread": K("bool", false, 2, "Unread mark.", { scope: "session", reach: "screens", mirror: { meta: "unread", on: true }, fork: false }),
 };
 // Scope and reach are required, not defaulted: a knob declared without both fails the import, not a read at runtime.
 for (const [path, k] of Object.entries(KNOBS))
@@ -480,6 +482,36 @@ export function unflatten(flat) {
     node[parts[parts.length - 1]] = v;
   }
   return out;
+}
+
+/**
+ * The knobs of a chat's own layer whose effect lives outside the settings document, each mirrored onto the chat's row
+ * where its readers look (a knob's `mirror`): the one list every writer of a chat's layer goes by. `meta`: a flag of the
+ * row's meta that is what the layer says — true where the knob holds `on`, absent else —, which the archive writes with
+ * every layer it keeps (archive.js `setChainSettings`, `forkChain`), so no path that writes a layer leaves the two apart
+ * (X10, 12-16: a fork's layer said pinned and its row did not, and each press of Pin changed nothing). `column`: a
+ * column of the chain's row a change of the knob writes (memory/index.js `#mirrorSession`), which other writers keep
+ * too: the chat's namer its title, a client's request its model.
+ * @type {readonly ({ path: string } & KnobMirror)[]}
+ */
+export const MIRRORS = Object.freeze(Object.entries(KNOBS).flatMap(([path, k]) => (k.mirror ? [{ path, ...k.mirror }] : [])));
+
+/** The row's flags a chat's own layer decides (`MIRRORS`' `meta`), each true or undefined. @param {any} layer @returns {Record<string, true | undefined>} */
+export function flagsOf(layer) {
+  const flat = flatten(layer);
+  return Object.fromEntries(MIRRORS.flatMap((m) => ("meta" in m ? [[m.meta, flat[m.path] === m.on ? true : undefined]] : [])));
+}
+
+/**
+ * A fork's own layer: its source's, without the knobs a fork starts without (`fork: false`) — its pin, its archive and
+ * unread marks and its name are its own. The layer itself where it holds none of them. @template T @param {T} layer @returns {T}
+ */
+export function forkLayer(layer) {
+  const flat = flatten(layer);
+  const own = Object.keys(flat).filter((path) => KNOBS[path]?.fork === false);
+  if (!own.length) return layer;
+  for (const path of own) delete flat[path];
+  return unflatten(flat);
 }
 
 // `review` (HarnessV4_Space_Plan SG-D13): asks with a second look first — the Reviewer's five lines — in every mode.

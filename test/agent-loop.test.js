@@ -6,7 +6,7 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, parseSse } from "./helpers/app.js";
 import { textOpen, textDelta } from "./helpers/sse.js";
 import { until } from "./helpers/wait.js";
@@ -18,6 +18,7 @@ import { cutReply, UNPLANNED_LINE } from "../src/app/agent/loop.js";
 import { SHELL, POWERSHELL } from "../src/adapters/tools/shell.js";
 import { projectIdOf } from "../src/core/project-id.js";
 import { houseAuth } from "../src/services/house.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The powershell hand rides only where there is a PowerShell (Windows): the tool lists below hold its place. */
 const PS = POWERSHELL ? ["powershell"] : [];
@@ -140,8 +141,8 @@ describe("the agent loop", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
-    rmSync(outside, { recursive: true, force: true });
+    removeTreeSync(root);
+    removeTreeSync(outside);
   });
   const H = (extra = {}) => ({ "x-filament-cwd": root, "x-session-id": `s-${Math.random().toString(36).slice(2, 8)}`, ...extra });
   const ask = (body, headers = H()) => shim.house("/v1/messages", { model: "agent/brain-model", max_tokens: 400, stream: false, ...body }, headers);
@@ -1643,7 +1644,8 @@ describe("the agent loop", () => {
   });
 
   test("roots: a filesystem root is a legal root, a link is judged by where it points, prefixes are whole path segments", () => {
-    const fsRoot = process.platform === "win32" ? "C:\\" : "/";
+    // The root's own drive: the temp folder need not be on C:.
+    const fsRoot = parse(root).root;
     assert.equal(underRoots(root, [fsRoot]), true, "everything lies under the filesystem root");
     assert.equal(underRoots(root, [root]), true);
     assert.equal(underRoots(join(root, "sub"), [root]), true, "a folder that does not exist yet keeps its lexical place");
@@ -1660,7 +1662,7 @@ describe("the agent loop", () => {
       assert.equal(underRoots(link, [root]), false, "the link points outside the root");
       assert.equal(underRoots(link, [outside]), true, "and is under where it points");
     } finally {
-      rmSync(link, { recursive: true, force: true });
+      removeTreeSync(link);
     }
   });
 
@@ -2151,7 +2153,7 @@ describe("the agent loop with memory on", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 
   test("memory tools ride every tick, scoped to the developer's own session; the ticks archive nothing and open no session of their own", async () => {
@@ -2394,7 +2396,7 @@ describe("the agent loop on a native session (HarnessV2 Phase 2)", () => {
     await shim.stop();
     await up.close();
     for (const dir of [firstDataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   const create = async (preset = "plain") => {

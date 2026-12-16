@@ -10,7 +10,7 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import vm from "node:vm";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { crc32, inflateRawSync } from "node:zlib";
 import { join } from "node:path";
@@ -57,6 +57,7 @@ import { serverInstructions } from "../src/http/mcp.js";
 import { scriptNode } from "../src/adapters/agents/agent-process.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A moment the words name: 2027-01-15 08:00 UTC. */
 const NOW = Date.UTC(2027, 0, 15, 8, 0);
@@ -66,7 +67,7 @@ const APP = "document.title = 'IN_THE_FILES';";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 /** A fresh folder, removed after the file's tests. @param {string} tag */
 const fresh = (tag) => {

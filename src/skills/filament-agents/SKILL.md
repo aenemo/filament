@@ -93,7 +93,8 @@ tool's `builder` and `reviewer`. Two orchestrators ship beside them: **Orchestra
    puts the whole skill in the loop's system prompt or the coding agent's instructions. **On demand** gives its
    name and purpose until loaded, or the full text without a skill tool. Missing skills are omitted on launch and
    stay marked *Not in your Library now* until **Take out**. Remote agents need Full control to get skills.
-5. **May do** starts at **Read only: it changes nothing**. Reviewer can use `run_check` for its assigned task in a
+5. **May do** starts at **Read only: it changes nothing**. With Shell on, it can check Git history
+   and diffs from the project root, including from Windows PowerShell. Reviewer can use `run_check` for its assigned task in a
    copy if the chat permits. For other tests and builds choose **Runs in its own copy, nothing kept**
    (`filament library agents edit reviewer --may copy`). Git must be installed. Without a commit the temporary
    copy skips ignored files, links and known secrets. Check the reported omissions. Writes to shared node_modules
@@ -203,7 +204,9 @@ what it and its workers run on, Orchestrator and Bug Hunter, and what became of 
   dismissed.
 - **Letters** between chats: `to` (a chat the person tagged, one that wrote to you, a linked thread), `subject`,
   `text`, `reply: true`; an answer with `answer: "lt_…"`. A sub-agent writes `to: "lead"`; the main agent writes a
-  running sub-agent by its `sa_…` id. Send as many letters as needed, up to 20,000 characters each.
+  running sub-agent by its `sa_…` id. Send as many letters as needed, up to 20,000 characters each. A letter (a
+  chat's, a sub-agent's, a fork's) that comes while you rest, or that you leave sealed as your turn ends, wakes you
+  with it open in the wake's message: handle it then, even after a pause you were asked for.
 
 ## Threads
 

@@ -48,6 +48,7 @@ import { checkBundle } from "../scripts/check-memory-bundle.mjs";
 import { shaIn } from "../desktop/lib/updates.js";
 import { DEFAULT_VERSION, EMBEDDING_MODEL, engineSource } from "../src/adapters/sidecar/install.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
@@ -130,7 +131,7 @@ test("the tarball: folders, files, runnable modes and long names come out of the
     assert.ok(!existsSync(`${taken}.part`), "its .part removed");
     assert.equal(readFileSync(join(taken, "inside"), "utf8"), "x", "what was in its place left as it was");
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 });
 
@@ -414,7 +415,7 @@ test("dist:server: dist/server/<version>/ holds the tarball — Node, bin, src, 
     assert.deepEqual(readdirSync(out), [], "nothing left to hand on");
     assert.equal(said.at(-1), "! The server build can't be handed on: the build broke off: spawn EACCES.");
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 });
 
@@ -465,7 +466,7 @@ test("dist:server on Windows x64: its tarballs carry node\\node.exe with its LIC
     assert.equal(said.at(-1), `Its update file: ${feed} — a release of invertibleMatrix/filament offers them to servers with the tarballs beside it.`);
     assert.ok(!said.some((l) => /glibc/.test(l)), "no glibc said of a Windows build");
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 });
 
@@ -475,7 +476,7 @@ test("dist:server on a Mac with Apple silicon: its tarballs carry node/bin/node 
   try {
     const root = checkoutAt(join(at, "checkout"));
     // node-pty as npm ci leaves it on a Mac: its prebuilt binary and helper, nothing built.
-    rmSync(join(root, "node_modules", "node-pty", "build"), { recursive: true });
+    removeTreeSync(join(root, "node_modules", "node-pty", "build"));
     writeFileSync(join(root, "node_modules", "node-pty", "prebuilds", "darwin-arm64", "spawn-helper"), "a Mac's helper");
     mkdirSync(join(root, "vendor", "memory-engine", "darwin-arm64"), { recursive: true });
     writeFileSync(join(root, "vendor", "memory-engine", "darwin-arm64", "uv"), "a Mac's uv");
@@ -515,7 +516,7 @@ test("dist:server on a Mac with Apple silicon: its tarballs carry node/bin/node 
     assert.equal(said.at(-1), `Its update file: ${feed} — a release of invertibleMatrix/filament offers them to servers with the tarballs beside it.`);
     assert.ok(!said.some((l) => /glibc/.test(l)), "no glibc said of a Mac's build");
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 });
 
@@ -553,7 +554,7 @@ test("dist:server packs of a git checkout's src, docs, starters and sidecar only
       "starters/", "starters/apps/", "starters/apps/hello/", "starters/apps/hello/app.json",
     ]);
     // a .git that git can't read: no build, rather than one that might carry what is not tracked
-    rmSync(join(root, ".git"), { recursive: true, force: true });
+    removeTreeSync(join(root, ".git"));
     writeFileSync(join(root, ".git"), "gitdir: ../nowhere\n");
     assert.equal(await distServer(io), 1);
     assert.match(said.at(-1) || "", /^git can't list the checkout's files \(.+\): a build of a git checkout packs only the files git tracks, never a developer's own beside them\.$/);
@@ -562,7 +563,7 @@ test("dist:server packs of a git checkout's src, docs, starters and sidecar only
     assert.equal(await distServer(io), 1);
     assert.equal(said.at(-1), `dist:server builds from a git checkout, and ${root} is none (no .git): git says which files are the checkout's, and a developer's own beside them never go in.`);
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 });
 
@@ -586,10 +587,10 @@ test("dist:server refuses, in words and with nothing made: another machine, a fl
     assert.equal(said.at(-1), "No server build without the memory engine: none here — or npm run dist:server -- --no-engine for one without it.");
     assert.equal(await distServer({ ...io, node: { ...io.node, variables: { node_shared: true } } }), 1);
     assert.match(said.at(-1) || "", /uses this machine's own libnode: in the tarball it would not start on a server without the same\. Build with Node from nodejs\.org/);
-    rmSync(join(root, "node_modules", "node-addon-api"), { recursive: true });
+    removeTreeSync(join(root, "node_modules", "node-addon-api"));
     assert.equal(await distServer(io), 1);
     assert.equal(said.at(-1), "node_modules/node-addon-api is not installed: run npm ci, then build again.");
-    rmSync(join(root, "node_modules", "node-pty", "build"), { recursive: true });
+    removeTreeSync(join(root, "node_modules", "node-pty", "build"));
     assert.equal(await distServer(io), 1);
     assert.match(said.at(-1) || "", /^node-pty is not built for linux-x64 in this checkout: npm ci builds it/);
     // a prebuilt binary for the machine serves as well as one built here
@@ -602,7 +603,7 @@ test("dist:server refuses, in words and with nothing made: another machine, a fl
     assert.match(said.at(-1) || "", /^package\.json's version is no version to build: "\.\.\/1\.2\.3"/);
     nothing();
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 });
 
@@ -652,7 +653,7 @@ test("the smoke test reads the build-info.json it unpacks: one that is not this 
     await smokeTest({ file, version: "1.2.2", engine: false, releases: { owner: "invertibleMatrix", repo: "filament" } });
     assert.equal(readdirSync(tmpdir()).filter((n) => n.startsWith("filament-server-smoke-")).length, before, "its throwaway folder gone");
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 });
 
@@ -673,7 +674,7 @@ test("a bundle unpacked from the tarball that is not whole says so as the tarbal
     writeFileSync(join(dir, "requirements.txt"), "changed");
     assert.deepEqual(await checkBundle({ root, machine: HERE, target: HERE, inTarball: true }), { ok: false, why: "the memory engine bundle inside the server's tarball is not whole: requirements.txt differs from its manifest; scripts/dist-server.mjs left it out or changed it" });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -695,7 +696,7 @@ test("the bundle the tarball's Filament finds is its own where it is the same fo
     assert.equal(foundOwnBundle({ dir: "", why: "no bundle for darwin-arm64" }, own), "the Filament inside finds no memory engine bundle: no bundle for darwin-arm64");
     assert.equal(foundOwnBundle(null, own, "exit code 1"), "the Filament inside finds no memory engine bundle: exit code 1", "what its run said, where it said no why");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 

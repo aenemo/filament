@@ -1068,7 +1068,7 @@ const kindOf = (c) => (isMcpTool(c.name) ? (c.reads === true ? "read" : "mutate"
  *   look?: { start: (about: import("../core/second-look.js").LookAbout) => import("../core/second-look.js").LookRef, stop: (look: import("../core/second-look.js").LookRef) => void } | null,
  *   acts?: ReadonlySet<string> | null, agentsDevice?: boolean, grantsHold?: (() => boolean) | null,
  *   alwaysRun?: (() => import("./agent/chat-always.js").Kept[]) | null, readsAs?: (() => import("./agent/prompt.js").PermissionMode) | null,
- *   ownFiled?: ((path: string) => boolean) | null }} o
+ *   launchEnv?: Record<string, string | undefined> | null, ownFiled?: ((path: string) => boolean) | null }} o
  *   `rules`: the session's (`rulesFrom`); `modeNow`: the mode in force at each request (`sessionMode`); `learned`: the
  *   project's learned permissions, or null; `confine`: the worktree a worker's changes stay in — null for the
  *   session's own agent, and for a worker that shares the folder; `folder`: the developer's folder that worktree
@@ -1094,7 +1094,7 @@ const kindOf = (c) => (isMcpTool(c.name) ? (c.reads === true ? "read" : "mutate"
  *   agents' chat reads with the read hand alone of Filament's data folder, as the words that named it said
  * @returns {Permits}
  */
-export function createAgentPermits({ rules, modeNow, learned, confine = null, folder = null, onStray = null, grants = null, reads = [], browserAllowed = null, look = null, acts = null, agentsDevice = false, grantsHold = null, alwaysRun = null, readsAs = null, ownFiled = null }) {
+export function createAgentPermits({ rules, modeNow, learned, confine = null, folder = null, onStray = null, grants = null, reads = [], browserAllowed = null, look = null, acts = null, agentsDevice = false, grantsHold = null, alwaysRun = null, readsAs = null, launchEnv = null, ownFiled = null }) {
   /**
    * A read of exactly a part kept as a file for this chat's conversation (`ownFiled`): the one place in Filament's data
    * folder another machine's agents' chat reads — a file named by its bytes' hash, never a folder, a search or a command,
@@ -1178,9 +1178,9 @@ export function createAgentPermits({ rules, modeNow, learned, confine = null, fo
    */
   const readsOnly = (root, anywhere = false) => (/** @type {string} */ command, /** @type {string} */ name, /** @type {any} */ input, /** @type {LoopCall["shell"]} */ shell = undefined) => {
     if (name === "powershell")
-      return readOnlyPowerShell(command, { root, cwd: typeof input?.cwd === "string" ? input.cwd : null, program: typeof input?.program === "string" ? input.program : null, env: safeEnv(), reads, agentsDevice, anywhere });
+      return readOnlyPowerShell(command, { root, cwd: typeof input?.cwd === "string" ? input.cwd : null, program: typeof input?.program === "string" ? input.program : null, env: launchEnv ?? safeEnv(), reads, agentsDevice, anywhere });
     const runs = callShell(shell);
-    return runs ? readOnlyCommand(command, { root, shell: runs, env: safeEnv(), reads, agentsDevice, cwd: typeof input?.cwd === "string" ? input.cwd : null, anywhere }) : { ok: /** @type {const} */ (false), why: ANY_SHELL };
+    return runs ? readOnlyCommand(command, { root, shell: runs, env: launchEnv ?? safeEnv(), reads, agentsDevice, cwd: typeof input?.cwd === "string" ? input.cwd : null, anywhere }) : { ok: /** @type {const} */ (false), why: ANY_SHELL };
   };
   /**
    * What a run its launch holds to reading reads under (`readsAs`), for the gate: the mode, and whether a command only

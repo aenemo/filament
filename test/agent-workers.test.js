@@ -9,7 +9,7 @@ import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, promises as fs, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, promises as fs, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -25,6 +25,7 @@ import { repoPlaceOf } from "../src/adapters/git/snapshot.js";
 import { disposeBackgroundShells, peekShellExits, runningShellsOf, startCommandShell, tellShellExits } from "../src/adapters/tools/hands.js";
 import { copyState } from "./helpers/copies.js";
 import { conversationKey } from "../src/core/conversation.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = tmpdir();
 /** @type {string[]} */
@@ -33,7 +34,7 @@ after(async () => {
   await disposeBackgroundShells();
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {any} r @returns {string} */

@@ -11,12 +11,13 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { feedName, feedOf, MARKER, tarballName, topOf, writeTarGz } from "../scripts/dist-server.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = join(ROOT, "scripts", "install.ps1");
@@ -46,7 +47,7 @@ const dirLinks = WIN && (() => {
   } catch {
     return false;
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 })();
 
@@ -122,7 +123,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
     });
     after(async () => {
       await new Promise((done) => server.close(() => done(null)));
-      rmSync(rel, { recursive: true, force: true });
+      removeTreeSync(rel);
     });
 
     /**
@@ -217,7 +218,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         assert.deepEqual(readdirSync(u.at), [], "nothing made");
         assert.deepEqual(hits, [], "nothing asked for");
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
+        removeTreeSync(u.at);
       }
     });
 
@@ -233,7 +234,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         assert.equal(asked.err, `Filament's releases gave no ${FEED} at ${url}/download/v0.1.0/${FEED} (The remote server returned an error: (404) Not Found.): nothing was installed. Is 0.1.0 a release of Filament for Windows hosts?\n`);
         assert.deepEqual(readdirSync(u.at), [], "nothing made");
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
+        removeTreeSync(u.at);
       }
     });
 
@@ -249,7 +250,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         assert.ok(hits.includes("/download/v0.9.0/filament-server-0.9.0-win32-x64.tar.gz"), "downloaded, then refused");
         assert.deepEqual(readdirSync(u.at), [], "nothing under LOCALAPPDATA");
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
+        removeTreeSync(u.at);
       }
     });
 
@@ -263,7 +264,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         assert.equal(r.err, "filament-server-4.0.0-win32-x64.tar.gz holds no build-info.json, so it is no build of Filament for Windows hosts: nothing was installed.\n");
         assert.deepEqual(readdirSync(u.at), [], "nothing under LOCALAPPDATA");
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
+        removeTreeSync(u.at);
       }
     });
 
@@ -353,7 +354,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         assert.deepEqual(folders(), ["1.0.0", "1.1.0", "current"]);
         at("1.0.0");
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
+        removeTreeSync(u.at);
       }
     });
 
@@ -374,7 +375,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         assert.equal(r.err, `Filament 2.1.0 is not published without its memory engine: its ${FEED} lists no filament-server-2.1.0-win32-x64-no-engine.tar.gz. Leave FILAMENT_NO_ENGINE out for the whole one.\n`);
         assert.equal(runs(u.base), "2.0.0 no-engine", "the one installed is left");
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
+        removeTreeSync(u.at);
       }
     });
 
@@ -413,10 +414,10 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
           assert.deepEqual(hits, ["/cut/install.ps1"], "no feed asked for");
           assert.deepEqual(readdirSync(v.at), [], "nothing made");
         } finally {
-          rmSync(v.at, { recursive: true, force: true });
+          removeTreeSync(v.at);
         }
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
+        removeTreeSync(u.at);
       }
     });
 
@@ -438,8 +439,8 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         assert.equal(r.code, 0, r.err);
         assert.deepEqual(r.out.trim().split("\n").slice(-2), [`${join(other, "filament.cmd")} comes first on your PATH, not this Filament: it runs as ${join(bin, "filament.cmd")}.`, `Next: "${join(bin, "filament.cmd")}" setup`]);
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
-        rmSync(other, { recursive: true, force: true });
+        removeTreeSync(u.at);
+        removeTreeSync(other);
       }
     });
 
@@ -478,8 +479,8 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         assert.ok(!existsSync(join(u.base, "7.1.0")));
         assert.equal(readFileSync(join(outside, "keep.txt"), "utf8"), "the person's own", "the junction's target untouched");
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
-        rmSync(outside, { recursive: true, force: true });
+        removeTreeSync(u.at);
+        removeTreeSync(outside);
       }
     });
 
@@ -527,7 +528,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         }
         assert.equal(runs(u.base), "8.3.0");
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
+        removeTreeSync(u.at);
       }
     });
 
@@ -556,7 +557,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         assert.equal(r.out.trim().split("\n")[0], `Filament 9.2.0 is installed already, in ${join(base, "9.2.0")}: nothing changed.`);
         assert.deepEqual(readdirSync(base).sort(), ["9.1.0", "9.2.0", "current"], "the leftover gone");
       } finally {
-        rmSync(home, { recursive: true, force: true });
+        removeTreeSync(home);
       }
     });
 
@@ -581,7 +582,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         assert.equal(r.status, 0, r.stderr);
         assert.deepEqual(lf(r.stdout).trim().split("\n"), [to, to, to, to]);
       } finally {
-        rmSync(u.at, { recursive: true, force: true });
+        removeTreeSync(u.at);
       }
     });
 
@@ -640,7 +641,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
         ]);
       } finally {
         spawnSync("reg.exe", ["delete", `HKCU\\${key}`, "/f"], { windowsHide: true });
-        rmSync(u.at, { recursive: true, force: true });
+        removeTreeSync(u.at);
       }
     });
   });

@@ -3,12 +3,13 @@
 // ones its own folders hold, and the skill tool lists, reads and finds in a skill's folder — that folder only.
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { agentSkillFolders, skillsForAgent, skillAnswer, loadSkills, SKILL_READ_LINES, SKILL_TOOL } from "../src/app/agent/skills.js";
 import { cardOf } from "../src/core/tool-vocab.js";
 import { argSummary } from "../src/app/agent/tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("who has which skills", () => {
   // (fails before: yes — no agent's own folders were known: agentSkillFolders did not exist)
@@ -50,7 +51,7 @@ describe("who has which skills", () => {
     assert.deepEqual([none.skills.map((s) => s.name), none.plugins], [["deploy", "review"], []]);
     if (process.platform === "win32") assert.deepEqual(skillsForAgent(set, [join(root, ".CLAUDE", "Skills")]).skills.map((s) => s.name), ["deploy", "superpowers:tdd"], "Windows names a folder without case");
     assert.deepEqual(skillsForAgent(set, []), set);
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 });
 
@@ -74,7 +75,7 @@ describe("the skill tool in a skill's folder", () => {
     writeFileSync(join(root, "plug", "skills", "tdd", "SKILL.md"), "---\nname: tdd\n---\nRed, green.");
     set = loadSkills({ skills: { yours: [{ name: "books", path: join(dir, "SKILL.md") }], plugins: [{ plugin: "superpowers", kind: "skill", path: join(root, "plug", "skills", "tdd", "SKILL.md") }], pluginsOn: [{ name: "superpowers", title: "Superpowers", description: "", servers: [] }] } });
   });
-  after(() => rmSync(root, { recursive: true, force: true }));
+  after(() => removeTreeSync(root));
   const ask = (/** @type {any} */ input) => skillAnswer(set.skills, input, set.plugins);
 
   // (fails before: yes — the tool took a name alone and every call loaded the skill)

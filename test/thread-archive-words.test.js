@@ -72,6 +72,13 @@ test("the toast after: the archive keeps it, or how many went, and each folder t
   );
 });
 
+// (fails before: yes — X6: a press of Archive on a chat archived already said "Chat archived" of nothing done)
+test("a chat archived already says so, and which of its threads went now", () => {
+  assert.equal(archivedWords({ archived: [], folders: [], already: true }), "This chat was archived already. Unarchive brings it back");
+  assert.equal(archivedWords({ archived: ["a"], folders: [], already: true }), "This chat was archived already, and its thread is archived now. Unarchive brings it back");
+  assert.equal(archivedWords({ archived: ["a", "b"], folders: [], already: true }), "This chat was archived already, and 2 of its threads are archived now. Unarchive brings it back");
+});
+
 // (fails before: yes — a chat brought back came back alone, with nothing to say what came with it)
 test("a chat brought back with the threads Archive all archived with it: its name and how many are back", () => {
   assert.equal(threadsBackWords("Ship remote access v2", 2), "Ship remote access v2 and its 2 threads are back");

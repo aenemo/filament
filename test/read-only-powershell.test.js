@@ -5,15 +5,16 @@
 // `powershell` hand asked, and every command of Codex on Windows, which wraps each in `powershell.exe -Command`.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { readOnlyPowerShell } from "../src/adapters/tools/read-only-powershell.js";
 import { powershellCommand } from "../src/adapters/agents/codex/items.js";
 import { gate, handsIn } from "../src/app/agent/tools.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { permissionShape } from "../src/services/memory/permissions.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const WIN = process.platform === "win32";
 /** Whether this machine makes a link to a file: Windows does with Developer Mode or for an administrator. */
@@ -25,7 +26,7 @@ const fileLinks = (() => {
   } catch {
     return false;
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 })();
 
@@ -63,7 +64,84 @@ describe("readOnlyPowerShell (HarnessV4_Tasks C10)", () => {
     writeFileSync(join(root, "tools", "pwsh.exe"), "");
     ENV = { PATH: join(base, "bin"), USERPROFILE: join(base, "home"), HOME: join(base, "home") };
   });
-  after(() => rmSync(base, { recursive: true, force: true }));
+  after(() => removeTreeSync(base));
+  test("PowerShell accepts Git reads in the project for read-only Reviewers", () => {
+    const repo = join(base, "review");
+    const tools = join(base, "trusted");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+    mkdirSync(tools);
+    writeFileSync(join(tools, "git.exe"), "");
+    const env = { ...ENV, PATH: tools };
+    const here = { root: repo, platform: "win32", env };
+    for (const command of [
+      "git diff HEAD^ HEAD", "git log '-Sfoo.bar'", "git log --since=2.weeks",
+      "git status --short", "git.exe --no-pager diff HEAD~1 HEAD -- src/a.js", "git diff --cached --stat",
+      "git log -5 --oneline | Select-Object -First 1", "git show HEAD:src/app.js", "git rev-parse --short HEAD",
+      "git branch --list", "git log --oneline -3; git diff -- 'file with spaces.txt'",
+    ]) assert.deepEqual(reads(command, here), { ok: true }, command);
+    const reader = (/** @type {string} */ cmd) => reads(cmd, here);
+    assert.deepEqual(gate("read-only", "powershell", { command: "git diff" }, null, undefined, reader, repo), { verdict: "run", readOnly: true });
+    for (const command of [
+      "git diff -Ge.\\..\\outside a.txt", "git log -Sfoo.bar", "git log -Gfoo:bar", "git diff -- .git/../..",
+      "git add .", "git reset --hard", "git -c x=y diff", "git diff --output=x", "git diff --ext-diff", "git show --textconv HEAD:file",
+      "git branch review", "git log > changes", "git --git-dir=.. log", "git diff --no-index a b", "git diff -- ../outside",
+      "git diff --%", "git show 'HEAD\"'", "git diff -- ''", "git log -1; Remove-Item x", "git log | git diff", "git log | cmd.exe",
+      "git log --format=%h --% | Get-Content a.txt", "git -C .. status", ".\\git status",
+    ]) assert.equal(gate("read-only", "powershell", { command }, null, undefined, reader, repo).verdict, "refuse", command);
+    for (const outside of [
+      { ...here, root }, { ...here, env: ENV }, { ...here, cwd: ".git" },
+      { ...here, env: { ...env, GIT_DIR: join(root, "other") } },
+      { ...here, env: { ...env, GIT_EXTERNAL_DIFF: "other" } },
+      { ...here, env: { ...env, GIT_TRACE: "trace.txt" } },
+      { ...here, env: { ...env, PATH: "." } },
+      { ...here, env: { ...env, PATH: join(repo, "bin") } },
+    ]) assert.equal(reads("git diff", outside).ok, false);
+    assert.equal(reads("git diff -- .git/config", { ...here, agentsDevice: true }).ok, false);
+    assert.equal(reads("git diff", { ...here, cwd: repo, env: { ...env, PATH: delimiter + tools + delimiter } }).ok, true);
+    if (WIN) assert.equal(reads("git diff", { ...here, env: { ...env, PATH: "\\tools;" + tools } }).ok, false);
+    for (const ending of ["cmd", "bat", "js", "ps1"]) {
+      const earlier = join(base, "earlier-" + ending);
+      mkdirSync(earlier);
+      writeFileSync(join(earlier, "git." + ending), "");
+      const check = (/** @type {string[]} */ dirs) => reads("git status", { ...here, env: { ...env, PATH: dirs.join(delimiter), PATHEXT: ".EXE;.JS" } });
+      assert.equal(check([earlier, tools]).ok, false);
+      assert.equal(check([tools, earlier]).ok, true);
+    }
+    const alias = join(base, "via");
+    symlinkSync(repo, alias, "junction");
+    writeFileSync(join(repo, "git.exe"), "");
+    assert.equal(reads("git diff", { ...here, env: { ...env, PATH: alias } }).ok, false);
+    if (fileLinks) {
+      const bin = join(base, "linked-git");
+      mkdirSync(bin);
+      symlinkSync(join(repo, "git.exe"), join(bin, "git.exe"), "file");
+      assert.equal(reads("git diff", { ...here, env: { ...env, PATH: bin } }).ok, false);
+    }
+    writeFileSync(join(tools, "git.ps1"), "");
+    assert.equal(reads("git diff", here).ok, false);
+    assert.equal(reads("git status", { ...here, platform: "linux" }).ok, false);
+  });
+  // (fails before: yes — the judge checked Filament's PATH instead of the coding agent's)
+  test("the coding agent's Git reads use its launch environment for PowerShell", { skip: !WIN }, () => {
+    const repo = join(base, "judge");
+    const bin = join(base, "judge-bin");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "git.exe"), "");
+    const permission = (/** @type {Record<string,string>} */ env) =>
+      createAgentPermits({ rules: [], modeNow: () => "read-only", learned: null, launchEnv: env });
+    const env = { ...ENV, PATH: bin };
+    const parsed = powershellCommand("powershell.exe -NoProfile -Command git status");
+    assert.ok(parsed);
+    for (const input of [{ command: "git diff --stat" }, { command: parsed.script, program: parsed.program }]) {
+      const call = { name: "powershell", input };
+      assert.equal(permission(env).judge([call], repo).verdict, "run");
+      assert.equal(permission({ ...env, GIT_CONFIG_COUNT: "1" }).judge([call], repo).verdict, "refuse");
+      assert.equal(permission({ ...env, PATH: repo }).judge([call], repo).verdict, "refuse");
+    }
+  });
 
   // (fails before: yes — there was no reader of PowerShell: the gate read a `bash` call alone, and bash's reader
   // answered any other shell with "its syntax is not read here")
@@ -234,7 +312,7 @@ describe("readOnlyPowerShell (HarnessV4_Tasks C10)", () => {
       assert.match(why("Get-ChildItem deep -Recurse"), /linked[\\/]out is a link that leads outside/);
       assert.deepEqual(reads("Get-ChildItem deep"), { ok: true }, "one level: the link is listed by its own name");
     } finally {
-      rmSync(join(root, "deep"), { recursive: true, force: true });
+      removeTreeSync(join(root, "deep"));
     }
   });
 
@@ -257,7 +335,7 @@ describe("readOnlyPowerShell (HarnessV4_Tasks C10)", () => {
     } finally {
       fs.realpathSync = real;
       syncBuiltinESMExports();
-      rmSync(big, { recursive: true, force: true });
+      removeTreeSync(big);
     }
   });
 

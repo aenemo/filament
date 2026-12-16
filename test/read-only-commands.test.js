@@ -14,6 +14,7 @@ import { readOnlyCommand } from "../src/adapters/tools/read-only-commands.js";
 import { SHELL } from "../src/adapters/tools/shell.js";
 import { gate, toolSetFor } from "../src/app/agent/tools.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const WIN = process.platform === "win32";
 /** The programs a fake Git (Windows) or the fake PATH folder (elsewhere) holds; rg, node and python sit in their own. */
@@ -72,7 +73,7 @@ describe("readOnlyCommand (HarnessV3-Launch LD-D11)", () => {
     SH = WIN ? { kind: "git-bash", name: "Git Bash", file: join(git, "bin", "bash.exe") } : { kind: "bash", name: "bash", file: "/bin/bash" };
     ENV = { PATH: bin };
   });
-  after(() => rmSync(base, { recursive: true, force: true }));
+  after(() => removeTreeSync(base));
 
   /** @param {string} command @param {Partial<Parameters<typeof readOnlyCommand>[1]>} [o] */
   const check = (command, o = {}) => readOnlyCommand(command, { root, shell: SH, env: ENV, ...o });
@@ -627,14 +628,13 @@ describe("readOnlyCommand (HarnessV3-Launch LD-D11)", () => {
   // (fails before: yes — the walk up from a PATH folder that is not there passed a link to nothing as a folder not made
   // yet, and judged it by the folder above it, outside: a PATH folder linked to one not made yet inside passed)
   test("a PATH folder that is a link to a folder not made yet inside the working folder counts as one the agent could write to", () => {
-    // In a folder of its own: rmSync leaves a link to nothing standing on Windows.
     const box = mkdtempSync(join(tmpdir(), "filament-roc-later-"));
     try {
       const later = join(box, "later");
       symlinkSync(join(root, "not-yet"), later, "junction");
       no("rg foo", /^the PATH searches .*later \(inside the working folder\) before it finds rg$/, { env: { PATH: [later, bin].join(WIN ? ";" : ":") } });
     } finally {
-      rmSync(box, { recursive: true, force: true });
+      removeTreeSync(box);
     }
   });
 
@@ -835,6 +835,12 @@ describe("readOnlyCommand (HarnessV3-Launch LD-D11)", () => {
       mkdirSync(join(repo, "src"));
       writeFileSync(join(repo, "src", "x.js"), "x\n");
       at = { root: repo };
+    });
+    // (fails before: yes — a read could inherit another repository or run an external diff)
+    test("Git reads refuse repository, executable and trace overrides", () => {
+      for (const key of ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_EXTERNAL_DIFF", "GIT_TRACE2_EVENT", "GIT_DIR", "GIT_WORK_TREE"])
+        no("git diff", /environment/, { ...at, env: { ...ENV, [key]: "other" } });
+      yes("git status", { ...at, env: { ...ENV, GIT_CONFIG_NOSYSTEM: "1" } });
     });
 
     // (fails before: yes — git asked in every form, and read-only mode refused it)
@@ -1257,7 +1263,7 @@ describe("the gate and the loop (HarnessV3-Launch LD-D11)", () => {
   // (fails before: yes — `ls -la` paused the turn on "May I run this command?")
   test("the loop: in Edit mode `ls -la` runs without asking and the record says why; `npm test` still asks", async (t) => {
     const root = mkdtempSync(join(tmpdir(), "filament-ldd11-loop-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    t.after(() => removeTreeSync(root));
     writeFileSync(join(root, "a.txt"), "a\n");
     /** @type {string[]} */
     const ran = [];

@@ -849,7 +849,7 @@ test("its lead's letter to a thread on another machine waits on its stand-in for
   const one = letters.send("s1", { to: "st1", subject: "A question", text: "What is 2+2?", reply: true });
   assert.equal(
     one.text,
-    `Sent: letter lt_a0000001 to the chat "Hello" (st1) on Box. It goes to Box now, and reaches the thread there as any letter does. You asked for a reply: it comes to you as a letter, sealed like an envelope, and may take a while. Carry on meanwhile; with nothing else to do, end your turn — Filament wakes you with it.`,
+    `Sent: letter lt_a0000001 to the chat "Hello" (st1) on Box. It goes to Box now, and reaches the thread there as any letter does. You asked for a reply. Carry on while you wait. If you finish first, end your turn and Filament will wake you with the reply.`,
   );
   assert.deepEqual(
     mail().out.map((/** @type {any} */ l) => [l.id, l.subject, l.text, l.reply, l.answers]),

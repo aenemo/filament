@@ -54,8 +54,9 @@
 // read.
 import { availableParallelism } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { fewAtOnce } from "../../core/at-once.js";
-import { COMMAND, MERGED_TWICE, cardGone, carriedAway, carriedGraph, carryRefusal, findText, endHeard, idleAtEnd, idleAtEndHeard, idleHeard, endSaid, fromHeard, planGo, rollUp, waitedOn, ignoredNote, offerIgnored, sideOfferOf, sideTimeoutWhy, sideTimedNote, helperRefusal, helperTook, rebaseRefusal, sentToRebase, sideApplied, waitsForYou, sideBack, sideBackNote, sideNote, sidePending, sideRun as claimSide, agentsAtWork, agentsToStop, applyAsked, applyPlan, proposeTasks, applyTasks, asMeant, meantWords, WHERE_ROOM, whereText, whereNudges, briefText, busy, changedText, checked, checkingIds, checkpointKept, closeChecked, closeChecksText, closeRuns, commandEnded, commandProgress, commandRuns, commandStarted, endText, fixLaunched, fixText, gateBackText, gateLaunched, gateOf, gateStepRefused, gateUndone, graphView, hold, holdsAgent, jobs, launched, launchRefused, markRefusal, mergeNext, onTaskText, outsideHeard, outsideOwnWrites, ownWorkText, openGraphText, hasOpenTasks, checklistOpen, release, restartCut, resumed, resumeRefused, resumeText, reviewAgainText, reviewBrief, reviewEnded, reviewLaunched, reviewStepRefused, runsAs, slotEnded, slotWaited, spanClosed, spanOpened, startedText, stepsRefused, stepsTask, taskEnded, taskMergeFailed, taskMerged, threadEnded, threadsToClose, turnBegun, leftIdle, uncommittedRead } from "../../core/task-graph.js";
+import { COMMAND, MERGED_TWICE, TOLD_MARKS, cardGone, carriedAway, carriedGraph, carryRefusal, forkedGraph, findText, endHeard, idleAtEnd, idleAtEndHeard, idleHeard, endSaid, fromHeard, planGo, rollUp, waitedOn, ignoredNote, offerIgnored, sideOfferOf, sideTimeoutWhy, sideTimedNote, helperRefusal, helperTook, rebaseRefusal, sentToRebase, sideApplied, waitsForYou, sideBack, sideBackNote, sideNote, sidePending, sideRun as claimSide, agentsAtWork, agentsToStop, applyAsked, applyPlan, proposeTasks, applyTasks, asMeant, meantWords, WHERE_ROOM, whereText, whereNudges, briefText, busy, changedText, checked, checkingIds, checkpointKept, closeChecked, closeChecksText, closeRuns, commandEnded, commandProgress, commandRuns, commandStarted, endText, fixLaunched, fixText, gateBackText, gateLaunched, gateOf, gateStepRefused, gateUndone, graphView, hold, holdsAgent, jobs, launched, launchRefused, markRefusal, mergeNext, onTaskText, outsideHeard, outsideOwnWrites, ownWorkText, openGraphText, hasOpenTasks, checklistOpen, release, restartCut, resumed, resumeRefused, resumeText, reviewAgainText, reviewBrief, reviewEnded, reviewLaunched, reviewStepRefused, runsAs, slotEnded, slotWaited, spanClosed, spanOpened, startedText, stepsRefused, stepsTask, taskEnded, taskMergeFailed, taskMerged, threadEnded, threadsToClose, turnBegun, leftIdle, uncommittedRead } from "../../core/task-graph.js";
 import { READERS, compose, tickText } from "./checkpoint.js";
 import { leftOutWords } from "../../services/memory/goal.js";
 import { appliedWrites, changeBlock, changeNote, folderList, folderNote } from "./subagents.js";
@@ -450,9 +451,16 @@ export function createGraphRunner({ archive, registry, events, log, now = Date.n
    * @param {string} chainId @param {Graph} graph @param {Graph | null} [was] @returns {Graph | null}
    */
   const keep = (chainId, graph, was = get(chainId)) => {
+    const at = now();
     // A step stands as its sub-tasks do (the owner's plan mode of 11-06): whatever ended one — its worker, its check,
     // its merge — moves its step in the same keep.
-    const next = { ...(rollUp(graph, now()) || graph), rev: graph.rev + 1 };
+    const next = { ...(rollUp(graph, at) || graph), rev: graph.rev + 1 };
+    // Each task whose work this keep changes takes its time, whoever changed it: what a fork at an earlier turn reads
+    // (`sinceTurn`). What its planner was told of it (`TOLD_MARKS`) is no change of its work.
+    const before = new Map((was?.tasks || []).map((t) => [t.id, t]));
+    /** @param {import("../../core/task-graph.js").Task | undefined} t */
+    const work = (t) => t && Object.fromEntries(Object.entries(t).filter(([k]) => k !== "changedAt" && !TOLD_MARKS.includes(k)));
+    next.tasks = next.tasks.map((t) => (isDeepStrictEqual(work(before.get(t.id)), work(t)) ? t : { ...t, changedAt: at }));
     // Where its sub-agents work, kept with it (the review of g1): a show, the Plan, /graph and a compaction's text say
     // where its tasks meet by it, as the answers do. A word that cannot be read leaves the one kept as it was.
     try {
@@ -2004,6 +2012,33 @@ export function createGraphRunner({ archive, registry, events, log, now = Date.n
       if (!keep(to, next, g)) return { ok: false, error: "the new chat could not keep the plan: it stays in this chat" };
       keep(from, carriedAway(g, { at, to, title: toTitle }), g);
       return { ok: true, tasks: next.tasks.filter((t) => t.state !== "dropped").length, files };
+    },
+    /**
+     * The chat's plan as a fork of it takes it (the owner's review of 12-16): a copy, the chat's own open as it was
+     * (core `forkedGraph`), every note and file kept behind it copied, and the words of each task the fork moved kept
+     * behind it. Null where the chat has no plan, or one closed.
+     * @param {string} from @param {string} to
+     * @param {{ title?: string, turn: number, end: number, files: "now" | "turn" }} o  the chat's name; the fork's turn
+     *   and when it ended; how the fork's files stand
+     * @returns {{ ok: true, tasks: number, files: number, fork: import("../../core/task-graph.js").ForkedFrom } | { ok: false, error: string } | null}
+     */
+    fork(from, to, { title = "", turn, end, files }) {
+      const g = get(from);
+      if (!g || g.closed) return null;
+      /** @type {number} */
+      let copied;
+      try {
+        copied = notes?.copy ? notes.copy(from, to, g.startedAt) : 0;
+      } catch (/** @type {any} */ e) {
+        return { ok: false, error: `the notes and files kept behind it could not be copied (${e?.message || e}): the fork took no plan` };
+      }
+      const made = forkedGraph(g, { at: now(), from: { chain: from, title }, turn, end, files });
+      for (const n of made.notes) {
+        const r = notes ? notes.call(to, { kind: "keep", task: n.task, graph: made.graph.startedAt, title: n.title, text: n.text, files: [], picture: "", forget: [], from: 0 }, "Filament") : null;
+        if (!r?.ok) log("warn", `task graph of ${to}: ${n.task}'s words from the fork were not kept behind it (${r && !r.ok ? r.error : "this Filament keeps no notes"})`);
+      }
+      if (!keep(to, made.graph, g)) return { ok: false, error: "the fork could not keep the plan" };
+      return { ok: true, tasks: made.graph.tasks.filter((t) => t.state !== "dropped").length, files: copied, fork: /** @type {import("../../core/task-graph.js").ForkedFrom} */ (made.graph.from?.fork) };
     },
     /**
      * A coding agent's launch names a task of its own (the Designer's of 10-27, built 10-28): why it may not, asked

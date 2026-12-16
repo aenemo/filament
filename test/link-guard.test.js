@@ -5,11 +5,12 @@
 // never a message's words.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { linkOutOf, linkRisk, segmentsOf } from "../src/app/agent/link-guard.js";
 import { gate, ruled } from "../src/app/agent/tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Links first, then folders: a link is never deleted through (the pitfall of 11-07). @type {string[]} */
 const links = [];
@@ -20,7 +21,7 @@ after(() => {
     try {
       unlinkSync(l);
     } catch {}
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 /** A folder of its own under the system's temp folder. @param {string} name */
 const temp = (name) => {
