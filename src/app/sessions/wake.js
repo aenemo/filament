@@ -38,10 +38,17 @@ export const CARD_WAKE_LINE = "[Filament: the person answered the card that sugg
 /** Its words where several kinds came at once. */
 export const ANY_WAKE_LINE = "[Filament: what you were waiting for has come; it is above. Go on with your work where it was waiting on it; if nothing was, say so in a line.]";
 /**
- * Its words where what came is a letter from another chat (app/letters.js, subagents.js `lettersDue`; the owner's of
- * 11-04: "if agent is idle then it will auto wake"): it waits sealed, in the list of envelopes the turn opens with.
+ * Its words where what came is a letter from another chat (app/letters.js, subagents.js `wakeLetters`): it rides open
+ * ahead of this line, in the wake's own request. A pause the agent was asked for does not leave it unread (the owner's of
+ * 12-16: "if a thread woke you up then you fucking wake up"); limits on what it may do still hold.
  */
 export const LETTER_WAKE_LINE =
+  "[Filament: a letter from another chat has come for you; it is open above. This wake is yours to act on, even after a pause: handle the letter now, answer it with Filament's envelope tool if it asks for a reply, and go on with the work it unblocks. Limits the person set on what you may do still hold.]";
+/**
+ * Its words where a letter that woke the chat waits sealed: one from a sub-agent or a steering fork, and every letter's
+ * before they rode open; kept so that the turns that carried it still read as wakes.
+ */
+export const SEALED_LETTER_WAKE_LINE =
   "[Filament: a letter from another chat has come for you; it waits sealed, listed below. Open it with Filament's envelope tool when you choose, and answer it there if it asks for a reply; if it needs nothing more of you, say so in a line.]";
 /**
  * Its words where what came is Filament's own check-in: the agent ended its turn while a background command of its ran
@@ -55,7 +62,7 @@ const idleWakeLine = (alone) =>
   `[Filament: you ended your turn while a background command of yours still runs${alone ? ", and nothing came since" : ""}; Filament's check-in is above. Read its output so far and say in a line where it stands: wait on if it is working, or stop it if it hangs and go on with your work.]`;
 export const IDLE_WAKE_LINE = idleWakeLine(true);
 export const IDLE_BESIDE_WAKE_LINE = idleWakeLine(false);
-const WAKE_LINES = new Set([WAKE_LINE, WATCH_WAKE_LINE, TIME_WAKE_LINE, REPORT_WAKE_LINE, CHECK_WAKE_LINE, COMMAND_WAKE_LINE, MERGE_WAKE_LINE, CARD_WAKE_LINE, ANY_WAKE_LINE, LETTER_WAKE_LINE, IDLE_WAKE_LINE, IDLE_BESIDE_WAKE_LINE]);
+const WAKE_LINES = new Set([WAKE_LINE, WATCH_WAKE_LINE, TIME_WAKE_LINE, REPORT_WAKE_LINE, CHECK_WAKE_LINE, COMMAND_WAKE_LINE, MERGE_WAKE_LINE, CARD_WAKE_LINE, ANY_WAKE_LINE, LETTER_WAKE_LINE, SEALED_LETTER_WAKE_LINE, IDLE_WAKE_LINE, IDLE_BESIDE_WAKE_LINE]);
 /**
  * What a graph's word may be about (subagents.js `Delivery.about`), each said by a wake line of its own: a check's
  * verdict, a command task's end, an apply's verdict, the person's answer to the side-by-side card. A waiting message
@@ -251,7 +258,9 @@ export function createWaker({ post, due, attended, idle = () => {}, moved = () =
     wake,
     /**
      * A turn of the chat's ended. `kept`: the model's history keeps it, so what it carried is told — the chat's failures in
-     * a row are over, and a wake that waited one out goes on at once, for whatever came since. Not kept: a turn Filament
+     * a row are over, and a wake that waited one out goes on at once, for whatever came since; what still wakes the chat
+     * that no turn carried wakes it now (a chat's letter that came while the turn was on its way, before it opened, was
+     * only listed sealed in it; the owner's of 12-16: "if a thread woke you up then you fucking wake up"). Not kept: a turn Filament
      * started by itself failed before its model did any work, and what it carried waits untold again (sessions/service.js
      * `carriedEnded`) — the chat is woken again after `againMs`' next wait, and past the last of them not again for it:
      * what is owed waits for the chat's next turn, and the log says so. Something new that comes still wakes the chat
@@ -269,6 +278,7 @@ export function createWaker({ post, due, attended, idle = () => {}, moved = () =
         failing.delete(session);
         f?.go?.();
         say(session);
+        if (due(session)) wake(session);
         return;
       }
       if (!due(session)) return;

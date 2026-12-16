@@ -133,6 +133,20 @@ describe("the waker tries a failed wake again", () => {
     for (const x of [m, k, n]) x.waker.stop();
   });
 
+  // (fails before: yes — a chat's letter sealed while a turn was on its way, before it opened, was only listed in it, and
+  // once that turn ended nothing woke the chat for it)
+  test("a kept turn's end wakes the chat for what still waits for a wake, and for nothing where nothing does", async () => {
+    const m = made();
+    m.waker.ended("A", true);
+    await posted(m, 1);
+    await settled(m, "the wake sent");
+    m.state.due = false;
+    m.waker.ended("A", true);
+    await sleep(60);
+    assert.equal(m.posts.length, 1, "nothing owed: no wake");
+    m.waker.stop();
+  });
+
   // (fails before: yes — the turn's failure reached the waker as its post's answer, a 502, and was final)
   test("a failure heard while the wake's post is still on its way (a 502 at the head) is tried again after its wait all the same", async () => {
     const held = gate();
@@ -427,10 +441,12 @@ describe("what a turn told goes back untold", () => {
     assert.equal(registry.queued("c"), 3, "each once");
   });
 
-  // (fails before: yes — a letter's wake went as its turn began, whatever became of the turn)
+  // (fails before: yes — a letter's wake went as its turn began, whatever became of the turn.) A sub-agent's letter to
+  // its lead: a chat's letter is not told by a turn's start that lists it, and keeps its wake until a wake carries it
+  // open (the next test).
   test("a letter the turn's start took as told: it wakes the chat again, and is told as new again", () => {
     const { registry } = registryOf();
-    assert.deepEqual(registry.letter("c", { text: "The letter.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "A question" }), { ok: true, at: "sealed" });
+    assert.deepEqual(registry.letter("c", { text: "The letter.", from: "sa_1", description: "Worker", sender: "your sub-agent sa_1", subject: "A question", via: "agent" }), { ok: true, at: "sealed" });
     assert.equal(registry.lettersDue("c"), true);
     const owed = registry.lettersOwed("c");
     assert.deepEqual(owed, [{ n: 1, wakes: true, fresh: true }]);
@@ -441,6 +457,46 @@ describe("what a turn told goes back untold", () => {
     registry.backQueued("c", [], owed);
     assert.deepEqual([registry.lettersDue("c"), registry.lettersOwed("c")], [true, owed], "owed its wake and its telling again");
     assert.deepEqual(registry.envelopes("c").map((/** @type {any} */ e) => e.n), [1], "still sealed, in its place");
+  });
+
+  // (fails before: yes — a chat's letter woke its chat only to wait sealed, and the woken agent could leave it unread;
+  // the owner's of 12-16: "if a thread woke you up then you fucking wake up")
+  test("the letters a wake carries open leave the envelopes; a wake that fails before any work seals them again in their places, still owed their wake — once —, and the queue's messages stay the queue's", () => {
+    const { registry } = registryOf();
+    registry.letter("c", { text: "First.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "One" });
+    registry.tell("c", word("[Filament: t1 is done]"));
+    registry.letter("c", { text: "Second.", from: "chat-d", description: "Chat D", sender: 'the chat "D"', subject: "Two" });
+    registry.letter("c", { text: "Your fork's verdict.", from: "fork", description: "Fork", sender: "your fork", subject: "Weighed", via: "steer" });
+    const wake = registry.wakeLetters("c");
+    assert.deepEqual(wake.map((/** @type {any} */ l) => [l.view.n, l.view.subject]), [[1, "One"], [2, "Two"]], "a chat's letters, not a steering fork's");
+    assert.match(wake[0].text, /^\[Filament: envelope 1, opened — from the chat "B"\]\nSubject: One\n\nFirst\.$/);
+    const queued = registry.peekQueued("c");
+    const opened = wake.map((/** @type {any} */ l) => l.delivery);
+    registry.ackQueued("c", queued, opened);
+    assert.deepEqual([registry.envelopes("c").map((/** @type {any} */ e) => e.n), registry.queued("c")], [[3], 0], "carried: only the fork's waits sealed");
+    registry.letter("c", { text: "Third.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "Three" });
+    registry.backQueued("c", queued, [], opened);
+    assert.deepEqual(registry.envelopes("c").map((/** @type {any} */ e) => e.n), [1, 2, 3, 4], "sealed again in their places, the one that came since after them");
+    assert.deepEqual(registry.wakeLetters("c").map((/** @type {any} */ l) => l.view.n), [1, 2, 4], "each still owes its wake");
+    assert.deepEqual(registry.peekQueued("c").map((/** @type {any} */ d) => d.text), ["[Filament: t1 is done]"], "the queue's message back in the queue");
+    registry.backQueued("c", queued, [], opened);
+    assert.deepEqual([registry.envelopes("c").length, registry.queued("c")], [4, 1], "each once");
+  });
+
+  // (fails before: yes — the review of 12-16: a chat's letter that came after the wake chose what to carry, before its
+  // turn opened, lost its wake there and was only listed sealed; a paused agent could leave it unread for good)
+  test("a chat's letter a turn only lists still owes its wake: the next wake carries it open; a sub-agent's is told", () => {
+    const { registry } = registryOf();
+    registry.letter("c", { text: "First.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "One" });
+    const wake = registry.wakeLetters("c");
+    registry.ackQueued("c", [], wake.map((/** @type {any} */ l) => l.delivery));
+    registry.letter("c", { text: "Second.", from: "chat-d", description: "Chat D", sender: 'the chat "D"', subject: "Two" });
+    registry.letter("c", { text: "Done.", from: "sa_1", description: "Worker", sender: "your sub-agent sa_1", subject: "Done", via: "agent" });
+    const door = registry.openTurn({ chainId: "c", runId: "turn-1", cwd: tmpdir(), mode: "edit", model: "m", thinking: null, fork: null, wakeEnvelopes: wake.map((/** @type {any} */ l) => l.view) });
+    assert.deepEqual(door.inbox.fresh([2, 3]).map((/** @type {any} */ e) => e.n), [2, 3], "the turn's start lists both");
+    door.close();
+    assert.deepEqual(registry.wakeLetters("c").map((/** @type {any} */ l) => [l.view.n, l.view.subject]), [[2, "Two"]], "the chat's letter still owes its wake");
+    assert.deepEqual(registry.lettersOwed("c").map((/** @type {any} */ l) => [l.n, l.wakes]), [[2, true]], "the sub-agent's letter was told");
   });
 });
 

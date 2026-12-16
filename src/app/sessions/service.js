@@ -93,7 +93,7 @@ import { parseAgentCommand, slashWordOf } from "../commands/acp.js";
 import { renewOnWrite } from "../../services/session-turns.js";
 import { cancelComeBack, comeBackOf, dropIdleNotes, peekShellExits, runningShellsOf, tellShellExits, untellShellExits, wakeDue, wakeKindOf } from "../../adapters/tools/hands.js";
 import { commandsOf } from "../agent/commands.js";
-import { IDLE_BESIDE_WAKE_LINE, LETTER_WAKE_LINE, WAKE_HELD, WAKE_ROOM, WORD_ABOUTS, isWakeMessage, wakeLineFor } from "./wake.js";
+import { IDLE_BESIDE_WAKE_LINE, LETTER_WAKE_LINE, SEALED_LETTER_WAKE_LINE, WAKE_HELD, WAKE_ROOM, WORD_ABOUTS, isWakeMessage, wakeLineFor } from "./wake.js";
 import { DRIVE_MS, afterTurn, driveOf, goalRoundLine, goalRoundOf, haltLine, wordsOf } from "../../core/goal-drive.js";
 import { TURN_BY, byOfTurn, turnBy } from "../../core/turn-by.js";
 import { cardWaitMs, unansweredLine, unansweredWhy } from "../../core/card-wait.js";
@@ -574,8 +574,9 @@ export function settingsChangeOfLine(line) {
  * @typedef {{ memory: any, config: { get: () => any, set?: (cfg: any) => void, save?: () => void, version?: () => number }, pipeline: { handle: (req: any, res: any, format: any, pre: any) => Promise<void> },
  *   ops: { record: (kind: string, title: string, o?: any) => any, list?: (q: any) => any[] }, log: (level: string, msg: string) => void,
  *   forkSession: (chainId: string, args: any) => Promise<any>, sessionTurns?: import("../../services/session-turns.js").SessionTurns | null,
- *   subagents?: { peekQueued: (chainId: string) => readonly { text: string, from: string, kind: string, exchange?: number }[], ackQueued: (chainId: string, sent: readonly any[]) => void,
- *     lettersOwed?: (chainId: string) => { n: number, wakes: boolean, fresh: boolean }[], backQueued?: (chainId: string, sent: readonly any[], letters?: readonly { n: number, wakes: boolean, fresh: boolean }[]) => void,
+ *   subagents?: { peekQueued: (chainId: string) => readonly { text: string, from: string, kind: string, exchange?: number }[], ackQueued: (chainId: string, sent: readonly any[], opened?: readonly any[]) => void,
+ *     wakeLetters?: (chainId: string) => { delivery: import("../agent/subagents.js").Delivery, view: import("../agent/subagents.js").Envelope, text: string }[],
+ *     lettersOwed?: (chainId: string) => { n: number, wakes: boolean, fresh: boolean }[], backQueued?: (chainId: string, sent: readonly any[], letters?: readonly { n: number, wakes: boolean, fresh: boolean }[], opened?: readonly any[]) => void,
  *     reportsDue?: (chainId: string) => boolean, dueKinds?: (chainId: string) => string[], lettersDue?: (chainId: string) => boolean, pauseLetGo?: (chainId: string) => void,
  *     wakingWork?: (chainId: string) => number,
  *     list?: (chainId: string, opts: { head: boolean }) => { work?: { pending: number } | null }[],
@@ -3641,10 +3642,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (waking && stoppedSince(chain)) throw refusal(409, "the chat was stopped: the next message carries the command's end", { wake: "stopped" });
     // A chat with no turn yet has no work of its agent's to go on with: its first message carries the report.
     const reportsWait = waking && !!subagents?.reportsDue?.(chain.id) && archive().newestTurnN(chain.id) > 0;
-    // …and a letter from another chat that came while no turn ran (app/letters.js): it waits sealed, and the turn's list
-    // of envelopes names it. Nor a chat with no turn yet, as for a report (a9e2a7944, the owner's of 10-28, kept for
-    // letters as they came, fad4b1a52): its agent has nothing it was doing to go on with, and the letter's sender is
-    // told so — "That chat has had no turn yet: nothing wakes it" (letters.js) — so its person's first message opens it.
+    // A chat letter waits sealed until the wake can carry it. Nothing wakes a chat before its first turn.
     const lettersWait = waking && !!subagents?.lettersDue?.(chain.id) && archive().newestTurnN(chain.id) > 0;
     if (waking && !wakeDue(chain.id) && !reportsWait && !lettersWait) throw refusal(409, "no background command has ended untold, and no report or letter waits for a chat that has had a turn", { wake: "told" });
     // Filament's own turn as a goal's next round (core/goal-drive.js, the owner's of 11-05): only while that round is owed
@@ -3668,15 +3666,26 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const shellsCame = waking ? wakeKindOf(chain.id) : null;
     // What came of the agents' side, each kind once (the nudge map of 11-10: a check's verdict, the agent's own command
     // task's end, an apply's verdict all woke it as "another agent's report"): one kind says itself, several say what came.
-    const agentsCame = reportsWait ? subagents?.dueKinds?.(chain.id) || ["report"] : [];
+    const due = reportsWait ? subagents?.dueKinds?.(chain.id) || ["report"] : [];
+    // A chat's letter rides open in the wake it brings (`wakeLetters`), or whole from the queue where its chat takes letters
+    // whole; a sub-agent's or a steering fork's still waits sealed, and the wake says that too.
+    const wakeLetters = lettersWait ? subagents?.wakeLetters?.(chain.id) || [] : [];
+    const letterOpen = wakeLetters.length > 0 || due.includes("letter");
+    const owedLetters = lettersWait ? subagents?.lettersOwed?.(chain.id) : null;
+    const sealedWaits = lettersWait && (owedLetters ? owedLetters.some((l) => l.wakes && !wakeLetters.some((w) => w.view.n === l.n)) : !wakeLetters.length);
+    const agentsCame = due.filter((kind) => kind !== "letter");
     const agentsKind = agentsCame.length === 1 ? agentsCame[0] : agentsCame.length ? "mixed" : "report";
     /** What came ahead of the wake's line, as its words say it (`wakeLineFor`). */
-    const cameKind = reportsWait ? (shellsCame ? "mixed" : agentsKind) : shellsCame;
+    const cameKind = agentsCame.length ? (shellsCame ? "mixed" : agentsKind) : shellsCame;
     // A check-in's line says that nothing came since only where its turn carries the check-in alone: no letter waits,
     // whose line follows it, and no word is queued for the agent, which rides ahead of it though it woke nothing.
     const idleBeside = cameKind === "idle" && (lettersWait || !!subagents?.peekQueued(chain.id)?.length);
-    /** The wake's words: what came ahead of it, then a letter's line where one waits. */
-    const wakeWords = [...(!lettersWait || reportsWait || wakeDue(chain.id) ? [idleBeside ? IDLE_BESIDE_WAKE_LINE : wakeLineFor(cameKind)] : []), ...(lettersWait ? [LETTER_WAKE_LINE] : [])];
+    /** The wake's words: what came ahead of it, then the line of the letters it opened, then that of those still sealed. */
+    const wakeWords = [
+      ...(!lettersWait && !letterOpen || agentsCame.length || wakeDue(chain.id) ? [idleBeside ? IDLE_BESIDE_WAKE_LINE : wakeLineFor(cameKind)] : []),
+      ...(letterOpen ? [LETTER_WAKE_LINE] : []),
+      ...(sealedWaits ? [SEALED_LETTER_WAKE_LINE] : []),
+    ];
     // A sync's message (proposal_ux §4.14) is Filament's: never one the person typed, nor an answer to their question.
     const syncing = by === "sync";
     if (syncing && !isSyncMessage({ content: input?.content })) throw refusal(400, "a sync's turn carries a sync's message");
@@ -4332,6 +4341,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const plain = who.person && !typedCommand && !answering;
       const { queued, shellOwner, exits, agentReach, toolOn, asking, rewound, rewindNotes, typedHalt, goalNotes, reportsFor } =
         pendingFor(chain, cfg, eff, inner, agentUp, typed, carriesNone, personWrote && plain);
+      // The letters its wake opens ride as the queue does: never in a turn that carries nothing.
+      const wakeOpens = carriesNone ? [] : wakeLetters;
       // The developer's words overrule what saved agents answered the agent (`overrules`, HarnessV4_Tasks E15 step 3):
       // Filament says whose answers, ahead of the words. They are composed here and recorded once the turn can no longer
       // be refused; an answer to a waiting question hands them to the resumed loop the way it takes the queue. A chat
@@ -4401,7 +4412,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // the loop's system prompt, a coding agent's context — where a line rode ahead of each (piece D, SIDE_BY_SIDE_LINE,
       // whose readers still leave it out of the messages that carried it).
       // A turn that goes on after its failed try sends no message for any of them to ride.
-      const reports = goingOn ? [] : reportsFor([...uses, ...flowAsks, ...planAsks], framed);
+      const reports = goingOn ? [] : reportsFor([...uses, ...flowAsks, ...planAsks, ...wakeOpens.map((l) => l.text)], framed);
       // Of what came for the main agent, the flows the person started beside the chat (OA-D8): Filament's word, not an
       // agent's message, and the row says so.
       const flowStarts = queued.filter((d) => isFlowStart(d.text)).length;
@@ -4722,9 +4733,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         c.report.notes.push(`agent: the ${PAUSE_WORDS[parked.kind] || "question"} ${asked ? `turn ${asked.n}` : "the loop's turn"} waited on was left unanswered — this message went to ${agentName}`);
         questionOver(chain.id, "unanswered");
       }
-      // The letters this turn's start takes as told, as they stand before it does (`carriedEnded` puts them back).
+      // What this turn's message carries leaves where it waited: the queue's, and the letters its wake opened, which no
+      // longer wait sealed. Then the letters this turn's start takes as told, as they stand before it does (`carriedEnded`
+      // puts all of them back).
+      const opened = wakeOpens.map((l) => l.delivery);
+      if (queued.length || opened.length) subagents?.ackQueued(chain.id, queued, opened);
       const lettersTold = typedCommand ? [] : subagents?.lettersOwed?.(chain.id) || [];
-      if (queued.length) subagents?.ackQueued(chain.id, queued);
       // A message of the person's own: the chats it tags are its agent's to write letters to, and its letters since they
       // last wrote count from none again (app/letters.js). Another machine's agents' message (`commands: false`) is not
       // the person's: it opens no chat here to letters.
@@ -5040,6 +5054,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // Who began it, where it is not the person (core/turn-by.js): the turn it begins keeps it (the archive's `by`).
         ...(who.person ? {} : { by }),
         ...(personBlocks ? { personBlocks } : {}),
+        ...(wakeOpens.length ? { wakeEnvelopes: wakeOpens.map((l) => l.view) } : {}),
         ...(goalStarts ? {
           goalRoundProblem: (goal, drive) => roundProblem(goal, {
             role: "user", content: [{ type: "text", text: goalRoundLine(drive.round + 1, drive.cap) }],
@@ -5141,7 +5156,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       live.since = before;
       // What this turn's message carried that waited untold until it went: told only by a turn the model's history keeps
       // (`carriedEnded`). `byItself`: Filament started the turn, so no one is there to send it again.
-      const carriedNow = { queued, letters: lettersTold, exits: exitsTold, halt: goalNotes.length > 0, byItself: !who.person };
+      const carriedNow = { queued, opened, letters: lettersTold, exits: exitsTold, halt: goalNotes.length > 0, byItself: !who.person };
       /** The turn the pipeline archived: the rows past the last one we saw, else (a re-sent message reopened an older turn) the one carrying this request's id. */
       const rowsOf = () => {
         const rows = archive().getTurns(chain.id, { from: before + 1 });
@@ -5650,14 +5665,18 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * question, which goes on with its answer; nor one the model's provider refused, whose words would be refused again.
    * Bookkeeping: what fails in it is logged, and never fails the turn.
    * @param {any} chain @param {LiveTurn} live @param {() => any[]} rowsOf  the turn's archived rows
-   * @param {{ queued: readonly any[], letters: readonly { n: number, wakes: boolean, fresh: boolean }[], exits: ReturnType<typeof tellShellExits> | null, halt: boolean, byItself: boolean, failed: boolean }} o
-   *   `halt`: it carried the line on why the goal's drive halted; `byItself`: Filament started it; `failed`: it answered
-   *   with a failure, or threw — a turn with no row at all gives back only then
+   * @param {{ queued: readonly any[], opened: readonly any[], letters: readonly { n: number, wakes: boolean, fresh: boolean }[], exits: ReturnType<typeof tellShellExits> | null, halt: boolean, byItself: boolean, failed: boolean }} o
+   *   `opened`: the letters its wake carried open, sealed again should it give back; `halt`: it carried the line on why
+   *   the goal's drive halted; `byItself`: Filament started it; `failed`: it answered with a failure, or threw — a turn
+   *   with no row at all gives back only then
    */
-  function carriedEnded(chain, live, rowsOf, { queued, letters, exits, halt, byItself, failed }) {
+  function carriedEnded(chain, live, rowsOf, { queued, opened, letters, exits, halt, byItself, failed }) {
     try {
       const rows = rowsOf();
       const stands = endReadOf(chain.id);
+      // A turn its provider refused keeps no message its model reads again: the letters its wake carried open are sealed
+      // again, listed at the next turn's start, and wake nothing — the same words would be refused again.
+      if (stands && opened.length && rows.some((t) => refusedTurn(t))) subagents?.backQueued?.(chain.id, [], [], opened.map(({ wakes: _wakes, ...d }) => ({ ...d, fresh: true })));
       if (!stands || rows.some((t) => t.meta?.command || refusedTurn(t)) || pausedNow(stands)) return;
       if (!rows.length && !failed && !live.cancel.signal.aborted) return;
       // The history is read as the next turn will read it. A turn Filament's stop cut keeps its running mark, and the
@@ -5668,10 +5687,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (kept) return void wakeEnded?.(chain.id, true);
       const stopped = live.cancel.signal.aborted || rows.some((t) => t.meta?.stopped) || stoppedSince(stands);
       const back = exits && stopped ? { ...exits, items: exits.items.filter((x) => x.kind !== "wake" && x.kind !== "idle") } : exits;
-      if (queued.length || letters.length) subagents?.backQueued?.(chain.id, queued, letters);
+      if (queued.length || opened.length || letters.length) subagents?.backQueued?.(chain.id, queued, letters, opened);
       if (back?.items.length) untellShellExits({ session: chain.id, agent: null }, back);
       if (halt) haltUntold(chain.id);
-      const n = queued.length + letters.length + (back?.items.length || 0);
+      const n = queued.length + opened.length + letters.length + (back?.items.length || 0);
       if (n || halt) log("info", `sessions: session ${chain.id}: its turn ${stopped ? "was stopped" : "failed"} before its model did any work; what its message carried (${n} item${n === 1 ? "" : "s"}${halt ? ", and the line on why its goal's drive halted" : ""}) waits untold again, for its next turn`);
       if (byItself && !stopped) wakeEnded?.(chain.id, false);
     } catch (/** @type {any} */ e) {

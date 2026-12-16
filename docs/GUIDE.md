@@ -7994,15 +7994,16 @@ then pick it under *Chats* — and say what to ask: *ask @"Parser review" whethe
 letter with its `envelope` tool: a subject, the words, and whether it wants a reply. A cheap model can check something
 with a strong one this way, each in its own chat.
 
-- **It arrives as an envelope.** The other chat's agent sees one line — *envelope 3, sealed — from the chat "Cheap
-  model": Is 7 prime?* — and opens it when it chooses. Unlike another agent's result, a letter stays sealed while the
-  agent waits and as its turn ends: only the agent opens it. A chat at rest is woken for it: its turn opens with
-  Filament's line that a letter came, and the letter waits sealed in the list below it. One that comes while the chat
-  waits on your answer to a question is told at its next step once you answer. A chat that has never had a turn is
-  not woken: its agent finds the letter once you first write there, and the sender is told so.
+- **It arrives as an envelope.** While the other chat's agent works, it sees one line — *envelope 3, sealed — from the
+  chat "Cheap model": Is 7 prime?* — and opens it with its envelope tool. Unlike another agent's result, a letter stays
+  sealed while the agent waits and as its turn ends: only the agent opens it. A chat at rest is woken for it, and the
+  letter comes open in that wake — its subject and words, then Filament's line to handle it now. That holds even if the
+  agent was asked to pause; limits you set on what it may do still hold. One that comes while the chat waits on your
+  answer to a question is told at its next step once you answer. A chat that has never had a turn is not woken: its
+  agent finds the letter once you first write there, and the sender is told so.
 - **A reply goes back the same way.** A letter that asks for one ends with its id; the agent answers with the envelope
   tool (`answer` and the id), once, and the reply reaches your chat as a letter: sealed while your agent works, or
-  waking it. A reply asks for none.
+  open in the wake it brings. A reply asks for none.
 - **Whom it may write.** Only a chat you tagged in its own chat — in a message, or one you sent while it worked — or
   one that wrote to it; never a chat it found by itself, nor one tagged inside code you pasted. A watcher's woken
   agent may also write the chat that watcher may guide, while it is switched on and not paused (Watchers). Anything
@@ -8012,8 +8013,8 @@ with a strong one this way, each in its own chat.
 - Chats can keep exchanging letters while you're away. There is no limit on the number of letters between messages from you.
 - **In the chat**, the sender's call is a row — *Wrote a letter · Is 7 prime? · to “Good model”*, *Replied to a
   letter*, or *Letter not sent* — with Filament's answer behind it. The other chat's card says *Envelope 3 from the
-  chat “Cheap model”*, and its **Open** goes to that chat. A turn a sealed letter woke begins *Filament went on by
-  itself — a letter from another chat came*.
+  chat “Cheap model”*, and its **Open** goes to that chat. A turn a letter woke begins *Filament went on by itself — a
+  letter from another chat came*, and its card says *Opened when the chat woke*.
 - **Coding agents too**: Claude Code, Codex and Cursor write and answer letters through Filament's `envelope` over its
   MCP server. A chat whose agent has no `envelope` tool — a model that takes no tools, a coding agent Filament's
   tools do not reach — or one set to *Whole*, gets letters whole.

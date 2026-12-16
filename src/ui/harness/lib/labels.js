@@ -697,7 +697,7 @@ function createAlignment() {
   const settled = new Set();
   /** The envelopes this run sealed, by number: each one's card, which its opening in the same run marks (EN5). @type {Map<number, any>} */
   const sealedHere = new Map();
-  /** The envelopes this run opened, by number: where and how — a card of an earlier turn reads it (EN5). @type {Map<number, { round: number, by: "tool" | "wait" }>} */
+  /** The envelopes this run opened, by number: where and how — a card of an earlier turn reads it (EN5). @type {Map<number, { round: number, by: "tool" | "wait" | "wake" }>} */
   const opened = new Map();
   /** The sub-agent behind an `agent` call's stub, opened on first sight. @param {any} c @param {any} parent */
   const subOf = (c, parent) => {
@@ -935,14 +935,14 @@ function createAlignment() {
       // sealed in an earlier turn is said where it opened.
       case "envelope-sealed": {
         const n = Number(e.envelope) || 0;
-        const card = { n, agentId: String(e.agentId || ""), description: String(e.description || ""), sender: String(e.sender || ""), subject: String(e.subject || ""), ...viaOf(e), opened: /** @type {{ round: number, by: "tool" | "wait" } | null} */ (null) };
+        const card = { n, agentId: String(e.agentId || ""), description: String(e.description || ""), sender: String(e.sender || ""), subject: String(e.subject || ""), ...viaOf(e), opened: /** @type {{ round: number, by: "tool" | "wait" | "wake" } | null} */ (null) };
         c.envelopes.push(card);
         if (n) sealedHere.set(n, card);
         break;
       }
       case "envelope-opened": {
         const n = Number(e.envelope) || 0;
-        const at = { round: roundOf(e), by: /** @type {"tool" | "wait"} */ (e.by === "tool" ? "tool" : "wait") };
+        const at = { round: roundOf(e), by: /** @type {"tool" | "wait" | "wake"} */ (e.by === "wake" ? "wake" : e.by === "tool" ? "tool" : "wait") };
         if (n) opened.set(n, at);
         const card = sealedHere.get(n);
         if (card) card.opened = at;
@@ -3911,14 +3911,15 @@ const envelopesNamed = (list) => (list.length === 1 ? `envelope ${list[0]}` : `e
  * turn, opened since (`sealed` false), or still sealed (`sealed` true, or not known yet). A card of a run drawn outside
  * the open chat — an agent's thread, whose envelopes are numbered in a session of its own — knows only its run
  * (`alone`). Pure.
- * @param {{ n: number, description: string, via?: "team" | "flow" | "chat" | "steer" | "agent", subject: string, opened: { round: number, by: "tool" | "wait" } | null }} e
- * @param {{ sealed?: boolean | null, later?: { turn: number, round: number, by: "tool" | "wait" } | null, alone?: boolean }} [now]
+ * @param {{ n: number, description: string, via?: "team" | "flow" | "chat" | "steer" | "agent", subject: string, opened: { round: number, by: "tool" | "wait" | "wake" } | null }} e
+ * @param {{ sealed?: boolean | null, later?: { turn: number, round: number, by: "tool" | "wait" | "wake" } | null, alone?: boolean }} [now]
  * @returns {{ head: string, subject: string, state: string, opened: boolean }}
  */
 export function envelopeWords(e, now = {}) {
   const head = `Envelope ${e.n} from ${envelopeFrom(e)}`;
   const how = (/** @type {string} */ by) => (by === "wait" ? ", as it waited" : "");
   const say = (/** @type {string} */ state, /** @type {boolean} */ opened) => ({ head, subject: e.subject || "", state, opened });
+  if (e.opened?.by === "wake") return say("Opened when the chat woke", true);
   if (e.opened) return say(`Opened at step ${e.opened.round + 1}${how(e.opened.by)}`, true);
   if (now.alone) return say("Not opened in this run", false);
   if (now.later) return say(`Opened in turn ${now.later.turn}, at step ${now.later.round + 1}${how(now.later.by)}`, true);
@@ -3928,7 +3929,7 @@ export function envelopeWords(e, now = {}) {
 
 /**
  * The row where an envelope sealed in an earlier turn was opened (EN5). Pure.
- * @param {{ n: number, description: string, via?: "team" | "flow" | "chat" | "steer" | "agent", by: "tool" | "wait" }} o
+ * @param {{ n: number, description: string, via?: "team" | "flow" | "chat" | "steer" | "agent", by: "tool" | "wait" | "wake" }} o
  */
 export const envelopeOpenedWords = (o) => `The agent opened envelope ${o.n}, from ${envelopeFrom(o)}${o.by === "wait" ? ", as it waited" : ""}: its ${isLetter(o) ? "letter" : "report"} joined the conversation here`;
 

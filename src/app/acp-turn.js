@@ -5828,7 +5828,7 @@ export function createAcpTurn(deps) {
       // A turn the session made read-only — a /plan's (the owner's plan mode of 11-06) — launches its helpers read-only
       // too, as the loop's door does; any other follows the session's mode at each launch.
       const fixed = sessionMode({ config, archive: /** @type {any} */ (memory).archive || null, chain: chainId, sit: mem?.sit, header: modeAsked }).fixed;
-      const door = sa.openTurn({ chainId, workerChoices: workerChoices && !unattended, runId: rec.id, cwd: String(cwdHint || ""), mode: fixed === "read-only" ? "read-only" : null, readsAs: metaReads, model: accountRoute?.workerModel() ?? String(body.model), thinking: null, runsNow: () => ({ model: accountRoute?.workerModel() ?? nameNow, thinking: null }), fork: null, cache: null, side, emit, round: at, owes: null, before: null, opens: opensNow, attach: attachOf(String(cwdHint || "")) });
+      const door = sa.openTurn({ chainId, workerChoices: workerChoices && !unattended, runId: rec.id, cwd: String(cwdHint || ""), mode: fixed === "read-only" ? "read-only" : null, readsAs: metaReads, model: accountRoute?.workerModel() ?? String(body.model), thinking: null, runsNow: () => ({ model: accountRoute?.workerModel() ?? nameNow, thinking: null }), fork: null, cache: null, side, emit, round: at, owes: null, before: null, wakeEnvelopes: mem?.sit?.wakeEnvelopes, opens: opensNow, attach: attachOf(String(cwdHint || "")) });
       turnInbox = door.inbox;
       const lt = createLaunchTurn({
         registry: sa,

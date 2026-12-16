@@ -133,13 +133,16 @@ describe("the check-in's turn, through Filament", () => {
   });
 
   // (fails before: yes — the line said "nothing came since", and the letter's line after it said a letter came)
-  test("with a letter that waits sealed: the line says the check-in without that word, and the letter's line follows", async () => {
+  test("with a waking letter the first message carries its subject and body beside the check-in", async () => {
     const other = await chat();
     const id = await chat();
     staged.checkIn(id);
     staged.letter(id, other);
     const { lines, said } = await woken(id);
     assert.deepEqual(lines, [IDLE_BESIDE_WAKE_LINE, LETTER_WAKE_LINE]);
+    assert.match(said, /A question/);
+    assert.equal(said.split("Is 7 prime?").length, 2);
+    assert.doesNotMatch(said, /when you choose|waits sealed/);
     assert.doesNotMatch(said, NOTHING_CAME);
   });
 

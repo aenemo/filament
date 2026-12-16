@@ -24,7 +24,7 @@ const contentOf = (m) => (Array.isArray(m?.content) ? m.content : [{ type: "text
 /** A sync's message, as its turn's user message carries it: the last text block. @param {any} m */
 const syncTextOf = (m) => String(contentOf(m).filter((b) => b?.type === "text").at(-1)?.text || "");
 /** How Filament's line begins where a letter from another chat woke the chat (sessions/wake.js LETTER_WAKE_LINE). */
-export const LETTER_WAKE_HEAD = "[Filament: a letter from another chat has come for you;";
+export const LETTER_WAKE_HEAD = "[Filament: a letter from another chat has come for you";
 /** How a flow's hand-off to a box begins (core/flow.js FLOW_NOTE_HEAD). */
 const FLOW_NOTE_HEAD = "[Filament: you are one box of a flow";
 /** Whether a block is a hunt's range, as core/hunt-range.js `isRangeBlock` tells one. @param {any} b */
