@@ -45,6 +45,12 @@ export function spelledOnDisk(root, path) {
  */
 export const oneName = (st) => st.nlink === 1;
 
+/**
+ * A file's permission bits where git keeps it executable or not: execute set wherever read is, or cleared, the rest as
+ * `mode` has them. @param {number} mode @param {boolean} exec
+ */
+export const gitMode = (mode, exec) => (exec ? mode | ((mode & 0o444) >> 2) : mode & ~0o111);
+
 /** Recheck queued work against its physical parent before deletion.
  * @param {string} parent @param {string} real */
 export function checkParent(parent, real) {

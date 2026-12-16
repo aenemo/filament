@@ -4,7 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1301,6 +1302,33 @@ test("set rewind refuses edits made while reading the saved files", { skip: !has
   assert.ok(!result.ok);
   assert.match(result.error, /changed/);
   assert.deepEqual(read(), ["changed", "newer"]);
+});
+
+// (fails before: yes — the review of group A, A11: a set's rewind kept the execute bit a file had on disk where git's
+// mode had none, which a folder's rewind clears; a disk that keeps no such bit, Windows's, is told the files have one)
+test("set rewind clears the execute bit where git's mode has none, as a folder's rewind does", { skip: !hasGit }, async (t) => {
+  const { archive, shim, copies, chat, path } = await turnAcrossCopies(t);
+  const files = new Set(copies.map((cwd) => join(cwd, "version.txt")));
+  const lstat = fs.lstatSync;
+  /** @type {any} */ (fs).lstatSync = (/** @type {any[]} */ ...args) => {
+    const st = /** @type {any} */ (lstat)(...args);
+    return st && files.has(String(args[0])) ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, { mode: st.mode | 0o111 }) : st;
+  };
+  syncBuiltinESMExports();
+  /** @type {any[]} */
+  const kept = [];
+  const keep = archive.keepWorktreeEdits.bind(archive);
+  archive.keepWorktreeEdits = (/** @type {any} */ id, /** @type {any[]} */ originals) => (kept.push(...originals), keep(id, originals));
+  try {
+    const result = await shim.post(path, { turn: 1, what: "both" });
+    assert.equal(result.status, 200, await result.clone().text());
+  } finally {
+    /** @type {any} */ (fs).lstatSync = lstat;
+    syncBuiltinESMExports();
+    archive.keepWorktreeEdits = keep;
+  }
+  assert.deepEqual(kept.map((o) => o.permissions & 0o111), [0, 0], "the set's write sets none");
+  assert.deepEqual(archive.getChain(chat.id).meta.rewind.spots.map((/** @type {any} */ s) => s.mode & 0o111), [0, 0], "nor does Undo's record of it");
 });
 
 test("set rewind restores both files and the conversation if recording it fails", { skip: !hasGit }, async (t) => {

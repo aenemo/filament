@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { oneName, spelledOnDisk } from "../files/plain-path.js";
+import { gitMode, oneName, spelledOnDisk } from "../files/plain-path.js";
 import { DIFF_BYTES, applyTaskWork, changedFiles, compareApply, diffTaskWork, prepareTaskWork, previewApply, rebaseMarks } from "../adapters/git/worktree.js";
 import { snapshotTree } from "../adapters/git/snapshot.js";
 import { cleanSubmodule } from "../adapters/git/worktree-set.js";
@@ -297,7 +297,7 @@ export function writeChanges(archive, run, heads, writes, publish) {
     return null;
   }
   const originals = writes.map(({ bytes, exec, ...original }) => ({
-    ...original, after: digest(bytes), permissions: bytes == null ? null : exec ? 0o755 : original.mode ?? (0o666 & ~process.umask()),
+    ...original, after: digest(bytes), permissions: bytes == null ? null : gitMode(original.mode ?? (0o666 & ~process.umask()), exec),
   }));
   const pending = { ...run, phase: "applying", edit: { heads, started: 0, written: 0 } };
   archive.transaction(() => {
@@ -362,7 +362,7 @@ export function stageRewind(run, heads) {
       throw new Error(file.path + " changed. Save that edit before trying again.");
     }
     if (bytes !== null || data !== null) writes.push({ ...file, before: bytes, mode, bytes: data, exec });
-    return { after: digest(data), mode: data === null ? null : exec ? 0o755 : mode ?? (0o666 & ~process.umask()) };
+    return { after: digest(data), mode: data === null ? null : gitMode(mode ?? (0o666 & ~process.umask()), exec) };
   };
   return { stage: { capture, put }, writes };
 }

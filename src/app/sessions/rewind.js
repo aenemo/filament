@@ -12,7 +12,7 @@
 // moved, and the answer says nothing did.
 import { createHash } from "node:crypto";
 import { removeFileSync } from "../../files/remove-tree.js";
-import { oneName, spelledOnDisk } from "../../files/plain-path.js";
+import { gitMode, oneName, spelledOnDisk } from "../../files/plain-path.js";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ownChangesOf } from "../../adapters/git/changes.js";
@@ -353,7 +353,7 @@ async function putAs(spots, undo, stage, current) {
         if (process.platform !== "win32") {
           // Git keeps a file executable or not: the bits set, or cleared, as its mode was.
           const mode = lstatSync(w.abs).mode & 0o777;
-          const wanted = w.exec ? mode | ((mode & 0o444) >> 2) : mode & ~0o111;
+          const wanted = gitMode(mode, w.exec);
           if (wanted !== mode) chmodSync(w.abs, wanted);
         }
       }
