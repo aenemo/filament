@@ -5,6 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
+import { Archive } from "../src/services/memory/archive.js";
 import { failureLine, keptRounds, saidOf, NETWORK_WORDS } from "../src/core/failure.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
@@ -187,6 +189,23 @@ test("the history: a refused turn is left out — one that wrote files stands as
   assert.equal(refusedLine([{ role: "user", content: "words taken into the turn" }]), "[The model's provider refused this turn, so Filament leaves it out of the history. It made no tool call before it was refused.]");
   assert.equal(got[2].final.content, "[The model's provider refused this turn, so Filament leaves it out of the history. Before it was refused it made 1 tool call, and what that did may already be on disk.]", "no file written: its calls counted");
   assert.deepEqual(got[3], turn(5), "the turns around it as they were");
+});
+
+// The archive and the history read one rule (core/turn-facts.js `refusedAfterWork`): a message after a refused turn the
+// history keeps as Filament's line opens a turn of its own; one after a refused turn the history drops is its retry.
+test("a refused turn: a message after it opens a turn of its own exactly where the history keeps it as Filament's line", () => {
+  const a = new Archive({ file: ":memory:", key: randomBytes(32) });
+  const userMessage = { role: "user", content: [{ type: "text", text: "do it" }] };
+  const work = [{ role: "assistant", content: [readA] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "a" }] }];
+  for (const [refused, worked] of [[true, true], [true, false], [false, true], [false, false]]) {
+    const chain = a.chainForKey("k" + refused + worked, { cwd: tmpdir(), client: "harness", model: "m" }).id;
+    const { turnId } = a.beginTurn(chain, { userMessage, requestId: "r1" });
+    if (worked) a.addWork(turnId, work);
+    a.mergeTurnMeta(turnId, refused ? { facts: { stopReason: "refusal" } } : { failed: { cause: "the connection was reset" } });
+    const stands = modelTurnsOf(a.turnBodies(chain), 0).some((t) => t.meta.refused);
+    const opened = a.beginTurn(chain, { userMessage, requestId: "r2" }).turnId !== turnId;
+    assert.deepEqual([opened, stands], [refused && worked, refused && worked], JSON.stringify({ refused, worked }));
+  }
 });
 
 // (fails before: yes — HarnessV4_Tasks C29: a turn's answer was read to know it had one)

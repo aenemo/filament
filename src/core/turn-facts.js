@@ -53,6 +53,20 @@ export function booksOnSession(rec) {
   return !!(rec && !rec.memoryFor && !answeredByFilament(rec));
 }
 
+/**
+ * Whether the model's provider refused a turn: its newest request ended with the stop reason `refusal` (a safety
+ * filter's verdict, Claude's `refusal`, OpenAI's `content_filter`), as the turn's facts keep it.
+ * @param {any} meta  the turn's
+ */
+export const refusedOn = (meta) => meta?.facts?.stopReason === "refusal";
+
+/**
+ * Whether a refused turn did work first (`refusedOn`): the history keeps it as Filament's line on that work
+ * (sessions/shapes.js `modelTurnsOf`), and a message after it opens a turn of its own (memory/archive.js `beginTurn`).
+ * @param {any} meta  the turn's @param {number} works  how many messages of work it holds
+ */
+export const refusedAfterWork = (meta, works) => refusedOn(meta) && works > 0;
+
 /** The upstream id of the synthetic route (app/engine.js): how a turn enters the agent loop, never a provider. */
 export const ENTRY_UPSTREAMS = Object.freeze({ agent: "__agent__" });
 

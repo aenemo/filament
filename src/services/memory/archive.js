@@ -26,6 +26,7 @@ import { cryptLayer } from "../mcp-servers.js";
 import { KNOBS, MIRRORS, flagsOf, flatten, forkLayer, unflatten } from "../session-settings.js";
 import { hasUnspaced, shortUnspaced, trigramsOf } from "./words.js";
 import { breather } from "../../core/breather.js";
+import { refusedAfterWork } from "../../core/turn-facts.js";
 
 export const SCHEMA_VERSION = 17;
 /**
@@ -3903,12 +3904,12 @@ export class Archive {
       const pin = pinHashOf(userMessage);
       // The turn this message goes on with: the chain's newest, still open — or, for a second send of a running
       // request's message, the window's newest that request runs.
-      const cols = "SELECT id, n, user_hash, ended_at, request_ids_json, meta_json, work_json FROM turns WHERE chain_id = ?";
+      const cols = "SELECT id, n, user_hash, ended_at, request_ids_json, meta_json, CASE WHEN json_valid(work_json) THEN json_array_length(work_json) ELSE 0 END AS works FROM turns WHERE chain_id = ?";
       const newest = this.#q(`${cols} ORDER BY n DESC LIMIT 1`).get(chainId);
       let sameMeta = newest ? parseJson(newest.meta_json, null) || {} : {};
       // A turn the provider refused after it did work stands as Filament's line on that work: a message after it, its own
       // words too, is a turn of its own.
-      const refused = sameMeta.facts?.stopReason === "refusal" && parseJson(newest.work_json, []).length > 0;
+      const refused = !!newest && refusedAfterWork(sameMeta, newest.works);
       let same = newest && newest.ended_at == null && !refused && this.pinOfTurn({ id: newest.id, user_hash: newest.user_hash, meta: sameMeta }) === pin ? newest : null;
       if (!same && joinsRunning) {
         const m = (/** @type {string} */ path) => `CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '${path}') END`;

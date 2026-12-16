@@ -5,6 +5,7 @@ import { pastEffort } from "../../core/effort-marks.js";
 import { matchingPricingRows } from "../../core/pricing.js";
 import { bareModel, strippedFields } from "../../core/shaping.js";
 import { mediaIn } from "../../core/media.js";
+import { refusedOn } from "../../core/turn-facts.js";
 import { bindingRefusal, boundThought, restoreOmissions, unbindAt, unbindThinking } from "./bindings.js";
 
 export const REWRITE_EVENTS = Object.freeze(["settings", "fork settings", "update", "upgrade", "destination", "remote access", "prefix missing", "history missing", "worker",
@@ -637,7 +638,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           if (insertion) changes.push(insertion);
           // A decline after a successful tool round replaces that turn's work with a notice on the next send.
           if (prior?.turn && prior.turn !== scope?.turn && changes.some(c => !c.event) &&
-              archive.turnMeta?.(prior.turn)?.facts?.stopReason === "refusal") {
+              refusedOn(archive.turnMeta?.(prior.turn))) {
             for (const change of changes) {
               const m = /^(?:messages|input)\.(\d+)/.exec(change.at);
               if (m && Number(m[1]) >= (prior.sentUser ?? prior.turnUser)) change.event ||= "declined";
