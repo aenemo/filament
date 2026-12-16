@@ -157,6 +157,29 @@ test("the setting counts hidden tool reasoning once after " + edge + " at read "
   }
 }));
 
+test("a partial reply without a tool still counts reasoning hidden after the next request fails", () => wireChat({
+  strict: true, settings: { model: { thinking: { keepInHistory: false } } },
+  answer(body, n) {
+    if (n === 1) {
+      const partial = signed(body, text("First part"));
+      partial.json.stop_reason = "max_tokens";
+      return partial;
+    }
+    if (n === 2) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not continue" } } };
+    return signed(body, text());
+  },
+}, async chat => {
+  const failed = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: "start" } });
+  assert.equal(failed.status, 502);
+  assert.deepEqual(thoughts(chat.rounds[1]), [1]);
+  await chat.restart();
+  const next = await chat.send("continue");
+  assert.deepEqual(thoughts(next), []);
+  assert.ok(next.messages[1].content.some(b => b.text === "First part"));
+  await chat.send("later");
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [["thinking off", 1, "messages.1.content.0"]]);
+}));
+
 for (const model of ["brain-model", "claude-fable-5-2"]) for (const pause of [false, true])
 test("an exact route survives the first effort choice on " + model + (pause ? " at a question" : ""), () => wireChat({
   strict: true, model,

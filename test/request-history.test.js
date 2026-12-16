@@ -365,6 +365,25 @@ for (const event of ["media", "cleared", "rounds"]) test("a worker keeps " + eve
   assert.equal(send(resume(), "three", sample()).changes[0].event, undefined);
 });
 
+for (const signed of [false, true]) test("worker compaction survives stopping before the next request" + (signed ? " with signed history" : " with plain history"), () => {
+  let saved;
+  const resume = () => requestHistory({ parent: {}, worker: { expected: !!saved, previous: saved, keep: p => { saved = JSON.parse(JSON.stringify(p)); } } });
+  const first = resume();
+  const body = sample();
+  if (!signed) body.messages.length = 1;
+  send(first, "before", body);
+  const summary = { ...body, messages: [{ role: "user", content: "summary" }] };
+  const count = signed ? first.beforeSummary(body.messages, 0) : undefined;
+  first.omit(summary.messages, 0, "compaction", count);
+  first.finishWorker();
+  const next = resume();
+  const check = send(next, "after", summary, { accept: false });
+  assert.equal(check.previous, "before");
+  assert.equal(check.unexplained, 0);
+  assert.deepEqual(next.accepted("after"), [{ event: "compaction", removed: Number(signed), from: 0, changed: "messages.0.content.0" }]);
+  assert.deepEqual(send(resume(), "again", summary).changes, []);
+});
+
 test("a missing check on an accepted worker request invalidates the older fingerprint", () => {
   let saved = /** @type {any} */ (null);
   const parent = /** @type {any} */ ({});
@@ -555,6 +574,78 @@ test("rewrites leave unsigned reasoning to the provider's history setting", () =
   assert.equal(row.removed, 1);
   assert.deepEqual(next.messages, sent.messages);
   assert.equal(watch.omit(next.messages, 0, "settings"), 0);
+});
+
+test("a translated turn taking a rewound message's place cannot inherit its refusal", () => {
+  let saved;
+  function open(turn) {
+    return requestHistory({ parent: {}, scope: { turn, head: 0 }, chain: "chat", archive: {
+      lastPrompt: () => saved, keepPrompt: (_chain, _window, value) => { saved = value; },
+    } });
+  }
+  const first = open(1);
+  const source = sample();
+  first.omit(source.messages, 1, "refusal");
+  const accept = (watch, id, body, wire) => {
+    watch.sending(source, 0)({ id, upstream: "local", upstreamModel: "test" }, body, wire, JSON.stringify(body));
+    watch.accepted(id);
+  };
+  accept(first, "first", source, "anthropic");
+  accept(open(2), "other", { input: [] }, "responses");
+  const after = sample();
+  open(3).sending(after);
+  assert.ok(hasThinking(after.messages[1]));
+});
+
+for (const wire of ["openai", "responses"])
+test(wire + " keeps the refusal distinct from a later omission at the same address", () => {
+  const open = storedHistory();
+  const first = open();
+  const source = sample();
+  first.omit(source.messages, 1, "refusal");
+  send(first, "one", source);
+  const other = open();
+  other.prefixChanged("destination");
+  const translated = wire === "responses" ? { input: [] } : { messages: [] };
+  send(other, "two", translated, { wire, draft: sample("replacement") });
+  const after = sample();
+  open().sending(after);
+  assert.ok(!hasThinking(after.messages[1]));
+  const newer = sample("replacement");
+  open().sending(newer);
+  assert.ok(!hasThinking(newer.messages[1]));
+});
+
+for (const wire of ["openai", "responses"]) for (const event of ["refusal", "settings"])
+test(wire + " preserves only previously rejected signatures through a replacement after " + event, () => {
+  const open = storedHistory();
+  const first = open();
+  const original = sample();
+  first.omit(original.messages, 1, event);
+  send(first, "one", original);
+  const replacement = sample("replacement");
+  const translated = wire === "responses" ? { input: [] } : { messages: [] };
+  send(open(), "two", translated, { wire, draft: replacement });
+  assert.ok(hasThinking(replacement.messages[1]));
+  const after = sample();
+  open().sending(after);
+  assert.equal(hasThinking(after.messages[1]), event !== "refusal");
+});
+
+for (const wire of ["openai", "responses"])
+test(wire + " does not attach a summarized refusal to an unrelated assistant at the same position", () => {
+  const open = storedHistory();
+  const first = open({ head: 0, keep: true });
+  const original = sample();
+  first.omit(original.messages, 1, "refusal");
+  send(first, "one", original);
+  const next = open({ head: 1, keep: true });
+  const other = /** @type {any} */ (sample());
+  other.messages[1] = { role: "assistant", content: "Summary acknowledged" };
+  send(next, "two", wire === "responses" ? { input: [] } : { messages: [] }, { wire, draft: other });
+  const after = sample();
+  open({ head: 1, keep: true }).sending(after);
+  assert.ok(hasThinking(after.messages[1]));
 });
 
 for (const wire of ["openai", "responses"]) for (const earlier of [false, true])

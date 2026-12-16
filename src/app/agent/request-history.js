@@ -328,18 +328,33 @@ function retainedPositions(was, now) {
   return i => positions.get(i);
 }
 
+// A provider refusal belongs to the signature, even if a different reply is later omitted in its place.
+function keepOmission(saved, entry) {
+  const id = entry.at + ":" + entry.keys.join();
+  if (!saved.get(id)?.rejected) saved.set(id, entry);
+}
+
 // Across formats only the draft keeps the original message positions. After a summary match by signature.
 function translatedOmissions(was, now, messages, restoredAt, sentIndex) {
   if (!was?.omitted || (was.wire === "anthropic" && now.wire === "anthropic")) return;
   const saved = new Map();
   for (const entry of was.omitted) {
     let i = restoredAt?.get(entry.keys.find(k => restoredAt.has(k)));
-    if (i == null && was.head === now.head)
-      i = was.wire === "anthropic" ? originalIndex(entry.at, n => pastEffort(n, was.effortAfter)) : entry.at;
+    if (i == null && was.head === now.head) {
+      const old = was.wire === "anthropic" ? originalIndex(entry.at, n => pastEffort(n, was.effortAfter)) : entry.at;
+      const start = was.cuts?.findLast(c => c[1] <= old);
+      if (!start) i = old;
+      else {
+        const n = now.cuts?.findIndex(c => c[0] === start[0]) ?? -1;
+        if (n < 0) continue;
+        i = now.cuts[n][1] + old - start[1];
+        if (i >= (now.cuts[n + 1]?.[1] ?? messages?.length)) continue;
+      }
+    }
     const m = messages?.[i];
-    if (m?.role !== "assistant" || m.content?.some?.(boundThought)) continue;
+    if (m?.role !== "assistant" || (!entry.rejected && m.content?.some?.(boundThought))) continue;
     const at = now.wire === "anthropic" ? sentIndex(i) : i;
-    if (now.wire !== "anthropic" || now.messages[at]) saved.set(at, { ...entry, at });
+    if (now.wire !== "anthropic" || now.messages[at]) keepOmission(saved, { ...entry, at });
   }
   return saved;
 }
@@ -359,7 +374,7 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
     for (const entry of was.omitted || []) {
       const at = position(entry.at);
       if (same(entry.at, at) || (entry.rejected && now.messages[at] && same(entry.at - 1, at - 1)))
-        saved.set(at, at === entry.at ? entry : { ...entry, at });
+        keepOmission(saved, at === entry.at ? entry : { ...entry, at });
     }
     for (let old = 0; old < was.messages.length; old++) {
       const message = was.messages[old];
@@ -367,7 +382,7 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
       const i = position(old);
       if (now.messages[i] && !now.messages[i].some(reasoning) && thinkingLeft(message, now.messages[i])) {
         const keys = message.filter(reasoning);
-        saved.set(i, { at: i, keys });
+        keepOmission(saved, { at: i, keys });
         // History can leave these out before omit() sees the draft.
         if (now.scope && !now.scope.keep && i < now.scope.sentUser && !removed.has(original(i))) {
           off ??= { event: "thinking off", removed: 0, from: original(i), changed: "messages." + i + ".content." + (message.findIndex(reasoning) - 1) };
@@ -380,7 +395,7 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
     if (hiddenThinking && at <= coveredThrough(was) && was.head === now.head && now.scope && !now.scope.keep && at < now.scope.sentUser) {
       const from = original(at);
       const hidden = hiddenThinking.get(from);
-      if (hidden && sentIndex(from) === at && now.messages[at]?.some(b => kindOf(b) === "tool_use")) {
+      if (hidden && sentIndex(from) === at && now.messages[at]) {
         off ??= { event: "thinking off", removed: 0, from, changed: "messages." + at + ".content." + hidden.first };
         off.removed += hidden.count;
       }
@@ -389,7 +404,7 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
   for (const [i, entry] of removed) {
     // A translation can merge or discard messages. Its omitted keys belong to the loop draft.
     const at = translated ? i : sentIndex(i);
-    if (translated || (now.messages[at] && !now.messages[at].some(reasoning))) saved.set(at, { at, ...entry });
+    if (translated || (now.messages[at] && !now.messages[at].some(reasoning))) keepOmission(saved, { at, ...entry });
   }
   if (saved.size) now.omitted = [...saved.values()];
   return off;
@@ -411,7 +426,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   let previous = null;
   /** @type {any} */
   let pending = null;
-  const results = shownResults && new Set(Array.from(shownResults, b => stamp("tool_result", JSON.stringify(unmarked(b)))));
+  const shown = blocks => blocks && new Set(Array.from(blocks, b => stamp("tool_result", JSON.stringify(unmarked(b)))));
+  let results = shown(shownResults);
   let prefixEvent = "";
   let firstSend = true;
   let restoredAt;
@@ -448,7 +464,9 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       removed.set(i, { keys, ...(event === "refusal" && { rejected: true }) });
       retired.set(i, event);
     });
-    if (event !== "refusal" && (n || beforeSummary != null || ["archive gap", "archive restored", "upgrade", "prefix missing", "history missing", "update", "settings", "fork settings", "remote access"].includes(event))) {
+    // A worker's next request takes its summary generation from this event even without reasoning.
+    const summary = beforeSummary != null || (thread && event === "compaction");
+    if (event !== "refusal" && (n || summary || ["archive gap", "archive restored", "upgrade", "prefix missing", "history missing", "update", "settings", "fork settings", "remote access"].includes(event))) {
       const row = rewrites.get(event) || { event, removed: 0, from };
       row.from = Math.min(row.from, from);
       row.removed += beforeSummary ?? n;
@@ -458,6 +476,14 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   };
   return {
     omit,
+    /** @param {ReturnType<typeof import("./openings.js").openingsOf>} next @param {boolean} joined */
+    recomposed(next, joined) {
+      positions = next.positions;
+      folded = next.folded;
+      hiddenThinking = next.hiddenThinking;
+      results = shown(next.shownResults);
+      if (scope) scope.joined = joined;
+    },
     // Count the whole exchange before a summary replaces it, including replies that disappear.
     beforeSummary(messages, from) {
       if (!thread) return;

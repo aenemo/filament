@@ -306,17 +306,19 @@ for (const fault of ["lost", "corrupt"]) test("a " + fault + " tool list disclos
   assert.doesNotMatch(JSON.stringify(after.messages.at(-1)), /could not restore/i);
 }));
 
-for (const action of ["same value", "change back", "inherit on", "inherit off"])
+for (const action of ["same value", "change back", "inherit on", "inherit off", "project on", "project off"])
 test("pending defaults survive unchanged chat settings and explain fork resets, " + action, async () => {
   let update = false;
-  const fork = action.startsWith("inherit");
-  const reset = action === "inherit off";
+  const fork = action.startsWith("inherit") || action.startsWith("project");
+  const reset = action.endsWith(" off");
   await wireChat({
     strict: true,
     settings: fork ? { subagents: { parallelize: true } } : {},
     configure: cfg => {
+      if (action.startsWith("project"))
+        cfg.sessions = { ...cfg.sessions, defaults: { model: { thinking: { keepInHistory: true } } } };
       if (update) cfg.agentLoop.systemPrompt = "pending instructions";
-      if (action === "inherit on") cfg.experimental = { ...cfg.experimental, parallelizeTasks: true };
+      if (action.endsWith(" on")) cfg.experimental = { ...cfg.experimental, parallelizeTasks: true };
     },
     answer: (body, n) => signed(body, n === 1 ? use("check") : text()),
   }, async chat => {
@@ -328,7 +330,7 @@ test("pending defaults survive unchanged chat settings and explain fork resets, 
     assert.equal(JSON.stringify(held.system) === JSON.stringify(first.system), true);
     let id = chat.id;
     if (fork) {
-      const result = await chat.app.api(chat.api + "/fork", { method: "POST", body: { atTurn: 2 } });
+      const result = await chat.app.api(chat.api + "/fork", { method: "POST", body: { atTurn: 2, settings: action.split(" ")[0] } });
       assert.equal(result.status, 200);
       id = (await result.json()).chainId;
       assert.equal(chat.archive.chainSettings(id)?.subagents?.parallelize, undefined);
@@ -512,6 +514,43 @@ test("the chat's briefing setting changes the system once and names the change",
   const checks = ticks(chat).flatMap(r => r.promptChecks);
   assert.deepEqual(checks.flatMap(c => c.changes.filter(x => x.at.startsWith("system.")).map(x => x.event)), ["settings"]);
   assert.ok(checks.every(c => !c.unexplained));
+}));
+
+for (const answering of [false, true])
+test("a mid-turn fold records the rebuilt positions" + (answering ? " while answering a question" : ""), () => wireChat({
+  strict: true,
+  settings: { context: { compaction: { method: "fold", instantTokens: 0, mode: "auto", thresholdPercent: 50 } } },
+  configure: cfg => { cfg.upstreams[0].pricing["brain-model"].contextTokens = 81_000; },
+  answer: body => {
+    const last = body.messages.at(-1).content;
+    const result = last?.find?.(b => b.type === "tool_result");
+    if (result?.tool_use_id === "ask") return signed(body, use("read-three", "read", { path: "three.txt" }));
+    if (result) return signed(body, text());
+    if (JSON.stringify(last).includes("ask now")) return signed(body, use("ask", "ask", { question: "Continue?" }));
+    const file = /read (one|two|three)\.txt/.exec(JSON.stringify(last))?.[1];
+    return signed(body, file ? use("read-" + file, "read", { path: file + ".txt" }) : text());
+  },
+}, async chat => {
+  for (const name of ["one", "two", "three"])
+    writeFileSync(join(chat.root, name + ".txt"), Array.from({ length: 2400 }, (_, i) => name + " line " + i + ": some words to read").join("\n"));
+  await chat.send("read one.txt");
+  await chat.send("read two.txt");
+  if (answering) {
+    await chat.send("ask now");
+    assert.equal(chat.archive.getChain(chat.id).meta.paused?.kind, "ask");
+  }
+  assert.equal(chat.archive.getCompactions(chat.id).length, 0);
+  const boundary = await chat.send(answering ? "yes" : "read three.txt");
+  const head = chat.archive.getCompactions(chat.id).at(-1);
+  assert.equal(head?.method, "fold");
+  const pin = () => chat.archive.lastPrompt(chat.id, "harness");
+  const cuts = pin().cuts;
+  assert.equal(pin().head, head.id);
+  const next = await chat.send("continue");
+  assert.equal(pin().head, head.id);
+  assert.equal(invalidAt(boundary), -1);
+  assert.equal(invalidAt(next), -1);
+  assert.deepEqual(cuts, pin().cuts.slice(0, -1));
 }));
 
 for (const mode of ["retry", "fold", "summary", "fold with excluded client", "instructions", "first briefing", "deferred briefing", "summary tools", "changed tools", "window change"]) {

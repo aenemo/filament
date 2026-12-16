@@ -4933,8 +4933,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         const openings = openingsOf(archive(), chain, c, null, sent?.missing);
         openings.restore(c.body, sent ? sent.allow : new Set(), []);
         // The composition ends with the turn's own message, which the loop holds as it was sent.
-        const ahead = answersLoop ? aheadOf(c).messages : null;
-        return { history: c.body.messages.slice(0, -1), ...(ahead ? { ahead } : {}), ...stamp, note: made.note, ...failedCall };
+        const resumed = answersLoop ? aheadOf(c) : null;
+        return { history: c.body.messages.slice(0, -1), openings, ...(resumed && { ahead: resumed.messages, joins: resumed.joins }),
+          ...stamp, note: made.note, ...failedCall };
       };
       // The model the chat moved to is handed what stands (the owner's of 11-08: a switch lost the plan, the skills loaded,
       // what was still open and the task graph's notes): into a coding agent from another engine — past its card — or
@@ -9467,7 +9468,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // The fork's own layer names its model when the source's did not (a session opened from another client's chain).
       const hasSettings = Object.keys(flatten(next)).length > 0;
       if (hasSettings || layerMode === "project" || ownParallel)
-        writePromptSettings(a, config.get(), forkId, hasSettings ? next : null, ownParallel);
+        writePromptSettings(a, config.get(), forkId, hasSettings ? next : null, true);
       a.mergeMeta(forkId, { native: true, ...(setFork ? {} : { cwd: cwdOf(chain) }), forkStrategy: { transcript: transcriptMode, results: resultsMode || undefined } });
       // A fork of the person's chat in the copy Run on placed for it works in that copy too, unless it has a worktree of its own.
       adoptCopy(chain.id, forkId);
