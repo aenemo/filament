@@ -123,9 +123,15 @@ const envelopeOf = (d) => ({
 });
 /**
  * What a waiting message's chat still owes it, kept across a restart: a wake (`wakes`) and the words it says (`about`),
- * the telling of a letter (`fresh`), and none owed to one its provider refused (`refused`). @param {Partial<Delivery>} d
+ * the telling of a letter (`fresh`), and none owed to one its provider refused (`refused`) or one settled as its
+ * chat's queue was first read under these rules (`settled`). @param {Partial<Delivery>} d
  */
-const owedOf = (d) => ({ ...(d.wakes ? { wakes: true } : {}), ...(d.about && WORD_ABOUTS.includes(d.about) ? { about: d.about } : {}), ...(d.fresh ? { fresh: true } : {}), ...(d.refused ? { refused: true } : {}) });
+const owedOf = (d) => ({ ...(d.wakes ? { wakes: true } : {}), ...(d.about && WORD_ABOUTS.includes(d.about) ? { about: d.about } : {}), ...(d.fresh ? { fresh: true } : {}), ...(d.refused ? { refused: true } : {}), ...(d.settled ? { settled: true } : {}) });
+/**
+ * Whether a sealed letter owes its chat a wake now, which carries it open (`wakeLetters`): one marked so, and neither
+ * refused by the provider of a wake that carried it nor settled. @param {Delivery} d
+ */
+const owesWake = (d) => d.wakes === true && isLetter(d) && !d.refused && !d.settled;
 // An envelope's words (HarnessV4_Envelopes_Plan): kept in envelopes.js, which the loop reads too.
 export { SUBJECT_CHARS, envelopeLine, sealedListText, subjectOf } from "./envelopes.js";
 /** Characters of a task and of a report the page's cards and the registry's views carry (models get them whole). */
@@ -769,6 +775,8 @@ const stillMarked = (repo, path) => {
  * @property {boolean} [wakes]
  * @property {"check" | "command" | "merge" | "card"} [about]
  * @property {boolean} [fresh]
+ * @property {boolean} [refused]
+ * @property {boolean} [settled]
  */
 /**
  * @typedef {object} HeldReport  a report kept aside for the developer, as the session keeps it: the words the main agent
@@ -1570,6 +1578,9 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  *   told of it once — the next turn's start lists it and draws its card (`fresh`), else its next step says it (`take`)
  * @property {boolean} [refused]  a letter a wake carried open whose turn the model's provider refused: sealed again and
  *   listed, it owes no wake (`oweLetters`) — the same words would be refused again — until its agent opens it
+ * @property {boolean} [settled]  a letter a queue kept before every turn's end owed a wake (sessions/service.js
+ *   `QUEUE_RULES`, 0.9.93's) held sealed owing none, its turn having listed it: days old, maybe, so it wakes nothing
+ *   — it stays listed until its agent opens it (`loadSubagentQueue`)
  */
 /**
  * @typedef {object} Launched  what one exchange spent, and the run of the turn that launched it
@@ -1587,10 +1598,11 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  *   a sealed one opened, whose spend its sealing counted
  */
 /**
- * @typedef {{ n: number, from: string, description: string, sender: string, subject: string, via?: "team" | "flow" | "chat" | "steer" | "agent", at?: number, letter?: string, refused?: true }} Envelope
+ * @typedef {{ n: number, from: string, description: string, sender: string, subject: string, via?: "team" | "flow" | "chat" | "steer" | "agent", at?: number, letter?: string, refused?: true, settled?: true }} Envelope
  *   a sealed result, as its line and the list of the sealed ones name it; `via`: a team's, a flow's, another chat's,
  *   the fork's that weighed the person's message, or a sub-agent's letter; `at`: when it was sealed, where known;
- *   `letter`: another chat's letter's id; `refused`: a letter whose wake its provider refused, which wakes the chat no more
+ *   `letter`: another chat's letter's id; `refused`: a letter whose wake its provider refused, `settled`: one a queue
+ *   kept before every turn's end owed a wake held owing none — neither wakes the chat
  */
 /** @typedef {{ id: string, to: string, title: string, subject: string, reply: boolean }} LetterSent  a letter that went, as its sender's timeline says it */
 /**
@@ -4568,6 +4580,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     ...(Number(d.sealedAt) > 0 ? { at: Number(d.sealedAt) } : {}),
     ...(d.letter ? { letter: d.letter } : {}),
     ...(d.refused ? { refused: /** @type {const} */ (true) } : {}),
+    ...(d.settled ? { settled: /** @type {const} */ (true) } : {}),
   });
   /**
    * Who sent a result, in its envelope's words: whose it is to the loop that reads it. @param {Subagent} sa
@@ -10365,11 +10378,11 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     /**
      * The letters a resting chat's wake carries open (the owner's of 12-16: "if a thread woke you up then you fucking
      * wake up"): each letter still sealed that owes the chat a wake — another chat's, a sub-agent's to its lead, a
-     * steering fork's —, oldest first, with the words it reaches the agent in. Not one its provider refused (`refused`),
-     * which owes none. @param {string} chainId
+     * steering fork's —, oldest first, with the words it reaches the agent in (`owesWake`). Not one its provider refused
+     * (`refused`) or settled (`settled`), which owe none. @param {string} chainId
      */
     wakeLetters: (chainId) => chainState(chainId).sealed
-      .filter((d) => d.wakes === true && isLetter(d))
+      .filter(owesWake)
       .map((d) => ({ delivery: d, view: envelopeView(d), text: openedText(d, d.subject) })),
     /**
      * The session's sealed envelopes, oldest first (HarnessV4_Envelopes_Plan EN1): what its loop took sealed and has
@@ -10596,16 +10609,17 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
      * itself to open it, as it does for a report. Only a letter really still sealed says so (the nudge map of 11-10: the
      * wake said a letter waited sealed where none did). @param {string} chainId
      */
-    lettersDue: (chainId) => chainState(chainId).sealed.some((d) => d.wakes === true && isLetter(d)),
+    lettersDue: (chainId) => chainState(chainId).sealed.some(owesWake),
     /**
-     * A turn of the chat's ended and the model's history keeps it (sessions/service.js `carriedEnded`): each letter still
-     * sealed now owes the chat a wake, which carries it open — a chat never rests on an unread letter (the lead's rule of
-     * 12-16). Not one its provider refused (`refused`). → how many came to owe one. @param {string} chainId
+     * A turn of the chat's agent ended — the history keeps it, its provider refused it, or it failed before its model did
+     * any work (sessions/service.js `carriedEnded`): each letter still sealed now owes the chat a wake, which carries it
+     * open — a chat never rests on an unread letter (the lead's rule of 12-16). Not one its provider refused (`refused`)
+     * nor one settled (`settled`). → how many came to owe one. @param {string} chainId
      */
     oweLetters: (chainId) => {
       const c = chains.get(chainId);
       if (!c) return 0;
-      const owed = c.sealed.filter((d) => isLetter(d) && !d.wakes && !d.refused);
+      const owed = c.sealed.filter((d) => isLetter(d) && !d.wakes && !d.refused && !d.settled);
       for (const d of owed) d.wakes = true;
       if (owed.length) persist(chainId);
       return owed.length;

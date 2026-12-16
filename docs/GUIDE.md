@@ -7998,12 +7998,14 @@ with a strong one this way, each in its own chat.
 - **It arrives as an envelope.** While the other chat's agent works, it sees one line — *envelope 3, sealed — from the
   chat "Cheap model": Is 7 prime?* — and opens it with its envelope tool. Unlike another agent's result, a letter stays
   sealed while the agent waits: while it works, only the agent opens it. A chat never rests on an unread letter: one
-  that comes while it rests, or that its agent left sealed as its turn ended, wakes it, and the letter comes open in
-  that wake — its subject and words, then Filament's line to handle it now; several come open together. That holds
-  even if the agent was asked to pause; limits you set on what it may do still hold. After your Stop, the chat is woken
-  for it once your next message's turn ends. One that comes while the chat waits on your answer to a question is told
-  at its next step once you answer. One whose wake the model's provider refused stays sealed, listed at the next
-  turn's start, and wakes the chat no more. A chat that has never had a turn is not woken: its
+  that comes while it rests, or that its agent left sealed as its turn ended — kept, refused, or failed before the model
+  answered —, wakes it, and the letter comes open in that wake — its subject and words, then Filament's line to handle
+  it now; several come open together. That holds even if the agent was asked to pause; limits you set on what it may
+  do still hold. After your Stop, the chat is woken for it once your next message's turn ends; while the model's
+  provider keeps failing, Filament tries three times, then waits for a turn that goes through. One that comes while
+  the chat waits on your answer to a question is told at its next step once you answer. One whose wake the model's
+  provider refused stays sealed, listed at the next turn's start, and wakes the chat no more; so do letters an older
+  Filament left sealed after its agent was told of them. A chat that has never had a turn is not woken: its
   agent finds the letter once you first write there, and the sender is told so.
 - **A reply goes back the same way.** A letter that asks for one ends with its id; the agent answers with the envelope
   tool (`answer` and the id), once, and the reply reaches your chat as a letter: sealed while your agent works, or

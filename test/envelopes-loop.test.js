@@ -294,6 +294,7 @@ test("the turn's end says a letter left sealed comes back open in a wake; a repo
   assert.equal(said([env(1, { via: "chat" }), env(2)]), "Filament wakes you with the letter among them open, and the other waits for your next turn.]");
   assert.equal(said([env(1, { via: "chat" }), env(2, { via: "agent" }), env(3, { via: "chat", refused: true }), env(4, { via: "team" })]), "Filament wakes you with the letters among them open, and the others wait for your next turn.]");
   assert.equal(said([env(1, { via: "chat", refused: true })]), "it waits for your next one.]");
+  assert.equal(said([env(1, { via: "agent", settled: true })]), "it waits for your next one.]", "nor one an older Filament settled");
   assert.equal(sealedReminder([]), "");
 });
 
