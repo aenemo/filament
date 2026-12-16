@@ -142,8 +142,8 @@ describe("protect work in a shared repository", () => {
     assert.deepEqual([plan.files, plan.left.map((f) => f.path)], [[], ["first.txt"]]);
   }));
 
-  test("a shared path inside a single step is kept and an unrelated nested repository does not block Undo", () => replay(async ({ rounds, root, file }) => {
-    const shared = await planFiles([{ ...rounds[0], shared: ["first.txt"] }]);
+  test("a path another chat named in a single step's window is kept and an unrelated nested repository does not block Undo", () => replay(async ({ rounds, root, file }) => {
+    const shared = await planFiles([{ ...rounds[0], met: [{ own: ["first.txt"], command: false, before: null, after: null }] }]);
     assert.deepEqual([shared.files, shared.left.map((f) => f.path)], [[], ["first.txt"]]);
     const nested = join(root, "nested");
     mkdirSync(nested);

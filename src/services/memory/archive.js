@@ -138,7 +138,10 @@ CREATE TABLE IF NOT EXISTS round_changes (chain_id TEXT NOT NULL, turn_id INTEGE
 CREATE INDEX IF NOT EXISTS round_changes_chain ON round_changes (chain_id, turn_id);
 CREATE INDEX IF NOT EXISTS round_changes_place ON round_changes (place, at);
 ${process.platform === "win32" ? "CREATE INDEX IF NOT EXISTS round_changes_windows ON round_changes (place COLLATE NOCASE, at);" : ""}
-CREATE TABLE IF NOT EXISTS round_attribution (turn_id INTEGER NOT NULL, seq INTEGER NOT NULL, solo INTEGER NOT NULL, shared_json TEXT NOT NULL, PRIMARY KEY (turn_id, seq), FOREIGN KEY (turn_id,seq) REFERENCES round_changes(turn_id,seq) ON DELETE CASCADE) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS round_windows (turn_id INTEGER NOT NULL, seq INTEGER NOT NULL, since INT NOT NULL, solo INTEGER NOT NULL, PRIMARY KEY (turn_id, seq), FOREIGN KEY (turn_id, seq) REFERENCES round_changes(turn_id, seq) ON DELETE CASCADE) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS writes_gone (place TEXT NOT NULL, since INT NOT NULL, at INT NOT NULL, own_json TEXT NOT NULL, command INT NOT NULL, before_commit TEXT, after_commit TEXT, chain_id TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS writes_gone_place ON writes_gone (place, at);
+${process.platform === "win32" ? "CREATE INDEX IF NOT EXISTS writes_gone_windows ON writes_gone (place COLLATE NOCASE, at);" : ""}
 CREATE TABLE IF NOT EXISTS gone_chains (id TEXT PRIMARY KEY, helpers_json TEXT NOT NULL DEFAULT '[]', at INT) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS turn_legs (turn_id INTEGER PRIMARY KEY, names TEXT NOT NULL, n INT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS turn_legs_gone AFTER DELETE ON turns BEGIN DELETE FROM turn_legs WHERE turn_id = OLD.id; END;
@@ -279,10 +282,10 @@ function chainFilter({ project, kinds, client, archived = "exclude" }) {
 }
 /** @typedef {import("../../core/types.js").RoundChange} RoundChange */
 const PLACE_COLLATION = process.platform === "win32" ? " COLLATE NOCASE" : "";
+/** A live round's place and a gone write's, the same however Windows spells it (`placeSpellings`). */
+const SAME_PLACE = process.platform === "win32" ? "replace(lower(c.place), char(92), '/') = replace(lower(writes_gone.place), char(92), '/')" : "c.place = writes_gone.place";
 /** @param {string} place */
 const placeSpellings = (place) => process.platform === "win32" ? [place.replace(/\\/g, "/"), place.replace(/\//g, "\\")] : [place, place];
-/** @param {string} path */
-const fileKey = (path) => process.platform === "win32" ? path.toLowerCase() : path;
 /**
  * @typedef {{ id: string, title: string, code: string, loading?: string[], by?: string | null, exchange?: number | null, round?: number | null, madeIn?: string }} VisualIn
  *   a visual as it is kept (HarnessV4_Visuals_Plan VS-D9): `by` the helper that drew it, where one did, and `exchange`
@@ -641,10 +644,11 @@ export class Archive {
       );
     }
     this.db.exec(MESSAGE_TOTALS);
-    // Rounds' windows are compared by time: their clock never steps back within a run, nor behind the newest round held.
-    let newest = Number(this.#q("SELECT MAX(at) AS m FROM round_changes").get()?.m) || 0;
+    // Rounds' windows are compared by time, strictly: their clock goes on from the newest write held, a deleted chat's
+    // kept one among them, each time it hands out after the last, whatever the system's clock does.
+    let newest = Number(this.#q("SELECT MAX(m) AS m FROM (SELECT MAX(at) AS m FROM round_changes UNION ALL SELECT MAX(at) FROM writes_gone)").get()?.m) || 0;
     /** The rounds' clock: where a round's window begins, and when its record is kept. */
-    this.roundsNow = () => (newest = Math.max(newest, this.now()));
+    this.roundsNow = () => (newest = Math.max(newest + 1, this.now()));
     // The claims feed's name (HarnessV3-Memory M7-D32), made with the store: an id from another store is never read as
     // this one's.
     if (!this.schemaMetaGet("feed")) this.schemaMetaSet("feed", randomBytes(6).toString("hex"));
@@ -1748,6 +1752,7 @@ export class Archive {
       const memoryIds = this.#q("SELECT memory_id FROM items WHERE chain_id = ? AND memory_id IS NOT NULL")
         .all(ch.id)
         .map((r) => r.memory_id);
+      this.#keepGoneWrites("c.chain_id = ?", ch.id);
       const out = {
         id: ch.id,
         key: ch.key ?? null,
@@ -1763,6 +1768,7 @@ export class Archive {
       this.#q("DELETE FROM local_texts WHERE chain_id = ?").run(ch.id);
       this.#q("DELETE FROM outcomes WHERE chain_id = ?").run(ch.id); // how its work went is the session's record (M7-D51)
       this.#q("DELETE FROM round_changes WHERE chain_id = ?").run(ch.id); // what its turns changed, the same
+      this.#dropGoneWrites();
       this.#q("DELETE FROM letters WHERE from_chain = ? OR to_chain = ?").run(ch.id, ch.id); // its thread letters go with its links
       this.#q("DELETE FROM injection_ids WHERE injection_id NOT IN (SELECT id FROM injections)").run();
       this.#q("DELETE FROM fts_text WHERE chain_id = ?").run(ch.id); // the search index would otherwise grow forever on deleted chains
@@ -1787,6 +1793,7 @@ export class Archive {
         .all(p.id)
         .map((r) => r.memory_id);
       const ids = listParam(chains); // an empty list matches nothing
+      this.#keepGoneWrites(`c.chain_id ${IN_LIST}`, ids);
       const out = {
         id: p.id,
         name: p.name || p.cwd || p.id,
@@ -1801,6 +1808,7 @@ export class Archive {
       this.#q(`DELETE FROM local_texts WHERE chain_id ${IN_LIST}`).run(ids);
       this.#q(`DELETE FROM outcomes WHERE chain_id ${IN_LIST}`).run(ids); // same reason as deleteChain
       this.#q(`DELETE FROM round_changes WHERE chain_id ${IN_LIST}`).run(ids); // same reason as deleteChain
+      this.#dropGoneWrites();
       this.#q(`DELETE FROM letters WHERE from_chain ${IN_LIST} OR to_chain ${IN_LIST}`).run(ids, ids); // same reason as deleteChain
       this.#q("DELETE FROM injection_ids WHERE injection_id NOT IN (SELECT id FROM injections)").run();
       this.#q(`DELETE FROM fts_text WHERE chain_id ${IN_LIST}`).run(ids); // same reason as deleteChain: the index must not outlive the rows
@@ -4314,26 +4322,7 @@ export class Archive {
     this.#q(
       "INSERT INTO round_changes (chain_id, turn_id, seq, place, round, agent, before_commit, after_commit, base, own_json, command, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(chain, turn, seq, String(place), round == null ? null : Number(round), String(agent || ""), before ? String(before) : null, after ? String(after) : null, String(base), JSON.stringify([...own].map(String)), command ? 1 : 0, this.roundsNow());
-    if (!place) return seq;
-
-    // Another chat may finish recording after this one. Retain the overlap on both rows,
-    // independently of which chat is later archived, moved or deleted.
-    const overlaps = this.#q(`SELECT c.turn_id, c.seq, c.own_json, a.solo, a.shared_json
-      FROM round_changes c LEFT JOIN round_attribution a USING (turn_id, seq)
-      WHERE c.place${PLACE_COLLATION} IN (?, ?) AND c.at >= ? AND c.chain_id <> ?`).all(...placeSpellings(place), since, chain);
-    const save = this.#q("INSERT OR REPLACE INTO round_attribution (turn_id, seq, solo, shared_json) VALUES (?, ?, ?, ?)");
-    const solo = command && commandAlone === true && !overlaps.length;
-    if (!overlaps.length && !solo) return seq;
-    const names = new Map(own.map((p) => [fileKey(p), p]));
-    const shared = new Set();
-    for (const row of overlaps) {
-      const common = parseJson(row.own_json, []).filter((p) => names.has(fileKey(p)));
-      if (!row.solo && !common.length) continue;
-      for (const p of common) shared.add(names.get(fileKey(p)));
-      const theirs = new Set([...parseJson(row.shared_json, []), ...common]);
-      save.run(row.turn_id, row.seq, 0, JSON.stringify([...theirs]));
-    }
-    if (solo || shared.size) save.run(turn, seq, solo ? 1 : 0, JSON.stringify([...shared]));
+    if (place) this.#q("INSERT INTO round_windows (turn_id, seq, since, solo) VALUES (?, ?, ?, ?)").run(turn, seq, since, command && commandAlone === true ? 1 : 0);
     return seq;
   }
   // Rows `addRoundChange` wrote, taken back: a chat's move undone (HarnessV4_Git_Plan GW-D79) drops the rounds that
@@ -4357,26 +4346,67 @@ export class Archive {
       own: parseJson(r.own_json, []),
       command: !!r.command,
       ...(r.solo && { commandAlone: /** @type {const} */ (true) }),
-      ...(r.shared_json && r.shared_json !== "[]" && { shared: parseJson(r.shared_json, []) }),
       ...(r.n != null ? { turn: r.n } : {}),
     };
   }
   /**
    * A chain's writing rounds, in the order taken: turn `turn`'s, or every turn's where `turn` is null — a fork's own
-   * turns only, the source's stay the source's.
+   * turns only, the source's stay the source's. Each with the other chats' writes that met it (`met`), read now.
    * @param {string} chainId @param {{ turn?: number | null }} [o] @returns {RoundChange[]}
    */
   roundChanges(chainId, { turn = null } = {}) {
     const one = turn != null;
-    return this.#q(`SELECT c.*, t.n, a.solo, a.shared_json FROM round_changes c JOIN turns t ON t.id = c.turn_id
-      LEFT JOIN round_attribution a ON a.turn_id = c.turn_id AND a.seq = c.seq WHERE c.chain_id = ?${one ? " AND t.n = ?" : ""} ORDER BY t.n, c.seq`)
+    return this.#q(`SELECT c.*, t.n, coalesce(w.since, t.started_at, c.at) AS since, w.solo FROM round_changes c JOIN turns t ON t.id = c.turn_id
+      LEFT JOIN round_windows w ON w.turn_id = c.turn_id AND w.seq = c.seq WHERE c.chain_id = ?${one ? " AND t.n = ?" : ""} ORDER BY t.n, c.seq`)
       .all(String(chainId), ...(one ? [Number(turn)] : []))
-      .map((r) => this.#roundChange(r));
+      .map((r) => {
+        const row = this.#roundChange(r);
+        const met = row.place ? this.#writesMet(String(chainId), row.place, Number(r.since), Number(r.at)) : [];
+        return met.length ? { ...row, met } : row;
+      });
   }
 
-  /** Another writer may already have moved or been archived. @param {string} chain @param {string} place @param {number} since */
+  /**
+   * The other chats' writes in `place` whose windows met one from `since` to `at`, those of chats deleted since among
+   * them (`writes_gone`). A window ends as its writes are recorded, after its snapshot holds them: one that ended the
+   * moment another began, in one process's clock, did not meet it.
+   * @param {string} chain @param {string} place @param {number} since @param {number} at
+   * @returns {import("../../core/types.js").RoundMet[]}
+   */
+  #writesMet(chain, place, since, at) {
+    const spelled = placeSpellings(place);
+    return this.#q(`SELECT c.own_json, c.command, c.before_commit, c.after_commit FROM round_changes c LEFT JOIN turns t ON t.id = c.turn_id
+        LEFT JOIN round_windows w ON w.turn_id = c.turn_id AND w.seq = c.seq
+        WHERE c.place${PLACE_COLLATION} IN (?, ?) AND c.chain_id <> ? AND c.at > ? AND coalesce(w.since, t.started_at, c.at) < ?
+      UNION ALL SELECT own_json, command, before_commit, after_commit FROM writes_gone
+        WHERE place${PLACE_COLLATION} IN (?, ?) AND chain_id <> ? AND at > ? AND since < ?`)
+      .all(...spelled, chain, since, at, ...spelled, chain, since, at)
+      .map((r) => ({ own: parseJson(r.own_json, []), command: !!r.command, before: r.before_commit || null, after: r.after_commit || null }));
+  }
+
+  /** Another writer may already have moved, been archived or been deleted. @param {string} chain @param {string} place @param {number} since */
   anotherWriter(chain, place, since) {
-    return !!this.#q(`SELECT 1 FROM round_changes WHERE place${PLACE_COLLATION} IN (?, ?) AND at >= ? AND chain_id <> ? LIMIT 1`).get(...placeSpellings(place), since, chain);
+    const spelled = placeSpellings(place);
+    return !!this.#q(`SELECT 1 FROM round_changes WHERE place${PLACE_COLLATION} IN (?, ?) AND at >= ? AND chain_id <> ?
+      UNION ALL SELECT 1 FROM writes_gone WHERE place${PLACE_COLLATION} IN (?, ?) AND at >= ? AND chain_id <> ? LIMIT 1`).get(...spelled, since, chain, ...spelled, since, chain);
+  }
+
+  /**
+   * A chat's writes kept as it is deleted (`writes_gone`), for the rounds of other chats they may meet.
+   * @param {string} where  the chats' condition on `c.chain_id` @param {...any} args
+   */
+  #keepGoneWrites(where, ...args) {
+    this.#q(`INSERT INTO writes_gone (place, since, at, own_json, command, before_commit, after_commit, chain_id)
+      SELECT c.place, coalesce(w.since, t.started_at, c.at), c.at, c.own_json, c.command, c.before_commit, c.after_commit, c.chain_id
+      FROM round_changes c LEFT JOIN turns t ON t.id = c.turn_id LEFT JOIN round_windows w ON w.turn_id = c.turn_id AND w.seq = c.seq
+      WHERE ${where} AND c.place <> ''`).run(...args);
+  }
+  /** Once the deleted chats' rows are gone: a gone write no live round meets, and no open turn could still meet. */
+  #dropGoneWrites() {
+    this.#q(`DELETE FROM writes_gone WHERE NOT EXISTS (SELECT 1 FROM round_changes c LEFT JOIN turns t ON t.id = c.turn_id
+        LEFT JOIN round_windows w ON w.turn_id = c.turn_id AND w.seq = c.seq
+        WHERE ${SAME_PLACE} AND c.chain_id <> writes_gone.chain_id AND c.at > writes_gone.since AND coalesce(w.since, t.started_at, c.at) < writes_gone.at)
+      AND NOT EXISTS (SELECT 1 FROM turns WHERE ended_at IS NULL AND started_at <= writes_gone.at)`).run();
   }
   /**
    * The writing rounds in one place since a moment, every chain's, the newest first (the Changes tab, 10-29): who wrote

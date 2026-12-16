@@ -32,11 +32,19 @@
  * @property {string[]} own  what the agent's own write and edit calls named there: relative to the place, or absolute
  *   outside any repository
  * @property {boolean} command  a command of its ran in the round: what else changed then may be its, or anyone's
- * @property {true} [commandAlone]  the chat had the place to itself when the command's changes were recorded
+ * @property {true} [commandAlone]  the chat had the place to itself when the command's changes were recorded: needed for
+ *   its credit, not enough — no other writer's window may meet its own (`met`)
  * @property {number} [since]  as it is recorded, when its window began — its first snapshot's time, an Apply's or a
  *   move's own moment —, from which another chat's writes overlap it; its turn's start where none is known
- * @property {string[]} [shared]  files also named by another chat in an overlapping turn
+ * @property {RoundMet[]} [met]  as the round is read, never kept: the other chats' writes in its place whose windows met
+ *   its own, live or deleted since
  * @property {number} [turn]  the chain's turn number, where several turns' rounds are read
+ */
+
+/**
+ * Another chat's write that met a round: what its calls named, whether a command of its ran, and its snapshots, from
+ * which git says what that command changed.
+ * @typedef {{ own: string[], command: boolean, before: string | null, after: string | null }} RoundMet
  */
 
 export {};

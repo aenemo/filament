@@ -162,7 +162,7 @@ describe("Undo takes back the chat's own work", () => {
     await late.tree.before(1, { paths: [a] });
     writeFileSync(a, "the other chat\nthen mine\n");
     await late.tree.take(1, { own: [a] });
-    assert.deepEqual(memory().roundsOf(early.id).rounds.map((/** @type {any} */ r) => r.shared ?? null), [null], "the other chat's write is its own too");
+    assert.deepEqual(memory().roundsOf(early.id).rounds.map((/** @type {any} */ r) => r.met ?? null), [null], "the other chat's write met no window of this chat's");
     const plan = await planOf(late.id);
     assert.deepEqual(lists(plan), { files: ["a.txt"], left: [], cannot: [] });
     const back = await putBack(plan, { name: `${late.id}/rewind-late` });
@@ -729,5 +729,108 @@ describe("Undo takes back the chat's own work", () => {
     writeFileSync(b, "original\nsomeone's\n");
     const plan = await planOf(id);
     assert.deepEqual(lists(plan).left.sort(), ["a.txt", "b.txt"]);
+  });
+
+  // (fails before: yes — finding 1: another chat's command changed a file this chat named, inside this chat's window;
+  // its row named nothing, so nothing marked the file, and Undo would have put it back over that command's change)
+  test("a file another chat's command changed while this chat wrote it is kept", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const a = join(root, "a.txt");
+    const mine = chatTurn(root, "named-write", { perRound: true });
+    const theirs = chatTurn(root, "their-command", { perRound: true });
+    await mine.tree.before(1, { paths: [a] });
+    writeFileSync(a, "mine\n");
+    await theirs.tree.before(1, { command: true });
+    writeFileSync(a, "mine\nand their command's\n");
+    await theirs.tree.take(1, { command: true });
+    await mine.tree.take(1, { own: [a] });
+    assert.deepEqual(lists(await planOf(mine.id)), { files: [], left: ["a.txt"], cannot: [] });
+  });
+
+  // (fails before: yes — the lead's B-a: a file the chat's helper named in a round whose command ran with another chat
+  // in the place was the helper's for the whole window, so another chat's command that changed it there went unseen)
+  test("a file the chat's helper named while another chat's command changed it is kept", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const a = join(root, "a.txt");
+    const mine = chatTurn(root, "helper-named", { perRound: true });
+    const theirs = chatTurn(root, "their-command-meanwhile", { perRound: true });
+    await mine.tree.before(1, { command: true, paths: [a] });
+    writeFileSync(a, "the helper's\n");
+    await theirs.tree.before(1, { command: true });
+    writeFileSync(a, "the helper's\nand their command's\n");
+    await theirs.tree.take(1, { command: true });
+    await mine.tree.take(1, { command: true, writes: [{ by: "sa_1", paths: [a] }] });
+    assert.deepEqual(memory().roundsOf(mine.id).rounds.map((/** @type {any} */ r) => r.commandAlone ?? null), [null, null], "its command had no credit to lose");
+    assert.deepEqual(lists(await planOf(mine.id)), { files: [], left: ["a.txt"], cannot: [] });
+  });
+
+  // (fails before: yes, on `met`, which is new; its plan was already so — pins that what git says another chat's
+  // command changed is what is kept, not every file)
+  test("a file another chat's command did not change while this chat wrote it is the chat's to take back", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const a = join(root, "a.txt");
+    const mine = chatTurn(root, "named-beside", { perRound: true });
+    const theirs = chatTurn(root, "their-build", { perRound: true });
+    await mine.tree.before(1, { paths: [a] });
+    writeFileSync(a, "mine\n");
+    await theirs.tree.before(1, { command: true });
+    writeFileSync(join(root, "built.txt"), "built\n");
+    await theirs.tree.take(1, { command: true });
+    await mine.tree.take(1, { own: [a] });
+    assert.equal(memory().roundsOf(mine.id).rounds[0].met?.length, 1, "their command met the round");
+    assert.deepEqual(lists(await planOf(mine.id)), { files: ["a.txt"], left: [], cannot: [] });
+  });
+
+  // (fails before: yes — finding 3: a chat that wrote inside this chat's command window and was deleted before the
+  // command was recorded left no record, so the command took that chat's file for its own)
+  test("a deleted chat's write inside this chat's command window takes the command's credit away", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const mine = chatTurn(root, "alone-command", { perRound: true });
+    await mine.tree.before(1, { command: true });
+    const theirs = chatTurn(root, "came-and-went", { perRound: true });
+    const their = join(root, "theirs.txt");
+    await theirs.tree.before(1, { paths: [their] });
+    writeFileSync(their, "theirs\n");
+    await theirs.tree.take(1, { own: [their] });
+    memory().archive.deleteChain(theirs.id);
+    writeFileSync(join(root, "built.txt"), "built\n");
+    await mine.tree.take(1, { command: true });
+    const plan = await planOf(mine.id);
+    assert.deepEqual(lists(plan), { files: [], left: ["built.txt", "theirs.txt"], cannot: [] });
+    assert.ok(readFileSync(their, "utf8"), "the deleted chat's file stays");
+  });
+
+  // (fails before: no — X4's stamping took the credit as the late record landed; pins that the records read at plan
+  // time still do, the chat deleted since: a command recorded alone is not enough)
+  test("a command recorded alone loses its credit to a write recorded after it whose window was open across it", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const mine = chatTurn(root, "recorded-alone", { perRound: true });
+    const theirs = chatTurn(repo({ "b.txt": "b\n" }), "open-across", { perRound: true });
+    const their = join(root, "theirs.txt");
+    await theirs.tree.before(1, { paths: [their] });
+    await mine.tree.before(1, { command: true });
+    writeFileSync(their, "theirs\n");
+    writeFileSync(join(root, "built.txt"), "built\n");
+    await mine.tree.take(1, { command: true });
+    assert.deepEqual(memory().roundsOf(mine.id).rounds.map((/** @type {any} */ r) => r.commandAlone ?? null), [true], "alone as it was recorded");
+    await theirs.tree.take(1, { own: [their] });
+    memory().archive.deleteChain(theirs.id);
+    assert.deepEqual(lists(await planOf(mine.id)), { files: [], left: ["built.txt", "theirs.txt"], cannot: [] });
+  });
+
+  // (fails before: yes — the lead's answer to the group B design: a writer whose change cannot be read is no writer to
+  // trust; another chat's command whose snapshots are gone keeps every file this chat wrote beside it)
+  test("another chat's command whose snapshots cannot be read keeps the file this chat wrote beside it", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const a = join(root, "a.txt");
+    const mine = chatTurn(root, "beside-unread", { perRound: true });
+    await mine.tree.before(1, { paths: [a] });
+    writeFileSync(a, "mine\n");
+    const theirs = chatTurn(root, "unread-command");
+    const [{ id: turnId }] = memory().archive.getTurns(theirs.id);
+    const gone = "0".repeat(40);
+    memory().recordRoundChange(turnId, { place: git(root, ["rev-parse", "--show-toplevel"]), round: 1, agent: "", before: gone, after: gone, base: "round", own: [], command: true });
+    await mine.tree.take(1, { own: [a] });
+    assert.deepEqual(lists(await planOf(mine.id)), { files: [], left: ["a.txt"], cannot: [] });
   });
 });

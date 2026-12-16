@@ -818,7 +818,9 @@ describe("the archive keeps each round's record", () => {
   };
   const sha = (/** @type {string} */ c) => c.repeat(40);
 
-  test("a late record from an overlapping writer removes command credit after the writer is gone", () => {
+  // (fails before: yes — finding 3: a round's overlap was stamped as it was recorded, so a chat deleted before then
+  // left none)
+  test("a round is read with the other chats' writes whose windows met its own, a deleted chat's among them", () => {
     const first = a.chainForKey("observer", { cwd: "C:/observer", client: "c", model: "m" });
     const other = a.chainForKey("writer", { cwd: "C:/elsewhere", client: "c", model: "m" });
     const place = "C:/observer";
@@ -827,13 +829,34 @@ describe("the archive keeps each round's record", () => {
     a.addRoundChange(observer, row);
     const writer = turn(other.id);
     a.addRoundChange(observer, { ...row, round: 2, before: sha("b"), after: sha("c") });
-    assert.deepEqual(a.roundChanges(first.id).map((r) => r.commandAlone), [true, true]);
+    assert.deepEqual(a.roundChanges(first.id).map((r) => [r.commandAlone, r.met]), [[true, undefined], [true, undefined]]);
     a.addRoundChange(writer, { place: process.platform === "win32" ? "c:\\Observer" : place, round: 1, agent: "", before: sha("b"), after: sha("d"), base: "last", own: ["both.txt", "theirs.txt"] });
-    const also = a.roundChanges(other.id)[0].shared;
+    const theirs = { own: ["both.txt", "theirs.txt"], command: false, before: sha("b"), after: sha("d") };
+    assert.deepEqual(a.roundChanges(first.id).map((r) => [r.commandAlone, r.met]), [[true, undefined], [true, [theirs]]], "its window began after the first round was recorded");
+    assert.deepEqual(a.roundChanges(other.id)[0].met, [{ own: ["both.txt", "mine.txt"], command: true, before: sha("b"), after: sha("c") }]);
     a.deleteChain(other.id);
-    assert.deepEqual(a.roundChanges(first.id).map((r) => [r.commandAlone, r.shared]), [[true, undefined], [undefined, ["both.txt"]]]);
-    assert.deepEqual(also, ["both.txt"]);
+    assert.deepEqual(a.roundChanges(first.id).map((r) => r.met), [undefined, [theirs]], "kept past its chat");
     a.deleteChain(first.id);
+    assert.equal(a.db.prepare("SELECT count(*) AS n FROM writes_gone").get().n, 0, "kept while a live round it met is");
+  });
+
+  // (fails before: yes — two chats' records in one moment met: a write recorded as this chat's snapshot was asked had
+  // landed before its snapshot was taken, which holds it)
+  test("a write recorded the moment a round's window began, or that began the moment it was recorded, never met it", () => {
+    const mine = a.chainForKey("tie-mine", { cwd: "C:/tie", client: "c", model: "m" });
+    const other = a.chainForKey("tie-other", { cwd: "C:/tie", client: "c", model: "m" });
+    const row = { place: "C:/tie", round: 1, agent: "", before: sha("a"), after: sha("b"), base: "round", own: ["a.txt"], command: false };
+    a.addRoundChange(turn(other.id), row);
+    const recorded = clock;
+    const t = turn(mine.id);
+    a.addRoundChange(t, { ...row, since: recorded });
+    const ended = clock;
+    a.addRoundChange(turn(other.id), { ...row, round: 2, since: ended });
+    assert.deepEqual(a.roundChanges(mine.id).map((r) => r.met), [undefined]);
+    a.addRoundChange(turn(other.id), { ...row, round: 3, since: recorded + 1 });
+    assert.deepEqual(a.roundChanges(mine.id).map((r) => r.met?.length), [1], "one that began inside it met it");
+    a.deleteChain(mine.id);
+    a.deleteChain(other.id);
   });
 
   test("rows in the order taken, a turn's or the chat's; the newest snapshot of a place; gone with the chain, never forked", () => {
@@ -867,7 +890,7 @@ describe("the archive keeps each round's record", () => {
 
   // (fails before: yes — the review of group A, A7: rounds' windows are compared by time, and a file opened on a clock
   // set back handed out times behind the rounds it held)
-  test("an archive opened on a clock set back keeps its rounds on no time behind the newest round it holds", () => {
+  test("an archive opened on a clock set back keeps its rounds on times after the newest round it holds", () => {
     const file = join(dir, "set-back.db");
     let t = 1_758_100_000_000;
     const first = new (/** @type {any} */ (Archive))({ file, now: () => t });
@@ -879,9 +902,33 @@ describe("the archive keeps each round's record", () => {
     t -= 60_000;
     const again = new (/** @type {any} */ (Archive))({ file, now: () => t });
     after(() => again.close());
-    assert.equal(again.roundsNow(), recorded);
+    assert.deepEqual([again.roundsNow(), again.roundsNow()], [recorded + 1, recorded + 2], "each after the last, however the system's clock stands");
     t = recorded + 5;
     assert.equal(again.roundsNow(), recorded + 5, "and goes on with the clock once it has caught up");
+  });
+
+  // (fails before: yes — the same clock, once a deleted chat's writes are kept for the rounds they may meet: the newest
+  // time held was a deleted chat's)
+  test("an archive opened on a clock set back keeps its rounds on times after a deleted chat's write it holds", () => {
+    const file = join(dir, "set-back-gone.db");
+    let t = 1_758_100_000_000;
+    const first = new (/** @type {any} */ (Archive))({ file, now: () => t });
+    /** A chat with its turn 1 begun, open. @param {string} key */
+    const begun = (key) => {
+      const { id } = first.chainForKey(key, { cwd: "C:/set-back-gone", client: "c", model: "m" });
+      return { id, ...first.beginTurn(id, { requestId: `${key}-1`, model: "m", upstream: "u", userMessage: { role: "user", content: [{ type: "text", text: "go" }] } }) };
+    };
+    begun("set-back-open");
+    t += 1_000;
+    const gone = begun("set-back-deleted");
+    first.addRoundChange(gone.turnId, { place: "C:/set-back-gone", round: 1, agent: "", before: sha("a"), after: sha("b"), base: "round", own: ["x.txt"], command: false });
+    const recorded = t;
+    first.deleteChain(gone.id);
+    first.close();
+    t -= 60_000;
+    const again = new (/** @type {any} */ (Archive))({ file, now: () => t });
+    after(() => again.close());
+    assert.equal(again.roundsNow(), recorded + 1);
   });
 });
 

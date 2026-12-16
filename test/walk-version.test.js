@@ -24,8 +24,9 @@ const PINS = {
   // A range runs to a commit where one is named (`changesSince`'s `to`, a copy's snapshot; t-copy-changes-kinds): the
   // walk answers alike.
   6: "f2a3ed754c5f0615157e454255b98ff739f49e31859c1a9e37b6742721e71eb1",
-  // A command needs an isolation record, and a path changed between writes keeps its other author.
-  7: "858449613db9154865030145d4689f324309525bafe32f23422c47afe7c92f56",
+  // A command's credit needs its chat alone and no other chat's write meeting its window; a path another chat's write
+  // that met it named or changed keeps its other author (7 never shipped: pinned again as the X4 work moved).
+  7: "25295d2128bd5ea70c14aa3897c89ff1edd50598d97030cc8b94c6ad78a6dce8",
 };
 
 test("WALK_VERSION moves with the walk's source", () => {

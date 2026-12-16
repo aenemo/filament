@@ -478,7 +478,8 @@ async function placeChanges(place, rows, { patch, path, maxPatchLines, alone, wh
   });
   const commands = steps.flatMap((st) => st.rows.filter((r) => r.command).map((r) => ({ st, r })));
   /** @param {(typeof commands)[number]} c */
-  const credited = (c) => alone && c.r.commandAlone === true && (c.st.base === "round" || c.st.base === "last");
+  const credited = (c) => alone && c.r.commandAlone === true && !c.r.met?.length && (c.st.base === "round" || c.st.base === "last");
+  const others = await othersIn(place, rows);
   /** The files each agent's commands changed that its calls never named. @type {Map<string, Set<string>>} */
   const via = new Map();
   /** @type {string | null} */
@@ -599,7 +600,7 @@ async function placeChanges(place, rows, { patch, path, maxPatchLines, alone, wh
         const here = steps[s].rows;
         const gap = gaps[s];
         const between = inside[s];
-        const touched = (p) => here.some((r) => r.shared?.includes(p) || (r.agent !== agent && r.own.includes(p))) ||
+        const touched = (p) => here.some((r) => (others.has(r) && (others.get(r)?.has(nameKey(p)) ?? true)) || (r.agent !== agent && r.own.includes(p))) ||
           (s > a && across[s].gap && (!gap || gap.has(p))) ||
           (s > a && s < b && (!between || between.has(p)) && !here.some((r) => r.agent === agent && (r.own.includes(p) || trusted.has(r))));
         also = !!(touched(f.path) || (f.oldPath && touched(f.oldPath)));
@@ -613,6 +614,39 @@ async function placeChanges(place, rows, { patch, path, maxPatchLines, alone, wh
     for (const f of ran[i].files) during.push({ ...f, place, agent: r.agent, round: st.round, ...(st.turn != null ? { turn: st.turn } : {}) });
   });
   return { files, during, error, partly, served, skipped };
+}
+
+/** A file's name as two chats' rounds are compared: Windows does not tell case apart. @param {string} p */
+const nameKey = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
+
+/**
+ * What the other chats' writes that met each round (`met`) may have changed in its place, by `nameKey`: the files their
+ * calls named, and what their commands changed as git says, each pair read once; null where a command's snapshots
+ * cannot be read, so any file may be.
+ * @param {string} place @param {RoundChange[]} rows @returns {Promise<Map<RoundChange, Set<string> | null>>}
+ */
+async function othersIn(place, rows) {
+  /** @type {Map<RoundChange, Set<string> | null>} */
+  const out = new Map();
+  const met = rows.filter((r) => r.met?.length);
+  if (!met.length) return out;
+  const pairs = met.flatMap((r) => (r.met || []).filter((w) => w.command && w.before && w.after).map((w) => /** @type {[string, string]} */ ([String(w.before), String(w.after)])));
+  const changed = pairs.length ? await namesChangedAll(place, pairs) : new Map();
+  for (const r of met) {
+    /** @type {Set<string> | null} */
+    let names = new Set();
+    for (const w of r.met || []) {
+      for (const p of w.own) names.add(nameKey(p));
+      const theirs = w.command ? (w.before && w.after && changed.get(pairKey(w.before, w.after))) || null : new Set();
+      if (!theirs) {
+        names = null;
+        break;
+      }
+      for (const p of theirs) names.add(nameKey(p));
+    }
+    out.set(r, names);
+  }
+  return out;
 }
 
 /**

@@ -45,7 +45,7 @@ export const RUN_FIRST_MOST = 1000;
  */
 function rowsDigest(rows) {
   const digest = createHash("sha1");
-  for (const x of rows) digest.update(`${JSON.stringify([x.place, x.round, x.agent, x.before, x.after, x.base, x.command, x.commandAlone, x.shared, x.own])}\n`);
+  for (const x of rows) digest.update(`${JSON.stringify([x.place, x.round, x.agent, x.before, x.after, x.base, x.command, x.commandAlone, x.met, x.own])}\n`);
   return digest.digest("hex");
 }
 
@@ -183,8 +183,8 @@ export function runRoutes(a) {
         const withRounds = one || !!named || q.get("rounds") === "1";
         // The places only the run's chat works in, where what its commands changed is its own (GW-D57).
         const chain = page.run?.meta?.chain;
-        // Snapshot events do not change when a second writer records later. Recheck their
-        // saved claims before using either the memory or disk cache.
+        // A snapshot event stays as it was when another chat writes later: each round's credit and the writes that met it
+        // are read from the archive now, before either kept answer is.
         if (!one && chain && memory?.archive) {
           const keyOf = (row) => JSON.stringify([row.turn, row.round, row.agent, row.place, row.after]);
           const claims = new Map();
@@ -194,7 +194,7 @@ export function runRoutes(a) {
           for (const row of rows) {
             const claim = claims.get(keyOf(row));
             if (claim?.commandAlone) row.commandAlone = true;
-            if (claim?.shared) row.shared = claim.shared;
+            if (claim?.met) row.met = claim.met;
           }
         }
         const alone = !one && chain && memory?.placesAlone ? memory.placesAlone(String(chain), rows.map((x) => x.place)) : null;
