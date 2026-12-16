@@ -2,9 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { KNOBS, flatten, unflatten, validateLayer } from "../src/services/session-settings.js";
+import { KNOBS, resolveChainSettings, flatten, unflatten, validateLayer } from "../src/services/session-settings.js";
 import { promptChoice, warmPrefix } from "../src/app/agent/warm-prefix.js";
-import { promptEdit } from "../src/services/memory/prompt-settings.js";
+import { promptEdit, writePromptSettings } from "../src/services/memory/prompt-settings.js";
+import { Archive } from "../src/services/memory/archive.js";
 import { invalidAt, ticks, wireChat } from "./helpers/loop-wire.js";
 
 function choice(path, knob, root) {
@@ -51,6 +52,115 @@ test("the schema names every setting that can change the tools or standing instr
   };
   assert.deepEqual(Object.keys(KNOBS).filter(path => KNOBS[path].prompt).sort(), [...changed, ...Object.keys(conditional)].sort());
 }));
+
+function pendingSettings(t, fork = false) {
+  const archive = new Archive({ file: ":memory:" });
+  t.after(() => archive.close());
+  let chain = archive.chainForKey("settings", { client: "harness", model: "test" }).id;
+  const { turnId } = archive.beginTurn(chain, { userMessage: { role: "user", content: "start" } });
+  archive.finishTurn(turnId, { finalMessage: { role: "assistant", content: "ready" } });
+  const pin = () => archive.getChain(chain).meta?.loopPrefix;
+  const write = (flat, reset = false) => writePromptSettings(archive, {}, chain, unflatten(flat), reset);
+  const select = (standing, parallel = false) => {
+    const own = archive.chainSettings(chain);
+    const settings = resolveChainSettings(archive, {}, chain);
+    assert.ok(settings);
+    const { flat } = settings;
+    return warmPrefix({
+      archive, chain, prior: pin(), root: process.cwd(), model: "test", head: 0, destination: "test",
+      choice: promptChoice(own, flat), memory: [], connectors: [], names: {}, tell: false,
+      tools: flat["plugins.browser"] ? [{ name: "browser" }] : [],
+      system: /** @type {any} */ ({ standing, request: "", overlay: "", parallel, trailer: false }),
+    });
+  };
+  assert.ok(select("original").keep());
+  if (fork) {
+    const child = archive.forkChain(chain, { key: "fork", atTurn: 1 });
+    if ("error" in child) assert.fail(child.error);
+    chain = child.id;
+    assert.ok(pin());
+  }
+  return { write, pin, select, parallel: () => archive.mergeMeta(chain, { metaParallel: { head: 0, on: true } }) };
+}
+
+for (const fork of [false, true]) for (const two of [false, true])
+for (const when of ["before", "during", "after"]) for (const kind of ["change", "same", "back"])
+test("pending settings " + [when, kind, two ? "two" : "one", fork ? "fork" : "chat"].join(" "), t => {
+  const { write, pin, select } = pendingSettings(t, fork);
+  const edit = () => {
+    const browser = { "plugins.browser": kind === "same" };
+    assert.ok(write(browser));
+    if (two) assert.ok(write({ ...browser, "memory.tools": true }));
+    if (kind === "back") assert.ok(write({}));
+  };
+  const changed = kind === "change";
+  const accepted = request => {
+    assert.equal(request.event, changed ? "settings" : "");
+    assert.equal(request.held, !changed);
+    assert.equal(request.system, changed ? "new default" : "original");
+    assert.equal(request.tools.some(tool => tool.name === "browser"), !changed);
+    assert.ok(request.keep());
+    assert.equal(pin().written, undefined);
+  };
+  if (when === "before") edit();
+  const pending = select("new default");
+  if (when === "during") edit();
+  if (when === "before") accepted(pending);
+  else {
+    assert.ok(pending.held);
+    assert.equal(pending.event, "");
+    assert.ok(pending.keep());
+    if (when === "after") edit();
+    assert.ok(pin().written);
+    accepted(select("new default"));
+  }
+  assert.equal(select("new default").event, "");
+});
+
+test("pending settings clear a return on the unchanged prefix and leave other choices alone", t => {
+  const { write, select, pin } = pendingSettings(t);
+  assert.ok(write({ "plugins.browser": false }));
+  assert.ok(write({}));
+  assert.ok(pin().written);
+  assert.ok(select("original").keep());
+  assert.equal(pin().written, undefined);
+  assert.ok(write({ "model.maxTokens": 2048 }));
+  assert.equal(pin().written, undefined);
+});
+
+test("pending settings reject stale records for another selection or window", t => {
+  const { write, pin } = pendingSettings(t);
+  assert.ok(write({ "plugins.browser": true }));
+  assert.equal(promptEdit(pin(), promptChoice({ plugins: { browser: true } })), "");
+  assert.equal(promptEdit(pin(), promptChoice({ plugins: { browser: false } })), "settings");
+  assert.equal(promptEdit(pin(), promptChoice({ plugins: { browser: true }, model: { window: 100_000 } })), "settings");
+  assert.equal(promptEdit(pin(), promptChoice({ loop: { tools: { write: false } } }), () => null), "prefix missing");
+});
+
+test("pending settings preserve a real edit beside the fork's Parallelize reset", t => {
+  const { write, select } = pendingSettings(t, true);
+  assert.ok(write({ "plugins.browser": false }));
+  assert.ok(write({ "plugins.browser": false, "subagents.parallelize": true }, true));
+  assert.equal(select("changed", true).event, "settings");
+});
+
+test("pending settings take the current card's Parallelize choice from the accepted request", t => {
+  const { write, pin, parallel, select } = pendingSettings(t);
+  parallel();
+  assert.ok(write({ "plugins.browser": false }));
+  assert.ok(select("parallel", true).keep());
+  assert.ok(write({ "plugins.browser": false, "subagents.parallelize": true }));
+  const again = select("held", true);
+  assert.equal(again.event, "");
+  assert.ok(again.held);
+  assert.ok(again.keep());
+  assert.ok(write({ "plugins.browser": false }));
+  const unset = select("held", true);
+  assert.equal(unset.event, "");
+  assert.ok(unset.held);
+  assert.ok(unset.keep());
+  assert.equal(pin().written, undefined);
+});
 
 test("a missing accepted setting cannot prove that an edit left the request unchanged", () => {
   const choice = promptChoice({ loop: { tools: {} }, model: { window: 150000 } });
