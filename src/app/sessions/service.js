@@ -144,6 +144,13 @@ const QUEUE_KINDS = /** @type {readonly any[]} */ (Object.freeze(["report", "not
 /** Who handed a waiting result in: a team, a flow, another chat's letter, the fork that weighed a message aside, or a
  *  sub-agent's letter. */
 const QUEUE_VIA = /** @type {readonly any[]} */ (Object.freeze(["team", "flow", "chat", "steer", "agent"]));
+/**
+ * The rules a session's waiting messages are kept under (`saveSubagentQueue`): 2 since a chat never rests on an unread
+ * letter (the lead's of 12-16), every turn's end owing its chat a wake for each one left sealed. A queue kept with no
+ * stamp of them (0.9.93's) holds letters its turns listed, owing no wake under its rules: they are settled once as it is
+ * read (`loadSubagentQueue`), and wake nothing.
+ */
+const QUEUE_RULES = 2;
 /** The lines of what the page said a session keeps (pageSaid); the oldest go first. */
 const PAGE_LINES = 100;
 /** How often a turn waiting on a worktree's copy says its progress, at most (FO-D36). */
@@ -5719,8 +5726,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * is theirs to send again, and one they stopped is not tried again, nor does it give back a come-back's note or a
    * check-in, which their Stop drops. Not a command Filament answered, which carried none; nor a turn paused on a
    * question, which goes on with its answer; nor one the model's provider refused, whose words would be refused again.
-   * A turn the history keeps leaves no letter unread: each one still sealed owes the chat a wake, which carries it open
-   * (subagents.js `oweLetters`, the lead's of 12-16) — all but one a refused turn carried (`refused`).
+   * No end of a turn of the agent's — kept, refused, or failed before its model did any work — leaves a letter unread:
+   * each one still sealed owes the chat a wake, which carries it open (subagents.js `oweLetters`, the lead's of 12-16),
+   * save one a refused turn carried (`refused`) or one settled (`settled`). The wake is held as any is: by
+   * the person's Stop, an archived chat, a waiting question; after a failed end the waker's rule bounds its tries
+   * (wake.js `ended`: WAKE_AGAIN_MS, three, then none until a turn the history keeps).
    * Bookkeeping: what fails in it is logged, and never fails the turn.
    * @param {any} chain @param {LiveTurn} live @param {() => any[]} rowsOf  the turn's archived rows
    * @param {{ queued: readonly any[], opened: readonly any[], letters: readonly { n: number, wakes: boolean, fresh: boolean }[], exits: ReturnType<typeof tellShellExits> | null, halt: boolean, byItself: boolean, failed: boolean }} o
@@ -5732,10 +5742,16 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     try {
       const rows = rowsOf();
       const stands = endReadOf(chain.id);
+      const refused = rows.some((t) => refusedTurn(t));
       // A turn its provider refused keeps no message its model reads again: the letters its wake carried open are sealed
       // again, listed at the next turn's start, and wake nothing (`refused`) — the same words would be refused again.
-      if (stands && opened.length && rows.some((t) => refusedTurn(t))) subagents?.backQueued?.(chain.id, [], [], opened.map(({ wakes: _wakes, ...d }) => ({ ...d, fresh: true, refused: true })));
-      if (!stands || rows.some((t) => t.meta?.command || refusedTurn(t)) || pausedNow(stands)) return;
+      if (stands && opened.length && refused) subagents?.backQueued?.(chain.id, [], [], opened.map(({ wakes: _wakes, ...d }) => ({ ...d, fresh: true, refused: true })));
+      if (!stands || rows.some((t) => t.meta?.command) || pausedNow(stands)) return;
+      // The other letters still sealed owe the chat a wake all the same: it carries them open in a message of its own.
+      if (refused) {
+        subagents?.oweLetters?.(chain.id);
+        return void wakeEnded?.(chain.id, true);
+      }
       if (!rows.length && !failed && !live.cancel.signal.aborted) return;
       // The history is read as the next turn will read it. A turn Filament's stop cut keeps its running mark, and the
       // next start's history holds it as one the restart cut off, its message whole with what it carried: nothing goes
@@ -5753,7 +5769,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (halt) haltUntold(chain.id);
       const n = queued.length + opened.length + letters.length + (back?.items.length || 0);
       if (n || halt) log("info", `sessions: session ${chain.id}: its turn ${stopped ? "was stopped" : "failed"} before its model did any work; what its message carried (${n} item${n === 1 ? "" : "s"}${halt ? ", and the line on why its goal's drive halted" : ""}) waits untold again, for its next turn`);
-      if (byItself && !stopped) wakeEnded?.(chain.id, false);
+      // Each letter still sealed owes the chat a wake, as at any end; the waker tries it as it tries a turn of Filament's
+      // that failed — the person's failed turn counted with them —, and their Stop holds it for their next message.
+      subagents?.oweLetters?.(chain.id);
+      if (!stopped && (byItself || subagents?.lettersDue?.(chain.id))) wakeEnded?.(chain.id, false);
     } catch (/** @type {any} */ e) {
       log("warn", `sessions: session ${chain.id}: what its turn carried was not weighed at its end (${e?.message || e})`);
     }
@@ -6777,7 +6796,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * A waiting message's facts beside its words, as the registry gave them or the session kept them: its kind and what
    * that kind carries, the files it wrote, and its envelope where it came sealed — who sent it, and whether its chat is
    * still owed a wake (`wakes`), the words that wake says (`about`: a check's verdict, not another agent's report) or
-   * the telling of it (`fresh`). Its subject goes with its words, archived.
+   * the telling of it (`fresh`), and a letter that owes none (`refused`, `settled`). Its subject goes with its words,
+   * archived.
    * @param {any} d @returns {Omit<import("../agent/subagents.js").SavedDelivery, "text" | "subject">}
    */
   const queueFacts = (d) => ({
@@ -6799,12 +6819,14 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     ...(d.wakes ? { wakes: true } : {}),
     ...(WORD_ABOUTS.includes(d.about) ? { about: d.about } : {}),
     ...(d.fresh ? { fresh: true } : {}),
+    ...(d.refused ? { refused: true } : {}),
+    ...(d.settled ? { settled: true } : {}),
   });
 
   /**
    * The messages from the sub-agent machinery still waiting for the session's loop, kept across a restart: each text,
    * and a sealed one's subject, archived as a message of its own (encrypted at rest like any other when the archive
-   * is), the session keeping the list of them. An empty list clears it.
+   * is), the session keeping the list of them, and the rules it keeps them under (`QUEUE_RULES`). An empty list clears it.
    * @param {string} id @param {readonly import("../agent/subagents.js").SavedDelivery[]} list
    */
   function saveSubagentQueue(id, list) {
@@ -6812,12 +6834,14 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const a = archive();
     const hashOf = textsKept(a, `${chainId}\nqueue`, list.length > 0);
     const entries = list.map((d) => ({ hash: hashOf(String(d.text || "")), ...(d.subject ? { subjectHash: hashOf(String(d.subject)) } : {}), ...queueFacts(d) }));
-    a.mergeMeta(chainId, { subagentQueue: entries.length ? entries : undefined });
+    a.mergeMeta(chainId, { subagentQueue: entries.length ? entries : undefined, subagentQueueRules: QUEUE_RULES });
   }
 
   /**
    * What `saveSubagentQueue` kept, texts restored; an entry whose message is gone (or was cut at the archive's size
-   * cap) is left out.
+   * cap) is left out. A queue kept with no stamp of these rules (`QUEUE_RULES`) is read once as they would have kept
+   * it: each letter it left sealed owing no wake — one a turn of its listed, maybe days ago — is settled, never woken
+   * for, and the queue is kept so at once, so a later read changes nothing (the lead's of 12-16).
    * @param {string} id @returns {import("../agent/subagents.js").SavedDelivery[]}
    */
   function loadSubagentQueue(id) {
@@ -6827,9 +6851,18 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const m = hash ? a.getMessage(String(hash))?.message : null;
       return Array.isArray(m?.content) ? String(m.content.find((/** @type {any} */ b) => b?.type === "text")?.text || "") : "";
     };
+    const kept = Array.isArray(chain.meta?.subagentQueue) ? chain.meta.subagentQueue : [];
+    const older = kept.length > 0 && chain.meta?.subagentQueueRules !== QUEUE_RULES;
+    const settles = (/** @type {any} */ e) => Number.isInteger(e?.envelope) && e.envelope > 0 && isLetter(e) && !e.wakes;
+    const entries = older ? kept.map((/** @type {any} */ e) => (settles(e) ? { ...e, settled: true } : e)) : kept;
+    if (older) {
+      a.mergeMeta(chain.id, { subagentQueue: entries, subagentQueueRules: QUEUE_RULES });
+      const settled = entries.filter((/** @type {any} */ e) => e.settled).length;
+      if (settled) log("info", `sessions: session ${chain.id}: ${settled} letter${settled === 1 ? "" : "s"} its queue held sealed and owing no wake under the rules it was kept by ${settled === 1 ? "is" : "are"} settled: listed until the agent opens ${settled === 1 ? "it" : "them"}, never woken for`);
+    }
     /** @type {import("../agent/subagents.js").SavedDelivery[]} */
     const out = [];
-    for (const e of Array.isArray(chain.meta?.subagentQueue) ? chain.meta.subagentQueue : []) {
+    for (const e of entries) {
       const text = textOf(e?.hash);
       const subject = textOf(e?.subjectHash);
       if (text) out.push({ text, ...(subject ? { subject } : {}), ...queueFacts(e) });
