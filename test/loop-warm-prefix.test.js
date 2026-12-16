@@ -7,6 +7,63 @@ import { fileURLToPath } from "node:url";
 import { promptChoice } from "../src/app/agent/warm-prefix.js";
 import { wireChat, invalidAt, text, use, signed, reply, ticks } from "./helpers/loop-wire.js";
 
+for (const kind of ["ask", "permission"]) for (const active of [false, true])
+test("the resumed reader follows an explicit " + (active ? "unset" : "selection") + " at a " + kind + " pause", () => wireChat({
+  strict: true, settings: { loop: { permissions: "edit", ...(active && { readerModel: "brain-reader" }) } },
+  answer: (body, n) => signed(body, n !== 1 ? text() : kind === "ask"
+    ? use("ask", "ask", { question: "Proceed?" }) : use("permission", "bash", { command: 'node -e "console.log(42)"' })),
+}, async chat => {
+  const offered = body => body.tools.some(t => t.name === "delegate_read");
+  assert.equal(offered(await chat.send("start")), active);
+  assert.equal(chat.archive.getChain(chat.id).meta.paused?.kind, kind);
+  const edit = active ? { unset: ["loop.readerModel"] } : { patch: { loop: { readerModel: "brain-reader" } } };
+  assert.equal((await chat.app.api(chat.api + "/settings", { method: "PATCH", body: edit })).status, 200);
+  if (kind === "ask") await chat.restart();
+  const resumed = await chat.send("no", { sendAsIs: true });
+  const next = await chat.send("continue");
+  assert.deepEqual([offered(resumed), offered(next)], [!active, !active]);
+  assert.deepEqual(chat.app.app.usage.records.flatMap(r => (r.promptRewrites || []).map(w => w.event)), ["settings"]);
+}));
+
+test("a chat can reselect the held reader while paused with another default", async () => {
+  let reader = "brain-first";
+  await wireChat({
+    strict: true,
+    configure: cfg => { cfg.agentLoop.readerModel = reader; },
+    answer: (body, n) => signed(body, n === 1 ? text() : use("ask" + n, "ask", { question: "Proceed?" })),
+  }, async chat => {
+    await chat.send("first");
+    const pinned = chat.archive.getChain(chat.id).meta.loopPrefix;
+    reader = "brain-second";
+    await chat.restart();
+    await chat.send("ask");
+    assert.equal(chat.archive.getChain(chat.id).meta.paused?.readerModel, reader);
+    assert.equal(chat.archive.getChain(chat.id).meta.loopPrefix.values["loop.readerModel"], pinned.values["loop.readerModel"]);
+    const edit = { patch: { loop: { readerModel: "brain-first" } } };
+    assert.equal((await chat.app.api(chat.api + "/settings", { method: "PATCH", body: edit })).status, 200);
+    await chat.send("yes");
+    assert.equal(chat.archive.getChain(chat.id).meta.paused?.readerModel, "brain-first");
+  });
+});
+
+test("a reader default changed during a pause does not release held tools", async () => {
+  let enabled = false;
+  await wireChat({
+    strict: true,
+    configure: cfg => { if (enabled) cfg.agentLoop.readerModel = "brain-reader"; },
+    answer: (body, n) => signed(body, n === 1 ? use("ask", "ask", { question: "Continue?" }) : text()),
+  }, async chat => {
+    const first = await chat.send("ask");
+    assert.ok(!first.tools.some(t => t.name === "delegate_read"));
+    enabled = true;
+    await chat.restart();
+    const resumed = await chat.send("yes");
+    assert.deepEqual(resumed.tools, first.tools);
+    assert.doesNotMatch(JSON.stringify(resumed.messages), /current tools and permissions|delegate_read/);
+    assert.deepEqual((await chat.send("continue")).tools, first.tools);
+  });
+});
+
 test("a Reviewer edit between turns leaves the warm tool list alone and tells the model once", () => wireChat({}, async chat => {
   const change = async may => {
     const set = await chat.app.api("/api/agents/reviewer", { method: "PUT", body: { may } });

@@ -716,8 +716,11 @@ export function createAgentLoopTurn(deps) {
     ])];
     const graphChain = !host && !wordsOnly && deps.graphs && composed && chain && archive?.getChain ? chain : null;
     const web = webDoc ? { fetch: webDoc.fetch === true, search: webDoc.search === true } : null;
-    const reader = off.includes("delegate_read") ? "" : resume ? resume.paused.readerModel : String(al.readerModel || "").trim();
-    const problem = reader && !resume ? parseAgentModel(reader)
+    // Hold the parked reader across default changes, but respect a chat edit made while the turn waited.
+    const pin = resume && chain && composed ? archive?.metaOf?.(chain, ["loopPrefix"])?.loopPrefix : null;
+    const parked = resume && !pin?.written?.edits?.["loop.readerModel"];
+    const reader = off.includes("delegate_read") ? "" : parked ? resume.paused.readerModel : String(al.readerModel || "").trim();
+    const problem = reader && !parked ? parseAgentModel(reader)
       ? { why: "it is the agent loop itself" } : plainModelProblem(cfg, reader, destination) : null;
     const readerModel = problem ? "" : reader;
     const tools = (extra = {}) => wordsOnly ? Object.freeze([]) : loopToolArgs({
