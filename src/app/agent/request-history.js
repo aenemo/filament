@@ -567,10 +567,10 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
             from = Math.min(from, at);
           }
         }
-        // A fork can have more history than its inherited request covers.
+        // The answer starts at the accepted request's length. Only later messages lack a verified request.
         if (!firstAccepted && previous?.wire === "anthropic" && scope && Number.isFinite(turnUser) && from > 0) {
           for (let i = 0; i < Math.min(turnUser, from); i++) {
-            if ((draft.messages[i]?.content?.some?.(boundThought) || (previous.inherited && hiddenThinking?.has(i))) && pastEffort(expanded(i), previous.effortAfter) >= previous.messages.length) {
+            if ((draft.messages[i]?.content?.some?.(boundThought) || (previous.inherited && hiddenThinking?.has(i))) && pastEffort(expanded(i), previous.effortAfter) > previous.messages.length) {
               from = i;
               event = previous.inherited ? "fork" : "history missing";
               break;
@@ -631,7 +631,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         if (row.event === "unexplained") row.changed = unknown ?? "messages." + pending.sentIndex(row.from);
         row.changed ??= ["archive gap", "archive restored", "media", "cleared", "rounds"].includes(row.event)
           ? "messages." + pending.sentIndex(row.from) : pending.changes.find(c => c.event === row.event)?.at;
-        if (row.event === "fork") row.changed ??= "messages." + pending.sentIndex(row.from);
+        if (row.event === "fork" || (row.event === "history missing" && row.removed)) row.changed ??= "messages." + pending.sentIndex(row.from);
       }
       foldedFrom = Infinity;
       rewriteFrom = Infinity;

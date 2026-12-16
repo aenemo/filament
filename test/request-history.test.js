@@ -34,6 +34,27 @@ test("an appended note changes an earlier message even when all its original blo
 
 const hasThinking = m => Array.isArray(m.content) && m.content.some(b => b.type === "thinking");
 
+for (const inherited of [true, false]) test("reasoning beyond the accepted answer has an address" + (inherited ? " on a fork" : ""), () => {
+  let saved;
+  const archive = { lastPrompt: () => saved, keepPrompt: (_chain, _window, p) => { saved = { ...p, inherited }; } };
+  const history = () => requestHistory({ archive, chain: "test", parent: {}, scope: { head: 0, keep: true } });
+  const first = sample();
+  first.messages.splice(1);
+  send(history(), "one", first);
+  const draft = sample();
+  draft.messages.push(...sample().messages.slice(1));
+  const next = history();
+  const inspect = next.sending(draft, 4);
+  assert.ok(inspect.prepare && inspect.protect);
+  const prepared = inspect.prepare(draft, "local", "test", false);
+  const sent = inspect.protect(prepared, JSON.stringify(prepared));
+  assert.deepEqual(sent.messages.map(hasThinking), [false, true, false, false, false]);
+  assert.equal(inspect.cacheBefore, 3);
+  const rec = { id: "two", upstream: "local", upstreamModel: "test" };
+  inspect(rec, sent, "anthropic", JSON.stringify(sent));
+  assert.deepEqual(next.accepted("two"), [{ event: inherited ? "fork" : "history missing", removed: 1, from: 3, changed: "messages.3" }]);
+});
+
 test("the last send check protects signed reasoning even when no event predicted the change", () => {
   for (const edit of ["tools", "system", "messages"]) {
     const watch = requestHistory({ parent: {} });

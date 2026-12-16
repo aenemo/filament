@@ -11,6 +11,56 @@ import { requestHistory } from "../src/app/agent/request-history.js";
 const thoughts = body => body.messages.flatMap((m, i) => m.content?.some?.(b => b.type === "thinking") ? [i] : []);
 const rewrites = chat => chat.app.app.usage.records.flatMap(r => r.promptRewrites || []);
 
+for (const edge of ["tool-start", "tool-end", "failure"]) for (const effort of [false, true])
+test("the last accepted request covers its answer after " + edge + (effort ? " with in-place effort" : ""), () => wireChat({
+  strict: true, model: effort ? "claude-fable-5-2" : "brain-model",
+  answer(body, n) {
+    if (n === 2) return signed(body, use("read1"));
+    if (edge === "failure" && n === 3)
+      return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not continue" } } };
+    return signed(body, text());
+  },
+}, async chat => {
+  const patch = level => effort ? { settingsPatch: { model: { effort: level } }, sendAsIs: true } : {};
+  await chat.send("first", patch("low"));
+  const { events, runs } = chat.app.app;
+  let stopped = false;
+  const off = events.subscribe("*", (e, { topic }) => {
+    if (edge !== "failure" && e.type === edge && e.id === "read1" && topic.startsWith("run:"))
+      stopped = runs.steer(topic.slice(4), { kind: "stop" }).ok;
+  });
+  try {
+    const r = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: "read", ...patch("high") } });
+    assert.equal(r.status, edge === "failure" ? 502 : 200);
+    assert.equal(stopped, edge !== "failure");
+  } finally { off(); }
+  const before = chat.rounds[1];
+  const at = before.messages.length;
+  assert.equal(before.messages.filter(m => m.role === "system").length, Number(effort));
+  assert.equal(chat.archive.lastPrompt(chat.id, "harness").messages.length, at);
+  const ids = [chat.id];
+  const fork = await chat.app.api(chat.api + "/fork", { method: "POST", body: { atTurn: 2 } });
+  if (edge === "failure") {
+    assert.equal(fork.status, 409);
+    assert.match((await fork.json()).error, /fork at a finished turn/);
+    if (effort) await chat.restart();
+  } else {
+    assert.equal(fork.status, 200, await fork.clone().text());
+    ids.push((await fork.json()).chainId);
+  }
+  for (const id of ids) {
+    if (id !== chat.id) await chat.restart();
+    const start = chat.rounds.length;
+    const r = await chat.app.api("/api/sessions/" + id + "/turns", { method: "POST", body: { stream: false, content: "continue", ...patch("medium") } });
+    assert.equal(r.status, 200, await r.clone().text());
+    const sent = chat.rounds[start];
+    assert.ok(sent.messages[at].content.some(b => b.type === "tool_use" && b.id === "read1"));
+    assert.ok(thoughts(sent).includes(at), "the tool call's reasoning survives");
+    assert.equal(invalidAt(sent), -1);
+    assert.equal(rewrites(chat).length, 0);
+  }
+}));
+
 for (const restart of [false, true]) for (const change of [false, true])
 test("a continued worker checks its own previous request" + (change ? " after the instructions change" : "") + (restart ? " across restart" : ""), () => wireChat({
   strict: true,
