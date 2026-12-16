@@ -87,6 +87,8 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
     strict: true,
     settings: { model: { name: model, thinking: { keepInHistory: true } }, instructions: { files: ["AGENTS.md"], userFiles: [] } },
     configure: cfg => {
+      cfg.routes = [{ match: "*", upstream: "m", upstreamModel: "{model}", enabled: true }];
+      if (seed % 2) cfg.routes.unshift({ match: model, upstream: "m", upstreamModel: model, enabled: true });
       cfg.memory.autopilot.tools = memory;
       cfg.sessions = { ...cfg.sessions, defaults: { memory: { briefing: globalBriefing }, plugins: { mcp: [...(mcp ? [server] : []), ...extras] } } };
     },
@@ -132,6 +134,7 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
       const records = usage.records.slice(start);
       const missing = records.flatMap(r => r.promptRewrites || []).filter(r => r.event === "unexplained" || r.event === "history missing");
       assert.deepEqual(missing, []);
+      assert.ok(!records.some(r => r.promptRewrites?.some(w => w.event === "destination")), "the walk stays on one provider and model");
       const attempts = records.filter(r => r.agentOf || r.forkFor);
       assert.equal(attempts.length, chat.rounds.length - n, "one usage record for each request");
       attempts.forEach((r, i) => verify(chat.rounds[n + i], r, usage.byId.get(r.agentOf || r.forkFor), history));

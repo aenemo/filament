@@ -235,8 +235,8 @@ export function capsAt(cfg, up, sent, rules = mergeRules(cfg?.rules, up?.rules))
 export function placeOfName(cfg, name) {
   const n = String(name || "");
   if (!n || !cfg) return null;
-  const parsed = listedParse(cfg, n) || parseModelSuffix(n, cfg.rules);
-  const route = findRoute(cfg, parsed.base) || findRoute(cfg, n);
+  const parsed = readModelName(cfg, n);
+  const route = routeForName(cfg, n, parsed);
   if (!route) return null;
   const up = findUpstream(cfg, route.upstream);
   const sent = renderUpstreamModel(route.upstreamModel, parsed.base, route.captures || []) || parsed.base;
@@ -301,6 +301,11 @@ export function flexParse(cfg, parsed) {
  */
 export const readModelName = (cfg, name) => flexParse(cfg, listedParse(cfg, name) || parseModelSuffix(name, cfg?.rules));
 
+/** @param {any} cfg @param {string} name @param {{base: string}} [parsed] */
+export function routeForName(cfg, name, parsed = readModelName(cfg, name)) {
+  return findRoute(cfg, parsed.base) || findRoute(cfg, name);
+}
+
 /**
  * The level a request named `name` asks with no level of its own in its body, as Filament's own loop sends each: its
  * effort suffix, else the default its route's rules say, in the rules' order (core/shaping.js `askedEffort`); null for
@@ -310,7 +315,7 @@ export const readModelName = (cfg, name) => flexParse(cfg, listedParse(cfg, name
  */
 export function levelOfName(cfg, name) {
   const read = readModelName(cfg, name);
-  const route = findRoute(cfg, read.base) || findRoute(cfg, String(name || ""));
+  const route = routeForName(cfg, name, read);
   const up = route ? findUpstream(cfg, route.upstream) : null;
   return askedEffort({ requested: read, rules: mergeRules(cfg?.rules, up?.rules, route?.rules) }).level;
 }

@@ -44,10 +44,9 @@ import { staleNote } from "./stale.js";
 import { putSaidBack } from "./turn-said.js";
 import { readSaid } from "./openings.js";
 import { runWebHand, isWebTool } from "../../adapters/tools/web-hands.js";
-import { callRoom, contextWindowForModel, findRoute, findUpstream, outputCeiling } from "../../core/routing.js";
+import { callRoom, contextWindowForModel, findUpstream, outputCeiling } from "../../core/routing.js";
 import { sessionWindowFor } from "../../core/model-families.js";
-import { levelOfName, modelCapsFor, readModelName, routeWires } from "../../core/model-caps.js";
-import { parseModelSuffix } from "../../core/shaping.js";
+import { levelOfName, modelCapsFor, placeOfName, readModelName, routeForName, routeWires } from "../../core/model-caps.js";
 import { carriesReply, countedHistory, estimateTokens, estimateBodyTokens, fittedMaxTokens, lowerOutputTo, messageDigest, THINKING_MIN } from "../../core/tokens.js";
 import { MediaResult } from "../../core/media.js";
 import { readerNames } from "../../core/space.js";
@@ -1524,7 +1523,7 @@ export function createAgentLoopTurn(deps) {
       if (host || forked || !lastEndedOn) return undefined;
       const was = parseAgentModel(lastEndedOn)?.model || lastEndedOn;
       const read = readModelName(cfg, was);
-      if (read.base !== readModelName(cfg, model).base || (findRoute(cfg, was)?.upstream ?? null) !== (findRoute(cfg, model)?.upstream ?? null)) return undefined;
+      if (read.base !== readModelName(cfg, model).base || (routeForName(cfg, was, read)?.upstream ?? null) !== (routeForName(cfg, model)?.upstream ?? null)) return undefined;
       return levelOfName(cfg, was);
     })();
     if (promptSaid) {
@@ -1647,11 +1646,11 @@ export function createAgentLoopTurn(deps) {
     let composedChoice = memState?.sit?.promptChoice;
     const selectPrefix = (system, name, settings, tell = false, prior = chainMeta.loopPrefix, head = compactionHead, choice = composedChoice) => {
       if (!native) return null;
-      const route = findRoute(settings, name);
+      const place = placeOfName(settings, name);
       return warmPrefix({
         archive: archiveOf, chain: instrChain, choice, prior, root, model: readModelName(settings, name).base, tell,
         head, system, tools, memory: memoryNow, names: mcpNames, connectors: mcpTools, remoteAccess, notice: openings?.notice,
-        destination: [route?.upstream, route?.upstreamModel, routeWires(settings, name), wordsOnly],
+        destination: [place?.route.upstream, place?.sent, routeWires(settings, name), wordsOnly],
       });
     };
     let prefix = selectPrefix(sys, model, cfg, keepsSaid);
@@ -1809,7 +1808,7 @@ export function createAgentLoopTurn(deps) {
     // A pause may have crossed a compaction or a switch while the question waited.
     const pausedOn = resume?.paused.model || "";
     const pausedThrough = resume?.paused.upstream ?? null;
-    const goesThrough = findRoute(cfg, model)?.upstream ?? null;
+    const goesThrough = routeForName(cfg, model)?.upstream ?? null;
     const sameBase = !!pausedOn && sameRouteModel(cfg, pausedOn, model);
     if (resume && pausedOn && !(sameBase && pausedThrough === goesThrough)) {
       const convo = resume.paused.convo.slice();
@@ -3443,7 +3442,7 @@ export function createAgentLoopTurn(deps) {
       // The model its replies were written on and the provider they came from: a resume on another one leaves their
       // thinking out.
       out.pause.model = sentProfile().model;
-      out.pause.upstream = findRoute(config(), sentProfile().model)?.upstream ?? null;
+      out.pause.upstream = routeForName(config(), out.pause.model)?.upstream ?? null;
     }
     if (out.pause && !host) parks.park(pendKey, out.pause, turnSoFar, rec.id, knowsPictures ? heardPictures : [], knowsPictures, knowsPictures ? openedWith : null);
     if (sessionChain && archiveOf?.mergeMeta && !host) {
@@ -3653,8 +3652,7 @@ const hand = (name, input, root, o = {}) => /** @type {any} */ (runHand)(name, i
  * @returns {{ status: number, why: string } | null}
  */
 export function plainModelProblem(cfg, name, destination) {
-  const base = parseModelSuffix(name, cfg.rules).base;
-  const route = findRoute(cfg, base) || findRoute(cfg, name);
+  const route = routeForName(cfg, name);
   if (!route) return { status: 404, why: `no route matches model "${name}". Add one on the Routes page.` };
   const upstreams = [route.upstream, ...(Array.isArray(route.fallbacks) ? route.fallbacks.map((f) => (typeof f === "string" ? f : f?.upstream)) : [])].filter(Boolean);
   for (const id of upstreams)

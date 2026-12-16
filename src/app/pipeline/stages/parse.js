@@ -2,12 +2,11 @@
 // The request is read and checked: the inbound key, a JSON body with a model name, a route for that name
 // (`agent/<model>` resolves to the agent loop, for Filament's own requests). Anything missing is
 // answered here, in the client's format, and the request goes no further.
-import { findRoute } from "../../../core/routing.js";
 import { namesAgentUpstream, namesMachineUpstream } from "../../../core/schema.js";
 import { keptStateNamed } from "../../../core/provider-state.js";
 import { forAnotherMachine, modelsLentTo } from "../../../services/devices.js";
 import { MODEL_MARKS } from "../../acp-turn.js";
-import { readModelName } from "../../../core/model-caps.js";
+import { readModelName, routeForName } from "../../../core/model-caps.js";
 import { lowerHeaders } from "../../../core/headers.js";
 import { ADDS_HEADER } from "../../../core/conversation.js";
 import { admitHeaders } from "../../../services/house.js";
@@ -121,7 +120,7 @@ export async function parseAndAuthenticate(ctx, { config, checkInboundAuth, read
   // The loop runs the name as sent, suffixes and all: the session's effort and fast mode ride it (`-high-fast`), and
   // every tick's own parse turns them into the request's effort and speed — the base alone would drop both.
   if (!ctx.agent && !ctx.house && pre?.api === "session" && harnessRunsLoop(cfg, body.model, ctx.requested.base)) ctx.agent = parseAgentModel(`agent/${body.model}`);
-  ctx.route = ctx.agent ? agentRoute(ctx.agent) : findRoute(cfg, ctx.requested.base) || findRoute(cfg, body.model);
+  ctx.route = ctx.agent ? agentRoute(ctx.agent) : routeForName(cfg, body.model, ctx.requested);
   if (!ctx.route) {
     sendJson(
       res,
