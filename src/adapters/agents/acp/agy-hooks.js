@@ -28,6 +28,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { fileURLToPath } from "node:url";
 import { hookTimeoutS } from "../turn-bridge.js";
 import { AGY_UNASKED } from "./agy-hook-relay.js";
+import { RUNTIME } from "../../../core/runtime.js";
 
 /** The relay agy's hook runs (agy-hook-relay.js), on the program Filament runs on as Node. */
 export const AGY_HOOK_RELAY = fileURLToPath(new URL("./agy-hook-relay.js", import.meta.url));
@@ -67,7 +68,7 @@ const shQuoted = (p) => `'${p.replace(/'/g, `'\\''`)}'`;
  * @param {{ address: string, execPath?: string, electron?: boolean, platform?: NodeJS.Platform, relay?: string }} o
  * @returns {{ files: Record<string, string>, launcher: string | null } | { why: string }}
  */
-export function agyHookFiles(folder, { address, execPath = process.execPath, electron = !!process.versions.electron, platform = process.platform, relay = AGY_HOOK_RELAY }) {
+export function agyHookFiles(folder, { address, execPath = RUNTIME.execPath, electron = RUNTIME.electron, platform = process.platform, relay = AGY_HOOK_RELAY }) {
   const win = platform === "win32";
   const launcher = win ? null : join(folder, ".agents", "filament-hook.sh");
   const addressFile = addressFileOf(folder);

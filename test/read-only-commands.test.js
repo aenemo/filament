@@ -781,6 +781,17 @@ describe("readOnlyCommand (HarnessV3-Launch LD-D11)", () => {
     no(`node ${script} status`, /^of node, only/, { root: repo });
   });
 
+  // (fails before: yes — whether Filament runs in the app was read off the process, so no test could set it)
+  test("in the app, the command line beside its program is Filament's own; on Node, that path is no program known to read", () => {
+    const app = join(base, "app");
+    mkdirSync(join(app, "bin"), { recursive: true });
+    writeFileSync(join(app, "Filament.exe"), "");
+    writeFileSync(join(app, "bin", "filament"), "");
+    const shim = join(app, "bin", "filament").replaceAll("\\", "/");
+    yes(`"${shim}" status`, { runtime: { electron: true, execPath: join(app, "Filament.exe") } });
+    no(`"${shim}" status`, /is not one of the programs known to only read/, { runtime: { electron: false, execPath: join(app, "Filament.exe") } });
+  });
+
   // (fails before: yes — the same: and a program not found at all ran, bash saying so — a version query must be found)
   test("a toolchain is found on the PATH, a file Filament can read, before any folder the agent could write to — never a Windows app alias", () => {
     const SEP = WIN ? ";" : ":";

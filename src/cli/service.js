@@ -24,6 +24,7 @@ import { TASKKILL_MS } from "../adapters/tools/kill-tree.js";
 import { endTrees } from "../adapters/tools/proc-tree.js";
 import { ownerHeaders } from "../services/owner.js";
 import { pause } from "./flows.js";
+import { RUNTIME } from "../core/runtime.js";
 import { STOP_WAIT_MS } from "../core/stop-limits.js";
 import { AGAIN_MS, CONTROL, SUPERVISOR as TASK_SUPERVISOR, TASK, argWord, askStop, fitFor, logTail, readTaskXml, runRunner, runnerAt, runnerOf, serviceFiles, taskOf, taskXml, unaskStop, writeTaskXml } from "./service-task.js";
 
@@ -173,7 +174,7 @@ async function systemctl(args, signal) {
 async function manager(r) {
   if (r.flags.machine || r.flags.url) throw new CliError("service runs on the machine Filament runs on: run it there (ssh <machine> filament service …)", EXIT.usage);
   if (platform() !== "linux") throw new CliError("systemd runs Filament on a Linux server: here, run `filament start` under a supervisor of your own.", EXIT.failed);
-  if (process.versions.electron) throw new CliError("The Filament app runs Filament on this computer, and starts it again itself: a systemd service runs Filament for servers, which install.sh installs.", EXIT.failed);
+  if (r.runtime.electron) throw new CliError("The Filament app runs Filament on this computer, and starts it again itself: a systemd service runs Filament for servers, which install.sh installs.", EXIT.failed);
   if (!onPath("systemctl")) throw new CliError("There is no systemctl here, so no systemd to run Filament: run `filament start` under a supervisor of your own (a container's restart policy, tmux).", EXIT.failed);
   const env = await runTool("systemctl", ["--user", "show-environment"], r.signal);
   if (env.code !== 0)
@@ -191,7 +192,7 @@ async function manager(r) {
  */
 function scheduler(r) {
   if (r.flags.machine || r.flags.url) throw new CliError("service runs on the machine Filament runs on: run it there (ssh <machine> filament service …)", EXIT.usage);
-  if (process.versions.electron) throw new CliError("The Filament app runs Filament on this computer, and starts it at logon (Start at logon, in its tray's menu): a service runs Filament for Windows hosts, which install.ps1 installs.", EXIT.failed);
+  if (r.runtime.electron) throw new CliError("The Filament app runs Filament on this computer, and starts it at logon (Start at logon, in its tray's menu): a service runs Filament for Windows hosts, which install.ps1 installs.", EXIT.failed);
   if (!onPath("schtasks.exe")) throw new CliError("There is no schtasks.exe here (Windows' own, in System32) to register Filament's task with.", EXIT.failed);
 }
 
@@ -215,7 +216,7 @@ async function taskNow(signal) {
  */
 function launchdHere(r) {
   if (r.flags.machine || r.flags.url) throw new CliError("service runs on the machine Filament runs on: run it there (ssh <machine> filament service …)", EXIT.usage);
-  if (process.versions.electron) throw new CliError("The Filament app runs Filament on this Mac, and starts it at logon (Start at logon, in its tray's menu): a service runs Filament for servers, which install.sh installs.", EXIT.failed);
+  if (r.runtime.electron) throw new CliError("The Filament app runs Filament on this Mac, and starts it at logon (Start at logon, in its tray's menu): a service runs Filament for servers, which install.sh installs.", EXIT.failed);
   if (!onPath("launchctl")) throw new CliError("There is no launchctl here (macOS's own, in /bin) to load Filament's LaunchAgent with.", EXIT.failed);
 }
 
@@ -401,11 +402,11 @@ export const unitFile = (env) => join(env.XDG_CONFIG_HOME && isAbsolute(env.XDG_
  * bin/filament.js (a checkout: its code as it stands). On a Windows host the task runs Node itself, the build's
  * node\node.exe with its bin\filament.js (install.ps1's, by `current`), never filament.cmd: no console is opened for it.
  * `moved`: current may point at another server build of its versions — an update's, which the task's runner starts
- * next.
- * @param {string} [root]  Filament's own folder @param {{ moved?: boolean }} [o]
+ * next. `runtime`: the one this Filament runs on, whose Node runs a checkout.
+ * @param {string} [root]  Filament's own folder @param {{ moved?: boolean, runtime?: import("../core/runtime.js").Runtime }} [o]
  * @returns {{ argv: string[], nodeBin: string, words: string }}
  */
-export function launcherOf(root = ROOT, { moved = false } = {}) {
+export function launcherOf(root = ROOT, { moved = false, runtime = RUNTIME } = {}) {
   const win = onWindows();
   /** The build's command line in the folder `at`: its launcher, or on Windows its Node and filament.js. @param {string} at */
   const argvAt = (at) => (win ? [join(at, "node", "node.exe"), join(at, "bin", "filament.js")] : [join(at, "bin", "filament")]);
@@ -425,10 +426,11 @@ export function launcherOf(root = ROOT, { moved = false } = {}) {
       return { argv: argvAt(current), nodeBin: nodeBinAt(current), words: `the installed Filament, by its stable path (${current}): an update points it at the new version, which starts at the next restart` };
     return { argv: argvAt(root), nodeBin: nodeBinAt(root), words: `this Filament's launcher, where it is (${own}): ${win ? "install.ps1" : "install.sh"} did not install it, so an update does not reach it` };
   }
+  const node = runtime.execPath;
   return {
-    argv: [process.execPath, join(root, "bin", "filament.js")],
-    nodeBin: dirname(process.execPath),
-    words: isCheckout(root) ? `this checkout, with this Node (${process.execPath}): its code as it stands — git pull, then filament restart, updates it` : `this Filament, with this Node (${process.execPath})`,
+    argv: [node, join(root, "bin", "filament.js")],
+    nodeBin: dirname(node),
+    words: isCheckout(root) ? `this checkout, with this Node (${node}): its code as it stands — git pull, then filament restart, updates it` : `this Filament, with this Node (${node})`,
   };
 }
 
@@ -1001,22 +1003,22 @@ export async function underSystemd(r, client, verb, version, between) {
  * has it enabled (Windows' task, a Mac's LaunchAgent, where those run it); null elsewhere — the app's command line, no
  * systemctl or no manager, no unit, another data folder's, or one disabled (an install whose Filament did not come up
  * leaves it so).
- * @param {string} dataDir @param {AbortSignal} [signal]
+ * @param {string} dataDir @param {AbortSignal} [signal] @param {import("../core/runtime.js").Runtime} [runtime]
  */
-async function unitFor(dataDir, signal) {
+async function unitFor(dataDir, signal, runtime = RUNTIME) {
   if (onWindows()) {
-    if (process.versions.electron || !onPath("schtasks.exe")) return null;
+    if (runtime.electron || !onPath("schtasks.exe")) return null;
     const task = await taskNow(signal);
     return task?.enabled && task.dataDir && pathKey(task.dataDir) === pathKey(dataDir) ? { file: TASK, dataDir: task.dataDir } : null;
   }
   if (onMac()) {
-    if (process.versions.electron || !onPath("launchctl")) return null;
+    if (runtime.electron || !onPath("launchctl")) return null;
     const file = agentFile();
     const dir = plistDataDir(textOf(file));
     if (!dir || pathKey(dir) !== pathKey(dataDir)) return null;
     return (await disabledIn(await domainOf(signal), signal)) ? null : { file, dataDir: dir };
   }
-  if (platform() !== "linux" || process.versions.electron || !onPath("systemctl")) return null;
+  if (platform() !== "linux" || runtime.electron || !onPath("systemctl")) return null;
   const env = await runTool("systemctl", ["--user", "show-environment"], signal);
   if (env.code !== 0) return null;
   const file = unitFile(varsOf(env.out));
@@ -1030,11 +1032,11 @@ async function unitFor(dataDir, signal) {
  * `systemctl --user start filament`, and its answer waited for — so the one that runs is the one systemd runs, its
  * restart after a crash and its stop with it, never one by hand beside it. → false where no such unit is here: the
  * caller starts Filament its own way.
- * @param {Pick<import("./commands.js").Run, "dataDir" | "flags" | "out" | "signal">} r
+ * @param {Pick<import("./commands.js").Run, "dataDir" | "flags" | "out" | "signal"> & { runtime?: import("../core/runtime.js").Runtime }} r
  * @returns {Promise<boolean>}
  */
 export async function startUnit(r) {
-  const unit = await unitFor(resolve(r.dataDir), r.signal);
+  const unit = await unitFor(resolve(r.dataDir), r.signal, r.runtime);
   if (!unit) return false;
   for (const l of await act("start", unit.dataDir, r.signal)) r.out(l);
   const up = await upOf(r, unit.dataDir);
@@ -1106,7 +1108,7 @@ async function install(r) {
   const port = portOf(r);
   const dataDir = resolve(r.dataDir);
   const file = unitFile(env);
-  const launcher = launcherOf(ROOT);
+  const launcher = launcherOf(ROOT, { runtime: r.runtime });
   const text = unitText({ ...launcher, dataDir, port, env });
   const was = existsSync(file) ? readFileSync(file, "utf8") : null;
   const running = await clearWay(r, dataDir, port);
@@ -1260,7 +1262,7 @@ async function installTask(r) {
   const there = await taskNow(r.signal);
   if (there?.dataDir && pathKey(there.dataDir) !== pathKey(dataDir))
     throw new CliError(`Filament's task runs the data folder ${there.dataDir}: one task runs one data folder on a machine — filament service uninstall --data-dir "${there.dataDir}" removes it first.`, EXIT.failed);
-  const launcher = launcherOf(ROOT);
+  const launcher = launcherOf(ROOT, { runtime: r.runtime });
   const user = taskUser();
   const xml = taskXml({ argv: launcher.argv, dataDir, port, user });
   const was = readTaskXml(f.xml);
@@ -1404,7 +1406,7 @@ async function installAgent(r) {
   const dataDir = resolve(r.dataDir);
   const f = serviceFiles(dataDir);
   const file = agentFile();
-  const launcher = launcherOf(ROOT);
+  const launcher = launcherOf(ROOT, { runtime: r.runtime });
   const text = plistText({ ...launcher, dataDir, port });
   const user = userOf({});
   const daemonText = plistText({ ...launcher, dataDir, port, user });
@@ -1614,9 +1616,9 @@ async function runTask(r) {
       signal: r.signal ? AbortSignal.any([r.signal, term.signal]) : term.signal,
       park: onMac(),
       // The task's command line, as Task Scheduler ran it: an install of another starts this runner again.
-      task: [process.execPath, ...process.argv.slice(1)],
+      task: [r.runtime.execPath, ...process.argv.slice(1)],
       launch: () => {
-        const { argv } = launcherOf(ROOT, { moved: true });
+        const { argv } = launcherOf(ROOT, { moved: true, runtime: r.runtime });
         return { command: argv[0], args: argv.slice(1) };
       },
     });

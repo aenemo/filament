@@ -18,6 +18,7 @@ import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { keyPrintOf, selfSigned } from "../core/x509.js";
 import { isList } from "../core/lists.js";
+import { RUNTIME } from "../core/runtime.js";
 
 /** The folder in the data folder its key and certificate are kept in. */
 export const LAN_DIR = "lan-tls";
@@ -446,7 +447,7 @@ export const quoted = (s) => `'${String(s).replace(/['‘’‚‛]/g, (q) => q 
  * @param {{ exe?: string, run?: PowerShell }} [o]
  * @returns {Promise<FirewallRead>}
  */
-export async function readFirewall({ exe = process.execPath, run = powershell } = {}) {
+export async function readFirewall({ exe = RUNTIME.execPath, run = powershell } = {}) {
   const out = await run(
     [
       "$ErrorActionPreference = 'SilentlyContinue'",
@@ -508,7 +509,7 @@ export function firewallVerdict(f, port) {
  * person said no.
  * @param {{ port: number, also?: readonly number[], exe?: string, run?: PowerShell }} o
  */
-export async function allowThroughFirewall({ port, also = [], exe = process.execPath, run = elevated }) {
+export async function allowThroughFirewall({ port, also = [], exe = RUNTIME.execPath, run = elevated }) {
   const ports = [...new Set([port, ...also])];
   for (const p of ports) if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error(`no port to open: ${p}`);
   const inner = [

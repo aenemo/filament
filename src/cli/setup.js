@@ -3,7 +3,6 @@
 // terminal, a step at a time, each skippable and each its own command after — Filament started where none runs; the
 // coding agents on this computer connected and signed in; a provider's key added and tried; memory and the model it
 // learns with; then the harness opened. Where no one is at a terminal it says the commands that do each step.
-import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appDataDir, isCheckout } from "../services/config/store.js";
@@ -40,10 +39,10 @@ async function startFilament(r) {
   r.out("Starting Filament…");
   const own = pathKey(r.dataDir) === pathKey(appDataDir({ dev: isCheckout() })) ? [] : ["--data-dir", r.dataDir];
   const { ELECTRON_RUN_AS_NODE: _asNode, ...env } = process.env;
-  const app = !!process.versions.electron;
+  const app = r.runtime.electron;
   const child = app
-    ? spawn(process.execPath, ["--hidden", ...own], { detached: true, stdio: "ignore", env })
-    : spawn(process.execPath, [bin, "start", ...own], { detached: true, stdio: "ignore", windowsHide: true, env: process.env });
+    ? r.spawn(r.runtime.execPath, ["--hidden", ...own], { detached: true, stdio: "ignore", env })
+    : r.spawn(r.runtime.execPath, [bin, "start", ...own], { detached: true, stdio: "ignore", windowsHide: true, env: process.env });
   child.unref();
   const began = Date.now();
   for (const end = began + 60_000; Date.now() < end; ) {

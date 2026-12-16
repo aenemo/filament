@@ -151,9 +151,10 @@ test("the node a script runs with: Filament's own, except inside Electron, where
   assert.equal(pathNode({ env: { PATH: `/usr/bin${delimiter}/opt/node/bin` }, exists, win: false }), join("/opt/node/bin", "node"));
   assert.equal(pathNode({ env: { PATH: "C:\\nowhere" }, exists, win: true }), null);
   assert.equal(pathNode({ env: {}, exists, win: true }), null, "no PATH at all");
-  assert.equal(scriptNode({ versions: { node: "24.12.0" }, env: {}, exists }), process.execPath, "plain node: its own");
-  assert.equal(scriptNode({ versions: { node: "24.22.0", electron: "45.0.0" }, env: { PATH: "D:\\node" }, exists, win: true }), join("D:\\node", "node.exe"), "inside Electron: the PATH's");
-  assert.equal(scriptNode({ versions: { electron: "45.0.0" }, env: { PATH: "" }, exists, win: true }), null, "inside Electron with no node: none, so the shim runs through cmd.exe");
+  const app = join("C:\\Program Files", "Filament", "Filament.exe");
+  assert.equal(scriptNode({ runtime: { electron: false, execPath: join("C:\\tools", "node.exe") }, env: {}, exists }), join("C:\\tools", "node.exe"), "plain node: its own");
+  assert.equal(scriptNode({ runtime: { electron: true, execPath: app }, env: { PATH: "D:\\node" }, exists, win: true }), join("D:\\node", "node.exe"), "inside Electron: the PATH's");
+  assert.equal(scriptNode({ runtime: { electron: true, execPath: app }, env: { PATH: "" }, exists, win: true }), null, "inside Electron with no node: none, so the shim runs through cmd.exe");
 });
 
 test("an AcpProcess is started without the withheld variables, and records what it withheld", () => withEnv({ CLAUDECODE: "1", FILAMENT_ENV_PROBE: "probe" }, async () => {

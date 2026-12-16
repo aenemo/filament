@@ -8,16 +8,19 @@ import { mkdtempSync, writeFileSync, existsSync, readFileSync, readdirSync, rmSy
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { LISTENING_FILE, START_LOCK, STARTED_ALREADY, listeningUrl, processMade, readListening, removeListening, takeStartLock, writeListening } from "../src/cli/listening.js";
 import { CliError, EXIT, busyOf, clientAt, connect, readEvents, refusalWords, whereFilament } from "../src/cli/client.js";
 import { limitOf, limitsOf, signedInWords } from "../src/cli/flows.js";
 import http from "node:http";
+import net from "node:net";
 import { parseArgs, runCli } from "../src/cli/main.js";
 import { agentVersion, updatesLine, valueOf } from "../src/cli/commands.js";
 import { askSecret } from "../src/cli/ask.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { IN_THE_APP, ON_NODE } from "./helpers/runtime.js";
 import { PassThrough, Readable } from "node:stream";
 
 describe("where Filament listens", () => {
@@ -300,6 +303,46 @@ describe("a command line, a stream, a refusal", () => {
   });
 });
 
+/**
+ * A terminal a person answers at: each question, as it waits at the end of what was written, gets `answer(question,
+ * all)` — "n" where that says nothing. A secret's raw mode is a no-op here.
+ * @param {(q: string, all: string) => string | undefined} answer
+ */
+const person = (answer) => {
+  const input = /** @type {any} */ (new PassThrough());
+  input.setRawMode = () => {};
+  const output = new PassThrough();
+  let all = "";
+  let at = 0;
+  /** @type {string[]} */
+  const asked = [];
+  output.on("data", (c) => {
+    all += String(c);
+    if (!/(\] |: )$/.test(all.slice(at))) return;
+    const q = all.slice(at).split("\n").at(-1) || "";
+    at = all.length;
+    asked.push(q);
+    const a = answer(q, all) ?? "n";
+    setImmediate(() => input.write(`${a}\n`));
+  });
+  return { term: /** @type {any} */ ({ input, output, tty: true }), asked };
+};
+
+/**
+ * A spawn that starts nothing: each call kept, with whether its child was let go; the child one that ended at once.
+ * @returns {{ calls: { command: string, args: readonly string[], options: any, unref: boolean }[], spawn: any }}
+ */
+const recorded = () => {
+  /** @type {{ command: string, args: readonly string[], options: any, unref: boolean }[]} */
+  const calls = [];
+  const spawn = (/** @type {string} */ command, /** @type {readonly string[]} */ args, /** @type {any} */ options) => {
+    const call = { command, args, options, unref: false };
+    calls.push(call);
+    return { exitCode: 0, unref: () => void (call.unref = true) };
+  };
+  return { calls, spawn };
+};
+
 describe("the commands, against a running Filament", () => {
   /** @type {string} */
   let root;
@@ -391,31 +434,6 @@ describe("the commands, against a running Filament", () => {
     const t = await (await shim.api(`/api/sessions/${encodeURIComponent(String(id))}/transcript`)).json();
     assert.equal((t.turns || []).length, 2);
   });
-
-  /**
-   * A terminal a person answers at: each question, as it waits at the end of what was written, gets `answer(question,
-   * all)` — "n" where that says nothing. A secret's raw mode is a no-op here.
-   * @param {(q: string, all: string) => string | undefined} answer
-   */
-  const person = (answer) => {
-    const input = /** @type {any} */ (new PassThrough());
-    input.setRawMode = () => {};
-    const output = new PassThrough();
-    let all = "";
-    let at = 0;
-    /** @type {string[]} */
-    const asked = [];
-    output.on("data", (c) => {
-      all += String(c);
-      if (!/(\] |: )$/.test(all.slice(at))) return;
-      const q = all.slice(at).split("\n").at(-1) || "";
-      at = all.length;
-      asked.push(q);
-      const a = answer(q, all) ?? "n";
-      setImmediate(() => input.write(`${a}\n`));
-    });
-    return { term: /** @type {any} */ ({ input, output, tty: true }), asked };
-  };
 
   // (fails before: yes — there was no setup: a person new to Filament had the console's pages alone)
   test("setup at a terminal: the agents' step, a key typed with nothing shown and added, memory left as it is, where it stands", async () => {
@@ -550,12 +568,15 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
       },
     };
   };
-  /** A command, run as an agent runs it. @param {string} dir @param {string[]} argv */
-  const run = async (dir, argv) => {
+  /**
+   * A command, run as an agent runs it: on the runtime and with the spawn `o` names, else the process's own.
+   * @param {string} dir @param {string[]} argv @param {{ runtime?: import("../src/core/runtime.js").Runtime, spawn?: any }} [o]
+   */
+  const run = async (dir, argv, o = {}) => {
     /** @type {{ out: string[], err: string[], written: string }} */
     const said = { out: [], err: [], written: "" };
     const term = /** @type {any} */ ({ input: Readable.from([]), output: new PassThrough(), tty: false });
-    const code = await runCli(argv, { dataDir: dir, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: (s) => (said.written += s) });
+    const code = await runCli(argv, { dataDir: dir, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: (s) => (said.written += s), ...o });
     return { code, ...said };
   };
 
@@ -909,14 +930,60 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     }
   });
 
+  // (fails before: yes — setup's start read the program it runs on off the process, so a test run under Electron as Node
+  // started the app itself)
+  test("setup starts Filament on the program it runs on: the app, hidden; else Filament's own start on Node — one that ends at once said in its words", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "filament-cli-setup-"));
+    // A port nothing listens on: never the default one, where this computer's own Filament may answer.
+    const port = await new Promise((done) => {
+      const held = net.createServer().listen(0, "127.0.0.1", () => {
+        const { port: free } = /** @type {import("node:net").AddressInfo} */ (held.address());
+        held.close(() => done(free));
+      });
+    });
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ server: { port } }));
+    const bin = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "filament.js");
+    try {
+      for (const [runtime, args, words] of /** @type {const} */ ([
+        [IN_THE_APP, ["--hidden", "--data-dir", dir], /The Filament app runs already, and its Filament does not answer/],
+        [ON_NODE, [bin, "start", "--data-dir", dir], /Filament did not start: `filament start` in a terminal shows why/],
+      ])) {
+        const started = recorded();
+        const { term, asked } = person((q) => (/^Filament is not running\. Start it now\?/.test(q) ? "y" : undefined));
+        /** @type {string[]} */
+        const err = [];
+        const code = await runCli(["setup"], { dataDir: dir, term, out: () => {}, err: (s) => err.push(s), runtime, spawn: started.spawn });
+        assert.equal(code, EXIT.failed, err.join("\n"));
+        assert.match(err.join("\n"), words);
+        assert.equal(asked.filter((q) => /Start it now\?/.test(q)).length, 1);
+        assert.deepEqual(started.calls.map((c) => [c.command, c.args, c.options.detached, c.unref]), [[runtime.execPath, args, true, true]]);
+      }
+    } finally {
+      await removeDirs(dir);
+    }
+  });
+
   test("stop: the Filament app's is quit by the app, never stopped to come back; a busy shutdown is exit 5", async () => {
     const app = await fakeFilament({}, { supervisor: "desktop" });
+    const asNode = process.env.ELECTRON_RUN_AS_NODE;
     try {
-      const r = await run(app.dir, ["stop"]);
+      // A command line on Node cannot quit the app: it says how, and starts nothing.
+      const plain = recorded();
+      const r = await run(app.dir, ["stop"], { runtime: ON_NODE, spawn: plain.spawn });
       assert.equal(r.code, EXIT.failed);
       assert.match(r.err.join("\n"), /The Filament app runs this Filament, and starts it again when it stops: quit it from its tray/);
+      assert.deepEqual(plain.calls, []);
+      // The app's own command line asks the app to quit, as its tray's Quit does: the app, never as Node.
+      process.env.ELECTRON_RUN_AS_NODE = "1";
+      const inApp = recorded();
+      const q = await run(app.dir, ["stop"], { runtime: IN_THE_APP, spawn: inApp.spawn });
+      assert.equal(q.code, EXIT.ok, q.err.join("\n"));
+      assert.deepEqual(q.out, ["Asked the Filament app to quit: it asks you first where a turn runs."]);
+      assert.deepEqual(inApp.calls.map((c) => [c.command, c.args, c.options.detached, c.options.stdio, c.options.env.ELECTRON_RUN_AS_NODE, c.options.env.PATH === process.env.PATH, c.unref]), [[IN_THE_APP.execPath, ["--quit"], true, "ignore", undefined, true, true]]);
       assert.ok(!app.came.some((c) => c.path === "/shutdown"), "nothing asked to stop");
     } finally {
+      if (asNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+      else process.env.ELECTRON_RUN_AS_NODE = asNode;
       await app.close();
     }
     const busy = await fakeFilament({

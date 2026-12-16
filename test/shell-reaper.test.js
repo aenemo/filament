@@ -10,12 +10,13 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { POWERSHELL, reapedWords, SHELL, endOrphans, endTreesOf } from "../src/adapters/tools/shell.js";
+import { POWERSHELL, reapedWords, SHELL, endOrphans, endTreesOf, watcherLaunch } from "../src/adapters/tools/shell.js";
 import { KILL_MS } from "../src/adapters/tools/kill-tree.js";
 import { windowsTable } from "../src/adapters/tools/proc-tree.js";
 import { scratchDir } from "./helpers/scratch.js";
 import { until } from "./helpers/wait.js";
 import { processesNow, runningWith } from "./helpers/processes.js";
+import { IN_THE_APP, ON_NODE } from "./helpers/runtime.js";
 
 const SHELL_URL = new URL("../src/adapters/tools/shell.js", import.meta.url).href;
 const REAPER_URL = new URL("../src/adapters/tools/shell-reaper.js", import.meta.url).href;
@@ -36,6 +37,14 @@ describe("what the watcher stopped, said at the next start (shell.js reapedWords
     assert.equal(reapedWords(file), null);
     assert.equal(existsSync(file), false, "a report it cannot read goes too");
   });
+});
+
+// (fails before: yes — the watcher's start read whether Filament runs in the app off the process: no test could set it)
+test("the watcher runs on Filament's own program as Node — the app's told so by its variable, Node's as it is — detached, on its script", () => {
+  const app = watcherLaunch("watch.js", IN_THE_APP, { PATH: "p" });
+  assert.deepEqual([app.command, app.args, app.options.env, app.options.detached, app.options.windowsHide], [IN_THE_APP.execPath, ["watch.js"], { PATH: "p", ELECTRON_RUN_AS_NODE: "1" }, true, true]);
+  const node = watcherLaunch("watch.js", ON_NODE, { PATH: "p" });
+  assert.deepEqual([node.command, node.args, node.options.env], [ON_NODE.execPath, ["watch.js"], { PATH: "p" }]);
 });
 
 describe("a watcher that cannot run (shell.js startWatcher)", () => {

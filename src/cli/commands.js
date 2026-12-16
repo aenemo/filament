@@ -2,7 +2,6 @@
 // The commands `filament` runs against the Filament that runs (the owner's of 11-05): each its usage, its line for
 // `--help`, more words for `filament help <command>`, and its run — the admin API over loopback (client.js), its words
 // for a person, `--json` for a script, and its exit code (client.js `EXIT`). The guided first run is setup.js.
-import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { BTW_WORD, joinChatWords, parseSubagentCommand } from "../app/commands/parse.js";
 import { CliError, EXIT, connect, whereFilament } from "./client.js";
@@ -29,7 +28,7 @@ import { DESK_USAGE, runDesk } from "./desk-tools.js";
 /**
  * What a command is given: the words after its name, the flags, the data folder, the terminal, and where it writes —
  * a line (`out`), a line on stderr (`err`), words as they come (`write`, a reply streamed) —, and its Ctrl+C (`signal`).
- * @typedef {{ words: string[], flags: Record<string, string | true>, dataDir: string, term: import("./ask.js").Term, out: (s: string) => void, err: (s: string) => void, write: (s: string) => void, signal?: AbortSignal, quietMs?: number }} Run
+ * @typedef {{ words: string[], flags: Record<string, string | true>, dataDir: string, term: import("./ask.js").Term, out: (s: string) => void, err: (s: string) => void, write: (s: string) => void, signal?: AbortSignal, quietMs?: number, runtime: import("../core/runtime.js").Runtime, spawn: typeof import("node:child_process").spawn }} Run
  * @typedef {{ name: string, usage: string, summary: string, more?: string, run: (r: Run) => Promise<number | void> }} Command
  */
 
@@ -1541,9 +1540,9 @@ export const COMMANDS = [
       if (client.state?.supervisor === "desktop") {
         // Another machine's app is quit on that machine: this command line's app is not the one that runs it.
         if (client.remote) throw new CliError(`The Filament app on ${client.remote.name} runs that Filament, and starts it again when it stops: quit it from its tray there.`, EXIT.failed);
-        if (!process.versions.electron) throw new CliError("The Filament app runs this Filament, and starts it again when it stops: quit it from its tray (Quit).", EXIT.failed);
+        if (!r.runtime.electron) throw new CliError("The Filament app runs this Filament, and starts it again when it stops: quit it from its tray (Quit).", EXIT.failed);
         const { ELECTRON_RUN_AS_NODE: _asNode, ...env } = process.env;
-        spawn(process.execPath, ["--quit"], { detached: true, stdio: "ignore", env }).unref();
+        r.spawn(r.runtime.execPath, ["--quit"], { detached: true, stdio: "ignore", env }).unref();
         r.out("Asked the Filament app to quit: it asks you first where a turn runs.");
         return;
       }

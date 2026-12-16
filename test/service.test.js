@@ -25,6 +25,7 @@ import { TASK, argWord, readTaskXml, runnerOf, serviceFiles, taskOf, taskXml } f
 import { STOP_WAIT_MS } from "../src/core/stop-limits.js";
 import { restartWords } from "../src/ui/harness/settings/about.js";
 import { removeDirs } from "./helpers/wait.js";
+import { IN_THE_APP, ON_NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -183,12 +184,12 @@ const serverMachine = async () => {
       writeFileSync(callsFile, "");
       return /** @type {string[][]} */ (all);
     },
-    /** @param {string[]} argv */
-    async run(argv) {
+    /** On Node, as a server runs Filament, unless `o` says otherwise. @param {string[]} argv @param {{ runtime?: import("../src/core/runtime.js").Runtime }} [o] */
+    async run(argv, o = {}) {
       /** @type {{ out: string[], err: string[], wrote: string }} */
       const said = { out: [], err: [], wrote: "" };
       const term = /** @type {any} */ ({ input: Readable.from([]), output: new PassThrough(), tty: false });
-      const code = await runCli(argv, { dataDir: data, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: (s) => (said.wrote += s) });
+      const code = await runCli(argv, { dataDir: data, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: (s) => (said.wrote += s), runtime: ON_NODE, ...o });
       return { code, out: said.out.join("\n"), err: said.err.join("\n"), wrote: said.wrote };
     },
     async close() {
@@ -253,9 +254,9 @@ describe("filament service, on a Linux server with systemd's user manager", () =
     assert.equal(m.read().ranUnit, unit, "systemd started the unit as written: daemon-reload came after it was");
     const lines = unit.split("\n");
     const exec = lines.find((l) => l.startsWith("ExecStart="))?.slice("ExecStart=".length) || "";
-    assert.deepEqual(unitWords(exec), [process.execPath, join(ROOT, "bin", "filament.js"), "start", "--data-dir", m.data]);
-    if (!WIN) assert.equal(exec, `${process.execPath} ${join(ROOT, "bin", "filament.js")} start --data-dir ${m.data}`);
-    const path = [join(m.home, ".local", "bin"), dirname(process.execPath), m.bin, ...SYSTEM_PATH].join(":");
+    assert.deepEqual(unitWords(exec), [ON_NODE.execPath, join(ROOT, "bin", "filament.js"), "start", "--data-dir", m.data]);
+    if (!WIN) assert.equal(exec, `${ON_NODE.execPath} ${join(ROOT, "bin", "filament.js")} start --data-dir ${m.data}`);
+    const path = [join(m.home, ".local", "bin"), dirname(ON_NODE.execPath), m.bin, ...SYSTEM_PATH].join(":");
     assert.ok(lines.includes(`Environment=${q(`PATH=${path}`)}`), unit);
     for (const l of ["[Unit]", "Description=Filament", "[Service]", "Environment=FILAMENT_SUPERVISOR=systemd", "Restart=always", "RestartSec=3", "KillMode=mixed", "KillSignal=SIGTERM", "[Install]", "WantedBy=default.target"])
       assert.ok(lines.includes(l), `${l}\n${unit}`);
@@ -452,13 +453,16 @@ describe("filament service, on a Linux server with systemd's user manager", () =
     const wsl = await m.run(["service", "install"]);
     assert.equal(wsl.code, EXIT.failed);
     assert.match(wsl.err, /systemd's user manager does not answer here \(systemctl --user: Failed to connect to bus: No such file or directory\) — WSL without systemd/);
+    const app = await m.run(["service", "install"], { runtime: IN_THE_APP });
+    assert.equal(app.code, EXIT.failed);
+    assert.match(app.err, /The Filament app runs Filament on this computer, and starts it again itself: a systemd service runs Filament for servers/);
     assert.ok(!existsSync(m.unitFile));
     assert.equal((await m.run(["service", "install", "--machine", "srv"])).code, EXIT.usage);
   });
 
   test("filament start, and filament restart with nothing running, where the unit is installed: systemctl starts it and it answers — never one by hand beside it; no unit, another data folder's or a disabled one: started as before", async () => {
     const said = /** @type {string[]} */ ([]);
-    const start = (dataDir = m.data) => startUnit({ dataDir, flags: {}, out: (s) => said.push(s) });
+    const start = (dataDir = m.data) => startUnit({ dataDir, flags: {}, runtime: ON_NODE, out: (s) => said.push(s) });
     assert.equal(await start(), false, "no unit: filament start runs Filament itself");
     assert.deepEqual(m.calls(), [["systemctl", "--user", "show-environment"]]);
     assert.equal((await m.run(["service", "install"])).code, EXIT.ok);
@@ -466,6 +470,8 @@ describe("filament service, on a Linux server with systemd's user manager", () =
     assert.equal(m.read().active, "inactive");
     m.calls();
     const STARTS = [["systemctl", "--user", "show-environment"], ["systemctl", "--user", "is-enabled", "filament"], ["systemctl", "--user", "start", "filament"]];
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: IN_THE_APP, out: (s) => said.push(s) }), false, "the app's command line: the app runs its own Filament, never a service");
+    assert.deepEqual([m.calls(), said], [[], []]);
     assert.equal(await start(), true);
     assert.deepEqual(m.calls(), STARTS);
     assert.deepEqual([m.read().active, m.read().running], ["active", "systemd"]);
@@ -554,7 +560,7 @@ describe("filament service, on a Linux server with systemd's user manager", () =
         ...m.read().journal.map((/** @type {string} */ l) => `  ${l}`),
       ].join("\n"),
     );
-    assert.equal(await startUnit({ dataDir: m.data, flags: {}, out: () => {} }), false, "a disabled unit: filament start runs Filament itself, its errors in sight");
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: ON_NODE, out: () => {} }), false, "a disabled unit: filament start runs Filament itself, its errors in sight");
   });
 
   test("uninstall where a Filament started by hand still runs its data folder: the unit removed, and what still runs said", async () => {
@@ -609,7 +615,7 @@ describe("filament service, on a Linux server with systemd's user manager", () =
     assert.equal(r.code, EXIT.ok, `${r.out}\n${r.err}`);
     assert.deepEqual(m.calls(), INSTALL_CALLS, "loginctl asked of the manager's user, ada");
     const unit = readFileSync(m.unitFile, "utf8");
-    const path = [...new Set([join(m.home, ".local", "bin"), dirname(process.execPath), m.home, "/snap/bin", "/usr/bin", "/bin", ...SYSTEM_PATH])].join(":");
+    const path = [...new Set([join(m.home, ".local", "bin"), dirname(ON_NODE.execPath), m.home, "/snap/bin", "/usr/bin", "/bin", ...SYSTEM_PATH])].join(":");
     assert.ok(unit.split("\n").includes(`Environment=${q(`PATH=${path}`)}`), unit);
     assert.match(r.out, /Lingering is on for ada: Filament starts at boot, with no one logged in\./);
   });
@@ -793,12 +799,12 @@ const windowsHost = async () => {
     },
     /** What the Filament stand-ins were asked to stop with: each /api/shutdown's body. */
     stops: () => lines(cameFile).filter((c) => c.path === "/api/shutdown").map((c) => c.body),
-    /** @param {string[]} argv */
-    async run(argv) {
+    /** On Node, as a server runs Filament, unless `o` says otherwise. @param {string[]} argv @param {{ runtime?: import("../src/core/runtime.js").Runtime }} [o] */
+    async run(argv, o = {}) {
       /** @type {{ out: string[], err: string[], wrote: string }} */
       const said = { out: [], err: [], wrote: "" };
       const term = /** @type {any} */ ({ input: Readable.from([]), output: new PassThrough(), tty: false });
-      const code = await runCli(argv, { dataDir: data, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: (s) => (said.wrote += s) });
+      const code = await runCli(argv, { dataDir: data, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: (s) => (said.wrote += s), runtime: ON_NODE, ...o });
       return { code, out: said.out.join("\n"), err: said.err.join("\n"), wrote: said.wrote };
     },
     async close() {
@@ -862,7 +868,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
     assert.deepEqual(m.calls(), [QUERY, SCHTASKS("/Create", "/TN", TASK, "/XML", xmlFile, "/F"), RUN]);
     const xml = readTaskXml(xmlFile);
     assert.equal(m.read().xml, xml, "registered as written");
-    assert.deepEqual(taskOf(xml), { command: process.execPath, args: [join(ROOT, "bin", "filament.js"), "--data-dir", m.data, "service", "run"], dataDir: m.data, enabled: true });
+    assert.deepEqual(taskOf(xml), { command: ON_NODE.execPath, args: [join(ROOT, "bin", "filament.js"), "--data-dir", m.data, "service", "run"], dataDir: m.data, enabled: true });
     assert.match(xml || "", /<LogonType>S4U<\/LogonType>/);
     const url = `http://127.0.0.1:${m.port}`;
     assert.match(r.out, /It runs this checkout, with this Node/);
@@ -905,7 +911,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
     assert.equal((await m.run(["service"])).out, `No Filament service is installed here (Task Scheduler has no ${TASK} task): filament service install runs Filament as one — started at boot, and again after a crash.`);
     assert.equal((await m.run(["service", "install"])).code, EXIT.ok);
     const j = JSON.parse((await m.run(["service", "status", "--json"])).out);
-    const exec = [process.execPath, join(ROOT, "bin", "filament.js"), "--data-dir", m.data, "service", "run"].map(argWord).join(" ");
+    const exec = [ON_NODE.execPath, join(ROOT, "bin", "filament.js"), "--data-dir", m.data, "service", "run"].map(argWord).join(" ");
     assert.deepEqual(
       { ...j, journal: j.journal.length > 0 },
       { installed: true, unit: TASK, active: "active", enabled: "enabled", execStart: exec, dataDir: m.data, linger: true, filament: { version: "9.9.9", url: `http://127.0.0.1:${m.port}`, supervisor: "service" }, journal: true, journalError: null },
@@ -922,7 +928,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
     const log = serviceFiles(m.data).log;
     const ac = new AbortController();
     let wrote = "";
-    const done = runService({ words: ["logs"], flags: {}, dataDir: m.data, term: /** @type {any} */ ({}), out: () => {}, err: () => {}, write: (s) => (wrote += s), signal: ac.signal });
+    const done = runService({ words: ["logs"], flags: {}, dataDir: m.data, runtime: ON_NODE, spawn, term: /** @type {any} */ ({}), out: () => {}, err: () => {}, write: (s) => (wrote += s), signal: ac.signal });
     for (const end = Date.now() + 5000; Date.now() < end && !wrote; ) await new Promise((r) => setTimeout(r, 20));
     assert.equal(wrote, readFileSync(log, "utf8"), "its last lines at once");
     appendFileSync(log, "a line that comes\n");
@@ -952,7 +958,9 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
     assert.deepEqual(m.calls(), [], "Task Scheduler is not asked: the runner's stop file does it");
     assert.deepEqual(m.stops(), [{ ifIdle: true }, { ifIdle: true }]);
     const said = /** @type {string[]} */ ([]);
-    assert.equal(await startUnit({ dataDir: m.data, flags: {}, out: (s) => said.push(s) }), true);
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: IN_THE_APP, out: (s) => said.push(s) }), false, "the app's command line: the app runs its own Filament, never a service");
+    assert.deepEqual([m.calls(), said], [[], []]);
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: ON_NODE, out: (s) => said.push(s) }), true);
     assert.deepEqual(m.calls(), [QUERY, RUN]);
     assert.equal(said.join("\n"), `Filament 9.9.9 runs at http://127.0.0.1:${m.port}, under its scheduled task: filament stop stops it, filament service status says how it runs.`);
     const before = await runnerOf(m.data);
@@ -980,7 +988,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
     assert.ok(!processRuns(runner), "its runner's process ended");
     m.calls();
     const said = /** @type {string[]} */ ([]);
-    assert.equal(await startUnit({ dataDir: m.data, flags: {}, out: (s) => said.push(s) }), true);
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: ON_NODE, out: (s) => said.push(s) }), true);
     assert.deepEqual(m.calls(), [QUERY, RUN]);
     assert.notEqual((await runnerOf(m.data))?.pid, runner, "a runner of its own runs it");
     assert.equal(said.join("\n"), `Filament 9.9.9 runs at http://127.0.0.1:${m.port}, under its scheduled task: filament stop stops it, filament service status says how it runs.`);
@@ -1019,7 +1027,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
       for (const end = Date.now() + 10_000; Date.now() < end && (await runnerOf(m.data))?.pid !== late.pid; ) await new Promise((r) => setTimeout(r, 20));
       assert.equal((await runnerOf(m.data))?.server, 0, "between its starts");
       const said = /** @type {string[]} */ ([]);
-      const done = runService({ words: ["uninstall"], flags: { force: true }, dataDir: m.data, term: /** @type {any} */ ({}), out: (s) => said.push(s), err: () => {}, write: () => {} });
+      const done = runService({ words: ["uninstall"], flags: { force: true }, dataDir: m.data, runtime: ON_NODE, spawn, term: /** @type {any} */ ({}), out: (s) => said.push(s), err: () => {}, write: () => {} });
       for (const end = Date.now() + 10_000; Date.now() < end && !server; ) {
         server = (await runnerOf(m.data))?.server || undefined;
         await new Promise((r) => setTimeout(r, 10));
@@ -1114,7 +1122,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
     assert.equal(r.out, `Removed ${TASK}: Filament is stopped, and starts no more at boot or after a crash. filament start runs it by hand.`);
     const again = await m.run(["service", "uninstall"]);
     assert.equal(again.out, `No Filament service is installed here: Task Scheduler has no ${TASK} task.`);
-    assert.equal(await startUnit({ dataDir: m.data, flags: {}, out: () => {} }), false, "no task: filament start runs Filament itself");
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: ON_NODE, out: () => {} }), false, "no task: filament start runs Filament itself");
   });
 
   test("install whose Filament ends as it starts: stopped and disabled — no start again and again —, its task kept and its log said; filament start then runs Filament itself", async () => {
@@ -1129,7 +1137,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
       r.err,
     );
     assert.match(r.err, /Filament failed to start: the port is taken/);
-    assert.equal(await startUnit({ dataDir: m.data, flags: {}, out: () => {} }), false, "a disabled task: filament start runs Filament itself, its errors in sight");
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: ON_NODE, out: () => {} }), false, "a disabled task: filament start runs Filament itself, its errors in sight");
   });
 
   test("refused in words: a task another data folder's, registering without an administrator, the Filament app's command line, another machine", async () => {
@@ -1150,14 +1158,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
     assert.deepEqual(m.calls(), [QUERY, SCHTASKS("/Create", "/TN", TASK, "/XML", xmlFile, "/F")], "nothing run");
     assert.equal(await runnerOf(m.data), null);
     assert.equal((await m.run(["service", "install", "--machine", "srv"])).code, EXIT.usage);
-    const electron = Object.getOwnPropertyDescriptor(process.versions, "electron");
-    Object.defineProperty(process.versions, "electron", { value: "99.0.0", configurable: true, enumerable: true });
-    try {
-      assert.match((await m.run(["service", "status"])).err, /The Filament app runs Filament on this computer, and starts it at logon/);
-    } finally {
-      if (electron) Object.defineProperty(process.versions, "electron", electron);
-      else delete (/** @type {any} */ (process.versions).electron);
-    }
+    assert.match((await m.run(["service", "status"], { runtime: IN_THE_APP })).err, /The Filament app runs Filament on this computer, and starts it at logon/);
   });
 });
 
@@ -1292,12 +1293,12 @@ const macHost = async () => {
       for (const end = Date.now() + 5000; Date.now() < end && (await runnerOf(data)); ) await new Promise((res) => setTimeout(res, 50));
       return (await runnerOf(data)) === null;
     },
-    /** @param {string[]} argv */
-    async run(argv) {
+    /** On Node, as a server runs Filament, unless `o` says otherwise. @param {string[]} argv @param {{ runtime?: import("../src/core/runtime.js").Runtime }} [o] */
+    async run(argv, o = {}) {
       /** @type {{ out: string[], err: string[], wrote: string }} */
       const said = { out: [], err: [], wrote: "" };
       const term = /** @type {any} */ ({ input: Readable.from([]), output: new PassThrough(), tty: false });
-      const code = await runCli(argv, { dataDir: data, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: (s) => (said.wrote += s) });
+      const code = await runCli(argv, { dataDir: data, term, out: (s) => said.out.push(s), err: (s) => said.err.push(s), write: (s) => (said.wrote += s), runtime: ON_NODE, ...o });
       return { code, out: said.out.join("\n"), err: said.err.join("\n"), wrote: said.wrote };
     },
     async close() {
@@ -1367,7 +1368,7 @@ describe("filament service, on a Mac host with launchd", () => {
     assert.deepEqual(m.calls(), [PRINT_GUI, ...BOOTOUTS, LAUNCHCTL("enable", `gui/501/${LABEL}`), LAUNCHCTL("bootstrap", "gui/501", agent)]);
     const text = readFileSync(agent, "utf8");
     assert.equal(m.read().plist, text, "loaded as written");
-    assert.deepEqual(plistArgs(text), [process.execPath, join(ROOT, "bin", "filament.js"), "--data-dir", m.data, "service", "run"]);
+    assert.deepEqual(plistArgs(text), [ON_NODE.execPath, join(ROOT, "bin", "filament.js"), "--data-dir", m.data, "service", "run"]);
     assert.match(text, /<key>RunAtLoad<\/key>\n {2}<true\/>/);
     assert.match(text, /<key>KeepAlive<\/key>\n {2}<dict>\n {4}<key>SuccessfulExit<\/key>\n {4}<false\/>/, "started again where it fails, never where it ends as asked");
     assert.match(text, /<key>ExitTimeOut<\/key>\n {2}<integer>\d+<\/integer>/, "how long: its own test's");
@@ -1453,7 +1454,7 @@ describe("filament service, on a Mac host with launchd", () => {
     assert.equal((await m.run(["service"])).out, `No Filament service is installed here (no ${agent}): filament service install runs Filament under launchd — started as you log in, or at boot with its LaunchDaemon, and again after a crash.`);
     assert.equal((await m.run(["service", "install"])).code, EXIT.ok);
     const j = JSON.parse((await m.run(["service", "status", "--json"])).out);
-    const exec = [process.execPath, join(ROOT, "bin", "filament.js"), "--data-dir", m.data, "service", "run"].map(shWord).join(" ");
+    const exec = [ON_NODE.execPath, join(ROOT, "bin", "filament.js"), "--data-dir", m.data, "service", "run"].map(shWord).join(" ");
     // (fails before: yes — status said no line, and the desk's setup over SSH had none to offer)
     // (fails before: yes — the desk's setup ran the line it said: the plist it installs is said apart, for the desk to
     // make its own line of)
@@ -1505,7 +1506,9 @@ describe("filament service, on a Mac host with launchd", () => {
     assert.equal(JSON.parse((await m.run(["service", "status", "--json"])).out).active, "inactive");
     m.calls();
     const said = /** @type {string[]} */ ([]);
-    assert.equal(await startUnit({ dataDir: m.data, flags: {}, out: (s) => said.push(s) }), true);
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: IN_THE_APP, out: (s) => said.push(s) }), false, "the app's command line: the app runs its own Filament, never a service");
+    assert.deepEqual([m.calls(), said], [[], []]);
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: ON_NODE, out: (s) => said.push(s) }), true);
     assert.deepEqual(m.calls(), [PRINT_GUI, LAUNCHCTL("print-disabled", "gui/501")], "its LaunchAgent read, and nothing asked of launchd: the parked runner starts it");
     assert.equal(said.join("\n"), `Filament 9.9.9 runs at http://127.0.0.1:${m.port}, under launchd: filament stop stops it, filament service status says how it runs.`);
     const before = await runnerOf(m.data);
@@ -1527,7 +1530,7 @@ describe("filament service, on a Mac host with launchd", () => {
     for (const pid of [gone?.server, gone?.pid]) if (pid) process.kill(pid);
     assert.ok(await m.ended());
     m.calls();
-    assert.equal(await startUnit({ dataDir: m.data, flags: {}, out: () => {} }), true);
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: ON_NODE, out: () => {} }), true);
     assert.deepEqual(m.calls(), [PRINT_GUI, LAUNCHCTL("print-disabled", "gui/501"), PRINT_GUI, LAUNCHCTL("print", `gui/501/${LABEL}`), LAUNCHCTL("kickstart", `gui/501/${LABEL}`)]);
     assert.ok((await runnerOf(m.data))?.server);
   });
@@ -1550,7 +1553,7 @@ describe("filament service, on a Mac host with launchd", () => {
     );
     const again = await m.run(["service", "uninstall"]);
     assert.equal(again.out, `No Filament service is installed here: there is no ${agent}.`);
-    assert.equal(await startUnit({ dataDir: m.data, flags: {}, out: () => {} }), false, "no LaunchAgent: filament start runs Filament itself");
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: ON_NODE, out: () => {} }), false, "no LaunchAgent: filament start runs Filament itself");
   });
 
   test("install whose Filament ends as it starts: stopped, booted out and disabled — no start again and again —, its plist kept and its log said; filament start then runs Filament itself", async () => {
@@ -1567,7 +1570,7 @@ describe("filament service, on a Mac host with launchd", () => {
       r.err,
     );
     assert.match(r.err, /Filament failed to start: the port is taken/);
-    assert.equal(await startUnit({ dataDir: m.data, flags: {}, out: () => {} }), false, "a disabled LaunchAgent: filament start runs Filament itself, its errors in sight");
+    assert.equal(await startUnit({ dataDir: m.data, flags: {}, runtime: ON_NODE, out: () => {} }), false, "a disabled LaunchAgent: filament start runs Filament itself, its errors in sight");
   });
 
   test("refused in words: no launchctl, the Filament app's command line, another machine", async () => {
@@ -1577,14 +1580,7 @@ describe("filament service, on a Mac host with launchd", () => {
     assert.equal(bare.err, "filament service: There is no launchctl here (macOS's own, in /bin) to load Filament's LaunchAgent with.");
     process.env.PATH = m.bin;
     assert.equal((await m.run(["service", "install", "--machine", "srv"])).code, EXIT.usage);
-    const electron = Object.getOwnPropertyDescriptor(process.versions, "electron");
-    Object.defineProperty(process.versions, "electron", { value: "99.0.0", configurable: true, enumerable: true });
-    try {
-      assert.match((await m.run(["service", "status"])).err, /The Filament app runs Filament on this Mac, and starts it at logon/);
-    } finally {
-      if (electron) Object.defineProperty(process.versions, "electron", electron);
-      else delete (/** @type {any} */ (process.versions).electron);
-    }
+    assert.match((await m.run(["service", "status"], { runtime: IN_THE_APP })).err, /The Filament app runs Filament on this Mac, and starts it at logon/);
     assert.deepEqual(m.calls(), [], "launchd is not asked");
     assert.ok(!existsSync(agent));
   });
@@ -1677,8 +1673,8 @@ test("what the unit runs: the installed Filament by its stable path (current), k
     assert.match(launcherOf(elsewhere).words, /install\.sh did not install it, so an update does not reach it/);
     const checkout = join(dir, "checkout");
     mkdirSync(join(checkout, ".git"), { recursive: true });
-    assert.deepEqual(launcherOf(checkout).argv, [process.execPath, join(checkout, "bin", "filament.js")]);
-    assert.match(launcherOf(checkout).words, /^this checkout, with this Node/);
+    assert.deepEqual(launcherOf(checkout, { runtime: ON_NODE }).argv, [ON_NODE.execPath, join(checkout, "bin", "filament.js")]);
+    assert.match(launcherOf(checkout, { runtime: ON_NODE }).words, /^this checkout, with this Node/);
   } finally {
     if (platform) Object.defineProperty(process, "platform", platform);
     if (was === undefined) delete process.env.XDG_DATA_HOME;
