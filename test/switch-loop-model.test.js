@@ -347,11 +347,17 @@ describe("through the app: another model answered step while a round's call is o
     if (scenario === "declined") archive.mergeMeta(c.id, { summaryRefused: [{ model: "brain-model", base: "brain-model", session: true }] });
     /** @type {{ kind: "round" | "fork" | "transcript", body: any }[]} */
     const calls = [];
+    /** @type {{ body?: any, ok?: boolean }} */
+    const sideCall = {};
     let read = 0;
     let switched = false;
     brain = async (call) => {
       const b = call.body;
       if (call.kind !== "anthropic") return undefined;
+      if (lastText(b.messages.at(-1)).includes("Side check during switch")) {
+        sideCall.body = b;
+        return cached([{ type: "text", text: "Side answer" }], "end_turn", b.model);
+      }
       if (!(b.tools || []).length && !lastText(b.messages.at(-1)).includes("this turn has reached the compaction line")) {
         if (systemOf(b).includes("compaction summaries")) {
           calls.push({ kind: "transcript", body: b });
@@ -361,6 +367,9 @@ describe("through the app: another model answered step while a round's call is o
       }
       if (lastText(b.messages.at(-1)).includes("this turn has reached the compaction line")) {
         calls.push({ kind: "fork", body: b });
+        if (scenario === "warm") {
+          sideCall.ok = (await shim.app.subagents.forkCall(c.id, "Side check during switch", { signal: AbortSignal.timeout(5000) }))?.ok;
+        }
         if (scenario === "changed") {
           const patch = { context: { compaction: { model: "brain-side", writer: "model" } } };
           const set = await shim.api(c.at + "/settings", { method: "PATCH", body: { patch } });
@@ -400,6 +409,13 @@ describe("through the app: another model answered step while a round's call is o
     assert.deepEqual([fork.model, prev.model], ["brain-model", "brain-model"], "the old model writes it, as its last round went");
     assert.equal(bare(fork.messages.slice(0, prev.messages.length)), bare(prev.messages), "every message its last round sent, byte for byte, its thinking among them, leads the fork");
     assert.ok(thoughts(fork).length > 0, "its thinking reads its own cache");
+    assert.equal(sideCall.ok, true, "the live side request ran during compaction");
+    const side = sideCall.body;
+    assert.equal(side.model, prev.model);
+    assert.equal(bare(side.system), bare(prev.system));
+    assert.equal(bare(side.tools), bare(prev.tools));
+    assert.ok(thoughts(side).length > 0);
+    assert.equal(bare(side.messages.slice(0, prev.messages.length)), bare(prev.messages));
     assert.deepEqual([bare(fork.system), bare(fork.tools)], [bare(prev.system), bare(prev.tools)], "its own system prompt and tools");
     const next = calls[at + 1].body;
     assert.equal(next.model, "other-model", "the new model's first round comes after the fold");

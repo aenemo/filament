@@ -1644,11 +1644,12 @@ export function createAgentLoopTurn(deps) {
     if (overlay) (rec.changes ||= []).push("agent: the operator's system prompt overlay is in force (agentLoop.systemPrompt)");
     const native = instrChain && memState?.sit?.composed && archiveOf?.chainSettings && archiveOf?.putMessage && archiveOf?.newestCompactionId;
     const memoryNow = wordsOnly ? [] : (forked?.tools || body.tools || []).filter(t => isMemoryTool(t?.name || t?.function?.name));
-    const selectPrefix = (system, name, settings, tell = false, prior = chainMeta.loopPrefix, head = compactionHead) => {
+    let composedChoice = memState?.sit?.promptChoice;
+    const selectPrefix = (system, name, settings, tell = false, prior = chainMeta.loopPrefix, head = compactionHead, choice = composedChoice) => {
       if (!native) return null;
       const route = findRoute(settings, name);
       return warmPrefix({
-        archive: archiveOf, chain: instrChain, choice: memState.sit.promptChoice, prior, root, model: readModelName(settings, name).base, tell,
+        archive: archiveOf, chain: instrChain, choice, prior, root, model: readModelName(settings, name).base, tell,
         head, system, tools, memory: memoryNow, names: mcpNames, connectors: mcpTools, remoteAccess, notice: openings?.notice,
         destination: [route?.upstream, route?.upstreamModel, routeWires(settings, name), wordsOnly],
       });
@@ -2536,7 +2537,9 @@ export function createAgentLoopTurn(deps) {
       const window = sessionWindowFor(cfgNow, name, to.window);
       const base = readModelName(cfgNow, name).base;
       const current = loopSystem({ ...sysInput, model: base, window: window.tokens || 0, instructionsKept: read });
-      const selected = native ? selectPrefix({ ...current, request }, name, cfgNow, false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, headNow()) : null;
+      // A step switch applies the chosen window now. Other edits await the next composition.
+      const choice = native && composedChoice ? { ...composedChoice, window: archiveOf.chainSettings(instrChain)?.model?.window ?? null } : composedChoice;
+      const selected = native ? selectPrefix({ ...current, request }, name, cfgNow, false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, headNow(), choice) : null;
       const system = (selected?.request ?? request) + (selected?.system ?? current.standing);
       const doc = compSettingsNow();
       const cap = Number(doc?.model?.maxTokens) > 0 ? Math.floor(Number(doc.model.maxTokens)) : outputCeiling(cfgNow, name);
@@ -2545,7 +2548,7 @@ export function createAgentLoopTurn(deps) {
       const fit = { max_tokens: cap, ...(budget ? { thinking: { type: "enabled", budget_tokens: budget } } : {}) };
       lowerOutputTo(fit, cap);
       const next = profileFor(cfgNow, { model: name, system, tools: selected?.tools ?? profile.tools, memoryTools: selected?.memory ?? memoryTools, maxTokens: cap, thinking: fit.thinking || null, window, chatTtl: lifetime(doc, name, cfgNow) });
-      return { next, selected };
+      return { next, selected, choice };
     };
     /**
      * A change of the chat's model or effort the person chose to take while the turn runs (sessions/service.js
@@ -2582,6 +2585,7 @@ export function createAgentLoopTurn(deps) {
           if (!switching.switched(s.id)) return null;
           history.effort(next.effort);
           if (changed?.selected) {
+            composedChoice = changed.choice;
             prefix = changed.selected;
             request = prefix.request;
             standing = prefix.system;
@@ -2941,8 +2945,14 @@ export function createAgentLoopTurn(deps) {
             model,
             thinking,
             runsNow,
-            // The loop's request as it stands, on the profile its rounds are sent with now.
-            fork: () => (liveConvo ? { body: { ...forkBaseOf(profile), messages: structuredClone(liveConvo) }, headers: { ...forkHeaders, ...ttlHeaders(sentProfile()) }, ttlMs: sentProfile().cacheTtlMs, tokens: liveWeigh?.(true) ?? null, names: declaredNames } : null),
+            // A switch can still be folding the old model's signed history before the next model has answered.
+            fork: () => {
+              if (!liveConvo) return null;
+              const sent = sentProfile();
+              return { body: { ...forkBaseOf(sent), messages: structuredClone(liveConvo) },
+                headers: { ...forkHeaders, ...ttlHeaders(sent) }, ttlMs: sent.cacheTtlMs,
+                tokens: liveWeigh?.(true) ?? null, names: lastCall?.names ?? declaredNames };
+            },
             cache: cacheSnapshot,
             // An event that carries the round it was launched in keeps it: a sub-agent reports at its call's.
             emit: (evt) => onEvent({ round: liveRound ? liveRound() : 0, ...evt }),

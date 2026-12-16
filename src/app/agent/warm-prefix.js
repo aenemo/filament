@@ -13,9 +13,9 @@ const digest = value => sha256(JSON.stringify(value));
 // The accepted pin carries the chat's own choices. An explicit choice counts even when it matches the inherited value.
 export function promptChoice(own) {
   const flat = flatten(own);
-  const paths = Object.keys(flat).filter(path => KNOBS[path]?.prompt && path !== "loop.tools").sort();
+  const paths = Object.keys(flat).filter(path => KNOBS[path]?.prompt && path !== "loop.tools" && path !== "model.window").sort();
   const tools = Object.fromEntries(LOOP_TOOL_NAMES.filter(name => typeof flat["loop.tools"]?.[name] === "boolean").map(name => [name, flat["loop.tools"][name]]));
-  return { settings: digest(paths.map(path => [path, flat[path]])), tools };
+  return { settings: digest(paths.map(path => [path, flat[path]])), tools, window: flat["model.window"] ?? null };
 }
 
 // The switch for one tool cannot release a held change to an unrelated tool.
@@ -85,7 +85,7 @@ export function warmPrefix({ archive, chain, choice = promptChoice(archive.chain
   const sameChoice = isDeepStrictEqual(prior?.choice, choice);
   let event = !prior ? "" : prior.head !== head ? "compaction" : prior.build !== build ? "update"
     : prior.context !== context || prior.remoteAccess !== remoteAccess ? "destination"
-    : prior.choice?.settings !== choice.settings && prior.sent !== sent ? "settings" : "";
+    : (prior.choice?.settings !== choice.settings || prior.choice?.window !== choice.window) && prior.sent !== sent ? "settings" : "";
   const told = notice && notice.pin === prior?.hash && notice.hash !== notice.pin ? notice.hash : null;
   let selected = current;
   let bindings;
