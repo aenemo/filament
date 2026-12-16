@@ -25,6 +25,7 @@ import { wallWords } from "../src/core/provider-cause.js";
 import { HealthBoard } from "../src/services/health.js";
 import { confirmedOf } from "../src/core/catalogues.js";
 import { USAGE_ARGS, createAgyUsage } from "../src/adapters/agents/agy-usage.js";
+import { scriptNode } from "../src/adapters/agents/agent-process.js";
 import { createInstalls } from "../src/adapters/agents/installs.js";
 import { readProfile } from "../src/adapters/agents/acp/profile.js";
 import { createAgentAccounts } from "../src/services/agent-accounts.js";
@@ -39,6 +40,8 @@ const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake
 const WEEK_MINS = 7 * 24 * 60;
 const DAY = 86_400_000;
 const WIN = process.platform === "win32";
+const node = scriptNode();
+assert.ok(node);
 /** agy's name as a program of its own, and as a script. */
 const NAME = WIN ? "agy.exe" : "agy";
 const SCRIPT_NAME = WIN ? "agy.cmd" : "agy";
@@ -215,7 +218,7 @@ else {
 process.exit(says === "report" || says === "notice" || says === "garbled" ? 0 : 1);
 `;
   /** A script of agy's name that runs the stand-in with this Node, naming its own path. */
-  const SCRIPT = WIN ? `@set "STAND_IN_SELF=%~f0"\r\n@"${process.execPath}" "${standIn}" %*\r\n` : `#!/bin/sh\nSTAND_IN_SELF="$0" exec "${process.execPath}" "${standIn}" "$@"\n`;
+  const SCRIPT = WIN ? `@set "STAND_IN_SELF=%~f0"\r\n@"${node}" "${standIn}" %*\r\n` : `#!/bin/sh\nSTAND_IN_SELF="$0" exec "${node}" "${standIn}" "$@"\n`;
   /** What the stand-in was run as, a line a run. @returns {any[]} */
   const runs = () => (existsSync(runsFile) ? readFileSync(runsFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   /** @param {string} f */
@@ -273,7 +276,7 @@ process.exit(says === "report" || says === "notice" || says === "garbled" ? 0 : 
   before(() => {
     for (const f of [PROGRAM, MINE]) {
       mkdirSync(dirname(f), { recursive: true });
-      copyFileSync(process.execPath, f);
+      copyFileSync(node, f);
     }
     for (const f of [SCRIPTED, MINE_SCRIPT]) {
       mkdirSync(dirname(f), { recursive: true });
@@ -411,7 +414,7 @@ process.exit(says === "report" || says === "notice" || says === "garbled" ? 0 : 
 
   // (fails before: yes — each read made the program as it came: the second took away the one the first had half made,
   // which failed the first)
-  test("two reads at once make the program once, and both run it", async () => {
+  for (const briefHold of WIN ? [false, true] : [false]) test("two reads at once make the program once, and both run it" + (briefHold ? " after a brief lock" : ""), async () => {
     await updaterPut(MINE);
     let made = 0;
     /** @type {() => void} */
@@ -422,6 +425,10 @@ process.exit(says === "report" || says === "notice" || says === "garbled" ? 0 : 
       made++;
       copyFileSync(from, to);
       await on;
+      if (briefHold && made === 1) {
+        const held = openSync(LINK, "r");
+        setTimeout(() => closeSync(held), 40);
+      }
     };
     const reader = readerOf({ copy: slow });
     const was = runs().length;
@@ -534,7 +541,7 @@ process.exit(says === "report" || says === "notice" || says === "garbled" ? 0 : 
   test("a program that can't start from a name of its own — it loads a file beside it — runs where it is, at once from then on; an exit of agy's own from its name runs nothing again", async () => {
     const bundled = join(root, "bundled", NAME);
     mkdirSync(dirname(bundled), { recursive: true });
-    copyFileSync(process.execPath, bundled);
+    copyFileSync(node, bundled);
     writeFileSync(join(dirname(bundled), "resources.pak"), "");
     const env = { ...EXE, STAND_IN_BESIDE: "resources.pak" };
     /** @type {string[]} */
@@ -747,7 +754,7 @@ describe("Antigravity's plan through the app (the fake agy, its own report)", ()
       writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
       return join(dir, `${name}.cmd`);
     }
-    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
+    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${node}" "${FAKE_ACP}" "$@"\n`);
     chmodSync(join(dir, name), 0o755);
     return join(dir, name);
   };
@@ -787,7 +794,7 @@ describe("Antigravity's plan through the app (the fake agy, its own report)", ()
           copyFakeAcp(agent);
           writeFileSync(installed, `@"%~dp0\\node.exe" "%dp0%\\..\\..\\fake-acp-agent.mjs" %*\r\n`);
         } else {
-          writeFileSync(installed, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
+          writeFileSync(installed, `#!/bin/sh\nexec "${node}" "${FAKE_ACP}" "$@"\n`);
           chmodSync(installed, 0o755);
         }
         writeFileSync(join(agent, "install.json"), JSON.stringify({ id: "antigravity-acp", version: "1.5.22", way: "binary", package: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.22/agy.exe", command: installed, args: [], env: {}, at: 1 }));

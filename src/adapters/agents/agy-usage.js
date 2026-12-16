@@ -23,6 +23,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { agyQuotaWindows, printedJson } from "../../core/agent-limits.js";
 import { agentEnv, onPath, resolveAgentCommand } from "./agent-process.js";
 import { archiveKind } from "./installs.js";
@@ -228,13 +229,21 @@ export function createAgyUsage({ dir, downloaded = () => null, feed = null, log 
     await clear(folder, [name]);
     const made = `${at}.${randomBytes(4).toString("hex")}.new`;
     await copyTo(program, made, constants.COPYFILE_FICLONE);
-    try {
-      await rename(made, at);
-    } catch {
-      const apart = join(folder, randomBytes(4).toString("hex"));
-      await mkdir(apart);
-      await rename(made, join(apart, name));
-      return join(apart, name);
+    for (let i = 0; ; i++) {
+      try {
+        await rename(made, at);
+        break;
+      } catch (/** @type {any} */ e) {
+        // Windows can hold a program briefly after it exits. Keep the copy for the next queued read.
+        if (WIN && i < 3 && ["EBUSY", "EACCES", "EPERM"].includes(e.code)) {
+          await delay(25 * 2 ** i);
+          continue;
+        }
+        const apart = join(folder, randomBytes(4).toString("hex"));
+        await mkdir(apart);
+        await rename(made, join(apart, name));
+        return join(apart, name);
+      }
     }
     await keepRecord(folder, { made: stateOf(await stat(at, { bigint: true })), of: stateOf(vetted) });
     return at;
