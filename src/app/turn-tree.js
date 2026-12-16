@@ -325,7 +325,8 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, perRound
         for (const [agent, had] of m?.hands || []) if (!here.has(agent)) here.set(agent, had);
         const beganAlone = beforeCommand ? at.has(place) && beforeCommand.has(place) : solo.has(place);
         const single = !m && beganAlone && [...here.values()].filter((h) => h.command).length === 1;
-        const commandAlone = single && memory.placesAlone?.(chainId, [place], since)?.has(place);
+        // Alone since the round's own window began, as its record says it: the tree's start where none is known.
+        const commandAlone = single && memory.placesAlone?.(chainId, [place], (before && takenAt.get(before)) ?? since)?.has(place);
         for (const [agent, { paths, command: ran }] of here) {
           if (!paths.length && !ran) continue;
           out.rows.push({ place, round, agent, before, after, base, own: [...new Set(paths)], command: ran, ...(ran && commandAlone && { commandAlone: true }) });
