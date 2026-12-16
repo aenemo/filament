@@ -2244,6 +2244,21 @@ describe("native sessions: the service", () => {
       assert.equal(archive.getCompactions(id).length, 1);
     });
 
+    // (fails before: no — the lead's X1: the owner's rule, that a chat whose every turn is under its newest compaction is
+    // asked nothing however large that compaction's summary is; with the head check gone the plan's own window, empty
+    // past the head, still offers no way, so this pins the rule, not the line)
+    test("no cold question with every turn under a large summary, a side model set", async () => {
+      const { s, id, send, first, idle } = loop({ work: false });
+      await first();
+      archive.addCompaction(id, { fromTurn: 1, toTurn: 1, summaryText: "the summary at length ".repeat(4000), method: "summary" });
+      assert.equal((await s.preview(id, { compaction: true })).compaction.methods.summary.possible, false, "nothing past the head to summarise");
+      idle();
+      const count = summaries.length;
+      assert.equal(textOfMessage((await send("two")).at(-1)), "two");
+      assert.equal(summaries.length, count);
+      assert.equal(archive.getCompactions(id).length, 1);
+    });
+
     test("no warm change question with every turn under the summary", async () => {
       const { s, id, first, send } = loop({ fold: false });
       await first();
@@ -2806,6 +2821,126 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
       assert.equal(e.extra.resumeQuestion.why, "lost");
       assert.deepEqual(e.extra.resumeQuestion.ways, [], "weighed by the 60,000 the session that went held, the side model's summary looked like room");
       return true;
+    });
+  });
+
+  // The rules the ways of a cold, changed or lost question follow (X11; the lead's mutation pass of 12-16 found each one
+  // held by no test): each pinned here.
+  describe("making room on resume: the rules its ways follow", () => {
+    /** What the agent said it held as the chat's newest turn ended, its own prompt and tools `own` of it. @param {string} id @param {number} held @param {number | null} own */
+    const measured = (id, held, own) =>
+      archive.mergeTurnMeta(archive.turnBodies(id).at(-1).turnId, { facts: { upstream: "ag", agentSession: true, context: { held, ...(own == null ? {} : { own }), window: 200_000, usable: null, verdict: null, source: "agent" } } });
+    /**
+     * A chat on the agent whose one turn asked at length and read a long tool report; what the agent held as it ended
+     * (`held`, `own` of it its own); what the agent does itself: compact its own context (`owns`), write Filament's
+     * summary in its session (`writes`); `kept`: whether it still holds its session.
+     * @param {{ held?: number, own?: number | null, owns?: boolean, writes?: boolean, kept?: boolean, compaction?: any, cfg?: any }} [o]
+     */
+    const chatOf = async ({ held = 60_000, own = null, owns = false, writes = false, kept = true, compaction = {}, cfg = agentConfig } = {}) => {
+      idle(0);
+      const pipe = fakePipeline({ resultText: () => "tool report ".repeat(4000) });
+      const agentSelf = /** @type {any} */ ({ holds: () => kept, how: () => (writes ? "fork" : null), compacts: () => (owns ? "own" : null) });
+      const s = createSessions({ ...deps(pipe), config: cfg, agentSelf, now: () => Date.now() + skew });
+      const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { compaction } } });
+      await say(s, id, "request ".repeat(4000));
+      measured(id, held, own);
+      return { s, id, pipe };
+    };
+    /** The ways the next message's question offers, sorted; null where the message went without one. @param {any} s @param {string} id */
+    const waysOf = async (s, id) => {
+      try {
+        await say(s, id, "two");
+        return null;
+      } catch (/** @type {any} */ e) {
+        if (e?.status !== 409 || !e.extra?.resumeQuestion) throw e;
+        return [...e.extra.resumeQuestion.ways].sort();
+      }
+    };
+    const cold = () => idle(2 * 3_600_000);
+    /** What the chat sends ahead changed since the agent was last sent it. @param {string} id */
+    const changed = (id) => archive.mergeMeta(id, { agentPrintSent: { ...archive.getChain(id).meta.agentPrintSent, build: "0000000000000000" } });
+
+    // (fails before: yes, with way:self's push removed — the lead's X17; and with a session writer given to an agent's
+    // chat, the lead's X9, whose guard in the service went: compactor.js `chooseWriter` gives it none)
+    test("the agent's summary in its own session is a way where the agent writes one, and Filament's summary by the same model never is", async () => {
+      const { s, id } = await chatOf({ writes: true, compaction: { model: "w-1" } });
+      cold();
+      const ways = await waysOf(s, id);
+      assert.ok(ways?.includes("way:self") && ways.includes("side"), JSON.stringify(ways));
+      assert.ok(!ways.includes("same"), JSON.stringify(ways));
+    });
+
+    // (fails before: yes, with `!changes.length &&` removed — the lead's X10)
+    test("the agent's own compaction is a way after a break, never after a change in what the chat sends ahead: its session would keep that in its old form", async () => {
+      const one = await chatOf({ owns: true, compaction: { model: "w-1" } });
+      cold();
+      assert.ok((await waysOf(one.s, one.id))?.includes("way:own"), "after a break");
+      const two = await chatOf({ owns: true, compaction: { model: "w-1" } });
+      changed(two.id);
+      const ways = await waysOf(two.s, two.id);
+      assert.ok(ways && ways.length && !ways.includes("way:own"), `after a change: ${JSON.stringify(ways)}`);
+    });
+
+    // (fails before: yes, with `|| summary.status === 400` removed — the lead's X14)
+    test("the agent's own compaction is a way where no model could write Filament's summary", async () => {
+      const { s, id } = await chatOf({ owns: true });
+      cold();
+      assert.ok((await waysOf(s, id))?.includes("way:own"));
+    });
+
+    // (fails before: yes, with `!lost` removed from the agent's own ways — the lead's X15)
+    test("a lost session is offered none of its agent's own ways, whose session is gone: Filament's ways on its copy still are", async () => {
+      const { s, id } = await chatOf({ kept: false, owns: true, writes: true, compaction: { model: "w-1" } });
+      const ways = await waysOf(s, id);
+      assert.ok(ways && !ways.includes("way:own") && !ways.includes("way:self"), JSON.stringify(ways));
+      assert.ok(ways.includes("side"), JSON.stringify(ways));
+    });
+
+    // (fails before: yes, with the share weighed where no session holds one — the lead's X7: a lost session has no `at`,
+    // which the share now reads alone)
+    test("a lost session's ways are weighed without its agent's own share: its fresh session starts from the copy alone", async () => {
+      const { s, id } = await chatOf({ kept: false, held: 120_000, own: 100_000, compaction: { model: "w-1" } });
+      assert.ok((await waysOf(s, id))?.includes("side"));
+    });
+
+    // (fails before: yes, with `!writerProblem(…)` removed — the lead's X12)
+    test("a side model no call could reach now is no way", async () => {
+      const on = await chatOf({ compaction: { model: "w-1" } });
+      cold();
+      assert.ok((await waysOf(on.s, on.id))?.includes("side"), "its upstream on");
+      const off = { get: () => ({ ...agentConfig.get(), upstreams: agentConfig.get().upstreams.map((/** @type {any} */ u) => (u.id === "api" ? { ...u, enabled: false } : u)) }) };
+      const { s, id } = await chatOf({ compaction: { model: "w-1" }, cfg: off });
+      cold();
+      assert.ok(!(await waysOf(s, id))?.includes("side"), "its upstream off");
+    });
+
+    // (fails before: yes, with `after + share < p.now` as `<=` — the lead's X3)
+    test("a way that would leave the chat exactly as large is no way: the fold, weighed with the agent's own share", async () => {
+      for (const [under, asks] of /** @type {const} */ ([[0, false], [1, true]])) {
+        const { s, id } = await chatOf();
+        const plan = (await s.preview(id, { compaction: true })).compaction;
+        const fold = plan.methods.fold;
+        assert.ok(fold.possible && fold.after < plan.now, `the fold alone makes room: ${fold.after} of ${plan.now}`);
+        measured(id, 60_000, plan.now - fold.after - under);
+        cold();
+        assert.deepEqual(await waysOf(s, id), asks ? ["fold"] : null, `its share leaves the fold ${under} under what the chat holds`);
+      }
+    });
+
+    // (fails before: yes, with answerAsked's struck ways back to none — the lead's X16)
+    test("Filament's own answer to a changed question takes only a way it offered: the side model's summary, not the fold the agent's share left no smaller", async () => {
+      const cfg = { get: () => ({ ...agentConfig.get(), experimental: { askHandoff: true, askCompaction: false } }) };
+      const { s, id } = await chatOf({ compaction: { model: "w-1" }, cfg });
+      const plan = (await s.preview(id, { compaction: true })).compaction;
+      const fold = plan.methods.fold;
+      assert.ok(fold.possible && fold.instant && plan.writers.side.after < fold.after, `the fold is the one a changed chat's card recommends, and the summary leaves less: ${JSON.stringify({ fold: fold.after, side: plan.writers.side.after, now: plan.now })}`);
+      measured(id, 60_000, plan.now - fold.after);
+      changed(id);
+      const asked = summaries.length;
+      await say(s, id, "two");
+      assert.equal(archive.getCompactions(id).at(-1)?.method, "summary", "the side model's summary made the room");
+      assert.equal(summaries.length, asked + 1);
+      assert.equal(summaries.at(-1).model, "w-1");
     });
   });
 

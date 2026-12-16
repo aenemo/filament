@@ -123,7 +123,9 @@ describe("filament set while a chat's turn runs", () => {
       const said = await run(["set", "model.effort", "high", "--chat", id]);
       assert.equal(said.code, EXIT.ok, said.text);
       assert.match(said.out.join("\n"), /\nA turn runs in this chat on agent\/brain-model: it goes on there, and its next turn uses \S+\. --now switches it at its next step\.$/);
-      assert.equal((await switchOf(id))?.pending?.follows, null, "nothing was answered");
+      // A write without --now answers the change next, as the command says, and the card says From its next turn (the
+      // lead's X2): it left the card asking, a step one press away from moving the turn.
+      assert.equal((await switchOf(id))?.pending?.follows, false, "its next turn, as the command said");
       // (fails before: yes — the line said nothing of the cache; brain-model takes no level inside the conversation)
       const plain = await run(["set", "model.effort", "high", "--chat", id, "--now"]);
       assert.equal(plain.code, EXIT.ok, plain.text);
@@ -135,6 +137,26 @@ describe("filament set while a chat's turn runs", () => {
       const j = JSON.parse(now.out.join("\n"));
       assert.deepEqual([j.changed, j.switch?.answered, j.switch?.pending?.kind, j.switch?.pending?.follows], [false, "step", "effort", true]);
       assert.equal((await switchOf(id))?.pending?.follows, true, "the turn follows it at its next step");
+    });
+  });
+
+  // (fails before: yes — the lead's X2: a write without --now joined a step answered before, the command said the turn
+  // goes on there, and the turn moved at that step)
+  test("without --now after a step answered: that step waits for the next turn too, the command says so, and --now takes it back", async () => {
+    const id = await chat();
+    await heldTurn(id, async () => {
+      const step = await run(["set", "model.effort", "high", "--chat", id, "--now"]);
+      assert.equal(step.code, EXIT.ok, step.text);
+      assert.equal((await switchOf(id))?.pending?.follows, true);
+      const said = await run(["set", "model.effort", "low", "--chat", id]);
+      assert.equal(said.code, EXIT.ok, said.text);
+      assert.match(said.out.join("\n"), /\nA turn runs in this chat on agent\/brain-model: it goes on there, and its next turn uses \S+; the switch at its next step answered before waits for that turn too\. --now switches it at its next step\.$/);
+      const p = (await switchOf(id))?.pending;
+      assert.deepEqual([p?.follows, p?.waited], [false, true]);
+      const again = await run(["set", "model.effort", "low", "--chat", id, "--now"]);
+      assert.equal(again.code, EXIT.ok, again.text);
+      const q = (await switchOf(id))?.pending;
+      assert.deepEqual([q?.follows, q?.waited], [true, undefined]);
     });
   });
 

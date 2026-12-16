@@ -1,0 +1,816 @@
+// @ts-check
+// Filament's copy of a chat starts at every compaction a coding agent makes of its own context, a summary handed over
+// or none (the lead's X12 A of 12-16): where the agent hands none, the copy's head is a pointer — the line that says the
+// turns before the cut are not in the copy — and no model is called. The archive keeps every turn whole. Marks of such a
+// compaction written before the copy followed them are adopted once, where the records show the session goes on.
+import { test, describe, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { FIXTURES, FAKE_ACP_AGENT, startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeDirs, until } from "./helpers/wait.js";
+import { pointedLine, pointerLine } from "../src/core/pointer.js";
+import { MISSING_SUMMARY, POINTER_ACK, ROUNDS_LINE, SUMMARY_ACK, activeCompactions, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, earlierOf, isPointer, leadOf, ownCompactionMark, ownWriter, sessionsWentOn, summaryStart } from "../src/app/sessions/compaction.js";
+import { adoptOwnMark } from "../src/app/sessions/agent-copy.js";
+import { sessionSince } from "../src/app/sessions/agent-line.js";
+import { summaryEstimate } from "../src/app/sessions/compactor.js";
+import { compactionWords } from "../src/ui/harness/lib/labels.js";
+import { Archive } from "../src/services/memory/archive.js";
+import { createUpdateReader } from "../src/adapters/agents/acp/updates.js";
+import { createAgentRun } from "../src/app/agent-run.js";
+import { conversationKey } from "../src/core/conversation.js";
+import { marksSure } from "../src/adapters/agents/compactions.js";
+import { blockPlan, reattachBlock, withRecall } from "../src/app/sessions/reattach.js";
+
+/** A pointer row: Codex compacted during turn 8 after call c3, turns 1–7 before it. */
+const POINTER = { id: 5, method: "own", kind: "plain", from_turn: 1, to_turn: 7, created_at: 800, text: pointerLine({ by: "Codex", from: 1, to: 7, during: 8 }), detail: { during: 8, cutAfter: "c3", by: "Codex", how: "agent-own", pointer: true } };
+
+describe("the pointer's words and what reads it", () => {
+  // (fails before: yes — the line did not exist: an agent's compaction that handed no summary over moved nothing)
+  test("the line: which turns are not in the copy, and whose; the mark in the turn; no summary is read into it", () => {
+    assert.equal(POINTER.text, "[Codex compacted its own context during turn 8 and handed Filament no summary: turns 1–7 and the work of turn 8 up to then are not in this copy. Carry on from where the conversation stands.]");
+    assert.equal(pointerLine({ by: "Codex", from: 1, to: 0, during: 1 }), "[Codex compacted its own context during turn 1 and handed Filament no summary: the work of turn 1 up to then is not in this copy. Carry on from where the conversation stands.]");
+    assert.equal(pointerLine({ by: null, from: 3, to: 3 }), "[The agent compacted its own context and handed Filament no summary: turn 3 is not in this copy. Carry on from where the conversation stands.]");
+    assert.equal(pointedLine({ by: "Codex", from: 1, to: 7 }), "[Of the turns before it, turns 1–7 are not in this copy: Codex compacted them in its own session and handed Filament no summary.]");
+    assert.ok(isPointer(POINTER));
+    assert.equal(ownWriter(POINTER), null, "no summary of the agent's: none is said to be one");
+    assert.equal(sessionsWentOn(POINTER), true, "the session that compacted goes on");
+    assert.equal(leadOf(POINTER), POINTER.text);
+    assert.equal(earlierOf(POINTER), POINTER.text, "a writer reading from it is told the same");
+    assert.equal(ownCompactionMark("Codex", true), "[Codex compacted its own context at this point of the turn and handed Filament no summary: the work before it is not in this copy.]");
+    assert.equal(summaryEstimate(10_000, [POINTER, { text: MISSING_SUMMARY }]), summaryEstimate(10_000, []), "neither is a summary whose length says how long one comes back");
+    assert.equal(compactionWords({ fromTurn: 1, toTurn: 7, method: "own", chars: 0, detail: POINTER.detail }), "Codex compacted its own context during turn 8 and handed no summary over: Filament's copy starts from that point, the turns before it in the archive");
+    assert.equal(compactionWords({ fromTurn: 1, toTurn: 7, method: "own", chars: 0, detail: { ...POINTER.detail, cutAfter: null } }), "Codex compacted its own context during turn 8 and handed no summary over: Filament's copy starts with turn 8 whole, the turns before it in the archive");
+    assert.equal(compactionWords({ fromTurn: 1, toTurn: 5, method: "own", chars: 0, detail: { by: "Codex", pointer: true } }), "turns 1–5 compacted by Codex, in its own session, with no summary handed over: Filament's copy starts after them, the turns in the archive");
+  });
+
+  // (fails before: yes — the copy kept the turn whole and every turn before it)
+  test("the turn it fell in: from the cut on, the mark in the work's place; where the cut is not known, the turn whole", () => {
+    const t = { n: 8, work: [
+      { role: "assistant", content: [{ type: "tool_use", id: "c3", name: "bash", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "c3", content: "ok" }] },
+      { role: "assistant", content: [{ type: "text", text: "Going on." }] },
+    ] };
+    const cut = afterOwnCompaction(t, POINTER);
+    assert.deepEqual(cut.work.map((m) => m.content.map((/** @type {any} */ b) => b.text || b.type).join("|")), [ROUNDS_LINE, ownCompactionMark("Codex", true), "Going on."]);
+    const unknown = { ...POINTER, detail: { ...POINTER.detail, cutAfter: null } };
+    assert.equal(afterOwnCompaction(t, unknown), t, "nothing cut on a guess");
+  });
+
+  // (fails before: yes — the lead's X12 A11: a summary written over the copy's head stood for the head's turns too)
+  test("A11: a summary of Filament's written over a pointer stands for the turns from its cut on, and keeps the pointer's turns to say", () => {
+    assert.deepEqual(summaryStart(POINTER, 1), { fromTurn: 8, pointed: { by: "Codex", from: 1, to: 7 } });
+    const between = { ...POINTER, to_turn: 5, detail: { by: "Codex", how: "agent-own", pointer: true } };
+    assert.deepEqual(summaryStart(between, 1), { fromTurn: 6, pointed: { by: "Codex", from: 1, to: 5 } });
+    const over = { method: "summary", from_turn: 8, to_turn: 11, text: "S", detail: { pointed: { by: "Codex", from: 1, to: 7 } } };
+    assert.deepEqual(summaryStart(over, 1), { fromTurn: 8, pointed: { by: "Codex", from: 1, to: 7 } }, "and the next over it keeps it");
+    assert.equal(leadOf(over), `[Filament compacted turns 8–11 into the summary below. Carry on from it where the conversation stands, without recapping it.]\n${pointedLine({ by: "Codex", from: 1, to: 7 })}\nS`);
+    assert.deepEqual(summaryStart(null, 3), { fromTurn: 3, pointed: null });
+  });
+
+  // (fails before: yes — another agent's session was handed the copy as if it held what the pointer took)
+  test("T8: the session that compacted goes on; another agent's, behind the cut, starts fresh from the copy", () => {
+    const turns = [
+      { n: 1, startedAt: 100, meta: { facts: { upstream: "cc" } } },
+      { n: 2, startedAt: 200, meta: { facts: { upstream: "cx" } } },
+      { n: 8, startedAt: 700, meta: { facts: { upstream: "cx" } } },
+    ];
+    const { base, rows } = compactionBases([POINTER], turns);
+    assert.equal(base, 0);
+    assert.deepEqual([...rows], [["", 5], ["cx", 0]], "cc moves to the pointer; cx, which compacted, stands where it stood");
+  });
+
+  // (fails before: no — a row's rewind is the row's own; pinned for the pointer: the lead's X12 A8)
+  // (fails before: no — no block rode after a pointer; pinned: one that says no summary is still read as a block)
+  test("the block after it says no summary, and is read as any block: its plan, and what recall brings back", () => {
+    const block = reattachBlock({ files: [], plan: [{ text: "Fix the cut", status: "doing" }], root: "", rules: [], redact: null, window: 200000, pointer: true }).text;
+    assert.equal(block, "[Filament brought these back after the compaction: the plan as it stood.]\n\n<plan>\n- [doing] Fix the cut\n</plan>");
+    assert.deepEqual(blockPlan(block), [{ status: "doing", text: "Fix the cut" }]);
+    assert.match(withRecall(block, { from: 1, to: 7 }), /^\[Filament brought these back after the compaction: the plan as it stood\. Any of turns 1–7 comes back word for word with filament_recall/);
+  });
+
+  test("T6: a rewind of the turn it fell in, or of one before, takes it away; of a turn after, leaves it", () => {
+    assert.deepEqual(activeCompactions([POINTER], [{ n: 8, at: 900 }]), []);
+    assert.deepEqual(activeCompactions([POINTER], [{ n: 6, at: 900 }]), []);
+    assert.deepEqual(activeCompactions([POINTER], [{ n: 9, at: 900 }]), [POINTER]);
+    assert.deepEqual(activeCompactions([POINTER], [{ n: 8, at: 700 }]), [POINTER], "one before it was written is not its");
+  });
+});
+
+describe("I2: a head whose summary the archive no longer holds", () => {
+  let dir = "";
+  after(() => removeDirs(dir));
+  // (fails before: yes — the head fell back to the older row with a summary, the turns between back in the copy)
+  test("still marks where the copy starts, saying its summary is missing; no older head is taken", () => {
+    dir = mkdtempSync(join(tmpdir(), "filament-i2-"));
+    /** @type {any} */
+    const a = new Archive({ file: join(dir, "archive.db") });
+    try {
+      const chain = a.chainForKey("h:i2", { cwd: dir, client: "harness", model: "m-1" }).id;
+      a.addCompaction(chain, { fromTurn: 1, toTurn: 2, summaryText: "older", kind: "plain", window: "harness", method: "summary", detail: {} });
+      const { id } = a.addCompaction(chain, { fromTurn: 1, toTurn: 5, summaryText: "newer, gone", kind: "plain", window: "harness", method: "summary", detail: {} });
+      const hash = a.getCompactions(chain).find((/** @type {any} */ c) => c.id === id).summary_hash;
+      a.db.prepare("DELETE FROM messages WHERE hash = ?").run(hash);
+      const head = compactionHead(compactionsInForce(a, chain));
+      assert.deepEqual([head?.id, head?.to_turn, head?.text], [id, 5, MISSING_SUMMARY]);
+    } finally {
+      a.close();
+    }
+  });
+});
+
+describe("A10: memory reads the turns a pointer stands for whole", () => {
+  let dir = "";
+  after(() => removeDirs(dir));
+  // (fails before: no — no pointer was written; pinned: the archive's view would take its line for a summary and read
+  // the chat from its cut on)
+  test("the archive's view of the chat names no summary for them and keeps every turn", () => {
+    dir = mkdtempSync(join(tmpdir(), "filament-a10-"));
+    /** @type {any} */
+    const a = new Archive({ file: join(dir, "archive.db") });
+    try {
+      const chain = a.chainForKey("h:a10", { cwd: dir, client: "harness", model: "m-1" }).id;
+      for (const w of ["one", "two", "three"]) {
+        const { turnId } = a.beginTurn(chain, { requestId: w, userMessage: { role: "user", content: [{ type: "text", text: w }] } });
+        a.finishTurn(turnId, { finalMessage: { role: "assistant", content: [{ type: "text", text: `Echo: ${w}` }] } });
+      }
+      a.addCompaction(chain, { fromTurn: 1, toTurn: 1, summaryText: pointerLine({ by: "Codex", from: 1, to: 1, during: 2 }), kind: "plain", window: "harness", method: "own", detail: { during: 2, cutAfter: null, by: "Codex", how: "agent-own", pointer: true } });
+      // The view from the newest compaction on (memory's `compact`): a pointer starts none of it.
+      const seen = a.render(chain, { view: "compact", budgetTokens: 100000 });
+      assert.deepEqual([seen.from, seen.to, /### Summary/.test(seen.text), seen.text.includes("Echo: one")], [1, 3, false, true], seen.text);
+    } finally {
+      a.close();
+    }
+  });
+});
+
+describe("A9: a mark written before the copy followed it", () => {
+  /** A turn on `up`, its number `n`, begun at `n * 100`. @param {number} n @param {string} up @param {any} [meta] */
+  const turn = (n, up, meta = {}) => ({ n, turnId: n, startedAt: n * 100, meta: { facts: { upstream: up }, ...meta } });
+  const OLD = { ownCompaction: { by: "Codex", left: "unsaid" } };
+  /** An archive that keeps the row a pointer writes. */
+  const archiveOf = () => {
+    /** @type {any[]} */
+    const written = [];
+    return {
+      written,
+      getTurn: (/** @type {number} */ id) => ({ n: id }),
+      getCompactions: () => [],
+      keptMarksAt: () => null,
+      addCompaction: (/** @type {string} */ _c, /** @type {any} */ f) => (written.push(f), { id: 9 }),
+    };
+  };
+  /** @param {any[]} turns @param {{ compactions?: any[], sure?: boolean, moved?: boolean, holds?: boolean | null }} [o] */
+  const decide = (turns, { compactions = [], sure = true, moved = false, holds = true } = {}) => {
+    const archive = archiveOf();
+    const d = adoptOwnMark({ archive, chainId: "c", turns, compactions, sure: () => sure, moved: () => moved, holds: () => holds });
+    return { d, written: archive.written };
+  };
+  const chat = () => [turn(1, "cx"), turn(2, "cx", OLD), turn(3, "cx"), turn(4, "cx")];
+
+  // (fails before: yes — such a mark moved nothing: 14tbsaqw's copy weighed 1,459,347 tokens beside Codex's 166,627)
+  test("T9: the newest mark is adopted where every turn since ran on in the agent's session it compacted, as the pointer its turn's end writes now, the turn whole", () => {
+    const { d, written } = decide([...chat(), turn(5, "cx", OLD), turn(6, "cx")]);
+    assert.deepEqual(d, { turn: 5, adopted: true, row: 9 });
+    assert.equal(written.length, 1);
+    const [row] = written;
+    assert.deepEqual([row.fromTurn, row.toTurn, row.method, row.detail.during, row.detail.cutAfter, row.detail.pointer, row.detail.by], [1, 4, "own", 5, null, true, "Codex"]);
+    assert.equal(row.summaryText, pointerLine({ by: "Codex", from: 1, to: 4, during: 5 }));
+    assert.deepEqual(decide([turn(1, "cx")]).d, null, "no such mark: nothing to decide");
+    const kept = { ownCompaction: { by: "Codex", left: "unsaid", cutAfter: null } };
+    assert.deepEqual(decide([turn(1, "cx"), turn(2, "cx", kept)]).d, null, "a mark that names its cut was followed as it was made");
+    const inferred = { ownCompaction: { by: "Codex", left: "unsaid", inferred: true } };
+    assert.deepEqual(decide([turn(1, "cx"), turn(2, "cx", inferred)]).d, null, "one Filament only inferred moves nothing");
+  });
+
+  // (fails before: yes — the same)
+  test("T9: in doubt nothing is adopted, and why is kept", () => {
+    const no = (/** @type {any[]} */ turns, /** @type {any} */ o = {}) => {
+      const { d, written } = decide(turns, o);
+      assert.equal(written.length, 0);
+      return d?.adopted === false ? d.why : d;
+    };
+    assert.equal(no([turn(1, "cx"), { ...turn(2, "cx", OLD), meta: OLD }]), "turn 2 names no agent it ran on", "an imported turn");
+    assert.equal(no([turn(1, "cx"), turn(2, "cx", { ...OLD, facts: { upstream: "cx", stopReason: "refusal" } })]), "turn 2 was refused");
+    assert.equal(no([...chat(), turn(5, "cc")]), "turn 5 did not run on the agent that compacted in turn 2");
+    assert.equal(no([...chat(), turn(5, "cx", { facts: { upstream: "cx", stopReason: "refusal" } })]), "turn 5 was refused");
+    assert.equal(no([...chat(), turn(5, "cx", { facts: { upstream: "cx", full: true } })]), "turn 5 found the agent's session full");
+    assert.equal(no([...chat(), turn(5, "cx", { facts: { upstream: "cx", context: { own: 9000 } } })]), "turn 5 began a session new to the agent");
+    assert.equal(no(chat(), { compactions: [{ id: 3, method: "summary", created_at: 250, detail: {} }] }), "Filament compacted the chat since turn 2 began");
+    assert.equal(no(chat(), { compactions: [{ id: 3, method: "own", created_at: 350, detail: { during: 3, by: "Codex" } }] }), "Filament's copy of the chat moved since turn 2 began");
+    // (reviewer sa_52479cae: an ACP agent's fall in what it held, or a session that held less than the chat, left the
+    // same mark as Codex's said compaction)
+    assert.equal(no(chat(), { sure: false }), "the mark in turn 2 may be of a fall in what the agent held, or of a session that held less than the chat: its records do not say which");
+    const codex = { type: "codex", acp: {} };
+    assert.deepEqual(
+      [codex, { ...codex, acp: { catchUp: false } }, { ...codex, acp: { seedHistory: false } }, { type: "acp", acp: {} }, { type: "cursor-sdk" }, null].map(marksSure),
+      [true, false, false, false, false, false],
+      "Codex's alone, its seed and catch-up on: an ACP bridge infers some, and a session that skipped turns or began without them owes the chat",
+    );
+    assert.equal(no(chat(), { moved: true }), "the chat moved to another folder since turn 2");
+    assert.equal(no(chat(), { holds: false }), "the agent no longer holds the session it compacted in turn 2");
+    assert.equal(no(chat(), { holds: null }), "nothing can say whether the agent still holds the session it compacted in turn 2");
+    // What it never weighs: another agent's own turn reporting back, a command, a rewound turn.
+    const aside = [...chat(), turn(5, "cc", { facts: { upstream: "cc" }, own: true }), turn(6, "cc", { command: true }), turn(7, "cc", { rewound: { at: 1 } })];
+    assert.equal(decide(aside).d?.adopted, true);
+    assert.deepEqual(sessionSince({ turns: chat(), compactions: [], k: chat()[1] }), { upstream: "cx" });
+  });
+});
+
+describe("through the app, on Codex", () => {
+  const CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
+  /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
+  let up;
+  /** @type {Awaited<ReturnType<typeof startApp>>} */
+  let shim;
+  let root = "";
+  let projDir = "";
+  let heard = "";
+  before(async () => {
+    root = mkdtempSync(join(tmpdir(), "filament-own-pointer-"));
+    projDir = join(root, "project");
+    heard = join(root, "codex-calls.jsonl");
+    mkdirSync(projDir);
+    writeFileSync(join(projDir, "README.md"), "hello agent\n");
+    const git = (/** @type {string[]} */ ...args) => execFileSync("git", args, { cwd: projDir, stdio: "ignore" });
+    git("init", "-q");
+    git("add", ".");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init");
+    // Each request counted as what it carries, so a loop chat's meter reads its history as it is.
+    up = await fakeUpstream((call) => anthropicReply("Loop here.", { model: "m-1", usage: { input_tokens: Math.ceil(JSON.stringify(call.body ?? "").length / 4), output_tokens: 5 } }));
+    shim = await startApp({
+      configure: (cfg) => {
+        cfg.upstreams = [
+          { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: heard }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "cc", name: "Claude Code (agent via ACP)", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
+        ];
+        cfg.routes = [
+          { match: "cx/*", upstream: "cx", upstreamModel: "{1}", enabled: true },
+          { match: "cc/*", upstream: "cc", upstreamModel: "{1}", enabled: true },
+          { match: "m-1", upstream: "m", upstreamModel: "{model}", enabled: true },
+        ];
+        cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
+      },
+    });
+  });
+  after(async () => {
+    await shim.stop();
+    await up.close();
+    await removeDirs(root);
+  });
+  /** @param {string} path @param {any} [init] */
+  const json = async (path, init) => (await shim.api(path, init)).json();
+  /** @param {string} id */
+  const at = (id) => `/api/sessions/${encodeURIComponent(id)}`;
+  /** A session on `model`. @param {string} model */
+  const open = async (model) => String((await json("/api/sessions", { method: "POST", body: { cwd: projDir, model, preset: "plain", settings: { context: { compaction: { model: "m-1" } } } } })).id);
+  /** The turn's record, once its run's account is on it. @param {string} id */
+  const recordOf = (id) =>
+    until(async () => {
+      const rec = await shim.record(id);
+      return rec?.acp?.run || rec?.status ? rec : null;
+    }, `${id}'s record`);
+  /** A turn as the page sends one: its record's notes. @param {string} id @param {string} content @param {any} [more] */
+  const say = async (id, content, more = {}) => {
+    const res = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content, stream: true, runEvents: true, ...more } });
+    assert.equal(res.status, 200, await res.clone().text());
+    await res.text();
+    const rec = await recordOf(String(res.headers.get("x-filament-request-id")));
+    return { notes: /** @type {string[]} */ ([...(rec.priorChanges || []), ...(rec.changes || [])]) };
+  };
+  /** The session's compaction rows, as the archive keeps them. @param {string} id */
+  const rows = (id) => /** @type {any} */ (shim.app.memory.archive).getCompactions(id);
+  /** A message as `role:words|[call name]|=result`. @param {any} m */
+  const shown = (m) => `${m.role}:${(Array.isArray(m.content) ? m.content : [{ type: "text", text: m.content }]).map((/** @type {any} */ b) => (b.type === "text" ? b.text : b.type === "tool_use" ? `[${b.name}]` : `=${typeof b.content === "string" ? b.content : JSON.stringify(b.content)}`)).join("|")}`;
+  /** The preview as the next request would carry it, with `text` as the message. @param {string} id @param {string} text @param {string} [more] */
+  const preview = (id, text, more = "") => json(`${at(id)}/compose?dry=1&prompt=1&text=${encodeURIComponent(text)}${more}`);
+  /** The turns a preview's composition holds, by number. @param {any} c */
+  const held = (c) => c.perTurn.map((/** @type {any} */ t) => t.n);
+  /** What Codex was sent as each turn's prompt, oldest first. */
+  const prompts = () =>
+    (existsSync(heard) ? readFileSync(heard, "utf8") : "").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.method === "turn/start").map((c) => (c.params?.input || []).map((/** @type {any} */ i) => i.text || "").join(""));
+  /** The config as the app started with it, taken at the first change. @type {any} */
+  let started = null;
+  /** Upstream `id` as `change` makes it, for one test; none puts the config back as the app started. @param {string} id @param {((u: any) => any) | null} change */
+  const upstreamAs = async (id, change) => {
+    started ??= (await (await shim.api("/api/state")).json()).config;
+    const upstreams = started.upstreams.map((/** @type {any} */ u) => (u.id === id && change ? change(u) : u));
+    const put = await shim.api("/api/config", { method: "PUT", body: { ...started, upstreams } });
+    assert.equal(put.status, 200, await put.text());
+  };
+  /** Codex's upstream as `change` makes it, for one test. @param {((u: any) => any) | null} change */
+  const codexAs = (change) => upstreamAs("cx", change);
+  /** Codex's model with a window of `tokens`, as its upstream prices it: a chat chooses only among the windows its model offers. @param {number} tokens */
+  const windowOf = (tokens) => (/** @type {any} */ u) => ({ ...u, pricing: { "gpt-6-astra": { input: 1, output: 1, contextTokens: tokens } } });
+  const WORDS = ["one", "two", "three", "four", "five", "six", "seven"];
+  /** What makes each of the turns before the cut weigh some 1,500 tokens: what the copy would carry without the pointer. */
+  const PAD = "and the words around them ".repeat(300).trim();
+  const POINTED = "acp: Codex compacted its own context during the turn and handed no summary over: Filament's copy of the chat starts at that point all the same, this turn from there on; the turns before it are in the archive";
+  const LEAD_8 = "[Codex compacted its own context during turn 8 and handed Filament no summary: turns 1–7 and the work of turn 8 up to then are not in this copy. Carry on from where the conversation stands.]";
+  /** A chat of twelve turns whose eighth Codex compacted in, after a call, handing no summary over. */
+  const twelve = async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of WORDS) await say(id, `${w} ${PAD}`);
+    const eight = await say(id, "~compact ~aftercall eight");
+    const later = [];
+    for (const w of ["nine", "ten", "eleven", "twelve"]) later.push(await say(id, w));
+    return { id, eight, later };
+  };
+
+  // (fails before: yes — 14tbsaqw: no row was written, and the copy was every turn from the first: 1,459,347 tokens
+  // composed beside the 166,627 Codex held)
+  test("T1: Codex compacts after a call in turn 8 and hands no summary over: one pointer row; every reader's copy starts at its cut; the archive keeps turn 3 whole", async () => {
+    const sentBefore = prompts().length;
+    const { id, eight, later } = await twelve();
+    assert.ok(eight.notes.includes(POINTED), eight.notes.join("\n"));
+    const [row, ...more] = rows(id);
+    assert.deepEqual(more, []);
+    assert.deepEqual([row.method, row.kind, row.from_turn, row.to_turn], ["own", "plain", 1, 7]);
+    assert.deepEqual(row.detail, { during: 8, cutAfter: "cmd_c1", by: "Codex", exact: true, model: "gpt-6-astra", how: "agent-own", pointer: true });
+    // The turn's mark names its cut: one that names none is from before the copy followed it, and is adopted (A9).
+    const mark = /** @type {any} */ (shim.app.memory.archive).turnBodies(id).find((/** @type {any} */ t) => t.n === 8)?.meta.ownCompaction;
+    assert.deepEqual(mark, { by: "Codex", left: "unsaid", cutAfter: "cmd_c1" });
+    const pv = await preview(id, "thirteen", "&compaction=1&form=words,fold,plain");
+    assert.deepEqual(pv.current.prompt.messages.map(shown), [
+      `user:${LEAD_8}|[Filament: Any of turns 1–8 comes back word for word with filament_recall({ turn: n }), and filament_recall with no arguments lists them, newest first, with how each answer ended.]`,
+      "assistant:Understood — I continue from where the conversation stands.",
+      "user:~compact ~aftercall eight",
+      `assistant:⚙ [Filament left this turn's 1 tool call out: bash — filament_recall({ turn: 8 }) brings its output back]\n${ROUNDS_LINE}\n${ownCompactionMark("Codex", true)}\nCompacted.`,
+      "user:nine", "assistant:Echo: nine", "user:ten", "assistant:Echo: ten", "user:eleven", "assistant:Echo: eleven", "user:twelve", "assistant:Echo: twelve",
+      "user:thirteen",
+    ]);
+    assert.deepEqual(pv.current.head, { fromTurn: 1, toTurn: 7, kind: "plain", during: 8, pointer: true, by: "Codex" });
+    for (const form of ["words", "fold", "plain"]) assert.deepEqual(held(pv.forms[form]), [8, 9, 10, 11, 12], form);
+    assert.deepEqual([pv.compaction.fromTurn, pv.compaction.turns, pv.compaction.methods.fold.turns], [8, 5, 5], "the plan weighs the copy from the cut");
+    // A model change weighed before any send: the switch question's forms are of the same copy.
+    const asked = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "thirteen", stream: true, settingsPatch: { model: { name: "cc/haiku" } } } });
+    const card = JSON.parse(await asked.text());
+    assert.equal(asked.status, 409, JSON.stringify(card));
+    assert.match(card.error, /Filament hands it the conversation from its own copy: every turn since its agent compacted its own context, which handed no summary over/);
+    assert.deepEqual(Object.keys(card.forms || {}).sort(), ["fold", "fold+2", "plain", "words"]);
+    for (const [form, f] of Object.entries(card.forms)) assert.ok(f.tokens < 1500, `${form} of the switch question weighs the copy from the cut: ${f.tokens}`);
+    // The archive keeps every turn whole: turn 3's words, for recall, search and the page.
+    const tr = await json(`${at(id)}/transcript`);
+    const three = tr.turns.find((/** @type {any} */ t) => t.n === 3);
+    assert.match(JSON.stringify(three), /three/);
+    // Its row on the page has no summary to count or show: its words are the row's own (labels.js).
+    const b = tr.boundaries.find((/** @type {any} */ x) => x.type === "compaction");
+    assert.deepEqual([b.chars, b.text, b.detail.pointer], [0, undefined, true]);
+    // The thread that compacted goes on: each later turn's prompt as typed, the same thread, nothing handed back.
+    assert.deepEqual(prompts().slice(sentBefore + 8), ["nine", "ten", "eleven", "twelve"]);
+    for (const { notes } of later) {
+      assert.ok(notes.some((n) => /^codex: thread \w+ reused/.test(n)), notes.join("\n"));
+      assert.ok(!notes.some((n) => /fresh|another assistant|turns it missed|seeded/.test(n)), notes.join("\n"));
+    }
+  });
+
+  // (fails before: yes — the same)
+  test("T2: two in one turn: the newest one's cut", async () => {
+    const id = await open("cx/gpt-6-astra");
+    await say(id, "one");
+    await say(id, "~compact ~aftercall ~twice two");
+    const [row, ...more] = rows(id);
+    assert.deepEqual(more, []);
+    assert.deepEqual([row.from_turn, row.to_turn, row.detail.during, row.detail.cutAfter, row.detail.pointer], [1, 1, 2, "cmd_c2", true]);
+    const copy = (await preview(id, "three")).current.prompt.messages.map(shown);
+    assert.match(copy[3], /^assistant:⚙ \[Filament left this turn's 1 tool call out: bash/, copy.join("\n"));
+  });
+
+  // (fails before: yes — reviewer sa_52479cae: a turn that failed having done nothing but compact wrote no row, so the
+  // copy kept the turns its agent's session had left)
+  test("T5: a turn that fails having done nothing but compact: the copy starts where its session does", async () => {
+    const id = await open("cx/gpt-6-astra");
+    await say(id, "one");
+    await (await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "~fail-compact two", stream: false } })).text();
+    const [row, ...more] = await until(() => (rows(id).length ? rows(id) : null), "the pointer row");
+    assert.deepEqual(more, []);
+    assert.deepEqual([row.from_turn, row.to_turn, row.detail.during, row.detail.cutAfter, row.detail.pointer], [1, 1, 2, null, true]);
+    const copy = (await preview(id, "three")).current.prompt.messages.map(shown);
+    assert.deepEqual(copy.map((m) => m.split("|")[0]), [
+      "user:[Codex compacted its own context during turn 2 and handed Filament no summary: turn 1 and the work of turn 2 up to then are not in this copy. Carry on from where the conversation stands.]",
+      "assistant:Understood — I continue from where the conversation stands.",
+      "user:three",
+    ]);
+  });
+
+  // (fails before: yes — the row Compact wrote kept no text, so the copy kept every turn)
+  test("T3: Compact, the agent's own way, between turns: a pointer after the turns it compacted; the copy starts after them", async () => {
+    const id = await open("cx/gpt-6-astra");
+    await say(id, "one");
+    await say(id, "two");
+    const res = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "own" } });
+    const done = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(done));
+    assert.deepEqual([done.compaction.method, done.compaction.fromTurn, done.compaction.toTurn, done.compaction.detail.pointer], ["own", 1, 2, true]);
+    assert.match(done.note, /it handed no summary over: Filament's copy starts after turn 2 all the same, the turns before it in the archive/);
+    assert.deepEqual([done.boundary.chars, done.boundary.text], [0, undefined], "the row that lands has no summary to show");
+    // Asked again with no turn since: refused in words of the agent's compaction, not of a summary.
+    const again = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "own" } });
+    assert.equal(again.status, 409, await again.clone().text());
+    assert.match((await again.json()).error, /^nothing to compact: the agent compacted its own context after turn 2, and no turn has finished since/);
+    const copy = (await preview(id, "three")).current.prompt.messages.map(shown);
+    assert.equal(copy[0].split("|")[0], "user:[Codex compacted its own context and handed Filament no summary: turns 1–2 are not in this copy. Carry on from where the conversation stands.]");
+    assert.deepEqual(copy.slice(1), ["assistant:Understood — I continue from where the conversation stands.", "user:three"]);
+    // A fork briefed from here would be briefed from the pointer's line alone: refused, with the ways that carry turns.
+    const briefed = await shim.api(`${at(id)}/fork`, { method: "POST", body: { atTurn: 2, strategy: "brief" } });
+    assert.equal(briefed.status, 409, await briefed.clone().text());
+    assert.match((await briefed.json()).error, /the copy holds nothing to brief the fork from: fork it As it was, or Folded/);
+  });
+
+  // (fails before: yes — reviewer sa_52479cae: /autofit over a pointer with no turn since said the turns were already
+  // under a summary of them, which no one wrote)
+  test("T13: /autofit over the target right after the agent's own Compact: nothing to compact, in words of its compaction", async () => {
+    const id = await open("cx/gpt-6-astra");
+    await say(id, "one");
+    await say(id, "two");
+    const res = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "own" } });
+    assert.equal(res.status, 200, await res.clone().text());
+    // The loop's model reads the copy next, its own part weighed with it. Its window is placed so the target falls
+    // between that part and the copy, as autofit.test.js places its scenarios: over the target, no turn since the pointer.
+    const set = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { model: { name: "m-1" } } } });
+    assert.equal(set.status, 200, await set.clone().text());
+    /** /autofit at a 30% margin, the model's window `window`. @param {number} window @param {boolean} [status] */
+    const fitAt = async (window, status = false) => {
+      await upstreamAs("m", (u) => ({ ...u, pricing: { "m-1": { input: 1, output: 1, contextTokens: window } } }));
+      return json(`${at(id)}/autofit`, { method: "POST", body: { margin: 0.3, status } });
+    };
+    try {
+      const seen = await fitAt(200000, true);
+      assert.ok(seen.fixed > 0 && seen.now > seen.fixed, JSON.stringify(seen));
+      const fit = await fitAt(Math.round(((seen.fixed + seen.now) / 2 / 0.3) * (seen.window / seen.usable)));
+      assert.equal(fit.action, "none", fit.note);
+      assert.match(fit.note, /^over the target but no turn has finished since Codex compacted its own context, and the turns before it are not in the copy: there is nothing to compact/);
+    } finally {
+      await upstreamAs("m", null);
+    }
+  });
+
+  // (fails before: yes — the stop wrote no row: the copy kept every turn)
+  test("T4, T10: a turn stopped after Codex compacted in it: weighed while it runs as its end will write it, and written at the stop", async () => {
+    const id = await open("cx/gpt-6-astra");
+    await say(id, "one");
+    const going = shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "~steer ~compactfirst ~aftercall two", stream: false } });
+    try {
+      await until(async () => (await json(`${at(id)}/switch`)).switch?.on?.upstream === "cx", "turn 2 running");
+      const set = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { model: { name: "m-1" } } } });
+      assert.equal(set.status, 200, await set.clone().text());
+      const w = await until(async () => {
+        const now = (await json(`${at(id)}/switch/weights`)).weights;
+        return now?.running && now.question?.compacted ? now : null;
+      }, "the weights of the running turn, after its compaction");
+      // The loop would read the copy from the running turn's cut: the pointer, then that turn alone.
+      assert.deepEqual([w.question.compacted, w.question.pointer, w.question.fold?.turns], [true, true, 1], JSON.stringify(w.question));
+      assert.deepEqual(rows(id), [], "nothing written while it runs");
+    } finally {
+      assert.equal((await shim.api(`${at(id)}/stop`, { method: "POST", body: {} })).status, 200);
+      await going;
+    }
+    const [row] = await until(() => (rows(id).length ? rows(id) : null), "the row the stop writes");
+    assert.deepEqual([row.from_turn, row.to_turn, row.detail.during, row.detail.cutAfter, row.detail.pointer], [1, 1, 2, "cmd_s1", true]);
+  });
+
+  // (fails before: yes — a rewind left a summary of what it took standing; the pointer is a row like it)
+  test("T6: a rewind of turn 8 takes the pointer away, the copy back from turn 1; Undo brings it back; one of turn 10 leaves it", async () => {
+    const { id } = await twelve();
+    const from = async () => held((await preview(id, "x")).current)[0];
+    assert.equal(await from(), 8);
+    assert.equal((await shim.api(`${at(id)}/rewind`, { method: "POST", body: { turn: 8, what: "conversation" } })).status, 200);
+    assert.equal(await from(), 1);
+    assert.equal((await shim.api(`${at(id)}/rewind/undo`, { method: "POST" })).status, 200);
+    assert.equal(await from(), 8);
+    assert.equal((await shim.api(`${at(id)}/rewind`, { method: "POST", body: { turn: 10, what: "conversation" } })).status, 200);
+    assert.equal(await from(), 8);
+  });
+
+  /**
+   * The archive's messages opened while `run` runs, by the chat's turn each is of (the lead's X12 I3): what the archive
+   * opens is what was read. @param {string} id @param {() => Promise<void>} run
+   */
+  const opened = async (id, run) => {
+    const a = /** @type {any} */ (shim.app.memory.archive);
+    /** @type {Map<string, number>} */
+    const turnOf = new Map();
+    for (const t of a.getTurns(id)) for (const h of [t.user_hash, t.final_hash, ...(t.work || [])]) if (h) turnOf.set(String(h), Number(t.n));
+    /** @type {Set<number>} */
+    const read = new Set();
+    const note = (/** @type {any} */ h) => turnOf.has(String(h)) && read.add(/** @type {number} */ (turnOf.get(String(h))));
+    const { getMessage, messageTexts } = a;
+    a.getMessage = (/** @type {any} */ h) => (note(h), getMessage.call(a, h));
+    a.messageTexts = (/** @type {any[]} */ hs) => (hs.forEach(note), messageTexts.call(a, hs));
+    try {
+      await run();
+    } finally {
+      delete a.getMessage;
+      delete a.messageTexts;
+    }
+    return [...read].sort((x, y) => x - y);
+  };
+  /**
+   * Every reader of the copy after a compaction landed: the preview with its forms, the plan and the gauge; the switch
+   * question a change of model asks; the next message, sent as it is on that model, which starts its session from the
+   * copy. @param {string} id @param {string} other  the model it changes to
+   */
+  const readers = async (id, other) => {
+    await preview(id, "next", "&compaction=1&form=words,fold,plain");
+    const asked = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "the next one", stream: true, settingsPatch: { model: { name: other } } } });
+    const said = await asked.text();
+    // Where the change asks first (its card's figures), the message goes as it is after; where it does not, it went.
+    if (asked.status === 409) await say(id, "the next one", { sendAsIs: true });
+    else assert.equal(asked.status, 200, said);
+  };
+
+  // (fails before: yes, for the pointer — the copy was every turn from the first, and each reader opened them all)
+  test("I3: once a compaction lands, no reader opens a turn before the copy's start — a loop chat after Filament's summary, a coding agent's after the summary it handed over, after a pointer, after the summary it wrote for Filament", async () => {
+    const loop = await open("m-1");
+    for (const w of ["alpha", "bravo", "charlie"]) await say(loop, `${w} ${PAD}`);
+    const summary = await shim.api(`${at(loop)}/compact`, { method: "POST", body: { method: "summary" } });
+    assert.equal(summary.status, 200, await summary.clone().text());
+    assert.deepEqual((await opened(loop, () => readers(loop, "cx/gpt-6-astra"))).filter((n) => n <= 3), [], "the loop's");
+
+    const claude = await open("cc/haiku");
+    await say(claude, `delta ${PAD}`);
+    await say(claude, "~midcompact echo");
+    assert.equal(rows(claude).length, 1);
+    assert.deepEqual((await opened(claude, () => readers(claude, "m-1"))).filter((n) => n < 2), [], "Claude Code's");
+
+    const { id: pointed } = await twelve();
+    assert.deepEqual((await opened(pointed, () => readers(pointed, "cc/haiku"))).filter((n) => n < 8), [], "Codex's pointer");
+
+    const handed = await open("cx/gpt-6-astra");
+    for (const w of ["foxtrot", "golf", `hotel ~holds 50000`]) await say(handed, `${w} ${PAD}`);
+    const self = await shim.api(`${at(handed)}/compact`, { method: "POST", body: { way: "self" } });
+    assert.equal(self.status, 200, await self.clone().text());
+    assert.deepEqual((await opened(handed, () => readers(handed, "cc/haiku"))).filter((n) => n <= 3), [], "Codex's own summary for Filament");
+  });
+
+  // (fails before: no — pinned for the lead's X12 A5: nothing is cut on a guess)
+  test("A5: a compaction Filament only inferred from a fall in what the agent held writes nothing; the turn keeps that it was inferred", async () => {
+    const id = await open("cc/haiku");
+    await say(id, "one");
+    const two = await say(id, "~fell two");
+    assert.ok(two.notes.includes("acp: what Claude Code held fell during the turn, with no compaction it said: Filament's copy keeps the turns as they were"), two.notes.join("\n"));
+    assert.deepEqual(rows(id), []);
+    const t = /** @type {any} */ (shim.app.memory.archive).turnBodies(id).at(-1);
+    assert.deepEqual([t.meta.ownCompaction?.left, t.meta.ownCompaction?.inferred], ["unsaid", true]);
+  });
+
+  // (fails before: yes — the lead's X12 A11: a summary written over the copy's head stood for the head's turns too)
+  test("T11: a summary of Filament's written over the pointer stands for the turns from its cut on; its lead still says the turns before it are not in the copy", async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    await say(id, "~compact ~aftercall three");
+    await say(id, `four ${PAD} ~holds 50000`);
+    const asked = up.received.length;
+    const res = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "ours", method: "summary" } });
+    const done = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(done));
+    assert.deepEqual([done.compaction.fromTurn, done.compaction.toTurn, done.compaction.detail.pointed], [3, 4, { by: "Codex", from: 1, to: 2 }]);
+    // Its writer read the pointer's line as the copy does, with the answer to it, never a summary's.
+    const read = up.received.slice(asked).map((c) => JSON.stringify(c.body?.messages ?? []));
+    assert.ok(read.some((m) => m.includes(POINTER_ACK)) && !read.some((m) => m.includes(SUMMARY_ACK)), read.join("\n"));
+    const copy = (await preview(id, "five")).current.prompt.messages.map(shown);
+    assert.ok(copy[0].startsWith(`user:[Filament compacted turns 3–4 into the summary below. Carry on from it where the conversation stands, without recapping it.]\n${pointedLine({ by: "Codex", from: 1, to: 2 })}\n`), copy[0]);
+  });
+
+  // (fails before: yes — reviewer sa_52479cae: /autofit wrote its summary as one of turns 1 on, which only the pointer's
+  // line stood for)
+  test("T11: /autofit over the pointer: its summary stands for the turns from the cut on, and keeps the pointer's turns to say", async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    await say(id, "~compact ~aftercall three");
+    for (const w of ["four", "five", "six"]) await say(id, `${w} ${PAD}`);
+    await codexAs(windowOf(16000));
+    try {
+      const fit = await json(`${at(id)}/autofit`, { method: "POST", body: { margin: 0.3 } });
+      assert.equal(fit.action, "compacted", fit.note);
+      assert.doesNotMatch(fit.note, /with the summary of/, "a pointer had no summary to take in");
+      const row = rows(id).find((/** @type {any} */ c) => c.kind === "autofit");
+      assert.deepEqual([row.from_turn, row.detail.pointed], [3, { by: "Codex", from: 1, to: 2 }]);
+    } finally {
+      await codexAs(null);
+    }
+  });
+
+  // (fails before: yes — a Codex thread was never said to hold less than the chat: with its seed or its catch-up off it
+  // went on without turns of the chat, and its compaction moved the copy past them all the same)
+  test("T12: a Codex thread left without turns of the chat — its seed off, or its catch-up — moves nothing as it compacts, in a turn or asked", async () => {
+    /** Codex's upstream with `acp` over its own settings. @param {Record<string, boolean>} acp */
+    const codexWith = (acp) => codexAs((u) => ({ ...u, acp: { ...u.acp, ...acp } }));
+    /** @param {string} id @param {string} name */
+    const onModel = async (id, name) => {
+      const set = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { model: { name } } } });
+      assert.equal(set.status, 200, await set.clone().text());
+    };
+    /** Turn `n`'s mark of its agent's own compaction. @param {string} id @param {number} n */
+    const markOf = (id, n) => /** @type {any} */ (shim.app.memory.archive).getTurns(id).find((/** @type {any} */ t) => t.n === n)?.meta?.ownCompaction;
+    try {
+      await codexWith({ seedHistory: false });
+      const unseeded = await open("m-1");
+      await say(unseeded, "one");
+      await onModel(unseeded, "cx/gpt-6-astra");
+      await say(unseeded, "~compact ~aftercall two", { carry: "plain" });
+      await codexWith({ catchUp: false });
+      const behind = await open("cx/gpt-6-astra");
+      await say(behind, "one");
+      await onModel(behind, "m-1");
+      await say(behind, "two", { carry: "plain" });
+      await onModel(behind, "cx/gpt-6-astra");
+      await say(behind, "~compact ~aftercall three", { carry: "plain" });
+      for (const [id, n] of /** @type {const} */ ([[unseeded, 2], [behind, 3]])) {
+        assert.deepEqual([rows(id), markOf(id, n)?.left], [[], "partial"], `turn ${n}`);
+        assert.deepEqual(held((await preview(id, "next")).current), [...Array(n).keys()].map((i) => i + 1), "the copy keeps every turn");
+      }
+      // Asked to compact its own way, the same thread: a row with no text, the copy as it was.
+      const res = await shim.api(`${at(behind)}/compact`, { method: "POST", body: { way: "own" } });
+      const done = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(done));
+      assert.match(done.note, /its session held less than the whole chat, so Filament's copy keeps the turns as they were/);
+      assert.deepEqual([done.compaction.detail.pointer, rows(behind).length, rows(behind)[0].summary_hash], [undefined, 1, null]);
+      assert.deepEqual(held((await preview(behind, "next")).current), [1, 2, 3]);
+    } finally {
+      await codexAs(null);
+    }
+  });
+
+  // (fails before: yes — a fork carried no pointer: its copy began at turn 1)
+  test("T7: a fork before the turn it fell in has none; one at it or after carries it", async () => {
+    const { id } = await twelve();
+    /** The compactions of a fork at `atTurn`. @param {number} atTurn */
+    const forked = async (atTurn) => {
+      const f = await json(`${at(id)}/fork`, { method: "POST", body: { atTurn } });
+      return rows(String(f.chainId)).filter((/** @type {any} */ c) => c.kind !== "fork");
+    };
+    assert.deepEqual(await forked(7), []);
+    for (const n of [8, 10]) {
+      const [p, ...more] = await forked(n);
+      assert.deepEqual([more.length, p?.detail?.pointer, p?.detail?.during, p?.to_turn], [0, true, 8, 7], `at ${n}`);
+    }
+  });
+});
+
+describe("A6: a session that holds less than the whole chat", () => {
+  // (fails before: yes — only a summary of such a session was said for it: one that handed none over read as the
+  // chat's, and its cut would have moved the copy past turns the session never held)
+  test("its compaction is said for it, a summary handed over or none; the run keeps why, and the cut, and writes nothing for the copy", () => {
+    /** @type {any[]} */
+    const events = [];
+    const read = createUpdateReader({ out: { tools: [] }, conv: { partial: true }, turn: {}, onEvent: (/** @type {any} */ e) => events.push(e), notes: [] });
+    read({ sessionUpdate: "compaction_update", compactionId: "k1", status: "completed" });
+    assert.deepEqual(events.filter((e) => e.type === "compaction").map((e) => [e.state, e.partial]), [["completed", true]]);
+    const run = createAgentRun({ publish: () => {}, sink: { breakBlock: () => 0 }, now: () => 1000 });
+    run.take({ type: "tool", id: "c1", title: "ls", kind: "execute", status: "pending", rawInput: { command: "ls" } });
+    run.take({ type: "tool", id: "c1", terminalOutput: { output: "a" }, status: "completed" });
+    run.take({ type: "compaction", id: "k1", state: "completed", partial: true });
+    const own = run.archive();
+    assert.deepEqual([own.compacted, own.left, own.cut?.cutAfter], [null, "partial", "c1"]);
+  });
+});
+
+describe("an update over marks written before the copy followed them (A9, I4)", () => {
+  const CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
+  let root = "";
+  /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
+  let up;
+  before(async () => {
+    root = mkdtempSync(join(tmpdir(), "filament-own-marks-"));
+    up = await fakeUpstream(() => anthropicReply("Loop here.", { model: "m-1", usage: { input_tokens: 10, output_tokens: 5 } }));
+  });
+  after(async () => {
+    await up.close();
+    await removeDirs(root);
+  });
+  /** @param {any} cfg */
+  const configure = (cfg) => {
+    cfg.upstreams = [
+      { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: {}, cwdDefault: root, permissions: "allow-all" } },
+      { id: "ac", name: "Gemini (agent via ACP)", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: root, permissions: "allow-all", hints: false } },
+      { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
+    ];
+    cfg.routes = [
+      { match: "cx/*", upstream: "cx", upstreamModel: "{1}", enabled: true },
+      { match: "ac/*", upstream: "ac", upstreamModel: "{1}", enabled: true },
+      { match: "m-1", upstream: "m", upstreamModel: "{model}", enabled: true },
+    ];
+    cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
+  };
+  const PAD = "and the words around them ".repeat(300).trim();
+  /** The probe over a data folder: its exit and what it said. @param {string} dataDir */
+  const probe = (dataDir) => {
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/own-marks-probe.mjs", import.meta.url)), "--data-dir", dataDir, "--scratch", root], { encoding: "utf8" });
+    return { status: r.status, out: r.stdout, err: r.stderr };
+  };
+
+  // (fails before: yes — the owner's find of 12-16: after the update, the gauge read 1.5M for a Codex chat once its
+  // model was set to another, before any send; the marks moved nothing)
+  test("adopted once at the first read after the update, before any send — the preview with the model changed weighs the copy from the newest mark; the probe says it of the folder first, writing nothing there; in doubt nothing", async () => {
+    let shim = await startApp({ configure, keep: true });
+    const { dataDir } = shim;
+    /** @param {string} path @param {any} [init] */
+    const json = async (path, init) => (await shim.api(path, init)).json();
+    /** @param {string} id */
+    const at = (id) => `/api/sessions/${encodeURIComponent(id)}`;
+    const open = async (model = "cx/gpt-6-astra") => String((await json("/api/sessions", { method: "POST", body: { cwd: root, model, preset: "plain", settings: { context: { compaction: { model: "m-1" } } } } })).id);
+    /** @param {string} id @param {string[]} words */
+    const talk = async (id, words) => {
+      for (const w of words) {
+        const r = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: `${w} ${PAD}`, stream: false } });
+        assert.equal(r.status, 200, await r.clone().text());
+      }
+    };
+    /** Marks as a build before this one wrote them: who compacted, and that it handed no summary over. @param {string} id @param {number[]} ns */
+    const marked = (id, ns, by = "Codex") => {
+      const a = /** @type {any} */ (shim.app.memory.archive);
+      for (const t of a.turnBodies(id)) if (ns.includes(t.n)) a.mergeTurnMeta(t.turnId, { ownCompaction: { by, left: "unsaid" } });
+    };
+    // Turn 3, the adopted mark's, loads a skill with Filament's tool.
+    const adopted = await open();
+    await talk(adopted, ["one", "two", `three ~mcpcall skill ${JSON.stringify({ name: "filament-setup" })}`, "four", "five"]);
+    marked(adopted, [2, 3]);
+    const summarized = await open();
+    await talk(summarized, ["one", "two", "three", "four ~holds 50000"]);
+    marked(summarized, [2]);
+    const done = await shim.api(`${at(summarized)}/compact`, { method: "POST", body: { way: "ours", method: "summary" } });
+    assert.equal(done.status, 200, await done.clone().text());
+    const none = await open();
+    await talk(none, ["one", "two"]);
+    const gone = await open();
+    await talk(gone, ["one", "two", "three"]);
+    marked(gone, [2]);
+    // An ACP agent's mark: a fall in what it held that Filament only took for a compaction left the same one.
+    const acp = await open("ac/gemini-3");
+    await talk(acp, ["one", "two", "three"]);
+    marked(acp, [2], "Gemini");
+    // A Filament that runs on the folder: the probe refuses it.
+    const held = probe(dataDir);
+    assert.deepEqual([held.status, /refusing: a Filament holds/.test(held.err)], [2, true], held.err);
+    await shim.stop();
+    // The thread Codex held for one chat let go of, as a bridge that lost its map would have it.
+    const state = join(dataDir, "codex-sessions.json");
+    const j = JSON.parse(readFileSync(state, "utf8"));
+    const before = Object.keys(j.conversations).length;
+    for (const [k, c] of Object.entries(j.conversations)) if (conversationKey("cx", String(/** @type {any} */ (c).cwd), [], `chain:${gone}`) === k) delete j.conversations[k];
+    assert.equal(Object.keys(j.conversations).length, before - 1, "the chat's thread found in the map");
+    writeFileSync(state, JSON.stringify(j));
+
+    const archiveFile = join(dataDir, "memory", "archive.db");
+    const was = readFileSync(archiveFile);
+    const p = probe(dataDir);
+    assert.equal(p.status, 0, p.err);
+    assert.deepEqual(readFileSync(archiveFile), was, "the probe wrote nothing in the folder");
+    const said = p.out;
+    assert.match(said, new RegExp(`${adopted}: 2 marks[^\\n]*\\n  decided: adopted turn 3\\n  before:  head none, from turn 1, 5 turns[^\\n]*\\n  after:   head pointer by Codex, from turn 3, 3 turns`), said);
+    assert.match(said, new RegExp(`${summarized}: 1 mark[^\\n]*\\n  decided: left, turn 2: Filament compacted the chat since turn 2 began`), said);
+    assert.match(said, new RegExp(`${gone}: 1 mark[^\\n]*\\n  decided: left, turn 2: the agent no longer holds the session it compacted in turn 2`), said);
+    assert.match(said, new RegExp(`${acp}: 1 mark[^\\n]*\\n  decided: left, turn 2: the mark in turn 2 may be of a fall in what the agent held`), said);
+    assert.ok(!said.includes(none), said);
+    assert.match(said, /4 chats: 1 adopted, 3 left as they were, 0 with no such mark, 0 decided before/);
+
+    shim = await startApp({ configure, dataDir, keep: true });
+    try {
+      // The model changed before any send: what the gauge shows is the copy from the newest mark, turn 3 whole.
+      const set = await shim.api(`${at(adopted)}/settings`, { method: "PATCH", body: { patch: { model: { name: "m-1" } } } });
+      assert.equal(set.status, 200, await set.clone().text());
+      const pv = (await json(`${at(adopted)}/compose?dry=1`)).current;
+      assert.deepEqual([pv.perTurn.map((/** @type {any} */ t) => t.n), pv.head?.pointer, pv.head?.during], [[3, 4, 5], true, 3]);
+      // Recall names the turns before it alone: where in turn 3 Codex compacted is not known, and the copy keeps it whole.
+      const lead = JSON.stringify((await json(`${at(adopted)}/compose?dry=1&prompt=1&text=next`)).current.prompt.messages[0].content);
+      assert.match(lead, /Any of turns 1–2 comes back word for word with filament_recall/, lead);
+      const a = /** @type {any} */ (shim.app.memory.archive);
+      const rowsOf = (/** @type {string} */ id) => a.getCompactions(id);
+      const [row, ...more] = rowsOf(adopted);
+      assert.deepEqual([more.length, row.from_turn, row.to_turn, row.detail.during, row.detail.cutAfter, row.detail.pointer], [0, 1, 2, 3, null, true]);
+      // Turn 3 is the copy's whole: the skill it loaded is no block's to name.
+      assert.equal(row.detail.attached, undefined, JSON.stringify(row.detail.attached));
+      const metaOf = (/** @type {string} */ id) => a.getChain(id).meta.ownMarkUpgrade;
+      assert.deepEqual(metaOf(adopted), { turn: 3, adopted: true, row: row.id });
+      await json(`${at(summarized)}/compose?dry=1`);
+      await json(`${at(gone)}/compose?dry=1`);
+      await json(`${at(none)}/compose?dry=1`);
+      await json(`${at(acp)}/compose?dry=1`);
+      assert.deepEqual(metaOf(summarized), { turn: 2, adopted: false, why: "Filament compacted the chat since turn 2 began" });
+      assert.deepEqual(metaOf(gone), { turn: 2, adopted: false, why: "the agent no longer holds the session it compacted in turn 2" });
+      assert.match(metaOf(acp)?.why || "", /^the mark in turn 2 may be of a fall in what the agent held/);
+      assert.equal(rowsOf(acp).length, 0);
+      assert.equal(metaOf(none), undefined, "nothing to decide: nothing kept");
+      assert.equal(rowsOf(gone).length, 0);
+      await json(`${at(adopted)}/compose?dry=1`);
+      assert.equal(rowsOf(adopted).length, 1, "once");
+    } finally {
+      await shim.stop();
+    }
+    // The next start: what was decided stands, and nothing is weighed again.
+    shim = await startApp({ configure, dataDir });
+    try {
+      await json(`${at(adopted)}/compose?dry=1`);
+      await json(`${at(gone)}/compose?dry=1`);
+      const a = /** @type {any} */ (shim.app.memory.archive);
+      assert.deepEqual([a.getCompactions(adopted).length, a.getChain(adopted).meta.ownMarkUpgrade?.adopted, a.getChain(gone).meta.ownMarkUpgrade?.why], [1, true, "the agent no longer holds the session it compacted in turn 2"]);
+    } finally {
+      await shim.stop();
+    }
+  });
+});

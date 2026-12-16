@@ -2005,11 +2005,12 @@ export const steerForkRefusal = (why) =>
  * Each says the method as its name does (U3, UX-4). An agent's own says whose it was and what Filament's copy of the
  * chat does with it (HarnessV4_Tasks C28): it starts from the agent's summary where the agent handed one over — one
  * made in the middle of a turn (`detail.during`) names that turn, and what it kept whole outside it (`detail.kept`) its
- * newest turn's end, or from an earlier turn's end on — and keeps the turns where it handed none, until
- * Filament summarizes them. A summary Filament wrote for its copy alone (`detail.copy`, C29) says why, and that the
+ * newest turn's end, or from an earlier turn's end on — and where it handed none, starts at it all the same
+ * (`detail.pointer`), the turn whole where its cut is not known; one whose session held less than the chat keeps the
+ * turns until Filament summarizes them. A summary Filament wrote for its copy alone (`detail.copy`, C29) says why, and that the
  * agent's own session went on. `here`: said on the turn it fell in, where it happened (the owner's words of 10-18:
  * "it should sit where it happened") — "here", not "during turn N".
- * @param {{ fromTurn?: number | null, toTurn?: number | null, method?: string | null, chars?: number | null, detail?: { by?: string, model?: string | null, refusal?: { message: string } | null, during?: number, kept?: { turn?: number }, copy?: string, leftFrom?: number, rounds?: number[], foldedTo?: number } | null }} b
+ * @param {{ fromTurn?: number | null, toTurn?: number | null, method?: string | null, chars?: number | null, detail?: { by?: string, model?: string | null, refusal?: { message: string } | null, during?: number, kept?: { turn?: number }, copy?: string, leftFrom?: number, rounds?: number[], foldedTo?: number, pointer?: boolean, cutAfter?: string | null } | null }} b
  * @param {{ here?: boolean }} [o]
  */
 export function compactionWords(b, { here = false } = {}) {
@@ -2025,6 +2026,9 @@ export function compactionWords(b, { here = false } = {}) {
     const from = Number(b.detail?.kept?.turn) || 0;
     const during = Number(b.detail?.during) || 0;
     const kept = from <= 0 || (during > 0 && from >= during) ? "" : during <= 0 && from === Number(b.toTurn) ? `, then what it kept whole of turn ${from}` : `, then what it kept whole from turn ${from} on`;
+    // One that handed no summary over (`detail.pointer`, the lead's X12 A of 12-16): the copy starts at it all the same.
+    if (b.detail?.pointer && during > 0) return `${who} compacted its own context ${here ? "here" : `during turn ${during}`} and handed no summary over: Filament's copy starts ${b.detail.cutAfter == null ? `with turn ${during} whole` : "from that point"}, the turns before it in the archive`;
+    if (b.detail?.pointer) return `${span} compacted by ${who}, in its own session, with no summary handed over: Filament's copy starts after ${one ? "it" : "them"}, the turns in the archive`;
     if (during > 0) return `${who} compacted its own context ${here ? "here" : `during turn ${during}`}: Filament's copy starts from its summary${kept}`;
     return `${span} compacted by ${who}, in its own session: ${Number(b.chars) > 0 ? `Filament's copy starts from its summary${kept}` : "it handed no summary over, so Filament's copy keeps the turns until Filament summarizes them"}`;
   }

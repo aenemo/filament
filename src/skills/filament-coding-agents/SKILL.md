@@ -220,8 +220,8 @@ Its request's pill in the console's Traffic names the kind:
 - **Not signed in**: `filament agents sign-in <id>`; `filament agents check <id>` reads it again after a sign-in in
   another terminal. Codex "not logged in": `codex login`, or the sign-in above.
 - **Its context filled up** or compaction left the session too large. Next turn, Filament opens a fresh
-  session from its copy, making room first if needed. It keeps the summary and recent work. Check the
-  turn record for details. Use `/new` to start fresh by hand.
+  session from its copy, which starts at the agent's newest compaction, summary handed over or not, making
+  room first if needed. Check the turn record; `/new` starts fresh by hand.
 - **It works in the home folder**: no project folder reached it; start the chat in a folder.
 - **A new model is missing**: **Refresh** on its card; for Antigravity **Update** first.
 

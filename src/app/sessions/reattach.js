@@ -310,6 +310,13 @@ const ownParts = (s) => {
 const attr = (p) => p.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 /** The words every block opens with. */
 const BACK_LEAD = "[Filament brought these back after the summary: ";
+/**
+ * The same after a coding agent's own compaction that handed Filament no summary (compaction.js `isPointer`, the lead's
+ * X12 A): there is no summary to say it comes after.
+ */
+const BACK_LEAD_POINTER = "[Filament brought these back after the compaction: ";
+/** Whether text is a block (`reattachBlock`), after a summary or after a pointer. @param {string} s */
+const isBlock = (s) => s.startsWith(BACK_LEAD) || s.startsWith(BACK_LEAD_POINTER);
 
 /**
  * The files a block brought back or named, in its order, as their calls spelled them; null for text that is no block.
@@ -320,7 +327,7 @@ const BACK_LEAD = "[Filament brought these back after the summary: ";
  */
 export function blockFiles(text) {
   const s = String(text ?? "");
-  if (!s.startsWith(BACK_LEAD)) return null;
+  if (!isBlock(s)) return null;
   return [...ownParts(s).matchAll(/^<file path="([^"]*)"/gm)].map((m) => m[1].replace(/&lt;/g, "<").replace(/&quot;/g, '"').replace(/&amp;/g, "&"));
 }
 
@@ -332,7 +339,7 @@ export function blockFiles(text) {
  */
 export function blockPlan(text) {
   const s = String(text ?? "");
-  if (!s.startsWith(BACK_LEAD)) return null;
+  if (!isBlock(s)) return null;
   const m = /\n\n<plan>\n([\s\S]*?)\n<\/plan>(?:\n\n<tasks>\n[\s\S]*?\n<\/tasks>)?(?:\n\n<open>\n[\s\S]*\n<\/open>)?$/.exec(ownParts(s));
   if (!m) return null;
   /** @type {{ text: string, status: string }[]} */
@@ -367,7 +374,7 @@ const LETTER_LINE = /^- letter ([^\s,]+)(?:, "(.*?)")?, from (.*), opened in tur
  */
 export function blockLetters(text) {
   const s = String(text ?? "");
-  if (!s.startsWith(BACK_LEAD)) return null;
+  if (!isBlock(s)) return null;
   const at = s.indexOf("\n\n<letters>\n");
   if (at < 0 || at !== ownParts(s).length) return [];
   const end = s.indexOf("\n</letters>", at);
@@ -436,12 +443,13 @@ export function foldedLetters(folded, since) {
  * of 11-10: one block, as the loop's fold has), in words of that compaction — `now`, at its next step in the turn, or
  * `since`, at its next turn's start where none came, a compaction in a turn or outside one — what stands as it is read,
  * no summary's; `seed`, where that start opens a new session from Filament's copy of the chat instead, which never
- * compacted: what the copy may not say, in words true of that session.
+ * compacted: what the copy may not say, in words true of that session. `pointer`: the block after a coding agent's own
+ * compaction that handed no summary over, in words of that compaction (`BACK_LEAD_POINTER`).
  * @param {{ files: readonly string[], plan: { text: string, status: string }[] | null, graph?: string | null, root: string, rules: readonly import("../agent/rules.js").Rule[], redact: ((text: string) => string) | null, window: number | null | undefined, room?: number | null, read?: BroughtBack | null, open?: readonly string[] | null, ended?: readonly string[] | null, reply?: { text: string, turn: number } | null, skills?: readonly { name: string, turn?: number }[] | null, handover?: { from: string } | null, own?: "now" | "since" | "seed" | null, team?: string | null,
- *   letters?: readonly { id: string, from: string, subject: string, turn: number }[] | null, dismiss?: boolean, recall?: boolean }} o
+ *   letters?: readonly { id: string, from: string, subject: string, turn: number }[] | null, dismiss?: boolean, recall?: boolean, pointer?: boolean }} o
  * @returns {{ text: string, files: { path: string, shown: boolean, why?: string }[], plan: boolean, graph: boolean, open: number, tokens: number }}
  */
-export function reattachBlock({ files, plan, graph = null, root, rules, redact, window, room = null, read = null, open = null, reply = null, skills = null, handover = null, own = null, letters = null, dismiss = true, recall = true }) {
+export function reattachBlock({ files, plan, graph = null, root, rules, redact, window, room = null, read = null, open = null, reply = null, skills = null, handover = null, own = null, letters = null, dismiss = true, recall = true, pointer = false }) {
   let left = room == null ? reattachBudget(window) : Math.min(reattachBudget(window), Math.max(0, Math.floor(Number(room) || 0)));
   /** @type {{ path: string, shown: boolean, why?: string }[]} */
   const listed = [];
@@ -492,10 +500,10 @@ export function reattachBlock({ files, plan, graph = null, root, rules, redact, 
     ...(listed.length ? ["the files the work used most recently, as they are on disk now"] : []),
     ...(plan ? [`the plan as it ${now}`] : []),
     ...(graph ? [`the task graph as it ${now}`] : []),
-    ...(opened ? [handover || own ? "what is still open" : "what was still open as the summary was written"] : []),
+    ...(opened ? [handover || own ? "what is still open" : `what was still open as the ${pointer ? "compaction was made" : "summary was written"}`] : []),
     ...(lettered ? [handover ? "the letters opened before the move, which asked no reply" : "the letters you opened in those turns, which asked no reply"] : []),
     ...(skills?.length ? [handover ? "the skills loaded before the move" : "the skills you had loaded"] : []),
-    ...(replied ? [`your reply that ended turn ${reply?.turn}, which the person's message after the summary answers`] : []),
+    ...(replied ? [`your reply that ended turn ${reply?.turn}, which the person's message after the ${pointer ? "compaction" : "summary"} answers`] : []),
   ];
   const said = what.length > 2 ? `${what.slice(0, -1).join(", ")}, and ${what[what.length - 1]}` : what.join(", and ");
   // A coding agent has a skill tool of its own, which loads its own folders' skills: the tool is named as Filament's
@@ -505,7 +513,7 @@ export function reattachBlock({ files, plan, graph = null, root, rules, redact, 
     ? `[Filament: ${begins}: here ${what.length === 1 && !skills?.length ? "is" : "are"} ${said}.${opened ? ` What is open is as it stands now: read a command's output or stop it by its id rather than starting it again.${through}` : ""}${skills?.length ? ` A skill named was loaded ${own === "seed" ? "earlier in this chat, and its text may not have come with the copy" : "before you compacted, and its text may have gone with it"}: load it again with Filament's \`skill\` tool before you follow it.` : ""}]`
     : handover
     ? `[Filament handed these over as this chat moved to you from ${handover.from}: ${said}.${listed.some((f) => !f.shown) ? " A file only named was not handed over; read it if you need it." : ""}${opened ? ` What is open is as it stands now: read a command's output or stop it by its id rather than starting it again.${through}` : ""}${skills?.length ? " A skill named was loaded before the move, and its text did not come with it: load it again with Filament's `skill` tool before you follow it." : ""}]`
-    : `${BACK_LEAD}${said}.${listed.some((f) => !f.shown) ? " A file only named was not brought back; read it again if you need it." : ""}${opened ? ` What was open still is unless a later message says it ended: read a command's output or stop it by its id rather than starting it again.${through}` : ""}${skills?.length ? " A skill named was loaded in the turns the summary stands for, and its text went with them: load it again with Filament's `skill` tool before you follow it." : ""}]`;
+    : `${pointer ? BACK_LEAD_POINTER : BACK_LEAD}${said}.${listed.some((f) => !f.shown) ? " A file only named was not brought back; read it again if you need it." : ""}${opened ? ` What was open still is unless a later message says it ended: read a command's output or stop it by its id rather than starting it again.${through}` : ""}${skills?.length ? ` A skill named was loaded in the turns ${pointer ? "before it, which are not in this copy" : "the summary stands for, and its text went with them"}: load it again with Filament's \`skill\` tool before you follow it.` : ""}]`;
   const text = [lead, ...parts].join("\n\n");
   return { text, files: listed, plan: !!plan, graph: !!graph, open: opened?.length ?? 0, tokens: estimateTokens(text) };
 }
@@ -522,14 +530,15 @@ export function reattachBlock({ files, plan, graph = null, root, rules, redact, 
  * @param {{ doc: any, turns: readonly { n: number, work?: any[] }[], toTurn: number, head?: { to_turn?: any, attached?: string | null } | null,
  *   root: string | null | undefined, window: number, graph?: import("../../core/task-graph.js").Graph | null,
  *   kept?: import("../../core/task-graph.js").Kept | null, where?: (() => string | null) | null, read?: BroughtBack | null, open?: readonly string[] | null,
- *   owed?: readonly string[], dismiss?: boolean }} o
+ *   owed?: readonly string[], dismiss?: boolean, pointer?: boolean }} o
  *   `owed`: the letters still waiting for the agent's reply, which `open` names; `dismiss`: whether the agent that reads
- *   the block has Filament's envelope tool.
+ *   the block has Filament's envelope tool; `pointer`: it rides after a coding agent's own compaction that handed no
+ *   summary over (`reattachBlock`).
  * The block is kept with its compaction and read by whoever reads the history after it, filament_recall theirs or not:
  * it names no tool, and the composer says what recall brings back to a reader that has it (`withRecall`).
  */
-export const backAfterSummary = ({ doc, turns, toTurn, head = null, root, window, graph = null, kept = null, where = null, read = null, open = null, owed = [], dismiss = true }) => {
-  return reattachBlock({ ...afterSummaryCandidates(turns, toTurn, head, { owed }), graph: openGraphText(graph, kept, where ? where() : null, { done: true }), root: String(root || ""), rules: rulesFrom(doc), redact: redactorOf(doc?.privacy?.redact), window, read, open, dismiss, recall: false });
+export const backAfterSummary = ({ doc, turns, toTurn, head = null, root, window, graph = null, kept = null, where = null, read = null, open = null, owed = [], dismiss = true, pointer = false }) => {
+  return reattachBlock({ ...afterSummaryCandidates(turns, toTurn, head, { owed }), graph: openGraphText(graph, kept, where ? where() : null, { done: true }), root: String(root || ""), rules: rulesFrom(doc), redact: redactorOf(doc?.privacy?.redact), window, read, open, dismiss, recall: false, pointer });
 };
 
 /** What a summary's head says filament_recall brings back: the turns it stands for. @param {{ from: number, to: number }} turns */
@@ -550,7 +559,7 @@ const LEAD_RECALL = / (?:Turn \d+ comes back word for word with filament_recall\
  * @param {string} text @param {boolean} recall
  */
 export function withLettersRecall(text, recall) {
-  if (!text.startsWith(BACK_LEAD)) return text;
+  if (!isBlock(text)) return text;
   // The letters' lines are the block's own part's, where the parts anyone's words fill have not begun (`ownParts`).
   const at = text.indexOf("\n\n<letters>\n");
   if (at < 0 || at !== ownParts(text).length) return text;
@@ -577,7 +586,7 @@ export function withLettersRecall(text, recall) {
 export function withRecall(text, turns) {
   const s = String(text ?? "");
   if (!s) return turns ? `[Filament: ${recallSentence(turns)}]` : "";
-  if (!s.startsWith(BACK_LEAD)) return s;
+  if (!isBlock(s)) return s;
   const said = withLettersRecall(s, !!turns);
   const end = said.indexOf("\n\n");
   const lead = (end < 0 ? said : said.slice(0, end)).replace(LEAD_RECALL, "]");

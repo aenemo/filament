@@ -44,8 +44,8 @@ const FOLDED = /** @type {{ name: string }} */ (CARRY_WORDS.find((x) => x.id ===
 const wordsOf = (el) => [el.querySelector(".ix-ask-title").textContent, el.querySelector(".ix-error-msg").textContent];
 /** The buttons its foot shows. @param {any} el */
 const actsOf = (el) => el.querySelector(".ix-error-acts").querySelectorAll("button").filter((/** @type {any} */ b) => !b.classList.contains("hidden")).map((/** @type {any} */ b) => b.textContent);
-/** A foot button by its words. @param {any} el @param {string} words */
-const actOf = (el, words) => el.querySelector(".ix-error-acts").querySelectorAll("button").find((/** @type {any} */ b) => b.textContent === words);
+/** A foot button the card shows, by its words: two faces' buttons may share them. @param {any} el @param {string} words */
+const actOf = (el, words) => el.querySelector(".ix-error-acts").querySelectorAll("button").find((/** @type {any} */ b) => b.textContent === words && !b.classList.contains("hidden"));
 /** The two answers as rows: name (its tag aside), checked, refused, its tag. @param {any} el */
 const rowsOf = (el) => el.querySelector(".ix-ask-ways").querySelectorAll(".ix-way").map((/** @type {any} */ r) => {
   const b = r.querySelector("b");
@@ -400,6 +400,30 @@ describe("the card over the running turn", () => {
     assert.deepEqual(actsOf(cannot), ["Try at its next step again"]);
     actOf(cannot, "Try at its next step again").dispatch("click");
     assert.deepEqual(said.at(-1), ["step", null]);
+  });
+
+  // (fails before: yes — the lead's X2: a write without --now that joined a step answered before left the card saying
+  // nothing of that answer, and only Change, two presses, took it back)
+  test("a step answered before that a write for the next turn made wait: said on the card and the line, taken back in one press", () => {
+    /** @type {any[]} */
+    const said = [];
+    const onAnswer = (/** @type {any} */ when, /** @type {any} */ carry) => (said.push([when, carry]), true);
+    const asked = /** @type {any} */ (switchNowCard({ on: ON, pending: { ...ENGINE, asks: true, follows: false }, move: null }, { onAnswer, kept: {} }));
+    assert.deepEqual(wordsOf(asked), ["From its next turn", "You changed the model from Claude Opus 5.5 to Claude Sonnet 5.5. This turn finishes as it runs now, and your next message runs on the change."], "a write for the next turn answers the card: it asks no more");
+    assert.deepEqual(actsOf(asked), ["Change"]);
+
+    const waited = /** @type {any} */ (switchNowCard({ on: ON, pending: { ...ENGINE, asks: true, follows: false, waited: true, carry: "fold" }, move: null }, { onAnswer, kept: {} }));
+    assert.deepEqual(wordsOf(waited), ["From its next turn", "You changed the model from Claude Opus 5.5 to Claude Sonnet 5.5 for the next turn, so the move at its next step answered before waits for that turn too. This turn finishes as it runs now."]);
+    assert.deepEqual(actsOf(waited), ["Move at its next step", "Change"]);
+    actOf(waited, "Move at its next step").dispatch("click");
+    actOf(waited, "Move at its next step").dispatch("click");
+    assert.deepEqual(said, [["step", "fold"]], "the step again, with the form it carried, said once");
+    const level = /** @type {any} */ (switchNowCard({ on: ON, pending: { ...EFFORT, asks: true, follows: false, waited: true }, move: null }, { onAnswer, kept: {} }));
+    assert.deepEqual(actsOf(level), ["Switch at its next step", "Change"]);
+
+    const line = /** @type {any} */ (switchNowCard({ on: ON, pending: { ...EFFORT, asks: false, follows: false, waited: true }, move: null }, { onAnswer, kept: {} }));
+    assert.equal(line.textContent, "The effort from High to Low at the next turn: the switch at its next step answered before waits for that turn too");
+    assert.equal(line.querySelectorAll("button").length, 0, "with Ask off nothing to answer");
   });
 
   test("a move under way says where the chat goes and that what is sent waits; none once that turn took the chat", () => {

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { Archive } from "../src/archive.js";
 import { chatStates, codexChats, codexSource, importCodex, importState, noteEmpty, parseCodexSession, pendingOf, shellWords } from "../src/memory-import.js";
 import { ownTurnText } from "../src/core/messages.js";
+import { pointerLine } from "../src/core/pointer.js";
 import { toolsOfTurn } from "../src/core/tool-vocab.js";
 import { startApp } from "./helpers/app.js";
 import { PAST_A_LINE, writeWithLongLine } from "./helpers/long-line.js";
@@ -457,25 +458,26 @@ test("Codex's own compaction: a summary it kept stands for the turns before it; 
   r.ask("five").exec("c2", "…").ran("i2", PS("dir"), { said: "b" }).out("c2", "Script completed").compact("Summary: mid-turn.", { alone: false }).say("Fifth.", "final_answer").done();
   h.write(r);
   const first = await importCodex({ archive: a, root: h.root });
-  assert.deepEqual([first.newTurns, first.compactions, first.errors], [5, 3, []]);
+  assert.deepEqual([first.newTurns, first.compactions, first.errors], [5, 4, []]);
   const c = chainOf(a, idOf(20));
   const rows = a.getCompactions(c.id);
   assert.deepEqual(
     rows.map((x) => [x.from_turn, x.to_turn, x.method, x.kind, x.summary_hash ? msg(a, x.summary_hash).content : null, x.detail]),
     [
-      [1, 2, "own", "plain", null, SEALED],
+      [1, 2, "own", "plain", pointerLine({ by: "Codex", from: 1, to: 2 }), { ...SEALED, pointer: true }],
       [1, 3, "own", "plain", "Summary: the first three answers were given.", SEALED],
+      [1, 3, "own", "plain", pointerLine({ by: "Codex", from: 1, to: 3, during: 4 }), { during: 4, cutAfter: "i1", ...SEALED, pointer: true }],
       [1, 4, "own", "plain", "Summary: mid-turn.", { during: 5, cutAfter: "i2", ...SEALED }],
     ],
-    "as Filament keeps a compaction of an agent it runs itself: with the summary, or saying none was handed over",
+    "as Filament keeps a compaction of an agent it runs itself: with the summary, or a pointer where it sealed one (the lead's X12 A)",
   );
   const turns = a.getTurns(c.id);
-  assert.deepEqual(turns.map((t) => t.meta.ownCompaction ?? null), [null, null, null, { by: "Codex", left: "unsaid" }, null], "inside a turn, with no summary: the turn says Codex compacted in it");
+  assert.deepEqual(turns.map((t) => t.meta.ownCompaction ?? null), [null, null, null, { by: "Codex", left: "unsaid", cutAfter: "i1" }, null], "inside a turn, with no summary: the turn says Codex compacted in it, and where");
   assert.equal(said(a, turns[3].final_hash), "Fourth.", "and the turn goes on to its answer");
   assert.equal(turns.length, 5, "a compaction is no turn");
   const again = await importCodex({ archive: a, root: h.root });
   assert.deepEqual([again.newTurns, again.compactions], [0, 0]);
-  assert.equal(a.getCompactions(c.id).length, 3, "a sealed compaction is recorded once for its place");
+  assert.equal(a.getCompactions(c.id).length, 4, "a sealed compaction is recorded once for its place");
 });
 
 // (fails before: yes — importCodex did not exist; the sink could make no fork)

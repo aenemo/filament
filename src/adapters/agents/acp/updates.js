@@ -541,12 +541,12 @@ export function createUpdateReader({ out, conv, turn, onEvent, notes, keepRaw = 
   };
   /**
    * The agent compacting its own context (`createCompactionReader`): its events, and once it completed, the record says
-   * so. The summary of a session that holds less than the whole chat (`owes`) is said for that (`partial`): Filament's
-   * copy of the chat does not start from it.
+   * so. A compaction of a session that holds less than the whole chat (`owes`) is said for that (`partial`), its summary
+   * handed over or none: Filament's copy of the chat does not start from it.
    * @param {any} ev @param {(ev: any) => void} emit @param {boolean} sub  a sub-agent's session sent it
    */
   const compaction = (ev, emit, sub) => {
-    emit(ev.summary && !sub && owes(conv) ? { ...ev, partial: true } : ev);
+    emit(!sub && owes(conv) ? { ...ev, partial: true } : ev);
     if (ev.state === "completed" && !sub) {
       say("compaction", "acp: the agent compacted its context during this turn");
       // What Filament said ahead of its prompts may be summarised away, steering too: the next prompt says it again
