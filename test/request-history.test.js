@@ -822,15 +822,18 @@ test("only memory's text additions to the newest message are taken; any other di
     assert.deepEqual(additionsTo(said, { role: "user", content }), { unkept: true });
 });
 
-test("a message that went out with what its keeper does not hold is unexplained on that request", () => {
+// Named where it went out: a translated wire puts the system message ahead of the conversation.
+for (const [wire, at] of [["anthropic", "messages.2"], ["openai", "messages.3"], ["responses", "input.3"]])
+test(wire + ": a message that went out with what its keeper does not hold is unexplained on that request", () => {
   const watch = requestHistory({ parent: {} });
-  send(watch, "before", sample());
-  const body = sample();
+  const draft = sample();
+  const key = wire === "responses" ? "input" : "messages";
+  const body = wire === "anthropic" ? draft : { [key]: [{ role: "system", content: "rules" }, { role: "user", content: "start" }, { role: "assistant", content: "call" }, { role: "user", content: "result" }] };
   const row = /** @type {any} */ ({ id: "after", upstream: "local", upstreamModel: "test" });
-  const inspect = watch.sending(body);
+  const inspect = watch.sending(draft);
   inspect.unkept?.(2);
-  inspect(row, body, "anthropic", JSON.stringify(body));
-  assert.deepEqual(row.promptChecks[0].changes, [{ at: "messages.2" }]);
+  inspect(row, body, wire, JSON.stringify(body), wire === "anthropic" ? undefined : [1, 2, 3]);
+  assert.deepEqual(row.promptChecks[0].changes, [{ at }]);
   assert.equal(row.promptChecks[0].unexplained, 1);
-  assert.deepEqual(watch.accepted("after").map(r => [r.event, r.changed]), [["unexplained", "messages.2"]]);
+  assert.deepEqual(watch.accepted("after").map(r => [r.event, r.changed]), [["unexplained", at]]);
 });

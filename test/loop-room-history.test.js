@@ -92,7 +92,8 @@ function replay(v) {
     const after = chat.rounds.findIndex(summaryAsk);
     assert.ok(after >= 0, "a summary was written");
     const rows = app.app.usage.records.filter(r => !r.agentOf && !r.forkFor).flatMap(r => r.promptRewrites || []);
-    result = { rounds: chat.rounds.slice(after).filter(b => !summaryAsk(b)), summaries, rows, compactions };
+    const marked = JSON.stringify(chat.archive.turnBodies(id).flatMap(t => t.work)).includes("cache_control");
+    result = { rounds: chat.rounds.slice(after).filter(b => !summaryAsk(b)), summaries, rows, compactions, marked };
   }).then(() => result);
 }
 
@@ -106,10 +107,13 @@ function kept(rounds, words) {
 }
 
 test("the earlier turns give way mid-turn: a watched line, a steer and memory's repository reading stay where they went", async () => {
-  const { rounds, rows, summaries, compactions } = await replay({ early: 60_000, rounds: 1, over: 10_000, shell: true, steer: true });
+  const { rounds, rows, summaries, compactions, marked } = await replay({ early: 60_000, rounds: 1, over: 10_000, shell: true, steer: true });
   assert.deepEqual([summaries, compactions], [1, ["earlier"]]);
   assert.deepEqual(rows.map(r => r.event), ["compaction"]);
   const at = kept(rounds, REPO);
+  // The loop holds memory's reading as its own block: no request's cache marker stays on it, nor on the work archived.
+  assert.ok(!JSON.stringify(rounds.at(-1).messages[at]).includes("cache_control"), "no marker where the rules put none");
+  assert.equal(marked, false);
   assert.equal(kept(rounds, WATCHED), at, "both on the message the round after the summary sent");
   assert.ok(kept(rounds, STEER) > at, "the steer rides the next round's results");
 });
@@ -187,6 +191,41 @@ test("a first request sent again after a size refusal keeps memory's reading on 
     assert.equal(r.status, 200, await r.text());
     const next = chat.rounds.at(-1);
     assert.equal(holds(next.messages[at], REPO), after !== "project move", "the opening as the record says");
+  });
+});
+
+// A turn that goes on after its failed try is no opening (agent/turn.js `anew`): its first request's newest message is
+// the try's work, and what memory places there is kept with that work.
+test("a turn that goes on after its failed try, its first request refused for size, keeps memory's reading once", () => {
+  let phase = 0, refused = 0;
+  return wireChat({
+    strict: true,
+    answer: async (body, n) => {
+      if (summaryAsk(body)) return signed(body, text("<summary>Work so far " + n + ".</summary>"));
+      if (phase === 0) return signed(body, text(wordsOf("EARLY", 60_000)));
+      const results = JSON.stringify(body.messages.at(-1)).includes("tool_result");
+      if (phase === 1) return results ? { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not finish" } } } : signed(body, use("r1"));
+      if (phase === 2 && !refused) return refused = 1, { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 250000 tokens > 200000 maximum" } } };
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: chat.root });
+    git("init", "-q");
+    git("add", "a.txt");
+    git("commit", "-q", "-m", "start");
+    chat.archive.items.add({ projectId: chat.archive.getChain(chat.id).project_id, kind: "rule", origin: "person", status: "confirmed", text: "Use parser mode when exporting." });
+    await chat.send("first");
+    phase = 1;
+    const failed = await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "work on it", stream: false } });
+    assert.equal(failed.status, 502);
+    phase = 2;
+    // The page's Retry names the turn it goes on with (sessions/service.js `goingOn`).
+    const retried = await chat.send("work on it", { continues: 2 });
+    assert.equal(refused, 1);
+    assert.match(JSON.stringify(retried.messages.at(-1)), /tool_result/, "it went on from the try's work");
+    phase = 3;
+    const next = await chat.send("continue");
+    assert.equal(JSON.stringify(next.messages).split(escaped(REPO)).length - 1, 1);
   });
 });
 
