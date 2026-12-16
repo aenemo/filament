@@ -133,7 +133,8 @@ const same = (a, b) => (!a && !b) || (!!a && !!b && a.sha === b.sha && a.mode ==
  * @returns {Promise<FilesPlan>}
  */
 export async function planFiles(rounds, { alone = null } = {}) {
-  const own = await ownChangesOf(/** @type {RoundChange[]} */ ([...rounds]), { alone });
+  // A rewind takes back the chat's work, its helpers' with its agent's: one writer, whose spans of a file join up.
+  const own = await ownChangesOf(rounds.map((r) => ({ ...r, agent: "" })), { alone });
   /** @type {FilesPlan} */
   const plan = {
     files: [],

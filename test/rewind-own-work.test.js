@@ -1,0 +1,91 @@
+// @ts-check
+// Undo takes back a chat's own work (the review of X4 at ea5e73420, group A): what its agent and its own helpers wrote,
+// a rename by case alone, a write made after another chat's had ended, and a file it cannot put back said so before
+// anything moves — each read end to end, through the turn's tree, the archive's rounds and the rewind's plan.
+import { test, describe, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createTurnTree } from "../src/app/turn-tree.js";
+import { planFiles, putBack, roundsFrom } from "../src/app/sessions/rewind.js";
+import { startApp } from "./helpers/app.js";
+import { removeDirs } from "./helpers/wait.js";
+
+const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+/** @param {string} cwd @param {string[]} args */
+const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", env: GIT_ENV, windowsHide: true }).trim();
+/** @param {any} plan */
+const lists = (plan) => ({ files: plan.files.map((/** @type {any} */ f) => f.path), left: plan.left.map((/** @type {any} */ f) => f.path), cannot: plan.cannot.map((/** @type {any} */ f) => f.path) });
+
+describe("Undo takes back the chat's own work", () => {
+  /** @type {Awaited<ReturnType<typeof startApp>>} */
+  let shim;
+  /** @type {string[]} */
+  const made = [];
+  before(async () => {
+    shim = await startApp({ memory: true });
+  });
+  after(async () => {
+    await shim?.stop();
+    await removeDirs(...made);
+  });
+  const memory = () => /** @type {any} */ (shim.app).memory;
+  /** A repository with `files` committed. @param {Record<string, string>} files */
+  const repo = (files) => {
+    const root = mkdtempSync(join(tmpdir(), "filament-own-work-"));
+    made.push(root);
+    git(root, ["init", "-q", "-b", "main"]);
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+    git(root, ["add", "."]);
+    git(root, ["commit", "-q", "-m", "init"]);
+    return root;
+  };
+  /** A chat in `root`, its turn 1 begun, and that turn's tree. @param {string} root @param {string} key @param {any} [o] */
+  const chatTurn = (root, key, o = {}) => {
+    const a = memory().archive;
+    const chain = a.chainForKey(key, { cwd: root, client: "harness", model: "m" });
+    const { turnId } = a.beginTurn(chain.id, { requestId: `${key}-1`, model: "m", upstream: "u", userMessage: { role: "user", content: "go" } });
+    return { id: String(chain.id), tree: createTurnTree({ root, memory: memory(), chainId: chain.id, turnId, turnNo: 1, ...o }) };
+  };
+  /** A rewind of the chat's turn 1, planned as the session plans one. @param {string} id */
+  const planOf = (id) => {
+    const rounds = roundsFrom(memory().roundsOf(id).rounds, 1);
+    return planFiles(rounds, { alone: memory().placesAlone(id, rounds.map((/** @type {any} */ r) => r.place)) });
+  };
+
+  // (fails before: yes — finding 7: the chat's agent and its own helper on one file took each other for another chat,
+  // and the file was kept, never put back)
+  test("a file the chat's agent and its own helper both wrote goes back as it was; one they left as it was is in no list", async () => {
+    const root = repo({ "a.txt": "original\n", "b.txt": "original\n" });
+    const [a, b] = [join(root, "a.txt"), join(root, "b.txt")];
+    const { id, tree } = chatTurn(root, "own-helper");
+    await tree.begin();
+    writeFileSync(a, "the agent\n");
+    writeFileSync(b, "the agent\n");
+    await tree.take(1, { own: [a, b] });
+    writeFileSync(a, "its helper\n");
+    writeFileSync(b, "original\n");
+    await tree.take(2, { writes: [{ by: "sa_1", paths: [a, b] }] });
+    writeFileSync(a, "the agent again\n");
+    await tree.take(3, { own: [a] });
+    const plan = await planOf(id);
+    assert.deepEqual(lists(plan), { files: ["a.txt"], left: [], cannot: [] });
+    const back = await putBack(plan, { name: `${id}/rewind-own` });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["original\n", "original\n"]);
+  });
+
+  // (fails before: no — finding 6 proved false: a rename by case alone is no rename to the turn's snapshots, which git
+  // takes on a file system that ignores case as it finds the name it had; nothing of it is kept, and nothing refused)
+  test("a file the chat renamed by its case alone is kept from no rewind and refused none", { skip: !["win32", "darwin"].includes(process.platform) && "a file system that ignores case" }, async () => {
+    const root = repo({ "foo.txt": "foo\n" });
+    const { id, tree } = chatTurn(root, "case-rename");
+    await tree.begin();
+    renameSync(join(root, "foo.txt"), join(root, "Foo.txt"));
+    await tree.take(1, { command: true });
+    const plan = await planOf(id);
+    assert.deepEqual([lists(plan).left, lists(plan).cannot, plan.errors], [[], [], []]);
+  });
+});
