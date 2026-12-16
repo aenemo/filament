@@ -8200,6 +8200,15 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const since = (turns || archive().turnOutline(chain.id)).some((t) => !t.command && (Number(t.startedAt) || 0) >= (Number(r.at) || 0));
     return since ? null : r;
   };
+  /**
+   * Why a worktree set's files cannot go back, or null: its rewind moves every file or none, so an error, a file it
+   * cannot put back or one outside git refuses it whole — the rewind's refusal and the preview's words alike.
+   * @param {any} chain @param {import("./rewind.js").FilesPlan} plan
+   */
+  const setBlocked = (chain, plan) =>
+    chain.meta?.worktreeSet && (plan.errors.length || plan.cannot.length || plan.outside.length)
+      ? "Some files cannot be restored. " + (plan.errors[0]?.error || plan.cannot[0]?.why || plan.outside[0])
+      : null;
   /** A file plan as the page reads it. @param {import("./rewind.js").FilesPlan} plan */
   const plannedFiles = (plan) => ({
     files: plan.files.map(({ place, path, oldPath, kind, via }) => ({ place, path, ...(oldPath ? { oldPath } : {}), kind, ...(via && { via }) })),
@@ -8226,7 +8235,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // The chat's folder as git spells its place, so the page tells its own files from another place's.
     const cwd = cwdOf(chain);
     const folder = cwd ? (await placeOf(cwd)).place : null;
-    return { turn: n, conversation: { from: n, to: live.at(-1)?.n ?? n, turns: live.length }, ...plannedFiles(plan), folder, ...(waits ? { asking: { turn: asked ? Number(asked.n) : null } } : {}), ...(busy ? { busy } : {}) };
+    const blocked = setBlocked(chain, plan);
+    return { turn: n, conversation: { from: n, to: live.at(-1)?.n ?? n, turns: live.length }, ...plannedFiles(plan), folder, ...(blocked ? { blocked } : {}), ...(waits ? { asking: { turn: asked ? Number(asked.n) : null } } : {}), ...(busy ? { busy } : {}) };
   }
 
   /**
@@ -8260,9 +8270,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const at = now();
     const edit = what === "conversation" ? null : await rewindSet(chain);
     const plan = await rewindFiles(chain, n, turns);
-    if (edit && (plan.errors.length || plan.cannot.length || plan.outside.length)) {
-      throw refusal(409, "Some files cannot be restored. " + (plan.errors[0]?.error || plan.cannot[0]?.why || plan.outside[0]));
-    }
+    const blocked = edit ? setBlocked(chain, plan) : null;
+    if (blocked) throw refusal(409, blocked);
     /** @type {{ places: { place: string, pre: string }[], spots: import("./rewind.js").Spot[] }} */
     let moved = { places: [], spots: [] };
     if (what !== "conversation" && plan.files.length) {

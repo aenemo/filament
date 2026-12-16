@@ -1276,9 +1276,14 @@ test("a set rewind refuses a missing repository before moving files or marking t
 test("set rewind leaves every copy and the conversation intact after a newer edit", { skip: !hasGit }, async (t) => {
   const { archive, shim, copies, path, chat, read } = await turnAcrossCopies(t);
   writeFileSync(join(copies[1], "version.txt"), "newer");
+  // (fails before: yes — the review of ea5e73420, finding 10.4: the preview listed a file to go back and the page
+  // offered Rewind, which the server refused whole; the preview now says why, in the refusal's own words)
+  const preview = await (await shim.api(path + "?turn=1")).json();
   const result = await shim.post(path, { turn: 1, what: "both" });
   assert.equal(result.status, 409, await result.clone().text());
-  assert.match((await result.json()).error, /another chat|newer|changed/);
+  const refused = (await result.json()).error;
+  assert.match(refused, /another chat|newer|changed/);
+  assert.equal(preview.blocked, refused);
   assert.deepEqual(read(), ["changed", "newer"]);
   assert.equal(archive.getTurns(chat.id)[0].meta?.rewound, undefined);
 });
