@@ -334,15 +334,9 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   /** @type {any} */
   let pending = null;
   const results = shownResults && new Set(Array.from(shownResults, b => stamp("tool_result", JSON.stringify(unmarked(b)))));
-  let foldedFrom = Infinity;
-  let rewriteFrom = Infinity;
   let prefixEvent = "";
   let firstSend = true;
   let firstAccepted = false;
-  const removed = new Map();
-  const retired = new Map();
-  const edits = new Map();
-  const rewrites = new Map();
   let generation = 0;
   const thread = typeof worker === "object" ? worker : null;
   const stored = !worker && chain && archive?.lastPrompt && archive?.keepPrompt;
@@ -358,7 +352,15 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
     }
     if (!previous && ((thread ? thread.expected : expected) || parent.promptCheckFailed)) prefixEvent = "history missing";
   }
-  const omit = (messages, from, event) => {
+  const work = thread && previous?.workerChanges;
+  let foldedFrom = work?.foldedFrom ?? Infinity;
+  let rewriteFrom = work?.rewriteFrom ?? Infinity;
+  const removed = new Map(work?.removed);
+  const retired = new Map(work?.retired);
+  const edits = new Map(work?.edits);
+  const rewrites = new Map(work?.rewrites);
+  /** @param {number} [beforeSummary] */
+  const omit = (messages, from, event, beforeSummary) => {
     if (from < 0) return 0;
     if (event !== "refusal" && !REWRITE_EVENTS.includes(event)) event = "unexplained";
     if (event === "rounds") foldedFrom = Math.min(from, foldedFrom);
@@ -367,16 +369,34 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       removed.set(i, { keys, ...(event === "refusal" && { rejected: true }) });
       retired.set(i, event);
     });
-    if (event !== "refusal" && (n || ["archive gap", "archive restored", "upgrade", "prefix missing", "history missing", "update", "settings"].includes(event))) {
+    if (event !== "refusal" && (n || beforeSummary != null || ["archive gap", "archive restored", "upgrade", "prefix missing", "history missing", "update", "settings"].includes(event))) {
       const row = rewrites.get(event) || { event, removed: 0, from };
       row.from = Math.min(row.from, from);
-      row.removed += n;
+      row.removed += beforeSummary ?? n;
       rewrites.set(event, row);
     }
     return n;
   };
   return {
     omit,
+    // Count the whole exchange before a summary replaces it, including replies that disappear.
+    beforeSummary(messages, from) {
+      if (!thread) return;
+      let n = 0;
+      for (let i = from; i < messages.length; i++) {
+        const m = messages[i];
+        if (m.role === "assistant" && Array.isArray(m.content)) n += m.content.filter(boundThought).length;
+      }
+      return n;
+    },
+    // A stopped worker keeps the edited conversation. Only an accepted request consumes its changes.
+    finishWorker() {
+      if (!thread || !previous || !Number.isFinite(rewriteFrom)) return;
+      thread.keep({ ...previous, workerChanges: {
+        rewriteFrom, ...(Number.isFinite(foldedFrom) && { foldedFrom }),
+        removed: [...removed], retired: [...retired], edits: [...edits], rewrites: [...rewrites],
+      } });
+    },
     edited(at, event) {
       edits.set(at, event);
     },
@@ -453,7 +473,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         const start = performance.now();
         pending = null;
         try {
-          const head = scope?.head ?? (stored ? archive.newestCompactionId(chain, window) : 0);
+          const head = thread ? (previous?.head ?? 0) + Number(rewrites.has("compaction")) : scope?.head ?? (stored ? archive.newestCompactionId(chain, window) : 0);
           const fingerprints = wire === "anthropic" && checked?.json === json ? checked.value : prompt(body, json, wire);
           const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...(scope && { scope: { ...scope, turnUser, sentUser: sentIndex(turnUser) } }), ...(effortAfter && { effortAfter }), ...fingerprints };
           if (scope?.turn && turnUser >= 0) {

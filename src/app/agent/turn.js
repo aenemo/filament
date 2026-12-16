@@ -3323,15 +3323,14 @@ export function createAgentLoopTurn(deps) {
     // The developer's Stop holds the graph and stops its sub-agents (G2-8); a hang-up is no stop, and the work goes on.
     if (graphTurn && out.status === "stopped" && out.stoppedBy) graphTurn.graphs.stop(graphTurn.chainId);
     const t = out.totals;
-    // A sub-agent's run reports to the registry before its reply goes out: the launcher reads the outcome from here,
-    // and the conversation is kept whole for a follow-up — from the start its earlier exchanges gave way to, where they
-    // did (`history`), its message after it as it was sent.
-    if (host)
+    // Keep the conversation the worker actually edited, including summaries and withdrawn media.
+    if (host) {
+      history.finishWorker();
       registry?.finish(host.id, {
         status: out.status,
         error: out.error,
         report: out.final.filter((b) => b?.type === "text").map((b) => String(b.text || "")).join("\n").trim(),
-        convo: [...(out.history ? [...out.history, ...messages.slice(-1)] : messages), ...out.work, ...(out.final.length ? [{ role: "assistant", content: out.final }] : [])],
+        convo: [...(liveConvo ?? messages), ...(out.final.length ? [{ role: "assistant", content: out.final }] : [])],
         rounds: t.rounds,
         toolCalls: t.toolCalls,
         tokensIn: t.totalIn,
@@ -3342,6 +3341,7 @@ export function createAgentLoopTurn(deps) {
         taskReport: out.report ?? null,
         failure: out.failure ?? null,
       });
+    }
     // filament_recall runs inside the rounds' own ticks; the turn's record tells the whole story (the footer reads it).
     const recalls = t.roundIds.reduce((n, id) => n + (Number(usage.byId.get(id)?.memory?.recalls) || 0), 0);
     // The turn's worth at list price (Providers P4), over the same rounds as its spend: null while none named one —

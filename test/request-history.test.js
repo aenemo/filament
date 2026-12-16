@@ -187,6 +187,33 @@ test("even a worker attributed to the chat's turn compares only its own requests
   assert.equal(send(requestHistory(options), "next", sample()).previous, "parent");
 });
 
+for (const event of ["media", "cleared", "rounds"]) test("a worker keeps " + event + " across a stopped exchange and a rejected request", () => {
+  /** @type {any} */
+  let saved;
+  const resume = () => requestHistory({ parent: {}, worker: { expected: !!saved, previous: saved, keep: p => { saved = JSON.parse(JSON.stringify(p)); } } });
+  const body = /** @type {any} */ (sample());
+  body.messages.push(...sample().messages.slice(1));
+  const first = resume();
+  send(first, "one", body);
+  body.messages[2].content[0].content = "replacement";
+  if (event !== "rounds") first.edited(2, event);
+  first.omit(body.messages, 2, event);
+  first.finishWorker();
+  assert.equal(saved.id, "one");
+  assert.doesNotMatch(JSON.stringify(saved), /private|replacement/);
+  for (const accept of [false, true]) {
+    const next = resume();
+    const check = send(next, "two", body, { accept: false });
+    assert.equal(check.previous, "one");
+    assert.deepEqual(check.changes.map(c => [c.at, c.event]), [["messages.2.content.0", event], ["messages.3.content.0", event]]);
+    assert.equal(check.unexplained, 0);
+    if (accept) assert.deepEqual(next.accepted("two"), [{ event, from: 2, removed: 1, changed: "messages.2" }]);
+    next.finishWorker();
+  }
+  assert.equal(saved.id, "two");
+  assert.equal(send(resume(), "three", sample()).changes[0].event, undefined);
+});
+
 test("a worker with older saved messages and no fingerprint retires their reasoning once", () => {
   const kept = /** @type {any[]} */ ([]);
   const worker = { expected: true, keep: p => kept.push(p) };

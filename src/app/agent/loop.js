@@ -993,7 +993,8 @@ async function loopTurn(a, ctl) {
   let workFrom = a.resume ? (a.resume.paused.workFrom ?? baseLen) : baseLen;
   // A failed try's replies' thinking was bound to the earlier turns as the try sent them: where its send made room in
   // them since (`goesOn.moved`), it is left out, as when they give way in the middle of a turn.
-  const retire = (from, event) => a.promptHistory?.omit(convo, from, event) ?? unbindThinking(convo, from);
+  /** @param {number} [beforeSummary] */
+  const retire = (from, event, beforeSummary) => a.promptHistory?.omit(convo, from, event, beforeSummary) ?? unbindThinking(convo, from);
   if (a.goesOn?.moved) {
     const unbound = retire(0, "compaction");
     if (unbound) notes.push(`agent: the earlier turns were compacted since the failed try was sent — ${unboundWords(unbound)} of its replies left out`);
@@ -2142,10 +2143,11 @@ async function loopTurn(a, ctl) {
     }
     failedWeight = 0;
     failedAttempts = 0;
+    const beforeSummary = a.promptHistory?.beforeSummary(convo, workFrom);
     convo.splice(workFrom, upTo - workFrom, ...head);
     toldHere.clear();
     // The kept rounds' thinking was bound to the rounds the summary took: it cannot go back (seen live 10-25).
-    const unbound = retire(workFrom, "rounds");
+    const unbound = retire(workFrom, "rounds", beforeSummary);
     headed = true;
     firstWhole = toRound + 1;
     const after = measureConvo(compactArg);
@@ -2284,6 +2286,7 @@ async function loopTurn(a, ctl) {
       else emit({ type: "compaction", round, ...failure });
       return "none";
     }
+    const beforeSummary = a.promptHistory?.beforeSummary(convo, 0);
     if (a.resume) {
       // The turn's own message is the start's last (the answer, or the paused half's newest results it joins), and its
       // work opens with the reply that asked.
@@ -2299,7 +2302,7 @@ async function loopTurn(a, ctl) {
     toldHere.clear();
     gaveWay = true;
     // Every reply's thinking was bound to the earlier turns as they were.
-    const unbound = retire(0, "compaction");
+    const unbound = retire(0, "compaction", beforeSummary);
     const after = measureConvo(c);
     notes.push(`agent: ${String(got.note || "compaction: the earlier turns gave way").replace(/^compaction: /, "")} — in the middle of this turn${together ? ", alongside its older rounds" : ", whose own steps stay whole"}${unbound ? `, ${unboundWords(unbound)} left out` : ""} (the request ≈${before.toLocaleString()} → ≈${after.toLocaleString()} tokens estimated); the model's prompt cache starts over once from there`);
     const rounds = together ? { ...work, together, ...(work.refusal ? { roundsRefusal: work.refusal, roundsBy: work.by } : {}) } : work ? { otherFailure: work } : {};

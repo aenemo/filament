@@ -61,6 +61,39 @@ test("the last accepted request covers its answer after " + edge + (effort ? " w
   }
 }));
 
+for (const fail of [false, true]) test("a worker's summary explains its next request" + (fail ? " after a failed attempt and restart" : ""), () => wireChat({
+  strict: true,
+  answer: (b, n) => {
+    if (fail && n === 3) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not continue" } } };
+    return signed(b, n === 1 ? use("before") : text(n === 2 ? "The report covers the file and the outcomes of the checks on the project. ".repeat(10700) : "Done."));
+  },
+}, async chat => {
+  const first = chat.app.app.subagents.launch({ origin: "agent", chainId: chat.id, worker: "reviewer", may: "read", cwd: chat.root, parentModel: "brain-model", deliver: false, prompt: "Inspect a.txt" });
+  if (!first.ok) assert.fail(first.error);
+  await first.done;
+  assert.deepEqual(thoughts(chat.rounds[1]), [1]);
+  const follow = async () => {
+    const sent = chat.app.app.subagents.followUp(first.id, { prompt: "Check once more", chainId: chat.id, deliver: false });
+    if (!sent.ok) assert.fail(sent.error);
+    return (await sent.done).status;
+  };
+  if (fail) {
+    assert.equal(await follow(), "failed");
+    assert.equal(ticks(chat).at(-1).promptChecks[0].unexplained, 0);
+    assert.deepEqual(rewrites(chat), []);
+    await chat.restart();
+  }
+  assert.equal(await follow(), "done");
+  const body = chat.rounds.at(-1);
+  assert.equal(body.messages.length, 3);
+  assert.ok(body.messages[0].content.some(b => b.cache_control));
+  assert.equal(invalidAt(body), -1);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.from, r.changed]), [["compaction", 1, 0, "messages.0.content.0"]]);
+  assert.equal(await follow(), "done");
+  assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
+  assert.equal(rewrites(chat).length, 1);
+}));
+
 for (const restart of [false, true]) for (const change of [false, true])
 test("a continued worker checks its own previous request" + (change ? " after the instructions change" : "") + (restart ? " across restart" : ""), () => wireChat({
   strict: true,
