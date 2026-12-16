@@ -106,7 +106,7 @@ import { WAKE_HEAD, guidanceParts, isGuidance, isWatchWake } from "../../core/wa
 import { flowAskLine, isFlowDrive, isFlowEnd, isFlowNews, isFlowSaid, isFlowStart, isHandoffBlock } from "../../core/flow.js";
 import { openGraphText, planAskLine, planReadyOf } from "../../core/task-graph.js";
 import { copiedBoundary } from "./copies.js";
-import { knobsThatMove, leftAsSwitched, levelKeepsCache, modelNameOf, runsOnOf, switchKnobsOf, switchKnobsRead } from "./switch-runs-on.js";
+import { SWITCH_KNOBS, knobsThatMove, leftAsSwitched, levelKeepsCache, modelNameOf, runsOnOf, switchKnobsOf, switchKnobsRead } from "./switch-runs-on.js";
 import { switchKind } from "../../core/switch-kind.js";
 import { isEffortMark } from "../../core/effort-marks.js";
 import { copyPath } from "../../core/worktree-copy.js";
@@ -533,10 +533,11 @@ export function settingsChangeOfLine(line) {
  * what it runs on, and its next turn runs on the change;
  * `knobs` the switch knobs it was weighed at (switch-runs-on.js `switchKnobsOf`); `set` those of them it moves that
  * move what the turn would run on, by path with the value each moves to (`knobsThatMove`), what `filament set --now`
- * answers by.
+ * answers by; `waited` where a step it was answered — by the person, or Filament's own with Ask before a handoff off —
+ * waits for the next turn since a write without --now joined it (the lead's X2), said by the command and the card.
  * @typedef {ReturnType<typeof switchKind> & { id: number, name: string, backingModel: string | null, problem: string | null, follows: boolean | null,
  *   carry: string | null, sideModel?: string | null, cannot: string | null, stays: string | null, to: import("../../core/switch-kind.js").RunsOn, knobs: string,
- *   set: Record<string, any>, at: number }} PendingSwitch
+ *   set: Record<string, any>, at: number, waited?: boolean }} PendingSwitch
  */
 
 /**
@@ -544,9 +545,11 @@ export function settingsChangeOfLine(line) {
  * change of them made since that it may follow (`pending`); `handed`: the change the turn was handed to follow, until it
  * says it did; `soFar`: how to read what the turn holds so far, as its engine handed it over (`SwitchHook.soFar`), null
  * until it did; `moving`: the move to another engine the turn ends for, from the step its engine said so
- * (`SwitchHook.moving`). What its engine follows inside it is read where the switch is (`takesOf`).
+ * (`SwitchHook.moving`); `nextPaths`: the switch knobs whose value a write without --now set (`runningTurn` "next"),
+ * until a step answer or a later write of each: a change that moves one of them waits for the next turn (the lead's
+ * X2). What its engine follows inside it is read where the switch is (`takesOf`).
  * @typedef {{ on: import("../../core/switch-kind.js").RunsOn, name: string, backingModel: string | null, knobs: string, began: string, meta: string | null, pending: PendingSwitch | null,
- *   mailbox?: import("../../services/runs.js").Mailbox, writingNext?: boolean, sourceTurn?: number, carrying?: import("../../services/runs.js").SteerMessage[],
+ *   mailbox?: import("../../services/runs.js").Mailbox, writingNext?: boolean, nextPaths?: Set<string>, sourceTurn?: number, carrying?: import("../../services/runs.js").SteerMessage[],
  *   handed: PendingSwitch | null, soFar: (() => import("../pipeline/context.js").SwitchSoFar | null) | null, moving: PendingSwitch | null }} TurnSwitch
  */
 
@@ -2795,8 +2798,14 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (metaErr) throw refusal(metaErr.status, metaErr.message, metaErr.runningWriters ? { runningWriters: metaErr.runningWriters } : undefined);
     // The synchronous settings event cannot tell which knobs this CLI write changed. Bind notes only
     // after applying its next-turn choice, so an intermediate automatic step never claims them.
-    const writing = runningTurn === "next" && liveTurns.get(chain.id)?.switching;
+    const running = liveTurns.get(chain.id)?.switching || null;
+    const writing = runningTurn === "next" ? running : null;
     if (writing) writing.writingNext = true;
+    // Any other write of a knob a write without --now set takes that value's place, and the wait with it (`nextPaths`):
+    // dropped before the settings event weighs the change.
+    if (running?.nextPaths && !writing) for (const path of [...Object.keys(flatten(patch)), ...unsetList]) running.nextPaths.delete(path);
+    /** The change waiting before this write, whose step answer a write without --now makes wait (`waited`). */
+    const prior = writing?.pending ?? null;
     let r;
     try {
       r = memory.patchSessionSettings(chain.id, { patch, unset: unsetList }, { via, audit, title });
@@ -2806,23 +2815,24 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (r.errors.length) throw refusal(400, r.errors.join("; "), { errors: r.errors });
     // A permission card waiting in the chat waits by its wait as set now (`watchCardWait`).
     if (cardWaitSet(r.changes)) rewatchCards([chain.id]);
-    // `runningTurn: "next"`: the change this write made waits for the running turn's next turn, where Filament would take
-    // it at the turn's next step by itself (Ask before a handoff off): `filament set` without --now says so. Set in the
-    // same tick as the write weighed it, so no step of the turn comes between.
-    // Only a change this write made alone: a change it made nothing of, or one that also moves what the page or another
-    // write moved, stands as Filament took it.
-    if (runningTurn === "next") {
-      const live = liveTurns.get(chain.id);
-      const p = live?.switching ? weighed(chain, live, { quiet: true }) : null;
-      const wrote = new Set((r.changes || []).map((/** @type {{ path: string }} */ c) => c.path));
-      const its = !!p?.set && Object.keys(p.set).length > 0 && Object.keys(p.set).every((path) => wrote.has(path));
-      if (p && its && p.follows === true && config.get().experimental?.askHandoff !== true) {
+    // `runningTurn: "next"`: the change this write made waits for the running turn's next turn, whatever earlier writes it
+    // joins, until someone answers it with a step (the lead's X2): `filament set` without --now says so, and the card says
+    // "From its next turn". A step answered before — the person's, or Filament's own where Ask before a handoff is off —
+    // waits with it, said so (`waited`). Set in the same tick as the write weighed it, so no step of the turn comes between
+    // (`weighSwitch` waits for it: `writingNext`). A change weighed anew is answered so by `weighed`; one weighed the same
+    // — a value written that the chat had from a layer below — keeps its answer there, and is answered here.
+    const live = writing ? liveTurns.get(chain.id) : null;
+    if (live?.switching) {
+      const sw = live.switching;
+      const wrote = (r.changes || []).map((/** @type {{ path: string }} */ c) => c.path).filter((path) => SWITCH_KNOBS.includes(path));
+      if (wrote.length) sw.nextPaths = new Set([...(sw.nextPaths || []), ...wrote]);
+      const p = weighed(chain, live, { quiet: true });
+      if (p && Object.keys(p.set).some((path) => sw.nextPaths?.has(path))) {
+        if (prior?.follows === true) p.waited = true;
         p.follows = false;
       }
-      if (live?.switching) {
-        followStep(live.switching);
-        publish?.(chain.id, { type: "switch", ...switchView(live.switching) });
-      }
+      followStep(sw);
+      publish?.(chain.id, { type: "switch", ...switchView(sw) });
     }
     return { ok: true, changes: r.changes, ...writeAnswer(settingsOf(chain.id)) };
   }
@@ -6088,7 +6098,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       takes: takes ? [...takes.parts] : null,
       // `asks`: whether a card asks the person about it (Settings › Experimental › Ask before a handoff, the owner's of
       // 12-07); where none does, the page says what the turn does with it in a line.
-      pending: p ? { id: p.id, kind: p.kind, changed: p.changed, cache: p.cache, account: p.account, name: p.name, to: p.to, problem: p.problem, follows: p.follows, carry: p.carry, ...(p.sideModel ? { sideModel: p.sideModel } : {}), cannot: p.cannot, stays: p.stays, set: p.set, asks: config.get().experimental?.askHandoff === true } : null,
+      pending: p ? { id: p.id, kind: p.kind, changed: p.changed, cache: p.cache, account: p.account, name: p.name, to: p.to, problem: p.problem, follows: p.follows, carry: p.carry, ...(p.sideModel ? { sideModel: p.sideModel } : {}), cannot: p.cannot, stays: p.stays, set: p.set, asks: config.get().experimental?.askHandoff === true, ...(p.waited ? { waited: true } : {}) } : null,
       moving: m ? { id: m.id, name: m.name, carry: m.carry, ...(m.sideModel ? { sideModel: m.sideModel } : {}), ...(m.to.agent ? {} : { loop: true }) } : null,
     };
   }
@@ -6154,10 +6164,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // as the card's step would take it, where it was made on the chat itself (its composer, `/set`, `filament set
       // --chat`): one that came from a layer below — a project's settings, your defaults, edited for every chat —
       // waits for each chat's next turn, as a card nobody answered did. One no turn could run on, or its engine follows
-      // only at its next turn, waits for that turn too. An answer given stands.
+      // only at its next turn, waits for that turn too. An answer given stands. One that moves a knob a write without --now
+      // set waits for the next turn, answered so, until someone answers it with a step (`nextPaths`, the lead's X2).
       const own = Object.keys(set).length > 0 && Object.keys(set).every((path) => sources[path] === "session");
-      const takenNow = cfg.experimental?.askHandoff !== true && !read.problem && !stays ? own : null;
-      next = { ...k, id: same ? before.id : ++switchIds, name: read.name, backingModel, problem: read.problem, follows: same && before.follows != null ? before.follows : takenNow, carry: same ? before.carry : null, sideModel: same ? before.sideModel ?? null : null, cannot: same ? before.cannot : null, stays, to: read.runsOn, knobs, set, at: same ? before.at : now() };
+      const written = Object.keys(set).some((path) => sw.nextPaths?.has(path));
+      const takenNow = written ? false : cfg.experimental?.askHandoff !== true && !read.problem && !stays ? own : null;
+      next = { ...k, id: same ? before.id : ++switchIds, name: read.name, backingModel, problem: read.problem, follows: same && before.follows != null ? before.follows : takenNow, carry: same ? before.carry : null, sideModel: same ? before.sideModel ?? null : null, cannot: same ? before.cannot : null, stays, to: read.runsOn, knobs, set, at: same ? before.at : now(), ...(before?.waited && written ? { waited: true } : {}) };
     }
     const moved = JSON.stringify(switchView({ ...sw, pending: before })) !== JSON.stringify(switchView({ ...sw, pending: next }));
     sw.pending = next;
@@ -6274,9 +6286,14 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     p.follows = when === "step";
     p.carry = when === "step" && carry != null ? String(carry) : null;
     p.sideModel = when === "step" && pick ? pick : null;
+    delete p.waited;
     // One the turn said it cannot follow is weighed by it again at its next step: what kept it may be gone since (the
-    // model's row now says it takes tools), and where it stands, the turn says why again.
-    if (when === "step") p.cannot = null;
+    // model's row now says it takes tools), and where it stands, the turn says why again. A step answer is the one that
+    // takes what a write without --now set (`nextPaths`).
+    if (when === "step") {
+      p.cannot = null;
+      delete sw.nextPaths;
+    }
     followStep(sw);
     publish?.(chain.id, { type: "switch", ...switchView(sw) });
     return switchView(sw);
