@@ -25,6 +25,7 @@ function unmarked(b) {
 const stamp = (kind, json) => kind + ":" + digest(json);
 const kindOf = (part) => part?.split(":", 1)[0];
 const asBlocks = (content) => typeof content === "string" ? [{ type: "text", text: content }] : content || [];
+const messageField = wire => wire === "responses" ? "input" : "messages";
 
 /** @param {any[]} parts @param {string} kind @param {boolean} anthropic */
 function section(parts, kind, anthropic) {
@@ -90,7 +91,7 @@ function encoded(json) {
 function prompt(body, json, wire) {
   const { each, end } = encoded(json);
   const anthropic = wire === "anthropic";
-  const key = wire === "responses" ? "input" : "messages";
+  const key = messageField(wire);
   const fields = body[key];
   /** @type {string[][]} */
   const messages = [];
@@ -270,7 +271,7 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, or
   for (const key of ["thinking", "tool_choice"]) {
     if (was[key] !== now[key]) changes.push({ at: key, event: route || (key === "thinking" && effort) || operator });
   }
-  const name = now.wire === "responses" ? "input" : "messages";
+  const name = messageField(now.wire);
   // Appending new messages is ordinary progress. Replacing or losing a previous one is a change.
   for (let i = 0; i < was.messages.length; i++) {
     const a = was.messages[i], b = now.messages[i] || [];
@@ -608,7 +609,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           if (prior?.turn && prior.turn !== scope?.turn && changes.some(c => !c.event) &&
               archive.turnMeta?.(prior.turn)?.facts?.stopReason === "refusal") {
             for (const change of changes) {
-              const m = /^messages\.(\d+)/.exec(change.at);
+              const m = /^(?:messages|input)\.(\d+)/.exec(change.at);
               if (m && Number(m[1]) >= (prior.sentUser ?? prior.turnUser)) change.event ||= "declined";
             }
           }
@@ -777,9 +778,10 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           rewrites.set("fork", row);
         }
       }
+      const field = messageField(pending.now.wire) + ".";
       const split = pending.split;
       if (split) {
-        const at = (pending.now.wire === "responses" ? "input." : "messages.") + split.at;
+        const at = field + split.at;
         const first = pending.changes.find(c => c.event === split.event && (c.at === at || c.at.startsWith(at + ".")));
         if (first) rewrites.set(split.event, { event: split.event, removed: previous.messages[split.at].filter(reasoning).length,
           changed: first.at, from: pending.original(split.at) });
@@ -801,12 +803,12 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       for (const row of rows) {
         // Translation drops these blocks even on unchanged requests. Keep the omission for a later switch back.
         if (previous.wire !== "anthropic") row.removed = 0;
-        if (row.event === "unexplained") row.changed = unknown ?? "messages." + pending.sentIndex(row.from);
+        if (row.event === "unexplained") row.changed = unknown ?? field + pending.sentIndex(row.from);
         row.changed ??= ["archive gap", "archive restored", "media", "cleared", "rounds"].includes(row.event)
-          ? "messages." + pending.sentIndex(row.from) : pending.changes.find(c => c.event === row.event)?.at;
+          ? field + pending.sentIndex(row.from) : pending.changes.find(c => c.event === row.event)?.at;
         // A simultaneous model switch owns the wire comparison, even when a prefix change retired the reasoning.
         if (row.event === prefixEvent) row.changed ??= pending.changes.find(c => c.event === "destination" && /^(tools|system|messages|input)\./.test(c.at))?.at;
-        if (row.event === "fork" || (row.event === "history missing" && row.removed)) row.changed ??= "messages." + pending.sentIndex(row.from);
+        if (row.event === "fork" || (row.event === "history missing" && row.removed)) row.changed ??= field + pending.sentIndex(row.from);
       }
       foldedFrom = Infinity;
       rewriteFrom = Infinity;

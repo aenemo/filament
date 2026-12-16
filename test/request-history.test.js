@@ -281,6 +281,44 @@ test("an unknown omission reason is reported without repeating its text", () => 
   assert.deepEqual(watch.accepted("one"), [{ event: "unexplained", removed: 1, from: 1, changed: "messages.1" }]);
 });
 
+test("a Responses refusal covers only input items from the refused turn", () => {
+  let saved;
+  function open(turn) {
+    return requestHistory({ parent: {}, scope: { turn, head: 0 }, chain: "chat", archive: {
+      lastPrompt: () => saved, keepPrompt: (_chain, _window, value) => { saved = value; },
+      turnMeta: () => ({ facts: { stopReason: "refusal" } }),
+    } });
+  }
+  const inspect = (turn, first, second) => {
+    const watch = open(turn);
+    const row = /** @type {any} */ ({ id: String(turn) });
+    const body = { input: [first, second].map(content => ({ role: "user", content })) };
+    watch.sending({ messages: body.input }, 1)(row, body, "responses", JSON.stringify(body));
+    watch.accepted(row.id);
+    return row.promptChecks[0].changes;
+  };
+  inspect(1, "before", "declined");
+  assert.deepEqual(inspect(2, "changed", "retry").map(c => [c.at, c.event]), [
+    ["input.0.content.0", undefined], ["input.1.content.0", "declined"],
+  ]);
+});
+
+for (const wire of ["responses", "openai"]) for (const event of ["media", "cleared", "rounds", "fork", "unknown"])
+test(wire + " locates " + event + " on the translated request", () => {
+  const watch = requestHistory({ parent: {} });
+  const draft = sample();
+  watch.omit(draft.messages, 1, event);
+  const key = wire === "responses" ? "input" : "messages";
+  const body = { [key]: [
+    { role: "user", content: "start" }, { role: "assistant", content: "before" }, { role: "user", content: "continue" },
+    { role: "assistant", content: "answer" }, { role: "user", content: "after" },
+  ] };
+  watch.sending(draft)({ id: "one" }, body, wire, JSON.stringify(body), [2, 3, 4]);
+  assert.deepEqual(watch.accepted("one"), [{
+    event: event === "unknown" ? "unexplained" : event, from: 1, removed: 0, changed: key + ".3",
+  }]);
+});
+
 test("an accepted omission follows its block across message positions and a restart", () => {
   const watch = storedHistory();
   const before = watch();
