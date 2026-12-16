@@ -471,11 +471,11 @@ test("the chat's briefing setting changes the system once and names the change",
   assert.ok(checks.every(c => !c.unexplained));
 }));
 
-for (const mode of ["retry", "fold", "summary", "fold with excluded client", "instructions", "first briefing", "deferred briefing", "summary tools", "changed tools"]) {
+for (const mode of ["retry", "fold", "summary", "fold with excluded client", "instructions", "first briefing", "deferred briefing", "summary tools", "changed tools", "window change"]) {
   test("one briefing and instruction set across a warm " + mode, async () => {
     let file = "";
     let step = 0;
-    let failed, retry, summary;
+    let failed, retry, summary, changeWindow;
     let memory = true;
     const instructions = mode === "instructions" || mode === "retry";
     const excluded = mode === "fold with excluded client";
@@ -489,11 +489,13 @@ for (const mode of ["retry", "fold", "summary", "fold with excluded client", "in
         cfg.memory.autopilot.tools = memory;
         if (excluded) cfg.memory.capture = { ...cfg.memory.capture, excludeClients: ["unknown", "node", "undici"] };
         cfg.upstreams[0].pricing["brain-model"].contextTokens = excluded ? 78_000 : 81_000;
+        if (mode === "window change") cfg.upstreams[0].pricing["brain-model"].windows = [78_000, 81_000];
       },
-      answer: (body) => {
+      answer: async (body) => {
         const { messages } = body;
         const last = messages.at(-1).content?.find?.(b => b.type === "tool_result");
         step++;
+        if (mode === "window change" && file === "three" && step === 1) await changeWindow();
         if (file === "three" && step > 1 && !last) {
           summary = body;
           return mode === "summary" ? reply([text("<summary>\nThese are earlier turns.\n</summary>")]) : reply([text("decline")], "refusal");
@@ -508,6 +510,14 @@ for (const mode of ["retry", "fold", "summary", "fold with excluded client", "in
       },
     }, async chat => {
       const { root, id, rounds, send } = chat;
+      changeWindow = async () => {
+        const { api, app } = chat;
+        const patch = { model: { window: 78_000 } };
+        assert.equal((await app.api(api + "/settings", { method: "PATCH", body: { patch } })).status, 200);
+        const pending = (await (await app.api(api + "/switch")).json()).switch.pending;
+        assert.deepEqual(pending.changed, ["window"]);
+        assert.equal((await app.api(api + "/switch", { method: "POST", body: { when: "step", id: pending.id } })).status, 200);
+      };
       const seed = s => chat.archive.items.add({ projectId: chat.archive.getChain(id).project_id, kind: "rule", origin: "person", status: "confirmed", text: "When reading files use " + s + " mode for all exports." });
       if (mode === "deferred briefing") chat.archive.mergeMeta(id, { briefingSeat: { harness: { head: 0, system: false } } });
       if (mode !== "first briefing") seed("cyan");
@@ -531,6 +541,7 @@ for (const mode of ["retry", "fold", "summary", "fold with excluded client", "in
         await send("read " + file + ".txt");
       }
       assert.equal(chat.archive.getCompactions(id).at(-1).method, mode === "summary" ? "summary" : "fold");
+      if (mode === "window change") assert.equal(chat.archive.getChain(id).meta.loopPrefix.choice.window, 78_000);
       const boundary = rounds.at(-1);
       if (mode === "deferred briefing") {
         assert.ok(!JSON.stringify(rounds[0].system).includes("filament-memory"));

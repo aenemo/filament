@@ -183,21 +183,22 @@ test("a plain model fallback keeps the turn's opening without starting a loop", 
   assert.deepEqual(plain(chat.rounds.at(-1).messages[2]), plain(during.messages.at(-1)));
 }));
 
-for (const missing of [false, true]) test("legacy notes keep their occurrence across " + (missing ? "a missing start" : "a clock correction"), () => wireChat({}, async chat => {
-  const { id, archive } = chat;
-  for (let i = 0; i < 3; i++) await chat.send("again");
-  const h = prefix("again");
-  const n = missing ? 1 : 2;
-  archive.setBlock(id, n === 1 ? h : h + "#turn2", "unique note", n, "turn");
-  olderBuild(chat);
-  const start = archive.db.prepare("UPDATE turns SET started_at = ? WHERE chain_id = ? AND n = ?");
-  const times = missing ? [1000, null, 3000] : [1000, 3000, 2000];
-  times.forEach((at, i) => start.run(at, id, i + 1));
-  archive.db.prepare("UPDATE blocks SET created_at = ? WHERE chain_id = ?").run(missing ? 1100 : 3100, id);
-  const next = await chat.send("next");
-  const users = next.messages.filter(m => m.role === "user");
-  assert.deepEqual(users.flatMap((m, i) => JSON.stringify(m).includes("unique note") ? [i + 1] : []), [n]);
-}));
+for (const { missing, n } of [{ missing: false, n: 2 }, { missing: true, n: 1 }, { missing: true, n: 2 }]) {
+  test("legacy notes keep occurrence " + n + " across " + (missing ? "a missing start" : "a clock correction"), () => wireChat({}, async chat => {
+    const { id, archive } = chat;
+    for (let i = 0; i < 3; i++) await chat.send("again");
+    const h = prefix("again");
+    archive.setBlock(id, n === 1 ? h : h + "#turn2", "unique note", n, "turn");
+    olderBuild(chat);
+    const start = archive.db.prepare("UPDATE turns SET started_at = ? WHERE chain_id = ? AND n = ?");
+    const times = missing ? [1000, null, 3000] : [1000, 3000, 2000];
+    times.forEach((at, i) => start.run(at, id, i + 1));
+    archive.db.prepare("UPDATE blocks SET created_at = ? WHERE chain_id = ?").run(missing ? 1100 : 3100, id);
+    const next = await chat.send("next");
+    const users = next.messages.filter(m => m.role === "user");
+    assert.deepEqual(users.flatMap((m, i) => JSON.stringify(m).includes("unique note") ? [i + 1] : []), [n]);
+  }));
+}
 
 for (const same of [true, false]) test("repeated messages match their own notes with " + (same ? "tied" : "missing") + " write times", () => wireChat({}, async chat => {
   const { id, archive } = chat;

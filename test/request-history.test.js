@@ -157,6 +157,50 @@ function storedHistory() {
   return (scope = /** @type {{ head: number, keep: boolean } | null} */ (null)) => requestHistory({ archive, chain: "c", parent: {}, scope });
 }
 
+for (const shorter of [false, true]) test("the cache marker stops before " + (shorter ? "a truncated request" : "reasoning invalidated by the tool list"), () => {
+  const watch = requestHistory({ parent: {} });
+  send(watch, "one", sample());
+  const body = sample();
+  if (shorter) body.messages.pop();
+  else body.tools[0].description = "different tools";
+  const inspect = watch.sending(body);
+  assert.ok(inspect.protect);
+  const json = JSON.stringify(body);
+  assert.equal(inspect.protect(body, json, undefined, true), null);
+  assert.equal(inspect.cacheBefore, shorter ? 2 : 1);
+  const planned = inspect.protect(body, json, undefined, true);
+  assert.equal(hasThinking(planned.messages[1]), shorter);
+});
+
+test("a summary relocates an omission even when the draft has already dropped the reasoning", () => {
+  const saved = /** @type {any[]} */ ([]);
+  const archive = { lastPrompt: () => saved.at(-1), keepPrompt: (_chain, _window, p) => saved.push(structuredClone(p)) };
+  function accept(turn, head, body, start) {
+    const watch = requestHistory({ archive, chain: "c", parent: {}, scope: { turn, head }, positions: [[turn - 1, 0]] });
+    if (!head) watch.omit(body.messages, start, "settings");
+    const id = String(turn);
+    watch.sending(body, start)({ id, upstream: "local", upstreamModel: "test" }, body, "anthropic", JSON.stringify(body));
+    watch.accepted(id);
+  }
+  const body = sample("first");
+  body.messages.push(...sample("second").messages);
+  accept(2, 0, body, 3);
+  const [entry] = saved[0].omitted;
+  assert.equal(entry.at, 4);
+  body.messages.splice(0, 3);
+  body.messages.push({ role: "user", content: "next" });
+  accept(3, 1, body, 3);
+  assert.deepEqual(saved[1].omitted, [{ ...entry, at: 1 }]);
+});
+
+test("an unknown omission reason is reported without repeating its text", () => {
+  const watch = requestHistory({ parent: {} });
+  const next = sample();
+  watch.omit(next.messages, 1, "private cause");
+  send(watch, "one", next, { accept: false });
+  assert.deepEqual(watch.accepted("one"), [{ event: "unexplained", removed: 1, from: 1, changed: "messages.1" }]);
+});
+
 test("an accepted omission follows its block across message positions and a restart", () => {
   const watch = storedHistory();
   const before = watch();
