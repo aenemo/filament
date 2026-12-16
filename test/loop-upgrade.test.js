@@ -335,6 +335,28 @@ test("Undo can recover an opening hidden by a rewind during upgrade", () => wire
   assert.match(JSON.stringify(after.messages[2]), /second only/);
 }));
 
+test("the first request after upgrade counts archived tool reasoning hidden by the setting once", () => wireChat({
+  strict: true,
+  settings: { model: { thinking: { keepInHistory: false } } },
+  answer: (body, n) => signed(body, n < 3 ? use("read" + n) : text()),
+}, async chat => {
+  await chat.send("read twice");
+  const before = sources(chat);
+  olderBuild(chat);
+  await chat.restart();
+  const first = await chat.send("continue");
+  assert.equal(hasThinking(first.messages), false);
+  assert.equal(first.messages.flatMap(m => m.content).filter(b => b.type === "tool_use").length, 2);
+  const request = ticks(chat)[0].id;
+  const rows = rewrites(chat);
+  assert.deepEqual(rows.map(r => [r.event, r.removed, r.request]), [["upgrade", 0, request], ["thinking off", 2, request]]);
+  assert.equal(rows[1].changed, "messages.1.content.0");
+  assert.deepEqual(sources(chat).slice(0, 1), before);
+  await chat.restart();
+  await chat.send("one more");
+  assert.deepEqual(rewrites(chat), []);
+}));
+
 test("the first send after upgrade drops old signatures before sending and keeps new ones after restart", () => wireChat({
   answer: (body, n) => signed(body, n % 2 ? use("read" + n) : text()),
 }, async chat => {

@@ -382,6 +382,15 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
   const translated = now.wire !== "anthropic";
   const saved = carried || new Map();
   let off;
+  // Without a previous request to compare, count the signed blocks excluded by this composition.
+  if (!was && !translated && hiddenThinking && now.scope && !now.scope.keep) {
+    for (const [from, hidden] of hiddenThinking) {
+      const at = sentIndex(from);
+      if (at >= now.scope.sentUser || !now.messages[at]) continue;
+      off ??= { event: "thinking off", removed: 0, from, changed: "messages." + at + ".content." + hidden.first };
+      off.removed += hidden.count;
+    }
+  }
   if (!translated && was?.wire === "anthropic") {
     const position = retainedPositions(was, now);
     const same = (a, b) => was.messages[a] && now.messages[b] && first(was.messages[a], now.messages[b]) === -1;
