@@ -2,6 +2,8 @@
 // Only the latest accepted prompt survives. Its fingerprints stay in the archive, never on a traffic record.
 import { hash } from "node:crypto";
 import { pastEffort } from "../../core/effort-marks.js";
+import { matchingPricingRows } from "../../core/pricing.js";
+import { bareModel, strippedFields } from "../../core/shaping.js";
 import { mediaIn } from "../../core/media.js";
 import { bindingRefusal, boundThought, restoreOmissions, unbindAt, unbindThinking } from "./bindings.js";
 
@@ -110,8 +112,8 @@ function prompt(body, json, wire) {
       stop = end(start);
       value = json.slice(start, stop);
     }
-    const kind = b?.type === "thinking" && !boundThought(b) ? "content" : b?.type;
-    parts.push(stamp(kinds.has(kind) ? kind : "content", value));
+    const kind = b?.type === "thinking" && !boundThought(b) ? "unsigned" : kinds.has(b?.type) ? b.type : "content";
+    parts.push(stamp(kind, value));
     return stop;
   }
   function message(start, _, i) {
@@ -219,18 +221,18 @@ function splitAnswer(was, now) {
   if (index > 0) return { event: "rewind", at: was.cuts[index][2] };
 }
 
-// Compare the effective rules at the destination. Never retain patterns, model lists or overrides.
-function rulePrint({ thinking, effort, tools, params, translate }) {
-  const strip = [params?.strip, params?.stripRules];
-  return {
-    reasoning: digest(JSON.stringify([thinking, effort, strip, translate?.reasoning])),
-    choice: digest(JSON.stringify([tools?.forcedToolChoice, tools?.forcedToolChoiceModels, strip])),
-  };
+// Only the digest survives the request. Price rows for other models cannot shape it.
+function rulePrint(plan, model) {
+  const { rules, caps, upstream } = plan;
+  const { pricing, ...destination } = upstream || {};
+  return digest(JSON.stringify([rules, caps, destination, matchingPricingRows(model, pricing)]));
 }
+
+const rulesChanged = (was, now) => was.rules && now.rules && was.rules !== now.rules;
 
 // A changed effort entry shifts later wire addresses only if it enters or leaves the conversation.
 function ruleEntries(was, now) {
-  if (was.wire !== "anthropic" || !was.rules || !now.rules || was.rules.reasoning === now.rules.reasoning) return;
+  if (was.wire !== "anthropic" || !rulesChanged(was, now)) return;
   const a = was.effortAfter || [], b = now.effortAfter || [];
   const entries = new Set();
   let shift = Infinity;
@@ -241,7 +243,8 @@ function ruleEntries(was, now) {
     }
     entries.add(a[i] + i + 1);
   }
-  return i => i >= shift || entries.has(i) ? "rules" : undefined;
+  return (i, before, after, j) => i >= shift || entries.has(i) ||
+    kindOf(before?.[j]) === "unsigned" || kindOf(after?.[j]) === "unsigned" ? "rules" : undefined;
 }
 
 /** @returns {Change[]} */
@@ -256,17 +259,16 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, or
   const rewind = scope && (was.scope.rewound !== scope.rewound || was.scope.rewind !== scope.rewind)
     ? scope.rewound < was.scope.rewound ? "undo rewind" : "rewind" : undefined;
   const effort = scope && (was.scope.effort !== scope.effort || was.scope.budget !== scope.budget) ? "effort" : undefined;
-  const reasoningRule = was.rules && now.rules && was.rules.reasoning !== now.rules.reasoning ? "rules" : undefined;
-  const choiceRule = was.rules && now.rules && was.rules.choice !== now.rules.choice ? "rules" : undefined;
+  const operator = rulesChanged(was, now) ? "rules" : undefined;
   const entry = ruleEntries(was, now);
-  if (was.effort && was.effort !== now.effort) changes.push({ at: "output_config.effort", event: route || effort || compact || rewind || reasoningRule });
+  if (was.effort && was.effort !== now.effort) changes.push({ at: "output_config.effort", event: route || effort || compact || rewind || operator });
   for (const key of ["tools", "system"]) {
     const a = was[key].blocks, b = now[key].blocks;
     const i = first(a, b);
-    if (i !== -1) changes.push({ at: key + "." + i, before: kindOf(a[i]), after: kindOf(b[i]), event: route || project || compact || prefixEvent });
+    if (i !== -1) changes.push({ at: key + "." + i, before: kindOf(a[i]), after: kindOf(b[i]), event: route || project || compact || prefixEvent || operator });
   }
   for (const key of ["thinking", "tool_choice"]) {
-    if (was[key] !== now[key]) changes.push({ at: key, event: route || (key === "thinking" ? effort || reasoningRule : choiceRule) });
+    if (was[key] !== now[key]) changes.push({ at: key, event: route || (key === "thinking" && effort) || operator });
   }
   const name = now.wire === "responses" ? "input" : "messages";
   // Appending new messages is ordinary progress. Replacing or losing a previous one is a change.
@@ -279,7 +281,7 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, or
     const source = original(i);
     changes.push({ at, before: kindOf(a[j]), after: kindOf(b[j]), event: route || project || compact ||
       (split?.at === i && split.event) || (i >= turnUser && rewind) || (i >= foldedFrom ? "rounds" : edits.get(source)) ||
-      presentation(i, a, b, j) || entry?.(i) ||
+      presentation(i, a, b, j) || entry?.(i, a, b, j) ||
       (dropped ? retired.get(source) || (scope && !scope.keep && i < turnUser ? "thinking off" : undefined) : undefined) });
     if (!b.length) break;
   }
@@ -394,7 +396,7 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
  *   protect?: (body: any, json: string, effortAfter?: number[], canReplan?: boolean) => any,
  *   cacheBefore?: number, previousTurn?: number,
  *   expanded?: (indexOf: (at: number) => number, messages: any[]) => void,
- *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean, rules?: any) => any
+ *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean, plan?: { rules: any, caps?: any, upstream?: any }) => any
  * }} InspectPrompt */
 
 /**
@@ -516,6 +518,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       const mine = ++generation;
       const continued = thread && !firstAccepted && previous;
       let rules;
+      let stripSystem = false;
       let media = new Map();
       let changed = edits;
       let dropped = retired;
@@ -586,7 +589,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
             changes: changes.slice(0, 8), changed: changes.length, unexplained: changes.filter(c => !c.event).length,
           };
           if (wire === "anthropic") {
-            const wanted = section(asBlocks(draft.system), "system", true);
+            const wanted = section(asBlocks(stripSystem ? undefined : draft.system), "system", true);
             const i = first(wanted.blocks, now.system.blocks);
             if (i !== -1) {
               check.draftMismatch = { at: "system." + i, chars: wanted.chars };
@@ -627,8 +630,9 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const messages = body.messages.slice();
           for (const i of restored) unbindAt(messages, i);
           const a = previous.messages[from], b = value.messages[from];
-          const cause = continued && prefix ? "worker" :
-            (a && b && presentation(from, a, b, first(a, b))) || ruleEntries(previous, { rules, effortAfter })?.(from);
+          const j = a && b && first(a, b);
+          const cause = prefix && continued ? "worker" : prefix && rulesChanged(previous, { rules }) ? "rules" :
+            (a && b && presentation(from, a, b, j)) || ruleEntries(previous, { rules, effortAfter })?.(from, a, b, j);
           if (cause) dropped = new Map(dropped);
           const left = unbindThinking(messages, from, cause ? i => dropped.set(draftIndex(i), cause) : undefined);
           if (left && from >= previous.messages.length)
@@ -645,7 +649,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
                 const event = prefixEvent || edits.get(at) || cause || "unexplained";
                 omit(draft.messages, at, event);
                 const row = rewrites.get(event);
-                if (row && event === "rules") row.changed ??= "messages." + from;
+                if (row && event === "rules" && !prefix) row.changed ??= "messages." + from + (j > 0 ? ".content." + (j - 1) : "");
               }
             };
             return { ...body, messages };
@@ -677,7 +681,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         commit = undefined;
         insertion = undefined;
         effortAfter = undefined;
-        rules = effective && rulePrint(effective);
+        rules = effective && rulePrint(effective, model);
+        stripSystem = !!effective && strippedFields(effective.rules, bareModel(model)).has("system");
         changed = edits;
         dropped = retired;
         const moved = previous && (previous.provider !== provider || previous.model !== model);

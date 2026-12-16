@@ -50,6 +50,12 @@ function pricingRows(table) {
   }
   return rows;
 }
+
+/** All rows that can supply a field to this model, including shorter prefixes. */
+export function matchingPricingRows(model, table) {
+  const name = normalizeModelForPricing(model);
+  return pricingRows(table).filter(([prefix]) => name.startsWith(prefix)).map(([, key]) => [key, table[key]]);
+}
 /**
  * Whether a model keeps its thinking blocks in the conversation's history — the interleaved-thinking models
  * (Opus 4.5+, Sonnet 4.6+, and their newer kin) whose every reply carries thinking the provider expects to see

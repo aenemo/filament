@@ -61,12 +61,15 @@ test("the last accepted request covers its answer after " + edge + (effort ? " w
   }
 }));
 
-for (const edge of ["stop", "failure", "pause"]) for (const listed of [false, true])
-test("an effort entry " + (listed ? "removed" : "inserted") + " before an answer after " + edge, () => wireChat({
+function inPlace(cfg, source, listed) {
+  if (source === "model row") cfg.upstreams[0].pricing["claude-fable-5-2"].efforts = listed ? ["low", "high"] : [];
+  else cfg.rules = { ...cfg.rules, effort: { ...cfg.rules?.effort, inPlaceModels: listed ? "^claude-fable" : "^never$" } };
+}
+
+for (const source of ["rule", "model row"]) for (const edge of ["stop", "failure", "pause"]) for (const listed of [false, true])
+test(source + " change, effort entry " + (listed ? "removed" : "inserted") + " before an answer after " + edge, () => wireChat({
   strict: true, model: "claude-fable-5-2",
-  configure(cfg) {
-    cfg.rules = { ...cfg.rules, effort: { ...cfg.rules?.effort, inPlaceModels: listed ? "^claude-fable" : "^never$" } };
-  },
+  configure: cfg => inPlace(cfg, source, listed),
   answer(body, n) {
     if (n === 1) return signed(body, use("read0"));
     if (n === 3) return signed(body, edge === "pause" ? use("ask", "ask", { question: "Continue?" }) : use("read1"));
@@ -94,8 +97,8 @@ test("an effort entry " + (listed ? "removed" : "inserted") + " before an answer
   assert.equal(before.messages.length, 5 + Number(listed));
   assert.equal(chat.archive.lastPrompt(chat.id, "harness").messages.length, before.messages.length);
   const { config } = await (await chat.app.api("/api/state")).json();
-  const effort = { ...config.rules.effort, inPlaceModels: listed ? "^never$" : "^claude-fable" };
-  const put = await chat.app.api("/api/config", { method: "PUT", body: { ...config, rules: { ...config.rules, effort } } });
+  inPlace(config, source, !listed);
+  const put = await chat.app.api("/api/config", { method: "PUT", body: config });
   assert.equal(put.status, 200);
   const sent = await chat.send("yes");
   assert.equal(sent.messages[5 + Number(!listed)].role, "assistant");
@@ -169,6 +172,40 @@ test("an exact route survives the first effort choice on " + model + (pause ? " 
   }
   assert.ok(ticks(chat).every(r => r.upstream === "m"));
   assert.deepEqual(rewrites(chat), []);
+}));
+
+test("an operator narrowing the levels on the model row explains the clamped effort", () => wireChat({
+  strict: true, answer: (body, n) => signed(body, n === 1 ? use("read") : text()),
+}, async chat => {
+  const first = await chat.send("first", { settingsPatch: { model: { effort: "high" } }, sendAsIs: true });
+  assert.equal(first.output_config.effort, "high");
+  const { config } = await (await chat.app.api("/api/state")).json();
+  config.upstreams[0].pricing["brain-model"].efforts = ["low", "medium"];
+  assert.equal((await chat.app.api("/api/config", { method: "PUT", body: config })).status, 200);
+  const next = await chat.send("next", { sendAsIs: true });
+  assert.equal(next.output_config.effort, "medium");
+  assert.deepEqual(thoughts(next), [1]);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [["rules", 0, "output_config.effort"]]);
+}));
+
+test("an operator stripping and restoring the system prompt accounts for the changed prefix", () => wireChat({
+  strict: true, answer: (body, n) => signed(body, n === 1 ? use("read") : text()),
+}, async chat => {
+  const before = await chat.send("one");
+  assert.ok(before.system?.length);
+  const change = async strip => {
+    const { config } = await (await chat.app.api("/api/state")).json();
+    config.upstreams[0].rules = { params: { stripRules: [{ match: "^brain-", strip }] } };
+    assert.equal((await chat.app.api("/api/config", { method: "PUT", body: config })).status, 200);
+  };
+  await change(["system"]);
+  const stripped = await chat.send("two");
+  assert.equal(stripped.system, undefined);
+  assert.deepEqual(thoughts(stripped), []);
+  await chat.send("three");
+  await change([]);
+  assert.ok((await chat.send("four")).system?.length);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [["rules", 1, "system.0"], ["rules", 0, "system.0"]]);
 }));
 
 for (const model of ["brain-model", "claude-sonnet-5-5", "claude-fable-5-2"])

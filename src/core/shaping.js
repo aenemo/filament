@@ -362,12 +362,16 @@ function applyCache(body, rules, changes, turnUser, cacheBefore, previousTurn) {
   if (added.length) changes.push(`cache_control added on ${added.join(" + ")} (${rules.cache.ttl})`);
 }
 
-function applyStrips(body, rules, model, changes) {
-  const toStrip = new Set(rules.params.strip || []);
-  for (const r of rules.params.stripRules || [])
+export function strippedFields(rules, model) {
+  const toStrip = new Set(rules.params?.strip || []);
+  for (const r of rules.params?.stripRules || [])
     if (matches(r.match, model)) for (const f of r.strip || []) toStrip.add(f);
+  return toStrip;
+}
+
+function applyStrips(body, rules, model, changes) {
   const removed = [];
-  for (const f of toStrip)
+  for (const f of strippedFields(rules, model))
     if (f in body) {
       delete body[f];
       removed.push(f);

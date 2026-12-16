@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { Archive } from "../src/services/memory/archive.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
+import { mergeRules, parseModelSuffix, shapeAnthropic } from "../src/core/shaping.js";
 
 const sample = (signature = "private signature") => ({
   system: [{ type: "text", text: "private instructions" }],
@@ -33,7 +34,7 @@ test("operator rules explain forced tool choice without hiding unrelated edits",
     if (changed) body.messages[0].content = "unexpected edit";
     const inspect = watch.sending(body);
     assert.ok(inspect.prepare);
-    const sent = inspect.prepare(body, "local", "test", false, { tools: { forcedToolChoice: changed ? "auto" : "pass" } });
+    const sent = inspect.prepare(body, "local", "test", false, { rules: { tools: { forcedToolChoice: changed ? "auto" : "pass" } } });
     const rec = /** @type {any} */ ({ id, upstream: "local", upstreamModel: "test" });
     inspect(rec, sent, "anthropic", JSON.stringify(sent));
     if (accept) watch.accepted(id);
@@ -49,6 +50,38 @@ test("operator rules explain forced tool choice without hiding unrelated edits",
   assert.equal(run("three", true, true).changed, 0);
 });
 
+test("the saved operator digest follows the selected model and keeps the inputs private", () => {
+  const fingerprint = (edit = plan => {}) => {
+    const saved = [];
+    const watch = requestHistory({ parent: {}, scope: { head: 0 }, archive: {
+      lastPrompt: () => null, keepPrompt: (_chain, _window, p) => { saved.push(p); },
+    }, chain: "test" });
+    const plan = {
+      rules: { params: { strip: ["private"] } }, caps: { fast: { params: { speed: "private" } } },
+      upstream: { type: "anthropic", pricing: { test: { fast: true }, "test-model": { efforts: ["low"] }, other: { fast: true } } },
+    };
+    edit(plan);
+    const body = sample();
+    const inspect = watch.sending(body);
+    assert.ok(inspect.prepare);
+    const sent = inspect.prepare(body, "local", "test-model", false, plan);
+    const rec = { id: "one", upstream: "local", upstreamModel: "test-model" };
+    inspect(rec, sent, "anthropic", JSON.stringify(sent));
+    watch.accepted(rec.id);
+    assert.doesNotMatch(JSON.stringify([saved, rec]), /private|anthropic-provider|efforts|pricing/);
+    assert.equal(saved.length, 1);
+    assert.equal(typeof saved[0].rules, "string");
+    return saved[0].rules;
+  };
+  const original = fingerprint();
+  assert.equal(fingerprint(p => { p.upstream.pricing.other.fast = false; }), original);
+  assert.notEqual(fingerprint(p => { p.upstream.pricing.test.fast = false; }), original);
+  assert.notEqual(fingerprint(p => { p.upstream.pricing["test-model"].efforts = []; }), original);
+  assert.notEqual(fingerprint(p => { p.upstream.type = "anthropic-provider"; }), original);
+  assert.notEqual(fingerprint(p => { p.caps.fast.params.speed = "fast"; }), original);
+  assert.notEqual(fingerprint(p => { p.rules.params.strip = []; }), original);
+});
+
 test("an appended note changes an earlier message even when all its original blocks match", () => {
   const watch = requestHistory({ parent: {} });
   send(watch, "before", sample());
@@ -60,6 +93,31 @@ test("an appended note changes an earlier message even when all its original blo
 });
 
 const hasThinking = m => Array.isArray(m.content) && m.content.some(b => b.type === "thinking");
+
+for (const field of ["tools", "unsigned"])
+test("a rule that removes " + field + " also explains the loss of later signed reasoning", () => {
+  const watch = requestHistory({ parent: {} });
+  const run = strip => {
+    const rules = mergeRules(field === "tools" ? { params: { strip: strip ? ["tools"] : [] } } : { thinking: { stripUnsignedHistory: strip } });
+    const draft = /** @type {any} */ ({ ...sample(), model: "test" });
+    if (field === "unsigned") draft.messages.splice(1, 0,
+      { role: "assistant", content: [{ type: "thinking", thinking: "plain" }, { type: "text", text: "answer" }] },
+      { role: "user", content: "continue" });
+    const inspect = watch.sending(draft);
+    assert.ok(inspect.prepare && inspect.protect);
+    const ready = inspect.prepare(draft, "local", "test", false, { rules });
+    const { body } = shapeAnthropic({ body: ready, rules, requested: parseModelSuffix("test", rules), upstreamModel: null });
+    const safe = inspect.protect(body, JSON.stringify(body));
+    const rec = /** @type {any} */ ({ id: String(strip), upstream: "local", upstreamModel: "test" });
+    inspect(rec, safe, "anthropic", JSON.stringify(safe));
+    const rows = watch.accepted(rec.id);
+    assert.equal(safe.messages.some(hasThinking), !strip);
+    assert.equal(rec.promptChecks[0].unexplained, 0);
+    return rows.map(r => [r.event, r.removed, r.changed]);
+  };
+  assert.deepEqual(run(false), []);
+  assert.deepEqual(run(true), [["rules", 1, field === "tools" ? "tools.0" : "messages.1.content.0"]]);
+});
 
 for (const inherited of [true, false]) test("reasoning beyond the accepted answer has an address" + (inherited ? " on a fork" : ""), () => {
   let saved;
