@@ -128,6 +128,35 @@ function legacyAdditions(archive, owners, blocks) {
   return content;
 }
 
+/**
+ * What memory's pass added to a message the loop sends, as the request's copy `sent` holds it: the message's content
+ * with the additions where they went, null where nothing was added, `unkept` where the copy differs in another way.
+ * @param {any} own  the loop's message @param {any} sent
+ * @returns {{ content: any } | { unkept: true } | null}
+ */
+export function additionsTo(own, sent) {
+  if (JSON.stringify(own) === JSON.stringify(sent)) return null;
+  const a = own?.content, b = sent?.content;
+  if (JSON.stringify({ ...own, content: null }) !== JSON.stringify({ ...sent, content: null })) return { unkept: true };
+  if (typeof a === "string") {
+    // A block goes on a string after a blank line, at its end or ahead of a later one (memory/brain.js applyUserBlock).
+    if (typeof b !== "string") return { unkept: true };
+    const parts = a.split("\n\n");
+    let i = 0;
+    for (const part of b.split("\n\n")) if (i < parts.length && part === parts[i]) i++;
+    return i === parts.length ? { content: b } : { unkept: true };
+  }
+  if (!Array.isArray(a) || !Array.isArray(b)) return { unkept: true };
+  const content = [];
+  let i = 0;
+  for (const block of b) {
+    if (i < a.length && JSON.stringify(block) === JSON.stringify(a[i])) content.push(a[i++]);
+    else if (block?.type === "text") content.push(block);
+    else return { unkept: true };
+  }
+  return i === a.length ? { content } : { unkept: true };
+}
+
 /** Include hidden turns so Undo and forks recover their original placements. */
 export function adoptOpenings(archive, chain, turns, viewed = turns) {
   if (chain.meta?.loopPrefix || chain.meta?.openingUpgrade != null) return;

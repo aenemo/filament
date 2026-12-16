@@ -55,6 +55,8 @@ export async function memoryPrepare(ctx, { config, memory, destination, agentPro
   // A disabled primary can send a composed turn straight to its fallback, without a loop.
   const plain = pre?.api === "session" && !ctx.agent && !memAgent ? pre.openings : undefined;
   if (plain && at) at.openings = plain;
+  // A loop's request before its turn's first accepted one is still the turn's opening (agent/turn.js `opening`).
+  if (ctx.opening && at) Object.assign(at, { openings: ctx.opening.openings, openingBefore: ctx.opening.before });
   // A request that carries no tools of its own gets memory's only while its model takes them (HarnessV3-AtHome
   // AH-D1): one that refused them is remembered (dispatch/verdict.js), and memory's settings read the refusal. A
   // model whose row or listing says it takes none (HarnessV4_Tasks E4) is offered none before it can refuse, the

@@ -6,13 +6,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 import { READ_ONLY_TEXT } from "../src/core/mode-words.js";
 import { untoldOf } from "../src/adapters/tools/hands.js";
 import { EARLIER_FORK_INSTRUCTION, roundsForkInstruction } from "../src/app/sessions/compactor.js";
-import { signed, text, use, wireChat } from "./helpers/loop-wire.js";
+import { signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
 import { until } from "./helpers/wait.js";
 
 const WINDOW = 200_000;
@@ -134,4 +134,86 @@ test("the earlier turns and the turn's rounds give way together: one request car
   // The fold took the rounds' reasoning first: the earlier turns' step finds none left to remove.
   assert.deepEqual(rows.map(r => r.event), ["rounds"]);
   assert.equal(kept(rounds, WATCHED), kept(rounds, REPO));
+});
+
+// The turn's first request refused for size: room is made and the request goes again. Still the turn's opening, what
+// memory places on its message there is kept with the opening, and every later request rebuilds it so.
+const sizeRefused = [false, true].flatMap(tools => ["next turn", "fork", "rewind", "project move"].map(after => ({ tools, after, mode: false })));
+for (const { tools, after, mode } of [...sizeRefused, { tools: false, after: "next turn", mode: true }, { tools: true, after: "rewind", mode: true }])
+test("a first request sent again after a size refusal keeps memory's reading on its message (" + (tools ? "a tool round, " : "") + (mode ? "the mode said at its start, " : "") + after + ")", () => {
+  let phase = 0, refused = 0, id = "";
+  return wireChat({
+    strict: true,
+    answer: async (body, n) => {
+      if (summaryAsk(body)) return signed(body, text("<summary>Work so far " + n + ".</summary>"));
+      if (phase === 0) return signed(body, text(wordsOf("EARLY", 60_000)));
+      if (phase === 1 && !refused) return refused = 1, { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 250000 tokens > 200000 maximum" } } };
+      const results = JSON.stringify(body.messages.at(-1)).includes("tool_result");
+      return phase === 1 && tools && !results ? signed(body, use("r1")) : signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    id = chat.id;
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: chat.root });
+    git("init", "-q");
+    git("add", "a.txt");
+    git("commit", "-q", "-m", "start");
+    const rule = () => chat.archive.items.add({ projectId: chat.archive.getChain(id).project_id, kind: "rule", origin: "person", status: "confirmed", text: "Use parser mode when exporting." });
+    rule();
+    await chat.send("first");
+    phase = 1;
+    // The turn's start says the mode after its message: memory's reading goes ahead of it.
+    const retried = await chat.send("work on it", mode ? { settingsPatch: { loop: { permissions: "read-only" } }, sendAsIs: true } : {});
+    phase = 2;
+    assert.equal(refused, 1);
+    const at = retried.messages.findIndex(m => holds(m, REPO));
+    assert.equal(at, retried.messages.length - (tools ? 3 : 1), "on the turn's message");
+    const blocks = retried.messages[at].content.map(b => holds({ content: [b] }, REPO) ? "repo" : JSON.stringify(b).includes(escaped(READ_ONLY_TEXT.slice(0, 60))) ? "mode" : b.type);
+    assert.deepEqual(blocks.slice(-2), mode ? ["repo", "mode"] : ["text", "repo"]);
+    const turn = chat.archive.getTurns(id)[1];
+    const kept = chat.archive.getMessage(turn.meta.opening.memory).message.content;
+    assert.deepEqual(kept.map(b => b.kind), ["repo"]);
+    if (after === "fork") id = (await (await chat.app.api(chat.api + "/fork", { method: "POST", body: { atTurn: 2 } })).json()).chainId;
+    if (after === "rewind") {
+      await chat.send("to rewind");
+      assert.equal((await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 3, what: "conversation" } })).status, 200);
+    }
+    if (after === "project move") {
+      const folder = join(chat.root, "moved");
+      mkdirSync(folder);
+      chat.archive.moveChain(id, chat.archive.ensureProject(folder).id);
+      rule();
+    }
+    const r = await chat.app.api("/api/sessions/" + id + "/turns", { method: "POST", body: { content: "continue", stream: false } });
+    assert.equal(r.status, 200, await r.text());
+    const next = chat.rounds.at(-1);
+    assert.equal(holds(next.messages[at], REPO), after !== "project move", "the opening as the record says");
+  });
+});
+
+test("what a request's pass changes on the newest message, other than adding text, shows on that request; the loop keeps its own", () => {
+  let changed = 0;
+  return wireChat({
+    answer: async (body, n) => n === 1 ? signed(body, use("r1")) : signed(body, text("Done " + n)),
+  }, async chat => {
+    const memory = chat.app.app.memory;
+    const prepare = memory.prepare.bind(memory);
+    memory.prepare = async (/** @type {any} */ at, /** @type {any} */ o) => {
+      const prep = await prepare(at, o);
+      const m = at.body?.messages?.at(-1);
+      if (!changed && Array.isArray(m?.content) && m.content.some(b => b?.type === "tool_result")) {
+        changed++;
+        m.content = m.content.map(b => b?.type === "tool_result" ? { ...b, content: "CHANGED" } : b);
+      }
+      return prep;
+    };
+    await chat.send("read it");
+    await chat.send("next");
+    assert.equal(changed, 1);
+    const [, sent, next] = chat.rounds;
+    assert.ok(holds(sent.messages[2], "CHANGED"));
+    assert.ok(!holds(next.messages[2], "CHANGED"), "the loop's own message");
+    const checks = ticks(chat).map(r => r.promptChecks[0]);
+    assert.deepEqual([checks[1].changes, checks[1].unexplained], [[{ at: "messages.2" }], 1]);
+    assert.deepEqual([checks[2].changes.map(c => [c.at, c.event]), checks[2].unexplained], [[["messages.2.content.0", undefined]], 1]);
+  });
 });

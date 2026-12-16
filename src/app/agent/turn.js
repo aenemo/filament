@@ -42,7 +42,7 @@ import { waitedCommands } from "./commands.js";
 import { runHand, RESULT_BUDGET_BYTES, createSightingsKeeper, attendShells, takeShellExits, peekShellExits, tellShellExits, untellShellExits, changedSightings, peekSightings, forgetSighting, runningShellsOf, wakes, comeBackOf } from "../../adapters/tools/hands.js";
 import { staleNote } from "./stale.js";
 import { putSaidBack } from "./turn-said.js";
-import { readSaid } from "./openings.js";
+import { additionsTo, readSaid } from "./openings.js";
 import { runWebHand, isWebTool } from "../../adapters/tools/web-hands.js";
 import { callRoom, contextWindowForModel, findUpstream, outputCeiling } from "../../core/routing.js";
 import { sessionWindowFor } from "../../core/model-families.js";
@@ -2019,8 +2019,16 @@ export function createAgentLoopTurn(deps) {
       let sentOn = cacheTtlMs === profile.cacheTtlMs ? profile : Object.freeze({ ...profile, cacheTtlMs });
       // On renewal memory prepares only the leading request. A first briefing belongs ahead of the standing instructions.
       const tick = native && refresh ? { ...b, system: standing && request ? request.slice(0, -2) : request } : b;
+      const inspectPrompt = history.sending(b, at);
+      // Until its first accepted request the turn's message is the newest and still its opening: what memory places there
+      // goes ahead of the start's lines and is kept with the opening.
+      const newest = b.messages.length - 1;
+      const opening = native && anew && openings && !saidKept ? { openings, before: said.tail[0] ?? null } : null;
       const onStanding = (/** @type {any} */ prepared) => {
-        keepPlaced(b.messages, prepared.messages);
+        // What memory's pass added to the newest message goes on in the loop's own; what nothing keeps shows on this request.
+        const added = additionsTo(b.messages[newest], prepared.messages?.at(-1));
+        if (added && "content" in added) b.messages[newest] = { ...b.messages[newest], content: added.content };
+        if (added && "unkept" in added) inspectPrompt.unkept?.(newest);
         // An outside caller has no saved prefix. Capture what memory offered for any fork of this round.
         if (!native && !forked) {
           const memoryTools = (prepared.tools || []).filter(t => isMemoryTool(t.name));
@@ -2050,7 +2058,7 @@ export function createAgentLoopTurn(deps) {
       // `signal` is the loop's cut (the client's hang-up or the harness's stop); a caller without one gets the hang-up.
       host?.reservation?.verify();
       const r = await internalCall({
-        body: tick, inspectPrompt: history.sending(b, at), onStanding,
+        body: tick, inspectPrompt, onStanding, opening,
         onInterrupted: id => { tickIds.push(id); accept(id); },
         reservedUpstream: host?.reservation?.upstream ?? reservedUpstream, weights: sending,
         headers: { ...tickHeaders, ...ttlHeaders(sentOn), ...turnMarker() },
@@ -3658,26 +3666,6 @@ export function createAgentLoopTurn(deps) {
  * @returns {Promise<string>}
  */
 const hand = (name, input, root, o = {}) => /** @type {any} */ (runHand)(name, input, { root, ...o });
-
-/**
- * Text memory's pass added to the newest message, which had not gone out (a renewed briefing's repository reading),
- * kept on the loop's copy so every later request sends it again. Additions only.
- * @param {any[]} messages  the loop's @param {any[] | undefined} prepared  the request's, as memory's pass left it
- */
-function keepPlaced(messages, prepared) {
-  const at = messages.length - 1;
-  const own = messages[at]?.content;
-  const sent = prepared?.[at]?.content;
-  if (prepared?.length !== messages.length || messages[at]?.role !== "user" || !Array.isArray(own) || !Array.isArray(sent) || sent.length <= own.length) return;
-  const content = [];
-  let i = 0;
-  for (const b of sent) {
-    if (i < own.length && JSON.stringify(b) === JSON.stringify(own[i])) content.push(own[i++]);
-    else if (b?.type === "text") content.push(structuredClone(b));
-    else return;
-  }
-  if (i === own.length) messages[at] = { ...messages[at], content };
-}
 
 /**
  * Why `name` cannot be the model behind the loop (or its reader): it has no route, or its route — primary or any

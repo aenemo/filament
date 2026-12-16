@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { Archive } from "../src/services/memory/archive.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
+import { additionsTo } from "../src/app/agent/openings.js";
 import { mergeRules, parseModelSuffix, shapeAnthropic } from "../src/core/shaping.js";
 
 const sample = (signature = "private signature") => ({
@@ -797,4 +798,39 @@ for (const wire of ["openai", "responses"]) test(wire + " counts no omitted reas
   const later = sample();
   open().sending(later);
   assert.equal(hasThinking(later.messages[1]), false, "returning to signed history must not revive an invalid signature");
+});
+
+test("only memory's text additions to the newest message are taken; any other difference is unkept", () => {
+  const own = { role: "user", content: [{ type: "tool_result", tool_use_id: "a", content: "x" }, { type: "text", text: "said" }] };
+  const block = { type: "text", text: "<filament-memory kind=\"repo\">r</filament-memory>" };
+  assert.equal(additionsTo(own, structuredClone(own)), null);
+  // Ahead of a block the message holds: matched by what each block is, not where it stands.
+  assert.deepEqual(additionsTo(own, { ...own, content: [own.content[0], block, own.content[1]] }), { content: [own.content[0], block, own.content[1]] });
+  assert.deepEqual(additionsTo({ role: "user", content: "words" }, { role: "user", content: "words\n\n" + block.text }), { content: "words\n\n" + block.text });
+  const said = { role: "user", content: "words\n\nsaid" };
+  assert.deepEqual(additionsTo(said, { role: "user", content: "words\n\n" + block.text + "\n\nsaid" }), { content: "words\n\n" + block.text + "\n\nsaid" });
+  const unkept = [
+    { ...own, content: [own.content[0], { type: "text", text: "changed" }] },
+    { ...own, content: [own.content[1], own.content[0]] },
+    { ...own, content: [...own.content, { type: "image", source: {} }] },
+    { ...own, content: null },
+    { ...own, role: "assistant" },
+    { ...own, name: "other" },
+  ];
+  for (const sent of unkept) assert.deepEqual(additionsTo(own, sent), { unkept: true });
+  for (const content of ["other words", "words said", "said\n\nwords", [{ type: "text", text: "words\n\nsaid" }]])
+    assert.deepEqual(additionsTo(said, { role: "user", content }), { unkept: true });
+});
+
+test("a message that went out with what its keeper does not hold is unexplained on that request", () => {
+  const watch = requestHistory({ parent: {} });
+  send(watch, "before", sample());
+  const body = sample();
+  const row = /** @type {any} */ ({ id: "after", upstream: "local", upstreamModel: "test" });
+  const inspect = watch.sending(body);
+  inspect.unkept?.(2);
+  inspect(row, body, "anthropic", JSON.stringify(body));
+  assert.deepEqual(row.promptChecks[0].changes, [{ at: "messages.2" }]);
+  assert.equal(row.promptChecks[0].unexplained, 1);
+  assert.deepEqual(watch.accepted("after").map(r => [r.event, r.changed]), [["unexplained", "messages.2"]]);
 });

@@ -200,6 +200,7 @@
  * @property {WeakRef<object>} [forkSettings]  connection and routing settings of a side question's parent
  * @property {import("../agent/request-history.js").InspectPrompt} [inspectPrompt]
  * @property {(body: any) => void} [onStanding]
+ * @property {{ openings: any, before: string | null } | null} [opening]  the turn's opening a loop's first request carries
  * @property {import("../../services/house.js").SetAside} setAside  what a client's request sent that only a house call
  *   may carry: the headers dropped, and the Filament user agent kept only as unverified
  * @property {boolean} [reads]  whether the caller reaches every session's memory (`readsEverySession`; a house call, as

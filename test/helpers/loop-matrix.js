@@ -17,7 +17,7 @@ const formats = ["anthropic", "openai", "responses"];
 const knobs = Object.keys(KNOBS).filter(path => KNOBS[path].prompt);
 const actions = [
   "send", "retype", "answer", "stop", "rewind", "undo-rewind", "fork", "line", "fold", "summary", "undo-summary", "late-undo",
-  "effort", "step-window", "room", "rules", "model", "upstream", "launch", "follow", "stop-worker",
+  "effort", "step-window", "room", "overflow", "rules", "model", "upstream", "launch", "follow", "stop-worker",
   ...["set", "same", "unset"].flatMap(mode => knobs.map(path => mode + " " + path)),
 ];
 
@@ -81,6 +81,12 @@ function answer(body, blocks) {
   return body.input ? { json: chatToResponse(chat.json, body, { id: "resp_matrix", created: 1700000000 }) } : chat;
 }
 
+/** A refusal for size, in the wire's own words. */
+function tooLong(body) {
+  if (!body.input && body.tools?.[0]?.input_schema) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 250000 tokens > 200000 maximum" } } };
+  return { status: 400, json: { error: { message: "This model's maximum context length is 200000 tokens; the messages hold 250000.", type: "invalid_request_error", code: "context_length_exceeded" } } };
+}
+
 /** The provider's refusal, in the wire's own words. */
 function refused(body) {
   if (!body.input && body.tools?.[0]?.input_schema) return { json: { ...signed(body, text("Cannot help with that.")).json, stop_reason: "refusal" } };
@@ -104,6 +110,8 @@ function run(seed, state, action, model, verify) {
     if (op === "stop-worker") stopWorker();
     if (op === "fail-after") next = "error";
     if (op === "decline") next = "refuse";
+    if (op === "too-long") return tooLong(body);
+    if (op === "read-too-long") next = "too-long";
     if (op === "refuse") return refused(body);
     if (op === "page") {
       next = "read";
@@ -232,7 +240,7 @@ function run(seed, state, action, model, verify) {
     }
     const compacting = ["fold", "summary", "undo-summary", "late-undo"].includes(action);
     if (compacting) writeFileSync(join(chat.root, "a.txt"), Array.from({ length: 1500 }, (_, i) => "Check the project line " + i + " and its result.").join("\n"));
-    if (action === "room") {
+    if (action === "room" || action === "overflow") {
       // A repository whose reading memory says again as the compaction renews the briefing.
       const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: chat.root });
       git("init", "-q");
@@ -244,7 +252,7 @@ function run(seed, state, action, model, verify) {
     }
     if (action === "rules") await edits("model.effort", "low");
     await send("read", "first");
-    await send(action === "fold" ? "read" : compacting || action === "room" ? "detailed" : "", "second");
+    await send(action === "fold" ? "read" : compacting || action === "room" || action === "overflow" ? "detailed" : "", "second");
     if (action === "rules") await edits("model.effort", "high");
     if (paused.includes(state)) {
       await send(state, "ask before continuing");
@@ -416,6 +424,21 @@ function run(seed, state, action, model, verify) {
         assert.ok(JSON.stringify(chat.rounds.at(-1)).includes(STEER), "the steer rode the round after");
         break;
       }
+      case "overflow": {
+        if (chain().meta.paused) await send("", "no");
+        // Refused for size on a turn's first request, then on a later round: room is made and the request goes again.
+        const goesAgain = async (op, content) => {
+          let again = 0;
+          // A send may restart the app after its turn: each listens on the app its turn runs on.
+          const off = chat.app.app.events.subscribe("*", (e, { topic }) => void (topic.startsWith("run:") && e.why === "overflow-refusal" && again++));
+          const n = chat.rounds.length;
+          try { await send(op, content); } finally { off(); }
+          assert.deepEqual([again, chat.rounds.length >= n + 2], [1, true], op + ": room made and the request sent again");
+        };
+        await goesAgain("too-long", "past the window");
+        await goesAgain("read-too-long", "and again in a later round");
+        break;
+      }
       case "rules": case "model": case "upstream": {
         const { config } = await (await chat.app.api("/api/state")).json();
         const up = config.upstreams[0];
@@ -507,7 +530,9 @@ export function matrix(model, verify) {
       assert.ok(seed >= 0);
       add(seed, pairs[seed]);
     }
-    const room = pairs.findIndex(p => p.state === "idle" && p.action === "room");
-    add(room, pairs[room]);
+    for (const action of ["room", "overflow"]) {
+      const seed = pairs.findIndex(p => p.state === "idle" && p.action === action);
+      add(seed, pairs[seed]);
+    }
   }
 }

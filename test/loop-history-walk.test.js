@@ -54,6 +54,8 @@ function explicit(body, patch) {
 
 // Synthetic replies have unique text or tool ids. Their identity survives a fork, a restart and a change of index.
 function verify(body, record, turn, seen, answer) {
+  // A request the provider refused was never accepted: it carries no rows, and the next accepted request reports.
+  if (record.httpStatus >= 400) return;
   const check = record.promptChecks?.[0];
   const changed = check?.changes.find(c => c.at.startsWith("messages."));
   if (changed) {

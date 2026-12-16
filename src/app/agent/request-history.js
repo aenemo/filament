@@ -437,7 +437,8 @@ function omissions(was, now, removed, { sentIndex, original, carried }, hiddenTh
  *   protect?: (body: any, json: string, effortAfter?: number[], canReplan?: boolean) => any,
  *   cacheBefore?: number, previousTurn?: number,
  *   expanded?: (indexOf: (at: number) => number, messages: any[]) => void,
- *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean, plan?: { rules: any, caps?: any, upstream?: any }) => any
+ *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean, plan?: { rules: any, caps?: any, upstream?: any }) => any,
+ *   unkept?: (at: number) => void
  * }} InspectPrompt */
 
 /** @typedef {{ previous?: any, expected: boolean | undefined, keep: (accepted: any) => void,
@@ -608,6 +609,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       let checked = null;
       /** @type {Change | undefined} */
       let insertion;
+      /** Messages that went out with what the loop could not keep on them. @type {number[]} */
+      const unkept = [];
       /** @type {InspectPrompt} */
       const inspect = (rec, body, wire, json, translated) => {
         const sentIndex = translated ? i => translated[expanded(i)] ?? expanded(i) : anthropicIndex;
@@ -640,6 +643,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
               if (m && Number(m[1]) >= (prior.sentUser ?? prior.turnUser)) change.event ||= "declined";
             }
           }
+          for (const i of unkept) changes.push({ at: messageField(wire) + "." + sentIndex(i) });
           const check = {
             previous: previous?.id || null, provider: now.provider, model: now.model, wire,
             messages: now.messages.length, systemChars: now.system.chars, toolsChars: now.tools.chars,
@@ -715,6 +719,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         checked = { json, value };
         return body;
       };
+      inspect.unkept = at => void (unkept.includes(at) || unkept.push(at));
       let before = Infinity;
       const markers = (indexOf, messages) => {
         expanded = indexOf;
