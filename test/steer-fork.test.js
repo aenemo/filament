@@ -388,7 +388,7 @@ test("a fork that weighs is refused the envelope tool in words, and its calls as
   const turn = readFileSync(new URL("../src/app/agent/turn.js", import.meta.url), "utf8");
   assert.match(turn, /\.\.\.\(host\?\.weighs \? WEIGH_REFUSALS : \{\}\) \}/, "added to a weighing fork's refusals");
   assert.match(turn, /forkMs: forked\?\.ttlMs/, "a fork uses the lifetime of the copied request");
-  assert.match(turn, /ttlMs: sentProfile\(\)\.cacheTtlMs, tokens: liveWeigh/, "the running turn offers the lifetime it sent");
+  assert.match(turn, /const sent = sentProfile\(\);\s+return \{ body: \{ \.\.\.forkBaseOf\(sent\),[^\n]+\s+headers: \{ \.\.\.forkHeaders, \.\.\.ttlHeaders\(sent\) \}, ttlMs: sent\.cacheTtlMs,\s+tokens: liveWeigh/, "the running turn offers the lifetime it sent");
 });
 
 test("Edit weighs the new words, Delete stops its fork, and the turn's end stops the one at work; a switch that is off weighs nothing", async () => {

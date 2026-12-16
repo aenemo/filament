@@ -3456,7 +3456,7 @@ test("what a graph holds counts for nothing against the budget, and a graph's wo
   assert.deepEqual(r, { ok: false, error: `sub-agent ${workers[0]} can't go on with its task: Filament let its conversation go to keep its memory bounded` });
   assert.equal(registry.resumable(workers[1], "c1"), null, "one that kept its conversation goes on in it");
   const subagents = readFileSync(new URL("../src/app/agent/subagents.js", import.meta.url), "utf8");
-  assert.match(subagents, /sa\.convo = \[\];\s+if \(sa\.remote\) sa\.remote\.held = 0;\s+else sa\.restored = "let-go";/, "one on another machine sends its next message there whole");
+  assert.match(subagents, /sa\.convo = \[\];\s+sa\.lastPrompt = null;\s+if \(sa\.remote\) sa\.remote\.held = 0;\s+else sa\.restored = "let-go";/, "one on another machine sends its next message there whole");
 });
 
 // (fails before: no — a graph task's record is its graph, and a session that keeps no threads refuses in words)
