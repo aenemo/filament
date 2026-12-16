@@ -5,7 +5,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fs, { chmodSync, linkSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -564,6 +564,26 @@ describe("Undo takes back the chat's own work", () => {
     }
     assert.equal(failed.error, "Nothing moved: a.txt could not be written (the file is busy)");
     assert.equal(git(root, ["for-each-ref", `refs/filament/snapshots/${id}/rewind-*`]), "");
+  });
+
+  // (fails before: yes — the review of group A, the reviewer's third unconfirmed finding: a folder the snapshot left out
+  // was matched to the rewind's files by its exact spelling, though the disk ignores case, so the words said the file
+  // changed after the preview)
+  test("a folder the snapshot left out is said so, though its name on disk differs from the file's by case alone", { skip: process.platform !== "win32" && "a disk that ignores case" }, async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const file = join(root, "New", "b.txt");
+    const { id, tree } = chatTurn(root, "left-out-by-case");
+    await tree.begin();
+    mkdirSync(join(root, "New"));
+    writeFileSync(file, "new\n");
+    await tree.take(1, { own: [file] });
+    const plan = await planOf(id);
+    assert.deepEqual(lists(plan).files, ["New/b.txt"]);
+    renameSync(join(root, "New"), join(root, "new"));
+    git(join(root, "new"), ["init", "-q"]);
+    const r = await putBack(plan, { name: `${id}/rewind-left-out` });
+    assert.match(r.ok ? "" : r.error, /^The snapshot left out files in /);
+    assert.equal(readFileSync(file, "utf8"), "new\n");
   });
 
   // (fails before: yes — finding 11: a renamed file kept from the rewind was kept by its new name alone)

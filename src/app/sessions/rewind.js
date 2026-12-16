@@ -390,8 +390,10 @@ async function putAs(spots, undo, stage, current) {
  * @returns {Promise<{ ok: true, entries: Map<string, Entry>, off: Spot | undefined } | { ok: false, error: string }>}
  */
 async function holdsAsTheyStand(place, s, here, whole) {
-  if (s.left?.some(({ path }) => whole || here.some((x) => x.path === path || x.path.startsWith(path + "/"))))
-    return { ok: false, error: "The snapshot left out files in " + place };
+  // A folder left out holds a spot as the disk names it: case folded where the system's paths ignore it (Windows).
+  const fold = (/** @type {string} */ p) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const under = (/** @type {string} */ folder) => here.some((x) => `${fold(x.path)}/`.startsWith(`${fold(folder)}/`));
+  if (s.left?.some(({ path }) => whole || under(path))) return { ok: false, error: "The snapshot left out files in " + place };
   const held = await entriesAt(place, s.at || null, here.map((x) => x.path));
   if (!held.ok) return held;
   const twins = caseTwins(here);
