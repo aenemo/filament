@@ -74,6 +74,7 @@ test("a compaction while a question waits retires reasoning from the reply that 
   assert.ok(rewrites(chat).some(r => r.event === "compaction" && r.removed > 0));
   const ask = resumed.messages.findIndex(m => m.content?.some?.(b => b.type === "tool_use" && b.name === "ask"));
   assert.ok(ask >= 0);
+  assert.equal(rewrites(chat).find(r => r.event === "compaction").from, ask, "only work from the paused question is unbound");
   const pin = chat.archive.lastPrompt(chat.id, "harness");
   assert.deepEqual(pin.omitted.map(o => o.at), [ask], "only the question remains after the read was summarized");
   assert.equal(pin.omitted[0].keys.length, 1);

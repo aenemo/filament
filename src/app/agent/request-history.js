@@ -531,7 +531,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const old = new Map(previous.media);
           changed = new Map(edits);
           for (const at of new Set([...old.keys(), ...media.keys()])) {
-            if (old.get(at) === media.get(at) || expanded(at) >= previous.messages.length) continue;
+            if (old.get(at) === media.get(at) || pastEffort(expanded(at), previous.effortAfter) >= previous.messages.length) continue;
             changed.set(at, "media");
             from = Math.min(from, at);
           }

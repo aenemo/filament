@@ -56,6 +56,35 @@ test("the last send check protects signed reasoning even when no event predicted
   }
 });
 
+test("a new converted PDF after an in-place effort entry cannot rewrite an older message", () => {
+  const watch = requestHistory({ parent: {} });
+  const first = sample();
+  const sent = { ...first, messages: [first.messages[0], { role: "system", content: [], output_config: { effort: "low" } }, ...first.messages.slice(1)] };
+  const seen = watch.sending(first, 0);
+  seen.protect?.(sent, JSON.stringify(sent), [0]);
+  seen({ id: "first", upstream: "local", upstreamModel: "test" }, sent, "anthropic", JSON.stringify(sent));
+  watch.accepted("first");
+  const document = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "YQ==" } };
+  const draft = { ...first, messages: [...first.messages, { role: "user", content: [document] }] };
+  const converted = { ...first, messages: [...first.messages, { role: "user", content: [{ type: "text", text: "new attachment" }] }] };
+  const inspect = watch.sending(draft, 3);
+  assert.equal(inspect.prepare?.(converted, "local", "test", true), converted);
+  assert.equal(inspect.cacheBefore, Infinity);
+});
+
+test("only the first accepted request looks back for reasoning omitted by the chat setting", () => {
+  const open = storedHistory();
+  const current = open({ head: 0, keep: false });
+  const original = sample();
+  const first = current.sending(original, 0);
+  first({ id: "one" }, original, "anthropic", JSON.stringify(original));
+  current.accepted("one");
+  const later = sample();
+  later.messages[1] = { role: "assistant", content: [{ type: "text", text: "shorter" }] };
+  assert.equal(current.sending(later, 2).cacheBefore, Infinity, "the next round belongs to the same turn");
+  assert.equal(open({ head: 0, keep: false }).sending(later, 2).cacheBefore, 1, "the next turn checks again");
+});
+
 test("an unexplained change after eight known edits still has an address even without reasoning", () => {
   const watch = requestHistory({ parent: {} });
   const body = { messages: Array.from({ length: 9 }, (_, i) => ({ role: "user", content: String(i) })) };

@@ -81,6 +81,15 @@ test("each prompt setting can adopt a held default explicitly, once, even if it 
   }
 });
 
+test("a compaction takes precedence over a simultaneous change of build", () => {
+  const pin = warmPrefix({
+    archive: {}, chain: "example", choice: promptChoice({}), prior: { head: 1, build: "before" },
+    root: process.cwd(), model: "test", head: 2, destination: "test", tools: [], memory: [], connectors: [], names: {}, tell: false,
+    system: /** @type {any} */ ({ standing: "old", request: "", overlay: "", parallel: false, trailer: false }),
+  });
+  assert.equal(pin.event, "compaction");
+});
+
 test("every chat setting rewrites the accepted prefix only when its bytes change", () => wireChat({ strict: true }, async chat => {
   const { archive, id, root } = chat;
   const base = flatten(archive.chainSettings(id));

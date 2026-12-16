@@ -70,18 +70,19 @@ function keepOpening(archive, chain, content, said) {
   return { v: 1, ...(saved && { memory: saved.hash, project: originOf(chain) }), ...(content.some(standing) && { standing: true }), ...(said && { said: true }) };
 }
 
-/** A clock correction can put a later turn before an earlier one. Keep the last possible owner at each time. */
+/** After a clock correction, prefer the recorded occurrence to an ambiguous timestamp. */
 function ownersByTime(turns) {
   const starts = [];
   for (const [i, turn] of turns.entries()) {
     const at = turn.startedAt;
-    while (starts.length && starts[starts.length - 1].at > at) starts.pop();
+    if (!at) continue;
     const prev = starts.at(-1);
+    if (prev && prev.at > at) return nth => nth - 1;
     if (prev && prev.at === at && prev.last === i - 1) prev.last = i;
     else starts.push({ at, first: i, last: i });
   }
   return (nth, created) => {
-    if (!created) return nth - 1;
+    if (!created || !turns[nth - 1]?.startedAt) return nth - 1;
     let lo = 0;
     let hi = starts.length;
     while (lo < hi) {
@@ -168,6 +169,8 @@ export function openingsOf(archive, chain, c, continued, missing = []) {
   });
   /** @type {(Addition & { order: number })[]} */
   const fresh = [];
+  /** @type {Set<number> | undefined} */
+  let folded;
   return {
     missing,
     allow: /** @type {Set<string> | null} */ (new Set()),
@@ -175,7 +178,10 @@ export function openingsOf(archive, chain, c, continued, missing = []) {
     said: 0,
     positions: owners.map(({ turnId, at, n }) => [turnId, at, n]),
     shownResults: c.shownResults,
-    folded: i => c.report?.turns.some(t => t.n === c.places[i] && t.shape !== "raw"),
+    folded(i) {
+      folded ??= new Set(c.report?.turns.filter(t => t.shape !== "raw").map(t => t.n));
+      return folded.has(c.places[i]);
+    },
     notice: /** @type {{ pin: string, hash: string } | undefined} */ (undefined),
     files: new Map(),
     before(order) {

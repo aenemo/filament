@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { Archive } from "../src/services/memory/archive.js";
-import { adoptOpenings } from "../src/app/agent/openings.js";
+import { adoptOpenings, openingsOf } from "../src/app/agent/openings.js";
 import { messageHash } from "../src/services/memory/brain.js";
 import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
 import { REWRITE_EVENTS } from "../src/app/agent/request-history.js";
@@ -42,6 +42,15 @@ const prefix = words => messageHash({ role: "user", content: [text(words)] });
 const sources = ({ archive, id }) => archive.getTurns(id).map(({ user_hash, work, final_hash, meta }) => [user_hash, work, final_hash, meta?.said]);
 const rewrites = chat => chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites || [];
 const hasThinking = messages => messages.some(m => m.content?.some?.(b => b.type === "thinking" || b.type === "redacted_thinking"));
+
+test("a view change indexes the folded turns once even for a long request", () => {
+  let visits = 0;
+  const turns = Array.from({ length: 2000 }, (_, i) => ({ get n() { visits++; return i + 1; }, shape: i % 2 ? "fold" : "raw" }));
+  const turnsAt = openingsOf(null, {}, /** @type {any} */ ({ openings: [], report: { turns }, places: turns.map((_, i) => i + 1) }));
+  assert.equal(visits, 0);
+  for (let i = 0; i < turns.length; i++) assert.equal(turnsAt.folded(i), !!(i % 2));
+  assert.ok(visits <= turns.length, "visited " + visits + " turns");
+});
 
 test("an upgrade batches user messages and writes only changed openings across 2,000 turns", t => {
   let clock = 100;
@@ -153,6 +162,22 @@ test("a plain model fallback keeps the turn's opening without starting a loop", 
   } });
   assert.equal(r.status, 200);
   assert.deepEqual(plain(chat.rounds.at(-1).messages[2]), plain(during.messages.at(-1)));
+}));
+
+for (const missing of [false, true]) test("legacy notes keep their occurrence across " + (missing ? "a missing start" : "a clock correction"), () => wireChat({}, async chat => {
+  const { id, archive } = chat;
+  for (let i = 0; i < 3; i++) await chat.send("again");
+  const h = prefix("again");
+  const n = missing ? 1 : 2;
+  archive.setBlock(id, n === 1 ? h : h + "#turn2", "unique note", n, "turn");
+  olderBuild(chat);
+  const start = archive.db.prepare("UPDATE turns SET started_at = ? WHERE chain_id = ? AND n = ?");
+  const times = missing ? [1000, null, 3000] : [1000, 3000, 2000];
+  times.forEach((at, i) => start.run(at, id, i + 1));
+  archive.db.prepare("UPDATE blocks SET created_at = ? WHERE chain_id = ?").run(missing ? 1100 : 3100, id);
+  const next = await chat.send("next");
+  const users = next.messages.filter(m => m.role === "user");
+  assert.deepEqual(users.flatMap((m, i) => JSON.stringify(m).includes("unique note") ? [i + 1] : []), [n]);
 }));
 
 for (const same of [true, false]) test("repeated messages match their own notes with " + (same ? "tied" : "missing") + " write times", () => wireChat({}, async chat => {

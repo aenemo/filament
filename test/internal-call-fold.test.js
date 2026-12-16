@@ -76,6 +76,30 @@ test("a stop with no message before it, and an event that is no object, are a st
   assert.deepEqual(fold.reply(), { type: "error", error: { type: "api_error", message: "empty upstream stream" } });
 });
 
+for (const began of [false, true]) test("Stop on the first bytes " + (began ? "of an assistant answer" : "before the assistant begins"), { timeout: 10000 }, async () => {
+  const door = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { "content-type": "text/event-stream", "x-filament-request-id": "answer" });
+    res.write(sse(began ? start : { type: "ping" }));
+  });
+  await new Promise(r => door.listen(0, "127.0.0.1", () => r(undefined)));
+  try {
+    const port = /** @type {import("node:net").AddressInfo} */ (door.address()).port;
+    const call = createInternalCall({ config: () => ({ server: { port } }), log: () => {} });
+    const stop = new AbortController();
+    const accepted = [];
+    await assert.rejects(call({
+      body: { model: "x", messages: [] }, signal: stop.signal, onDelta() {}, onBytes: () => stop.abort(),
+      onInterrupted: id => accepted.push(id),
+    }));
+    assert.equal(stop.signal.aborted, true);
+    assert.deepEqual(accepted, began ? ["answer"] : []);
+  } finally {
+    door.closeAllConnections();
+    await new Promise(r => door.close(() => r(undefined)));
+  }
+});
+
 // (fails before: yes — every event was parsed twice: once as it came, once more in the whole text at the end)
 test("through the front door each streamed event is parsed once, and the call's message is whole", async () => {
   const events = whole;
