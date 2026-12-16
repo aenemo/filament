@@ -7894,7 +7894,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    * @param {string} chain @param {string} key @param {string} repo
    * @param {readonly import("../../adapters/git/worktree.js").ChangedFile[]} files
    * @param {readonly import("../../adapters/git/worktree.js").Came[] | undefined} came
-   * @param {number} since  the moment before its first write (`writesFrom`)
+   * @param {number} since  the moment before its first write (`writing`)
    */
   const wroteBy = async (chain, key, repo, files, came, since) => {
     const set = subs.get(key)?.work?.set;
@@ -7914,8 +7914,15 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       await ctx?.appliedWrote?.({ chainId: chain, agentId: key, repo, paths, since });
     } catch {}
   };
-  /** The moment an apply begins to write, by the clock the chat's rounds are kept by. */
-  const writesFrom = () => ctx?.clock?.() ?? now();
+  /**
+   * An apply's write, and the moment before it began by the clock the chat's rounds are kept by (`since`): read first,
+   * so another chat's round that ends while it writes meets it. @template T @param {() => Promise<T>} write
+   * @returns {Promise<{ since: number, out: T }>}
+   */
+  const writing = async (write) => {
+    const since = ctx?.clock?.() ?? now();
+    return { since, out: await write() };
+  };
 
   /**
    * Accept a sub-agent's work: its pending changes, from its worktree into the session's folder — merged three ways
@@ -7986,8 +7993,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
           if (sa.work.head !== w.head || sa.work.base !== w.base) throw new Error("The worker's change moved. Review it again before applying.");
           const set = sa.work.set;
           const marks = await workerMarks(set);
-          const since = writesFrom();
-          const out = await setsForWork().applyWorker(set, key, sa.worktreeSet || "", sa.cwd, { choices, overlap: merge, yours });
+          const { since, out } = await writing(() => setsForWork().applyWorker(set, key, sa.worktreeSet || "", sa.cwd, { choices, overlap: merge, yours }));
           if (!out.ok) return out;
           aside = await setAside(set, key, out.came);
           await wroteBy(chain, key, w.repo, out.files, out.came, since);
@@ -7995,8 +8001,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
           return { ...out, came: withRebaseMarks(out.came, marks) };
         }
         const marks = await rebaseMarks(w.repo, w.head, w.base);
-        const since = writesFrom();
-        const out = await applyTaskWork(w.repo, { base: w.base, head: w.head }, { choices, overlap: merge, yours });
+        const { since, out } = await writing(() => applyTaskWork(w.repo, { base: w.base, head: w.head }, { choices, overlap: merge, yours }));
         // Its change to the files kept as the folder had them stays readable: its commits held as a mark's are, for as
         // long, where they would otherwise go with its refs.
         aside = out.ok && merge && out.came.some((c) => c.how === "kept") ? { base: w.base, head: w.head } : null;
@@ -8837,8 +8842,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       if (set && sa) {
         /** @type {{ ran?: Awaited<ReturnType<typeof folderRuns>> }} */
         const verdict = {};
-        const since = writesFrom();
-        const out = await setsForWork().applyWorker(set, key, sa.worktreeSet || "", sa.cwd, {
+        const { since, out } = await writing(() => setsForWork().applyWorker(set, key, sa.worktreeSet || "", sa.cwd, {
           overlap: way, signal,
           check: !plan.run.length ? undefined : async (open, review) => {
             if (review.came.some((x) => x.how === "markers")) return true;
@@ -8848,7 +8852,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
             verdict.ran = ran;
             return "runs" in ran && !ran.broke;
           },
-        });
+        }));
         const ran = verdict.ran;
         if (ran && "cut" in ran) return { r: /** @type {ApplyResult} */ ({ ok: false, error: "The check stopped before any files were applied." }) };
         if (ran && "error" in ran) return { r: /** @type {ApplyResult} */ ({ ok: false, error: ran.error }) };
@@ -8868,8 +8872,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         return { r: null, files: out.files, came: out.came, aside, sa, entry, plan, before: null, after: null, cwd: sa.cwd, ran };
       }
       const before = ruled.run.length ? await folderSnapshot(repo, { name: `check-${key}-before` }) : null;
-      const since = writesFrom();
-      const out = await applyTaskWork(repo, { base, head }, { overlap: way });
+      const { since, out } = await writing(() => applyTaskWork(repo, { base, head }, { overlap: way }));
       // With no way of its planner's, it goes back the graph's way (`mergeBack`).
       if (!out.ok) return { r: notApplied(out) };
       // Its change to the files kept as the folder had them stays readable: its commits held as a mark's are, as a plain

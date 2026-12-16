@@ -8,7 +8,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { patchHand } from "../src/adapters/tools/patch-hands.js";
@@ -56,10 +56,11 @@ const fail = (/** @type {string} */ output) => ({ exit: 1, output, stopped: fals
  * worktree until the test lets it go, or its check is cut; `refuseKeeps`: how many of the session's next writes fail,
  * `refuseReads` its next reads; `pagesBreak`: how many of the graph's next page events throw; `graphBreaks`: how many
  * of the agent's next applies throw once the graph has taken them. What the runner tells the planner is kept.
- * `workspace`: the session's `subagents.workspace`, where a test reads its workers' copies on their disk.
- * @param {string} dir @param {string | null} [workspace]
+ * `workspace`: the session's `subagents.workspace`, where a test reads its workers' copies on their disk; `more`: the
+ * registry's context beyond what the server's wiring here gives.
+ * @param {string} dir @param {string | null} [workspace] @param {Record<string, any>} [more]
  */
-const wired = (dir, workspace = null) => {
+const wired = (dir, workspace = null, more = {}) => {
   /** @type {any[]} */
   const told = [];
   /** @type {((o: { host: any, body: any }) => any)[]} */
@@ -105,6 +106,7 @@ const wired = (dir, workspace = null) => {
         return r;
       },
       workApplied: (/** @type {any} */ o) => graphs?.applied(o),
+      ...more,
     },
     call: async ({ body, headers = {} }) => {
       const id = String(headers["x-filament-subagent"]);
@@ -274,6 +276,27 @@ const PAIR = { action: "add", goal: "Ship", tasks: [
   { id: "t1", name: "Write a", by: "sub-agent", writes: ["a.txt"], goal: "a.txt holds A", steps: ["Write it"], acceptance: "check a passes", check: ["check a"] },
   { id: "t2", name: "Write b", by: "sub-agent", writes: ["b.txt"], goal: "b.txt holds B", steps: ["Write it"], acceptance: "check b passes", check: ["check b"] },
 ] };
+
+// (fails before: no — the lead's owed test for A3 (P2, P3, P3b): every Apply reads the rounds' clock before its first
+// write, through the one helper they share; this one the graph's merge into the folder)
+test("a graph task's Apply into the folder reads the rounds' clock before its first write, and hands that moment on", async () => {
+  const dir = repo();
+  /** Whether a.txt was in the folder at each read of the clock. @type {boolean[]} */
+  const read = [];
+  /** @type {any[]} */
+  const wrote = [];
+  const w = wired(dir, null, { clock: () => (read.push(existsSync(join(dir, "a.txt"))), read.length), appliedWrote: async (/** @type {any} */ o) => void wrote.push(o) });
+  w.runs.push(writes({ "a.txt": "A\n" }));
+  const add = w.graphs.apply("c1", { ...PAIR, tasks: [PAIR.tasks[0]] });
+  assert.ok(add.ok, add.ok ? "" : add.error);
+  w.graphs.attach("c1", { runId: "turn-1", cwd: dir, mode: null, model: "m", thinking: null });
+  await until(() => w.task("t1")?.step === "yours", "t1 ready", { timeoutMs: 60_000 });
+  const answer = /** @type {any} */ (await w.registry.apply(String(w.task("t1").agent), "c1", "agent"));
+  assert.equal(answer.ok, true, answer.error);
+  await until(() => w.task("t1").state === "done", "t1 done", { timeoutMs: 60_000 });
+  assert.deepEqual(read, [false], "the clock read once, before a.txt was written");
+  assert.deepEqual(wrote.map((o) => [o.paths, o.since]), [[["a.txt"], 1]]);
+});
 
 // (fails before: yes — the apply's answer carried what it wrote, and the verdict's end carried the same files again)
 test("one apply records what it wrote once: with the call that answered as it went in, the verdict carrying none", async () => {

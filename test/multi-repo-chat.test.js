@@ -487,6 +487,37 @@ async function pendingBuilder(t, first = "") {
   return { ...f, chat, worker, paths, registry, id: launch.id };
 }
 
+// (fails before: no — the lead's owed test for A3 (P2, P3, P3b): every Apply reads the rounds' clock before its first
+// write, through the one helper they share; this one a set's, each copy's record handed that moment)
+test("a set's Apply reads the rounds' clock before its first write, and hands that moment on for each copy", { skip: !hasGit }, async (t) => {
+  const f = await pendingBuilder(t);
+  const memory = f.shim.app.memory;
+  const archive = /** @type {NonNullable<typeof memory.archive>} */ (memory.archive);
+  const [clock, record] = [archive.roundsNow, memory.recordApplied];
+  const first = join(f.chat.cwd, f.paths[0]);
+  /** Each moment the rounds' clock handed out, and whether the worker's first file was in the chat's folder then. */
+  const read = new Map();
+  /** @type {number[]} */
+  const since = [];
+  archive.roundsNow = () => {
+    const at = clock();
+    read.set(at, readFileSync(first, "utf8") !== "base-0");
+    return at;
+  };
+  memory.recordApplied = (/** @type {any} */ id, /** @type {any} */ o) => (since.push(o.since), record.call(memory, id, o));
+  /** @type {any} */
+  let applied;
+  try {
+    applied = await f.registry.apply(f.id, f.chat.id, "owner");
+  } finally {
+    archive.roundsNow = clock;
+    memory.recordApplied = record;
+  }
+  assert.equal(applied.ok, true, applied.error);
+  assert.equal(readFileSync(first, "utf8"), "worker-" + f.paths[0]);
+  assert.deepEqual(since.map((at) => read.get(at)), [false, false], "each copy's record holds a moment before the first write");
+});
+
 test("a deleted chat's remaining builder can be released only after saving and clearing its changes", { skip: !hasGit }, async (t) => {
   const f = await pendingBuilder(t);
   const path = "/api/git/worktree-sets";
