@@ -195,7 +195,7 @@ export const walkOf = (answer) => walks.get(answer) ?? null;
  * The walk's version, in what an answer kept past the process rests on: moved with any change to how the walk reads
  * git or shapes what it answers (a test pins it to this file's source and to the cuts the routes keep).
  */
-export const WALK_VERSION = 6;
+export const WALK_VERSION = 7;
 
 /**
  * The names of the files that differ between two commits — no counts: what a mark needs.
@@ -477,8 +477,8 @@ async function placeChanges(place, rows, { patch, path, maxPatchLines, alone, wh
     }
   });
   const commands = steps.flatMap((st) => st.rows.filter((r) => r.command).map((r) => ({ st, r })));
-  /** @param {{ st: (typeof steps)[number] }} c */
-  const credited = (c) => alone && (c.st.base === "round" || c.st.base === "last");
+  /** @param {(typeof commands)[number]} c */
+  const credited = (c) => alone && c.r.commandAlone === true && (c.st.base === "round" || c.st.base === "last");
   /** The files each agent's commands changed that its calls never named. @type {Map<string, Set<string>>} */
   const via = new Map();
   /** @type {string | null} */
@@ -541,12 +541,24 @@ async function placeChanges(place, rows, { patch, path, maxPatchLines, alone, wh
       ? await namesChangedAll(place, [...linksOf(steps), ...reads.filter((r) => r.paths.length > PATHS_PER_CALL).map((r) => /** @type {[string | null, string]} */ ([steps[r.a].before, steps[r.b].after]))], { batchOnly: true })
       : null;
   const plan = links ? await wholeOf(place, steps, reads, links, whole.served) : null;
-  // What changed between two steps, where the later one was taken just before its round: someone else's.
-  /** @param {(typeof steps)[number]} st @param {number} s */
-  const gapAfter = (st, s) => s > 0 && st.base === "round" && !!st.before && st.before !== steps[s - 1].after;
+  // Check gaps between rounds and intervening steps inside each span. A snapshot can include
+  // a change to the same file by someone else even if this agent named it on both sides.
+  const through = new Int32Array(steps.length);
+  for (const { a, b } of reads) through[a] = Math.max(through[a], b);
+  /** @type {[string | null, string][]} */
+  const check = [];
+  let end = 0;
+  const across = steps.map((st, s) => {
+    const gap = s && st.before && st.before !== steps[s - 1].after ? steps[s - 1].after : null;
+    const inside = s < end;
+    if (gap && !links?.has(pairKey(gap, String(st.before)))) check.push([gap, String(st.before)]);
+    if (inside && !links?.has(pairKey(st.before, st.after))) check.push([st.before, st.after]);
+    end = Math.max(end, through[s]);
+    return { gap, inside };
+  });
   // Every read a few at a time — a long chat's are many, each a git call — and what they found taken in order.
   const [gapNames, own, ran] = await Promise.all([
-    namesChangedAll(place, steps.flatMap((st, s) => (gapAfter(st, s) ? [/** @type {[string | null, string]} */ ([steps[s - 1].after, String(st.before)])] : []))),
+    namesChangedAll(place, check),
     fewAtOnce(reads, async (rd) => {
       const { a, b, paths } = rd;
       const parts = plan ? await plan(rd) : null;
@@ -570,16 +582,28 @@ async function placeChanges(place, rows, { patch, path, maxPatchLines, alone, wh
       return { files: patch ? await withPatches(place, st.before, st.after, rest, maxPatchLines) : rest, error: null };
     }),
   ]);
-  /** Each step's gap: what changed before it, none where it began where the step before ended, null where git could not tell. */
-  const gaps = steps.map((st, s) => (gapAfter(st, s) ? gapNames.get(pairKey(steps[s - 1].after, String(st.before))) ?? null : new Set()));
-  if (gaps.includes(null)) partly = true;
+  const changed = (before, after) => {
+    const key = pairKey(before, after);
+    const paths = links?.get(key) ?? gapNames.get(key);
+    if (!paths) partly = true;
+    return paths ?? null;
+  };
+  const gaps = across.map(({ gap }, s) => gap && changed(gap, steps[s].before));
+  const inside = across.map(({ inside }, s) => inside && changed(steps[s].before, steps[s].after));
+  const trusted = new Set(claimed.map(({ r }) => r));
   reads.forEach(({ agent, a, b }, i) => {
     error ||= own[i].error;
     for (const f of own[i].files) {
-      // Another agent's call named it, or it changed between two of the steps: before the first, it was no one's yet.
-      const others = (/** @type {number} */ s) => steps[s].rows.some((r) => r.agent !== agent && r.own.includes(f.path));
       let also = false;
-      for (let s = a; s <= b && !also; s++) also = others(s) || (s > a && !!gaps[s]?.has(f.path));
+      for (let s = a; s <= b && !also; s++) {
+        const here = steps[s].rows;
+        const gap = gaps[s];
+        const between = inside[s];
+        const touched = (p) => here.some((r) => r.shared?.includes(p) || (r.agent !== agent && r.own.includes(p))) ||
+          (s > a && across[s].gap && (!gap || gap.has(p))) ||
+          (s > a && s < b && (!between || between.has(p)) && !here.some((r) => r.agent === agent && (r.own.includes(p) || trusted.has(r))));
+        also = !!(touched(f.path) || (f.oldPath && touched(f.oldPath)));
+      }
       const byCommand = !!via.get(agent)?.has(f.path);
       files.push({ ...f, place, agent, from: steps[a].before, to: steps[b].after, ...(also ? { also: /** @type {const} */ (true) } : {}), ...(byCommand ? { via: /** @type {const} */ ("command") } : {}) });
     }

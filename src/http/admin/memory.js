@@ -72,7 +72,7 @@ export function changesMatching(files, folder, q, take) {
  */
 async function turnBasis(rounds, alone) {
   const digest = createHash("sha1");
-  for (const x of rounds) digest.update(`${JSON.stringify([x.place, x.round, x.agent, x.before, x.after, x.base, x.command, x.own, x.turn])}\n`);
+  for (const x of rounds) digest.update(`${JSON.stringify([x.place, x.round, x.agent, x.before, x.after, x.base, x.command, x.commandAlone, x.shared, x.own, x.turn])}\n`);
   const places = [...new Set(rounds.map((x) => x.place).filter(Boolean))];
   const there = await Promise.all(places.map((p) => folderThere(p)));
   const gone = places.filter((_, i) => there[i] === false);

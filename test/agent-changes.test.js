@@ -141,7 +141,7 @@ describe("a change as a patch, read from git", () => {
     const ran = await changesView({ source: "turn", folder: dir, turn: 3, rounds: [{ ...rounds[0], command: true }] });
     assert.match(ran.text, /2 more files changed while its commands ran — by them or by someone else, Filament cannot tell: hand\.txt, made\.txt\./);
     // (fails before: yes — GW-D57: a session alone in its folder had its commands' files named apart, as anyone's)
-    const alone = await changesView({ source: "turn", folder: dir, turn: 3, rounds: [{ ...rounds[0], command: true }], alone: new Set([rounds[0].place]) });
+    const alone = await changesView({ source: "turn", folder: dir, turn: 3, rounds: [{ ...rounds[0], command: true, commandAlone: true }], alone: new Set([rounds[0].place]) });
     assert.deepEqual([alone.files, alone.text.includes("+++ b/made.txt"), /while its commands ran/.test(alone.text)], [3, true, false], alone.text);
     assert.match(alone.text, /\(Filament: 2 of these changed through its commands, not its edit calls, in a folder only this session works in: hand\.txt, made\.txt\.\)/);
   });

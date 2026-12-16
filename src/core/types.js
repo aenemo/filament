@@ -32,6 +32,8 @@
  * @property {string[]} own  what the agent's own write and edit calls named there: relative to the place, or absolute
  *   outside any repository
  * @property {boolean} command  a command of its ran in the round: what else changed then may be its, or anyone's
+ * @property {true} [commandAlone]  the chat had the place to itself when the command's changes were recorded
+ * @property {string[]} [shared]  files also named by another chat in an overlapping turn
  * @property {number} [turn]  the chain's turn number, where several turns' rounds are read
  */
 

@@ -137,6 +137,8 @@ CREATE INDEX IF NOT EXISTS outcomes_at ON outcomes (at);
 CREATE TABLE IF NOT EXISTS round_changes (chain_id TEXT NOT NULL, turn_id INTEGER NOT NULL, seq INTEGER NOT NULL, place TEXT NOT NULL, round INT, agent TEXT NOT NULL DEFAULT '', before_commit TEXT, after_commit TEXT, base TEXT NOT NULL, own_json TEXT NOT NULL DEFAULT '[]', command INT NOT NULL DEFAULT 0, at INT, PRIMARY KEY (turn_id, seq)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS round_changes_chain ON round_changes (chain_id, turn_id);
 CREATE INDEX IF NOT EXISTS round_changes_place ON round_changes (place, at);
+${process.platform === "win32" ? "CREATE INDEX IF NOT EXISTS round_changes_windows ON round_changes (place COLLATE NOCASE, at);" : ""}
+CREATE TABLE IF NOT EXISTS round_attribution (turn_id INTEGER NOT NULL, seq INTEGER NOT NULL, solo INTEGER NOT NULL, shared_json TEXT NOT NULL, PRIMARY KEY (turn_id, seq), FOREIGN KEY (turn_id,seq) REFERENCES round_changes(turn_id,seq) ON DELETE CASCADE) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS gone_chains (id TEXT PRIMARY KEY, helpers_json TEXT NOT NULL DEFAULT '[]', at INT) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS turn_legs (turn_id INTEGER PRIMARY KEY, names TEXT NOT NULL, n INT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS turn_legs_gone AFTER DELETE ON turns BEGIN DELETE FROM turn_legs WHERE turn_id = OLD.id; END;
@@ -276,6 +278,11 @@ function chainFilter({ project, kinds, client, archived = "exclude" }) {
   return { where, args };
 }
 /** @typedef {import("../../core/types.js").RoundChange} RoundChange */
+const PLACE_COLLATION = process.platform === "win32" ? " COLLATE NOCASE" : "";
+/** @param {string} place */
+const placeSpellings = (place) => process.platform === "win32" ? [place.replace(/\\/g, "/"), place.replace(/\//g, "\\")] : [place, place];
+/** @param {string} path */
+const fileKey = (path) => process.platform === "win32" ? path.toLowerCase() : path;
 /**
  * @typedef {{ id: string, title: string, code: string, loading?: string[], by?: string | null, exchange?: number | null, round?: number | null, madeIn?: string }} VisualIn
  *   a visual as it is kept (HarnessV4_Visuals_Plan VS-D9): `by` the helper that drew it, where one did, and `exchange`
@@ -4281,25 +4288,49 @@ export class Archive {
   // One writing round of a turn in one place, for one agent (HarnessV4_Git_Plan step 1): what the turn changed is read
   // from these — the files its agents' own calls named, between the snapshots around their hands — never from a diff
   // of the whole folder, which counts everyone's edits and sees no other folder.
-  /** @param {number} turnId @param {RoundChange} c */
-  addRoundChange(turnId, { place, round = null, agent = "", before = null, after = null, base, own = [], command = false }) {
-    const row = this.#q("SELECT chain_id FROM turns WHERE id = ?").get(turnId);
-    if (!row) throw new Error(`Archive: no turn ${turnId}`);
-    const seq = Number(this.#q("SELECT MAX(seq) AS m FROM round_changes WHERE turn_id = ?").get(turnId)?.m ?? 0) + 1;
+  /** @param {number} turnId @param {RoundChange} change */
+  addRoundChange(turnId, change) {
+    return this.#tx(() => {
+      const row = this.#q("SELECT chain_id, started_at FROM turns WHERE id = ?").get(turnId);
+      if (!row) throw new Error(`Archive: no turn ${turnId}`);
+      return this.#saveRound(String(row.chain_id), turnId, Number(row.started_at), change);
+    });
+  }
+  // An Apply before the chat’s first turn still writes to this place.
+  /** @param {string} chainId @param {RoundChange} change */
+  addChainChange(chainId, change) {
+    return this.#tx(() => {
+      const row = this.#q("SELECT started_at FROM chains WHERE id = ?").get(String(chainId));
+      if (!row) throw new Error(`Archive: no chain ${chainId}`);
+      return this.#saveRound(String(chainId), 0, Number(row.started_at), { ...change, before: null, after: null, command: false, round: null });
+    });
+  }
+  /** @param {string} chain @param {number} turn @param {number} since @param {RoundChange} change */
+  #saveRound(chain, turn, since, { place, round = null, agent = "", before = null, after = null, base, own = [], command = false, commandAlone }) {
+    const seq = Number(this.#q("SELECT MAX(seq) AS m FROM round_changes WHERE turn_id = ?").get(turn)?.m ?? 0) + 1;
     this.#q(
       "INSERT INTO round_changes (chain_id, turn_id, seq, place, round, agent, before_commit, after_commit, base, own_json, command, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(row.chain_id, turnId, seq, String(place), round == null ? null : Number(round), String(agent || ""), before ? String(before) : null, after ? String(after) : null, String(base), JSON.stringify([...own].map(String)), command ? 1 : 0, this.now());
-    return seq;
-  }
-  // What an Apply wrote in a chat with no turn yet — a sub-agent launched before any message (found driving the Apply,
-  // 10-29): the chat's own row, turn 0, which `roundChangesIn` reads by its place and no turn's rounds count.
-  /** @param {string} chainId @param {RoundChange} c */
-  addChainChange(chainId, { place, agent = "", own = [], base }) {
-    if (!this.hasChain(String(chainId))) throw new Error(`Archive: no chain ${chainId}`);
-    const seq = Number(this.#q("SELECT MAX(seq) AS m FROM round_changes WHERE turn_id = 0").get()?.m ?? 0) + 1;
-    this.#q(
-      "INSERT INTO round_changes (chain_id, turn_id, seq, place, round, agent, before_commit, after_commit, base, own_json, command, at) VALUES (?, 0, ?, ?, NULL, ?, NULL, NULL, ?, ?, 0, ?)",
-    ).run(String(chainId), seq, String(place), String(agent || ""), String(base), JSON.stringify([...own].map(String)), this.now());
+    ).run(chain, turn, seq, String(place), round == null ? null : Number(round), String(agent || ""), before ? String(before) : null, after ? String(after) : null, String(base), JSON.stringify([...own].map(String)), command ? 1 : 0, this.now());
+    if (!place) return seq;
+
+    // Another chat may finish recording after this one. Retain the overlap on both rows,
+    // independently of which chat is later archived, moved or deleted.
+    const overlaps = this.#q(`SELECT c.turn_id, c.seq, c.own_json, a.solo, a.shared_json
+      FROM round_changes c LEFT JOIN round_attribution a USING (turn_id, seq)
+      WHERE c.place${PLACE_COLLATION} IN (?, ?) AND c.at >= ? AND c.chain_id <> ?`).all(...placeSpellings(place), since, chain);
+    const save = this.#q("INSERT OR REPLACE INTO round_attribution (turn_id, seq, solo, shared_json) VALUES (?, ?, ?, ?)");
+    const solo = command && commandAlone === true && !overlaps.length;
+    if (!overlaps.length && !solo) return seq;
+    const names = new Map(own.map((p) => [fileKey(p), p]));
+    const shared = new Set();
+    for (const row of overlaps) {
+      const common = parseJson(row.own_json, []).filter((p) => names.has(fileKey(p)));
+      if (!row.solo && !common.length) continue;
+      for (const p of common) shared.add(names.get(fileKey(p)));
+      const theirs = new Set([...parseJson(row.shared_json, []), ...common]);
+      save.run(row.turn_id, row.seq, 0, JSON.stringify([...theirs]));
+    }
+    if (solo || shared.size) save.run(turn, seq, solo ? 1 : 0, JSON.stringify([...shared]));
     return seq;
   }
   // Rows `addRoundChange` wrote, taken back: a chat's move undone (HarnessV4_Git_Plan GW-D79) drops the rounds that
@@ -4322,6 +4353,8 @@ export class Archive {
       base: r.base,
       own: parseJson(r.own_json, []),
       command: !!r.command,
+      ...(r.solo && { commandAlone: /** @type {const} */ (true) }),
+      ...(r.shared_json && r.shared_json !== "[]" && { shared: parseJson(r.shared_json, []) }),
       ...(r.n != null ? { turn: r.n } : {}),
     };
   }
@@ -4332,9 +4365,15 @@ export class Archive {
    */
   roundChanges(chainId, { turn = null } = {}) {
     const one = turn != null;
-    return this.#q(`SELECT c.*, t.n FROM round_changes c JOIN turns t ON t.id = c.turn_id WHERE c.chain_id = ?${one ? " AND t.n = ?" : ""} ORDER BY t.n, c.seq`)
+    return this.#q(`SELECT c.*, t.n, a.solo, a.shared_json FROM round_changes c JOIN turns t ON t.id = c.turn_id
+      LEFT JOIN round_attribution a ON a.turn_id = c.turn_id AND a.seq = c.seq WHERE c.chain_id = ?${one ? " AND t.n = ?" : ""} ORDER BY t.n, c.seq`)
       .all(String(chainId), ...(one ? [Number(turn)] : []))
       .map((r) => this.#roundChange(r));
+  }
+
+  /** Another writer may already have moved or been archived. @param {string} chain @param {string} place @param {number} since */
+  anotherWriter(chain, place, since) {
+    return !!this.#q(`SELECT 1 FROM round_changes WHERE place${PLACE_COLLATION} IN (?, ?) AND at >= ? AND chain_id <> ? LIMIT 1`).get(...placeSpellings(place), since, chain);
   }
   /**
    * The writing rounds in one place since a moment, every chain's, the newest first (the Changes tab, 10-29): who wrote

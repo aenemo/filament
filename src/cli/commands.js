@@ -9,7 +9,7 @@ import { CliError, EXIT, connect, whereFilament } from "./client.js";
 import { connectRemote, connectTo, disconnect, machineOf, readRemotes, remoteNamed, shownRemote } from "./remotes.js";
 import { askChoice, askLine, askYes, readAll } from "./ask.js";
 import { accountFlag, accountLabel, accountOf, accountWord, accountsNamed, addKey, flagValue, limitsOf, named, openPage, runAccount, signIn, signedInOf, signedInWords, tryKey } from "./flows.js";
-import { savedTools, toolLine, toolSummary } from "./chat-tools.js";
+import { savedTools, savedTurn, toolLine, toolSummary } from "./chat-tools.js";
 import { cacheLine, savedCache } from "./chat-cache.js";
 import { accountOrder } from "./account-order.js";
 import { learningModels, learningWords, modelWords, setLearningModel } from "./memory.js";
@@ -889,12 +889,13 @@ export const COMMANDS = [
   },
   {
     name: "chats",
-    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats tools <id> [turn] | chats cache <id> | chats context <id> [retry] | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
+    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats changes <id> [turn] | chats tools <id> [turn] | chats cache <id> | chats context <id> [retry] | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
     summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename or detach it",
     more: [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
       "filament chats show <id>           check an active chat’s project, folder and move receipt",
+      "filament chats changes <id> [turn]   list a turn’s saved changes and files with uncertain authorship",
       "filament chats tools <id> [turn]   inspect saved tool outcomes in a turn (latest by default), without inputs or output",
       "filament chats cache <id>          inspect the latest turn’s cache counts, rewrites and reasoning refusals",
       "filament chats context <id> [retry]  show the count after compaction, writer, calls and price, or let the same model try again at the next compaction",
@@ -971,6 +972,25 @@ export const COMMANDS = [
         if (result.turn != null) r.out("Turn " + result.turn);
         if (!result.events.some(e => e.type === "round-cache")) r.out("No per-request cache counts reported for this turn.");
         for (const event of result.events) r.out(cacheLine(event));
+        return;
+      }
+      if (sub === "changes") {
+        await chatRow(client, need(id, "chats changes <id> [turn]"));
+        const startedBusy = !!(await chatActivity(client, id));
+        const turn = await savedTurn(client, id, rest, "changes");
+        const got = turn == null ? {} : await client.get(`/memory/sessions/${encodeURIComponent(id)}/changes?turn=${turn}`);
+        const { files = [], during = [], outside = [], errors = [], note = null, folder = null } = got;
+        const busy = startedBusy || !!(await chatActivity(client, id));
+        if (json(r, { id, turn, busy, folder, files, during, outside, errors, note })) return;
+        if (busy) r.out("This chat was busy during the check. Saved results may be incomplete.");
+        if (turn == null) return r.out("This chat has no turns.");
+        r.out(`Turn ${turn} · ${files.length} file${files.length === 1 ? "" : "s"} changed`);
+        const pathOf = (f) => JSON.stringify(f.place && f.place !== folder ? f.place + "/" + f.path : f.path);
+        for (const f of files) r.out(`${f.status}  ${pathOf(f)}${f.via === "command" ? " · inferred from a command" : ""}${f.also ? " · shared edit" : ""}`);
+        for (const path of new Set(during.map(pathOf))) r.out("Author unclear · kept by Undo  " + path);
+        for (const f of outside) r.out("Outside Git  " + pathOf(f));
+        for (const e of errors) r.out("Could not read " + JSON.stringify(e.place) + " · " + JSON.stringify(e.error));
+        if (note) r.out(note);
         return;
       }
       if (sub === "tools") {

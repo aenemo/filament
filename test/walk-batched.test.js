@@ -232,23 +232,25 @@ test("namesChangedAll: a submodule's change the porcelain hides — by diff.igno
   for (const [b, a] of pairs) assert.deepEqual([...(byModules.get(pairKey(b, a)) || [])], namesOf(h.dir, b, a));
 });
 
-// (fails before: no — the condition stood in the walk's own read of its gaps; it moved into gapAfter, and no test held it)
-test("the walk marks a file changed between two steps only where the later step was taken just before its round", async () => {
+// A coding agent's "last" can be a new start-of-turn snapshot, taken after another writer.
+test("the walk marks edits between steps for both loop and coding-agent snapshots", async () => {
   const h = history();
   // a.txt is the agent's in both steps, and went (moved away) between them: c1 → c2 is someone else's.
-  for (const [base, also] of /** @type {[string, boolean][]} */ ([["round", true], ["last", false]])) {
+  for (const base of ["round", "last"]) {
     /** @type {any[]} */
     const rows = [
       { place: h.dir, round: 1, agent: "", before: h.c0, after: h.c1, base: "round", own: ["a.txt"], command: false, turn: 1 },
       { place: h.dir, round: 2, agent: "", before: h.c2, after: h.m, base, own: ["a.txt"], command: false, turn: 1 },
     ];
     const out = await ownChangesOf(rows);
-    assert.deepEqual([out.errors, out.files.map((f) => [f.path, f.status, !!f.also])], [[], [["a.txt", "deleted", also]]], base);
+    assert.deepEqual([out.errors, out.files.map((f) => [f.path, f.status, !!f.also])], [[], [["a.txt", "deleted", true]]], base);
   }
 });
 
 test("the walk's wiring: its command rounds' names and its gaps from namesChangedAll", () => {
   const src = readFileSync(new URL("../src/adapters/git/changes.js", import.meta.url), "utf8");
   assert.match(src, /const names = await namesChangedAll\(place, claimed\.map\(\(\{ st \}\) => \[st\.before, st\.after\]\)\);/);
-  assert.match(src, /namesChangedAll\(place, steps\.flatMap\(\(st, s\) => \(gapAfter\(st, s\)/);
+  assert.match(src, /if \(gap .*check\.push\(\[gap, String\(st\.before\)\]\)/);
+  assert.match(src, /if \(inside .*check\.push\(\[st\.before, st\.after\]\)/);
+  assert.match(src, /namesChangedAll\(place, check\)/);
 });

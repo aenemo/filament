@@ -2763,13 +2763,15 @@ export class MemoryService {
   // The places only this chat works in (HarnessV4_Git_Plan GW-D57): no other chat's folder is in it and no other
   // chat's agents wrote there, as `chatsIn` counts them. What its commands changed there is its own. Never throws:
   // where the chats cannot be read, none is its alone.
-  /** @param {string} chainId @param {string[]} places @returns {Set<string>} */
-  placesAlone(chainId, places) {
+  /** @param {string} chainId @param {string[]} places @param {number | null} [since] @returns {Set<string>} */
+  placesAlone(chainId, places, since = null) {
     const list = [...new Set(places.filter(Boolean))];
-    if (!list.length || !this.archive) return new Set();
+    const archive = this.archive;
+    if (!list.length || !archive) return new Set();
     try {
       const chats = this.#chatsIn(list);
-      return new Set(list.filter((p) => !(chats.get(p) || []).some((c) => c.id !== String(chainId))));
+      return new Set(list.filter((p) => !(chats.get(p) || []).some((c) => c.id !== String(chainId)) &&
+        (since === null || !archive.anotherWriter(String(chainId), p, since))));
     } catch (e) {
       this.log("warn", `memory: whose places these are not read (${String(/** @type {any} */ (e)?.message || e).slice(0, 120)})`);
       return new Set();

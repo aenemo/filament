@@ -179,6 +179,7 @@ tool. This explains its options without starting work. Artifact guides cover one
 | `filament memory on` · `memory off` | Enable or disable Memory, including recall. Chat history stays available. |
 | `filament chats projects` · `filament chats show <id>` | Find a project by name, id and folder. Check a particular active chat’s project, working folder and whether it has an Undo receipt, even when it’s outside the newest 20. Both accept `--json`. |
 | `filament chats tools <id> [turn] --json` | List saved tool names, statuses, error flags and known exit codes for an active chat. Omit the turn number for the latest turn. A busy chat may have more results coming. |
+| `filament chats changes <id> [turn] [--json]` | See the files changed by a turn and edits of uncertain origin, without their contents. Defaults to the latest turn. |
 | `filament chats cache <id> [--json]` | Inspect cache counts and reasoning refusals from the latest turn without sending a message. |
 | `filament chats recovery <id> --json` | Check the latest turn and its account continuation. Wait if busy. When `agent` is set, use `filament agents order <agent>` to review the original account order. Neither command sends a message. |
 | `filament chats workers <id> --json` | List waiting workers and recent decisions. Add `<choice> --model <name>` to preview a worker, then `--confirm <target.version>` to start it. Use `<choice> --cancel` instead to cancel it. |
@@ -6501,10 +6502,13 @@ but its screenshots are files in the temp folder, outside the project, which the
   that turn. The card counts the files the
   turn's agents wrote and edited — its own and its helpers' — each once, in every repository or worktree they wrote
   in: a file in another one than the chat's folder says which, one someone else changed too while the turn ran is
-  marked, and one written outside any repository is listed with no counts. In a folder only this chat works in, what
-  its commands changed counts as the turn's, marked **via a command**; elsewhere what else changed while its commands
-  ran is a line of its own, never counted as the turn's, and an edit you made by hand meanwhile is not the turn's
-  either.
+  marked, and one written outside any repository is listed with no counts. **Via a command** means Filament
+  inferred the change from snapshots while the chat had the folder to itself. Review those paths before restoring.
+  In a shared folder, or for older command snapshots without that evidence, Filament shows uncertain edits
+  separately. Archiving the other chat won’t give this one its changes.
+  **Undo** previews a file rewind. It leaves uncertain and later edits in place. If you change a restored
+  file again, undoing the rewind stops to protect that edit. An older rewind without a record of the restored file can’t
+  safely undo that file change. In a set of worktrees, a conflict stops the whole file restore.
   Calls of one kind in a row fold
   into one row (Explore, Changes, Terminal), and so do calls of mixed kinds, in words: "Read 3 files and ran 2
   commands". A call joins its row as it starts, and the rows you watch only grow: a call that joins never reshuffles

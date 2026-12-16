@@ -32,7 +32,7 @@ import { nextFrame } from "../lib/weak-frame.js";
 import { createStreamPace } from "../lib/stream-pace.js";
 import { ICONS } from "../lib/icons.js";
 import { copyText } from "../lib/clipboard.js";
-import { userRow, ownRow, resumedRow, goneOnRow, unansweredRow, movedOnRow, goalRoundRow, wokeRow, syncRow, teamResultRow, watchedRow, guidedRow, guideCard, reviewedChip, flowSaidRow, briefRow, deliveredEl, unusedEl, flowOfferEl, planOfferEl, planReadyEl, useEl, flowEl, parallelEl, planEl, markNamed, workFold, afterFold, tallyBetween, footerEl, foldActLook, treeCard, TREE_ROWS, outsideLine, shimNote, commandAnswer } from "./turn.js";
+import { userRow, ownRow, resumedRow, goneOnRow, unansweredRow, movedOnRow, goalRoundRow, wokeRow, syncRow, teamResultRow, watchedRow, guidedRow, guideCard, reviewedChip, flowSaidRow, briefRow, deliveredEl, unusedEl, flowOfferEl, planOfferEl, planReadyEl, useEl, flowEl, parallelEl, planEl, markNamed, workFold, afterFold, tallyBetween, footerEl, foldActLook, treeCard, TREE_ROWS, uncertainFiles, uncertainWords, outsideLine, shimNote, commandAnswer } from "./turn.js";
 import { takeWork, takeAccountReceipt, heldWords, endedCompactions, composedCompactions, isOwnDuring, ownRowOf, unsent, newestOnRecord, turnNumbered, cardStands } from "./history.js";
 import { overruleMark } from "../composer/overrule-line.js";
 import { compactingRow } from "./compacting.js";
@@ -664,7 +664,7 @@ function fileRowEl(f, st) {
     h("span", { class: "file-counts" }, ...[w.added ? h("span", { class: "fc-add" }, w.added) : null, w.removed ? h("span", { class: "fc-del" }, w.removed) : null].filter((x) => x !== null)),
     w.path ? h("span", { class: "file-path" }, w.path) : null,
     w.where ? h("span", { class: "file-place" }, w.where) : null,
-    w.via ? h("span", { class: "file-via", title: "its commands changed this file, not its edit calls; only this chat works in this folder, so it counts as its own" }, w.via) : null);
+    w.via ? h("span", { class: "file-via", title: "Inferred from snapshots. Only this chat works in this folder, but edits from outside Filament can appear here too." }, w.via) : null);
 }
 
 /** The row after a card's first rows that reads the rest, and draws them once in. @param {FileRows} st */
@@ -771,8 +771,8 @@ export function foldFiles(root) {
  * command" (GW-D57). What was written outside any repository is counted at the foot, the way to Outputs, where it is
  * listed (HarnessV4_Four_Plan FO-D27): a turn that wrote only there says so in the card's head. Until the run
  * answers, the files the calls named stand in, without counts; a run that recorded no change of its own has no card.
- * A row opens the Changes pane on this turn with its file open (`onChanges`, HarnessV4_Git_Plan GWC-37); Undo forks
- * this turn. A turn of more than FILES_FIRST files reads its first rows and its counts, and draws a row that reads the
+ * A row opens Changes on this turn. Undo previews a files-only rewind. A turn of more than FILES_FIRST files
+ * reads its first rows and its counts, and draws a row that reads the
  * rest (`FileRows` `more`); `whole`: it reads them all at once — while Find is open.
  * @param {string[]} files  the files the calls named
  * @param {{ onUndo?: () => void, onChanges?: (f: { path: string, place: string | null, agent: string }) => void, runId?: string,
@@ -789,18 +789,22 @@ export function fileChangeCard(files, { onUndo, onChanges, runId, onOutputs, onO
    * @param {FileRow[]} rows
    * @param {string | null} [folder]  the place of the run's folder @param {number} [during] @param {number} [outside]
    * @param {number} [count]  how many files in all: more than `rows` where the answer held its first alone
+   * @param {any[]} [uncertain]  paths changed while a command ran in a shared folder
    */
-  const paint = (rows, folder = null, during = 0, outside = 0, count = rows.length) => {
-    label.textContent = !count && outside ? outsideGitWords(outside, true) : count === 1 ? "1 file changed" : `${count} files changed`;
+  const paint = (rows, folder = null, during = 0, outside = 0, count = rows.length, uncertain = []) => {
+    label.textContent = !count && !outside && during ? uncertainWords(during) : !count && outside ? outsideGitWords(outside, true) : count === 1 ? "1 file changed" : `${count} files changed`;
     st.rows = rows;
     st.more = Math.max(0, count - rows.length);
     st.folder = folder;
-    st.tail = [...(during ? [h("div", { class: "file-during" }, `${during} more changed while its commands ran — by them or by someone else`)] : []),
+    st.tail = [...(during ? [uncertainFiles(during, uncertain, folder, "file-during")] : []),
       ...(outside ? [outsideLine(outside, !rows.length, onOutputs)] : [])];
     // Its rows stand only where they stood: open, or held for Find (`fileRowsOf`).
     if (st.painted) paintFileRows(st);
     else list.replaceChildren(...st.tail);
   };
+  const undo = h("button", { class: "ghost sm file-undo", type: "button", "data-writes": "", title: "Review which files can go back to before this turn", html: ICONS.undo, onclick: (e) => { e.preventDefault(); e.stopPropagation(); onUndo?.(); } }, "Undo");
+  undo.hidden = true;
+  undo.classList.add("hidden");
   paint(files.map((path) => ({ path })));
   const summary = h("summary", {},
     h("span", { class: "file-chev", html: ICONS.chevronRight }),
@@ -808,7 +812,7 @@ export function fileChangeCard(files, { onUndo, onChanges, runId, onOutputs, onO
     label,
     total,
     h("span", { class: "grow" }),
-    h("button", { class: "ghost sm file-undo", type: "button", "data-writes": "", title: "Put these files back as they were before this turn — here, in this chat", html: ICONS.undo, onclick: (e) => { e.preventDefault(); e.stopPropagation(); onUndo?.(); } }, "Undo"));
+    undo);
   const card = h("details", { class: "file-card" }, summary, list);
   fileRowsOf.set(card, st);
   // Its rows drawn as it opens — at the press, before the frame that shows it open, and at the toggle for an open by
@@ -837,7 +841,9 @@ export function fileChangeCard(files, { onUndo, onChanges, runId, onOutputs, onO
     const outside = c ? Number(c.outside) || 0 : new Set((w.outside || []).map((/** @type {any} */ o) => String(o.path))).size;
     const during = c ? Number(c.during) || 0 : new Set((w.during || []).map((/** @type {any} */ d) => `${d.place}\n${d.path}`)).size;
     st.whole = count <= rows.length;
-    card.hidden = !count && !outside;
+    card.hidden = !count && !outside && !during;
+    undo.hidden = !count || !onUndo;
+    undo.classList.toggle("hidden", undo.hidden);
     if (card.hidden) return;
     // Offered to the chat on screen alone, once: a card of a chat switched away from offers its panes nothing — off the
     // page, never; on its shelf, once it is back.
@@ -850,7 +856,7 @@ export function fileChangeCard(files, { onUndo, onChanges, runId, onOutputs, onO
       if (isAside(card)) whenBack(card, offer);
       else offer();
     }
-    paint(rows, r.folder || null, during, outside, count);
+    paint(rows, r.folder || null, during, outside, count, w.during || []);
     total.replaceChildren(...diffCounts(Number(w.totals?.added) || 0, Number(w.totals?.removed) || 0));
   };
   // One read per run at a time while it is fresh (lib/turn-changes.js): each placing of the turn makes the card anew, and
@@ -860,6 +866,10 @@ export function fileChangeCard(files, { onUndo, onChanges, runId, onOutputs, onO
       .then(take)
       .catch((e) => {
         if (e?.status === 404) st.whole = true;
+        if (files.length && onUndo) {
+          undo.hidden = false;
+          undo.classList.remove("hidden");
+        }
       });
     /** @type {Promise<boolean> | null} */
     let reading = null;
@@ -2274,7 +2284,7 @@ export function createTimeline(host, cb) {
       .then((out) => {
         // No card is simply no card: why a snapshot is missing (snapshots off, no repository) is never a line in
         // the conversation.
-        if (!out || (!Number(out.totals?.files) && !out.outside?.length)) return;
+        if (!out || (!Number(out.totals?.files) && !out.outside?.length && !out.during?.length)) return;
         turn.tree = out;
         const v = view.get(turn);
         if (out.outside?.length && v?.root.isConnected) cb.onOutsideSeen?.();

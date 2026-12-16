@@ -1273,6 +1273,16 @@ test("a set rewind refuses a missing repository before moving files or marking t
   assert.equal(archive.getTurns(chat.id)[0].meta?.rewound, undefined);
 });
 
+test("set rewind leaves every copy and the conversation intact after a newer edit", { skip: !hasGit }, async (t) => {
+  const { archive, shim, copies, path, chat, read } = await turnAcrossCopies(t);
+  writeFileSync(join(copies[1], "version.txt"), "newer");
+  const result = await shim.post(path, { turn: 1, what: "both" });
+  assert.equal(result.status, 409, await result.clone().text());
+  assert.match((await result.json()).error, /another chat|newer|changed/);
+  assert.deepEqual(read(), ["changed", "newer"]);
+  assert.equal(archive.getTurns(chat.id)[0].meta?.rewound, undefined);
+});
+
 test("set rewind refuses edits made while reading the saved files", { skip: !hasGit }, async (t) => {
   const { archive, shim, copies, chat, read } = await turnAcrossCopies(t);
   const plan = await planFiles(shim.app.memory.roundsOf(chat.id).rounds, { alone: new Set(copies) });

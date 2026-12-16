@@ -36,13 +36,19 @@ export function toolLine(t) {
   return `${t.name} · ${labels[t.status]}${t.exitCode == null ? "" : " · exit " + t.exitCode}`;
 }
 
-/** @param {any} client @param {string} id @param {string[]} args */
-export async function savedTools(client, id, args) {
+/** @param {any} client @param {string} id @param {string[]} args @param {"tools" | "changes"} kind */
+export async function savedTurn(client, id, args, kind) {
   const [asked] = args;
   if (args.length > 1 || (asked != null && (!/^[1-9]\d*$/.test(asked) || !Number.isSafeInteger(Number(asked)))))
-    throw new CliError("usage: filament chats tools <id> [turn]", EXIT.usage);
+    throw new CliError(`usage: filament chats ${kind} <id> [turn]`, EXIT.usage);
   const base = "/sessions/" + encodeURIComponent(id);
-  const turn = asked ? Number(asked) : (await client.get(base + "/transcript?limit=1&work=0")).turns.at(-1)?.n ?? null;
+  return asked ? Number(asked) : (await client.get(base + "/transcript?limit=1&work=0")).turns.at(-1)?.n ?? null;
+}
+
+/** @param {any} client @param {string} id @param {string[]} args */
+export async function savedTools(client, id, args) {
+  const turn = await savedTurn(client, id, args, "tools");
+  const base = "/sessions/" + encodeURIComponent(id);
   const tools = [];
   if (turn != null) {
     let from = 0;

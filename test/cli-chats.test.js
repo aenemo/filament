@@ -165,6 +165,39 @@ describe("filament chats, against a running Filament", () => {
     assert.equal(archive.turnBodies(id).length, 4);
   });
 
+  test("chats changes separates named writes from uncertain edits and never reads file contents into the answer", async () => {
+    const dir = join(root, "separate");
+    git(root, ["init", "-q", "-b", "main", dir]);
+    writeFileSync(join(dir, "mine.txt"), "before\n");
+    git(dir, ["add", "."]);
+    git(dir, ["commit", "-q", "-m", "begin"]);
+    const first = git(dir, ["rev-parse", "HEAD"]);
+    const { id } = sessions().create({ cwd: dir, model: "brain-model", preset: "plain" });
+    const command = ["chats", "changes", id];
+    assert.match((await run(command)).text, /no turns/i);
+    for (const bad of [["1", "2"], ["0"], ["x"]]) assert.equal((await run([...command, ...bad])).code, EXIT.usage);
+    const archive = /** @type {any} */ (shim.app).memory.archive;
+    const { turnId } = archive.beginTurn(id, { userMessage: { role: "user", content: "violet" } });
+    writeFileSync(join(dir, "mine.txt"), "violet\n");
+    writeFileSync(join(dir, "shared.txt"), "violet\n");
+    git(dir, ["add", "."]);
+    git(dir, ["commit", "-q", "-m", "changes"]);
+    const last = git(dir, ["rev-parse", "HEAD"]);
+    archive.addRoundChange(turnId, { place: dir, round: 1, base: "last", own: ["mine.txt"], command: true, before: first, after: last });
+    archive.finishTurn(turnId, { finalMessage: { role: "assistant", content: "done" } });
+    const plain = await run(command);
+    assert.equal(plain.code, EXIT.ok, plain.text);
+    assert.match(plain.text, /Turn 1.*1 file/);
+    assert.match(plain.text, /mine\.txt/);
+    assert.match(plain.text, /unclear.*shared\.txt/i);
+    const json = await run([...command, "1", "--json"]);
+    assert.equal(json.code, EXIT.ok, json.text);
+    const got = JSON.parse(json.out.join("\n"));
+    assert.deepEqual(got.files.map((f) => f.path), ["mine.txt"]);
+    assert.deepEqual(got.during.map((f) => f.path), ["shared.txt"]);
+    assert.doesNotMatch(json.text + plain.text, /violet/);
+  });
+
   test("chats tools reports a saved turn without disclosing arguments, replies or results", async () => {
     const { id } = chat("Tools");
     const command = ["chats", "tools", id];

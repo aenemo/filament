@@ -9749,11 +9749,10 @@ function rewindConfirm(chat, turn, opts = {}) {
       return h("div", { class: "rw-file" },
         h("span", { class: "rw-file-leaf" }, leaf),
         leaf !== f.path ? h("span", { class: "rw-file-path muted" }, f.path) : null,
-        h("span", { class: "rw-file-act" }, `${fileWords(f, n)}${where}`),
-        f.also ? h("div", { class: "rw-file-also" }, "⚠ also changed by someone else — those edits go too") : null);
+        h("span", { class: "rw-file-act" }, `${fileWords(f, n)}${where}${f.via === "command" ? " · inferred from a command" : ""}`));
     });
     const left = plan.left.length
-      ? h("details", { class: "rw-left" }, h("summary", { class: "muted small" }, `Left as they are: ${plan.left.length === 1 ? "1 file" : `${plan.left.length} files`} that changed while commands ran — by them or by someone else`),
+      ? h("details", { class: "rw-left" }, h("summary", { class: "muted small" }, `Keeping ${plan.left.length === 1 ? "1 file" : `${plan.left.length} files`} with edits that may be yours or another chat’s`),
           ...plan.left.map((/** @type {any} */ f) => h("div", { class: "rw-file muted small" }, f.path)))
       : null;
     const cannot = plan.cannot.map((/** @type {any} */ f) => h("div", { class: "rw-file muted small" }, `${f.path}: can't go back — ${f.why}`));
@@ -9762,16 +9761,16 @@ function rewindConfirm(chat, turn, opts = {}) {
     const n2 = plan.files.length;
     files.replaceChildren(h("div", { class: "rw-sec-head" }, n2 ? `Files · ${n2 === 1 ? "1 goes back as it was" : `${n2} go back as they were`} before turn ${n}` : "Files"),
       ...(what === "conversation"
-        ? [h("div", { class: "muted small" }, n2 ? `They stay as they are now: ${n2 === 1 ? "1 file keeps" : `${n2} files keep`} what ${span()} changed. With your next message, Filament tells the agent so.` : `${span()[0].toUpperCase()}${span().slice(1)} changed no files.`)]
+        ? [h("div", { class: "muted small" }, n2 ? `They stay as they are now: ${n2 === 1 ? "1 file keeps" : `${n2} files keep`} what ${span()} changed. With your next message, Filament tells the agent so.` : `${span()[0].toUpperCase()}${span().slice(1)} has no files that can safely go back.`), left]
         : n2
-          ? [...rows, left, ...cannot, outside, ...errs]
+          ? [...(plan.files.some((f) => f.via === "command") ? [h("div", { class: "rw-file-also" }, "Files inferred from commands may include your edits or another chat’s. Check them before restoring.")] : []), ...rows, left, ...cannot, outside, ...errs]
           : [h("div", { class: "muted small" }, filesCannot()), left, ...cannot, outside, ...errs]).filter((x) => x != null));
     // The lines that apply: a coding agent's own copy of the conversation.
     const agent = coderNameOf(chat);
     more.replaceChildren(...(what !== "files" && agent
       ? [h("div", {}, `${agent} holds its own copy of the conversation: your next message starts a fresh session from Filament's copy of the turns before turn ${n}. Its prompt cache starts cold.`)]
       : []));
-    note.textContent = plan.busy ? plan.busy : what === "conversation" ? "Undo, on the rewind's line, brings the turns back until you send your next message." : "Filament snapshots the folder first: Undo, on the rewind's line, puts it all back until you send your next message.";
+    note.textContent = plan.busy || (what === "conversation" ? "Undo brings the turns back until you send your next message." : "Filament saves a snapshot first. Until your next message, Undo can restore files you haven’t edited since.");
   }
   function filesCannot() {
     if (!plan) return "";

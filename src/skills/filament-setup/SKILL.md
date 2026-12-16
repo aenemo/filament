@@ -5,12 +5,10 @@ description: Load it when the person asks how to connect a key, why no model ans
 
 # Setting Filament up
 
-Filament names its command line (`… --help`) in your Environment section, or for a coding agent in what Filament's
-server tells you as it connects; `filament` stands for that line here.
+`filament` means the command in your Environment or server connection instructions. Use `--help` for options.
 
-The tour offers **Coding agents** for subscriptions, then **API keys (optional)** and **Default model**.
-**Use an API key** jumps straight to providers. For agents, check `filament agents` and `filament models`
-before asking about keys. A subscription can work on its own.
+The tour offers **Coding agents**, **API keys (optional)** and **Default model**. **Use an API key** opens
+providers. Check `filament agents` and `filament models` first. A subscription alone may work.
 
 ## In seven lines
 
@@ -39,6 +37,7 @@ before asking about keys. A subscription can work on its own.
 | The providers with a key (masked) | `filament keys [list]` | yes |
 | Memory status and eligible models | `filament memory`, `filament memory models` | yes |
 | Chats, threads and letters | `filament chats [--json]`, `chats archived`, `threads <chat>`, `threads letters <chat>` | yes |
+| Saved file changes and uncertain edits | `filament chats changes <id> [turn] [--json]` | yes |
 | Latest cache usage and refusals | `filament chats cache <id> [--json]` | yes |
 | Other machines' chats in this computer's left bar | `filament desk [list]`, `desk hide\|show <machine>` (skill **filament-machines**) | `desk` and `desk list` only read |
 | A chat's turn stopped; a chat archived or back, pinned or let go, renamed; a thread detached or started | `filament chats stop\|archive\|unarchive\|detach\|pin\|unpin <id>`, `chats rename <id> <title>`, `threads start <chat> --brief <words>` | no |

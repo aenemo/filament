@@ -209,7 +209,10 @@ test("the card draws the same from its first rows and the counts as from the who
     assert.equal(card.querySelectorAll(".tree-file").length, 200);
     assert.equal(card.querySelector(".tree-more").textContent, "… 250 more files");
     assert.match(card.querySelectorAll(".tree-note").at(-1).textContent, /what their commands changed where only this chat works/, "a command's file past the first rows");
-    assert.equal(card.querySelectorAll(".tree-note")[0].textContent, "230 more changed while its commands ran — by them or by someone else");
+    const note = card.querySelectorAll(".tree-note")[0];
+    assert.equal(note.querySelector(".uncertain-label").textContent, "230 files changed while commands ran. These edits may be yours or another chat’s. Undo leaves them in place.");
+    assert.equal(note.querySelectorAll(".tree-path").length, 8);
+    assert.equal(note.children.at(-1).textContent, "… 222 more");
   } finally {
     doc.restore();
   }
