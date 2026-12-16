@@ -4336,10 +4336,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const agentCold = coldAsks && cache?.state === "cold";
       // The ways a cold, changed or lost question may offer (lt_bdb01373, X11): only those that leave the chat smaller, by
       // the plan Compact now and the switch question weigh, in this same window. None where every finished turn is under
-      // the head already. Weighed only for a send that would ask; with none, the message goes as Send as it is would. A
-      // session that goes on is weighed by what its agent holds, its own prompt and tools among it: those stay whatever
-      // way is taken, so they count on both sides, as the card's `noSmaller` counts them. A lost one is weighed as the
-      // copy its fresh session carries.
+      // the head already: the plan's window past the head is empty then, nothing to summarise or fold, and the check
+      // spares composing and measuring the copy to learn so. Weighed only for a send that would ask; with none, the
+      // message goes as Send as it is would. A session that goes on is weighed by what its agent holds, its own prompt and
+      // tools among it: those stay whatever way is taken, so they count on both sides, as the card's `noSmaller` counts
+      // them. A lost one is weighed as the copy its fresh session carries, with no share: no session holds one (`at` is
+      // none where the session is lost).
       /** @returns {Promise<string[]>} */
       const resumeWays = async () => {
         const head = compactionHead(compactions);
@@ -4352,7 +4354,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           log("warn", `sessions: session ${chain.id}: the ways to make room could not be weighed (${err?.message || err}); none offered`);
           return [];
         }
-        const share = agentUp && !lost && at ? ownShareOf(viewed, agentUp, cwd, placeOfName(cfg, inner)?.sent || inner) || 0 : 0;
+        const share = agentUp && at ? ownShareOf(viewed, agentUp, cwd, placeOfName(cfg, inner)?.sent || inner) || 0 : 0;
         const smaller = (/** @type {number} */ after) => after + share < p.now;
         const { summary, fold } = p.methods;
         /** @type {string[]} */
@@ -4362,9 +4364,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           if (!changes.length && room.owns) ways.push("way:own");
           if (room.writes) ways.push("way:self");
         }
+        // A coding agent's session has no same model's summary of Filament's (compactor.js `chooseWriter` gives it no session
+        // writer): its agent writing one is its own way, above.
         const writers = /** @type {const} */ ([["same", p.writers.session], ["side", p.writers.side]]);
         for (const [id, writer] of writers) {
-          if (id === "same" && agentUp) continue;
           if (writer?.possible && writer.model && smaller(writer.after) && !writerProblem(cfg, writer.model)) ways.push(id);
         }
         if (fold.possible && smaller(fold.after) && (fold.instant || p.instantTokens > 0)) ways.push("fold");
