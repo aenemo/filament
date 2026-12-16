@@ -3340,9 +3340,9 @@ export function createAgentLoopTurn(deps) {
     // The developer's Stop holds the graph and stops its sub-agents (G2-8); a hang-up is no stop, and the work goes on.
     if (graphTurn && out.status === "stopped" && out.stoppedBy) graphTurn.graphs.stop(graphTurn.chainId);
     const t = out.totals;
-    // Keep the conversation the worker actually edited, including summaries and withdrawn media.
+    // Keep the conversation the turn or the worker actually edited, including summaries and withdrawn media.
+    history.finish(turnUser);
     if (host) {
-      history.finishWorker();
       registry?.finish(host.id, {
         status: out.status,
         error: out.error,

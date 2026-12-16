@@ -112,6 +112,13 @@ function run(seed, state, action, model, verify) {
     if (op === "decline") next = "refuse";
     if (op === "too-long") return tooLong(body);
     if (op === "read-too-long") next = "too-long";
+    // Two rounds, then a refusal for size: the first round folds to make room, and the request sent again fails.
+    if (op === "fold-fail") next = "fold-fail-2";
+    if (op === "fold-fail-2") next = "too-long-fail";
+    if (op === "too-long-fail") {
+      next = "error";
+      return tooLong(body);
+    }
     if (op === "refuse") return refused(body);
     if (op === "page") {
       next = "read";
@@ -189,7 +196,7 @@ function run(seed, state, action, model, verify) {
       said = content;
       const n = chat.rounds.length;
       next = op;
-      const failing = op === "fail-after" || op === "decline";
+      const failing = op === "fail-after" || op === "decline" || op === "fold-fail";
       await checked(op || "send", () => post("/turns", { content, stream: false, sendAsIs: true, ...extra }, failing ? 502 : 200));
       assert.ok(chat.rounds.length > n, "no provider request");
       lastParent = failing ? chat.rounds[n] : chat.rounds.at(-1);
@@ -437,6 +444,8 @@ function run(seed, state, action, model, verify) {
         };
         await goesAgain("too-long", "past the window");
         await goesAgain("read-too-long", "and again in a later round");
+        // A rewrite of the turn's work no request accepted: the next send carries it as the archive keeps it.
+        await goesAgain("fold-fail", "and once more, failing after room is made");
         break;
       }
       case "rules": case "model": case "upstream": {

@@ -476,7 +476,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
     if (!previous && ((thread ? thread.expected : expected) || parent.promptCheckFailed)) prefixEvent = "history missing";
     else if (!previous && thread && thread.expected === undefined) prefixEvent = "upgrade";
   }
-  const work = thread && (previous?.workerChanges || thread.pending);
+  const work = previous?.workerChanges || thread?.pending;
   let foldedFrom = work?.foldedFrom ?? Infinity;
   let rewriteFrom = work?.rewriteFrom ?? Infinity;
   const removed = new Map(work?.removed);
@@ -526,14 +526,30 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       }
       return n;
     },
-    // A stopped worker keeps the edited conversation. Only an accepted request consumes its changes.
-    finishWorker() {
-      if (!thread || !Number.isFinite(rewriteFrom)) return;
-      const workerChanges = {
-        rewriteFrom, ...(Number.isFinite(foldedFrom) && { foldedFrom }),
-        removed: [...removed], retired: [...retired], edits: [...edits], rewrites: [...rewrites],
+    /**
+     * A worker or a chat's turn that ends keeps the conversation it edited. Only an accepted request consumes its changes.
+     * A chat's next request is composed from the archive, which keeps every rewrite of the turn but a refused signature
+     * left out of its history: the loop left that one out of its own copy alone.
+     * @param {number} [turnUser]  a chat turn's message
+     */
+    finish(turnUser) {
+      if (!Number.isFinite(rewriteFrom) || (!thread && (!stored || alongside || !previous))) return;
+      const loopOnly = (/** @type {number} */ i, /** @type {boolean} */ refused) => !thread && refused && i <= (turnUser ?? -1);
+      const kept = {
+        removed: [...removed].filter(([i, entry]) => !loopOnly(i, !!entry.rejected)),
+        retired: [...retired].filter(([i, event]) => !loopOnly(i, event === "refusal")),
+        edits: [...edits],
       };
-      if (previous) thread.keep({ ...previous, workerChanges });
+      const from = thread ? rewriteFrom : Math.min(...[...rewrites.values()].map(row => row.from), ...[kept.removed, kept.retired, kept.edits].flatMap(m => m.map(([i]) => i)), foldedFrom);
+      if (!Number.isFinite(from)) return;
+      const workerChanges = { rewriteFrom: from, ...(Number.isFinite(foldedFrom) && { foldedFrom }), ...kept, rewrites: [...rewrites] };
+      if (!thread) {
+        try {
+          archive.keepPrompt(chain, window, { ...previous, workerChanges });
+        } catch {
+          missed();
+        }
+      } else if (previous) thread.keep({ ...previous, workerChanges });
       else thread.defer?.(workerChanges);
     },
     edited(at, event) {

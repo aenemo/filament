@@ -420,7 +420,7 @@ for (const event of ["media", "cleared", "rounds"]) test("a worker keeps " + eve
   body.messages[2].content[0].content = "replacement";
   if (event !== "rounds") first.edited(2, event);
   first.omit(body.messages, 2, event);
-  first.finishWorker();
+  first.finish();
   assert.equal(saved.id, "one");
   assert.doesNotMatch(JSON.stringify(saved), /private|replacement/);
   for (const accept of [false, true]) {
@@ -430,7 +430,7 @@ for (const event of ["media", "cleared", "rounds"]) test("a worker keeps " + eve
     assert.deepEqual(check.changes.map(c => [c.at, c.event]), [["messages.2.content.0", event], ["messages.3.content.0", event]]);
     assert.equal(check.unexplained, 0);
     if (accept) assert.deepEqual(next.accepted("two"), [{ event, from: 2, removed: 1, changed: "messages.2" }]);
-    next.finishWorker();
+    next.finish();
   }
   assert.equal(saved.id, "two");
   assert.equal(send(resume(), "three", sample()).changes[0].event, undefined);
@@ -446,7 +446,7 @@ for (const signed of [false, true]) test("worker compaction survives stopping be
   const summary = { ...body, messages: [{ role: "user", content: "summary" }] };
   const count = signed ? first.beforeSummary(body.messages, 0) : undefined;
   first.omit(summary.messages, 0, "compaction", count);
-  first.finishWorker();
+  first.finish();
   const next = resume();
   const check = send(next, "after", summary, { accept: false });
   assert.equal(check.previous, "before");

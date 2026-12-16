@@ -9,6 +9,7 @@ import { messageStart, sse, textOpen, textDelta, thinkingDelta } from "./helpers
 import { modelTurnsOf } from "../src/app/sessions/shapes.js";
 import { newGoal } from "../src/services/memory/goal.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
+import { roundsForkInstruction } from "../src/app/sessions/compactor.js";
 
 function afterFailure(body, n) {
   if (n === 1) return signed(body, use("inspect"));
@@ -1044,5 +1045,49 @@ test("a worker stopped while it thought in round " + round + " takes its follow-
       const stopped = chat.rounds[round - 1].messages.length;
       assert.equal(chat.rounds[round].messages[stopped].role, "assistant", "the stop's line closes the stopped round");
     } finally { off(); letGo(); }
+  });
+});
+
+// The turn's work rewritten to make room for a request its provider never accepted: the turn ends with the rewrite
+// archived, and the request after it sends that work as the archive keeps it.
+const roundsAsk = JSON.stringify(roundsForkInstruction(1).slice(0, 40)).slice(1, -1);
+for (const variant of ["folded", "cleared and folded", "folded, then stopped"])
+test("a turn whose work was " + variant + " for a request never accepted: the next turn sends what the archive keeps", async () => {
+  const { hold, letGo } = upstreamControls();
+  const held = hold(body => signed(body, text("Too late")));
+  let step = 0;
+  await wireChat({
+    strict: true,
+    answer(body, n) {
+      if (JSON.stringify(body.messages.at(-1)).includes(roundsAsk)) return signed(body, text("<summary>Read the files.</summary>"));
+      step++;
+      const reads = variant === "cleared and folded" ? 6 : 1;
+      if (step === 1) return signed(body, ...Array.from({ length: reads }, (_, i) => use("r1-" + i)));
+      if (step === 2) return signed(body, use("r2"));
+      if (step === 3) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 250000 tokens > 200000 maximum" } } };
+      if (step === 4 && variant === "folded, then stopped") return held.script(body);
+      if (step === 4) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Controlled failure" } } };
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "a.txt"), "x".repeat(4000));
+    try {
+      const sent = chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "work", stream: false } });
+      // The page's Stop while the request sent again waits for its reply's first byte.
+      if (variant === "folded, then stopped") {
+        await held.arrived;
+        assert.equal((await chat.app.api(chat.api + "/stop", { method: "POST", body: {} })).status, 200);
+      }
+      const r = await sent;
+      assert.equal(r.status, variant === "folded, then stopped" ? 200 : 502);
+    } finally { letGo(); }
+    assert.equal(step, 4);
+    await chat.send("continue");
+    // The fold the turn made explains the change, as an accepted request of that turn would have carried it.
+    const { changes } = ticks(chat).at(-1).promptChecks[0];
+    assert.ok(changes.length && changes.every(c => c.event === "rounds"), JSON.stringify(changes));
+    const rows = chat.app.app.usage.records.filter(r => !r.agentOf && !r.forkFor).at(-1).promptRewrites;
+    // A clear takes the round's reasoning before the fold: the row names the step that removed it.
+    assert.deepEqual(rows.map(r => r.event), [variant === "cleared and folded" ? "cleared" : "rounds"]);
   });
 });
