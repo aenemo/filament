@@ -360,6 +360,28 @@ async function putAs(spots, undo, stage, current) {
 }
 
 /**
+ * Whether a place's snapshot holds each spot as the disk does: none under a folder it left out (any, for a set's whole
+ * write), and each there or not as it is on disk (`after`; one with none known is not asked). Names that differ by case
+ * alone are counted together: one file on a disk that ignores case, which a snapshot keeps under either name. → its
+ * entries of them, and the first it does not hold so (`off`).
+ * @param {string} place @param {{ at?: string | null, left?: { path: string }[] }} s @param {readonly Spot[]} here @param {boolean} whole
+ * @returns {Promise<{ ok: true, entries: Map<string, Entry>, off: Spot | undefined } | { ok: false, error: string }>}
+ */
+async function holdsAsTheyStand(place, s, here, whole) {
+  if (s.left?.some(({ path }) => whole || here.some((x) => x.path === path || x.path.startsWith(path + "/"))))
+    return { ok: false, error: "The snapshot left out files in " + place };
+  const held = await entriesAt(place, s.at || null, here.map((x) => x.path));
+  if (!held.ok) return held;
+  const twins = caseTwins(here);
+  const off = here.find((x) => {
+    if (x.after === undefined) return false;
+    const names = twins.has(x) ? here.filter((y) => y.path.toLowerCase() === x.path.toLowerCase()) : [x];
+    return names.filter((y) => y.after != null).length !== names.filter((y) => held.entries.has(y.path)).length;
+  });
+  return { ok: true, entries: held.entries, off };
+}
+
+/**
  * Put a plan's files back: each place snapshotted first under its own ref (`ref`, a name under the snapshots' prefix:
  * what Undo comes back to), then every file as it was.
  * @param {FilesPlan} plan @param {{ name: string, stage?: Stage, current?: () => boolean }} o
@@ -382,15 +404,10 @@ export async function putBack(plan, { name, stage, current }) {
     const s = await snapshotTree(place, { name: places.size > 1 ? `${name}-in-${placeKey(place)}` : name, message: "Filament: the files as they stood before a rewind", keep: true });
     if (!s.ok || !s.at) return { ok: false, error: `Nothing moved: the folder ${place} could not be snapshotted first (${s.error || "unknown"})` };
     const here = spots.filter((x) => x.place === place);
-    if (s.left?.some(({ path }) => stage || here.some((x) => x.path === path || x.path.startsWith(path + "/"))))
-      return { ok: false, error: "The snapshot left out files in " + place };
-    const held = await entriesAt(place, s.at, here.map((x) => x.path));
+    const held = await holdsAsTheyStand(place, s, here, !!stage);
     if (!held.ok) return { ok: false, error: held.error };
-    for (const spot of here) {
-      const original = /** @type {Spot} */ (spot);
-      if ((original.after != null) !== held.entries.has(spot.path) || !same(spot.expected, held.entries.get(spot.path)))
-        return { ok: false, error: spot.path + " changed after the preview. Nothing moved." };
-    }
+    const moved = held.off || here.find((x) => !same(x.expected, held.entries.get(x.path)));
+    if (moved) return { ok: false, error: moved.path + " changed after the preview. Nothing moved." };
     pre.set(place, s.at);
   }
   const r = await putAs(spots, pre, stage, current);
@@ -416,6 +433,9 @@ export async function putForward(spots, places, stage, current) {
     for (const place of new Set(spots.map((s) => s.place))) {
       const s = await snapshotTree(place, { name: "undo-look", message: "Filament: the files as an Undo of a rewind finds them", keep: false });
       if (!s.ok || !s.at) return { ok: /** @type {const} */ (false), error: `Nothing moved: the folder ${place} could not be snapshotted first (${s.error || "unknown"})` };
+      const held = await holdsAsTheyStand(place, s, spots.filter((x) => x.place === place), false);
+      if (!held.ok) return { ok: /** @type {const} */ (false), error: held.error };
+      if (held.off) return { ok: /** @type {const} */ (false), error: `${held.off.path} is not in the folder's snapshot as it stands, so a write that failed could not put it back. Nothing moved.` };
       undo.set(place, s.at);
     }
   }

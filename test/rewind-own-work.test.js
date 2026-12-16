@@ -391,6 +391,39 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "changed\n"]);
   });
 
+  // (fails before: yes — the review of group A, A9: Undo's snapshot from before its writes was never asked whether it held
+  // its files as they stood, so one it left out read as none, and the roll-back of a failed Undo removed it)
+  test("an Undo whose snapshot leaves out a file it would write moves nothing, and a write that would fail removes none", async () => {
+    const root = repo({ "a.txt": "original\n", "b.txt": "original\n" });
+    const [a, b] = [join(root, "a.txt"), join(root, "b.txt")];
+    const { id, tree } = chatTurn(root, "undo-left-out");
+    await tree.begin();
+    writeFileSync(a, "changed\n");
+    writeFileSync(b, "changed\n");
+    await tree.take(1, { own: [a, b] });
+    const back = await putBack(await planOf(id), { name: `${id}/rewind-left-out` });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    git(root, ["rm", "-q", "--cached", "a.txt"]);
+    writeFileSync(join(root, ".gitignore"), "a.txt\n");
+    const write = fs.writeFileSync;
+    /** @type {any} */ (fs).writeFileSync = (/** @type {any[]} */ ...args) => {
+      if (String(args[0]) === b) throw Object.assign(new Error("the file is busy"), { code: "EBUSY" });
+      return /** @type {any} */ (write)(...args);
+    };
+    syncBuiltinESMExports();
+    /** @type {any} */
+    let failed;
+    try {
+      failed = await putForward(back.spots, back.places);
+    } finally {
+      /** @type {any} */ (fs).writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual([readdirSync(root).includes("a.txt") && readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["original\n", "original\n"]);
+    assert.equal(failed.ok, false);
+    assert.match(failed.error, /^a\.txt is not in the folder's snapshot as it stands, .* Nothing moved\.$/);
+  });
+
   // (fails before: yes — finding 11: each place's snapshot from before a rewind went under one name, and worktrees of
   // one repository share their refs, so the first one's was no longer kept)
   test("a rewind across two worktrees of one repository keeps each one's snapshot from before under a ref of its own", async () => {
