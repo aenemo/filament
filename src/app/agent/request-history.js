@@ -778,6 +778,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         if (row.event === "unexplained") row.changed = unknown ?? "messages." + pending.sentIndex(row.from);
         row.changed ??= ["archive gap", "archive restored", "media", "cleared", "rounds"].includes(row.event)
           ? "messages." + pending.sentIndex(row.from) : pending.changes.find(c => c.event === row.event)?.at;
+        // A simultaneous model switch owns the wire comparison, even when a prefix change retired the reasoning.
+        if (row.event === prefixEvent) row.changed ??= pending.changes.find(c => c.event === "destination" && /^(tools|system|messages|input)\./.test(c.at))?.at;
         if (row.event === "fork" || (row.event === "history missing" && row.removed)) row.changed ??= "messages." + pending.sentIndex(row.from);
       }
       foldedFrom = Infinity;

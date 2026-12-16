@@ -465,6 +465,32 @@ for (const restart of [false, true]) test("a question answered on another model 
   assert.ok(pin.omitted?.length >= 2, "the question's own reasoning was retired too");
 }));
 
+for (const event of ["remote access", "update", "compaction"])
+test("a model switch keeps the first changed address for " + event, () => wireChat({
+  strict: true, answer: (body, n) => signed(body, n === 1 || n === 3 ? use("read" + n) : text()),
+}, async chat => {
+  await chat.send("first");
+  await chat.send("second");
+  const { loopPrefix } = chat.archive.getChain(chat.id).meta;
+  if (event === "compaction") {
+    chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: "Earlier work", kind: "manual", method: "summary", window: "harness" });
+  } else {
+    const change = event === "update" ? { build: "older" } : { remoteAccess: "fenced" };
+    chat.archive.mergeMeta(chat.id, { loopPrefix: { ...loopPrefix, ...change } });
+  }
+  const sent = await chat.send("on another model", {
+    settingsPatch: { model: { name: "brain-other" }, loop: { tools: { bash: false } } }, sendAsIs: true,
+  });
+  assert.equal(sent.model, "brain-other");
+  assert.deepEqual(thoughts(sent), []);
+  const check = ticks(chat).at(-1).promptChecks[0];
+  const first = check.changes.find(c => c.at.startsWith("tools."));
+  assert.ok(first);
+  const rows = rewrites(chat);
+  assert.deepEqual(rows.map(r => [r.event, r.changed]), [[event, first.at]]);
+  assert.ok(rows[0].removed > 0);
+}));
+
 test("a compaction while a question waits retires reasoning from the reply that asked", () => wireChat({
   strict: true,
   answer: (b, n) => signed(b, n === 1 ? use("read") : n === 3 ? use("ask", "ask", { question: "Which approach?" }) : text()),
