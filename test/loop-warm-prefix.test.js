@@ -412,12 +412,49 @@ test("a global briefing switch leaves the warm system alone, even across a later
   });
 });
 
-for (const [name, model] of [["reply limit", { maxTokens: 8000 }], ["effort", { effort: "low" }]]) {
+test("clearing a window chosen at the next step restores the standard window once", async () => {
+  let change = async () => {};
+  await wireChat({
+    strict: true,
+    configure(cfg) { cfg.upstreams[0].pricing["brain-model"].windows = [100_000, 200_000]; },
+    async answer(body, n) {
+      if (n === 2) {
+        await change();
+        return signed(body, use("step"));
+      }
+      return signed(body, text());
+    },
+  }, async chat => {
+    change = async () => {
+      const patch = { model: { window: 100_000 } };
+      assert.equal((await chat.app.api(chat.api + "/settings", { method: "PATCH", body: { patch } })).status, 200);
+      const pending = (await (await chat.app.api(chat.api + "/switch")).json()).switch.pending;
+      assert.deepEqual(pending.changed, ["window"]);
+      assert.equal((await chat.app.api(chat.api + "/switch", { method: "POST", body: { when: "step", id: pending.id } })).status, 200);
+    };
+    const window = body => JSON.stringify(body.system).match(/context window ([\d,]+) tokens/)?.[1];
+    assert.equal(window(await chat.send("first")), "200,000");
+    assert.equal(window(await chat.send("second")), "100,000");
+    assert.equal(window(chat.rounds[1]), "200,000");
+    assert.equal(chat.archive.getChain(chat.id).meta.loopPrefix.choice.window, 100_000);
+    await chat.restart();
+    const unset = await chat.app.api(chat.api + "/settings", { method: "PATCH", body: { unset: ["model.window"] } });
+    assert.equal(unset.status, 200);
+    assert.equal(window(await chat.send("third", { sendAsIs: true })), "200,000");
+    assert.equal(window(await chat.send("fourth")), "200,000");
+    assert.deepEqual(chat.app.app.usage.records.flatMap(r => (r.promptRewrites || []).map(w => w.event)), ["settings"]);
+  });
+});
+
+for (const [name, model] of [["reply limit", { maxTokens: 8000 }], ["effort", { effort: "low" }], ["standard window", { window: 200_000 }]]) {
   test("a global briefing change and a " + name + " edit before the same request keep its prefix", async () => {
     let briefing = true;
     await wireChat({
       strict: true,
-      configure: cfg => { cfg.sessions = { ...cfg.sessions, defaults: { memory: { briefing } } }; },
+      configure: cfg => {
+        cfg.sessions = { ...cfg.sessions, defaults: { memory: { briefing } } };
+        cfg.upstreams[0].pricing["brain-model"].windows = [100_000, 200_000];
+      },
       answer: (body, n) => signed(body, n === 1 ? use("initial") : text()),
     }, async chat => {
       const before = await chat.send("start");

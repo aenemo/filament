@@ -1,5 +1,6 @@
 // @ts-check
 import { isDeepStrictEqual } from "node:util";
+import { sessionWindowFor } from "../../core/model-families.js";
 import { sha256 } from "../../core/hash.js";
 import { flatten, KNOBS, LOOP_TOOL_NAMES, resolveChainSettings } from "../session-settings.js";
 
@@ -35,7 +36,14 @@ export function writePromptSettings(archive, cfg, id, layer, fork = false) {
   if (!touched.length) return write();
   const before = resolveChainSettings(archive, cfg, id);
   const parallel = metaParallel?.head === pin.head && metaParallel?.on === true;
-  const value = (flat, path) => digest(path === "subagents.parallelize" ? parallelSetting(flat[path], cfg, parallel) : flat[path] ?? null);
+  const value = (flat, path) => {
+    if (path === "subagents.parallelize") return digest(parallelSetting(flat[path], cfg, parallel));
+    if (path === "model.window") {
+      const model = String(flat["model.name"] || archive.chainHead(id)?.model || "").replace(/^agent\//, "");
+      return digest(sessionWindowFor(cfg, model, flat[path]).tokens);
+    }
+    return digest(flat[path] ?? null);
+  };
   return archive.transaction(() => {
     if (!write()) return false;
     const after = resolveChainSettings(archive, cfg, id);

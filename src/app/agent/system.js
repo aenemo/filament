@@ -64,5 +64,5 @@ ${hooksSaid}`] : [];
   const request = requestSystem?.trim() ? requestSystem + (standing ? "\n\n" : "") : "";
   const text = request + standing;
   const withoutMcp = mcp.length ? request + standingOf(promptOf([])) : text;
-  return { skillSet, instr, overlay, parallel, trailer, prompt, environment: env, request, standing, text, withoutMcp };
+  return { skillSet, instr, overlay, parallel, window, trailer, prompt, environment: env, request, standing, text, withoutMcp };
 }
