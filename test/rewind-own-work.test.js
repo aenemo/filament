@@ -52,6 +52,15 @@ describe("Undo takes back the chat's own work", () => {
     const { turnId } = a.beginTurn(chain.id, { requestId: `${key}-1`, model: "m", upstream: "u", userMessage: { role: "user", content: "go" } });
     return { id: String(chain.id), tree: createTurnTree({ root, memory: memory(), chainId: chain.id, turnId, turnNo: 1, ...o }) };
   };
+  /**
+   * The turn that answers a chat's pause, a turn of its own, its tree going on from the pause as the archive keeps it.
+   * @param {string} root @param {string} id
+   */
+  const answerTurn = (root, id) => {
+    const a = memory().archive;
+    const { turnId, n } = a.beginTurn(id, { requestId: `${id}-answer`, model: "m", upstream: "u", userMessage: { role: "user", content: "yes" } });
+    return createTurnTree({ root, memory: memory(), chainId: id, turnId, turnNo: n, perRound: true, from: a.getChain(id).meta.paused.treeFrom });
+  };
   /** A rewind of the chat's turn 1, planned as the session plans one. @param {string} id */
   const planOf = (id) => {
     const rounds = roundsFrom(memory().roundsOf(id).rounds, 1);
@@ -178,6 +187,25 @@ describe("Undo takes back the chat's own work", () => {
     writeFileSync(a, "mine\n");
     await mine.tree.take(1, { own: [a] });
     assert.deepEqual(lists(await planOf(mine.id)), { files: ["a.txt"], left: [], cannot: [] });
+  });
+
+  // (fails before: yes — the review of group A, A6: a pause parked where each place stood and not since when, so the round
+  // its answer took began at the answer's turn, after another chat had written there meanwhile)
+  test("a round a pause cut in two begins at its own before, read back from the archive: a write meanwhile is kept", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const a = join(root, "a.txt");
+    const paused = chatTurn(root, "paused-round", { perRound: true });
+    await paused.tree.before(1, { paths: [a] });
+    writeFileSync(a, "mine\n");
+    memory().archive.mergeMeta(paused.id, { paused: { treeFrom: paused.tree.next() } });
+    await tick();
+    const other = chatTurn(repo({ "b.txt": "b\n" }), "wrote-while-paused");
+    await other.tree.before(1, { paths: [a] });
+    writeFileSync(a, "mine\ntheirs\n");
+    await other.tree.take(1, { own: [a] });
+    await tick();
+    await answerTurn(root, paused.id).take(1, { own: [a] });
+    assert.deepEqual(lists(await planOf(paused.id)), { files: [], left: ["a.txt"], cannot: [] });
   });
 
   // (fails before: yes — the review of group A, A4: a round's credit asked whether another chat wrote since its turn's

@@ -161,7 +161,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * @property {import("../second-look.js").LookRef} [look]  its second look: the Reviewer's run, or why there is none
  * @property {import("../../services/memory/outcomes.js").Spent | null} [spent]  what the turn spent before it paused
  *   (M7-D48): its resume's outcome adds it in
- * @property {Record<string, string> | null} [treeFrom]  where each place the turn snapshotted stood when it paused, by
+ * @property {import("../turn-tree.js").Parked | null} [treeFrom]  where each place the turn snapshotted stood when it paused, by
  *   place — as it began, or its newest snapshot: the resumed turn's changes start there (turn-tree.js)
  * @property {import("../turn-tree.js").Waiting | null} [treeWaiting]  what its failed snapshots left to name when it
  *   paused: the resumed turn's next snapshot of each such place names it

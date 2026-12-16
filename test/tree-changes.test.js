@@ -733,15 +733,30 @@ describe("a turn's record: each agent's own files, per place", { skip: !hasGit &
     writeFileSync(join(dir, "wip.txt"), "not committed yet\n");
     const paused = createTurnTree({ memory: mem, chainId: "c7", turnId: 1, turnNo: 1, root: dir });
     await paused.begin();
-    const start = paused.next()[place];
+    const { at: start, taken } = paused.next()[place];
     assert.match(String(start), /^[0-9a-f]{40}$/);
     assert.equal(run(dir, ["rev-parse", `${start}^`]), run(dir, ["rev-parse", "HEAD"]), "the work not committed yet, on top of HEAD");
     assert.equal(run(dir, ["for-each-ref", "--points-at", String(start)]), "", "no ref names it");
     const answers = createTurnTree({ memory: mem, chainId: "c7", turnId: 2, turnNo: 2, root: dir, from: paused.next() });
     writeFileSync(join(dir, "d.txt"), "d\n");
     await answers.take(1, { own: [join(dir, "d.txt")] });
-    assert.deepEqual(mem.rows.map((r) => [r.before, r.base]), [[start, "last"]]);
+    assert.deepEqual(mem.rows.map((r) => [r.before, r.base, r.since]), [[start, "last", taken]], "its window from when the paused turn took it");
     assert.deepEqual(named((await ownChangesOf(mem.of(2))).files), [["", "d.txt", "added", 1, 0, false]]);
+  });
+
+  // (fails before: no — the review of group A, A6: a pause parked before its places carried their time is read as it
+  // was, each place's commit and no window of its own, which the archive reads from the answer's turn's start)
+  test("a pause parked as each place's commit alone: the answer goes on from that commit, with no window of its own", async () => {
+    const dir = repo("filament-b2-bare-");
+    const place = top(dir);
+    const mem = chainRecord();
+    const paused = createTurnTree({ memory: mem, chainId: "c8", turnId: 1, turnNo: 1, root: dir });
+    await paused.begin();
+    const { at } = paused.next()[place];
+    const answers = createTurnTree({ memory: mem, chainId: "c8", turnId: 2, turnNo: 2, root: dir, from: { [place]: at } });
+    writeFileSync(join(dir, "d.txt"), "d\n");
+    await answers.take(1, { own: [join(dir, "d.txt")] });
+    assert.deepEqual(mem.rows.map((r) => [r.before, r.base, "since" in r]), [[at, "last", false]]);
   });
 });
 
