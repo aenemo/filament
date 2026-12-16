@@ -52,6 +52,7 @@ import { cleanName } from "../../services/machine.js";
 import { THREAD_LIMITS } from "../../core/threads.js";
 import { folderKeyOf, inFolder } from "../../services/copies.js";
 import { AGENTS_PAGE } from "../../core/folded-cards.js";
+import { heldRuns, stopRuns } from "../../app/sessions/turn-stop.js";
 
 /** The area's one way to answer: the body with every MCP server's credentials masked. @type {typeof send} */
 const sendJson = (res, status, obj, extra) => send(res, status, maskAnswer(obj), extra);
@@ -407,8 +408,6 @@ export function sessionRoutes(a) {
     // …and it waits on its threads no more: the line after its last turn goes, and its work stretch ends unless
     // something else keeps it (sessions/service.js `threadsWaited`, `stretchWeigh`).
     waitsMoved(chain.id);
-    /** The stop for one run, forced when asked. → whether the run took it. @param {string} runId */
-    const stopRun = (runId) => (force ? runs?.force?.(runId, { from }) : runs?.steer?.(runId, { kind: "stop", text: "", from }))?.ok === true;
     const took = force ? "forced" : "steered";
     const holder = sessionTurns.holder(chain.key);
     // No turn holds it yet: a send whose room Filament makes in a card's place (sessions/service.js `stopSendRoom`)
@@ -417,15 +416,11 @@ export function sessionRoutes(a) {
     // A loop running under the turn's request gets the stop steer: its stop signal cuts what is running (the model
     // call, a command, a foreground sub-agent) and the loop ends the turn `stopped`, in its words, with its work
     // archived. A turn whose request id is not out yet (one not streamed writes its head at its end) is found by its
-    // run: the session's running turns that are the harness's own requests (`api: "session"` on their record) — an
-    // outside client's coding-agent turn still running in the session is its client's. The session's cancel is only
-    // for a turn with no loop under it yet (still composing): cancelling a loop too would make its hang-up check win
-    // and end the turn "aborted", unarchived (BUG-06). `steer` answers `{ ok: false }` when no loop runs under the id;
-    // it never throws. No text: the note must not quote words the developer never typed.
-    const ids = holder.requestId
-      ? [holder.requestId]
-      : (runs?.runningIn?.(chain.id) || []).filter((/** @type {any} */ m) => usage?.byId?.get(m.id)?.api === "session").map((/** @type {any} */ m) => m.id);
-    const reached = ids.filter((runId) => stopRun(runId));
+    // run (sessions/turn-stop.js `heldRuns`). The session's cancel is only for a turn with no loop under it yet (still
+    // composing): cancelling a loop too would make its hang-up check win and end the turn "aborted", unarchived
+    // (BUG-06). `steer` answers `{ ok: false }` when no loop runs under the id; it never throws. No text: the note must
+    // not quote words the developer never typed.
+    const reached = stopRuns(heldRuns(chain.id, holder.requestId, { runs, usage }), runs, { force, from });
     const steered = reached.length > 0;
     const cancelled = steered ? false : native().cancelTurn(chain.id);
     return { holder, stopped: steered ? took : cancelled ? "cancelled" : null, runs: steered && !holder.requestId ? reached : null };

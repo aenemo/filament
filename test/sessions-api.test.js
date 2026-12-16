@@ -1274,6 +1274,31 @@ describe("native sessions: the service", () => {
     await running;
   });
 
+  // The session's stop is the page's Stop (sessions/turn-stop.js): the loop at work under the turn takes the stop steer
+  // and ends it stopped, its work kept; a coding agent's turn is cancelled as its own, and so is one with no run yet.
+  test("the session's stop steers the loop at work under its turn; a coding agent's turn, or one no run is under, is cancelled", async () => {
+    for (const kind of ["agent-turn", "coding-agent", null]) {
+      const gate = deferred();
+      const pipe = fakePipeline({ gate });
+      /** @type {any[]} */
+      const steered = [];
+      const runs = {
+        runningIn: () => (kind ? [{ id: "run1" }] : []),
+        getRun: () => (kind ? { kind } : null),
+        steer: (/** @type {string} */ runId, /** @type {any} */ o) => (steered.push([runId, o.kind]), { ok: true }),
+      };
+      const s = createSessions({ ...deps(pipe), runs, records: { detail: () => null, byId: new Map([["run1", { api: "session" }]]) } });
+      const { id } = s.create({ cwd: folder, model: "agent/m" });
+      const running = s.turn(id, { content: "go" }, fakeReq(), new FakeRes());
+      await until(() => pipe.calls.length === 1, "the turn to reach the pipeline");
+      const { signal } = pipe.calls[0].pre;
+      assert.equal(s.cancelTurn(id), true);
+      assert.deepEqual([steered, signal.aborted], kind === "agent-turn" ? [[["run1", "stop"]], false] : [[], true], String(kind));
+      gate.resolve();
+      await running;
+    }
+  });
+
   test("plain never clears: every result stays whole under the line, and at the line the history compacts once", async () => {
     const big = fakePipeline({ resultText: (n) => `file ${n}: ${"z".repeat(3000)}`, finalText: (n) => `Turn ${n} done.` });
     /** @type {any[]} */

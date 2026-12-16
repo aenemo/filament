@@ -83,6 +83,79 @@ test("cancelling a retyped message after acceptance keeps the earlier work", asy
   });
 });
 
+// A turn ended from outside while a reply it asked for streams: that request was accepted, and the provider's cache
+// holds what it sent. Traffic's cancel row and a flow's stop end the turn as a hang-up does; the page's Stop steers.
+const doors = {
+  "the cancel row": async chat => {
+    const id = chat.app.app.usage.records.filter(r => r.api === "session").at(-1).id;
+    assert.equal((await chat.app.api("/api/requests/" + encodeURIComponent(id) + "/cancel", { method: "POST", body: {} })).status, 200);
+  },
+  "a flow's stop": async chat => assert.equal(chat.app.app.sessions.cancelTurn(chat.id), true),
+  "the page's Stop": async chat => assert.equal((await chat.app.api(chat.api + "/stop", { method: "POST", body: {} })).status, 200),
+};
+for (const [door, end] of Object.entries(doors)) for (const variant of ["turn round 1", "turn round 2", "retyped", "answer"])
+test(door + " ends a " + variant + " after its request was accepted: the next turn sends what went out", async () => {
+  const { feed, letGo } = upstreamControls();
+  const partial = () => feed([...textOpen(), textDelta("Partial reply")]);
+  await wireChat({
+    strict: true,
+    answer(body, n) {
+      if (variant === "retyped") return n === 3 ? signed(body, use("again")) : n === 4 ? partial() : afterFailure(body, n);
+      if (variant === "answer") return n === 1 ? signed(body, use("q", "ask", { question: "Go on?" })) : n === 2 ? partial() : signed(body, text("Done " + n));
+      if (variant === "turn round 2" && n === 2) return signed(body, use("again"));
+      return n === (variant === "turn round 1" ? 2 : 3) ? partial() : signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    if (variant === "retyped") await failOnce(chat);
+    else await chat.send(variant === "answer" ? "ask me" : "first");
+    if (variant === "answer") assert.equal(chat.archive.getChain(chat.id).meta.paused?.kind, "ask");
+    try {
+      const content = variant === "retyped" ? "read again" : variant === "answer" ? "yes" : "read a.txt";
+      const response = await chat.app.api(chat.api + "/turns", { method: "POST", body: { content, stream: true } });
+      assert.equal(response.status, 200);
+      const reading = readEvents(response);
+      await until(() => reading.ended || reading.events.some(e => e.data?.delta?.text?.includes("Partial reply")), "the partial reply");
+      assert.equal(reading.ended, false);
+      await end(chat);
+      await until(() => reading.ended, "ended");
+    } finally { letGo(); }
+    // The person sees one end for every door: the turn stopped, as the page's Stop ends it.
+    const root = chat.app.app.usage.records.filter(r => r.api === "session").at(-1).id;
+    await until(() => chat.app.app.runs.getRun(root)?.status === "stopped", "the turn's run ended stopped");
+    await chat.send("continue");
+  });
+});
+
+// Still composing, the turn has sent nothing: no run is under it, each door cancels it, and nothing went out to keep.
+for (const [door, end] of Object.entries(doors))
+test(door + " ends a turn still composing: nothing of it went out, and the next turn sends what went out before", () => wireChat({
+  strict: true,
+}, async chat => {
+  await chat.send("first");
+  const memory = chat.app.app.memory;
+  const prepare = memory.prepare;
+  /** @type {() => void} */
+  let release = () => {};
+  const held = new Promise(entered => {
+    const go = new Promise(r => { release = () => r(undefined); });
+    memory.prepare = async (/** @type {any} */ at, /** @type {any} */ o) => {
+      memory.prepare = prepare;
+      entered(undefined);
+      await go;
+      return prepare.call(memory, at, o);
+    };
+  });
+  const before = chat.rounds.length;
+  const sent = chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "read a.txt", stream: false } });
+  try {
+    await held;
+    await end(chat);
+  } finally { release(); }
+  await sent;
+  assert.equal(chat.rounds.length, before, "no request of the turn went out");
+  await chat.send("continue");
+}));
+
 test("a retyped message keeps its own opening outside archived work", () => wireChat({
   strict: true, answer: afterFailure,
 }, async chat => {

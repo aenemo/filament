@@ -99,6 +99,7 @@ import { DRIVE_MS, afterTurn, driveOf, goalRoundLine, goalRoundOf, haltLine, wor
 import { TURN_BY, byOfTurn, turnBy } from "../../core/turn-by.js";
 import { cardWaitMs, unansweredLine, unansweredWhy } from "../../core/card-wait.js";
 import { createStretches, goesOn } from "./stretch.js";
+import { heldRuns, stopRuns } from "./turn-stop.js";
 import { isSyncMessage } from "../../core/space.js";
 import { isRecordBlock, isTeamResult, recordBlock } from "../../core/chat-records.js";
 import { THREAD_LINK, briefBlock, briefFrom, briefWords, isThreadBrief, leadKeyOf } from "../../core/threads.js";
@@ -600,7 +601,7 @@ export function settingsChangeOfLine(line) {
  *     forkCall: (chainId: string, instruction: string, o?: any) => Promise<any>, cacheOf: (chainId: string) => any,
  *     runningWriters?: (chainId: string) => { id: string, name: string, tag: string }[],
  *     atWork?: () => string[] } | null,
- *   records?: { detail: (id: string) => any, on?: (ev: "event", fn: (e: any) => void) => any,
+ *   records?: { detail: (id: string) => any, byId?: Map<string, any>, on?: (ev: "event", fn: (e: any) => void) => any,
  *     speedOf?: (model: string) => { ttftMs: number, tps: number, calls: number } | null,
  *     callTimeOf?: (model: string, kind: "compact") => { ms: number, calls: number } | null } | null,
  *   publish?: ((chainId: string, event: any) => void) | null,
@@ -5979,15 +5980,17 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   }
 
   /**
-   * Cancel the harness's own running turn (the Stop, D16's harness branch): composing, waiting for the model's first
-   * byte or streaming. The turn's request is cancelled as `/requests/:id/cancel` would — but it needs no request id,
-   * which only exists once the reply's head is written. → whether a turn was running.
+   * Stop the harness's own running turn (the Stop, D16's harness branch; a flow's stop of a box's chat): composing,
+   * waiting for the model's first byte or streaming. The loop at work under it ends it stopped, as the page's Stop does
+   * (sessions/turn-stop.js); a turn still composing, or a coding agent's, whose cancel is its own, is cancelled. It needs
+   * no request id, which only exists once the reply's head is written. → whether a turn was running.
    * @param {string} id
    */
   function cancelTurn(id) {
-    const live = liveTurns.get(chainOf(id).id);
+    const chainId = chainOf(id).id;
+    const live = liveTurns.get(chainId);
     if (!live) return false;
-    live.cancel.abort();
+    if (!stopRuns(heldRuns(chainId, live.requestId, { runs, usage: records }), runs, { loops: true }).length) live.cancel.abort();
     return true;
   }
 
