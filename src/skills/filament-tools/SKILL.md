@@ -74,7 +74,9 @@ folder from its last commit), unless it may only read, its folder is named, or n
   refused, a yes included: name the place it leads to, which asks. Deleting the link itself takes only the link.
   A file change inside a repository's `.git` asks even in Edit automatically, and is never remembered; Full access
   runs it, as it runs everything.
-- Commands that only read run unasked in every mode; a `$` variable makes one ask.
+- Commands that only read run unasked in every mode. In a Git project, try `git log -5 --oneline`,
+  `git diff --stat` or `git show HEAD` from its root. Windows PowerShell accepts these too with literal
+  arguments and a verified `git.exe` on PATH. A `$` variable makes a command ask.
 - A key the agent needs (a provider's, a coding agent's sign-in, a Space app's secret): `secret` puts up a card where
   the person types it; it goes where it belongs and no model, chat or log sees it, the agent reading only whether it
   is kept and works. One card a chat; a coding agent may not ask for its own sign-in. Switch: **Ask for secrets**

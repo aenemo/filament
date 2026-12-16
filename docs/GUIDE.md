@@ -6336,10 +6336,11 @@ but its screenshots are files in the temp folder, outside the project, which the
   time), `nproc`, `whoami`, `id -un`; never `hostname <name>` or `date <time>`, which set them, nor
   `arch -arm64 <program>`, which runs one), and
   git's reading forms (`git status`, `log`, `diff`, `show`, `rev-parse`, `branch --list`) with the options that only
-  read, run in the project's folder itself when it holds its own `.git`. A PowerShell script that only reads runs
-  without asking too — `Get-Content`, `Get-ChildItem`, `Select-String` and the cmdlets that shape what a pipeline
-  carries, on the project's files — whether it is the `powershell` tool's, Claude Code's PowerShell tool's, or the one
-  Codex hands PowerShell on Windows; one that uses a variable, a script block or a program asks. A command whose call
+  read, run in the project's folder itself when it holds its own `.git`. On Windows the same Git commands work
+  from PowerShell when Filament can verify `git.exe` on PATH and every argument is literal. Try `git diff --stat`
+  or `git log -5 --oneline`. PowerShell can also read files and shape a pipeline with `Get-Content`, `Get-ChildItem`,
+  `Select-String` and related cmdlets. This works with Filament, Claude Code and Codex. Variables, script blocks
+  and other programs still ask. A command whose call
   names the folder it runs in (Codex's PowerShell, Antigravity's commands) is read in that folder, and asks where that
   folder is outside the project or reached through a link. When Filament cannot
   tell that a command only reads, the question about it (under *read-only*, the refusal) says why: it writes a file,

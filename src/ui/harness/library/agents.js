@@ -1209,7 +1209,7 @@ export function renderLibraryAgents(body, cb = {}, io = {}) {
       parallelIn.disabled = isMeta && may === "read";
       parallelIn.title = parallelIn.disabled ? "A read-only orchestrator runs no file-editing workers" : "";
       access.replaceChildren(may === "read"
-        ? "Inspects files and runs safe read commands. It can run an assigned task check in a separate copy if the chat permits it. Shared dependency folders can change."
+        ? "Reads files. With Shell on, it can inspect Git history and diffs. It can run an assigned task check in a separate copy if the chat permits it. Shared dependency folders can change."
         : may === "copy"
           ? "Use this for tests and builds. The agent can write in a disposable copy under the chat’s permissions. Only its report comes back."
           : "The agent can return changes for you to apply. Without a Git commit, it may edit the chat’s folder directly.");

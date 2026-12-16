@@ -517,6 +517,7 @@ describe("Library › Agents", () => {
     type(field(ed, "Good for"), "Puts strings into German");
     assert.equal(textOf(one(ed, "tset-why")), "", "no paragraph is asked for");
     const holds = every(ed, "tset-hint").find((x) => textOf(x) === COPY_HOLDS);
+    assert.match(textOf(one(ed, "aset-access")), /Git history and diffs/);
     assert.match(textOf(one(ed, "aset-access")), /assigned task check in a separate copy/);
     assert.match(textOf(one(ed, "aset-access")), /Shared dependency folders can change/);
     assert.match(textOf(holds), /Writes to shared node_modules and virtual environments affect your project/);

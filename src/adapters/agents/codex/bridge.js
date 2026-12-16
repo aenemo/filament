@@ -402,10 +402,10 @@ const switchPolicy = (mode) => ({ approvalPolicy: "untrusted", sandbox: mode ===
 /**
  * Said to Codex as a thread opens under a switch that only reads, on Windows. Codex reads through its shell, which is
  * PowerShell there; Filament judges each script before it runs (adapters/tools/read-only-powershell.js: cmdlets that
- * read, no program), and Codex tells its model only that a refused one was rejected — never why, nor what would run.
+ * read and literal Git reads), and Codex tells its model only that a refused one was rejected — never why, nor what would run.
  */
 export const READS_ON_WINDOWS =
-  "This session only reads, and Filament judges each command before it runs. PowerShell's own reading commands run: Get-Content, Get-ChildItem, Select-String, Select-Object, Measure-Object, Sort-Object, Get-Item, Test-Path, Resolve-Path, Get-Location, on paths inside the working folder. A program (rg, git, node, python) is refused here, and so is anything that writes; a refusal reaches you as rejected by the user, though nobody was asked. So search with Select-String and read with Get-Content.";
+  "This session only reads, and Filament judges each command before it runs. In PowerShell use Get-Content, Get-ChildItem, Select-String, Select-Object, Measure-Object, Sort-Object, Get-Item, Test-Path, Resolve-Path and Get-Location on paths inside the working folder. In the repository root, try git status, git diff --stat or git log -5 --oneline with literal arguments. Other programs (rg, node, python) and writes are refused. A refusal reaches you as rejected by the user even when nobody was asked.";
 
 /** A sandbox mode as the policy object a turn takes, and as a thread reports it. @param {string} mode */
 const sandboxPolicy = (mode) =>

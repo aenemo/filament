@@ -628,7 +628,6 @@ describe("readOnlyCommand (HarnessV3-Launch LD-D11)", () => {
   // (fails before: yes — the walk up from a PATH folder that is not there passed a link to nothing as a folder not made
   // yet, and judged it by the folder above it, outside: a PATH folder linked to one not made yet inside passed)
   test("a PATH folder that is a link to a folder not made yet inside the working folder counts as one the agent could write to", () => {
-    // In a folder of its own: rmSync leaves a link to nothing standing on Windows.
     const box = mkdtempSync(join(tmpdir(), "filament-roc-later-"));
     try {
       const later = join(box, "later");
@@ -836,6 +835,12 @@ describe("readOnlyCommand (HarnessV3-Launch LD-D11)", () => {
       mkdirSync(join(repo, "src"));
       writeFileSync(join(repo, "src", "x.js"), "x\n");
       at = { root: repo };
+    });
+    // (fails before: yes — a read could inherit another repository or run an external diff)
+    test("Git reads refuse repository, executable and trace overrides", () => {
+      for (const key of ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_EXTERNAL_DIFF", "GIT_TRACE2_EVENT", "GIT_DIR", "GIT_WORK_TREE"])
+        no("git diff", /environment/, { ...at, env: { ...ENV, [key]: "other" } });
+      yes("git status", { ...at, env: { ...ENV, GIT_CONFIG_NOSYSTEM: "1" } });
     });
 
     // (fails before: yes — git asked in every form, and read-only mode refused it)

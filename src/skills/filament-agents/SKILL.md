@@ -93,7 +93,8 @@ tool's `builder` and `reviewer`. Two orchestrators ship beside them: **Orchestra
    puts the whole skill in the loop's system prompt or the coding agent's instructions. **On demand** gives its
    name and purpose until loaded, or the full text without a skill tool. Missing skills are omitted on launch and
    stay marked *Not in your Library now* until **Take out**. Remote agents need Full control to get skills.
-5. **May do** starts at **Read only: it changes nothing**. Reviewer can use `run_check` for its assigned task in a
+5. **May do** starts at **Read only: it changes nothing**. With Shell on, it can check Git history
+   and diffs from the project root, including from Windows PowerShell. Reviewer can use `run_check` for its assigned task in a
    copy if the chat permits. For other tests and builds choose **Runs in its own copy, nothing kept**
    (`filament library agents edit reviewer --may copy`). Git must be installed. Without a commit the temporary
    copy skips ignored files, links and known secrets. Check the reported omissions. Writes to shared node_modules

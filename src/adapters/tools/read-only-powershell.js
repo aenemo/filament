@@ -8,8 +8,7 @@
 //   backtick, no parenthesis, brace or comma, no `@` or `#` starting a word, no lone `&`, no quote inside a word, and
 //   no typographic quote or dash, which PowerShell reads as the plain one.
 // - The commands: a table of cmdlets that read files, list folders or shape what a pipeline carries, by their whole
-//   names and — on Windows, where PowerShell's aliases come before any program — their built-in aliases. No program:
-//   how PowerShell hands a program its arguments is another language again.
+//   names and built-in Windows aliases. On Windows, Git with literal arguments uses the same rules as Git Bash.
 // - The parameters: each cmdlet's own, by their whole names (PowerShell takes any prefix nothing else shares, which
 //   only it can tell), never joined to a value by a colon. None that waits (`-Wait`), reads another stream of a file
 //   or follows links.
@@ -31,7 +30,7 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, delimiter, isAbsolute, join, relative, resolve } from "node:path";
 import { holdsKept, keptFromAgents, keptWords, resolveInside } from "./fs-fence.js";
-import { DEVICE, NOT_READ_BY_THEM, outsideWords, reaches, readsAt, within } from "./read-only-commands.js";
+import { DEVICE, NOT_READ_BY_THEM, outsideWords, readOnlyGit, reaches, readsAt, within } from "./read-only-commands.js";
 
 /** @typedef {import("./read-only-commands.js").Verdict} Verdict */
 /** A word as the cmdlet receives it; `quoted` when it was written in quotes (never a parameter's name). @typedef {{ text: string, quoted: boolean }} Word */
@@ -425,6 +424,46 @@ function command(spec, args, at, first, piped = false) {
 const envOf = (env, name) => Object.keys(env).filter((k) => k.toUpperCase() === name.toUpperCase()).map((k) => String(env[k] ?? "")).filter(Boolean);
 
 /**
+ * Git must resolve to an executable outside the project, with no script or alias on the path in front of it.
+ * @param {Record<string, string | undefined>} env @param {Place} at @returns {Verdict}
+ */
+function gitProgram(env, at) {
+  const paths = envOf(env, "PATH");
+  if (paths.length !== 1) return no("Git needs one PATH to check");
+  const extra = envOf(env, "PATHEXT").flatMap((v) => v.toLowerCase().split(";")).filter(Boolean);
+  if ((extra.length && !extra.includes(".exe")) || extra.some((ext) => !/^\.[a-z0-9]+$/.test(ext))) return no("Git's executable extensions are unclear");
+  const suffixes = new Set(["", ".ps1", ".cmd", ".bat", ".com", ...extra, ".exe"]);
+  for (const entry of paths[0].split(delimiter)) {
+    const dir = entry.trim().replace(/^"(.*)"$/, "$1");
+    if (!dir) continue;
+    if (!isAbsolute(dir) || (process.platform === "win32" && !/^[a-z]:[\\/]/i.test(dir)) || /^[\\/]{2}/.test(dir) || reaches(dir, at))
+      return no("the PATH could run Git from the working folder or a share");
+    let found = false;
+    for (const ext of suffixes) {
+      const candidate = join(dir, "git" + ext);
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        if (ext !== ".exe" || reaches(realpathSync(candidate), at)) return no("a program could stand in for git.exe on the PATH");
+        found = true;
+      } catch (/** @type {any} */ e) {
+        if (e?.code !== "ENOENT" && e?.code !== "ENOTDIR") return no("Git's program on the PATH cannot be checked");
+      }
+    }
+    if (found) return YES;
+  }
+  return no("git.exe was not found on the PATH");
+}
+
+/** @param {Word[]} args @param {Place} at @param {Record<string, string | undefined>} env */
+function gitRead(args, at, env) {
+  // Windows PowerShell can split -Sname.txt or -Gkey:value at the punctuation. A quoted word stays whole.
+  if (args.some(({ text, quoted }) => !/^[\p{L}\p{M}\p{N}_ .:=+@%/\\~^-]+$/u.test(text) || /^(?:--%|[\\/~])|\\$/.test(text)
+    || (!quoted && /^-[^-]/.test(text) && !/^-[a-z0-9]+$/i.test(text))))
+    return no("Git needs literal arguments in PowerShell");
+  return readOnlyGit(args.map((w) => ({ ...w, globs: [] })), { ...at, gitBash: true, bsd: false }, env);
+}
+
+/**
  * Why PowerShell could load something the agent wrote before it runs the script, or null: its profile and its modules
  * come from the person's Documents (a OneDrive's too, where Windows keeps them there) and from PSModulePath — a module
  * there can stand in for any cmdlet — and none of those folders may be inside the working folder.
@@ -523,6 +562,7 @@ export function readOnlyPowerShell(script, { root, cwd = null, program = null, e
   if (!("commands" in lexed)) return lexed;
   const { commands, seps } = lexed;
   let read = 0;
+  let git = false;
   for (const [k, words] of commands.entries()) {
     const before = k ? seps[k - 1] : ";";
     if (!words.length) {
@@ -533,6 +573,14 @@ export function readOnlyPowerShell(script, { root, cwd = null, program = null, e
     const [head, ...args] = words;
     if (head.quoted) return no("a string where a command stands: PowerShell reads it as an expression");
     const key = head.text.toLowerCase();
+    if (at.win && (key === "git" || key === "git.exe")) {
+      if (before === "|") return no("Git cannot take pipeline input here");
+      const v = gitRead(args, at, env);
+      if (!v.ok) return v;
+      git = true;
+      read++;
+      continue;
+    }
     const spec = Object.hasOwn(CMDLETS, key) ? CMDLETS[key] : at.win && Object.hasOwn(ALIASES, key) ? CMDLETS[ALIASES[/** @type {keyof typeof ALIASES} */ (key)]] : null;
     if (!spec) return no(`\`${head.text}\` is not one of the PowerShell commands known to only read`);
     const v = command(spec, args, at, before !== "|", seps[k] === "|");
@@ -541,5 +589,6 @@ export function readOnlyPowerShell(script, { root, cwd = null, program = null, e
   }
   if (!read) return no("no command");
   const why = runner(program, env, at) || loads(env, at);
-  return why ? no(why) : YES;
+  if (why) return no(why);
+  return git ? gitProgram(env, at) : YES;
 }

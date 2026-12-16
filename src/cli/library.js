@@ -174,7 +174,9 @@ function cardLines(c, all) {
     `  may: ${c.may}`,
     `  models: ${modelsWords(c)}${problem ? ` — cannot run an agent now: ${problem}` : ""}`,
     `  sees: ${c.sees?.view || "none"}${c.sees?.running ? ", the turn running now" : ""}${c.sees?.changes ? `, the code changes (${c.sees.changes})` : ""}`,
-    `  runs without asking: ${(c.mayRun || []).length ? c.mayRun.join(" · ") : "nothing"}`,
+    ...(c.may === "read"
+      ? [(c.toolsOff || []).includes("shell") ? "  Shell is off." : "  Read-only commands include Git history and diffs. Choose copy for tests and builds."]
+      : [`  runs without asking: ${(c.mayRun || []).length ? c.mayRun.join(" · ") : "nothing"}`]),
     `  goes without: ${(c.toolsOff || []).length ? c.toolsOff.join(", ") : "nothing"}`,
     `  skills: ${skillsWords(c)}`,
     `  your agent may use it: ${use}`,
