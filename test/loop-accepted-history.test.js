@@ -10,6 +10,7 @@ import { modelTurnsOf } from "../src/app/sessions/shapes.js";
 import { newGoal } from "../src/services/memory/goal.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
 import { roundsForkInstruction } from "../src/app/sessions/compactor.js";
+import { houseAuth } from "../src/services/house.js";
 
 function afterFailure(body, n) {
   if (n === 1) return signed(body, use("inspect"));
@@ -1124,10 +1125,15 @@ test("a worker stopped while it thought in round " + round + " takes its follow-
 // The turn's work rewritten to make room for a request its provider never accepted: the turn ends with the rewrite
 // archived, and the request after it sends that work as the archive keeps it.
 const roundsAsk = JSON.stringify(roundsForkInstruction(1).slice(0, 40)).slice(1, -1);
-for (const variant of ["folded", "cleared and folded", "folded, then stopped"])
+const refusedFor = (/** @type {string} */ message) => ({ status: 400, json: { type: "error", error: { type: "invalid_request_error", message } } });
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+for (const variant of ["folded", "folded, unsigned", "cleared and folded", "folded, then stopped", "folded, then cut by a restart", "an image withdrawn", "folded, then declined"])
 test("a turn whose work was " + variant + " for a request never accepted: the next turn sends what the archive keeps", async () => {
   const { hold, letGo } = upstreamControls();
   const held = hold(body => signed(body, text("Too late")));
+  const cut = variant === "folded, then stopped" || variant === "folded, then cut by a restart";
+  // Work with no reasoning in it: the fold alone explains the change.
+  const said = (/** @type {any} */ body, /** @type {any[]} */ ...blocks) => variant === "folded, unsigned" ? reply(blocks, "tool_use") : signed(body, ...blocks);
   let step = 0;
   await wireChat({
     strict: true,
@@ -1135,32 +1141,147 @@ test("a turn whose work was " + variant + " for a request never accepted: the ne
       if (JSON.stringify(body.messages.at(-1)).includes(roundsAsk)) return signed(body, text("<summary>Read the files.</summary>"));
       step++;
       const reads = variant === "cleared and folded" ? 6 : 1;
-      if (step === 1) return signed(body, ...Array.from({ length: reads }, (_, i) => use("r1-" + i)));
-      if (step === 2) return signed(body, use("r2"));
-      if (step === 3) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 250000 tokens > 200000 maximum" } } };
-      if (step === 4 && variant === "folded, then stopped") return held.script(body);
-      if (step === 4) return { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Controlled failure" } } };
+      if (step === 1) return variant === "an image withdrawn" ? signed(body, use("r1", "read", { path: "pic.png" })) : said(body, ...Array.from({ length: reads }, (_, i) => use("r1-" + i)));
+      if (step === 2) return said(body, use("r2"));
+      if (step === 3) return refusedFor(variant === "an image withdrawn" ? "This model does not support image input." : "prompt is too long: 250000 tokens > 200000 maximum");
+      if (step === 4 && cut) return held.script(body);
+      if (step === 4 && variant === "folded, then declined") return { json: { ...signed(body, text("declined")).json, stop_reason: "refusal" } };
+      if (step === 4) return refusedFor("Controlled failure");
       return signed(body, text("Done " + n));
     },
   }, async chat => {
     writeFileSync(join(chat.root, "a.txt"), "x".repeat(4000));
+    writeFileSync(join(chat.root, "pic.png"), PNG);
     try {
       const sent = chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "work", stream: false } });
-      // The page's Stop while the request sent again waits for its reply's first byte.
+      // The page's Stop, or Filament's own stop, while the request sent again waits for its reply's first byte.
       if (variant === "folded, then stopped") {
         await held.arrived;
         assert.equal((await chat.app.api(chat.api + "/stop", { method: "POST", body: {} })).status, 200);
       }
-      const r = await sent;
-      assert.equal(r.status, variant === "folded, then stopped" ? 200 : 502);
+      if (variant === "folded, then cut by a restart") {
+        await held.arrived;
+        await Promise.all([sent.catch(() => {}), chat.restart({ drainMs: 0 })]);
+      } else assert.equal((await sent).status, variant === "folded, then stopped" ? 200 : 502);
     } finally { letGo(); }
-    assert.equal(step, 4);
-    await chat.send("continue");
-    // The fold the turn made explains the change, as an accepted request of that turn would have carried it.
+    // The next start goes on with the turn the restart cut: its request sent again is the next one.
+    const restarted = variant === "folded, then cut by a restart";
+    if (restarted) await until(() => step === 5 && !chat.app.app.usage.records.some(r => r.status === "pending"), "the cut turn went on to its end");
+    else {
+      assert.equal(step, 4);
+      await chat.send("continue");
+    }
+    // What the turn rewrote explains the change, as an accepted request of that turn would have carried it. A turn its
+    // provider refused sends none of its work after (Filament's line stands for it): nothing of the rewrite rides.
     const { changes } = ticks(chat).at(-1).promptChecks[0];
-    assert.ok(changes.length && changes.every(c => c.event === "rounds"), JSON.stringify(changes));
-    const rows = chat.app.app.usage.records.filter(r => !r.agentOf && !r.forkFor).at(-1).promptRewrites;
+    const event = variant === "an image withdrawn" ? "media" : variant === "folded, then declined" ? "declined" : "rounds";
+    assert.ok(changes.length && changes.every(c => c.event === event), JSON.stringify(changes));
+    const rows = chat.app.app.usage.records.filter(r => !r.agentOf && !r.forkFor).at(-1).promptRewrites || [];
     // A clear takes the round's reasoning before the fold: the row names the step that removed it.
-    assert.deepEqual(rows.map(r => r.event), [variant === "cleared and folded" ? "cleared" : "rounds"]);
+    const expected = { "folded, unsigned": [], "cleared and folded": ["cleared"], "an image withdrawn": ["media"], "folded, then declined": [] }[variant] ?? ["rounds"];
+    assert.deepEqual(rows.map(r => r.event), expected);
+    if (restarted) await chat.send("continue");
+  });
+});
+
+// An outside client's history is its own: a fold its loop made for a request never accepted, then its hang-up or the
+// turn's failure, leaves nothing of the fold with the chat's request history, and its next request carries no row for it.
+for (const end of ["hung up", "failed"])
+test("an outside client's loop that folded, then " + end + ": nothing of the fold is kept for its next request", async () => {
+  const { hold, letGo } = upstreamControls();
+  const held = hold(body => signed(body, text("Too late")));
+  let step = 0;
+  await wireChat({
+    answer(body, n) {
+      if (JSON.stringify(body.messages.at(-1)).includes(roundsAsk)) return signed(body, text("<summary>Read the files.</summary>"));
+      step++;
+      if (step === 1) return signed(body, use("r1"));
+      if (step === 2) return signed(body, use("r2"));
+      if (step === 3) return refusedFor("prompt is too long: 250000 tokens > 200000 maximum");
+      if (step === 4) return end === "hung up" ? held.script(body) : refusedFor("Controlled failure");
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "a.txt"), "x".repeat(4000));
+    const headers = { "x-filament-cwd": chat.root, "x-session-id": "outside-fold" };
+    /** @param {any[]} messages @param {AbortSignal} [signal] */
+    const ask = (messages, signal) => fetch(chat.app.url + "/v1/messages", {
+      method: "POST", signal, headers: { "content-type": "application/json", ...headers, ...houseAuth() },
+      body: JSON.stringify({ model: "agent/brain-model", max_tokens: 400, stream: true, messages }),
+    });
+    const hangUp = new AbortController();
+    const sent = ask([{ role: "user", content: [text("work")] }], hangUp.signal).then(r => r.text()).catch(e => e.name);
+    try {
+      if (end === "hung up") {
+        await held.arrived;
+        hangUp.abort();
+        assert.equal(await sent, "AbortError");
+      } else await sent;
+    } finally { letGo(); }
+    const root = () => chat.app.app.usage.records.filter(r => r.clientSession === "outside-fold" && !r.agentOf && !r.forkFor).at(-1);
+    await until(() => root()?.status !== "pending", "the turn ended");
+    assert.equal(step, 4);
+    await (await ask([{ role: "user", content: [text("work")] }, { role: "assistant", content: [text("(no reply)")] }, { role: "user", content: [text("continue")] }])).text();
+    assert.deepEqual((root().promptRewrites || []).filter(r => ["rounds", "cleared", "media"].includes(r.event)), []);
+  });
+});
+
+// The provider's refusal of images withdraws them from all the loop holds, an earlier turn's too. The archive keeps that
+// turn as it was, and the next turn composes it again: only the rewrite of the turn's own work rides, its row counting it.
+test("a turn that withdrew an earlier turn's image for a request never accepted: only its own work's rewrite rides", () => {
+  let step = 0;
+  return wireChat({
+    strict: true,
+    answer(body, n) {
+      step++;
+      if (step === 1) return signed(body, use("r0", "read", { path: "pic.png" }));
+      if (step === 3) return signed(body, use("r1"));
+      if (step === 4) return refusedFor("This model does not support image input.");
+      if (step === 5) return refusedFor("Controlled failure");
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "pic.png"), PNG);
+    await chat.send("look");
+    assert.equal((await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "work", stream: false } })).status, 502);
+    assert.equal(step, 5);
+    const images = (/** @type {any} */ body) => JSON.stringify(body.messages).split('"type":"image"').length - 1;
+    assert.deepEqual([images(chat.rounds[3]), images(chat.rounds[4])], [1, 0], "the refusal withdrew the earlier turn's image");
+    const next = await chat.send("continue");
+    assert.equal(images(next), 1);
+    assert.deepEqual(ticks(chat).at(-1).promptChecks[0].changes, []);
+    // Nothing before the failed turn's message changed: the provider's cache is read up to it.
+    const marked = next.messages.flatMap((/** @type {any} */ m, /** @type {number} */ i) => JSON.stringify(m).includes('"cache_control"') ? [i] : []);
+    assert.equal(marked[0], chat.rounds[2].messages.length - 1, JSON.stringify(marked));
+    const rows = chat.app.app.usage.records.filter(r => !r.agentOf && !r.forkFor).at(-1).promptRewrites || [];
+    assert.deepEqual(rows.map(r => [r.event, r.removed]), [["media", 1]]);
+  });
+});
+
+// A refused signature in the turn's own work, beside a rewrite never accepted: the archive keeps that work without the
+// reasoning, and the refusal explains it in the next turn as it would have in an accepted request of this one.
+test("a turn whose own round's signature was refused, its image withdrawn, before a request never accepted: the next turn sends what the archive keeps", () => {
+  let step = 0;
+  return wireChat({
+    strict: true,
+    answer(body, n) {
+      step++;
+      if (step === 1) return signed(body, use("r1", "read", { path: "pic.png" }));
+      if (step === 2) return signed(body, use("r2"));
+      if (step === 3) return refusedFor("This model does not support image input.");
+      if (step === 4) return refusedFor("messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.");
+      if (step === 5) return refusedFor("Controlled failure");
+      return signed(body, text("Done " + n));
+    },
+  }, async chat => {
+    writeFileSync(join(chat.root, "pic.png"), PNG);
+    assert.equal((await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "look", stream: false } })).status, 502);
+    assert.equal(step, 5);
+    await chat.send("continue");
+    const { changes } = ticks(chat).at(-1).promptChecks[0];
+    assert.deepEqual(changes.map(c => [c.at, c.event]), [["messages.1.content.0", "refusal"], ["messages.2.content.0", "media"]]);
+    // The refusal is no rewrite of Filament's: as in an accepted request, it explains the change and adds no row.
+    const rows = chat.app.app.usage.records.filter(r => !r.agentOf && !r.forkFor).at(-1).promptRewrites || [];
+    assert.deepEqual(rows.map(r => r.event), ["media"]);
   });
 });

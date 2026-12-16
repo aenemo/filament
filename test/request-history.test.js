@@ -261,6 +261,31 @@ test("an unexplained change after eight known edits still has an address even wi
   assert.deepEqual(report && [report.event, report.changed, report.removed], ["unexplained", "messages.8.content.0", 0]);
 });
 
+// A chat turn's rewrite no request accepted: the next turn composes again from the archive all up to the turn's message,
+// so what is kept is the rewrite of the turn's own work, and only the window's owner keeps it.
+for (const alongside of [false, true])
+test("a turn's rewrite never accepted is kept for its own work" + (alongside ? ", never by a request beside the window's turn" : ""), () => {
+  /** @type {any[]} */
+  const saved = [];
+  const archive = { newestCompactionId: () => 0, lastPrompt: () => saved.at(-1), keepPrompt: (_chain, _window, p) => { saved.push(structuredClone(p)); } };
+  const body = sample();
+  body.messages.push(...sample("own").messages.slice(1));
+  // With no accepted request to build on, there is nothing to keep it with.
+  const first = requestHistory({ archive, chain: "c", parent: {}, alongside });
+  first.omit(structuredClone(body.messages), 0, "destination");
+  first.finish(2);
+  assert.equal(saved.length, 0);
+  send(requestHistory({ archive, chain: "c", parent: {} }), "one", body);
+  const turn = requestHistory({ archive, chain: "c", parent: {}, alongside });
+  assert.equal(turn.omit(body.messages, 0, "destination"), 2);
+  turn.finish(2);
+  assert.equal(saved.length, alongside ? 1 : 2);
+  if (alongside) return;
+  const { rewriteFrom, removed, retired, rewrites } = saved[1].workerChanges;
+  assert.deepEqual([rewriteFrom, removed.map(([i]) => i), retired], [3, [3], [[3, "destination"]]]);
+  assert.deepEqual(rewrites.map(([, row]) => [row.event, row.removed, row.from]), [["destination", 1, 3]]);
+});
+
 function storedHistory() {
   let saved;
   const archive = {

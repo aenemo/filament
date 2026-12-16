@@ -35,7 +35,7 @@ export function callsOn(body, blocks, usage) {
 
 /** A real session with a local scripted provider. Only calls with tools are rounds of the loop or a fork of it.
  * @param {{ answer?: (body: any, n: number, headers: any) => any, translated?: (body: any, n: number) => any, configure?: (cfg: any) => void, settings?: any, model?: string, strict?: boolean }} opts
- * @param {(chat: { rounds: any[], replies: any[], app: Awaited<ReturnType<typeof startApp>>, root: string, archive: any, send: (content: any, extra?: any) => Promise<any>, id: string, api: string, restart: () => Promise<void> }) => Promise<void>} run
+ * @param {(chat: { rounds: any[], replies: any[], app: Awaited<ReturnType<typeof startApp>>, root: string, archive: any, send: (content: any, extra?: any) => Promise<any>, id: string, api: string, restart: (opts?: { drainMs?: number }) => Promise<void> }) => Promise<void>} run
  */
 export async function wireChat({ answer = body => signed(body, text()), translated, configure, settings, model = "brain-model", strict = false }, run) {
   const root = mkdtempSync(join(tmpdir(), "filament-wire-"));
@@ -113,9 +113,10 @@ export async function wireChat({ answer = body => signed(body, text()), translat
           assert.equal(check.unexplained, 0, JSON.stringify({ at: check.changes.filter(c => !c.event).map(c => c.at), draft: check.draftMismatch?.at }));
       }
     };
-    const restart = async () => {
+    /** @param {{ drainMs?: number }} [opts] */
+    const restart = async (opts) => {
       verify();
-      await app.stop();
+      await app.stop(opts);
       app = await start(app.dataDir);
     };
     try {

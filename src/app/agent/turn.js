@@ -3340,8 +3340,14 @@ export function createAgentLoopTurn(deps) {
     // The developer's Stop holds the graph and stops its sub-agents (G2-8); a hang-up is no stop, and the work goes on.
     if (graphTurn && out.status === "stopped" && out.stoppedBy) graphTurn.graphs.stop(graphTurn.chainId);
     const t = out.totals;
-    // Keep the conversation the turn or the worker actually edited, including summaries and withdrawn media.
-    history.finish(turnUser);
+    // A turn Filament's stop cut (`cutAll`) ends as a hang-up ends it, yet keeps its work as a failed turn does: the next
+    // start goes on with it (memory `cutAtStop`), its work and why it ended in its history (t-stop-loop). A hang-up's
+    // turn keeps nothing.
+    const byStop = out.status === "aborted" && cutByStop(clientAbort?.signal);
+    // Keep the conversation the worker actually edited, including summaries and withdrawn media; and a chat turn's
+    // wherever the archive keeps its work as the loop left it for the next request: never a hang-up's, one its provider
+    // refused (Filament's line stands for it) or an outside client's (its history is its own).
+    if (host || (native && (out.status !== "aborted" || byStop) && out.failure?.code !== "refusal")) history.finish(turnUser);
     if (host) {
       registry?.finish(host.id, {
         status: out.status,
@@ -3506,10 +3512,6 @@ export function createAgentLoopTurn(deps) {
     const prep = memState?.prep;
     if (ended && prep?.chain && !prep.silent)
       memory.recordOutcome({ chain: prep.chain, turn: prep.turn || prep.launchTurn || null, request: rec.id, kind: host ? "subagent" : "turn", agent: host ? host.card.tag : null, model: endedOn, counts: spent.counts, ended, rounds: t.rounds, tokensIn: spent.tokensIn, tokensOut: spent.tokensOut, usd: spent.usd, ms: spent.ms });
-    // A turn Filament's stop cut (`cutAll`) ends as a hang-up ends it, yet keeps its work as a failed turn does: the next
-    // start goes on with it (memory `cutAtStop`), its work and why it ended in its history (t-stop-loop). A hang-up's
-    // turn keeps nothing.
-    const byStop = out.status === "aborted" && cutByStop(clientAbort?.signal);
     if (out.status === "aborted" && !byStop) return failWith("client disconnected", "aborted", { input: t.firstIn, output: t.totalOut });
     if (out.status === "failed" || byStop) {
       // Its sub-agents at work may meet what it failed on — the same provider's limit: the next turn's start says where
