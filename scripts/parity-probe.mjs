@@ -1602,6 +1602,138 @@ const CLAUDE = {
     }
   },
 
+  // Words queued while a turn runs, as Filament queues the person's (adapters/agents/acp/queued.js), and a cancel at a
+  // quiet step of the work they run under, as Filament makes room at the person's line there (the lead's X14c: chat
+  // 4wtlhhsi's turn 15), with no model called (`claudeStandIn`). One session: a turn whose request after its first call's
+  // outcome is held while the words go in, then answered with a second call; Claude Code takes the words at that call's
+  // end (their echo, its raw user message) and the turn's prompt is answered; the request after them asks for a third
+  // call, cancelled at its end with the request after it held; `/compact`, its summary request read for that call; and a
+  // prompt that carries the turn on, read for the summary (`queue.cancelKeepsWork`).
+  /** @returns {Promise<Record<string, Trait>>} */
+  async queueCancel(agent) {
+    const home = scratch({}, "filament-parity-claude-home-");
+    const cwd = workFolder({ "probe-1.txt": "PROBE-QUEUE-ONE\n", "probe-2.txt": "PROBE-QUEUE-TWO\n" });
+    const words = "PROBE-QUEUE-WORDS: read probe-2.txt as well.";
+    /** The calls the stand-in asked for, in order, by their ids. @type {string[]} */
+    const calls = [];
+    /** Lets go of the request held after the first call's outcome. @type {(() => void) | null} */
+    let release = null;
+    /** The answers held after the cancel, each let go a moment after it, or after a minute with none. @type {(() => void)[]} */
+    const held = [];
+    const letGo = () => {
+      for (const go of held.splice(0)) go();
+    };
+    /** The request that carried the turn on after `/compact`. @type {any} */
+    let carried = null;
+    /** The request that came with the words. @type {any} */
+    let withWords = null;
+    const stand = await claudeStandIn(
+      (body, n) => {
+        const newest = newestWords(body);
+        const read = (/** @type {number} */ k) => {
+          calls.push(`toolu_probe_${n}_0`);
+          return [{ type: "tool_use", name: "Read", input: { file_path: join(cwd, `probe-${k}.txt`) } }];
+        };
+        if (/PROBE-QUEUE-CARRY/.test(newest)) {
+          carried = body;
+          return [{ type: "text", text: "Done." }];
+        }
+        if (/PROBE-QUEUE-TURN/.test(newest) && !newestIsOutcome(body)) return read(1);
+        const all = JSON.stringify(body.messages || []);
+        // After the third call's outcome: held until the cancel comes.
+        if (calls.length >= 3 && newestIsOutcome(body)) {
+          return new Promise((r) => {
+            const go = () => setTimeout(() => r([{ type: "text", text: "PROBE-LATE" }]), 2000);
+            const bound = setTimeout(go, 60_000);
+            held.push(() => (clearTimeout(bound), go()));
+          });
+        }
+        if (all.includes("PROBE-QUEUE-WORDS") && calls.length === 2) {
+          withWords = body;
+          return read(2);
+        }
+        // After the first call's outcome: held while the words go in, then a second call.
+        if (calls.length === 1 && newestIsOutcome(body))
+          return new Promise((r) => {
+            const bound = setTimeout(() => r(read(1)), 60_000);
+            release = () => (clearTimeout(bound), r(read(1)));
+          });
+        return [{ type: "text", text: "ok" }];
+      },
+      { summary: (body, k) => `<summary>PROBE-SUMMARY-${k}</summary>` },
+    );
+    /** The user messages Claude Code said, as Filament reads one (queued.js `echoOf`). @type {string[]} */
+    const echoes = [];
+    /** The compactions it said, by their trigger. @type {string[]} */
+    const boundaries = [];
+    /** Whether the third call's end cancels the turn now, as Filament's quiet step would. */
+    let cancelAtEnd = false;
+    /** @type {any} */
+    let s = null;
+    try {
+      const meta = { claudeCode: { emitRawSDKMessages: [{ type: "user" }, { type: "system", subtype: "compact_boundary" }] } };
+      s = await open(agent, {
+        cwd,
+        meta,
+        ...onClaudeStandIn(stand.base, home),
+        onUpdate: (u) => {
+          if (!cancelAtEnd || u.sessionUpdate !== "tool_call_update" || u.status !== "completed" || calls.length < 3) return;
+          cancelAtEnd = false;
+          s.proc.notify("session/cancel", { sessionId: s.sessionId });
+          letGo();
+        },
+      });
+      s.proc?.on("notification", (/** @type {string} */ method, /** @type {any} */ params) => {
+        const m = method === "_claude/sdkMessage" ? params?.message : null;
+        const echo = m ? echoOf(m) : null;
+        if (echo) echoes.push(echo.text);
+        if (m?.type === "system" && m.subtype === "compact_boundary" && !m.parent_tool_use_id) boundaries.push(String(m.compact_metadata?.trigger || "?"));
+      });
+      /** @type {Record<string, string>} */
+      const ended = {};
+      try {
+        cancelAtEnd = true;
+        const turn = s.prompt("PROBE-QUEUE-TURN: read probe-1.txt.").then((a) => (ended.turn = String(a?.stopReason)));
+        const until = Date.now() + 60_000;
+        while (!release && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+        const queued = s.prompt(words).then((a) => (ended.words = String(a?.stopReason)));
+        await new Promise((r) => setTimeout(r, 500));
+        /** @type {any} */ (release)?.();
+        await Promise.all([turn, queued]);
+        ended.compact = String((await s.prompt("/compact"))?.stopReason);
+        ended.carry = String((await s.prompt("PROBE-QUEUE-CARRY: go on."))?.stopReason);
+      } finally {
+        /** @type {any} */ (release)?.();
+        letGo();
+        await s.close();
+      }
+      const seenEnds = `its prompts ended ${Object.entries(ended).map(([k, v]) => `${k}: ${v}`).join(", ")}`;
+      /** Whether a request holds a call and its outcome, by the call's id and its file's words. @param {any} body @param {string} id @param {string} mark */
+      const holds = (body, id, mark) => {
+        const blocks = (body?.messages || []).flatMap((/** @type {any} */ m) => (Array.isArray(m.content) ? m.content : []));
+        const outcome = blocks.find((/** @type {any} */ c) => c?.type === "tool_result" && c.tool_use_id === id);
+        return blocks.some((/** @type {any} */ c) => c?.type === "tool_use" && c.id === id) && JSON.stringify(outcome?.content ?? "").includes(mark);
+      };
+      const third = String(calls[2] || "");
+      const summaryAsked = JSON.stringify(stand.summaries[0]?.body?.messages || []);
+      const kept = (summaryAsked.includes(third) && summaryAsked.includes("PROBE-QUEUE-TWO")) || (!!carried && holds(carried, third, "PROBE-QUEUE-TWO"));
+      const summarized = !!carried && JSON.stringify(carried.messages || []).includes("PROBE-SUMMARY-1");
+      const late = stand.requests.some((r) => JSON.stringify(r.messages || []).includes("PROBE-LATE"));
+      const echoed = echoes.includes(words);
+      return {
+        "queue.cancelKeepsWork": {
+          value: echoed && !!withWords && ended.turn === "end_turn" && ended.words === "cancelled" && boundaries.includes("manual") && kept && summarized && !late,
+          probe: "queueCancel",
+          seen: `${seenEnds}; the words ${echoed ? "came back as a raw user message" : "never came back"} and ${withWords ? "went in the turn's next request" : "never went in a request"}; its compactions: ${boundaries.join(", ") || "none"}; the call cancelled at its end ${summaryAsked.includes(third) ? "went into its summary request" : carried && holds(carried, third, "PROBE-QUEUE-TWO") ? "was kept whole after its summary" : "was lost"}; the request that carried it on ${carried ? (summarized ? "held the summary" : "held no summary") : "never came"}; the held answer ${late ? "reached its conversation" : "never reached its conversation"}`,
+        },
+      };
+    } finally {
+      stand.close();
+      drop(cwd);
+      drop(home);
+    }
+  },
+
   // Words steered into a running turn (`_session/steering`), as Filament sends words that interrupt, read for the raw
   // user message Claude Code says as it reads them: the room Filament makes at the person's line waits for it
   // (adapters/agents/acp/room-step.js `steered`), as Claude's adapter drops a steer that a cancel finds unread. With no

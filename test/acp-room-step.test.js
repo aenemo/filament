@@ -200,6 +200,22 @@ describe("the step room is made at", () => {
     const keeps = (version) => readProfile({ agentInfo: { name: "@agentclientprotocol/claude-agent-acp", version } }, confirmed).cancelKeepsWork;
     assert.deepEqual([keeps("0.114.0"), keeps("0.93.0"), keeps("0.92.0"), keeps(undefined)], [true, true, false, false]);
   });
+
+  // (fails before: yes — the lead's X14c: a cancel in the work words queued in the turn run under was never probed, so
+  // no room was made there) The catalogue's version is the one the probe's record says it of; the fake's `~queue` turn
+  // does as that record says (a cancel keeps its steps, the turn's prompt answered on the words' echo), which the bridge's
+  // turn-15 test below runs against.
+  test("the catalogue: a cancel in the work queued words run under keeps it, from the version probed, as its record says", () => {
+    const confirmed = confirmedOf({ type: "acp", acp: { command: "claude-agent-acp" } });
+    assert.equal(confirmed.queueCancelKeepsWorkFrom, "0.117.1");
+    const record = JSON.parse(readFileSync(new URL("./fixtures/agent-traits/claude-code@0.117.1.json", import.meta.url), "utf8"));
+    const trait = record.traits["queue.cancelKeepsWork"];
+    assert.equal(trait?.value, true, JSON.stringify(trait));
+    for (const said of ["turn: end_turn", "words: cancelled", "went into its summary request", "held the summary"]) assert.ok(String(trait.seen).includes(said), `${said} — ${trait.seen}`);
+    /** @param {string | undefined} version */
+    const keeps = (version) => readProfile({ agentInfo: { name: "@agentclientprotocol/claude-agent-acp", version } }, confirmed).queueCancelKeepsWork;
+    assert.deepEqual([keeps("0.117.1"), keeps("0.118.0"), keeps("0.114.0"), keeps(undefined)], [true, true, false, false]);
+  });
 });
 
 describe("Claude Code's turn, its line moved under what it holds", () => {
@@ -389,6 +405,102 @@ describe("Claude Code's turn, its line moved under what it holds", () => {
     ac.abort();
     await run;
     assert.ok(!prompts("after").includes("/compact"), prompts("after").join(" | "));
+  });
+
+  // (fails before: yes — the owner's of 12-16, chat 4wtlhhsi turn 15 (the lead's X14c): words queued while the turn ran
+  // were taken in, Claude's adapter answered the turn's own prompt on their echo, and no step of the cycle that ran them
+  // made room: the agent held 579k past a 400k line, the page silent)
+  /**
+   * Turn 15 of chat 4wtlhhsi, replayed: a `~queue3` turn holding 150,000, its line moved from 170,000 to 80,000 and words
+   * queued while its first step runs, which Claude takes in at that step's end; then its second step ends, and the
+   * third and the turn's end follow where no room was made.
+   * @param {string} id @param {Record<string, string>} [env]
+   */
+  const queuedTurn = async (id, env = {}) => {
+    const gate = join(dir, `${id}-gate`);
+    mkdirSync(gate);
+    const calls = join(dir, `${id}-calls.jsonl`);
+    const upstream = up(id, { FAKE_ACP_QUEUE_GATE: gate, FAKE_ACP_QUEUE_STEP_MS: "150", FAKE_ACP_CLAUDE_VERSION: "0.117.1", FAKE_ACP_CALLS: calls, ...env });
+    /** @type {any[]} */
+    const events = [];
+    let lineNow = 170_000;
+    const run = bridge.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf("~queue3 ~holds 150000"), conversationId: id, headers: harness(170_000), onEvent: (/** @type {any} */ e) => void events.push(e), lineNow: () => lineNow });
+    await until(() => events.some((e) => e.type === "tool" && e.id === "q1") || null, "the turn's first step under way");
+    lineNow = 80_000;
+    const took = events.find((e) => e.type === "session")?.steer.send("and the tests too");
+    await until(() => lines(calls).some((c) => c.method === "queued prompt") || null, "the words queued at the agent");
+    writeFileSync(join(gate, "q1"), "");
+    await until(() => events.some((e) => e.type === "tool" && e.id === "q2") || null, "the cycle that took the words at its next step");
+    writeFileSync(join(gate, "q2"), "");
+    // Where no room is made, the turn runs on to its end.
+    await until(() => prompts(id).includes("/compact") || events.some((e) => e.type === "tool" && e.id === "q3") || null, "room made, or the step after");
+    for (const f of ["q3", "end"]) writeFileSync(join(gate, f), "");
+    const out = await run;
+    return { out, events, took: await took };
+  };
+
+  test("words queued in the turn: no room while the agent has not taken them, said once; room in the cycle that runs them", async () => {
+    const { out, events, took } = await queuedTurn("queued");
+    assert.equal(took, true, "taken into the running work");
+    const sent = prompts("queued");
+    assert.deepEqual(sent.slice(0, 2), ["~queue3 ~holds 150000", "/compact"], sent.join(" | "));
+    assert.deepEqual(carryOnParts(sent[2]), [{ text: MADE, by: "filament", at: sent[2].length - MADE.length }]);
+    assert.equal(sent.length, 3, "one turn: nothing else was sent");
+    const text = events.filter((e) => e.type === "text").map((e) => e.text).join("");
+    assert.match(text, /heard:and the tests too /, "the words ran in the turn");
+    assert.match(text, new RegExp(`kept:q1,q2 heard:${MADE.replace(/[[\].()]/g, "\\$&")}$`), "the steps of both cycles kept through the compaction");
+    assert.equal(out.stopReason, "end_turn");
+    const unmade = events.filter((e) => e.type === "room-unmade");
+    assert.deepEqual(unmade, [{ type: "room-unmade", held: 150_000, line: 80_000, why: "words" }], "said once, at the step the words waited");
+    assert.equal(out.notes.filter((/** @type {string} */ n) => /no room was made at its step/.test(n)).length, 1, out.notes.join("\n"));
+    assert.ok(out.notes.some((/** @type {string} */ n) => /'s context reached the chat's compaction line \(80,000 tokens\) in its turn: Filament paused it once a call ended, had it compact \(120,000 → 18,000 tokens\), and it went on$/.test(n)), out.notes.join("\n"));
+    assert.deepEqual(out.point, { at: 170_000, line: 170_000, step: true });
+  });
+
+  // (fails before: yes — as above) Room made in the work the words ran under that still leaves the agent past the line:
+  // the turn's end does not say none was made.
+  test("room made in the work queued words run under, the agent still past the line after it: no word that none was made", async () => {
+    const { out } = await queuedTurn("queuedkeeps", { FAKE_ACP_OWN_COMPACT: "keeps" });
+    assert.deepEqual(prompts("queuedkeeps").slice(0, 2), ["~queue3 ~holds 150000", "/compact"]);
+    assert.ok(out.notes.some((/** @type {string} */ n) => n.endsWith("compacted at the chat's compaction line and still holds 175,000 tokens, past the 80,000-token line: no more room is made in this turn, and Filament checks the line again before the next message")), out.notes.join("\n"));
+    assert.ok(!out.notes.some((/** @type {string} */ n) => /no room made in it/.test(n)), out.notes.join("\n"));
+    assert.deepEqual(out.point, { at: 170_000, line: 170_000, step: true });
+  });
+
+  // (fails before: no — a guard the mutation pass asked for: on an adapter whose cancel in the work queued words run under
+  // no probe read, words it took into the running work hold room off until their cycle ends, as before X14c)
+  test("words taken into the work on an adapter no probe read for it: no room until their cycle ends, said once", async () => {
+    const { out, events, took } = await queuedTurn("joined", { FAKE_ACP_CLAUDE_VERSION: "0.114.0", FAKE_ACP_QUEUE_JOINS: "1" });
+    assert.equal(took, true, "taken into the running work");
+    assert.deepEqual(prompts("joined"), ["~queue3 ~holds 150000"], "no `/compact`");
+    assert.match(events.filter((e) => e.type === "text").map((e) => e.text).join(""), /heard:and the tests too /);
+    assert.equal(out.stopReason, "end_turn");
+    assert.deepEqual(events.filter((e) => e.type === "room-unmade"), [{ type: "room-unmade", held: 150_000, line: 80_000, why: "words" }]);
+    assert.deepEqual(out.point, { at: 170_000, line: 170_000 }, "the line was not held in it");
+  });
+
+  // (fails before: yes — the lead's X14c: room owed and not made was said nowhere, the turn's facts saying Filament made
+  // room at its step all the same) Words queued in a `~steps` turn, which Claude runs after it: they wait the turn
+  // through, at each of its steps.
+  test("words that wait the whole turn: room owed is said once for its reason; the turn ends saying none was made, its facts no step", async () => {
+    const calls = join(dir, "waits-calls.jsonl");
+    /** @type {Promise<any> | null} */
+    let took = null;
+    const { out, events } = await stepped(up("waits", { FAKE_ACP_CALLS: calls, FAKE_ACP_CLAUDE_VERSION: "0.117.1" }), {
+      line: 170_000,
+      moveTo: 80_000,
+      chat: "waits",
+      first: async ({ steer }) => {
+        took = steer.send("~mute and one more");
+        await until(() => lines(calls).some((c) => c.method === "queued prompt") || null, "the words queued at the agent");
+      },
+    });
+    assert.equal(await took, "after", "run after the turn's own cycle");
+    assert.ok(!prompts("waits").includes("/compact"), prompts("waits").join(" | "));
+    assert.deepEqual(events.filter((e) => e.type === "room-unmade"), [{ type: "room-unmade", held: 150_000, line: 80_000, why: "words" }], "once, though both steps found them waiting");
+    assert.equal(out.notes.filter((/** @type {string} */ n) => /no room was made at its step: words the person sent wait for it to take them in\. Filament tries again at its next step$/.test(n)).length, 1, out.notes.join("\n"));
+    assert.ok(out.notes.some((/** @type {string} */ n) => n.endsWith("'s turn ended past the chat's compaction line with no room made in it (words the person sent wait for it to take them in): Filament checks the line again before the next message")), out.notes.join("\n"));
+    assert.deepEqual(out.point, { at: 170_000, line: 170_000 }, "the line was not held in it");
   });
 
   // (fails before: yes — the review of 12-05: a stop by the turn's own cancel, with no signal (a hang-up, a message that

@@ -9325,8 +9325,11 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   the same session, and the turn goes on, Claude Code told why. Never mid-call, nor at the end of the call that
   proposes a plan, nor while one of Claude Code's own agents works beside it, nor where your words could be lost: words
   that interrupt hold it until Claude Code has read them, and words queued for its next step (Filament's own notes
-  among them) hold it until the stretch of work that reads them ends, in practice the rest of that run. Words you send
-  while it compacts wait for the turn to go on. A compaction that fails, or one that leaves half the line or more still held (a line of
+  among them) hold it until Claude Code takes them in. The work that reads them is paused at its steps as the turn's
+  own is (adapter 0.117.1 or later, the first probed for it; before it, that work runs to its end). A step where no
+  room could be made says so in the run, with what Claude Code holds and why ("your words wait for Claude Code to read
+  them"), and Filament tries again at the next; a turn that ends past the line with none made says so too, and
+  Filament checks the line again before your next message. Words you send while it compacts wait for the turn to go on. A compaction that fails, or one that leaves half the line or more still held (a line of
   30K that the compaction brings to 18K), is the last in that turn, as the next would come after little work:
   Filament checks the line again before your next message. A stop while it compacts ends the turn there. The ring's
   sentence says so. It needs Claude Code's adapter 0.93.0 or later (the first one probed) and a session handed your

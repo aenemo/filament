@@ -47,11 +47,16 @@ export function echoOf(message) {
  *   turn's session; resolves with its answer
  */
 export function createQueued(prompt) {
-  /** @type {{ text: string, pictures: number, took: boolean | "after", uuid: string, done: boolean, ran: boolean, settle: (took: boolean | "after") => void, answer: Promise<any> }[]} */
+  /**
+   * `claimed`: its answer was the turn's to go on from (`cutAnswer`), which `drained` reads no more.
+   * @type {{ text: string, pictures: number, took: boolean | "after", uuid: string, done: boolean, ran: boolean, claimed: boolean, settle: (took: boolean | "after") => void, answer: Promise<any> }[]}
+   */
   const queued = [];
   /** A cycle of the agent's ended (its result) since it last took a prompt: words it takes now run after it. */
   let ended = false;
   let closed = false;
+  /** How many of the prompts queued, in order, `cutAnswer` has read the answers of. */
+  let cutRead = 0;
   return {
     /** @param {string} text @param {import("./prompt.js").SteerImage[]} [images] @returns {Promise<boolean | "after">} */
     send(text, images = []) {
@@ -60,7 +65,7 @@ export function createQueued(prompt) {
       let settle = () => {};
       const took = new Promise((resolve) => (settle = resolve));
       const answer = prompt(text, images);
-      const q = { text: String(text).trim(), pictures: images.length, took: /** @type {boolean | "after"} */ (false), uuid: "", done: false, ran: false, settle, answer };
+      const q = { text: String(text).trim(), pictures: images.length, took: /** @type {boolean | "after"} */ (false), uuid: "", done: false, ran: false, claimed: false, settle, answer };
       const over = () => {
         q.done = true;
         if (!q.took) settle(false);
@@ -112,6 +117,41 @@ export function createQueued(prompt) {
       return queued.some((q) => !q.done && !q.ran);
     },
     /**
+     * Whether words this turn queued wait for the agent to take them in: not taken, not answered. A cancel would drop
+     * them from Claude's queue, answered cancelled (claude-agent-acp 0.117.1, the parity probe's `queueCancel`).
+     */
+    untaken() {
+      return queued.some((q) => !q.took && !q.done);
+    },
+    /**
+     * Whether a prompt of words this turn queued is out at the agent: taken, its answer not come yet. Claude's adapter
+     * answers the prompt the words joined as it takes them (`end_turn`), and the turn's work goes on under theirs (the
+     * lead's X14c: chat 4wtlhhsi's turn 15).
+     */
+    running() {
+      return queued.some((q) => q.took && !q.done);
+    },
+    /**
+     * The next answer, in the order the words were queued, of a prompt the agent took and answered cancelled at a step
+     * the turn was cut at (`cut`, read as that answer comes): claimed for the turn, which goes on from it as from its
+     * own prompt's, so `drained` reads it no more. Each answer is read here once: one that was not the turn's stays the
+     * drain's, whatever is cut later. Null once every prompt queued so far is answered with none such.
+     * @param {() => boolean} cut
+     * @returns {Promise<any | null>}
+     */
+    async cutAnswer(cut) {
+      while (cutRead < queued.length) {
+        const q = queued[cutRead];
+        const answer = await q.answer.catch(() => null);
+        cutRead++;
+        if (q.took && answer?.stopReason === "cancelled" && cut()) {
+          q.claimed = true;
+          return answer;
+        }
+      }
+      return null;
+    },
+    /**
      * Once every prompt queued is answered, those queued meanwhile too, the turn takes no more. → the answers of those
      * the agent took, in order, with how. Rejects with the failure of one it took; the failure of one it never took is
      * handed to `untaken` — the agent may have lost the session under it.
@@ -123,6 +163,7 @@ export function createQueued(prompt) {
       const answers = [];
       for (let i = 0; i < queued.length; i++) {
         const q = queued[i];
+        if (q.claimed) continue;
         const answer = await q.answer.catch((e) => {
           if (q.took) throw e;
           untaken(e);

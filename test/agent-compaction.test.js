@@ -292,6 +292,17 @@ describe("the agent's own compaction, on the run (AC2-1)", () => {
     assert.deepEqual([t.of("compacting").length, t.of("compaction")], [1, []]);
   });
 
+  // (fails before: yes — the lead's X14c: room owed at a step of the agent's turn and not made was said nowhere)
+  test("room owed at a step and not made: a row of its own in the round it came in, with what the agent holds, the line and why", () => {
+    const t = make("Claude Code");
+    t.run.take({ type: "text", text: "Reading.", messageId: "m1" });
+    t.run.take({ type: "room-unmade", held: 150000, line: 80000, why: "words" });
+    assert.deepEqual(t.of("compacting"), [], "nothing compacts");
+    const rows = t.of("compaction");
+    assert.deepEqual(rows, [{ type: "compaction", round: 1, own: true, by: "Claude Code", result: "held", held: 150000, line: 80000, why: "words" }]);
+    assert.equal(roundCompactionWords(rows[0]), "⌁ 150k held, past the 80k compaction line: no room made at this step, because your words wait for Claude Code to read them. Filament tries again at the next step");
+  });
+
   test("before the first model call it is round 0; a failed one says why; the turn's end marks the one held; a sub-agent's is its own", async () => {
     const t = make("Codex");
     t.run.take({ type: "compaction", id: "c0", state: "started" });
@@ -344,6 +355,17 @@ describe("the agent's own compaction, drawn (AC2-1)", () => {
     );
     assert.equal(roundCompactionWords({ own: true, tokensBefore: 180000 }), "⌁ The agent compacted its own context here: what came before is a summary in its session now · at 180k");
     assert.equal(roundCompactionWords({ own: true, by: "Claude Code", result: "failed", error: "Not enough messages to compact." }), "⌁ Claude Code could not compact its context: Not enough messages to compact.");
+    // (fails before: yes — the lead's X14c: room owed at a step and not made there was said nowhere on the page)
+    assert.equal(
+      roundCompactionWords({ own: true, by: "Claude Code", result: "held", held: 579402, line: 400000, why: "words" }),
+      "⌁ 579k held, past the 400k compaction line: no room made at this step, because your words wait for Claude Code to read them. Filament tries again at the next step",
+    );
+    assert.equal(
+      roundCompactionWords({ own: true, result: "held", held: 180000, line: 80000, why: "own-cycle" }),
+      "⌁ 180k held, past the 80k compaction line: no room made at this step, because the agent is working on its own, outside any prompt of this turn. Filament tries again at the next step",
+    );
+    assert.match(roundCompactionWords({ own: true, by: "Claude Code", result: "held", held: 1, line: 1, why: "agents" }), /because one of Claude Code's own agents is at work beside it\./);
+    assert.match(roundCompactionWords({ own: true, by: "Claude Code", result: "held", held: 1, line: 1, why: "no-compact" }), /because Claude Code's session offers no \/compact\./);
   });
 
   test("the Run pane: at the first round's station before it, a fold in its figures; a failed one is none", () => {

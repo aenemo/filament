@@ -52,6 +52,10 @@ import { MEMORY_CHANNELS } from "./memory-channels-probed.js";
  * @property {string} [cancelKeepsWorkFrom]  the version of its adapter from which a turn it cancels keeps what it did,
  *   as probed (HarnessV3-ACP, AC3's drive C6): what is typed while it works can go in at its next step, as the prompt
  *   that carries the turn on (AC-D6); that version and later ones keep it, an earlier one's is not known
+ * @property {string} [queueCancelKeepsWorkFrom]  the version of its adapter from which a cancel at a step of the work
+ *   that words queued in the turn run under (the prompt the adapter answered on their echo handing the turn over to
+ *   theirs) answers their prompt cancelled and keeps what it did, words it never took dropped, as probed: room can be
+ *   made at the chat's line in that work too (acp/room-step.js, the lead's X14c); an earlier one's is not known
  * @property {true} [sessionHoldsLine]  its session is handed the chat's compaction line, drawn from its model's window,
  *   as it opens, and keeps it until it opens again (Claude Code's auto-compact window, acp/toolset.js
  *   `claudeCompactWindow`, and the step that makes room at it, acp/room-step.js): another of its models whose window is
@@ -475,6 +479,10 @@ export const KNOWN_AGENTS = [
     // as a model set in place would leave the reply already on its way on the old model, past the mark that says the
     // switch.
     cancelKeepsWorkFrom: "0.93.0",
+    // Probed on 0.117.1 on a stand-in for its model (scripts/parity-probe.mjs `queueCancel`): words queued while a turn
+    // ran were taken at a call's end, the turn's prompt answered `end_turn` on their echo, and a cancel at the next call's
+    // end answered their prompt `cancelled` with that call and its outcome kept for the prompt that carried it on.
+    queueCancelKeepsWorkFrom: "0.117.1",
     // Its session takes the chat's compaction line as its auto-compact window from 0.87.0 (acp/profile.js
     // `COMPACT_WINDOW_FROM`), under every adapter that follows a switch inside its turn.
     sessionHoldsLine: true,
@@ -970,7 +978,8 @@ function folderVars(u) {
 }
 /**
  * What drives saw of an upstream's agent beyond what it declares (HarnessV3-ACP AC-D5): the adapter version from
- * which a turn it cancels keeps what it did, as probed (`cancelKeepsWorkFrom`, AC3's drive C6), whether its session keeps the chat's compaction line it was opened with (`sessionHoldsLine`),
+ * which a turn it cancels keeps what it did, as probed (`cancelKeepsWorkFrom`, AC3's drive C6), and from which a cancel
+ * in the work words queued in the turn run under keeps it too (`queueCancelKeepsWorkFrom`), whether its session keeps the chat's compaction line it was opened with (`sessionHoldsLine`),
  * the adapter version from which its Claude Code takes how
  * it shows its thinking (`thinkingDisplayFrom`, AC-R2), and the one from which its Claude Code tells its model of a
  * quiet stretch by itself (`ownQuietFrom`, MT-23), and the one from which its adapter keeps an idle session
@@ -989,7 +998,7 @@ function folderVars(u) {
  * an agent over ACP that the catalogue knows, by its command; of a registry agent probed (`PROBED_AGENTS`), by its
  * program's name, its tool limits alone.
  * @param {{ type?: string, acp?: { command?: string } } | null | undefined} u
- * @returns {{ cancelKeepsWorkFrom: string | null, sessionHoldsLine: boolean, thinkingDisplayFrom: string | null, ownQuietFrom: string | null, idleOffFrom: string | null, cachedInInput: boolean, promptSteersFrom: string | null, usageCommandFrom: string | null, usageReads: "agy" | "grok" | null, toolLimitsOf: string | null, refusalEndsTurnFrom: string | null, refusalCancelsTurn: boolean, toolHooksFrom: string | null, askPlugin: boolean, sessionsShareProcess: boolean, modelToolNames: { from: string, names: Record<string, string> } | null }}
+ * @returns {{ cancelKeepsWorkFrom: string | null, queueCancelKeepsWorkFrom: string | null, sessionHoldsLine: boolean, thinkingDisplayFrom: string | null, ownQuietFrom: string | null, idleOffFrom: string | null, cachedInInput: boolean, promptSteersFrom: string | null, usageCommandFrom: string | null, usageReads: "agy" | "grok" | null, toolLimitsOf: string | null, refusalEndsTurnFrom: string | null, refusalCancelsTurn: boolean, toolHooksFrom: string | null, askPlugin: boolean, sessionsShareProcess: boolean, modelToolNames: { from: string, names: Record<string, string> } | null }}
  */
 export function confirmedOf(u) {
   const acp = (u?.type || "acp") === "acp";
@@ -999,6 +1008,7 @@ export function confirmedOf(u) {
   const probed = acp && !known ? currentAgent(u) : null;
   return {
     cancelKeepsWorkFrom: known?.cancelKeepsWorkFrom || null,
+    queueCancelKeepsWorkFrom: known?.queueCancelKeepsWorkFrom || null,
     sessionHoldsLine: known?.sessionHoldsLine === true,
     thinkingDisplayFrom: known?.thinkingDisplayFrom || null,
     ownQuietFrom: known?.ownQuietFrom || null,

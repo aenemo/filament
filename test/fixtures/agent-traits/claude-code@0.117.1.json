@@ -91,6 +91,37 @@
       "probe": "lifetime",
       "seen": "Direct options then planToolset for chat, worker and job. Null means the option or marker ttl was absent.",
       "at": "2026-12-15"
+    },
+    "acp.sessionCapabilities": {
+      "value": [
+        "additionalDirectories",
+        "close",
+        "delete",
+        "fork",
+        "list",
+        "options",
+        "resume",
+        "status",
+        "systemPrompt",
+        "title"
+      ],
+      "probe": "init",
+      "at": "2026-12-17"
+    },
+    "acp.mcpCapabilities": {
+      "value": [
+        "acp",
+        "http",
+        "sse"
+      ],
+      "probe": "init",
+      "at": "2026-12-17"
+    },
+    "queue.cancelKeepsWork": {
+      "value": true,
+      "probe": "queueCancel",
+      "seen": "its prompts ended turn: end_turn, words: cancelled, compact: end_turn, carry: end_turn; the words came back as a raw user message and went in the turn's next request; its compactions: manual; the call cancelled at its end went into its summary request; the request that carried it on held the summary; the held answer never reached its conversation",
+      "at": "2026-12-17"
     }
   },
   "partial": true

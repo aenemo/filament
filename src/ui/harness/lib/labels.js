@@ -2126,6 +2126,16 @@ export function roundCompactionWords(/** @type {any} */ e) {
   if (e.own) {
     const who = e.by || "The agent";
     if (e.result === "failed") return `⌁ ${who} could not compact its context${e.error ? `: ${e.error}` : ""}`;
+    // Room owed at the line at this step and not made (adapters/agents/acp/room-step.js `ROOM_UNMADE`, the lead's X14c).
+    if (e.result === "held") {
+      const whoIn = who.replace(/^The /, "the ");
+      const because =
+        e.why === "words" ? `your words wait for ${whoIn} to read them` :
+        e.why === "own-cycle" ? `${whoIn} is working on its own, outside any prompt of this turn` :
+        e.why === "agents" ? `one of ${whoIn}'s own agents is at work beside it` :
+        e.why === "no-compact" ? `${whoIn}'s session offers no /compact` : "it could not be paused there";
+      return `⌁ ${fmt.k(Number(e.held) || 0)} held, past the ${fmt.k(Number(e.line) || 0)} compaction line: no room made at this step, because ${because}. Filament tries again at the next step`;
+    }
     const before = Number(e.tokensBefore) || 0;
     const after = Number(e.tokensAfter) || 0;
     const figures = before > 0 && after > 0 ? ` · ${fmt.k(before)} → ${fmt.k(after)}` : before > 0 ? ` · at ${fmt.k(before)}` : "";

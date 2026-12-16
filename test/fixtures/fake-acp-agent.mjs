@@ -206,8 +206,11 @@ function costSoFar(s, usd) {
 // each a call that runs until FAKE_ACP_QUEUE_GATE/<call> exists (`q1`, `q2`, `q3`), then its last words (`done`), then its result once
 // <gate>/end exists. A prompt sent meanwhile waits in its queue: the next step folds it in (`heard:<words>`), and one
 // still queued at the result runs next, a cycle of its own (`next:<words>`) — one whose words say `~failqueued` ends in
-// an error, which fails it. A cancel answers what waits cancelled and
-// ends the turn there. Once <gate>/fail exists, the step it waits on fails the prompt (a request refused), what waits
+// an error, which fails it. With `~holds <n>`, its context holds n tokens as it starts. A cancel answers what waits
+// cancelled and ends the turn there, its session keeping the steps it finished for a `/compact` and the prompt that
+// carries it on (`kept:<steps>`), as a `~steps` turn's. FAKE_ACP_QUEUE_JOINS: an adapter no probe read, whose words
+// folded in join the prompt the turn runs under, unanswered until the turn's result (`end_turn`) or a cancel
+// (`cancelled`), the turn its own prompt's still. Once <gate>/fail exists, the step it waits on fails the prompt (a request refused), what waits
 // staying queued. Once <gate>/lose exists at its result, the session's process dies before it takes what waits: each is
 // answered as claude-agent-acp answers a prompt to a session it lost, unechoed, and the session is gone. FAKE_ACP_QODER_QUEUE declares prompt queueing as Qoder's CLI does (`_meta.qoder`), with no
 // raw messages. FAKE_ACP_AGY_PROMPT declares Antigravity's own system channel (`_meta.antigravity.systemPrompt`, as
@@ -1210,8 +1213,10 @@ async function handle(m) {
   if (m.method === "session/cancel") { const s = sessions.get(m.params?.sessionId); try { s?.leftShell?.kill(); } catch {} if (s) s.leftShell = null; }
   // Prompts waiting in Claude's queue are dropped by a cancel, answered cancelled; then the turn's own cancel.
   if (m.method === "session/cancel") for (const p of sessions.get(m.params?.sessionId)?.waiting?.splice(0) || []) write({ jsonrpc: "2.0", id: p.id, result: { stopReason: "cancelled" } });
-  // A `~queue` turn cancelled: what waits in its queue is dropped, answered cancelled, and so is the turn.
-  if (m.method === "session/cancel" && sessions.get(m.params?.sessionId)?.queue) { const s = sessions.get(m.params.sessionId); const q = s.queue; s.queue = null; s.queueing = null; q.cancelled = true; for (const p of q.waiting.splice(0)) write({ jsonrpc: "2.0", id: p.id, result: { stopReason: "cancelled" } }); if (q.active != null) write({ jsonrpc: "2.0", id: q.active, result: { stopReason: "cancelled" } }); return; }
+  // A `~queue` turn cancelled: what waits in its queue is dropped, answered cancelled, and so is the prompt the turn runs
+  // under — its own, or the queued one its echo took it over with —; its session keeps what it did, as a `~steps` turn's
+  // does (claude-agent-acp 0.117.1, the parity probe's `queueCancel`).
+  if (m.method === "session/cancel" && sessions.get(m.params?.sessionId)?.queue) { const s = sessions.get(m.params.sessionId); const q = s.queue; s.queue = null; s.queueing = null; q.cancelled = true; s.kept = [...q.done]; for (const p of q.waiting.splice(0)) write({ jsonrpc: "2.0", id: p.id, result: { stopReason: "cancelled" } }); for (const id of q.joined.splice(0)) write({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } }); if (q.active != null) write({ jsonrpc: "2.0", id: q.active, result: { stopReason: "cancelled" } }); return; }
   if (m.method === "session/cancel") { const s = sessions.get(m.params?.sessionId); if (s?.onSteer) { s.queueing = null; s.onQueued = null; s.onSteer = null; const gate = process.env.FAKE_ACP_CANCEL_GATE; const end = () => (gate && !existsSync(gate) ? setTimeout(end, 20) : write({ jsonrpc: "2.0", id: s.steerable, result: { stopReason: "cancelled" } })); end(); return; } if (s && s.hung != null) { write(s.hungFails ? { jsonrpc: "2.0", id: s.hung, error: { code: -32603, message: "Internal error", data: { errorKind: "overloaded", details: "Overloaded" } } } : { jsonrpc: "2.0", id: s.hung, result: { stopReason: "cancelled" } }); s.hung = null; s.hungFails = false; } return; }
   if (m.method === "session/prompt") {
     const { sessionId, prompt } = m.params; const s = sessions.get(sessionId); if (!s) return write({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Internal error", data: { details: "Session not found" } } });
@@ -3388,8 +3393,9 @@ async function handle(m) {
     }
     if (claude && /~queue3?\b/i.test(text)) {
       const gate = process.env.FAKE_ACP_QUEUE_GATE || "";
-      const q = (s.queue = { active: m.id, waiting: [], cancelled: false });
+      const q = (s.queue = { active: m.id, waiting: [], cancelled: false, done: /** @type {string[]} */ ([]), joined: [] });
       s.queueing = q.waiting;
+      const joins = !!process.env.FAKE_ACP_QUEUE_JOINS;
       let n = 0;
       const speak = (words) => { const msg = `m_q${++n}`; say(sessionId, "agent_message_chunk", words, msg); asst(msg, [{ type: "text", text: words }]); };
       const echo = (words) => raw({ type: "user", parent_tool_use_id: null, isReplay: true, message: { role: "user", content: [{ type: "text", text: words }] } });
@@ -3406,6 +3412,9 @@ async function handle(m) {
         return !q.cancelled;
       };
       speak("working… ");
+      // `~holds <n>`: its context holds n tokens as it starts, as `~steps` says it.
+      const holding = /~holds (\d+)/i.exec(text);
+      if (holding) notify(sessionId, { sessionUpdate: "usage_update", used: Number(holding[1]), size: 200000 });
       loadSkill();
       // `~compactfirst`: Claude compacts its own context before its first step, as an auto-compact before a model call.
       if (/~compactfirst\b/i.test(text)) {
@@ -3516,7 +3525,21 @@ async function handle(m) {
         if (edits && /~theirchange\b/i.test(text)) appendFileSync(edits, "a line of its formatter's\n");
         notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: step, status: "completed", ...named(tool) });
         res(step, `${step} done`);
-        for (const p of q.waiting.splice(0)) { echo(p.words); write({ jsonrpc: "2.0", id: q.active, result: { stopReason: "end_turn" } }); q.active = p.id; speak(`heard:${p.words} `); }
+        q.done.push(step);
+        for (const p of q.waiting.splice(0)) {
+          echo(p.words);
+          if (joins) q.joined.push(p.id);
+          else {
+            write({ jsonrpc: "2.0", id: q.active, result: { stopReason: "end_turn" } });
+            q.active = p.id;
+          }
+          speak(`heard:${p.words} `);
+        }
+        // FAKE_ACP_QUEUE_STEP_MS: the model call before the next step takes this long, so a cancel at the step that just
+        // ended comes before that call says anything, as it does in Claude Code.
+        const think = Number(process.env.FAKE_ACP_QUEUE_STEP_MS) || 0;
+        if (think) await new Promise((r) => setTimeout(r, think));
+        if (q.cancelled) return;
       }
       speak("done ");
       if (!(await until("end"))) return;
@@ -3534,6 +3557,7 @@ async function handle(m) {
       together(() => {
         result();
         write({ jsonrpc: "2.0", id: q.active, result: { stopReason: "end_turn", usage: STEP_USAGE } });
+        for (const id of q.joined.splice(0)) write({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
         s.queue = null; s.queueing = null;
         if (existsSync(join(gate, "lose"))) {
           sessions.delete(sessionId);

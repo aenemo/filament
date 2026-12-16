@@ -469,6 +469,33 @@ describe("the prompts a turn queues at the agent (adapters/agents/acp/queued.js)
     assert.equal(await q2.send("after"), false, "closed");
   });
 
+  // (fails before: yes — the lead's X14c: nothing told words the agent took, whose prompt the turn's work runs under, from
+  // words still waiting for it, nor gave the turn the answer of such a prompt a step cut for room answered)
+  test("taken, waiting, cut: what waits for the agent, what runs under its words, and the answer the turn goes on from", async () => {
+    const { q, sent } = queue();
+    void q.send("first");
+    const second = q.send("second");
+    assert.deepEqual([q.untaken(), q.running()], [true, false], "queued, none taken");
+    q.heard(echo("first"));
+    assert.deepEqual([q.untaken(), q.running()], [true, true], "one taken, the other waiting");
+    q.heard(echo("second"));
+    assert.equal(await second, true);
+    assert.deepEqual([q.untaken(), q.running()], [false, true]);
+    // The first answered cancelled with no step cut (a plan sent back): no answer of the turn's to go on from. The second,
+    // at a cut step: the turn's, which the drain reads no more.
+    let cut = false;
+    const claimed = q.cutAnswer(() => cut);
+    sent[0].answer({ stopReason: "cancelled" });
+    await new Promise((r) => setImmediate(r));
+    cut = true;
+    sent[1].answer({ stopReason: "cancelled", n: 2 });
+    assert.deepEqual(await claimed, { stopReason: "cancelled", n: 2 });
+    cut = false;
+    assert.equal(await q.cutAnswer(() => true), null, "the uncut one is not the turn's, the cut one claimed once");
+    assert.deepEqual([q.untaken(), q.running()], [false, false], "all answered");
+    assert.deepEqual((await q.drained()).map((t) => t.answer), [{ stopReason: "cancelled" }], "the drain reads the uncut one alone");
+  });
+
   test("the page sends a note to a run whose agent queues words; it holds one only where the agent takes none mid-turn", () => {
     assert.deepEqual(["queued", "live", "next", "tail", "queue", null].map(agentTakesWords), [true, true, true, true, false, false]);
   });

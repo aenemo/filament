@@ -48,6 +48,7 @@ export function codexProfile(version) {
     askPlugin: false,
     toolNames: null,
     cancelKeepsWork: false,
+    queueCancelKeepsWork: false,
     cachedInInput: false,
     promptQueueing: false,
     rawMessages: false,

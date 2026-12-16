@@ -1642,6 +1642,11 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
           return;
         case "compaction":
           return onCompaction(ev);
+        case "room-unmade":
+          // Room owed at the chat's line at a step of the agent's turn and not made there (adapters/agents/acp/bridge.js
+          // `roomUnmade`, the lead's X14c): a row of its own in the round it came in, with what it holds, the line and why.
+          // It took nothing out of the agent's window (core/run-work.js `newestCompaction` passes it by).
+          return publish({ type: "compaction", round, own: true, ...(agent ? { by: agent } : {}), result: "held", held: Number(ev.held) || 0, line: Number(ev.line) || 0, why: String(ev.why || "") });
         case "agent-notice":
           // What the agent tells the person beside its answer (HarnessV4_Tasks C21): the page draws it on its own line,
           // in the round it came in — before the agent's first model call, round 0. A sub-agent's says so.

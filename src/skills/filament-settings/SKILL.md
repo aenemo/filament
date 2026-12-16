@@ -90,7 +90,7 @@ told words, the web and context are each chat's.
 | **Hooks** | `hooks` | One a line, `post-tool(edit) npm run lint` |
 | **Read web pages**, **Search the web**, **Drive a browser** | `plugins.web.fetch`, `plugins.web.search`, `plugins.browser` | |
 | Language servers › **Which serves a file**, **Add a server of your own** | `lsp.servers` | A switch per server found |
-| Context › **Your line** | `context.compaction.thresholdPercent` | Where room is made, % of the window; moved under what Claude Code holds mid-turn, it compacts at its next step (again in that turn only if half the line was left free) |
+| Context › **Your line** | `context.compaction.thresholdPercent` | Where room is made, % of the window; moved under what Claude Code holds mid-turn, it compacts at its next step (again in that turn only if half the line was left free); a step where it cannot (words it has not taken in yet, its own agents at work) says why in the run |
 | **Then** | `context.compaction.mode` | Ask me, or Just do it |
 | **Back after a break** | `context.compaction.resumeQuestion` | Ask when the cache is cold, or just send |
 | **After an update** | `context.compaction.changeQuestion` | Ask after what the chat sends ahead changed |

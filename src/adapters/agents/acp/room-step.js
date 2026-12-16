@@ -34,6 +34,20 @@ import { echoOf } from "./queued.js";
 export const ROOM_LEFT = 0.5;
 
 /**
+ * Why room owed at a step was not made there (the bridge's `roomUnmade`, the lead's X14c), by the word the turn's
+ * `room-unmade` event carries, in the words of its notes: words queued at the agent it has not taken in (its cancel
+ * would drop them from its queue), a cycle of the agent's own that no prompt of the turn's runs (Claude's answer to a
+ * background task), one of its own agents at work beside the turn, a session that offers no `/compact`. The page says
+ * each in its own words (ui/harness/lib/labels.js `roundCompactionWords`).
+ */
+export const ROOM_UNMADE = Object.freeze({
+  words: "words the person sent wait for it to take them in",
+  "own-cycle": "it works in a cycle of its own that no prompt of the turn's runs",
+  agents: "one of its own agents works beside the turn",
+  "no-compact": "its session offers no /compact",
+});
+
+/**
  * @param {{ cancel: () => void, running: () => boolean, due: () => boolean, follow?: () => boolean, roomed?: boolean,
  *   waits?: () => boolean }} o  `cancel`: the turn's cancel, sent to the agent; `running`: whether a call of the turn
  *   still runs; `due`: whether room is owed now (the line as it stands, what the agent holds, and nothing of the person's
@@ -147,6 +161,10 @@ export function createRoomStep({ cancel, running, due, follow = () => false, roo
       if (!cut) return false;
       cut = false;
       return true;
+    },
+    /** Whether the turn was cancelled at a step, for room or a switch, and the bridge has not taken it up yet. */
+    pending() {
+      return cut || moving;
     },
     /** Whether the turn was cancelled to follow a change of the chat's model or effort: true once, as the bridge takes it up. */
     moved() {
