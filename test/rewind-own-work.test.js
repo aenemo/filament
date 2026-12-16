@@ -5,7 +5,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { linkSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTurnTree } from "../src/app/turn-tree.js";
@@ -87,5 +87,23 @@ describe("Undo takes back the chat's own work", () => {
     await tree.take(1, { command: true });
     const plan = await planOf(id);
     assert.deepEqual([lists(plan).left, lists(plan).cannot, plan.errors], [[], [], []]);
+  });
+
+  // (fails before: yes — finding 10.6: a file with another name on disk was planned as one to put back, and putBack
+  // then refused the whole rewind)
+  test("a file with another name on disk is said as one Filament cannot put back, and the rest go back", async () => {
+    const root = repo({ "a.txt": "original\n", "b.txt": "original\n" });
+    const [a, b] = [join(root, "a.txt"), join(root, "b.txt")];
+    const { id, tree } = chatTurn(root, "hard-link");
+    await tree.begin();
+    writeFileSync(a, "changed\n");
+    writeFileSync(b, "changed\n");
+    await tree.take(1, { own: [a, b] });
+    linkSync(a, join(root, "a-too.txt"));
+    const plan = await planOf(id);
+    assert.deepEqual(lists(plan), { files: ["b.txt"], left: [], cannot: ["a.txt"] });
+    const back = await putBack(plan, { name: `${id}/rewind-link` });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "original\n"]);
   });
 });

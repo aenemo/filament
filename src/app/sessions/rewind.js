@@ -210,6 +210,10 @@ export async function planFiles(rounds, { alone = null } = {}) {
         plan.cannot.push({ place, path: f.path, why: LINKED[linked] });
         continue;
       }
+      if (spots.some((p) => (lstatSync(join(place, p), { throwIfNoEntry: false })?.nlink ?? 1) > 1)) {
+        plan.cannot.push({ place, path: f.path, why: "another name on disk is the same file, which putting it back would change too" });
+        continue;
+      }
       if (spots.some((p) => !nowE.entries.has(p) && existsSync(join(place, p)))) {
         plan.cannot.push({ place, path: f.path, why: "the snapshot missed a file on disk, so Undo could not recover it" });
         continue;
