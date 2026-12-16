@@ -217,10 +217,11 @@ run inside the draft.
   `context.results` sets tool outputs.
 - Compaction keeps the newest round. A refusal or two failures allow a free fold. `filament chat` shows cost
   and recall. Without `filament_recall`, replies stay whole. Learning skips declined writers.
-- The ring updates at compaction. `filament chats context <id>` shows count, writer, calls, cost and refusals.
-  Append `retry` to clear refusals. **Same model** excludes side writers.
-- `filament chats cache <id> --json` shows retries. Sum `round-cache` only. Report `unexplained`. `upgrade` happens once.
-- The writer’s window limits calls, `rules.trim.maxSliceTokens` limits slices. The row explains fallbacks.
+- The ring updates on compaction. `filament chats context <id>` lists count, writer, calls, cost and
+  refusals. Add `retry` to clear them. **Same model** excludes side writers.
+- `filament chats cache <id> --json` lists retries. Sum only `round-cache`. Report `unexplained`.
+  `upgrade` runs once. `rules` marks operator edits.
+- Calls fit the writer's window, slices fit `rules.trim.maxSliceTokens`. Rows explain fallbacks.
 - Settings › Experimental › **Ask before compacting** offers writers and local folds.
 - **Back after a break** (`context.compaction.resumeQuestion`) asks before a full-price cold read.
   *Send as it is* skips compaction.

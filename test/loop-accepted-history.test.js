@@ -61,6 +61,48 @@ test("the last accepted request covers its answer after " + edge + (effort ? " w
   }
 }));
 
+for (const model of ["brain-model", "claude-sonnet-5-5", "claude-fable-5-2"])
+test("operator rules explain only the changes they make on " + model, () => wireChat({
+  model, strict: true,
+  answer: (body, n) => signed(body, n === 1 || n === 3 ? use("read" + n) : text()),
+}, async chat => {
+  const change = async mode => {
+    const { config } = await (await chat.app.api("/api/state")).json();
+    const result = await chat.app.api("/api/config", { method: "PUT", body: {
+      ...config, rules: { ...config.rules, thinking: { ...config.rules.thinking, mode } },
+    } });
+    assert.equal(result.status, 200);
+  };
+  const level = effort => ({ settingsPatch: { model: { effort } }, sendAsIs: true });
+  await chat.send("first", level("low"));
+  await chat.send("second", level("high"));
+  const before = chat.rounds.at(-1);
+  const inPlace = model !== "brain-model";
+  const affected = model !== "claude-fable-5-2";
+  const shifted = inPlace && affected;
+  assert.deepEqual(thoughts(before), [1, inPlace ? 6 : 5]);
+  assert.equal(before.output_config.effort, inPlace ? "low" : "high");
+  await chat.restart();
+  await change("disabled");
+  const disabled = await chat.send("third");
+  assert.equal(disabled.thinking?.type, shifted ? "between_tools" : affected ? "disabled" : undefined);
+  assert.equal(disabled.output_config.effort, shifted ? "high" : before.output_config.effort);
+  assert.deepEqual(thoughts(disabled), shifted ? [1] : thoughts(before));
+  assert.equal(invalidAt(disabled), -1);
+  const changes = () => ticks(chat).at(-1).promptChecks[0].changes;
+  const at = shifted ? "output_config.effort" : "thinking";
+  assert.deepEqual(changes().map(c => c.event), Array(shifted ? 5 : Number(affected)).fill("rules"));
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), affected ? [["rules", Number(shifted), at]] : []);
+  await change("client");
+  const restored = await chat.send("fourth");
+  assert.deepEqual(restored.thinking, before.thinking);
+  assert.equal(restored.output_config.effort, before.output_config.effort);
+  assert.deepEqual(thoughts(restored), thoughts(disabled));
+  assert.deepEqual(rewrites(chat).slice(Number(affected)).map(r => [r.event, r.removed, r.changed]), affected ? [["rules", 0, at]] : []);
+  await chat.send("fifth");
+  assert.deepEqual(changes(), []);
+}));
+
 for (const fail of [false, true]) test("a worker's summary explains its next request" + (fail ? " after a failed attempt and restart" : ""), () => wireChat({
   strict: true,
   answer: (b, n) => {

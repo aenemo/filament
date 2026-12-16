@@ -22,6 +22,33 @@ function send(watch, id, body, { wire = "anthropic", draft = body, accept = true
   return row.promptChecks.at(-1);
 }
 
+test("operator rules explain forced tool choice without hiding unrelated edits", () => {
+  let last;
+  const history = () => requestHistory({ parent: {}, scope: { head: 0 }, archive: {
+    lastPrompt: () => last, keepPrompt: (_chain, _window, p) => { last = p; },
+  }, chain: "test" });
+  const run = (id, changed, accept) => {
+    const watch = history();
+    const body = { ...sample(), tool_choice: { type: changed ? "auto" : "any" } };
+    if (changed) body.messages[0].content = "unexpected edit";
+    const inspect = watch.sending(body);
+    assert.ok(inspect.prepare);
+    const sent = inspect.prepare(body, "local", "test", false, { tools: { forcedToolChoice: changed ? "auto" : "pass" } });
+    const rec = /** @type {any} */ ({ id, upstream: "local", upstreamModel: "test" });
+    inspect(rec, sent, "anthropic", JSON.stringify(sent));
+    if (accept) watch.accepted(id);
+    return rec.promptChecks[0];
+  };
+  run("one", false, true);
+  for (const accept of [false, true]) {
+    const check = run("two", true, accept);
+    assert.equal(check.previous, "one");
+    assert.deepEqual(check.changes.map(c => [c.at, c.event]), [["tool_choice", "rules"], ["messages.0.content.0", undefined]]);
+    assert.equal(check.unexplained, 1);
+  }
+  assert.equal(run("three", true, true).changed, 0);
+});
+
 test("an appended note changes an earlier message even when all its original blocks match", () => {
   const watch = requestHistory({ parent: {} });
   send(watch, "before", sample());

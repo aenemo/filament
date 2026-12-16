@@ -182,7 +182,7 @@ export function createAttempt(
       notes.push(...asSent.notes);
     }
     const before = ctx.inspectPrompt?.cacheBefore;
-    if (ctx.inspectPrompt?.prepare) sent = ctx.inspectPrompt.prepare(sent, p.upstream.id, model, sent !== body);
+    if (ctx.inspectPrompt?.prepare) sent = ctx.inspectPrompt.prepare(sent, p.upstream.id, model, sent !== body, p.rules);
     if (sent !== body || before !== ctx.inspectPrompt?.cacheBefore) {
       p = planned(sent);
       if (p.error) return { error: { status: 502, message: p.error } };

@@ -7,7 +7,7 @@ import { bindingRefusal, boundThought, restoreOmissions, unbindAt, unbindThinkin
 
 export const REWRITE_EVENTS = Object.freeze(["settings", "update", "upgrade", "destination", "prefix missing", "history missing", "worker",
   "archive gap", "archive restored", "results", "view", "media", "project move", "compaction", "undo compaction", "fork",
-  "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "thinking off", "unexplained"]);
+  "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "rules", "thinking off", "unexplained"]);
 
 const digest = (s) => hash("sha256", s, "base64url").slice(0, 24);
 const kinds = new Set(["thinking", "redacted_thinking", "text", "tool_use", "tool_result", "image", "document",
@@ -200,6 +200,31 @@ function splitAnswer(was, now) {
   if (cut) return { event: "rewind", at: cut[2] };
 }
 
+// Compare the effective rules at the destination. Never retain patterns, model lists or overrides.
+function rulePrint({ thinking, effort, tools, params, translate }) {
+  const strip = [params?.strip, params?.stripRules];
+  return {
+    reasoning: digest(JSON.stringify([thinking, effort, strip, translate?.reasoning])),
+    choice: digest(JSON.stringify([tools?.forcedToolChoice, tools?.forcedToolChoiceModels, strip])),
+  };
+}
+
+// A changed effort entry shifts later wire addresses only if it enters or leaves the conversation.
+function ruleEntries(was, now) {
+  if (was.wire !== "anthropic" || !was.rules || !now.rules || was.rules.reasoning === now.rules.reasoning) return;
+  const a = was.effortAfter || [], b = now.effortAfter || [];
+  const entries = new Set();
+  let shift = Infinity;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if (a[i] !== b[i]) {
+      shift = 1 + i + Math.min(a[i] ?? Infinity, b[i] ?? Infinity);
+      break;
+    }
+    entries.add(a[i] + i + 1);
+  }
+  return i => i >= shift || entries.has(i) ? "rules" : undefined;
+}
+
 /** @returns {Change[]} */
 function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, original, presentation, split) {
   if (!was) return [];
@@ -212,14 +237,17 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, or
   const rewind = scope && (was.scope.rewound !== scope.rewound || was.scope.rewind !== scope.rewind)
     ? scope.rewound < was.scope.rewound ? "undo rewind" : "rewind" : undefined;
   const effort = scope && (was.scope.effort !== scope.effort || was.scope.budget !== scope.budget) ? "effort" : undefined;
-  if (was.effort && was.effort !== now.effort) changes.push({ at: "output_config.effort", event: route || effort || compact || rewind });
+  const reasoningRule = was.rules && now.rules && was.rules.reasoning !== now.rules.reasoning ? "rules" : undefined;
+  const choiceRule = was.rules && now.rules && was.rules.choice !== now.rules.choice ? "rules" : undefined;
+  const entry = ruleEntries(was, now);
+  if (was.effort && was.effort !== now.effort) changes.push({ at: "output_config.effort", event: route || effort || compact || rewind || reasoningRule });
   for (const key of ["tools", "system"]) {
     const a = was[key].blocks, b = now[key].blocks;
     const i = first(a, b);
     if (i !== -1) changes.push({ at: key + "." + i, before: kindOf(a[i]), after: kindOf(b[i]), event: route || project || compact || prefixEvent });
   }
   for (const key of ["thinking", "tool_choice"]) {
-    if (was[key] !== now[key]) changes.push({ at: key, event: route || (key === "thinking" ? effort : undefined) });
+    if (was[key] !== now[key]) changes.push({ at: key, event: route || (key === "thinking" ? effort || reasoningRule : choiceRule) });
   }
   const name = now.wire === "responses" ? "input" : "messages";
   // Appending new messages is ordinary progress. Replacing or losing a previous one is a change.
@@ -232,7 +260,7 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, or
     const source = original(i);
     changes.push({ at, before: kindOf(a[j]), after: kindOf(b[j]), event: route || project || compact ||
       (split?.at === i && split.event) || (i >= turnUser && rewind) || (i >= foldedFrom ? "rounds" : edits.get(source)) ||
-      presentation(i, a, b, j) ||
+      presentation(i, a, b, j) || entry?.(i) ||
       (dropped ? retired.get(source) || (scope && !scope.keep && i < turnUser ? "thinking off" : undefined) : undefined) });
     if (!b.length) break;
   }
@@ -321,7 +349,7 @@ function omissions(was, now, removed, sentIndex, original) {
  *   protect?: (body: any, json: string, effortAfter?: number[], canReplan?: boolean) => any,
  *   cacheBefore?: number, previousTurn?: number,
  *   expanded?: (indexOf: (at: number) => number, messages: any[]) => void,
- *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean) => any
+ *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean, rules?: any) => any
  * }} InspectPrompt */
 
 /**
@@ -441,6 +469,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       pending = null;
       const mine = ++generation;
       const continued = thread && !firstAccepted && previous;
+      let rules;
       let media = new Map();
       let changed = edits;
       let dropped = retired;
@@ -475,7 +504,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         try {
           const head = thread ? (previous?.head ?? 0) + Number(rewrites.has("compaction")) : scope?.head ?? (stored ? archive.newestCompactionId(chain, window) : 0);
           const fingerprints = wire === "anthropic" && checked?.json === json ? checked.value : prompt(body, json, wire);
-          const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...(scope && { scope: { ...scope, turnUser, sentUser: sentIndex(turnUser) } }), ...(effortAfter && { effortAfter }), ...fingerprints };
+          const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...(scope && { scope: { ...scope, turnUser, sentUser: sentIndex(turnUser) } }), ...(effortAfter && { effortAfter }), ...(rules && { rules }), ...fingerprints };
           if (scope?.turn && turnUser >= 0) {
             const start = scope.joined ? turnUser + 1 : turnUser;
             const starts = positions.filter(([turn, at]) => turn !== scope.turn && at < start);
@@ -545,7 +574,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const messages = body.messages.slice();
           for (const i of restored) unbindAt(messages, i);
           const a = previous.messages[from], b = value.messages[from];
-          const cause = continued && prefix ? "worker" : a && b && presentation(from, a, b, first(a, b));
+          const cause = continued && prefix ? "worker" :
+            (a && b && presentation(from, a, b, first(a, b))) || ruleEntries(previous, { rules, effortAfter })?.(from);
           if (cause) dropped = new Map(dropped);
           const left = unbindThinking(messages, from, cause ? i => dropped.set(original(i), cause) : undefined);
           if (left || restored.length) {
@@ -583,11 +613,12 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       markers(i => i, draft.messages);
       inspect.expanded = markers;
       // A fallback may take a different route. Its edits belong to the loop only if this attempt succeeds.
-      inspect.prepare = (sent, provider, model, converted) => {
+      inspect.prepare = (sent, provider, model, converted, effective) => {
         if (mine !== generation) return sent;
         const start = performance.now();
         commit = undefined;
         effortAfter = undefined;
+        rules = effective && rulePrint(effective);
         changed = edits;
         dropped = retired;
         const moved = previous && (previous.provider !== provider || previous.model !== model);
@@ -661,7 +692,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       retired.clear();
       edits.clear();
       for (const { event, at } of pending.changes) {
-        if ((event === "results" || event === "view") && !rewrites.has(event)) rewrites.set(event, { event, removed: 0, changed: at });
+        if ((event === "results" || event === "view" || event === "rules") && !rewrites.has(event)) rewrites.set(event, { event, removed: 0, changed: at });
       }
       // The first unknown change can be beyond the eight addresses kept on the request record.
       const unknown = pending.changes.find(c => !c.event)?.at ?? pending.check.draftMismatch?.at;
