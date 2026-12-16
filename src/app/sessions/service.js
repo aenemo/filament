@@ -2606,7 +2606,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const was = chain.meta?.[key] || null;
     const pin = !agent && chain.meta?.loopPrefix;
     const remoteAccess = typeof chain.meta?.agentDevice === "string" ? (agentsFenced?.(chain.id) ? "fenced" : "full") : undefined;
-    const held = pin && pin.remoteAccess === remoteAccess && pin.head === newest && pin.build === now.build && was?.build === now.build && pin.choice === promptChoice(archive().chainSettings(chain.id));
+    const held = pin && pin.remoteAccess === remoteAccess && pin.head === newest && pin.build === now.build && was?.build === now.build && isDeepStrictEqual(pin.choice, promptChoice(archive().chainSettings(chain.id)));
     const changes = !held && (agent || Number(was?.head ?? 0) === newest) ? printChanges(was, now) : [];
     return { key, now, was, newest, changes, held };
   }
@@ -5004,6 +5004,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // What the body's blocks weigh, as the composition weighed them: the loop's turn weighs its conversation by them.
         weights: keptWeights?.weights ?? null,
         settings: eff,
+        ...(!agentUp && { promptChoice: promptChoice(settings.layers.session) }),
         ...(selected ? { accountRoute: selected } : {}),
         signal: live.cancel.signal,
         // What the turn waits on before its request is sent, said on its lock: memory's lookups, which the page may let

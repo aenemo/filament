@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { KNOBS, flatten, unflatten, validateLayer } from "../src/services/session-settings.js";
+import { promptChoice, warmPrefix } from "../src/app/agent/warm-prefix.js";
 import { invalidAt, ticks, wireChat } from "./helpers/loop-wire.js";
 
 function choice(path, knob, root) {
@@ -23,6 +24,62 @@ function choice(path, knob, root) {
   if (knob.type === "number" || knob.type === "int") return knob.default === knob.min ? knob.min + 1 : knob.min;
   throw Error(path);
 }
+
+test("the schema names every setting that can change the tools or standing instructions", () => wireChat({}, async chat => {
+  const { archive, id, root } = chat;
+  const base = flatten(archive.chainSettings(id));
+  const changed = [];
+  await chat.send("start");
+  const pin = () => archive.getChain(id).meta.loopPrefix;
+  const before = pin().sent;
+  for (const [path, k] of Object.entries(KNOBS)) {
+    if (path === "model.accountPriority") continue; // Only coding agents can take an automatic account order.
+    archive.setChainSettings(id, unflatten({ ...base, [path]: choice(path, k, root) }));
+    // An update uses the candidate regardless of the flag. Compare the bytes it actually saved.
+    archive.mergeMeta(id, { loopPrefix: { ...pin(), build: "before this build" } });
+    await chat.send("continue", { sendAsIs: true });
+    if (pin().sent !== before) changed.push(path);
+  }
+  const conditional = {
+    "model.window": "This fixture offers a single context window.",
+    "memory.enabled": "The session writer also mirrors this into the chat's mute state.",
+    "instructions.files": "The sample project has no GUIDE.md.",
+    "instructions.userFiles": "The sample project has no AGENTS.md.",
+    "plugins.mcp": "The sample connector is off. Both live connector loads run in loop-warm-prefix.",
+    "plugins.on": "The sample plugin is off. A plugin can supply tools, instructions and skills.",
+  };
+  assert.deepEqual(Object.keys(KNOBS).filter(path => KNOBS[path].prompt).sort(), [...changed, ...Object.keys(conditional)].sort());
+}));
+
+test("each prompt setting can adopt a held default explicitly, once, even if it already resolved to that value", () => {
+  for (const [path, knob] of Object.entries(KNOBS)) {
+    if (!knob.prompt) continue;
+    const root = process.cwd();
+    let pin, stored;
+    const archive = {
+      transaction: run => run(),
+      keepLoopPrefix: (id, hash, value) => { stored = value; return true; },
+      readLoopPrefix: () => stored,
+      mergeMeta: (id, { loopPrefix }) => { pin = loopPrefix; },
+    };
+    const select = (standing, layer) => warmPrefix({
+      archive, chain: "chat", choice: promptChoice(layer), prior: pin, root, model: "test", head: 0, destination: "test",
+      tools: path === "loop.tools" && standing === "old" ? [{ name: "bash" }] : [], memory: [], connectors: [], names: {}, tell: false,
+      system: /** @type {any} */ ({ standing, request: "", overlay: "", parallel: false, trailer: false }),
+    });
+    const value = unflatten({ [path]: choice(path, knob, root) });
+    assert.ok(select("old", {}).keep(), path);
+    const pending = select("new", {});
+    assert.equal(pending.system, "old", path);
+    assert.ok(pending.keep(), path);
+    const explicit = select("new", value);
+    assert.deepEqual([explicit.event, explicit.system], ["settings", "new"], path);
+    assert.equal(select("new", value).event, "settings", "an unaccepted request consumed " + path);
+    assert.ok(explicit.keep(), path);
+    assert.equal(select("new", value).event, "", path);
+    assert.equal(select("new", {}).event, "", "unchanged prompt after unsetting " + path);
+  }
+});
 
 test("every chat setting rewrites the accepted prefix only when its bytes change", () => wireChat({ strict: true }, async chat => {
   const { archive, id, root } = chat;

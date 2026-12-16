@@ -293,6 +293,49 @@ test("a global briefing switch leaves the warm system alone, even across a later
   });
 });
 
+for (const [name, model] of [["reply limit", { maxTokens: 8000 }], ["effort", { effort: "low" }]]) {
+  test("a global briefing change and a " + name + " edit before the same request keep its prefix", async () => {
+    let briefing = true;
+    await wireChat({
+      strict: true,
+      configure: cfg => { cfg.sessions = { ...cfg.sessions, defaults: { memory: { briefing } } }; },
+      answer: (body, n) => signed(body, n === 1 ? use("initial") : text()),
+    }, async chat => {
+      const before = await chat.send("start");
+      briefing = false;
+      await chat.restart();
+      const after = await chat.send("second", { settingsPatch: { model }, sendAsIs: true });
+      assert.ok(JSON.stringify(after.system) === JSON.stringify(before.system), "an unrelated edit released a held global change");
+      assert.ok(after.messages[1].content.some(b => b.type === "thinking"));
+      assert.deepEqual(ticks(chat).at(-1).promptChecks[0].changes.filter(c => c.event === "settings"), []);
+    });
+  });
+}
+
+for (const load of ["on-demand", "core"]) test("choosing a held " + load + " connector in the chat takes it once", async () => {
+  let enabled = false;
+  const server = { name: "extra", command: process.versions.electron ? "node" : process.execPath,
+    args: [fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url)), "--echo-name", "echo"], load };
+  await wireChat({
+    strict: true,
+    configure: cfg => { cfg.sessions = { ...cfg.sessions, defaults: { plugins: { mcp: [{ ...server, enabled }] } } }; },
+    answer: (body, n) => signed(body, n === 1 ? use("first") : text()),
+  }, async chat => {
+    const names = b => b.tools.map(t => t.name).filter(n => n === "mcp" || n.startsWith("mcp__"));
+    const before = await chat.send("start");
+    enabled = true;
+    await chat.restart();
+    const held = await chat.send("second");
+    assert.deepEqual(names(held), names(before));
+    const after = await chat.send("choose", { settingsPatch: { plugins: { mcp: [{ name: "extra", enabled: true }] } }, sendAsIs: true });
+    assert.ok(names(after).length > names(before).length);
+    assert.match(JSON.stringify(after.system), /extra/);
+    const next = await chat.send("next");
+    assert.deepEqual(names(next), names(after));
+    assert.deepEqual(ticks(chat).map(t => t.promptChecks[0].changes.some(c => c.event === "settings")), [false, true, false]);
+  });
+});
+
 test("the chat's briefing setting changes the system once and names the change", () => wireChat({
   answer: (body, n) => signed(body, n === 1 ? use("initial") : text()),
 }, async chat => {

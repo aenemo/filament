@@ -31,6 +31,7 @@
  * @property {import("../../core/tokens.js").BlockWeights | null} [weights]  a session turn's: the sessions' keeper of what
  *   the composed body's blocks weigh (`createBlockWeights`, by the archive's names for them), which the loop's turn
  *   weighs its conversation by
+ * @property {ReturnType<typeof import("../agent/warm-prefix.js").promptChoice>} [promptChoice]  snapshot of this chat's prompt settings at the time of composition
  * @property {any} [settings]  a session turn's effective settings document (HarnessV2 §5), resolved by the sessions service:
  *   the situate stage puts it on `sit.settings`, where memory and the loop read their knobs
  * @property {AbortSignal} [signal]  a session turn's own stop (the sessions service's `cancelTurn`): the only thing that

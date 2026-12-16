@@ -114,6 +114,31 @@ test("a fork after a summary owns its compaction and can fork again at an earlie
   assert.deepEqual(rewrites(chat), []);
 }));
 
+test("an explicit briefing choice before a fork applies on the first accepted request of each chat", async () => {
+  let briefing = true;
+  await wireChat({
+    configure: cfg => { cfg.sessions = { ...cfg.sessions, defaults: { memory: { briefing } } }; },
+    answer: exchange,
+  }, async chat => {
+    const before = await chat.send("one");
+    briefing = false;
+    await chat.restart();
+    const held = await chat.send("two");
+    assert.equal(JSON.stringify(held.system), JSON.stringify(before.system));
+    const r = await chat.app.api(chat.api + "/settings", { method: "PATCH", body: { patch: { memory: { briefing: false } } } });
+    assert.equal(r.status, 200);
+    const child = await fork(chat, 2);
+    for (const id of [child, chat.id]) {
+      const body = await next(chat, id);
+      assert.doesNotMatch(JSON.stringify(body.system), /filament-memory/);
+      assert.equal(invalidAt(body), -1);
+      assert.deepEqual(rewrites(chat).map(row => row.event), ["settings"]);
+      await next(chat, id);
+      assert.deepEqual(rewrites(chat), []);
+    }
+  });
+});
+
 test("forking before a tools notice restores it once, forking after keeps it in place", () => wireChat({}, async chat => {
   await chat.send("one");
   const r = await chat.app.api("/api/agents/reviewer", { method: "PUT", body: { may: "copy" } });

@@ -1648,7 +1648,7 @@ export function createAgentLoopTurn(deps) {
       if (!native) return null;
       const route = findRoute(settings, name);
       return warmPrefix({
-        archive: archiveOf, chain: instrChain, prior, root, model: readModelName(settings, name).base, tell,
+        archive: archiveOf, chain: instrChain, choice: memState.sit.promptChoice, prior, root, model: readModelName(settings, name).base, tell,
         head, system, tools, memory: memoryNow, names: mcpNames, connectors: mcpTools, remoteAccess, notice: openings?.notice,
         destination: [route?.upstream, route?.upstreamModel, routeWires(settings, name), wordsOnly],
       });
