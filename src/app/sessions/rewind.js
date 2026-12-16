@@ -305,7 +305,7 @@ function leftOnDisk(spot, twin) {
  * the line endings it gets back where the snapshot kept none (`contentAt`); left out, those it has on disk now.
  * @param {readonly (Spot & { commit: string | null })[]} spots
  * @param {Map<string, string> | null} undo  each place's commit as it stood before, to go back to on a failure
- * @param {Stage} [stage] @param {() => boolean} [current]
+ * @param {Stage} [stage] @param {() => string | null} [current]  why the files may not move now, in words; null where they may
  * @returns {Promise<{ ok: true, moved: Spot[] } | { ok: false, error: string, moved?: Spot[] }>}  `moved`: each spot with
  *   the endings it had; on a failure, those it wrote whole (no `undo`), or those it could not put back as they were
  */
@@ -329,7 +329,8 @@ async function putAs(spots, undo, stage, current) {
     if (!c.ok) return { ok: false, error: `${s.path} could not be read as it was (${c.error})` };
     writes.push({ place: s.place, path: s.path, abs, data: c.data, exec: entry.mode === "100755", eol: currentEol });
   }
-  if (current && !current()) return { ok: false, error: "The chat or file ownership changed during the restore. Nothing moved." };
+  const changed = current?.();
+  if (changed) return { ok: false, error: `${changed} Nothing moved.` };
   const twins = caseTwins(spots);
   // Removals first: on a disk that ignores case, removing a name after its twin by case was written removes that file.
   const order = [...writes.keys()].sort((i, j) => Number(writes[j].data == null) - Number(writes[i].data == null));
@@ -428,7 +429,7 @@ export async function letGo(kept) {
  * Put a plan's files back: each place snapshotted first under its own ref (`ref`, a name under the snapshots' prefix:
  * what Undo comes back to), then every file as it was. A rewind that ends with nothing moved keeps none of them; one
  * that leaves files as it wrote them keeps them, to check those against.
- * @param {FilesPlan} plan @param {{ name: string, stage?: Stage, current?: () => boolean }} o
+ * @param {FilesPlan} plan @param {{ name: string, stage?: Stage, current?: () => string | null }} o
  * @returns {Promise<{ ok: true, places: { place: string, pre: string }[], spots: Spot[], kept: Kept[] } | { ok: false, error: string }>}
  */
 export async function putBack(plan, { name, stage, current }) {
@@ -468,7 +469,7 @@ export async function putBack(plan, { name, stage, current }) {
  * Undo a rewind's files: each spot it wrote or removed as the snapshot taken before it holds it. Each place is
  * snapshotted first, so a write that fails puts back what had moved before it.
  * @param {readonly Spot[]} spots @param {readonly { place: string, pre: string }[]} places
- * @param {Stage} [stage] @param {() => boolean} [current]
+ * @param {Stage} [stage] @param {() => string | null} [current]  why the files may not move now, in words (`putAs`)
  */
 export async function putForward(spots, places, stage, current) {
   const pre = new Map(places.map((p) => [p.place, p.pre]));

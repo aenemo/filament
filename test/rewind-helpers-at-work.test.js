@@ -53,6 +53,17 @@ const withHelper = (launch, check, first) => {
     }
   });
 };
+/**
+ * The chat's helpers as its registry tells them, its next answer as though none had started yet: a helper launched
+ * between a rewind's first check and its write. → what puts the registry back. @param {any} chat
+ */
+const unseenOnce = (chat) => {
+  const registry = chat.app.app.subagents;
+  const real = registry.writingIn;
+  let seen = false;
+  registry.writingIn = (/** @type {string} */ id) => (seen ? real(id) : ((seen = true), []));
+  return () => (registry.writingIn = real);
+};
 /** @param {any} chat @param {string} what */
 const rewind = (chat, what) => chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 1, what } });
 /** @param {any} chat */
@@ -84,6 +95,36 @@ test("Undo of a rewind's files waits for a helper at work in the folder, in the 
   const r = await rewind(chat, "files");
   assert.equal(r.status, 200, await r.clone().text());
   assert.equal(existsSync(join(chat.root, "b.txt")), false);
+}));
+
+// (fails before: yes — the lead's owed test for A2 (H1): the check just before anything moves refused in no helper's
+// words, only that the chat or its files' ownership changed)
+test("a helper launched between a rewind's check and its write holds the files back in its words, nothing moved", () => withHelper({ may: "edit", worktree: false }, async (chat) => {
+  const seen = unseenOnce(chat);
+  try {
+    const r = await rewind(chat, "files");
+    assert.equal(r.status, 409, await r.clone().text());
+    assert.match((await r.json()).error, /^The helper "Holder" \(sa_[0-9a-f]+\) is still working in this folder: stop it or wait for it\. Nothing moved\.$/);
+  } finally {
+    seen();
+  }
+  assert.equal(readFileSync(join(chat.root, "b.txt"), "utf8"), "made\n", "nothing moved");
+}));
+
+// (fails before: yes — the same for Undo (H3))
+test("a helper launched between Undo's check and its write holds it back in its words, the rewind standing", () => withHelper({ may: "edit", worktree: false }, async (chat) => {
+  const seen = unseenOnce(chat);
+  try {
+    const undo = await chat.app.api(chat.api + "/rewind/undo", { method: "POST", body: {} });
+    assert.equal(undo.status, 409, await undo.clone().text());
+    assert.match((await undo.json()).error, /^the rewind stands: The helper "Holder" \(sa_[0-9a-f]+\) is still working in this folder: stop it or wait for it\. Nothing moved\.$/);
+  } finally {
+    seen();
+  }
+  assert.equal(existsSync(join(chat.root, "b.txt")), false, "the rewind stands");
+}, async (chat) => {
+  const r = await rewind(chat, "files");
+  assert.equal(r.status, 200, await r.clone().text());
 }));
 
 // (fails before: no — pins the other side: a helper that writes nothing holds nothing back)

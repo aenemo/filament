@@ -8257,9 +8257,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (plan.left.length) plan.errors.push({ place: plan.left[0].place, error: "Some files may include newer edits or another chat’s work. Rewind the conversation alone." });
       if (missed) plan.errors.push({ place: cwdOf(chain), error: "No complete repository snapshot for turn " + missed.n + "." });
     }
-    // A writer in a different chat can record a conflicting change while Git reads the files.
-    const current = () => !heldByOther(chain) && !helpersIn(chain, plan.files.map((f) => f.place)) && isDeepStrictEqual(rounds, roundsFrom(memory.roundsOf(chain.id).rounds, n)) &&
-      (!alone || !plan.files.some((f) => f.via === "command") || isDeepStrictEqual(alone, memory.placesAlone(chain.id, rounds.map((r) => r.place))));
+    // A writer in a different chat can record a conflicting change while Git reads the files: why they may not move now.
+    const current = () => helpersIn(chain, plan.files.map((f) => f.place)) || (heldByOther(chain) || !isDeepStrictEqual(rounds, roundsFrom(memory.roundsOf(chain.id).rounds, n)) ||
+      (alone && plan.files.some((f) => f.via === "command") && !isDeepStrictEqual(alone, memory.placesAlone(chain.id, rounds.map((r) => r.place))))
+      ? "The chat or file ownership changed during the rewind." : null);
     return { ...plan, current };
   };
   /** The rewind a session's next message has still to carry (`meta.rewind`, `rewindTo`), or null. @param {any} chain */
@@ -8383,7 +8384,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (what === "files" && !moved.spots.length)
       throw refusal(409, plan.left.length ? "Nothing moved. The remaining edits may belong to you or another chat." : `nothing to put back: ${plan.cannot.length || plan.outside.length ? `the files this chat changed from turn ${n} on cannot be put back` : `the files are as they were before turn ${n}`}`);
     const recordRewind = () => {
-      if (edit && !plan.current()) throw refusal(409, "The chat or file ownership changed during the rewind.");
+      const changed = edit ? plan.current() : null;
+      if (changed) throw refusal(409, changed);
       const line = what === "files" ? null : memory.markRewound(chain.id, { from: n, by: "harness", what });
       const kept = what === "conversation" ? [...plan.files, ...plan.left].map((f) => f.path) : [];
       const note = rewindNote({ what, turn: n, to: line?.to ?? null, spots: moved.spots, kept });
@@ -8428,8 +8430,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (held) throw refusal(409, held);
     const edit = r.spots?.length ? await rewindSet(chain) : null;
     if (Array.isArray(r.spots) && r.spots.length) {
-      const back = await putForward(r.spots, places, edit?.stage,
-        () => !heldByOther(chain) && !helpersIn(chain, places.map((/** @type {any} */ p) => p.place)) && standingRewind(chainOf(chain.id))?.at === r.at);
+      const back = await putForward(r.spots, places, edit?.stage, () => helpersIn(chain, places.map((/** @type {any} */ p) => p.place)) ||
+        (heldByOther(chain) || standingRewind(chainOf(chain.id))?.at !== r.at ? "The chat changed during Undo." : null));
       if (!back.ok) throw refusal(409, `the rewind stands: ${back.error}`);
     }
     const recordUndo = () => {
