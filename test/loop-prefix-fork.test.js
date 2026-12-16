@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { callsOn, invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+import { forkPrompt } from "../src/services/memory/fork-prompt.js";
 
 const thoughts = b => b.messages.flatMap((m, i) => m.content?.some?.(v => v.type === "thinking") ? [i] : []);
 const rewrites = chat => chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites || [];
@@ -57,6 +58,47 @@ test("fork and rewind split a joined " + kind + " answer" + (prior ? " after a t
     await next(chat, id);
     assert.deepEqual(rewrites(chat), []);
   }
+}));
+
+test("a nested fork keeps an unverified reply flag only at its original boundary", () => {
+  const prompt = {
+    head: 0, wire: "anthropic", tools: { blocks: [] }, system: { blocks: [] },
+    scope: { turn: 3 }, messages: Array.from({ length: 7 }, () => []),
+    cuts: [[1, 0, 0], [2, 4, 4], [3, 6, 6]],
+    answerNotes: [{ ask: 2, answer: 4, draft: 5, at: 5, bound: false }],
+  };
+  const line = forkPrompt(prompt, new Map([[1, 10], [2, 20], [4, 40]]), new Map(), true);
+  assert.equal(line.messages.length, 5);
+  assert.equal(line.unverifiedAnswer, true);
+  const same = forkPrompt(line, new Map([[10, 11], [20, 21], [40, 41]]), new Map());
+  assert.equal(same.unverifiedAnswer, true);
+  const earlier = forkPrompt(line, new Map([[10, 11]]), new Map());
+  assert.equal(earlier.messages.length, 4);
+  assert.ok(!earlier.unverifiedAnswer);
+});
+
+for (const [last, rewind] of [[2, 2], [3, 2], [3, 3]]) test("rewind to turn " + rewind + " before the first send in a fork at turn " + last, () => wireChat({
+  strict: true,
+  answer: (body, n) => signed(body, n === 1 ? use("first") : n === 3 ? use("ask", "ask", { question: "Proceed?" }) : text()),
+}, async chat => {
+  await chat.send("check");
+  await chat.send("ask");
+  assert.equal(chat.archive.getChain(chat.id).meta.paused?.kind, "ask");
+  const answered = await chat.send("yes");
+  assert.deepEqual(thoughts(answered), [1, 5]);
+  const child = await fork(chat, last);
+  const back = await chat.app.api("/api/sessions/" + child + "/rewind", { method: "POST", body: { turn: rewind, what: "conversation" } });
+  assert.equal(back.status, 200, await back.clone().text());
+  await chat.restart();
+  const sent = await next(chat, child);
+  assert.deepEqual(thoughts(sent), [1]);
+  assert.equal(invalidAt(sent), -1);
+  const split = rewind === 3;
+  assert.equal(sent.messages.length, split ? 7 : 5);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), split ? [["rewind", 1, "messages.5.content.0"]] : []);
+  assert.equal(chat.archive.lastPrompt(child, "harness").answerNotes?.length ?? 0, Number(split));
+  await next(chat, child);
+  assert.deepEqual(rewrites(chat), []);
 }));
 
 test("a line fork restores the signed question that the live line replaced with its note", () => wireChat({

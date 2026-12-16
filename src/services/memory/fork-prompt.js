@@ -36,7 +36,7 @@ export function forkPrompt(parent, turns, compactions, line = false) {
   const [turn, turnUser, sentUser] = cuts.at(-1) ?? [null, -1, -1];
   const prompt = {
     ...parent, head, cuts, splitAt, inherited: true, beforeSummary: !!parent.head && !compactions.has(parent.head), messages: parent.messages.slice(0, end),
-    ...(rejoined && !restored.bound && { unverifiedAnswer: true }),
+    unverifiedAnswer: rejoined ? !restored.bound : end === parent.messages.length && parent.unverifiedAnswer,
     scope: { ...scope, head, turn, turnUser, sentUser },
   };
   if (parent.answerNotes) prompt.answerNotes = parent.answerNotes.flatMap(n =>

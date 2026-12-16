@@ -217,7 +217,7 @@ function splitAnswer(was, now) {
     const edge = prefix ? was.messages.findIndex((m, i) => !now.messages[i] || first(m, now.messages[i]) !== -1) : 0;
     now.answerNotes = notes.map(n => n.bound && edge >= 0 && edge < n.at ? { ...n, bound: false } : n);
   }
-  if (was.splitAt != null) return { event: "fork", at: was.splitAt };
+  if (was.splitAt != null && kept.has(was.scope.turn)) return { event: "fork", at: was.splitAt };
   if (index > 0) return { event: "rewind", at: was.cuts[index][2] };
 }
 
