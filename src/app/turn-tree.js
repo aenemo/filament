@@ -92,7 +92,10 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, perRound
   const unsaid = [];
   /** What each path's place is, once asked. @type {Map<string, Promise<{ place: string | null, outside: boolean, error: string }>>} */
   const places = new Map();
-  const since = memory.archive?.now?.() ?? Date.now();
+  const clock = () => memory.archive?.now?.() ?? Date.now();
+  const since = clock();
+  /** When this turn's tree took each of its snapshots: a round's window, from which another chat's writes overlap it. @type {Map<string, number>} */
+  const takenAt = new Map();
   /** Places with an initial snapshot and no other chat at the start. @type {Set<string>} */
   const solo = new Set();
   /**
@@ -167,6 +170,7 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, perRound
   const snap = async (place, { name, message, keep, leave = true, from: parent, timeoutMs, signal = null }) => {
     if (broken.has(place)) return null;
     const f = await folder();
+    const asked = clock();
     const s = await snapshotTree(place, { name: place === f ? name : `${name}-in-${placeKey(place)}`, previous: parent === undefined ? lastOf(place) : parent, message, keep, signal, ...(timeoutMs ? { timeoutMs } : {}) });
     if (copies) {
       if (!s.ok || !s.at || !s.head || s.left?.length) incomplete.add(place);
@@ -179,7 +183,10 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, perRound
       if (s.timedOut && leave) broken.set(place, s.error || "unknown");
       return s;
     }
-    if (s.at) last.set(place, s.at);
+    if (s.at) {
+      last.set(place, s.at);
+      if (!takenAt.has(s.at)) takenAt.set(s.at, asked);
+    }
     return s;
   };
 
@@ -327,7 +334,8 @@ export function createTurnTree({ memory, chainId, turnId, turnNo, root, perRound
       for (const [agent, paths] of named.get("") || [])
         out.rows.push({ place: "", round, agent, before: null, after: null, base: "none", own: [...new Set(paths)], command: false });
       for (const row of out.rows) {
-        if (memory.recordRoundChange?.(turnId, row) == null) missingRound = true;
+        const window = row.before ? takenAt.get(row.before) : undefined;
+        if (memory.recordRoundChange?.(turnId, window === undefined ? row : { ...row, since: window }) == null) missingRound = true;
         else row.turn = turnNo;
       }
       rememberSet();

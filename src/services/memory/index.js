@@ -2704,7 +2704,7 @@ export class MemoryService {
       const n = this.archive.newestTurnN(chainId);
       const turnId = n ? this.archive.getTurns(chainId, { from: n, to: n })[0]?.id : null;
       /** @type {import("../../core/types.js").RoundChange} */
-      const c = { place, round: null, agent, before: null, after: null, base: "apply", own, command: false };
+      const c = { place, round: null, agent, before: null, after: null, base: "apply", own, command: false, since: this.archive.now() };
       if (!turnId) return this.archive.addChainChange(chainId, c);
       return this.recordRoundChange(turnId, c);
     } catch (e) {

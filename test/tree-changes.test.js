@@ -336,20 +336,26 @@ describe("a turn's record: each agent's own files, per place", { skip: !hasGit &
   /** Each own file with its marks: agent, path, status, also, via. @param {any[]} files */
   const marked = (files) => files.map((f) => [f.agent, f.path, f.status, !!f.also, f.via || null]).sort((a, b) => `${a[0]}|${a[1]}`.localeCompare(`${b[0]}|${b[1]}`));
 
-  test("a paused turn's next command gets its own checks before and after", async () => {
+  // (fails before: yes — the review of ea5e73420: this test made its resumed tree unlike the loop's (no `perRound`) and
+  // read no record of the command's credit nor of its round's window, which a paused turn's next round must have of its
+  // own: from its turn's start, a chat that wrote and went while it was paused took the credit)
+  test("a paused turn's next command gets its own checks before and after, its credit, and its round's own window", async () => {
     const dir = repo("resumed-command-");
     const place = top(dir);
     const mem = chainRecord();
     const args = { memory: mem, chainId: "resume", turnId: 1, turnNo: 1, root: dir };
+    /** @type {string[]} */
     const checked = [];
-    mem.placesAlone = (chain, places) => { checked.push(chain); return new Set(places); };
+    mem.placesAlone = (/** @type {string} */ chain, /** @type {string[]} */ places) => (checked.push(chain), new Set(places));
     const first = createTurnTree({ ...args, perRound: true });
     await first.begin();
     assert.deepEqual(checked, [], "no chat scan before a command is known");
-    const resumed = createTurnTree({ ...args, from: first.next() });
+    const resumed = createTurnTree({ ...args, perRound: true, from: first.next() });
+    const resumedAt = Date.now();
     await resumed.before(2, { command: true });
     writeFileSync(join(dir, "own.txt"), "mine\n");
     await resumed.take(2, { command: true });
+    assert.deepEqual(mem.rows.map((r) => [r.round, r.commandAlone, Number(r.since) >= resumedAt]), [[2, true, true]], "credited, from the resumed round's own snapshot");
     const out = await ownChangesOf(mem.of(1), { alone: new Set([place]) });
     assert.deepEqual(checked, ["resume", "resume"]);
     assert.deepEqual(marked(out.files), [["", "own.txt", "added", false, "command"]]);

@@ -16,6 +16,8 @@ import { removeDirs } from "./helpers/wait.js";
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
 const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", env: GIT_ENV, windowsHide: true }).trim();
+/** A moment, so two records' times differ. */
+const tick = () => new Promise((done) => setTimeout(done, 5));
 /** @param {any} plan */
 const lists = (plan) => ({ files: plan.files.map((/** @type {any} */ f) => f.path), left: plan.left.map((/** @type {any} */ f) => f.path), cannot: plan.cannot.map((/** @type {any} */ f) => f.path) });
 
@@ -87,6 +89,47 @@ describe("Undo takes back the chat's own work", () => {
     await tree.take(1, { command: true });
     const plan = await planOf(id);
     assert.deepEqual([lists(plan).left, lists(plan).cannot, plan.errors], [[], [], []]);
+  });
+
+  // (fails before: yes — finding 8: a round's overlap was read from its turn's start, so another chat's write that had
+  // ended before this round began made this chat's own write shared, and kept)
+  test("a write made after another chat's had ended is the chat's own to take back, though its turn began before", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const a = join(root, "a.txt");
+    const late = chatTurn(root, "began-first", { perRound: true });
+    await tick();
+    const early = chatTurn(root, "wrote-first");
+    await early.tree.begin();
+    writeFileSync(a, "the other chat\n");
+    await early.tree.take(1, { own: [a] });
+    await tick();
+    await late.tree.before(1, { paths: [a] });
+    writeFileSync(a, "the other chat\nthen mine\n");
+    await late.tree.take(1, { own: [a] });
+    assert.deepEqual(memory().roundsOf(early.id).rounds.map((/** @type {any} */ r) => r.shared ?? null), [null], "the other chat's write is its own too");
+    const plan = await planOf(late.id);
+    assert.deepEqual(lists(plan), { files: ["a.txt"], left: [], cannot: [] });
+    const back = await putBack(plan, { name: `${late.id}/rewind-late` });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    assert.equal(readFileSync(a, "utf8"), "the other chat\n", "back to before its own write: the other chat's kept");
+  });
+
+  // (fails before: yes — finding 8: an Apply recorded on a turn begun long before measured its overlap from that
+  // turn's start, and took a later chat's command credit from it)
+  test("an Apply recorded on an older turn takes no credit from the chats that wrote alone since", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const older = chatTurn(root, "applies-later");
+    await tick();
+    const alone = chatTurn(root, "worked-alone", { perRound: true });
+    memory().archive.mergeMeta(older.id, { archived: true });
+    await alone.tree.before(1, { command: true });
+    writeFileSync(join(root, "built.txt"), "built\n");
+    await alone.tree.take(1, { command: true });
+    const credit = () => memory().roundsOf(alone.id).rounds.map((/** @type {any} */ r) => r.commandAlone ?? null);
+    assert.deepEqual(credit(), [true], "alone, its command's files are its own");
+    await tick();
+    memory().recordApplied(older.id, { place: memory().roundsOf(alone.id).rounds[0].place, agent: "sa_1", own: ["a.txt"] });
+    assert.deepEqual(credit(), [true], "an Apply after it takes none of that from it");
   });
 
   // (fails before: yes — finding 10.6: a file with another name on disk was planned as one to put back, and putBack

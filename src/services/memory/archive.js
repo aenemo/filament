@@ -4293,16 +4293,15 @@ export class Archive {
     return this.#tx(() => {
       const row = this.#q("SELECT chain_id, started_at FROM turns WHERE id = ?").get(turnId);
       if (!row) throw new Error(`Archive: no turn ${turnId}`);
-      return this.#saveRound(String(row.chain_id), turnId, Number(row.started_at), change);
+      return this.#saveRound(String(row.chain_id), turnId, Number.isFinite(change.since) ? Number(change.since) : Number(row.started_at), change);
     });
   }
-  // An Apply before the chat’s first turn still writes to this place.
+  // An Apply before the chat’s first turn still writes to this place, as of its own moment.
   /** @param {string} chainId @param {RoundChange} change */
   addChainChange(chainId, change) {
     return this.#tx(() => {
-      const row = this.#q("SELECT started_at FROM chains WHERE id = ?").get(String(chainId));
-      if (!row) throw new Error(`Archive: no chain ${chainId}`);
-      return this.#saveRound(String(chainId), 0, Number(row.started_at), { ...change, before: null, after: null, command: false, round: null });
+      if (!this.hasChain(String(chainId))) throw new Error(`Archive: no chain ${chainId}`);
+      return this.#saveRound(String(chainId), 0, Number.isFinite(change.since) ? Number(change.since) : this.now(), { ...change, before: null, after: null, command: false, round: null });
     });
   }
   /** @param {string} chain @param {number} turn @param {number} since @param {RoundChange} change */

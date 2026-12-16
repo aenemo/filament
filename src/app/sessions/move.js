@@ -444,7 +444,7 @@ export function createChatMove({ memory, config, sessionTurns = null, cwdOf, bus
             { place: p.from.place, before: from, after: snaps.fromAfter },
             { place: target, before: toBefore, after: snaps.toAfter },
           ]) {
-            const seq = memory.recordRoundChange(turnId, { ...r, round: null, agent, base: "move", own, command: false });
+            const seq = memory.recordRoundChange(turnId, { ...r, round: null, agent, base: "move", own, command: false, since: archive().now() });
             if (seq != null) seqs.push(seq);
           }
         }
