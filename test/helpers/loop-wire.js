@@ -35,13 +35,15 @@ export function callsOn(body, blocks) {
 
 /** A real session with a local scripted provider. Only calls with tools are rounds of the loop or a fork of it.
  * @param {{ answer?: (body: any, n: number, headers: any) => any, translated?: (body: any, n: number) => any, configure?: (cfg: any) => void, settings?: any, model?: string, strict?: boolean }} opts
- * @param {(chat: { rounds: any[], app: Awaited<ReturnType<typeof startApp>>, root: string, archive: any, send: (content: any, extra?: any) => Promise<any>, id: string, api: string, restart: () => Promise<void> }) => Promise<void>} run
+ * @param {(chat: { rounds: any[], replies: any[], app: Awaited<ReturnType<typeof startApp>>, root: string, archive: any, send: (content: any, extra?: any) => Promise<any>, id: string, api: string, restart: () => Promise<void> }) => Promise<void>} run
  */
 export async function wireChat({ answer = body => signed(body, text()), translated, configure, settings, model = "brain-model", strict = false }, run) {
   const root = mkdtempSync(join(tmpdir(), "filament-wire-"));
   writeFileSync(join(root, "a.txt"), "alpha");
   /** @type {any[]} */
   const rounds = [];
+  /** @type {any[]} */
+  const replies = [];
   /** @type {{ attempt: number, at: number }[]} */
   const invalid = [];
   const up = await countedUpstream(async call => {
@@ -62,7 +64,10 @@ export async function wireChat({ answer = body => signed(body, text()), translat
         } } };
       }
     }
-    return answer(call.body, rounds.push(call.body), call.headers);
+    const n = rounds.push(call.body);
+    const response = await answer(call.body, n, call.headers);
+    replies[n - 1] = response?.json?.content;
+    return response;
   });
   /** @param {string} [dataDir] */
   const start = (dataDir = undefined) => startApp({
@@ -114,7 +119,7 @@ export async function wireChat({ answer = body => signed(body, text()), translat
       app = await start(app.dataDir);
     };
     try {
-      await run({ rounds, get app() { return app; }, get archive() { return app.app.memory.archive; }, root, id, api, send, restart });
+      await run({ rounds, replies, get app() { return app; }, get archive() { return app.app.memory.archive; }, root, id, api, send, restart });
       verify();
     } finally {
       await app.stop();

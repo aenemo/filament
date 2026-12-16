@@ -8,6 +8,7 @@ import { REMOTES_FILE } from "../src/services/machines/remotes.js";
 import { newGoal } from "../src/services/memory/goal.js";
 import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
 import { reply, signed, text, use, wireChat } from "./helpers/loop-wire.js";
+import { matrix } from "./helpers/loop-matrix.js";
 
 // Keep the draw order stable so a failing seed can be replayed.
 function random(seed) {
@@ -52,7 +53,7 @@ function explicit(body, patch) {
 }
 
 // Synthetic replies have unique text or tool ids. Their identity survives a fork, a restart and a change of index.
-function verify(body, record, turn, seen) {
+function verify(body, record, turn, seen, answer) {
   const check = record.promptChecks?.[0];
   const changed = check?.changes.find(c => c.at.startsWith("messages."));
   if (changed) {
@@ -63,15 +64,24 @@ function verify(body, record, turn, seen) {
       assert.ok(marks.includes(prior), "before " + changed.at + " (" + changed.event + ") expected " + prior + ", marked " + marks);
     }
   }
-  for (const m of body.messages) {
+  const key = blocks => blocks.find(b => b.type === "tool_use")?.id ?? blocks.find(b => b.type === "text")?.text;
+  const signed = blocks => blocks.some(b => b.type === "thinking" && b.signature);
+  const rows = (turn?.promptRewrites || []).filter(r => r.request === record.id && r.removed > 0);
+  const available = rows.map(r => ({ ...r, left: r.removed }));
+  for (const [at, m] of body.messages.entries()) {
     if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
-    const key = m.content.find(b => b.type === "tool_use")?.id ?? m.content.find(b => b.type === "text")?.text;
-    if (!key) continue;
-    const signed = m.content.some(b => b.type === "thinking" && b.signature);
-    if (!signed && seen.has(key)) assert.ok(turn?.promptRewrites?.length || turn?.thinkingRefusals?.length, "silent reasoning removal for " + key + " " + JSON.stringify(check?.changes.map(c => [c.at, c.event])));
-    if (signed) seen.add(key);
-    else if (!record.forkFor) seen.delete(key);
+    const id = key(m.content);
+    if (!id) continue;
+    if (signed(m.content)) seen.add(id);
+    else if (seen.has(id)) {
+      const row = available.find(r => r.left && r.from <= at && Number(/^messages\.(\d+)/.exec(r.changed)?.[1] || 0) <= at);
+      assert.ok(row, "omitted reasoning at " + at + ", reported " + JSON.stringify(rows.map(r => [r.event, r.from, r.changed, r.removed])));
+      row.left--;
+      if (!record.forkFor) seen.delete(id);
+    }
   }
+  // Only tool replies carry signed blocks into history. A closing reply is archived as text.
+  if (answer?.some(b => b.type === "tool_use") && signed(answer) && !record.forkFor) seen.add(key(answer));
 }
 
 function walk(seed, choices, script = /** @type {string[]} */ ([])) {
@@ -137,7 +147,7 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
       assert.ok(!records.some(r => r.promptRewrites?.some(w => w.event === "destination")), "the walk stays on one provider and model");
       const attempts = records.filter(r => r.agentOf || r.forkFor);
       assert.equal(attempts.length, chat.rounds.length - n, "one usage record for each request");
-      attempts.forEach((r, i) => verify(chat.rounds[n + i], r, usage.byId.get(r.agentOf || r.forkFor), history));
+      attempts.forEach((r, i) => verify(chat.rounds[n + i], r, usage.byId.get(r.agentOf || r.forkFor), history, chat.replies[n + i]));
       return result;
     };
     const post = (path, body = {}, status = 200) => checked(() => request("/api/sessions/" + id + path, body, "POST", status), seen);
@@ -424,6 +434,8 @@ function walk(seed, choices, script = /** @type {string[]} */ ([])) {
 }
 
 // WALK_SEEDS=601-680 with optional WALK_OPS, WALK_MODEL and WALK_STEPS replays a longer batch.
+if (!process.env.WALK_OPS) matrix(model, verify);
+
 if (process.env.WALK_SEEDS) {
   const [lo, hi = lo] = process.env.WALK_SEEDS.split("-").map(Number);
   assert.ok(Number.isSafeInteger(lo) && Number.isSafeInteger(hi) && hi >= lo);
