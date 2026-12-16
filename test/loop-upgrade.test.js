@@ -8,6 +8,8 @@ import { Archive } from "../src/services/memory/archive.js";
 import { adoptOpenings } from "../src/app/agent/openings.js";
 import { messageHash } from "../src/services/memory/brain.js";
 import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
+import { cacheLine, savedCache } from "../src/cli/chat-cache.js";
+import { rewriteWords } from "../src/ui/harness/lib/labels.js";
 import { invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
 
 // Leave the same transcript, start lines and legacy block table that predate the first recorded request.
@@ -184,7 +186,7 @@ test("an upgrade places the eighth wake's notes once across a summary and never 
   assert.match(JSON.stringify(found[0]), /note eight.*standing eight.*lookup eight.*load eight.*more eight/);
   assert.doesNotMatch(JSON.stringify(first.messages.at(-1)), /eight|no such turn yet/);
   assert.deepEqual(sources(chat).slice(0, 8), before);
-  assert.deepEqual(rewrites(chat).map(r => r.event), ["prefix missing"]);
+  assert.deepEqual(rewrites(chat).map(r => r.event), ["upgrade"]);
   const owner = chat.archive.getTurns(id)[7].meta.opening;
   assert.ok(owner.memory);
   await chat.restart();
@@ -279,7 +281,14 @@ test("the first send after upgrade drops old signatures before sending and keeps
   await chat.send("next");
   assert.equal(hasThinking(chat.rounds[2].messages), false);
   assert.equal(invalidAt(chat.rounds[3]), -1);
-  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), [["prefix missing", 1]]);
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), [["upgrade", 1]]);
+  const { events } = await savedCache({ get: async path => (await chat.app.api("/api" + path)).json() }, chat.id);
+  const row = events.find(r => r.type === "prompt-rewrite");
+  assert.equal(row?.event, "upgrade");
+  for (const line of [cacheLine(row), rewriteWords(row)]) {
+    assert.match(line, /earlier version kept no record.*tools and instructions.*once/i);
+    assert.doesNotMatch(line, /missing|restore/i);
+  }
   assert.deepEqual(sources(chat).slice(0, 1), old);
   assert.ok(chat.archive.getChain(chat.id).meta.loopPrefix.hash);
   assert.equal(chat.rounds.length, 4);
@@ -366,7 +375,7 @@ test("answering a permission after upgrade keeps the original turn and the pendi
   assert.match(JSON.stringify(after.messages[0]), /check once/);
   assert.equal(after.messages.at(-1).content[0].tool_use_id, "check");
   assert.equal(hasThinking(after.messages), false);
-  assert.deepEqual(rewrites(chat).map(r => r.event), ["prefix missing"]);
+  assert.deepEqual(rewrites(chat).map(r => r.event), ["upgrade"]);
   await chat.restart();
   const next = await chat.send("another request");
   assert.deepEqual(next.messages.slice(0, after.messages.length).map(plain), after.messages.map(plain));
@@ -432,7 +441,7 @@ test("an upgrade persists ownership before a request fails and reports the missi
   const accepted = await chat.send("again");
   assert.match(JSON.stringify(accepted.messages[0]), /first note/);
   assert.doesNotMatch(JSON.stringify(accepted.messages[0]), /wrong note/);
-  assert.deepEqual(rewrites(chat).map(r => r.event), ["prefix missing"]);
+  assert.deepEqual(rewrites(chat).map(r => r.event), ["upgrade"]);
   await chat.send("after");
   assert.deepEqual(rewrites(chat), []);
 }));

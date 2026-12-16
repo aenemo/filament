@@ -299,7 +299,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       for (const key of keys) removed.add(key);
       retired.set(i, event);
     });
-    if (event !== "refusal" && (n || ["archive gap", "archive restored", "prefix missing", "history missing", "update", "settings"].includes(event))) {
+    if (event !== "refusal" && (n || ["archive gap", "archive restored", "upgrade", "prefix missing", "history missing", "update", "settings"].includes(event))) {
       const row = rewrites.get(event) || { event, removed: 0, from };
       row.from = Math.min(row.from, from);
       row.removed += n;

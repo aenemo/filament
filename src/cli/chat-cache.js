@@ -2,7 +2,7 @@
 import { CliError } from "./client.js";
 
 const pageSize = 500;
-const reasons = new Set(["settings", "update", "destination", "prefix missing", "history missing", "archive gap", "archive restored",
+const reasons = new Set(["settings", "update", "upgrade", "destination", "prefix missing", "history missing", "archive gap", "archive restored",
   "results", "view", "media", "project move", "compaction", "undo compaction", "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "thinking off"]);
 const location = /^(?:thinking|tool_choice|output_config\.effort|(?:tools|system|messages|input)(?:\.\d{1,9}(?:\.content\.\d{1,9})?)?)$/;
 
@@ -59,7 +59,7 @@ export function cacheLine(e) {
     parts.push("Reasoning refused", e.at && (e.verified ? e.at : e.at + " (unverified)"));
     parts.push(e.retry === "accepted" ? "Retry accepted" : e.retry === "declined" ? "Retry declined" : e.retry === "failed" ? "Retry failed" : "No retry");
   }
-  if (e.type === "prompt-rewrite") parts.push("History changed", e.event);
+  if (e.type === "prompt-rewrite") parts.push("History changed", e.event === "upgrade" ? "The earlier version kept no record of this chat’s tools and instructions, so Filament wrote them again once." : e.event);
   if (e.changed) parts.push("First change at " + e.changed);
   if (e.removed != null) parts.push(e.removed + (e.removed === 1 ? " reasoning block omitted" : " reasoning blocks omitted"));
   if (e.input != null) parts.push(e.input + " new input");

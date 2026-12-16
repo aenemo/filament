@@ -248,6 +248,8 @@ for (const fault of ["lost", "corrupt"]) test("a " + fault + " tool list disclos
   const check = ticks(chat).at(-1).promptChecks[0];
   assert.match(check.changes[0].at, /^tools\./);
   assert.equal(check.changes[0].event, "prefix missing");
+  const rows = chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites;
+  assert.deepEqual(rows.map(r => r.event), ["prefix missing"]);
   assert.ok(!JSON.stringify(changed.system).includes("modified in storage"));
   assert.match(JSON.stringify(changed.messages.at(-1)), /could not restore/i);
   assert.notEqual(archive.getChain(chat.id).meta.loopPrefix.hash, pin.hash);
