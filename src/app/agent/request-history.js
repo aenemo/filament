@@ -692,7 +692,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       retired.clear();
       edits.clear();
       for (const { event, at } of pending.changes) {
-        if ((event === "results" || event === "view" || event === "rules") && !rewrites.has(event)) rewrites.set(event, { event, removed: 0, changed: at });
+        if ((event === "results" || event === "view" || event === "rules" || event === "worker") && !rewrites.has(event)) rewrites.set(event, { event, removed: 0, changed: at });
       }
       // The first unknown change can be beyond the eight addresses kept on the request record.
       const unknown = pending.changes.find(c => !c.event)?.at ?? pending.check.draftMismatch?.at;

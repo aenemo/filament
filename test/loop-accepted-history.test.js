@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { invalidAt, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+import { invalidAt, reply, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
 import { upstreamControls, readEvents, until } from "./helpers/wait.js";
 import { textOpen, textDelta } from "./helpers/sse.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
@@ -134,6 +134,24 @@ for (const fail of [false, true]) test("a worker's summary explains its next req
   assert.equal(await follow(), "done");
   assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
   assert.equal(rewrites(chat).length, 1);
+}));
+
+test("a worker shows revised instructions once even without earlier reasoning", () => wireChat({
+  strict: true, answer: () => reply([text()]),
+}, async chat => {
+  const worker = chat.app.app.subagents.launch({ origin: "agent", chainId: chat.id, worker: "reviewer", may: "read", cwd: chat.root, parentModel: "brain-model", deliver: false, prompt: "Review the notes" });
+  if (!worker.ok) assert.fail(worker.error);
+  await worker.done;
+  assert.deepEqual(thoughts(chat.rounds[0]), []);
+  writeFileSync(join(chat.root, "AGENTS.md"), "Check the file names in the report.");
+  await chat.restart();
+  for (const message of ["Check again", "One more check"]) {
+    const next = chat.app.app.subagents.followUp(worker.id, { prompt: message, chainId: chat.id, deliver: false });
+    if (!next.ok) assert.fail(next.error);
+    assert.equal((await next.done).status, "done");
+    assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [["worker", 0, "system.0"]]);
+  }
+  assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
 }));
 
 for (const restart of [false, true]) for (const change of [false, true])
