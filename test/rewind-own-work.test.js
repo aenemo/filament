@@ -8,8 +8,9 @@ import { execFileSync } from "node:child_process";
 import fs, { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createTurnTree } from "../src/app/turn-tree.js";
+import { dirname, join } from "node:path";
+import { SNAPSHOT_REF_PREFIX, refNameOf } from "../src/adapters/git/snapshot.js";
+import { createTurnTree, placeKey } from "../src/app/turn-tree.js";
 import { planFiles, putBack, putForward, roundsFrom } from "../src/app/sessions/rewind.js";
 import { startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
@@ -722,6 +723,32 @@ describe("Undo takes back the chat's own work", () => {
     assert.equal(git(root, ["for-each-ref", `refs/filament/snapshots/${id}/rewind-*`]), "");
   });
 
+  // (fails before: no — the review of the second batch (C5a): a later place whose snapshot fails stops the rewind as one
+  // that changed does, the snapshot an earlier place kept let go)
+  test("a rewind whose second place cannot be snapshotted moves nothing and leaves no snapshot of its own behind", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const other = `${root}-worktree`;
+    made.push(other);
+    git(root, ["worktree", "add", "-q", "--detach", other]);
+    const [here, there] = [join(root, "a.txt"), join(other, "a.txt")];
+    const { id, tree } = chatTurn(root, "second-place-unsnapshotted");
+    await tree.begin();
+    await tree.before(1, { paths: [here, there] });
+    writeFileSync(here, "here\n");
+    writeFileSync(there, "there\n");
+    await tree.take(1, { own: [here, there] });
+    const plan = await planOf(id);
+    const name = `${id}/rewind-unsnapshotted`;
+    // The second place's ref held by a lock another git left.
+    const lock = join(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), SNAPSHOT_REF_PREFIX + refNameOf(`${name}-in-${placeKey(/** @type {any} */ (plan.files.at(-1)).place)}`) + ".lock");
+    mkdirSync(dirname(lock), { recursive: true });
+    writeFileSync(lock, "");
+    const r = await putBack(plan, { name });
+    assert.match(r.ok ? "" : r.error, /^Nothing moved: the folder .+ could not be snapshotted first \(git update-ref failed: /);
+    assert.equal(git(root, ["for-each-ref", `refs/filament/snapshots/${id}/rewind-*`]), "");
+    assert.deepEqual([readFileSync(here, "utf8"), readFileSync(there, "utf8")], ["here\n", "there\n"]);
+  });
+
   // (fails before: yes — the same finding: a rewind whose first write failed kept its snapshot from before)
   test("a rewind whose first write fails moves nothing and leaves no snapshot of its own behind", async () => {
     const root = repo({ "a.txt": "original\n" });
@@ -847,7 +874,29 @@ describe("Undo takes back the chat's own work", () => {
     const r = await putBack(plan, { name: `${id}/rewind-sub` });
     assert.match(r.ok ? "" : r.error, /^The snapshot left out files in /);
     assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "new\n"]);
+    // The review of the second batch (C5b): the refusal keeps no snapshot of its own.
+    assert.equal(git(root, ["for-each-ref", `refs/filament/snapshots/${id}/rewind-sub`]), "");
   });
+
+  // (fails before: no — the review of the second batch (C2b): a folder left out holds the files under it, not those in a
+  // folder whose name begins as its does)
+  for (const [folder, back] of /** @type {[string, boolean][]} */ ([["a/bc", true], ["a/b/c", false]]))
+    test(`a folder a/b the snapshot left out ${back ? "holds no file in a/bc, which goes back" : "holds a file in a/b/c, which stays"}`, async () => {
+      const root = repo({ "a.txt": "original\n" });
+      const file = join(root, ...folder.split("/"), "x.txt");
+      const { id, tree } = chatTurn(root, `left-out-${folder}`);
+      await tree.begin();
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "new\n");
+      await tree.take(1, { own: [file] });
+      const plan = await planOf(id);
+      assert.deepEqual(lists(plan).files, [`${folder}/x.txt`]);
+      mkdirSync(join(root, "a", "b"), { recursive: true });
+      git(join(root, "a", "b"), ["init", "-q"]);
+      const r = await putBack(plan, { name: `${id}/rewind-left-out-prefix` });
+      assert.equal(r.ok ? "" : r.error, back ? "" : `The snapshot left out files in ${plan.files[0].place}`);
+      assert.equal(existsSync(file), !back);
+    });
 
   // (fails before: no — the same guard for Undo: its look at the folder goes through the same check)
   test("an Undo whose file came to lie in a repository with no commit moves nothing", async () => {
