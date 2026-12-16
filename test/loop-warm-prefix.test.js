@@ -86,7 +86,7 @@ test("only a switch for the newly available tool releases its deferred descripti
   });
 });
 
-for (const change of ["another tool", "fenced memory", "browser back", "web_search", "delegate_read", "write"])
+for (const change of ["another tool", "fenced memory", "browser back", "web_search", "delegate_read", "space", "Space created", "write"])
 test("the update question agrees with the tool list after " + change, async () => {
   let enabled = false;
   await wireChat({
@@ -101,10 +101,15 @@ test("the update question agrees with the tool list after " + change, async () =
     fence();
     const first = await chat.send("first");
     assert.ok(!first.tools.some(t => t.name === "write"));
-    if (change === "delegate_read" || change === "web_search") assert.ok(!first.tools.some(t => t.name === change));
+    const name = change === "Space created" ? "space" : change;
+    if (["delegate_read", "web_search", "space"].includes(name)) assert.ok(!first.tools.some(t => t.name === name));
     enabled = true;
     await chat.restart();
     fence();
+    if (change === "Space created") {
+      const project = chat.archive.getChain(chat.id).project_id;
+      assert.equal((await chat.app.api("/api/space/" + project, { method: "POST" })).status, 200);
+    }
     const patch = async patch => {
       const result = await chat.app.api(chat.api + "/settings", { method: "PATCH", body: { patch } });
       assert.equal(result.status, 200);
@@ -115,13 +120,14 @@ test("the update question agrees with the tool list after " + change, async () =
     } else if (change === "delegate_read" || change === "web_search") {
       await patch({ loop: { tools: { [change]: false } } });
     } else if (change !== "fenced memory") {
-      await patch({ loop: { tools: change === "write" ? { write: true } : { read: true } } });
+      await patch({ loop: { tools: { [name === "write" || name === "space" ? name : "read"]: true } } });
     }
     const preview = await chat.app.app.sessions.preview(chat.id, {});
-    const released = change === "write";
+    const released = change === "write" || change === "Space created";
     assert.deepEqual(preview.current.printChanged, released ? ["tools switched on: write"] : []);
     const request = await chat.send("continue", { sendAsIs: released });
     assert.equal(request.tools.some(t => t.name === "write"), released);
+    if (name === "space") assert.equal(request.tools.some(t => t.name === "space"), released);
     if (!released) assert.deepEqual(request.tools, first.tools);
     assert.deepEqual(ticks(chat).at(-1).promptChecks[0].changes.some(c => c.event === "settings"), released);
   });

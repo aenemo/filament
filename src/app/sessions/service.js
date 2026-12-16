@@ -40,7 +40,7 @@ import { calibFactor } from "../../services/token-calib.js";
 import { pinHashOf } from "../../core/fold.js";
 import { textOfMessage, askLine, useLine, withoutAskLine, ownTurnText } from "../../core/messages.js";
 import { lazy, lazyOver } from "../../core/lazy.js";
-import { AGENTS_CHAT_OFF, PAUSE_KINDS, parseAgentModel, realFolder, loopConfig, disabledTools, folderVerdict, outsideRootsWords, shareKeptOut } from "../agent/turn.js";
+import { PAUSE_KINDS, parseAgentModel, realFolder, loopConfig, disabledTools, folderVerdict, outsideRootsWords, shareKeptOut } from "../agent/turn.js";
 import { rulesFrom, permissionOf, mirrorLearnedRule } from "../agent/rules.js";
 import { ALWAYS_MAX, ALWAYS_RUN, folderIs, keepsOf, keptOf, withKept, withoutKept } from "../agent/chat-always.js";
 import { plain } from "../agent/grants.js";
@@ -595,6 +595,7 @@ export function settingsChangeOfLine(line) {
  *     callTimeOf?: (model: string, kind: "compact") => { ms: number, calls: number } | null } | null,
  *   publish?: ((chainId: string, event: any) => void) | null,
  *   parks?: { letGo: (chainId: string) => void } | null,
+ *   previewTools?: (chainId: string, model: string, doc: any, remoteAccess?: string) => readonly any[],
  *   runs?: (Pick<import("../../services/runs.js").RunLog, "hasRun"> & Partial<Pick<import("../../services/runs.js").RunLog, "runningIn" | "events">>) | null,
  *   modelProblem?: ((name: string) => string | null) | null,
  *   backingModelProblem?: ((name: string) => string | null) | null,
@@ -725,7 +726,7 @@ export function settingsChangeOfLine(line) {
  */
 
 /** @param {SessionsDeps} deps */
-export function createSessions({ memory, config, pipeline, ops, log, forkSession, sessionTurns = null, subagents = null, records = null, publish = null, parks = null, runs = null, modelProblem = null, backingModelProblem = null, walled = null, environment = null, agentCards = null, results = null, flows = null, agentSelf = null, agentTasks = null, agentTaskStop = null, mcpTests = null, spaceMade = null, chatWatchers = null, chatWatching = null, copies = null, copyLease = null, agentTakesMcp = null, agentReopensOn = null, agentProfile = null, agentsFenced = null, graphKept = null, graphWhere = null, stillOpen = null, sideOffers = null, plans = null, withPlugins = null, wakeComing = null, remoteAtWork = null, remoteStandIn = null, wakeEnded = null, graphChecks = null, goalRound = null, roomMade = null, cardUnanswered = null, switchTurn = null, recoveryTurn = null, roomHoldMs = ROOM_SEND_MS, idleWake = null, letters = null, turnEnded = null, threadReady = null, worktreeSets = null, agentHold = null, accountRoute = null, weightsKept = 150_000, now = Date.now }) {
+export function createSessions({ memory, config, pipeline, ops, log, forkSession, sessionTurns = null, subagents = null, records = null, publish = null, parks = null, previewTools, runs = null, modelProblem = null, backingModelProblem = null, walled = null, environment = null, agentCards = null, results = null, flows = null, agentSelf = null, agentTasks = null, agentTaskStop = null, mcpTests = null, spaceMade = null, chatWatchers = null, chatWatching = null, copies = null, copyLease = null, agentTakesMcp = null, agentReopensOn = null, agentProfile = null, agentsFenced = null, graphKept = null, graphWhere = null, stillOpen = null, sideOffers = null, plans = null, withPlugins = null, wakeComing = null, remoteAtWork = null, remoteStandIn = null, wakeEnded = null, graphChecks = null, goalRound = null, roomMade = null, cardUnanswered = null, switchTurn = null, recoveryTurn = null, roomHoldMs = ROOM_SEND_MS, idleWake = null, letters = null, turnEnded = null, threadReady = null, worktreeSets = null, agentHold = null, accountRoute = null, weightsKept = 150_000, now = Date.now }) {
   /** A document with what its plugins on bring (B3), as a turn's request reads it. @param {any} doc @param {{ project?: string | null, chat?: string | null, cwd?: string }} where */
   const pluginsIn = (doc, where) => (withPlugins && doc ? withPlugins(doc, where) : doc);
   // One turn at a time in a chat is SessionTurns' (HarnessV3 Step 3 D12), keyed by the chain key and shared with the
@@ -2611,17 +2612,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const lists = () => {
       let held;
       try { held = archive().readLoopPrefix(chain.id, pin.hash)?.tools; } catch {}
-      if (!Array.isArray(held)) return null;
+      if (!Array.isArray(held) || !previewTools) return null;
       const model = modelNameOf(eff, chain.model);
-      if (modelCapsFor(cfg, parseAgentModel(model)?.model || model)?.tools?.available === false) return { held, current: [] };
-      const al = loopConfig(cfg.agentLoop, doc.loop);
-      const reader = String(al.readerModel || "").trim();
-      const disabled = disabledTools(al.tools);
-      if (remoteAccess) disabled.push("secret", "thread");
-      if (remoteAccess === "fenced") disabled.push(...AGENTS_CHAT_OFF);
-      const current = loopToolArgs({ disabled, web: doc.plugins?.web, graph: true, comeBack: true,
-        delegateRead: !!reader && !parseAgentModel(reader) && !modelProblem?.(reader) });
-      return { held, current };
+      return { held, current: previewTools(chain.id, parseAgentModel(model)?.model || model, doc, remoteAccess) };
     };
     const held = pin && pin.remoteAccess === remoteAccess && pin.head === newest && pin.build === now.build && was?.build === now.build &&
       !promptEdit(pin, promptChoice(settings.layers.session), lists);

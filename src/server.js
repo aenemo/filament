@@ -2486,6 +2486,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     publish: (chainId, e) => events.publish("compactions", { ...e, chainId }),
     // The loop's paused turns: one whose question ended with no answer's turn is let go with its in-process work.
     parks: { letGo: (chainId) => agentLoop.letGo(chainId) },
+    previewTools: agentLoop.previewTools,
     runs,
     // The New Task board weighs the reader model by the loop's own refusal rule (HarnessV3-NewTask NT-D6), and the
     // Environment section by the loop's own capture (HarnessV3-SystemPrompt SP-D7).

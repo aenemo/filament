@@ -697,6 +697,36 @@ export function createAgentLoopTurn(deps) {
   /** The loop's turns in flight, by their request's id: each one's hang-up, and its end, its record closed (`cutAll`). @type {Map<string, { cut: AbortController, ended: Promise<void> }>} */
   const inFlight = new Map();
 
+  // The preview and the turn must agree on which session switches can actually change a tool.
+  function toolOffer({ cfg, model, al, chain, composed, archive, visuals, remoteAccess, host, resume, webDoc }) {
+    const sessionOff = disabledTools(al.tools);
+    const artifacts = deps.artifacts && chain && artifactsMakeHere({ composed, host });
+    const spaceProject = deps.space && chain && !host?.self ? spaceProjectOf(deps.space, chain) : null;
+    const flowHere = !host && composed ? flowAtOf(deps.flow, chain) : null;
+    const threadHere = !host && !remoteAccess && composed ? threadAtOf(deps.thread, chain) : null;
+    const comeBackOffered = !host && composed && !!chain;
+    const toolsSaid = host?.fork ? null : modelCapsFor(cfg, model)?.tools || null;
+    const wordsOnly = !!toolsSaid && !toolsSaid.available;
+    // Worker cards can remove tools. An orchestrator's switches apply at call time to preserve the prefix.
+    const off = wordsOnly ? [...LOOP_TOOL_NAMES] : [...new Set([
+      ...sessionOff, ...(host ? SUBAGENT_OFF : []), ...(host ? cardOffTools(host.card?.toolsOff) : []),
+      ...(remoteAccess === "fenced" ? AGENTS_CHAT_OFF : []), ...(remoteAccess ? [SECRET] : []),
+      ...(visuals ? [] : [SHOW_VISUAL]), ...(artifacts ? [] : [ARTIFACT]), ...(spaceProject ? [] : [SPACE]),
+      ...(flowHere ? [] : [FLOW_NAME]), ...(threadHere ? [] : [THREAD]),
+    ])];
+    const graphChain = !host && !wordsOnly && deps.graphs && composed && chain && archive?.getChain ? chain : null;
+    const web = webDoc ? { fetch: webDoc.fetch === true, search: webDoc.search === true } : null;
+    const reader = off.includes("delegate_read") ? "" : resume ? resume.paused.readerModel : String(al.readerModel || "").trim();
+    const problem = reader && !resume ? parseAgentModel(reader)
+      ? { why: "it is the agent loop itself" } : plainModelProblem(cfg, reader, destination) : null;
+    const readerModel = problem ? "" : reader;
+    const tools = (extra = {}) => wordsOnly ? Object.freeze([]) : loopToolArgs({
+      disabled: off, delegateRead: !!readerModel, web, graph: !!graphChain, comeBack: comeBackOffered, ...extra,
+    });
+    return { tools, sessionOff, artifacts, spaceProject, flowHere, threadHere, comeBackOffered, toolsSaid, wordsOnly,
+      off, graphChain, web, readerModel, readerProblem: problem && { reader, why: problem.why } };
+  }
+
   /**
    * One turn of the loop, among those in flight until it has ended: its record is closed by then (`cutAll`).
    * @param {AgentTurnArgs} args
@@ -980,11 +1010,6 @@ export function createAgentLoopTurn(deps) {
     const worktreesListed = !setId && fixedMode === "read-only" ? worktreeReadsOf(cfg, root, whose).then((l) => (fenced ? l.filter((f) => !deps.agentsFolder?.(f, agentDevice)) : l)) : null;
     /** @type {string[]} */
     let worktreeReads = [];
-    // The session may switch tools off (`loop.tools`); the set and the prompt line naming the missing ones are frozen
-    // per choice, so the bytes hold from tick to tick. Read per turn: a resumed turn runs under the document as it
-    // stands now (the folder is the question's, the tools are not part of the parked state). A sub-agent is offered
-    // the same set minus SUBAGENT_OFF (nobody to ask, nothing to plan for, no recursion).
-    const sessionOff = disabledTools(al.tools);
     // A visual shows in the harness's chat (HarnessV4_Visuals_Plan VS-D2): offered in a session the harness draws, where
     // the archive has a place to keep it — the turn, a sub-agent's the turn that launched it, and its session for one no
     // turn launched (VS-D48) or for a turn memory keeps no row of (`rowless`: one it leaves out for a reason of its own,
@@ -993,11 +1018,17 @@ export function createAgentLoopTurn(deps) {
     const visualsHere = memState?.sit?.composed && archiveOf?.addTurnVisual
       ? visualHome(archiveOf, { turn: (host ? memState?.prep?.launchTurn : memState?.prep?.turn) || null, chain: sessionChain, by: host ? { id: host.id, exchange: host.brief.exchange } : null, rowless: !!memState?.rowless })
       : null;
-    // An artifact (HarnessV4_Artifacts_Plan AF-D3): made in a session the harness draws, by its own agent and the
-    // agents it sends or asks (OA1) — never by an agent that started by itself. Elsewhere, none.
+    const offered = toolOffer({
+      cfg, model, al, chain: sessionChain, composed: !!memState?.sit?.composed, archive: archiveOf, visuals: !!visualsHere,
+      remoteAccess, host, resume, webDoc: memState?.sit?.settings?.plugins?.web,
+    });
+    const { sessionOff, spaceProject, flowHere, threadHere, comeBackOffered, toolsSaid, wordsOnly,
+      off, graphChain, web, readerModel, readerProblem } = offered;
+    if (readerProblem)
+      (rec.changes ||= []).push(`agent: delegate_read not offered — the reader model "${readerProblem.reader}" is refused (${readerProblem.why})`);
     const artifactChain = sessionChain;
     const artifactsHere =
-      deps.artifacts && artifactChain && artifactsMakeHere({ composed: !!memState?.sit?.composed, host })
+      offered.artifacts && deps.artifacts && artifactChain
         ? {
             store: deps.artifacts,
             at: {
@@ -1015,67 +1046,23 @@ export function createAgentLoopTurn(deps) {
     // the person made (10-29) —, none else (`spaceProjectOf`). The other chats are named as the chat's agent may read
     // them (core/space.js `readerNames`).
     const spaceDeps = deps.space || null;
-    const spaceProject = spaceDeps && artifactChain && (!host || !host.self) ? spaceProjectOf(spaceDeps, artifactChain) : null;
     /** @type {import("./space.js").SpaceAt | null} */
     const spaceHere =
       spaceDeps && spaceProject && artifactChain
         ? { store: spaceDeps.store, project: spaceProject, chain: artifactChain, name: host ? String(host.card?.name || host.id) : null, ...readerNames(spaceDeps, artifactChain), on: () => spaceDeps.on(artifactChain), fed: spaceDeps.fed, connection: spaceDeps.connection, modelOf: spaceDeps.modelOf, cwdOf: spaceDeps.cwdOf, sending: spaceDeps.sending, dashboards: spaceDeps.dashboards ?? null, lanes: spaceDeps.lanes ?? null, routines: spaceDeps.routines ?? null, runOf: spaceDeps.runOf, chatsOf: spaceDeps.chatsOf, guidance: spaceDeps.guidance ?? null, placeIn: spaceDeps.placeIn, toolReads: spaceDeps.toolReads }
         : null;
-    // A flow beside the chat (HarnessV4_OneAgent_Plan OA3): designed by a harness chat's own agent — never a sub-agent —
-    // from its first message, its drafts only after the person's /flow.
-    const flowHere = !host && memState?.sit?.composed ? flowAtOf(deps.flow, artifactChain) : null;
-    // A thread of the chat (app/threads.js): started by a harness chat's own agent in the same places — never in a chat
-    // of another machine's agents, Full control or not: a chat it starts would be a chat of the person's here.
-    const threadHere = !host && !agentsChat && memState?.sit?.composed ? threadAtOf(deps.thread, artifactChain) : null;
     // The skill a crafter chat crafts (agent/craft-tool.js): its own agent's to write, in that chat alone.
     const craftHere = !host && !fenced ? craftAtOf(deps.craft, artifactChain) : null;
-    // Coming back to the chat later (agent/come-back.js): its own agent's, in a chat Filament composes — the waker starts
-    // no turn of a client's own conversation.
-    const comeBackOffered = !host && !!memState?.sit?.composed && !!artifactChain;
     // A sub-agent that only reads runs the check of the graph task it looks at, in a copy of the folder (agent/run-check.js,
     // x20): offered where it holds one.
     const runCheckOffered = !!host && !!registry && registry.checksOf(host.id).length > 0;
-    // A model that takes no tools (HarnessV4_Tasks E4: its row on the Upstreams page, or its provider's listing, says
-    // so) is offered none: the turn runs in words, its prompt says why, and nothing a tool would need is set up. A
-    // fork keeps the main agent's set as it was sent, which for such a model was none.
-    const toolsSaid = host?.fork ? null : modelCapsFor(cfg, model)?.tools || null;
-    const wordsOnly = !!toolsSaid && !toolsSaid.available;
-    // A sub-agent goes without what its card switched off too (HarnessV4_ShippedAgents_Plan SA2): the chat's switches
-    // and its card's only take away from what its level gives (SA-D4, SA-D5). An active orchestrator's `toolsOff` is
-    // enforced at call time via `notCallable` (below) rather than stripping offered tools, keeping the prompt cache
-    // invariant across mid-chat orchestrator switches.
-    const cardOff = host ? cardOffTools(host.card?.toolsOff) : [];
-    // A secret's card asks in none of another machine's agents' chats, Full control or not, as a coding agent's there is
-    // never offered one (agent-tools.js `asksSecrets`): what Filament keeps is the person's.
-    const off = wordsOnly ? [...LOOP_TOOL_NAMES] : [...new Set([...sessionOff, ...(host ? SUBAGENT_OFF : []), ...cardOff, ...(fenced ? AGENTS_CHAT_OFF : []), ...(agentsChat ? [SECRET] : []), ...(visualsHere ? [] : [SHOW_VISUAL]), ...(artifactsHere ? [] : [ARTIFACT]), ...(spaceHere ? [] : [SPACE]), ...(flowHere ? [] : [FLOW_NAME]), ...(threadHere ? [] : [THREAD])])];
-    // The session's task graph (HarnessV3-TaskGraph), always on (the owner's word of 10-29): the session's own agent's — a
-    // lead's as well — kept on its chain by the process's graph runner (graph-runner.js). A harness chat's own turn (one
-    // the session composed) alone: an outside client's request is not reshaped by it (V4-D105). A sub-agent, a fork, a
-    // worker and a model that takes no tools never have it.
     const graphs = deps.graphs || null;
-    const graphChain = !host && !wordsOnly && graphs && memState?.sit?.composed && sessionChain && archiveOf?.getChain ? sessionChain : null;
     const graphOn = !!graphChain;
-    let readerModel = resume ? resume.paused.readerModel : String(al.readerModel || "").trim();
-    if (readerModel && off.includes("delegate_read")) readerModel = "";
-    else if (readerModel && !resume) {
-      const problem = parseAgentModel(readerModel)
-        ? { why: "it is the agent loop itself" }
-        : plainModelProblem(cfg, readerModel, destination);
-      if (problem) {
-        (rec.changes ||= []).push(`agent: delegate_read not offered — the reader model "${readerModel}" is refused (${problem.why})`);
-        readerModel = "";
-      }
-    }
     if (resume) {
       (rec.changes ||= []).push("agent: resumed after the developer answered");
       const asked = String(inboundHeaders["x-filament-cwd"] || "").trim();
       if (asked && realFolder(asked) !== root) (rec.changes ||= []).push(`agent: the answer continues in the folder the question was asked in, not the ${asked} the request named`);
     }
-    // The web hands (§5.7) ride only on a session's say-so: `plugins.web.fetch` / `plugins.web.search` in the document.
-    // A request riding no document gets none; the operator's `agentLoop.web` says where searches go and whether
-    // private addresses may be reached.
-    const webDoc = memState?.sit?.settings?.plugins?.web || null;
-    const web = webDoc ? { fetch: webDoc.fetch === true, search: webDoc.search === true } : null;
     const webOn = [web?.fetch && !off.includes("web_fetch") ? "web_fetch" : null, web?.search && !off.includes("web_search") ? "web_search" : null].filter((x) => x != null);
     const webCfg = cfg.agentLoop?.web || {};
     // The agent's browser (HarnessV4_Browser_Plan BR-D5): the chat's, on its session's say-so — `plugins.browser` —
@@ -1210,7 +1197,7 @@ export function createAgentLoopTurn(deps) {
     const commandsThere = keepsMachine && !off.includes("bash_background") ? createRemoteCommands({ machines: deps.machines ?? null }) : null;
     if (commandsThere) (rec.changes ||= []).push("agent: this Filament keeps a machine for its agents: bash_background takes machine and cwd, and runs its command there");
     if (keepsMachine && !off.includes(THREAD)) (rec.changes ||= []).push("agent: this Filament keeps a machine for its agents: thread takes machine, and starts its thread there");
-    const own = wordsOnly ? Object.freeze([]) : loopToolArgs({ delegateRead: !!readerModel, disabled: off, web, graph: graphOn, report: !!host?.task, asks, places, browser: browserOn, craft: !!craftHere, comeBack: comeBackOffered, runCheck: runCheckOffered, machines: keepsMachine });
+    const own = offered.tools({ report: !!host?.task, asks, places, browser: browserOn, craft: !!craftHere, runCheck: runCheckOffered, machines: keepsMachine });
     // A fork (subagents.js, view `fork`) runs on the main agent's request furniture as it was sent — its system
     // prompt, tools, thinking and output ceiling — and on the messages the registry composed: every round then sends
     // the prefix the provider already caches. SUBAGENT_OFF's tools stay in its set (the bytes must not move) and are
@@ -3598,6 +3585,13 @@ export function createAgentLoopTurn(deps) {
   }
   return {
     turn,
+    /** @param {string} chain @param {string} model @param {any} doc @param {string | undefined} remoteAccess */
+    previewTools(chain, model, doc, remoteAccess) {
+      const cfg = config();
+      const archive = /** @type {any} */ (memory).archive;
+      return toolOffer({ cfg, model, al: loopConfig(cfg.agentLoop || {}, doc.loop), chain, composed: true, archive,
+        visuals: !!archive?.addTurnVisual, remoteAccess, host: null, resume: null, webDoc: doc.plugins?.web }).tools();
+    },
     /**
      * Filament's stop, its drain over, cuts the loop's turns still running (t-stop-loop): each as its client's hang-up
      * cuts it (`StopCut`), never as the person's Stop, so what it runs — a command, a model call, a foreground
