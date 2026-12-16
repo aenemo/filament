@@ -941,6 +941,7 @@ const actedBy = (sa, e) => {
  * @property {Subagent["folderUndone"]} [folderUndone]  the folder's check that undid its lead's last apply (TG2-D55):
  *   given back, a reason may still carry the change
  * @property {any[] | null} [convo]  its conversation as its last exchange left it — its calls and what they returned
+ * @property {boolean} [promptAccepted]  an accepted request can outlive its fingerprint
  * @property {any} [lastPrompt]  the last request fingerprint in that conversation
  *   with its messages — the session keeping each message once, by its hash; null where it is not there whole
  * @property {string} [task]  a graph task's worker, kept while its change waits for the developer's Apply (10-28): the
@@ -1442,6 +1443,7 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  * @property {Opening[]} opening  the context its first message opened with, then the brief each fresh start's message
  *   opened with (`exchange`, `afresh`)
  * @property {any[]} convo  the conversation so far
+ * @property {boolean} [promptAccepted]
  * @property {any} [lastPrompt]  this worker's last accepted request fingerprint
  * @property {WorkState | null} work  its own worktree, when it has one
  * @property {string | null} shares  why a writing sub-agent works in the session's folder after all (no repository, …)
@@ -2803,7 +2805,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     ...(sa.looks ? { looks: sa.looks } : {}),
     // Its conversation, for its next message after a restart (10-26) — never a copy of the main agent's: that one was
     // the main agent's request, its tools and its thinking, and given back it runs as its card, reading what was said.
-    ...(sa.convo.length && !sa.fork && sa.view !== "fork" ? { convo: sa.convo, lastPrompt: sa.lastPrompt } : {}),
+    ...(sa.convo.length && !sa.fork && sa.view !== "fork" ? { convo: sa.convo, promptAccepted: sa.promptAccepted, lastPrompt: sa.lastPrompt } : {}),
     ...(sa.remote ? { remote: { ...sa.remote, machine: { ...sa.remote.machine } } } : {}),
   });
   /** Graph workers whose threads the session keeps: kept once their change waited for the developer's Apply. @type {Set<string>} */
@@ -2933,6 +2935,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       exchanges,
       opening: (Array.isArray(t.opening) ? t.opening : []).map((b) => ({ kind: b.kind, count: Number(b.count) || 0, text: b.kind === "brief" && typeof b.text === "string" ? b.text : "", chars: Number(b.chars) || 0, ...(b.kind === "brief" && typeof b.model === "string" ? { model: b.model } : {}), ...(Number(b.exchange) > 0 ? { exchange: Number(b.exchange) } : {}) })),
       convo: convo || [],
+      promptAccepted: !!convo && (t.promptAccepted === true || !!t.lastPrompt),
       lastPrompt: convo ? t.lastPrompt : null,
       // Its parked copy's folder, where it is its own still (the review of d65a984a9: after a restart the Changes page
       // offered none) — a patch's while its record stands, a copy's while its record names it.
@@ -4236,6 +4239,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         // machine goes on in its chat there, which holds it: its next message is sent there whole.
         if (!charsOf(sa)) continue;
         sa.convo = [];
+        sa.promptAccepted = false;
         sa.lastPrompt = null;
         if (sa.remote) sa.remote.held = 0;
         else sa.restored = "let-go";
@@ -11437,7 +11441,13 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       // (`LaunchSpec.readsAs`); null: the session's as it stands, as for a launch of the person's. `lineMost`: its
       // compaction line's ceiling, as its launch read it — every exchange's run weighs its line under it, never the
       // setting as it stands now.
-      const history = { previous: sa.lastPrompt, expected: !!sa.convo.length, keep: (/** @type {any} */ accepted) => { sa.lastPrompt = accepted; } };
+      const history = {
+        previous: sa.lastPrompt, expected: sa.promptAccepted === true,
+        keep(/** @type {any} */ accepted) {
+          sa.promptAccepted = true;
+          sa.lastPrompt = accepted;
+        },
+      };
       return { id: sa.id, history, reservation: sa.reservation, ...(sa.engine === "acp" ? { codexSpeed: sa.codexSpeed ?? inheritedSpeedFor(sa, settingsOf(sa.chainId).doc) ?? "inherit", codexSpeedInherited: !sa.codexSpeed } : {}), worktreeSet: sa.work?.set?.id || sa.work?.temporary?.id || sa.worktreeSet, ...(fetchLfs ? { fetchLfs } : {}), ...(workspace ? { workspace } : {}), ...(widen ? { widen } : {}), ...(holds ? { holds } : {}), card: { tag: sa.card.tag, name: sa.card.name, thinks: sa.card.thinks, asked: sa.asked, ...(sa.card.toolsOff?.length ? { toolsOff: [...sa.card.toolsOff] } : {}) }, ...(sa.skillsRead ? { skills: sa.skillsRead } : {}), may: sa.may, readsAs: sa.readsAs, readOnly, task: sa.task, fork, workdir, folder: sa.cwd, brief, asks, self, grants: workdir ? sa.grants : null, held, notes: standingNotes(sa), lineMost: sa.lineMost, ...(rateMovesOn ? { rateMovesOn: true } : {}), ...(sa.second ? { second: true } : {}), ...(sa.weighs ? { weighs: sa.weighs } : {}) };
     },
     /**

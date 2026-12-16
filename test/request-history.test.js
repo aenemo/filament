@@ -307,6 +307,17 @@ for (const event of ["media", "cleared", "rounds"]) test("a worker keeps " + eve
   assert.equal(send(resume(), "three", sample()).changes[0].event, undefined);
 });
 
+test("a missing check on an accepted worker request invalidates the older fingerprint", () => {
+  let saved = /** @type {any} */ (null);
+  const parent = /** @type {any} */ ({});
+  const history = requestHistory({ parent, worker: { expected: false, keep: p => { saved = p; } } });
+  send(history, "one", sample());
+  assert.equal(saved.id, "one");
+  assert.deepEqual(history.accepted("unrecorded"), []);
+  assert.equal(saved, null);
+  assert.equal(parent.promptCheckFailed, true);
+});
+
 test("a worker with older saved messages and no fingerprint retires their reasoning once", () => {
   const kept = /** @type {any[]} */ ([]);
   const worker = { expected: true, keep: p => kept.push(p) };

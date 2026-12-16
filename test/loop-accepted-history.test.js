@@ -265,6 +265,52 @@ test("a worker shows revised instructions once even without earlier reasoning", 
   assert.equal(ticks(chat).at(-1).promptChecks[0].changed, 0);
 }));
 
+for (const restart of [false, true])
+test("a worker whose first request failed expects no earlier reply" + (restart ? " after restart" : ""), () => wireChat({
+  strict: true,
+  answer: (body, n) => n === 1
+    ? { status: 400, json: { type: "error", error: { type: "invalid_request_error", message: "Could not start" } } }
+    : signed(body, n === 2 ? use("check") : text()),
+}, async chat => {
+  const first = chat.app.app.subagents.launch({ origin: "agent", chainId: chat.id, worker: "reviewer", may: "read", cwd: chat.root, parentModel: "brain-model", deliver: false, prompt: "Read a.txt" });
+  if (!first.ok) assert.fail(first.error);
+  assert.equal((await first.done).status, "failed");
+  assert.equal(chat.rounds.length, 1);
+  if (restart) await chat.restart();
+  const follow = async () => {
+    const next = chat.app.app.subagents.followUp(first.id, { prompt: "Try again", chainId: chat.id, deliver: false });
+    if (!next.ok) assert.fail(next.error);
+    assert.equal((await next.done).status, "done");
+    assert.deepEqual(rewrites(chat), []);
+  };
+  await follow();
+  assert.equal(chat.rounds.length, 3);
+  assert.equal(ticks(chat).at(-2).promptChecks[0].previous, null);
+  if (restart) await chat.restart();
+  await follow();
+  assert.ok(ticks(chat).at(-1).promptChecks[0].previous);
+  assert.deepEqual(thoughts(chat.rounds[3]), thoughts(chat.rounds[2]));
+}));
+
+test("a worker that did get a reply notices a missing request after a restart", () => wireChat({
+  strict: true, answer: (body, n) => signed(body, n === 1 ? use("check") : text()),
+}, async chat => {
+  const first = chat.app.app.subagents.launch({ origin: "agent", chainId: chat.id, worker: "reviewer", may: "read", cwd: chat.root, parentModel: "brain-model", deliver: false, prompt: "Read a.txt" });
+  if (!first.ok) assert.fail(first.error);
+  assert.equal((await first.done).status, "done");
+  const threads = chat.archive.getChain(chat.id).meta.subagentThreads;
+  const worker = threads.find(t => t.id === first.id);
+  assert.ok(worker.lastPromptHash);
+  delete worker.lastPromptHash;
+  chat.archive.mergeMeta(chat.id, { subagentThreads: threads });
+  await chat.restart();
+  const follow = chat.app.app.subagents.followUp(first.id, { prompt: "Check again", chainId: chat.id, deliver: false });
+  if (!follow.ok) assert.fail(follow.error);
+  assert.equal((await follow.done).status, "done");
+  assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed]), [["history missing", 1]]);
+  assert.deepEqual(thoughts(chat.rounds[2]), []);
+}));
+
 for (const restart of [false, true]) for (const change of [false, true])
 test("a continued worker checks its own previous request" + (change ? " after the instructions change" : "") + (restart ? " across restart" : ""), () => wireChat({
   strict: true,

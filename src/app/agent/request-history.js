@@ -705,6 +705,10 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
     /** Advance on a complete reply or a provider stream that began before Stop. */
     accepted(id) {
       if (!pending || pending.now.id !== id) {
+        if (thread) {
+          previous = null;
+          thread.keep(null);
+        }
         missed();
         return [];
       }
