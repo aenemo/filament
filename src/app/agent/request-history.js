@@ -177,16 +177,17 @@ function thinkingLeft(a, b) {
   return first(kept, b) === -1;
 }
 
-// Only an unchanged prefix can carry reasoning the provider signed against it.
-function firstRewrite(was, now, restored) {
+// A new prefix retires all signed reasoning. The first affected message may be much later.
+function firstMessageChange(was, now, restored, prefix) {
   for (let i = 0; i < Math.min(was.messages.length, now.messages.length); i++) {
     const sent = was.messages[i], candidate = now.messages[i];
+    if (prefix && sent.some(reasoning)) return i;
     if (first(sent, candidate) === -1) continue;
     // After an upgrade, reasoning disabled when these bytes went out can surface for the first time.
     if (candidate.some(reasoning) && thinkingLeft(candidate, sent)) restored.push(i);
     else return i;
   }
-  return Infinity;
+  return now.messages.length < was.messages.length ? now.messages.length : Infinity;
 }
 
 /** @returns {Change[]} */
@@ -464,14 +465,14 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         /** @type {number[]} */
         const restored = [];
         const prefix = first(previous.tools.blocks, value.tools.blocks) !== -1 || first(previous.system.blocks, value.system.blocks) !== -1;
-        const from = previous.wire !== "anthropic" || prefix ? 0 : firstRewrite(previous, value, restored);
+        const edge = previous.wire !== "anthropic" ? 0 : firstMessageChange(previous, value, restored, prefix);
+        const from = prefix ? 0 : edge;
         prepareMs += performance.now() - start;
         if (from < Infinity || restored.length) {
           // A new edge on the wire must go back before the effort entries for applyCache.
-          const edge = from < Infinity ? from : restored[0];
-          if (edge > 0) {
+          if (edge > 0 && edge < Infinity) {
             const at = originalIndex(edge - 1, i => pastEffort(i, after)) + 1;
-            if (at < (inspect.cacheBefore ?? Infinity)) {
+            if (at !== inspect.cacheBefore) {
               inspect.cacheBefore = at;
               if (canReplan) return null;
             }

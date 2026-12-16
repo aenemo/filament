@@ -8,6 +8,19 @@ import { invalidAt, reply, signed, text, ticks, use, wireChat } from "./helpers/
 const marks = body => body.messages.flatMap((m, i) => m.content?.some?.(b => b.cache_control) ? [i] : []);
 const error = (status, message) => ({ status, json: { type: "error", error: { type: status === 429 ? "rate_limit_error" : "invalid_request_error", message } } });
 
+test("a settings change marks the user before the first retired signature, even after unsigned messages", () => wireChat({
+  strict: true, settings: { model: { thinking: { keepInHistory: true } } },
+  answer: (body, n) => n === 1 ? reply([text()]) : signed(body, n < 6 ? use("r" + n) : text()),
+}, async chat => {
+  await chat.send("first");
+  await chat.send("read");
+  const sent = await chat.send("continue", { settingsPatch: { loop: { tools: { bash: false } } }, sendAsIs: true });
+  const change = ticks(chat).at(-1).promptChecks[0].changes.find(c => c.at.startsWith("messages."));
+  assert.match(change.at, /^messages\.3\./);
+  assert.equal(change.event, "settings");
+  assert.ok(marks(sent).includes(2), "expected a marker at message 2, got " + marks(sent));
+}));
+
 for (const results of ["line", "status", "view"]) test("a " + results + " change after twelve reads marks the last user message before it", () => {
   const view = results === "view";
   const path = "a".repeat(68) + ".txt";
