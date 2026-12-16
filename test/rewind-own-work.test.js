@@ -5,7 +5,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fs, { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -128,6 +128,25 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual([foo(root), readFileSync(join(root, "foo.txt"), "utf8"), readdirSync(root).includes("foo.tmp")], [["foo.txt"], "foo\n", false]);
   });
 
+  // (fails before: no — a guard the review of group A's test table asked for: git told to tell case apart, as two names,
+  // on a disk that does not)
+  test("a rename by case alone in a repository told to tell case apart goes back to its name, and Undo renames it again", { skip: process.platform === "linux" && "a disk that tells case apart" }, async () => {
+    const root = repo({ "foo.txt": "foo\n" });
+    git(root, ["config", "core.ignorecase", "false"]);
+    const { id, tree } = chatTurn(root, "case-rename-told", { perRound: true });
+    await tree.before(1, { command: true });
+    renameSync(join(root, "foo.txt"), join(root, "Foo.txt"));
+    await tree.take(1, { command: true });
+    const plan = await planOf(id);
+    assert.deepEqual([lists(plan), plan.errors], [{ files: ["Foo.txt"], left: [], cannot: [] }, []]);
+    const back = await putBack(plan, { name: `${id}/rewind-case-told` });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    assert.deepEqual([foo(root), readFileSync(join(root, "foo.txt"), "utf8")], [["foo.txt"], "foo\n"]);
+    const undo = await putForward(back.spots, back.places);
+    assert.ok(undo.ok, !undo.ok ? undo.error : "");
+    assert.deepEqual(foo(root), ["Foo.txt"]);
+  });
+
   // (fails before: yes — finding 8: a round's overlap was read from its turn's start, so another chat's write that had
   // ended before this round began made this chat's own write shared, and kept)
   test("a write made after another chat's had ended is the chat's own to take back, though its turn began before", async () => {
@@ -243,6 +262,23 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual(lists(await planOf(alone.id)), { files: [], left: ["applied.txt", "built.txt"], cannot: [] });
   });
 
+  // (fails before: no — a guard the review of group A's test table asked for: an Apply in a chat with no turn yet is a
+  // row of the chat's own, which keeps its window as one on a turn does)
+  test("an Apply in a chat with no turn yet begins its window before its first write, as one on a turn does", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const alone = chatTurn(root, "command-before-their-turn", { perRound: true });
+    const applier = memory().archive.chainForKey("applies-before-its-turn", { cwd: repo({ "b.txt": "b\n" }), client: "harness", model: "m" });
+    await alone.tree.before(1, { command: true });
+    const since = memory().archive.roundsNow();
+    writeFileSync(join(root, "applied.txt"), "applied\n");
+    writeFileSync(join(root, "built.txt"), "built\n");
+    await alone.tree.take(1, { command: true });
+    const place = memory().roundsOf(alone.id).rounds[0].place;
+    memory().recordApplied(String(applier.id), { place, agent: "sa_1", own: ["applied.txt"], since });
+    assert.equal(memory().archive.getTurns(String(applier.id)).length, 0);
+    assert.deepEqual(lists(await planOf(alone.id)), { files: [], left: ["applied.txt", "built.txt"], cannot: [] });
+  });
+
   // (fails before: yes — the review of group A, A7: a clock set back between a round's before and another chat's record
   // gave that record an earlier time, and the round never met the other chat's write)
   test("a clock set back between a round's before and another chat's record still meets that chat's write", async () => {
@@ -278,6 +314,7 @@ describe("Undo takes back the chat's own work", () => {
     linkSync(a, join(root, "a-too.txt"));
     const plan = await planOf(id);
     assert.deepEqual(lists(plan), { files: ["b.txt"], left: [], cannot: ["a.txt"] });
+    assert.equal(plan.cannot[0].why, "another name on disk is the same file, which putting it back would change too");
     const back = await putBack(plan, { name: `${id}/rewind-link` });
     assert.ok(back.ok, !back.ok ? back.error : "");
     assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "original\n"]);
@@ -340,6 +377,24 @@ describe("Undo takes back the chat's own work", () => {
     const plan = await lstatOf(a, () => { throw Object.assign(new Error("resource busy or locked"), { code: "EBUSY" }); }, () => planOf(id));
     assert.deepEqual(lists(plan), { files: ["b.txt"], left: [], cannot: ["a.txt"] });
     assert.match(plan.cannot[0].why, /EBUSY/);
+  });
+
+  // (fails before: no — a guard the review of group A's test table asked for: the second-name check of a rename)
+  test("a file the chat renamed whose new name has another name on disk is said as one Filament cannot put back, and the rest go back", async () => {
+    const root = repo({ "a.txt": "original\n", "c.txt": "original\n" });
+    const [a, b, c] = [join(root, "a.txt"), join(root, "b.txt"), join(root, "c.txt")];
+    const { id, tree } = chatTurn(root, "renamed-linked");
+    await tree.begin();
+    renameSync(a, b);
+    writeFileSync(c, "changed\n");
+    await tree.take(1, { own: [a, b, c] });
+    linkSync(b, join(root, "b-too.txt"));
+    const plan = await planOf(id);
+    assert.deepEqual(lists(plan), { files: ["c.txt"], left: [], cannot: ["b.txt"] });
+    assert.equal(plan.cannot[0].why, "another name on disk is the same file, which putting it back would change too");
+    const back = await putBack(plan, { name: `${id}/rewind-renamed-linked` });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    assert.deepEqual([existsSync(a), readFileSync(b, "utf8"), readFileSync(c, "utf8")], [false, "original\n", "original\n"]);
   });
 
   // (fails before: yes — finding 11: a write back set the execute bit where git's mode had it, and never cleared it)
@@ -496,7 +551,7 @@ describe("Undo takes back the chat's own work", () => {
 
   // (fails before: yes — finding 11: each place's snapshot from before a rewind went under one name, and worktrees of
   // one repository share their refs, so the first one's was no longer kept)
-  test("a rewind across two worktrees of one repository keeps each one's snapshot from before under a ref of its own", async () => {
+  test("a rewind across two worktrees of one repository keeps each one's snapshot from before under a ref of its own, and Undo puts both forward", async () => {
     const root = repo({ "a.txt": "original\n" });
     const other = `${root}-worktree`;
     made.push(other);
@@ -514,6 +569,45 @@ describe("Undo takes back the chat's own work", () => {
     assert.ok(back.ok, !back.ok ? back.error : "");
     const kept = git(root, ["for-each-ref", "--format=%(objectname)", `refs/filament/snapshots/${id}/`]).split("\n");
     assert.deepEqual(back.places.map((p) => kept.includes(p.pre)), [true, true]);
+    const undo = await putForward(back.spots, back.places);
+    assert.ok(undo.ok, !undo.ok ? undo.error : "");
+    assert.deepEqual([readFileSync(here, "utf8"), readFileSync(there, "utf8")], ["here\n", "there\n"]);
+  });
+
+  // (fails before: no — a guard the review of group A's test table asked for: an Undo's roll-back across two places, of
+  // a file the rewind had removed and the Undo brought back)
+  test("an Undo across two worktrees whose second write fails takes back the first, a file it brought back removed again", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const other = `${root}-worktree`;
+    made.push(other);
+    git(root, ["worktree", "add", "-q", "--detach", other]);
+    const [added, there] = [join(root, "new.txt"), join(other, "a.txt")];
+    const { id, tree } = chatTurn(root, "undo-two-places");
+    await tree.begin();
+    await tree.before(1, { paths: [added, there] });
+    writeFileSync(added, "new\n");
+    writeFileSync(there, "there\n");
+    await tree.take(1, { own: [added, there] });
+    const back = await putBack(await planOf(id), { name: `${id}/rewind-undo-two` });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    assert.deepEqual([existsSync(added), readFileSync(there, "utf8")], [false, "original\n"]);
+    const write = fs.writeFileSync;
+    let writes = 0;
+    /** @type {any} */ (fs).writeFileSync = (/** @type {any[]} */ ...args) => {
+      if ([added, there].includes(String(args[0])) && ++writes === 2) throw Object.assign(new Error("the file is busy"), { code: "EBUSY" });
+      return /** @type {any} */ (write)(...args);
+    };
+    syncBuiltinESMExports();
+    /** @type {any} */
+    let failed;
+    try {
+      failed = await putForward(back.spots, back.places);
+    } finally {
+      /** @type {any} */ (fs).writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual([existsSync(added), readFileSync(there, "utf8")], [false, "original\n"]);
+    assert.match(failed.error, /^Nothing moved: (new|a)\.txt could not be written \(the file is busy\), and the 1 put back before it are as they were$/);
   });
 
   // (fails before: yes — the review of group A, the reviewer's second unconfirmed finding: a rewind that stopped after a
@@ -584,6 +678,44 @@ describe("Undo takes back the chat's own work", () => {
     const r = await putBack(plan, { name: `${id}/rewind-left-out` });
     assert.match(r.ok ? "" : r.error, /^The snapshot left out files in /);
     assert.equal(readFileSync(file, "utf8"), "new\n");
+  });
+
+  // (fails before: no — a guard the review of group A's test table asked for: a plan read through to its writes, with a
+  // second file beside the one left out)
+  test("a rewind whose file came to lie in a repository with no commit after the preview moves nothing, its other file included", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const [a, b] = [join(root, "a.txt"), join(root, "sub", "b.txt")];
+    const { id, tree } = chatTurn(root, "left-out-after-preview");
+    await tree.begin();
+    mkdirSync(join(root, "sub"));
+    writeFileSync(a, "changed\n");
+    writeFileSync(b, "new\n");
+    await tree.take(1, { own: [a, b] });
+    const plan = await planOf(id);
+    assert.deepEqual(lists(plan).files.sort(), ["a.txt", "sub/b.txt"]);
+    git(join(root, "sub"), ["init", "-q"]);
+    const r = await putBack(plan, { name: `${id}/rewind-sub` });
+    assert.match(r.ok ? "" : r.error, /^The snapshot left out files in /);
+    assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "new\n"]);
+  });
+
+  // (fails before: no — the same guard for Undo: its look at the folder goes through the same check)
+  test("an Undo whose file came to lie in a repository with no commit moves nothing", async () => {
+    const root = repo({ "a.txt": "original\n" });
+    const [a, b] = [join(root, "a.txt"), join(root, "sub", "b.txt")];
+    const { id, tree } = chatTurn(root, "undo-left-out");
+    await tree.begin();
+    mkdirSync(join(root, "sub"));
+    writeFileSync(a, "changed\n");
+    writeFileSync(b, "new\n");
+    await tree.take(1, { own: [a, b] });
+    const back = await putBack(await planOf(id), { name: `${id}/rewind-undo-sub` });
+    assert.ok(back.ok, !back.ok ? back.error : "");
+    mkdirSync(join(root, "sub"), { recursive: true });
+    git(join(root, "sub"), ["init", "-q"]);
+    const undo = await putForward(back.spots, back.places);
+    assert.match(undo.ok ? "" : undo.error, /^The snapshot left out files in /);
+    assert.deepEqual([readFileSync(a, "utf8"), existsSync(b)], ["original\n", false]);
   });
 
   // (fails before: yes — finding 11: a renamed file kept from the rewind was kept by its new name alone)

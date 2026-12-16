@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import fs, { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1199,7 +1199,7 @@ async function turnAcrossCopies(t) {
   const result = await tree.take(1, { command: true });
   assert.equal(result.rows.length, 2);
   const read = () => copies.map((cwd) => readFileSync(join(cwd, "version.txt"), "utf8"));
-  return { ...f, copies, chat, read, path: "/api/sessions/" + chat.id + "/rewind" };
+  return { ...f, copies, chat, read, tree, path: "/api/sessions/" + chat.id + "/rewind" };
 }
 
 test("Changes reads every selected repository, its own commits and identical file names", { skip: !hasGit }, async (t) => {
@@ -1288,6 +1288,31 @@ test("set rewind leaves every copy and the conversation intact after a newer edi
   assert.deepEqual(read(), ["changed", "newer"]);
   assert.equal(archive.getTurns(chat.id)[0].meta?.rewound, undefined);
 });
+
+// (fails before: no — a guard the review of group A's test table asked for: a file a set's rewind cannot put back, and
+// one outside git, each refuse it whole, the preview saying so in the refusal's words)
+for (const [what, make, words] of /** @type {const} */ ([
+  ["a file it cannot put back", (/** @type {any} */ f) => linkSync(join(f.copies[0], "version.txt"), join(f.copies[0], "version-too.txt")), /another name on disk is the same file/],
+  ["a file outside git", async (/** @type {any} */ f) => {
+    const notes = join(f.chat.cwd, "notes.txt");
+    await f.tree.before(2, { paths: [notes] });
+    writeFileSync(notes, "notes");
+    await f.tree.take(2, { own: [notes] });
+  }, /notes\.txt/],
+])) {
+  test(`set rewind refuses ${what} whole, the preview saying so in the same words`, { skip: !hasGit }, async (t) => {
+    const f = await turnAcrossCopies(t);
+    await make(f);
+    const preview = await (await f.shim.api(f.path + "?turn=1")).json();
+    const result = await f.shim.post(f.path, { turn: 1, what: "both" });
+    assert.equal(result.status, 409, await result.clone().text());
+    const refused = (await result.json()).error;
+    assert.match(refused, words);
+    assert.equal(preview.blocked, refused);
+    assert.deepEqual(f.read(), ["changed", "changed"]);
+    assert.equal(f.archive.getTurns(f.chat.id)[0].meta?.rewound, undefined);
+  });
+}
 
 test("set rewind refuses edits made while reading the saved files", { skip: !hasGit }, async (t) => {
   const { archive, shim, copies, chat, read } = await turnAcrossCopies(t);
