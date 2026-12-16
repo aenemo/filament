@@ -276,7 +276,7 @@ function omissions(was, now, removed, sentIndex) {
 }
 
 /** @typedef {((rec: any, body: any, wire: string, json: string) => void) & {
- *   protect?: (body: any, json: string, effortAfter?: number[]) => any,
+ *   protect?: (body: any, json: string, effortAfter?: number[], canReplan?: boolean) => any,
  *   cacheBefore?: number, previousTurn?: number,
  *   expanded?: (indexOf: (at: number) => number, messages: any[]) => void,
  *   trimmed?: boolean, prepare?: (sent: any, provider: string, model: string, converted: boolean) => any
@@ -450,7 +450,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           missed();
         }
       };
-      inspect.protect = (body, json, after) => {
+      inspect.protect = (body, json, after, canReplan = false) => {
         effortAfter = after;
         checked = null;
         if (mine !== generation || !previous || !Array.isArray(body.messages)) return body;
@@ -461,6 +461,15 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         const from = firstRewrite(previous, value, restored);
         prepareMs += performance.now() - start;
         if (from < Infinity || restored.length) {
+          // A new edge on the wire must go back before the effort entries for applyCache.
+          const edge = from < Infinity ? from : restored[0];
+          if (edge > 0) {
+            const at = originalIndex(edge - 1, i => pastEffort(i, after)) + 1;
+            if (at < (inspect.cacheBefore ?? Infinity)) {
+              inspect.cacheBefore = at;
+              if (canReplan) return null;
+            }
+          }
           const messages = body.messages.slice();
           for (const i of restored) unbindAt(messages, i);
           const a = previous.messages[from], b = value.messages[from];

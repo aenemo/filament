@@ -129,6 +129,7 @@ test("the opening recovers only its own share of a long turn when old thinking i
   const repeated = Array.from({ length: 33 }, (_, i) => [agent(text("a" + i)), user(text("u" + i))]).flat();
   const messages = [start, ...repeated, agent(text()), user(text("next"))];
   const after = sample(shape(messages, { turnUser: 68, previousTurn: 0, cacheBefore: 1 }));
+  assert.deepEqual(after.marks, [-1, 0, 66, 68]);
   assert.equal(after.read, 37418);
   assert.equal(after.read - 34344, 3074);
   assert.equal(after.hit, 0);

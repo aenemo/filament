@@ -8,6 +8,37 @@ import { invalidAt, reply, signed, text, ticks, use, wireChat } from "./helpers/
 const marks = body => body.messages.flatMap((m, i) => m.content?.some?.(b => b.cache_control) ? [i] : []);
 const error = (status, message) => ({ status, json: { type: "error", error: { type: status === 429 ? "rate_limit_error" : "invalid_request_error", message } } });
 
+for (const results of ["line", "status", "view"]) test("a " + results + " change after twelve reads marks the last user message before it", () => {
+  const view = results === "view";
+  const path = "a".repeat(68) + ".txt";
+  let reads = 0;
+  return wireChat({
+    strict: true,
+    settings: { context: { results: view ? "keep" : results } },
+    answer: (b, n) => signed(b, reads-- > 0 ? use("r" + n, "read", { path: n === 1 ? path : "a.txt" }) : text()),
+  }, async chat => {
+    writeFileSync(join(chat.root, path), "a b c d e f g h i j k l m n o p q r s t u v w x y z\n".repeat(results === "line" ? 1200 : 1));
+    if (view) {
+      reads = 1;
+      await chat.send("first");
+      chat.archive.mergeTurnMeta(chat.archive.getTurns(chat.id)[0].id, { compacted: { shape: "fold" } });
+      chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: null, method: "fold", kind: "autofit", window: "harness" });
+    }
+    reads = 12;
+    await chat.send("read twelve times");
+    const start = chat.rounds.length;
+    const body = await chat.send("next", view ? { settingsPatch: { context: { view: { stubChars: 60 } } }, sendAsIs: true } : {});
+    assert.equal(chat.rounds.length, start + 1, "one request reached the provider");
+    assert.ok(body.messages.length > 24);
+    const check = ticks(chat)[start].promptChecks[0];
+    const change = check.changes[0];
+    assert.equal(change?.event, view ? "view" : "results");
+    assert.match(change.at, view ? /^messages\.1\./ : /^messages\.2\./);
+    assert.ok(marks(body).includes(0), "expected a marker at message 0, got " + marks(body));
+    assert.equal(invalidAt(body), -1);
+  });
+});
+
 for (const status of [429, 503, 400]) test("the first round keeps its earlier cache marker when retrying a " + status, () => wireChat({
   strict: true,
   settings: { model: { thinking: { keepInHistory: false } } },

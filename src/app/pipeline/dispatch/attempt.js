@@ -187,6 +187,27 @@ export function createAttempt(
       p = planned(sent);
       if (p.error) return { error: { status: 502, message: p.error } };
     }
+    let bodyString;
+    const protect = ctx.inspectPrompt?.protect;
+    if (p.upstreamFormat === "anthropic" && protect) {
+      const check = canReplan => {
+        const { body, effortAfter } = p.shaped;
+        bodyString = JSON.stringify(body);
+        const safe = protect(body, bodyString, effortAfter, canReplan);
+        if (safe === null) return false;
+        if (safe !== body) {
+          p.shaped.body = safe;
+          bodyString = JSON.stringify(safe);
+        }
+        return true;
+      };
+      // The last comparison can be the first to see a changed message. Place the markers once more.
+      if (!check(true)) {
+        p = planned(sent);
+        if (p.error) return { error: { status: 502, message: p.error } };
+        check(false);
+      }
+    }
     p.shaped.changes.push(...notes);
     const { upstream, shaped, headers, url } = p;
     Object.assign(rec, {
@@ -214,7 +235,6 @@ export function createAttempt(
     let slot = { release() {}, waitedMs: 0, queued: false };
     /** What the call waited behind, in words, once it had to wait: the ceiling in force and what held its slots. */
     let cause = "";
-    let bodyString;
     try {
       const model = shaped.body.model;
       // Only what the provider showed caps a lane: a model's agent limit (core/slots.js) counts agents, never calls (the
@@ -267,14 +287,7 @@ export function createAttempt(
         const c = inForce();
         if (c) (rec.changes ||= []).push(`concurrency: ${ceilingWords(c, Date.now())}`);
       }
-      bodyString = JSON.stringify(shaped.body);
-      if (p.upstreamFormat === "anthropic" && ctx.inspectPrompt?.protect) {
-        const safe = ctx.inspectPrompt.protect(shaped.body, bodyString, shaped.effortAfter);
-        if (safe !== shaped.body) {
-          shaped.body = safe;
-          bodyString = JSON.stringify(safe);
-        }
-      }
+      bodyString ??= JSON.stringify(shaped.body);
       const store = cfg.observability.storeBodies;
       if (store !== "none") {
         rec.url = url;
