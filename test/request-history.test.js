@@ -49,9 +49,26 @@ test("the last send check protects signed reasoning even when no event predicted
     inspect(row, sent, "anthropic", JSON.stringify(sent));
     assert.ok(row.promptChecks[0].unexplained > 0);
     assert.ok(hasThinking(body.messages[1]), "the attempt has yet to succeed");
-    watch.accepted(row.id);
+    const [notice] = watch.accepted(row.id);
+    assert.equal(notice.event, "unexplained");
+    assert.equal(notice.changed, edit === "messages" ? "messages.0.content.0" : edit + ".0");
     assert.ok(!hasThinking(body.messages[1]));
   }
+});
+
+test("an unexplained change after eight known edits still has an address even without reasoning", () => {
+  const watch = requestHistory({ parent: {} });
+  const body = { messages: Array.from({ length: 9 }, (_, i) => ({ role: "user", content: String(i) })) };
+  send(watch, "first", body);
+  for (const [i, message] of body.messages.entries()) {
+    message.content += " changed";
+    if (i < 8) watch.edited(i, "cleared");
+  }
+  const check = send(watch, "changed", body, { accept: false });
+  assert.equal(check.changes.length, 8);
+  assert.equal(check.unexplained, 1);
+  const [report] = watch.accepted("changed");
+  assert.deepEqual(report && [report.event, report.changed, report.removed], ["unexplained", "messages.8.content.0", 0]);
 });
 
 function storedHistory() {

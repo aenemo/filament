@@ -9018,6 +9018,8 @@ If the previous version kept no record of a chat’s tools and instructions, Fil
 next request. The chat and CLI explain this as an upgrade. A missing or unreadable saved copy has its own warning.
 A fork keeps the reasoning that still matches the original chat’s last request. If you open a rewound line
 or fork before a later summary, the chat and CLI say when the fork had to leave out earlier reasoning.
+If a row says Filament couldn’t explain a change, report the round and the first changed address.
+Keep the prompt, tool output and account details private.
 
 When a provider rejects an earlier reasoning signature, the Filament loop makes at most one retry without the
 affected reasoning. The entry shows the first known change, where the refusal occurred and whether the retry

@@ -2434,6 +2434,7 @@ html.app-frame .zc-sheet { height: calc(100dvh - var(--bar-h) - 20px); }
 .tool .tool-body { padding: 4px 0 8px 21px; font-size: var(--text-ui-sm); color: var(--color-foreground-subtle); }
 .tool .tool-body code { background: var(--color-surface); border-radius: 4px; padding: 0 4px; font-family: var(--mono); }
 .tool-note { font-size: var(--text-ui-sm); color: var(--color-foreground-subtle); padding: 3px 0 3px 21px; }
+.tool-note.rewrite-warning { color: var(--color-warning); font-weight: 600; }
 .tool-note.link { background: none; border: 0; font: inherit; color: var(--color-interaction-ask-foreground); cursor: pointer; padding: 3px 0 3px 21px; text-align: left; font-size: var(--text-ui-sm); }
 /* The row a past turn's fold ends on while its work is not all read: what is shown, and the way to more. */
 .work-held { display: flex; align-items: baseline; gap: 8px; }

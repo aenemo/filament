@@ -128,9 +128,10 @@ test("a finished agent's card asked before the chat's first turn keeps its Hide 
 });
 
 for (const status of ["streaming", "done"]) for (const event of [
+  { type: "prompt-rewrite", event: "unexplained", removed: 0, changed: "messages.2.content.1" },
   { type: "prompt-rewrite", event: "settings", removed: 1, changed: "tools.3" },
   { type: "thinking-refusal", at: "messages.1.content.0", verified: true, removed: 1, retry: "next" },
-]) test("a " + status + " reply with no tool cards shows its " + event.type + " once in the conversation", async () => {
+]) test("a " + status + " reply with no tool cards shows its " + (event.event ?? event.type) + " once in the conversation", async () => {
   const dom = stubDocument();
   const restore = pageGlobals();
   try {
@@ -151,7 +152,10 @@ for (const status of ["streaming", "done"]) for (const event of [
     }
     const rows = host.querySelectorAll(".compaction-note");
     assert.equal(rows.length, 1);
-    assert.match(rows[0].textContent || "", event.type === "prompt-rewrite" ? /settings changed.*reasoning block/i : /rejected a reasoning signature.*Retried/);
+    if (event.event === "unexplained") {
+      assert.ok(rows[0].classList.contains("rewrite-warning"));
+      assert.match(rows[0].textContent || "", /report/i);
+    } else assert.match(rows[0].textContent || "", event.type === "prompt-rewrite" ? /settings changed.*reasoning block/i : /rejected a reasoning signature.*Retried/);
   } finally {
     restore();
     dom.restore();

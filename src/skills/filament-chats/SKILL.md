@@ -219,7 +219,7 @@ run inside the draft.
   and recall. Without `filament_recall`, replies stay whole. Learning skips declined writers.
 - The ring updates at compaction. `filament chats context <id>` shows count, writer, calls, cost and refusals.
   Append `retry` to clear refusals. **Same model** excludes side writers.
-- `filament chats cache <id> --json` shows changes and retries. Sum `round-cache` only. `upgrade` means a one-time rewrite.
+- `filament chats cache <id> --json` shows retries. Sum `round-cache` only. Report `unexplained`. `upgrade` happens once.
 - The writer’s window limits calls, `rules.trim.maxSliceTokens` limits slices. The row explains fallbacks.
 - Settings › Experimental › **Ask before compacting** offers writers and local folds.
 - **Back after a break** (`context.compaction.resumeQuestion`) asks before a full-price cold read.

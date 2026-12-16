@@ -4008,13 +4008,36 @@ export function mergedCell(cells) {
   return { ...cells.at(-1), round: null, notesRound: cells.at(-1).round, order, tools, planLater: cells.some((c) => c.planLater) };
 }
 
+export function rewriteReasons(part = "") {
+  return {
+    settings: "Your settings changed the tools or instructions", destination: "The model or connection changed",
+    results: "Earlier tool results were reformatted for this request", view: "Your settings changed how folded turns appear",
+    upgrade: "The earlier version kept no record of this chat’s tools and instructions, so Filament wrote them again once",
+    update: "Filament updated the tools and instructions", "prefix missing": "Filament couldn’t restore the previous tools or instructions",
+    "archive gap": "Filament couldn’t restore " + (part || "part of the conversation"),
+    "archive restored": "Filament restored " + (part || "part of the conversation"),
+    "history missing": "Filament couldn’t verify which reasoning blocks the previous request kept",
+    media: "An attachment changed" + (part ? " in " + part : ""), "project move": "The chat moved to another project",
+    compaction: "The conversation was compacted", "undo compaction": "The previous conversation was restored",
+    fork: "This fork includes earlier messages outside the original chat’s last request",
+    cleared: "Older tool results were cleared", rounds: "Older rounds were compacted",
+    rewind: "The conversation was rewound", "undo rewind": "The conversation before the rewind was restored",
+    declined: "The previous reply was declined", effort: "The reasoning effort changed",
+    "thinking off": "The chat no longer includes earlier reasoning",
+    unexplained: "Filament couldn’t explain a change" + (part ? " in " + part : "") + ". Please report this change",
+  };
+}
+
 /** One row in the affected round, with only what the provider reported. @param {any} e */
 export function rewriteWords(e) {
   const where = at => {
-    const m = /^messages\.(\d+)/.exec(at);
+    const m = /^(?:messages|input)\.(\d+)/.exec(at);
     if (m) return "message " + (Number(m[1]) + 1);
     if (/^tools\b/.test(at)) return "the tool list";
     if (/^system\b/.test(at)) return "the instructions";
+    if (at === "tool_choice") return "the tool choice";
+    if (at === "thinking") return "the reasoning settings";
+    if (at === "output_config.effort") return "the reasoning effort";
     return "";
   };
   const blocks = e.removed + " reasoning block" + (e.removed === 1 ? "" : "s");
@@ -4028,19 +4051,8 @@ export function rewriteWords(e) {
     if (e.retryStatus === "failed") line += " The retry failed.";
     if (e.retryStatus === "declined") line += " The provider declined the retry.";
   } else {
-    const reason = {
-      settings: "Your settings changed the tools or instructions", destination: "The model or connection changed",
-      results: "Earlier tool results were reformatted for this request", view: "Your settings changed how folded turns appear",
-      upgrade: "The earlier version kept no record of this chat’s tools and instructions, so Filament wrote them again once",
-      update: "Filament updated the tools and instructions", "prefix missing": "Filament couldn’t restore the previous tools or instructions",
-      "archive gap": "Filament couldn’t restore " + (part || "part of the conversation"),
-      "archive restored": "Filament restored " + (part || "part of the conversation"),
-      "history missing": "Filament couldn’t verify which reasoning blocks the previous request kept",
-      media: "An attachment changed" + (part ? " in " + part : ""), "project move": "The chat moved to another project",
-      compaction: "The conversation was compacted", "undo compaction": "The previous conversation was restored",
-      fork: "This fork includes earlier messages outside the original chat’s last request",
-      cleared: "Older tool results were cleared", rounds: "Older rounds were compacted",
-    }[e.event];
+    const reasons = rewriteReasons(part);
+    const reason = Object.hasOwn(reasons, e.event) && reasons[e.event];
     line = (reason || "The request changed") + "." + (e.removed ? " Left out " + blocks + "." : "");
   }
   if (Number.isFinite(e.cacheRead)) line += " · " + e.cacheRead.toLocaleString() + " cache tokens read";

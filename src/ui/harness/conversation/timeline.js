@@ -318,7 +318,7 @@ export function cardsEl(cell, { onPlan, onUndo, onPrompt, runId, turnAt = null, 
   kept("told", cell.told || [], toldNote);
   kept("switch", cell.switches || [], switchedNote);
   kept("compaction", cell.compactions || [], compactionNote);
-  kept("rewrite", cell.rewrites || [], e => h("div", { class: "tool-note compaction-note", title: [e.reason, e.at, e.changed].filter(Boolean).join(" · ") }, rewriteWords(e)));
+  kept("rewrite", cell.rewrites || [], e => h("div", { class: "tool-note compaction-note" + (e.event === "unexplained" ? " rewrite-warning" : ""), title: [e.reason, e.at, e.changed].filter(Boolean).join(" · ") }, rewriteWords(e)));
   if (live && cell.compacting) rows.push(h("div", { class: "tool-note compaction-note" }, h("span", { class: "work-state gradient" }, roundCompactingWords(cell.compacting))));
   // BUG-13: a message the loop has read stands where it joined — after this round's work, before the next round's
   // words — not in the box at the bottom; settled too (the owner's of 10-29: at the turn's end they jumped below the

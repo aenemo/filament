@@ -5,6 +5,10 @@ import { pastEffort } from "../../core/effort-marks.js";
 import { mediaIn } from "../../core/media.js";
 import { bindingRefusal, boundThought, restoreOmissions, unbindAt, unbindThinking } from "./bindings.js";
 
+export const REWRITE_EVENTS = Object.freeze(["settings", "update", "upgrade", "destination", "prefix missing", "history missing",
+  "archive gap", "archive restored", "results", "view", "media", "project move", "compaction", "undo compaction", "fork",
+  "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "thinking off", "unexplained"]);
+
 const digest = (s) => hash("sha256", s, "base64url").slice(0, 24);
 const kinds = new Set(["thinking", "redacted_thinking", "text", "tool_use", "tool_result", "image", "document",
   "input_text", "output_text", "input_image", "image_url", "function_call", "function_call_output", "reasoning"]);
@@ -317,6 +321,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   }
   const omit = (messages, from, event) => {
     if (from < 0) return 0;
+    if (event !== "refusal" && !REWRITE_EVENTS.includes(event)) event = "unexplained";
     if (event === "rounds") foldedFrom = Math.min(from, foldedFrom);
     rewriteFrom = Math.min(rewriteFrom, from);
     const n = unbindThinking(messages, from, (i, keys) => {
@@ -572,13 +577,17 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       for (const { event, at } of pending.changes) {
         if ((event === "results" || event === "view") && !rewrites.has(event)) rewrites.set(event, { event, removed: 0, changed: at });
       }
+      // The first unknown change can be beyond the eight addresses kept on the request record.
+      const unknown = pending.changes.find(c => !c.event)?.at ?? pending.check.draftMismatch?.at;
+      if (unknown && !rewrites.has("unexplained")) rewrites.set("unexplained", { event: "unexplained", removed: 0 });
       const rows = [...rewrites.values()];
       rewrites.clear();
       for (const row of rows) {
         // Translation drops these blocks even on unchanged requests. Keep the omission for a later switch back.
         if (previous.wire !== "anthropic") row.removed = 0;
+        if (row.event === "unexplained") row.changed = unknown ?? "messages." + pending.sentIndex(row.from);
         row.changed ??= ["archive gap", "archive restored", "media", "cleared", "rounds"].includes(row.event)
-          ? "messages." + pending.sentIndex(row.from) : pending.check.changes.find(c => c.event === row.event)?.at;
+          ? "messages." + pending.sentIndex(row.from) : pending.changes.find(c => c.event === row.event)?.at;
         if (row.event === "fork") row.changed ??= "messages." + pending.sentIndex(row.from);
       }
       foldedFrom = Infinity;

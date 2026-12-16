@@ -8,9 +8,28 @@ import { Archive } from "../src/services/memory/archive.js";
 import { adoptOpenings } from "../src/app/agent/openings.js";
 import { messageHash } from "../src/services/memory/brain.js";
 import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
-import { cacheLine, savedCache } from "../src/cli/chat-cache.js";
-import { rewriteWords } from "../src/ui/harness/lib/labels.js";
+import { REWRITE_EVENTS } from "../src/app/agent/request-history.js";
+import { cacheReasons, cacheLine, savedCache } from "../src/cli/chat-cache.js";
+import { rewriteWords, rewriteReasons } from "../src/ui/harness/lib/labels.js";
 import { invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+
+test("the CLI and the chat explain every rewrite and call out unexplained changes", async () => {
+  const reasons = [...REWRITE_EVENTS].sort();
+  assert.deepEqual(Object.keys(rewriteReasons()).sort(), reasons);
+  assert.deepEqual([...cacheReasons].sort(), reasons);
+  const records = reasons.map(event => ({ type: "prompt-rewrite", event, changed: "messages.4.content.1" }));
+  const { events } = await savedCache({ get: async path => path.includes("/runs/") ? { events: records } : { turns: [{ requestIds: ["one"] }] } }, "chat");
+  assert.deepEqual(events.map(row => row.event), reasons);
+  for (const row of events) {
+    assert.doesNotMatch(rewriteWords(row), /^The request changed\./, row.event);
+    for (const words of [rewriteWords(row), cacheLine(row)]) {
+      if (row.event === "unexplained") {
+        assert.match(words, /report/i);
+        assert.match(words, /message 5|messages\.4\.content\.1/);
+      } else assert.doesNotMatch(words, /report/i);
+    }
+  }
+});
 
 // Leave the same transcript, start lines and legacy block table that predate the first recorded request.
 function olderBuild({ archive, id }) {
