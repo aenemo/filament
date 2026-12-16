@@ -247,6 +247,14 @@ export async function planFiles(rounds, { alone = null } = {}) {
 }
 
 const digest = (data) => data === null ? null : createHash("sha256").update(data).digest("hex");
+/** A file's permission bits on disk; null where they cannot be read. @param {string} abs */
+const modeOn = (abs) => {
+  try {
+    return lstatSync(abs).mode & 0o777;
+  } catch {
+    return null;
+  }
+};
 
 /**
  * Why a file to put back cannot be, as the disk holds it: another name for the same file, which its write would change
@@ -333,6 +341,7 @@ async function putAs(spots, undo, stage, current) {
   const done = [];
   for (const i of order) {
     const w = writes[i];
+    let landed = false;
     try {
       checkCurrent(spots[i], twins.has(spots[i]));
       if (w.data == null) {
@@ -340,6 +349,7 @@ async function putAs(spots, undo, stage, current) {
       } else {
         mkdirSync(dirname(w.abs), { recursive: true });
         writeFileSync(w.abs, w.data, { flag: spots[i].after === null ? "wx" : "w" });
+        landed = true;
         if (process.platform !== "win32") {
           // Git keeps a file executable or not: the bits set, or cleared, as its mode was.
           const mode = lstatSync(w.abs).mode & 0o777;
@@ -350,10 +360,13 @@ async function putAs(spots, undo, stage, current) {
       done.push({ place: w.place, path: w.path, eol: w.eol, after: digest(w.data), mode: w.data === null ? null : lstatSync(w.abs).mode & 0o777 });
     } catch (/** @type {any} */ e) {
       const why = `${w.path} could not be ${w.data == null ? "removed" : "written"} (${firstLine(e?.message || String(e))})`;
-      if (!done.length) return { ok: false, error: `Nothing moved: ${why}` };
-      if (!undo) return { ok: false, error: `${why}; ${done.length} file(s) had moved before it: ${done.map((d) => d.path).join(", ")}` };
-      const back = await putAs(done.map((d) => ({ ...d, commit: undo.get(d.place) || null })), null);
-      return { ok: false, error: back.ok ? `Nothing moved: ${why}, and the ${done.length} put back before it are as they were` : `${why}; ${done.length} file(s) had moved, and putting them back failed too: ${back.error}` };
+      // A write that landed before what follows it failed has moved its file: it goes back with those before it.
+      const moved = landed ? [...done, { place: w.place, path: w.path, eol: w.eol, after: digest(w.data), mode: modeOn(w.abs) }] : done;
+      if (!moved.length) return { ok: false, error: `Nothing moved: ${why}` };
+      if (!undo) return { ok: false, error: `${why}; ${moved.length} file(s) had moved${landed ? ", it among them" : " before it"}: ${moved.map((d) => d.path).join(", ")}` };
+      const back = await putAs(moved.map((d) => ({ ...d, commit: undo.get(d.place) || null })), null);
+      const asTheyWere = !landed ? `the ${done.length} put back before it are as they were` : done.length ? `it and the ${done.length} put back before it are as they were` : "it is as it was";
+      return { ok: false, error: back.ok ? `Nothing moved: ${why}, and ${asTheyWere}` : `${why}; ${moved.length} file(s) had moved, and putting them back failed too: ${back.error}` };
     }
   }
   return { ok: true, moved: done };

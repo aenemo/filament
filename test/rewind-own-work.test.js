@@ -391,6 +391,42 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "changed\n"]);
   });
 
+  // (fails before: yes — the review of group A, A10: a file written whose mode could not then be set, or read, was not
+  // counted as moved, so a rewind that stopped there left it put back and said nothing had moved)
+  test("a write that lands and then fails to be finished is put back with those before it", async () => {
+    const root = repo({ "a.txt": "original\n", "b.txt": "original\n" });
+    const [a, b] = [join(root, "a.txt"), join(root, "b.txt")];
+    const { id, tree } = chatTurn(root, "write-unfinished");
+    await tree.begin();
+    writeFileSync(a, "changed\n");
+    writeFileSync(b, "changed\n");
+    await tree.take(1, { own: [a, b] });
+    const plan = await planOf(id);
+    const write = fs.writeFileSync;
+    /** The first read of b.txt after its write fails, once: the next is the roll-back's. */
+    let fails = 0;
+    /** @type {any} */ (fs).writeFileSync = (/** @type {any[]} */ ...args) => {
+      /** @type {any} */ (write)(...args);
+      if (String(args[0]) === b && !fails) fails = 1;
+    };
+    syncBuiltinESMExports();
+    /** @type {any} */
+    let failed;
+    try {
+      failed = await lstatOf(b, (st) => {
+        if (fails !== 1) return st;
+        fails = 2;
+        throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+      }, () => putBack(plan, { name: `${id}/rewind-unfinished` }));
+    } finally {
+      /** @type {any} */ (fs).writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "changed\n"]);
+    assert.equal(failed.ok, false);
+    assert.match(failed.error, /^Nothing moved: b\.txt could not be written \(operation not permitted\), and it and the 1 put back before it are as they were$/);
+  });
+
   // (fails before: yes — the review of group A, A9: Undo's snapshot from before its writes was never asked whether it held
   // its files as they stood, so one it left out read as none, and the roll-back of a failed Undo removed it)
   test("an Undo whose snapshot leaves out a file it would write moves nothing, and a write that would fail removes none", async () => {
