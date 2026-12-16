@@ -5,7 +5,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fs, { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -514,6 +514,95 @@ describe("Undo takes back the chat's own work", () => {
     assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "changed\n"]);
     assert.equal(failed.ok, false);
     assert.match(failed.error, /^Nothing moved: b\.txt could not be written \(operation not permitted\), and it and the 1 put back before it are as they were$/);
+  });
+
+  /**
+   * `body` run with each file's `at`-th write failing, `part` of its bytes written first; one `unread` the disk then will
+   * not read back. @param {Record<string, { at: number, part: number, unread?: boolean }>} faults @param {() => Promise<any>} body
+   */
+  const failingWrites = async (faults, body) => {
+    const [write, read] = [fs.writeFileSync, fs.readFileSync];
+    /** @type {Map<string, number>} */
+    const writes = new Map();
+    /** @type {any} */ (fs).writeFileSync = (/** @type {any[]} */ ...args) => {
+      const at = String(args[0]);
+      writes.set(at, (writes.get(at) || 0) + 1);
+      if (writes.get(at) !== faults[at]?.at) return /** @type {any} */ (write)(...args);
+      if (faults[at].part) write(at, Buffer.from(args[1]).subarray(0, faults[at].part));
+      throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+    };
+    /** @type {any} */ (fs).readFileSync = (/** @type {any[]} */ ...args) => {
+      const at = String(args[0]);
+      if (faults[at]?.unread && (writes.get(at) || 0) >= faults[at].at) throw Object.assign(new Error("the file is busy"), { code: "EBUSY" });
+      return /** @type {any} */ (read)(...args);
+    };
+    syncBuiltinESMExports();
+    try {
+      return await body();
+    } finally {
+      Object.assign(fs, { writeFileSync: write, readFileSync: read });
+      syncBuiltinESMExports();
+    }
+  };
+
+  // (fails before: yes — the lead's finding on A10: a write that failed partway had changed its file, yet only one that
+  // returned was counted, so the roll-back left it part-written and the answer said nothing moved)
+  const both = { "a.txt": "changed\n", "b.txt": "changed\n" };
+  for (const c of [
+    { name: "a write that fails partway is put back with those before it, as the disk says it changed", key: "partway",
+      edit: both, faults: { "b.txt": { at: 1, part: 3 } }, after: both,
+      error: "Nothing moved: b.txt could not be written (no space left on device), and it and the 1 put back before it are as they were" },
+    { name: "a file brought back whose write fails partway is removed again", key: "partway-new",
+      edit: { "a.txt": null }, faults: { "a.txt": { at: 1, part: 3 } }, after: { "a.txt": null },
+      error: "Nothing moved: a.txt could not be written (no space left on device), and it is as it was" },
+    { name: "a write that fails partway, the disk then not reading it back, is named to check by hand", key: "partway-unread",
+      edit: both, faults: { "b.txt": { at: 1, part: 3, unread: true } }, after: { "a.txt": "changed\n", "b.txt": "ori" }, kept: true,
+      error: "b.txt could not be written (no space left on device), and 1 file could not be put back as it was — b.txt. Check it by hand; the rest are as they were" },
+    // (fails before: no — a guard: a roll-back's own part-written file is not counted among those it put back)
+    { name: "a roll-back whose own write fails partway names that file to check by hand", key: "partway-back",
+      edit: both, faults: { "b.txt": { at: 1, part: 0 }, "a.txt": { at: 2, part: 3 } }, after: { "a.txt": "cha", "b.txt": "changed\n" }, kept: true,
+      error: "b.txt could not be written (no space left on device), and 1 file could not be put back as it was — a.txt. Check it by hand; the rest are as they were" },
+  ])
+    test(c.name, async () => {
+      const root = repo({ "a.txt": "original\n", "b.txt": "original\n" });
+      const { id, tree } = chatTurn(root, c.key);
+      await tree.begin();
+      for (const [f, text] of Object.entries(c.edit)) text === null ? unlinkSync(join(root, f)) : writeFileSync(join(root, f), text);
+      await tree.take(1, { own: Object.keys(c.edit).map((f) => join(root, f)) });
+      const plan = await planOf(id);
+      const faults = Object.fromEntries(Object.entries(c.faults).map(([f, x]) => [join(root, f), x]));
+      const failed = await failingWrites(faults, () => putBack(plan, { name: `${id}/rewind-partway` }));
+      assert.deepEqual(Object.keys(c.after).map((f) => (existsSync(join(root, f)) ? readFileSync(join(root, f), "utf8") : null)), Object.values(c.after));
+      assert.equal(failed.error, c.error);
+      assert.equal(git(root, ["for-each-ref", `refs/filament/snapshots/${id}/rewind-partway`]) !== "", !!c.kept, "a snapshot from before, kept only where a file is left to check");
+    });
+
+  // (fails before: no — a guard: a file another writer changed before the rewind's write to it is not the rewind's to put back)
+  test("a file another writer changes while a rewind writes is left as they made it, the rest put back", async () => {
+    const root = repo({ "a.txt": "original\n", "b.txt": "original\n" });
+    const [a, b] = [join(root, "a.txt"), join(root, "b.txt")];
+    const { id, tree } = chatTurn(root, "changed-under");
+    await tree.begin();
+    writeFileSync(a, "changed\n");
+    writeFileSync(b, "changed\n");
+    await tree.take(1, { own: [a, b] });
+    const plan = await planOf(id);
+    const write = fs.writeFileSync;
+    /** @type {any} */ (fs).writeFileSync = (/** @type {any[]} */ ...args) => {
+      /** @type {any} */ (write)(...args);
+      if (String(args[0]) === a) write(b, "theirs\n");
+    };
+    syncBuiltinESMExports();
+    /** @type {any} */
+    let failed;
+    try {
+      failed = await putBack(plan, { name: `${id}/rewind-under` });
+    } finally {
+      /** @type {any} */ (fs).writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8")], ["changed\n", "theirs\n"]);
+    assert.equal(failed.error, "Nothing moved: b.txt could not be written (b.txt changed. Its newer edits are safe.), and the 1 put back before it are as they were");
   });
 
   // (fails before: yes — the review of group A, A9: Undo's snapshot from before its writes was never asked whether it held

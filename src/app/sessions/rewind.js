@@ -249,14 +249,6 @@ export async function planFiles(rounds, { alone = null } = {}) {
 }
 
 const digest = (data) => data === null ? null : createHash("sha256").update(data).digest("hex");
-/** A file's permission bits on disk; null where they cannot be read. @param {string} abs */
-const modeOn = (abs) => {
-  try {
-    return lstatSync(abs).mode & 0o777;
-  } catch {
-    return null;
-  }
-};
 
 /**
  * Why a file to put back cannot be, as the disk holds it: another name for the same file, which its write would change
@@ -293,6 +285,20 @@ function checkCurrent(spot, twin = false) {
 }
 
 /**
+ * A spot as the disk holds it after a write to it failed: null where it is as it was (`after`, `mode`), undefined
+ * where the disk will not say. @param {Spot} spot @param {boolean} twin
+ * @returns {{ after: string | null, mode: number | null } | null | undefined}
+ */
+function leftOnDisk(spot, twin) {
+  try {
+    const now = capture(spot, twin);
+    return now.after === spot.after && (process.platform === "win32" || now.mode === spot.mode) ? null : now;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The spots put as they are in each place's commit — read first, every one, then written or removed. One a link on
  * disk stands in the way of (`LINKED`) stops them all before anything moves: its write would land where the link
  * points. Where a write fails, what had moved is put back as `undo` holds it, and the answer says so. A spot's `eol` is
@@ -301,7 +307,7 @@ function checkCurrent(spot, twin = false) {
  * @param {Map<string, string> | null} undo  each place's commit as it stood before, to go back to on a failure
  * @param {Stage} [stage] @param {() => boolean} [current]
  * @returns {Promise<{ ok: true, moved: Spot[] } | { ok: false, error: string, moved?: Spot[] }>}  `moved`: each spot with
- *   the endings it had; on a failure, those it left as it wrote them
+ *   the endings it had; on a failure, those it wrote whole (no `undo`), or those it could not put back as they were
  */
 async function putAs(spots, undo, stage, current) {
   /** @type {{ place: string, path: string, abs: string, data: Buffer | null, exec: boolean, eol: "crlf" | "lf" | null }[]} */
@@ -344,15 +350,16 @@ async function putAs(spots, undo, stage, current) {
   const done = [];
   for (const i of order) {
     const w = writes[i];
-    let landed = false;
+    const twin = twins.has(spots[i]);
+    let began = false;
     try {
-      checkCurrent(spots[i], twins.has(spots[i]));
+      checkCurrent(spots[i], twin);
+      began = true;
       if (w.data == null) {
-        if ((twins.has(spots[i]) ? spelledOnDisk(w.place, w.path) : existsSync(w.abs)) && !lstatSync(w.abs).isDirectory()) removeFileSync(w.abs);
+        if ((twin ? spelledOnDisk(w.place, w.path) : existsSync(w.abs)) && !lstatSync(w.abs).isDirectory()) removeFileSync(w.abs);
       } else {
         mkdirSync(dirname(w.abs), { recursive: true });
         writeFileSync(w.abs, w.data, { flag: spots[i].after === null ? "wx" : "w" });
-        landed = true;
         if (process.platform !== "win32") {
           // Git keeps a file executable or not: the bits set, or cleared, as its mode was.
           const mode = lstatSync(w.abs).mode & 0o777;
@@ -363,17 +370,20 @@ async function putAs(spots, undo, stage, current) {
       done.push({ place: w.place, path: w.path, eol: w.eol, after: digest(w.data), mode: w.data === null ? null : lstatSync(w.abs).mode & 0o777 });
     } catch (/** @type {any} */ e) {
       const why = `${w.path} could not be ${w.data == null ? "removed" : "written"} (${firstLine(e?.message || String(e))})`;
-      // A write that landed before what follows it failed has moved its file: it goes back with those before it.
-      const moved = landed ? [...done, { place: w.place, path: w.path, eol: w.eol, after: digest(w.data), mode: modeOn(w.abs) }] : done;
-      if (!moved.length) return { ok: false, error: `Nothing moved: ${why}` };
-      if (!undo) return { ok: false, error: why, moved };
-      const back = await putAs(moved.map((d) => ({ ...d, commit: undo.get(d.place) || null })), null);
-      if (back.ok) {
-        const asTheyWere = !landed ? `the ${done.length} put back before it are as they were` : done.length ? `it and the ${done.length} put back before it are as they were` : "it is as it was";
+      // Whether its file moved is the disk's to say, however far the write got: one that failed partway goes back too,
+      // and one the disk will not say of is named to check by hand.
+      const now = began ? leftOnDisk(spots[i], twin) : null;
+      const moved = now ? [...done, { place: w.place, path: w.path, eol: w.eol, ...now }] : done;
+      const unsure = now === undefined ? [{ place: w.place, path: w.path, eol: w.eol }] : [];
+      if (!moved.length && !unsure.length) return { ok: false, error: `Nothing moved: ${why}` };
+      if (!undo) return { ok: false, error: why, moved: done };
+      const back = moved.length ? await putAs(moved.map((d) => ({ ...d, commit: undo.get(d.place) || null })), null) : null;
+      if (back?.ok && !unsure.length) {
+        const asTheyWere = !now ? `the ${done.length} put back before it are as they were` : done.length ? `it and the ${done.length} put back before it are as they were` : "it is as it was";
         return { ok: false, error: `Nothing moved: ${why}, and ${asTheyWere}` };
       }
-      // What the roll-back did not reach stays as this wrote it.
-      const stuck = moved.filter((m) => !back.moved?.some((d) => d.place === m.place && d.path === m.path));
+      // What the roll-back did not reach stays as this left it.
+      const stuck = [...(back?.ok ? [] : moved.filter((m) => !back?.moved?.some((d) => d.place === m.place && d.path === m.path))), ...unsure];
       const n = stuck.length;
       return { ok: false, error: `${why}, and ${n === 1 ? "1 file" : `${n} files`} could not be put back as ${n === 1 ? "it was" : "they were"} — ${stuck.map((d) => d.path).join(", ")}. Check ${n === 1 ? "it" : "them"} by hand; the rest are as they were`, moved: stuck };
     }
