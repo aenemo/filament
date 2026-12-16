@@ -190,8 +190,18 @@ function firstMessageChange(was, now, restored, prefix) {
   return now.messages.length < was.messages.length ? now.messages.length : Infinity;
 }
 
+// Removing the answer restores the pause's note one message before the next user turn.
+function splitAnswer(was, now) {
+  if (!was || was.wire !== "anthropic" || now.wire !== was.wire || was.head !== now.head) return;
+  if (was.splitAt != null) return { event: "fork", at: was.splitAt };
+  if (!was.scope || !now.scope || (was.scope.rewound === now.scope.rewound && was.scope.rewind === now.scope.rewind)) return;
+  const kept = new Set(now.cuts?.map(c => c[0]));
+  const cut = was.cuts?.find(([id, , , joined], i) => joined && !kept.has(id) && kept.has(was.cuts[i - 1]?.[0]));
+  if (cut) return { event: "rewind", at: cut[2] };
+}
+
 /** @returns {Change[]} */
-function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, original, presentation) {
+function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, original, presentation, split) {
   if (!was) return [];
   /** @type {Change[]} */
   const changes = [];
@@ -221,7 +231,7 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, or
     const dropped = reasoning(a[j]) && thinkingLeft(a, b);
     const source = original(i);
     changes.push({ at, before: kindOf(a[j]), after: kindOf(b[j]), event: route || project || compact ||
-      (i >= turnUser && rewind) || (i >= foldedFrom ? "rounds" : edits.get(source)) ||
+      (split?.at === i && split.event) || (i >= turnUser && rewind) || (i >= foldedFrom ? "rounds" : edits.get(source)) ||
       presentation(i, a, b, j) ||
       (dropped ? retired.get(source) || (scope && !scope.keep && i < turnUser ? "thinking off" : undefined) : undefined) });
     if (!b.length) break;
@@ -447,15 +457,21 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const fingerprints = wire === "anthropic" && checked?.json === json ? checked.value : prompt(body, json, wire);
           const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...(scope && { scope: { ...scope, turnUser, sentUser: sentIndex(turnUser) } }), ...(effortAfter && { effortAfter }), ...fingerprints };
           if (scope?.turn && turnUser >= 0) {
-            const starts = positions.filter(([turn, at]) => turn !== scope.turn && at < turnUser);
-            starts.push([scope.turn, turnUser]);
-            now.cuts = starts.map(([turn, at]) => [turn, at, sentIndex(at)]);
+            const start = scope.joined ? turnUser + 1 : turnUser;
+            const starts = positions.filter(([turn, at]) => turn !== scope.turn && at < start);
+            starts.push([scope.turn, start]);
+            now.cuts = starts.map(([turn, at]) => {
+              const cut = [turn, at, sentIndex(at)];
+              if (draft.messages[at]?.role === "assistant") cut.push(1);
+              return cut;
+            });
           }
           // Rewinding the newest copy of a repeated call restores its earlier full result.
           if (scope?.results === "dedupe-to-tail" && results?.size) now.superseded = [...results];
           if (parent.historyGaps?.length) now.gaps = parent.historyGaps.slice();
           if (media.size) now.media = [...media];
-          const changes = compare(previous, now, sentIndex(foldedFrom), prefixEvent || (continued ? "worker" : ""), sentIndex(turnUser), changed, dropped, original, presentation);
+          const split = splitAnswer(previous, now);
+          const changes = compare(previous, now, sentIndex(foldedFrom), prefixEvent || (continued ? "worker" : ""), sentIndex(turnUser), changed, dropped, original, presentation, split);
           // A decline after a successful tool round replaces that turn's work with a notice on the next send.
           if (prior?.turn && prior.turn !== scope?.turn && changes.some(c => !c.event) &&
               archive.turnMeta?.(prior.turn)?.facts?.stopReason === "refusal") {
@@ -479,7 +495,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           }
           check.ms = Math.round((performance.now() - start + prepareMs) * 1000) / 1000;
           (rec.promptChecks ||= []).push(check);
-          pending = { now, check, commit, changes, original, sentIndex };
+          pending = { now, check, commit, changes, split, original, sentIndex };
         } catch {
           rec.promptCheckFailed = true;
           missed();
@@ -610,6 +626,13 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           row.removed += count;
           rewrites.set("fork", row);
         }
+      }
+      const split = pending.split;
+      if (split) {
+        const at = "messages." + split.at;
+        const first = pending.changes.find(c => c.event === split.event && (c.at === at || c.at.startsWith(at + ".")));
+        if (first) rewrites.set(split.event, { event: split.event, removed: previous.messages[split.at].filter(reasoning).length,
+          changed: first.at, from: pending.original(split.at) });
       }
       const off = omissions(previous, pending.now, removed, pending.sentIndex, pending.original);
       if (off) rewrites.set(off.event, off);

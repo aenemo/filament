@@ -1797,7 +1797,7 @@ export function createAgentLoopTurn(deps) {
       expected: !!(native && chainMeta.loopPrefix),
       window: memState?.sit?.composed ? "harness" : memState?.sit?.window,
       scope: native ? {
-        turn: memState?.prep?.turn,
+        turn: memState?.prep?.turn, ...(resume && { joined: true }),
         head: compactionHead, project: chainMeta.projectChange ?? chainMeta.openingOrigin ?? null, rewound: rewound.length,
         rewind: rewound.reduce((last, row) => Math.max(last, row.at), 0),
         keep: doc?.model?.thinking?.keepInHistory === true,

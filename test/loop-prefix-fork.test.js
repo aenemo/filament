@@ -24,6 +24,41 @@ async function next(chat, id) {
   return chat.rounds[start];
 }
 
+for (const kind of ["ask", "permission"]) for (const prior of [0, 1]) for (const later of [false, true])
+test("fork and rewind split a joined " + kind + " answer" + (prior ? " after a tool" : "") + (later ? " after another turn" : ""), () => wireChat({
+  strict: true,
+  settings: { loop: { permissions: "edit" }, model: { thinking: { keepInHistory: true } } },
+  answer: (b, n) => signed(b, n <= prior ? use("before") : n === prior + 1
+    ? kind === "ask" ? use("ask", "ask", { question: "Use this?" }) : use("check", "bash", { command: 'node -e "console.log(42)"' })
+    : text()),
+}, async chat => {
+  await chat.send("check");
+  assert.equal(chat.archive.getChain(chat.id).meta.paused?.kind, kind);
+  await chat.send("no");
+  if (later) await chat.send("more");
+  const turns = chat.archive.turnBodies(chat.id);
+  const at = 1 + prior * 2;
+  const cuts = chat.archive.lastPrompt(chat.id, "harness").cuts;
+  assert.deepEqual(cuts.slice(0, 2).map(c => c.slice(0, 3)), [[turns[0].turnId, 0, 0], [turns[1].turnId, at, at]]);
+  const child = await fork(chat, 1);
+  const rewind = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+  assert.equal(rewind.status, 200, await rewind.clone().text());
+  if (later) await chat.restart();
+  for (const [id, event] of [[child, "fork"], [chat.id, "rewind"]]) {
+    const sent = await next(chat, id);
+    assert.deepEqual(thoughts(sent), prior ? [1] : []);
+    assert.equal(invalidAt(sent), -1);
+    assert.ok(sent.messages[at - 1].content.some(b => b.cache_control));
+    const changed = "messages." + at + ".content.0";
+    const check = ticks(chat).at(-1).promptChecks[0];
+    assert.deepEqual([check.changes[0]?.at, check.changes[0]?.event], [changed, event]);
+    assert.ok(check.changes.every(c => c.event === event));
+    assert.deepEqual(rewrites(chat).map(r => [r.event, r.removed, r.changed]), [[event, 1, changed]]);
+    await next(chat, id);
+    assert.deepEqual(rewrites(chat), []);
+  }
+}));
+
 test("a fork before the first request after a project move reports the move only once", () => wireChat({
   strict: true, answer: exchange,
 }, async chat => {

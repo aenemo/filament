@@ -278,6 +278,8 @@ export async function compose(args) {
       const to = asked[i] && r.kind === "raw" && rendered[i + 1]?.kind === "raw" ? r.messages.length - 1 : r.messages.length;
       const t = inWindow[i];
       const original = r.stripped ? rawMessages(t) : null;
+      // A joined answer starts at the assistant call that asked. Its user's answer is already in the tool result.
+      if (from && from < to) openings.push({ at: headMsgs.length + history.length, turnId: t.turnId, n: t.n });
       for (let j = from; j < to; j++) {
         const m = r.messages[j];
         if (original && m.role === "assistant") {
