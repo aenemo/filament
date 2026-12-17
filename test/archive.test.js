@@ -290,6 +290,18 @@ test("the compact view's head is the summary the composer sends, the one reachin
   assert.ok(a.render(early.id, { view: "compact" }).text.startsWith("### Turn 1"), "a summary that stands for no turn heads nothing");
 });
 
+// (fails before: yes — the compact view chose its head from every row, so a summary a rewind took since (it stood for
+// a turn the rewind removed) still headed the view, as the composer's head no longer does)
+test("the compact view's head is a summary in force: one a rewind took since heads nothing, and an earlier one stands again", () => {
+  const a = open(); const c = a.chainForKey("k-rewound", { cwd: "/p" });
+  const ids = [1, 2, 3, 4].map((i) => turn(a, c.id, `q${i}`, `a${i}`, { work: false }));
+  a.addCompaction(c.id, { fromTurn: 1, toTurn: 1, summaryText: "Turn one.", kind: "compaction", method: "summary" });
+  a.addCompaction(c.id, { fromTurn: 1, toTurn: 3, summaryText: "Turns one to three.", kind: "compaction", method: "summary" });
+  a.mergeTurnMeta(ids[2], { rewound: { line: "L1", by: "test", at: now() } });
+  const v = a.render(c.id, { view: "compact" });
+  assert.ok(v.text.startsWith("### Summary of turns 1-1\nTurn one.\n\n### Turn 2"), v.text.slice(0, 200));
+});
+
 // (fails before: yes — the review of own-span: a coding agent's summary that kept turn 3's end whole outside it was
 // said to stand for all of turn 3, and the view started at turn 4, so what the agent kept of turn 3 was in neither)
 test("the compact view of a coding agent's summary that stands for a turn's start, in the middle of it or after it keeping its end: that turn follows it whole", () => {

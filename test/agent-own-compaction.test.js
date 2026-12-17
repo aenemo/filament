@@ -224,6 +224,27 @@ describe("one compaction one row, and what the session holds after it (the lead'
       a.close();
     }
   });
+
+  // (fails before: yes — the row read was the newest in force whatever it was, so a summary Filament wrote for its copy
+  // alone after the agent's own compaction kept what the agent's session held an estimate for good)
+  test("the next turn's first request counts the agent's own compaction under a summary Filament wrote for its copy alone after it", () => {
+    const a = new Archive({ file: join(dir, "x14-copy.db") });
+    try {
+      const chain = a.chainForKey("h:x14c", { cwd: dir, client: "harness", model: "m-1" }).id;
+      const turnIds = ["one", "two"].map((w) => {
+        const { turnId } = a.beginTurn(chain, { requestId: `x14c-${w}`, userMessage: { role: "user", content: [{ type: "text", text: w }] } });
+        a.finishTurn(turnId, { finalMessage: { role: "assistant", content: [{ type: "text", text: `Echo: ${w}` }] } });
+        return turnId;
+      });
+      const o = { archive: a, chainId: chain, by: "Claude Code", upstream: "cc", session: "s1" };
+      assert.ok(followOwnCompaction({ ...o, turnId: turnIds[1], compacted: { summary: "SUMMARY", cutAfter: null, before: 300_000, after: 20_000, compactionId: "u_1" } }));
+      a.addCompaction(chain, { fromTurn: 1, toTurn: 2, summaryText: "Filament's, for its copy.", kind: "line", method: "summary", window: "harness", detail: { copy: "line" } });
+      assert.equal(ownCounted({ ...o, turn: 3, call: { held: 150_000, read: 90_000 } }), true);
+      assert.deepEqual(a.getCompactions(chain).filter((/** @type {any} */ c) => c.method === "own").map((/** @type {any} */ c) => [c.detail.after, c.detail.exact]), [[150_000, true]]);
+    } finally {
+      a.close();
+    }
+  });
 });
 
 describe("an ACP agent: Claude Code's /compact", () => {

@@ -74,7 +74,7 @@ import { followedBody, joinTurns, ownTurnsOf } from "./agent-followon.js";
 import { followOwnCompaction, ownCounted } from "./sessions/agent-copy.js";
 import { switchedInTurnLine } from "./sessions/switch-question.js";
 import { summarizeExchanges, ASSUMED_WINDOW, FORK_SUMMARY_INSTRUCTION } from "./sessions/compactor.js";
-import { sideLineMostNow, sideLineOf, standingHead, summaryLead, summaryOfReply } from "./sessions/compaction.js";
+import { activeCompactions, sideLineMostNow, sideLineOf, standingHead, summaryLead, summaryOfReply } from "./sessions/compaction.js";
 import { LINE_HEADER, lineOf } from "../adapters/agents/compactions.js";
 import { claudeCompactWindow, relayHere } from "../adapters/agents/acp/toolset.js";
 import { determineCwd } from "../adapters/agents/acp/bridge.js";
@@ -3474,7 +3474,7 @@ export function createAcpTurn(deps) {
     /**
      * Whether the list an earlier turn left open (`listLeft`) is this turn's agent's to go by: drawn in the session the
      * turn runs in, which did not compact its own context since — in this turn (`compactions`), or between turns (a
-     * compaction of the method own up to its turn or past it). A list lives in its agent's session: the agent the chat
+     * compaction in force of the method own, up to its turn or past it). A list lives in its agent's session: the agent the chat
      * moved to never had it, a fresh session starts without it, and after its own compaction nothing says the agent
      * still holds it (the re-read of 11-11: the mark was the chat's for good, so the plan line never came again).
      */
@@ -3482,7 +3482,9 @@ export function createAcpTurn(deps) {
       const m = listLeft();
       if (!m || compactions.size || m.agent !== upstream.id || m.session !== sessionNow()) return false;
       // A mark with no turn to count from tells of no compaction since: it stands.
-      return !(m.turn > 0 && (memory?.archive?.getCompactions?.(String(memChain)) || []).some((/** @type {any} */ c) => c.method === "own" && Number(c.to_turn) >= m.turn));
+      const a = memory?.archive;
+      const rows = a?.getCompactions ? activeCompactions(a.getCompactions(String(memChain)), a.rewoundOf?.(String(memChain)) || []) : [];
+      return !(m.turn > 0 && rows.some((/** @type {any} */ c) => c.method === "own" && Number(c.to_turn) >= m.turn));
     };
     /**
      * The turn's end: the chat keeps whether the agent's own todo list is still open, where the turn drew one — with

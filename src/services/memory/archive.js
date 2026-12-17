@@ -27,6 +27,7 @@ import { KNOBS, MIRRORS, flagsOf, flatten, forkLayer, unflatten } from "../sessi
 import { hasUnspaced, shortUnspaced, trigramsOf } from "./words.js";
 import { breather } from "../../core/breather.js";
 import { refusedAfterWork } from "../../core/turn-facts.js";
+import { activeCompactions, compactionHead } from "../../core/compaction-rows.js";
 
 export const SCHEMA_VERSION = 17;
 /**
@@ -5617,9 +5618,10 @@ export class Archive {
     let ahead = null;
     if (view === "compact") {
       mode = "chat";
-      // The head the session composer sends (`compactionHead` over the rows it reads, app/sessions): the summary that
-      // reaches the furthest turn, the newest of two that reach the same. A fold compaction carries none,
-      // and a preview no window adopted (door `now`) is no compaction (the bug report's L17). The summary a coding agent wrote
+      // The head the session composer sends (core/compaction-rows.js `compactionHead` over the rows in force,
+      // `activeCompactions`): the summary that reaches the furthest turn, the newest of two that reach the same. A fold
+      // compaction carries none, a preview no window adopted (door `now`) is no compaction (the bug report's L17), and
+      // neither is a summary a rewind took since, of a turn it removed. The summary a coding agent wrote
       // in the middle of a turn (`detail.during`), or after a turn whose end it kept whole outside it (`detail.kept.turn`,
       // before that turn where it was written in the middle of one: app/sessions/compaction.js `keptTurn`), stands for
       // that turn's start too: the turn follows it whole here. Where an agent compacted its own context and handed no
@@ -5629,25 +5631,24 @@ export class Archive {
       const cutIn = (/** @type {any} */ c) => keptIn(c) || during(c);
       /** Whether a summary was written over a turn kept apart, where those stay out. @param {any} c */
       const overApart = (c) => !!apartNs && [...apartNs].some((n) => n <= Math.max(Number(c.to_turn) || 0, during(c)));
-      const comp =
-        this.getCompactions(chainId)
-          .filter((c) => c.detail?.door !== "now" && c.summary_hash && c.detail?.pointer !== true && (Number(c.to_turn) > 0 || during(c)) && !overApart(c))
-          .map((c) => ({ c, m: this.getMessage(c.summary_hash) }))
-          .filter((x) => x.m)
-          .sort((x, y) => Number(y.c.to_turn) - Number(x.c.to_turn) || Number(y.c.id) - Number(x.c.id))[0] || null;
+      const comp = compactionHead(
+        activeCompactions(this.getCompactions(chainId), this.rewoundOf(chainId))
+          .filter((c) => c.summary_hash && c.detail?.pointer !== true && !overApart(c))
+          .map((c) => lazy({ ...c }, "text", () => { const m = this.getMessage(c.summary_hash); return m ? textOfMessage(m.message) : null; })),
+      );
       if (comp) {
-        const cut = cutIn(comp.c);
-        const last = cut ? cut - 1 : Number(comp.c.to_turn) || 0;
-        const whole = last >= (Number(comp.c.from_turn) || 1) ? `turns ${comp.c.from_turn}-${last}` : "";
+        const cut = cutIn(comp);
+        const last = cut ? cut - 1 : Number(comp.to_turn) || 0;
+        const whole = last >= (Number(comp.from_turn) || 1) ? `turns ${comp.from_turn}-${last}` : "";
         const part = cut ? `the start of turn ${cut}` : "";
-        head = `### Summary of ${[whole, part].filter(Boolean).join(" and ")}\n${textOfMessage(comp.m.message)}`;
+        head = `### Summary of ${[whole, part].filter(Boolean).join(" and ")}\n${comp.text}`;
         // A summary of Filament's written over a pointer (`detail.pointed`, app/sessions/compaction.js `summaryStart`)
         // stands for the turns from the pointer's cut on: those the pointer left out, and the turn its cut fell in, are
         // read whole ahead of it, as under a pointer.
-        const p = comp.c.detail?.pointed;
+        const p = comp.detail?.pointed;
         const upTo = Math.min(Number(p?.during) || Number(p?.to) || 0, toTurn ?? Infinity);
         if (p && upTo >= Math.max(Number(p.from) || 1, fromTurn ?? 0)) ahead = { from: Math.max(Number(p.from) || 1, fromTurn ?? 0), to: upTo };
-        from = Math.max(from ?? 0, cut || (comp.c.to_turn ?? 0) + 1);
+        from = Math.max(from ?? 0, cut || (comp.to_turn ?? 0) + 1);
       }
     }
     const turns = [...(ahead ? this.getTurns(chainId, ahead) : []), ...this.getTurns(chainId, { from, to: toTurn })].filter((t) => viewed(t) && !apartNs?.has(t.n));

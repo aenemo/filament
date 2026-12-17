@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { Archive, FEED_DAYS, SCHEMA_VERSION, textOfMessage, isRetired } from "./archive.js";
 import { messageKind } from "../../core/messages.js";
 import { chainRefOf } from "../../core/conversation.js";
+import { activeCompactions } from "../../core/compaction-rows.js";
 import {
   MemoryBrain,
   chainLookup,
@@ -2237,11 +2238,10 @@ export class MemoryService {
       if (intent !== "turn" && intent !== "leg" && intent !== "compaction") return { ...none, intent };
       // The window's horizon (D9): its newest compaction (stamped with a window; one written with none, an import's, by
       // kind — plain/manual/brief count as the harness's, every other kind as the chain's first window's). The turns up
-      // to it are out of the window's history.
+      // to it are out of the window's history. Only those in force (core/compaction-rows.js `activeCompactions`): a preview
+      // no window adopted (door `now`) left nothing out of its window, nor did a summary a rewind took since.
       let horizon = 0;
-      for (const c of this.archive.getCompactions(chainId)) {
-        // A preview no window adopted (door `now`) left nothing out of its window.
-        if (c.detail?.door === "now") continue;
+      for (const c of activeCompactions(this.archive.getCompactions(chainId), this.archive.rewoundOf(chainId))) {
         const stamped = c.window ? c.window === window : ["plain", "manual", "brief"].includes(c.kind) ? window === "harness" : window === chain.key;
         if (stamped && Number(c.to_turn) > horizon) horizon = Number(c.to_turn);
       }

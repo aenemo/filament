@@ -1165,6 +1165,19 @@ describe("the session's line, with a window's turns beside each other (D11)", ()
     assert.deepEqual(c.rewound(), ["F", "Q"]);
   });
 
+  // (fails before: yes — the window's horizon took every compaction's reach, so a summary a rewind took since (it stood
+  // for a turn the rewind removed) still kept the turns before it out of the line the history is matched against)
+  test("a summary a rewind took since sets no horizon: the turns before it are matched again", () => {
+    const c = conversation("line-horizon");
+    c.said("one");
+    const two = c.said("two");
+    c.said("three");
+    svc.archive.addCompaction(c.ch.id, { fromTurn: 1, toTurn: 2, summaryText: "One and two.", kind: "compaction", method: "summary", window: c.window });
+    svc.archive.mergeTurnMeta(two.turnId, { rewound: { line: "L", by: "test", at: Date.now() + 60_000 } });
+    const got = svc.alignHistory(c.zc([person("one"), answer("one"), person("three"), answer("three"), person("four")]));
+    assert.deepEqual(got.matched.map((m) => m.n), [1, 3]);
+  });
+
   // (fails before: yes — the bug hunt of 10-30, its fourth pass: the person's own turn, still at work, went with a rewind
   // from a fork's turn before it, though the history holds it)
   test("a turn still at work that the history holds stays on the line through a rewind from a turn before it", () => {

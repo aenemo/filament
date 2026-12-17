@@ -10,7 +10,7 @@
 import { placeKeptIn } from "../../core/kept-marks.js";
 import { ownCompactionKey } from "../../core/pointer.js";
 import { ownAfter, sessionSince } from "./agent-line.js";
-import { activeCompactions, compactionHead, headFrom, pointerLine } from "./compaction.js";
+import { activeCompactions, compactionHead, headFrom, ofCopyAlone, pointerLine } from "./compaction.js";
 
 /**
  * A coding agent compacted its own context in the middle of a turn and handed its summary over (`compacted`, as the
@@ -161,7 +161,8 @@ export function adoptOwnMark({ archive, chainId, turns, compactions, sure, moved
 /**
  * The first request after a coding agent's own compaction, counted (the lead's X14b): what its session held after it
  * replaces the estimate its row says (`ownCompactionRow`, sessions/compactor.js `own`), so the meter, the line and the
- * agent's next compaction read it. The row is the chat's newest compaction in force, made by this agent in the session
+ * agent's next compaction read it. The row is the chat's newest compaction in force but a summary Filament wrote for its
+ * copy alone, made by this agent in the session
  * turn `turn` ran in (`session`) and still an estimate, and no turn ran in between but a command's; `call` is that
  * turn's first model call, before any compaction of the agent's in it (app/agent-run.js `firstCall`). A session another
  * turn worked in since, or another session, holds what the row says nothing of. True where it was replaced.
@@ -169,7 +170,8 @@ export function adoptOwnMark({ archive, chainId, turns, compactions, sure, moved
  */
 export function ownCounted({ archive, chainId, upstream, session, turn, call }) {
   if (!(Number(call?.held) > 0)) return false;
-  const row = activeCompactions(archive.getCompactions(chainId), archive.rewoundOf?.(chainId) || []).at(-1);
+  // A summary Filament wrote for its copy alone after it changed nothing the session holds (`ofCopyAlone`).
+  const row = activeCompactions(archive.getCompactions(chainId), archive.rewoundOf?.(chainId) || []).findLast((c) => c.method === "own" || !ofCopyAlone(c));
   if (row?.method !== "own" || row.detail?.upstream !== upstream || row.detail?.exact !== false || row.detail?.session !== session) return false;
   // The turn it compacted in, or the newest it stands for where it compacted between turns.
   const base = Number(row.detail.during ?? row.to_turn);
