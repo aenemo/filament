@@ -423,3 +423,36 @@ test("what comes back after a summary", () => {
   assert.equal(openGraphText(allDone), null, "nothing open, nothing to carry");
   assert.equal(openGraphText(ok(g, { action: "close", reason: "stopped" }).graph), null, "a closed graph is not carried");
 });
+
+// (fails before: yes — ZSwarm's of 12-14: with 264 of 280 tasks done, every compaction's block and the block after the
+// agent's own compaction said each done task in a line with its summary, cut across three of Codex's tool answers)
+test("after a compaction a mostly done graph says its open work whole and counts the done work", () => {
+  const work = (/** @type {number} */ n) => `Work item ${n}, ${"carefully described ".repeat(4).trim()}`;
+  const ids = Array.from({ length: 276 }, (_, i) => `d${i + 1}`);
+  let g = ok(null, { action: "add", goal: "The swarm", tasks: [...ids.map((id, i) => T(id, work(i + 1))), T("gpu", "Hold sixty frames"), T("fv", "Verify", [], { under: "gpu" }), T("fs", "Sustain", ["fv"], { under: "gpu" }), T("fw", "Write it up", [], { under: "gpu" })] }).graph;
+  const done = ids.slice(0, 264);
+  for (const id of [...done, "fw"]) g = walk(g, [{ action: "start", id }, { action: "done", id, summary: `Finished ${id}: ${"what was done, said at length ".repeat(4).trim()}` }]);
+  g = walk(g, [{ action: "start", id: "d265" }, { action: "drop", id: "d266", reason: "not needed" }]);
+  const kept = { d3: { notes: 1, files: 0, titles: ["Design"] } };
+  const whole = showText(g, kept);
+  const back = /** @type {string} */ (openGraphText(g, kept));
+  // Every open task's line, as a show says it, and the step's open sub-tasks under it.
+  const open = whole.split("\n").filter((l) => /^ {0,2}- (d(265|26[7-9]|27\d)|gpu|fv|fs) "/.test(l));
+  assert.equal(open.length, 14, open.join("\n"));
+  for (const line of open) assert.ok(back.includes(`\n${line}\n`), `${line}\n---\n${back}`);
+  assert.match(back, /\n {2}- done: fw\n/);
+  // The done and dropped tasks counted, the latest named for tasks show; what is kept behind one said.
+  assert.doesNotMatch(back, /^- d(\d|[1-9]\d|1\d\d|2[0-5]\d|26[0-4]|266) "/m);
+  assert.match(back, /\nLeft out here: 264 done — the last added d255, d256, d257, d258, d259, d260, d261, d262, d263, d264, and 254 before them; 1 dropped — d266\.\n/);
+  assert.match(back, /\nKept behind tasks left out here: d3 "Design"\.\n/);
+  assert.ok(back.startsWith("The task graph — The swarm\n265 of 278 done · running: d265 · ready: d267"), back.slice(0, 200));
+  // Bounded: the open work and a few lines beside it, where the whole show runs to every done task's line.
+  const lines = open.reduce((n, l) => n + l.length + 1, 0);
+  assert.ok(back.length < lines + 1_500, `${back.length} of ${whole.length}\n${back}`);
+  assert.ok(whole.length > 10 * back.length, `${whole.length} against ${back.length}`);
+  // Recall's line goes with a line that names a turn: none where only the tasks left out had one.
+  const turned = applyTasks(null, { action: "add", goal: "g", tasks: [T("t1", "A")] }, { at: AT, turn: 12 });
+  assert.ok(turned.ok);
+  const later = walk(ok(turned.graph, { action: "add", tasks: [T("t2", "B")] }).graph, [{ action: "start", id: "t1" }, { action: "done", id: "t1", summary: "ok" }]);
+  assert.doesNotMatch(/** @type {string} */ (openGraphText(later)), /filament_recall/);
+});

@@ -756,6 +756,8 @@ function edgesOf(graph) {
 }
 /** Ids in a line, the first few, the rest counted (11-06): a step's done sub-tasks, a long list's. @param {readonly string[]} ids @param {number} [most] */
 const fewIds = (ids, most = 10) => (ids.length > most ? `${ids.slice(0, most).join(", ")} and ${ids.length - most} more` : ids.join(", "));
+/** Items in a line, the last ten added, those before them counted: what a show after a compaction leaves out (zg). @param {readonly string[]} items @param {string} join */
+const lastAdded = (items, join) => (items.length > 10 ? `the last added ${items.slice(-10).join(join)}${join.trim()} and ${items.length - 10} before them` : items.join(join));
 /**
  * Whether a task will still run, or is running: waiting, running, paused (E36), in review, merging, or failed and
  * waiting for the agent. @param {Task} t
@@ -2114,7 +2116,9 @@ function byWords(t) {
  * The whole graph as its planner reads it: the goal, every task in a line, what is ready and what waits
  * on what, and the critical path still to go — and, where `kept` says so, what is kept behind the graph and its tasks
  * (E33), marked. `back`: it comes back after a compaction (11-09) — what is kept is named by title, and each task's line
- * says the turns it was added and changed in, for the recall tool to bring their words back. `shared`: the caller's live
+ * says the turns it was added and changed in, for the recall tool to bring their words back; the open work a line each,
+ * and the done and dropped tasks counted, the last added named (zg: a graph of 280 with 264 done came back in 264
+ * lines with their summaries, every compaction, and filled what it was carried in). `shared`: the caller's live
  * word on where the session's sub-agents work, else the graph's own (`sharingOf`).
  * @param {Graph} graph @param {Kept | null} [kept] @param {{ back?: boolean, shared?: boolean }} [o]
  */
@@ -2136,8 +2140,14 @@ export function showText(graph, kept = null, { back = false, shared } = {}) {
   /** @type {Map<string, Task[]>} */
   const under = new Map();
   for (const t of graph.tasks) if (t.under && byId.has(t.under)) under.set(t.under, (under.get(t.under) || []).concat(t));
+  /** @type {{ done: string[], dropped: string[] }} */
+  const left = { done: [], dropped: [] };
   for (const t of graph.tasks) {
     if (t.under && byId.has(t.under)) continue;
+    if (back && (t.state === "done" || t.state === "dropped")) {
+      left[t.state].push(t.id);
+      continue;
+    }
     lines.push(`- ${taskLine(t, byId, kept, kids, back)}`);
     const ks = under.get(t.id) || [];
     const done = ks.filter((k) => k.state === "done").map((k) => k.id);
@@ -2146,6 +2156,10 @@ export function showText(graph, kept = null, { back = false, shared } = {}) {
     for (const k of ks) if (k.state !== "done" && k.state !== "dropped") lines.push(`  - ${taskLine(k, byId, kept, null, back)}`);
     if (dropped.length) lines.push(`  - dropped: ${fewIds(dropped)}`);
   }
+  const counted = [left.done.length ? `${left.done.length} done — ${lastAdded(left.done, ", ")}` : "", left.dropped.length ? `${left.dropped.length} dropped — ${lastAdded(left.dropped, ", ")}` : ""];
+  if (counted.some(Boolean)) lines.push(`Left out here: ${counted.filter(Boolean).join("; ")}.`);
+  const keeps = kept ? [...left.done, ...left.dropped].filter((id) => kept[id]).map((id) => `${id} ${keptTitles(kept[id])}`) : [];
+  if (keeps.length) lines.push(`Kept behind tasks left out here: ${lastAdded(keeps, "; ")}.`);
   if (!graph.closed) {
     const b = blocked(graph);
     if (b.length) lines.push(`Waiting on others: ${b.map((x) => `${x.id} on ${x.on.map((o) => `${o.id} (${o.state})`).join(", ")}`).join("; ")}.`);
@@ -2157,7 +2171,7 @@ export function showText(graph, kept = null, { back = false, shared } = {}) {
   }
   if (graph.tasks.length) lines.push("A task whole: tasks show with its id.");
   if (kept && Object.keys(kept).length) lines.push("What is kept: tasks read with a task's id — none for the graph's own — lists it; with a title too, reads that one.");
-  if (back && graph.tasks.some((t) => t.addedTurn != null)) lines.push("filament_recall with a turn's number brings back what was said as a task was added or changed.");
+  if (back && graph.tasks.some((t) => t.addedTurn != null && t.state !== "done" && t.state !== "dropped")) lines.push("filament_recall with a turn's number brings back what was said as a task was added or changed.");
   return lines.join("\n");
 }
 
@@ -6875,8 +6889,9 @@ export function checkpointKept(graph, id) {
 }
 
 /**
- * The graph as it comes back after a summary (`sessions/reattach.js`), in its planner's words: whole while it has open
- * tasks, else null — what is kept behind it marked (`kept`, E33: case 9) — and, where the runner
+ * The graph as it comes back after a summary (`sessions/reattach.js`), in its planner's words: its open work whole, the
+ * done counted (`showText`'s `back`), while it has open tasks, else null — what is kept behind it marked (`kept`, E33:
+ * case 9) — and, where the runner
  * read them (`where`, E41 P1 case 3), where the planner stands, each running and paused task's newest checkpoint in it.
  * A graph left open with all done comes back as its `where` alone, the ask to weigh the work and close it, where the
  * caller hands the graph back to its own planner (`done`: a compaction, a switch) — never to one reading another's chat.

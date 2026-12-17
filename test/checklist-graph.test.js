@@ -720,7 +720,11 @@ test("show, and the graph a summary brings back, say which tasks are from the ch
   assert.match(shown, /^The task graph — your checklist$/m);
   assert.match(shown, /^- p1 "Read the parser" — done: ticked on the checklist · from your checklist$/m);
   assert.match(shown, /^- p2 "Fix the trailing comma" — ready, blocked · from your checklist$/m);
-  assert.equal(tg.openGraphText(g), shown);
+  // After a summary the open task says the same, and the done one is counted (zg: done work is left out of the lines).
+  const back = String(tg.openGraphText(g));
+  assert.match(back, /^- p2 "Fix the trailing comma" — ready, blocked · from your checklist$/m);
+  assert.match(back, /^Left out here: 1 done — p1\.$/m);
+  assert.doesNotMatch(back, /^- p1 /m);
   assert.match(ok(tg.applyTasks(g, { action: "show", id: "p2" }, AT)).text, /^p2 "Fix the trailing comma" — ready, blocked · from your checklist$/m);
   // A sub-agent's brief names no goal the graph does not have.
   const given = tasks(g, { action: "change", tasks: [{ id: "p2", ...WORKER }] });

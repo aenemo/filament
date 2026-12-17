@@ -5536,8 +5536,9 @@ of its own:
 - after Filament's summary of the chat — yours, the agent writing it, or the one at the line — at the end of what comes
   back after it (`<open>`), and after Filament's loop folds its own turn;
 - after Claude Code, Codex or Cursor compacts its own context in the middle of a turn: in one block with the rest of
-  what the compaction may have lost — its task graph as it stands (where it stands on it, or the ask to weigh and close
-  one left open with all done), the skills it had loaded with Filament's skill tool, by name, the orchestrator's words where one
+  what the compaction may have lost — its task graph as it stands (its open work a line each, its done and dropped
+  tasks counted with the last added named, any of them whole with `tasks show`; where it stands on it, or the ask to
+  weigh and close one left open with all done), the skills it had loaded with Filament's skill tool, by name, the orchestrator's words where one
   leads the chat, and the envelopes still sealed — at the agent's next tool step in that turn, where it takes words while it works, or with
   the next words Filament sends it in that turn anyway (a report, a note of yours, the reminder of an envelope still
   sealed), whichever comes first; where neither comes, or it takes no words mid-turn, and after the agent compacts its
