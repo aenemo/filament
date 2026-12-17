@@ -1734,6 +1734,141 @@ const CLAUDE = {
     }
   },
 
+  // The chat's line moved, as Filament leaves a session's auto-compact window until a reopen costs nothing (the lead's
+  // X14d), with no model called (`claudeStandIn`). One session opened with one window: two turns; a third as a moved
+  // line leaves it, read against the one before (`window.liveAppends`); `/compact`, the session opened again with
+  // another window (as right after Filament's own compaction) and a turn whose first request is read against the last
+  // one before the compaction, its system prompt and tools byte for byte (`window.reopenKeepsPrefix`); and a turn cut at
+  // a quiet step, `/compact`, the session opened again there with a third window and a prompt that carries it on, read
+  // for the summary and the cut call (`window.reopenMidTurn`).
+  /** @returns {Promise<Record<string, Trait>>} */
+  async lineMove(agent) {
+    const home = scratch({}, "filament-parity-claude-home-");
+    const cwd = workFolder({ "probe-1.txt": "PROBE-MOVE-ONE\n" });
+    /** The calls the stand-in asked for, in order, by their ids. @type {string[]} */
+    const calls = [];
+    /** The answers held until the cancel comes, each let go a moment after it, or after a minute with none. @type {(() => void)[]} */
+    const held = [];
+    const letGo = () => {
+      for (const go of held.splice(0)) go();
+    };
+    /** Each turn's first request, by its words. @type {Record<string, any>} */
+    const first = {};
+    const stand = await claudeStandIn(
+      (body, n) => {
+        const tag = /PROBE-MOVE-([A-Z]+)/.exec(newestWords(body))?.[1];
+        if (tag) first[tag] ??= body;
+        if (tag === "CUT") {
+          calls.push(`toolu_probe_${n}_0`);
+          return [{ type: "tool_use", name: "Read", input: { file_path: join(cwd, "probe-1.txt") } }];
+        }
+        // After the cut call's outcome: held until the cancel comes.
+        if (!tag && newestIsOutcome(body) && calls.length)
+          return new Promise((r) => {
+            const go = () => setTimeout(() => r([{ type: "text", text: "PROBE-LATE" }]), 2000);
+            const bound = setTimeout(go, 60_000);
+            held.push(() => (clearTimeout(bound), go()));
+          });
+        return [{ type: "text", text: "ok" }];
+      },
+      { summary: (body, k) => `<summary>PROBE-SUMMARY-${k}</summary>` },
+    );
+    /** The compactions it said, by their trigger. @type {string[]} */
+    const boundaries = [];
+    let cancelAtEnd = false;
+    /** @type {any} */
+    let s = null;
+    const raw = { emitRawSDKMessages: [{ type: "system", subtype: "compact_boundary" }] };
+    const given = (/** @type {number} */ line) => ({ claudeCode: { ...raw, options: { settings: { autoCompactWindow: claudeCompactWindow(line).window } } } });
+    try {
+      s = await open(agent, {
+        cwd,
+        meta: given(237_000),
+        ...onClaudeStandIn(stand.base, home),
+        onUpdate: (u) => {
+          if (!cancelAtEnd || u.sessionUpdate !== "tool_call_update" || u.status !== "completed") return;
+          cancelAtEnd = false;
+          s.proc.notify("session/cancel", { sessionId: s.sessionId });
+          letGo();
+        },
+      });
+      const proc = /** @type {AcpProcess} */ (s.proc);
+      proc.on("notification", (/** @type {string} */ method, /** @type {any} */ params) => {
+        const m = method === "_claude/sdkMessage" ? params?.message : null;
+        if (m?.type === "system" && m.subtype === "compact_boundary" && !m.parent_tool_use_id) boundaries.push(String(m.compact_metadata?.trigger || "?"));
+      });
+      const reopen = (/** @type {number} */ line) => proc.request("session/resume", { sessionId: s.sessionId, cwd, mcpServers: [], _meta: given(line) }, 180_000);
+      /** @type {Record<string, string>} */
+      const ended = {};
+      try {
+        ended.one = String((await s.prompt("PROBE-MOVE-ONE: reply ok."))?.stopReason);
+        ended.two = String((await s.prompt("PROBE-MOVE-TWO: reply ok."))?.stopReason);
+        ended.moved = String((await s.prompt("PROBE-MOVE-MOVED: reply ok."))?.stopReason);
+        ended.compact = String((await s.prompt("/compact"))?.stopReason);
+        ended.after = String((await s.prompt("PROBE-MOVE-AFTER: reply ok."))?.stopReason);
+        await reopen(133_000);
+        ended.reopened = String((await s.prompt("PROBE-MOVE-REOPENED: reply ok."))?.stopReason);
+        cancelAtEnd = true;
+        ended.cut = String((await s.prompt("PROBE-MOVE-CUT: read probe-1.txt."))?.stopReason);
+        ended.compactCut = String((await s.prompt("/compact"))?.stopReason);
+        await reopen(170_000);
+        ended.carry = String((await s.prompt("PROBE-MOVE-CARRY: go on."))?.stopReason);
+      } finally {
+        letGo();
+        await s.close();
+      }
+      const seenEnds = `its prompts ended ${Object.entries(ended).map(([k, v]) => `${k}: ${v}`).join(", ")}`;
+      /** The request's messages as JSON. @param {any} body */
+      const msgs = (body) => JSON.stringify(body?.messages || []);
+      // A request against the one before it on the same session: its tools and system prompt byte for byte, and its messages
+      // holding the earlier ones whole — but for where Claude Code marks the cache (`cache_control`, on the newest, whose
+      // words it sends as one text block, and as a string once another is newest: the same text to the model). Each
+      // difference named by the byte it starts at and the words around it, the probe's folders said as such.
+      const unmarked = (/** @type {any} */ v) => JSON.stringify(v ?? null, (k, x) => (k === "cache_control" ? undefined : k === "content" && typeof x === "string" ? [{ type: "text", text: x }] : x));
+      const at = (/** @type {string} */ x, /** @type {number} */ i) => JSON.stringify(x.slice(Math.max(0, i - 40), i + 60).split(cwd.replace(/\\/g, "\\\\")).join("<cwd>").split(home.replace(/\\/g, "\\\\")).join("<home>"));
+      /** @param {any} a @param {any} b @returns {string[]} */
+      const changes = (a, b) =>
+        ["tools", "system", "messages"].flatMap((part) => {
+          const was = part === "messages" ? unmarked(a?.messages).slice(0, -1) : unmarked(a?.[part]);
+          const now = unmarked(b?.[part]);
+          if (part === "messages" ? now.startsWith(was) : now === was) return [];
+          let i = 0;
+          while (i < was.length && was[i] === now[i]) i++;
+          return [`${part} differs at byte ${i} of ${was.length} (before ${at(was, i)}, after ${at(now, i)})`];
+        });
+      // The moved line's turn on the live query, against the turn before it; the first turn after the session opened again
+      // right after its compaction, against the turn the live query ran after it.
+      const live = first.TWO && first.MOVED ? changes(first.TWO, first.MOVED) : null;
+      const reopened = first.AFTER && first.REOPENED ? changes(first.AFTER, first.REOPENED) : null;
+      const carried = first.CARRY;
+      const cut = String(calls[0] || "");
+      const summaryAsked = JSON.stringify(stand.summaries[1]?.body?.messages || []);
+      const keptCut = (summaryAsked.includes(cut) && summaryAsked.includes("PROBE-MOVE-ONE")) || (!!carried && msgs(carried).includes(cut));
+      const late = stand.requests.some((r) => msgs(r).includes("PROBE-LATE"));
+      return {
+        "window.liveAppends": {
+          value: live ? live.length === 0 : null,
+          probe: "lineMove",
+          seen: `${seenEnds}; the moved line's request ${!live ? "never came" : live.length ? live.join("; ") : "held the one before it whole, its tools and system prompt byte for byte"}`,
+        },
+        "window.reopenKeepsPrefix": {
+          value: reopened ? reopened.length === 0 : null,
+          probe: "lineMove",
+          seen: `${seenEnds}; its compactions: ${boundaries.join(", ") || "none"}; the first request after it opened again ${!reopened ? "never came" : reopened.length ? reopened.join("; ") : "held the live query's before it whole, its tools and system prompt byte for byte"}${first.REOPENED && msgs(first.REOPENED).includes("PROBE-SUMMARY-1") ? ", and the summary" : ", and no summary"}`,
+        },
+        "window.reopenMidTurn": {
+          value: ended.cut === "cancelled" && ended.carry === "end_turn" && !!carried && msgs(carried).includes("PROBE-SUMMARY-2") && keptCut && !late,
+          probe: "lineMove",
+          seen: `${seenEnds}; the cut call ${summaryAsked.includes(cut) ? "went into its summary request" : carried && msgs(carried).includes(cut) ? "was kept whole after its summary" : "was lost"}; the request that carried it on ${carried ? (msgs(carried).includes("PROBE-SUMMARY-2") ? "held the summary" : "held no summary") : "never came"}; the held answer ${late ? "reached its conversation" : "never reached its conversation"}`,
+        },
+      };
+    } finally {
+      stand.close();
+      drop(cwd);
+      drop(home);
+    }
+  },
+
   // Words steered into a running turn (`_session/steering`), as Filament sends words that interrupt, read for the raw
   // user message Claude Code says as it reads them: the room Filament makes at the person's line waits for it
   // (adapters/agents/acp/room-step.js `steered`), as Claude's adapter drops a steer that a cancel finds unread. With no

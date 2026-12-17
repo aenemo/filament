@@ -2583,6 +2583,8 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     worktreeSets,
     // A turn on a coding agent that moves to the program this release was tested with, at its first start, waits for it.
     agentHold: (upstreamId) => agentUpdates?.heldFor(upstreamId) ?? null,
+    // The sessions' clock, a test's own where it moves time on (a cache's life run out: test/agent-compaction-line.test.js).
+    ...(typeof overrides.sessionsNow === "function" ? { now: /** @type {() => number} */ (overrides.sessionsNow) } : {}),
   });
   sessionsForCensus = sessions;
   switchWeigh = (chainId) => sessions.weighSwitch(chainId);

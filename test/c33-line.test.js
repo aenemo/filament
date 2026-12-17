@@ -46,12 +46,15 @@ describe("`/autocompact` typed in a harness chat on a coding agent", () => {
   let shim;
   let root = "";
   let projDir = "";
+  /** How far the sessions' clock runs ahead: past a cache's life, a turn's session takes its chat's line (X14d). */
+  let late = 0;
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-c33-line-"));
     projDir = join(root, "project");
     mkdirSync(projDir);
     writeFileSync(join(projDir, "README.md"), "hello agent\n");
     shim = await startApp({
+      overrides: { sessionsNow: () => Date.now() + late },
       configure: (cfg) => {
         cfg.upstreams = [{
           id: "claude",
@@ -69,9 +72,10 @@ describe("`/autocompact` typed in a harness chat on a coding agent", () => {
   });
   /** @param {string} id */
   const at = (id) => `/api/sessions/${encodeURIComponent(id)}`;
-  /** @param {string} id @param {string} content */
-  const say = async (id, content) => {
-    const res = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content, stream: false } });
+  /** @param {string} id @param {string} content @param {boolean} [cold]  its cache run out, sent as it is */
+  const say = async (id, content, cold = false) => {
+    if (cold) late += 2 * 60 * 60 * 1000;
+    const res = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content, stream: false, ...(cold ? { sendAsIs: true } : {}) } });
     assert.equal(res.status, 200, await res.clone().text());
     const reply = await res.json();
     return (reply.content || []).filter((/** @type {any} */ b) => b.type === "text").map((/** @type {any} */ b) => b.text).join("");
@@ -98,8 +102,11 @@ describe("`/autocompact` typed in a harness chat on a coding agent", () => {
     assert.match(said, /every claude session this chat opens is opened with it/);
     assert.deepEqual(await kept(id), [40, "session"]);
     assert.ok(!prompts().some((p) => /autocompact/.test(p)), "Filament answered it: the agent was not asked");
-    // The next message: the agent's session is opened again with the line (its window: the line and what it keeps free).
+    // The next message goes on in the live session, Filament holding the line (the lead's X14d); the first once its cache
+    // ran out opens it again with the line (its window: the line and what it keeps free).
     await say(id, "two");
+    assert.deepEqual(opens(), [["session/new", null]], "warm: the session goes on as it is");
+    await say(id, "three", true);
     assert.deepEqual(opens().at(-1), ["session/resume", claudeCompactWindow(400_000).window]);
     // Alone it says the line; a figure past the window is refused in words; auto gives the line back.
     assert.match(await say(id, "/autocompact"), /^This session's compaction line is 400,000 tokens, 40% of the 1,000,000-token window\./);

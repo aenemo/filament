@@ -192,13 +192,34 @@ describe("the ring's popover, by variant (U3.3)", () => {
     assert.deepEqual(labels(none), ["170K · 85%", "Suggested", "Stop and compact", "How earlier turns are kept"]);
   });
 
-  test("a line moved since Claude's session took one: it takes the new line as a turn starts", () => {
+  // (fails before: yes — the lead's X14d: a moved line no longer opens Claude's session again, so its own point stays
+  // where its window put it till it takes the line, and the popover said it took the line as a turn started)
+  test("a line moved since Claude's session took one: its own point stands, drawn, till its session takes the line at a moment that costs nothing", () => {
     const body = popover({ agent: true, name: "Claude Code", percent: 50, live: { facts: agentFacts(50_000, { at: 170_000, line: 170_000 }) } }).draw();
-    assert.equal(sentenceOf(body), "50K before your line (100K). Claude Code takes your new line as a turn starts.");
-    assert.equal(byClass(body, "inst-cap-point").classList.contains("hidden"), true, "the old point is not drawn");
+    assert.equal(sentenceOf(body), "Your line is 100K. Claude Code compacts by itself at 170K at the earliest, even mid-turn; Filament checks your line between turns.");
+    assert.equal(byClass(body, "inst-cap-point").classList.contains("hidden"), false, "its session's own point, which it keeps");
     const running = popover({ agent: true, name: "Claude Code", percent: 50, live: { facts: agentFacts(50_000, { at: 170_000, line: 170_000 }), streaming: true, liveHeld: 120_000 } }).draw();
-    assert.equal(sentenceOf(running), "Past your line (100K) mid-turn. Claude Code takes your new line as a turn starts.");
+    assert.equal(sentenceOf(running), "Past your line (100K) mid-turn. Claude Code compacts by itself at 170K at the earliest; Filament checks your line between turns.");
     assert.ok(labels(running).includes("Stop and compact"));
+    const higher = popover({ agent: true, name: "Claude Code", percent: 90, live: { facts: agentFacts(50_000, { at: 170_000, line: 170_000 }) } }).draw();
+    assert.equal(sentenceOf(higher), "Claude Code compacts by itself at 170K, before your line (180K), till its session takes your line: once Filament compacts it, its prompt cache runs out, or it opens again.");
+    assert.equal(byClass(higher, "inst-cap-point").classList.contains("hidden"), false);
+    // Past its own point mid-turn, it compacts by itself at its next step, whatever line its session took.
+    const past = popover({ agent: true, name: "Claude Code", percent: 90, live: { facts: agentFacts(50_000, { at: 170_000, line: 170_000 }), streaming: true, liveHeld: 185_000 } }).draw();
+    assert.equal(sentenceOf(past), "Past your line (180K) — Claude Code compacts by itself at its next step.");
+    assert.deepEqual(labels(past).slice(2, 4), ["Compact now…", "Stop and compact"]);
+  });
+
+  // (fails before: yes — the lead's X14d: a session opened before its window was known keeps none, and Filament makes
+  // room for it at its steps; its facts named no point, so the popover said the line acted between turns alone)
+  test("a session handed no window that Filament makes room for at its steps: the line acts mid-turn, or its own point first; no mark", () => {
+    const point = { at: null, line: null, step: true };
+    const body = popover({ agent: true, name: "Claude Code", live: { facts: agentFacts(50_000, point) } }).draw();
+    assert.equal(sentenceOf(body), "120K before your line (170K). Claude Code compacts there, even mid-turn, or at its own point first: Filament pauses its turn once a call ends, has it compact, and it goes on.");
+    assert.equal(byClass(body, "inst-cap-point").classList.contains("hidden"), true, "no point of its own known");
+    const running = popover({ agent: true, name: "Claude Code", live: { facts: agentFacts(50_000, point), streaming: true, liveHeld: 175_000 } }).draw();
+    assert.equal(sentenceOf(running), "Past your line (170K) — Filament has Claude Code compact at its next step, once a call ends.");
+    assert.deepEqual(labels(running).slice(2, 4), ["Compact now…", "Stop and compact"], "the line acts by itself: beside Compact now…");
   });
 
   // The owner's of 12-05: "i reduced the compaction line to 40% and the context was already over 50% so setting the
@@ -215,9 +236,9 @@ describe("the ring's popover, by variant (U3.3)", () => {
     const running = popover({ agent: true, name: "Claude Code", percent: 40, live: { facts: agentFacts(50_000, point), streaming: true, liveHeld: 110_000 } }).draw();
     assert.equal(sentenceOf(running), "Past your line (80K) — Filament has Claude Code compact at its next step, once a call ends.");
     assert.deepEqual(labels(running).slice(2, 4), ["Compact now…", "Stop and compact"], "the line acts by itself: beside Compact now…, as while any turn runs");
-    // A line over its point: Claude Code reaches its own point first, and takes the new line as a turn starts.
+    // A line over its point: Claude Code reaches its own point first, till its session takes the line (X14d).
     const over = popover({ agent: true, name: "Claude Code", percent: 90, live: { facts: agentFacts(50_000, point) } }).draw();
-    assert.equal(sentenceOf(over), "130K before your line (180K). Claude Code takes your new line as a turn starts.");
+    assert.equal(sentenceOf(over), "Claude Code compacts by itself at 170K, before your line (180K), till its session takes your line: once Filament compacts it, its prompt cache runs out, or it opens again.");
   });
 
   test("an agent that takes no line: your line acts between turns, it compacts at its own point; past it mid-turn, Stop and compact", () => {
@@ -339,7 +360,9 @@ describe("the pieces the popover reads", () => {
 
   test("lineSentence and stopOffered agree on when the line acts by itself", () => {
     const base = { held: 175_000, line: { tokens: 170_000 }, ask: false, agent: true, who: "Claude Code", running: true };
-    for (const [point, offered] of /** @type {[any, boolean][]} */ ([[null, true], [{ at: 170_000, line: 170_000 }, false], [{ at: 200_000, line: 170_000 }, true], [{ at: 150_000, line: 120_000 }, true]])) {
+    // (fails before: yes — the lead's X14d: a session that took another line keeps its window, so past its own point it
+    // compacts by itself at its next step: `{ at: 150_000, line: 120_000 }` offered Stop and compact for nothing)
+    for (const [point, offered] of /** @type {[any, boolean][]} */ ([[null, true], [{ at: 170_000, line: 170_000 }, false], [{ at: 200_000, line: 170_000 }, true], [{ at: 150_000, line: 120_000 }, false], [{ at: 200_000, line: 120_000 }, true], [{ at: null, line: null, step: true }, false]])) {
       assert.equal(stopOffered({ ...base, point }), offered, JSON.stringify(point));
       assert.equal(/ mid-turn\./.test(lineSentence({ ...base, point })), offered, lineSentence({ ...base, point }));
     }
@@ -347,7 +370,9 @@ describe("the pieces the popover reads", () => {
     // and compact stood in Compact now's place; Filament pauses the turn at its next step now)
     assert.equal(stopOffered({ ...base, point: { at: 200_000, line: 200_000, step: true } }), false, "under its point, Filament makes room at its next step");
     assert.equal(/ mid-turn\./.test(lineSentence({ ...base, point: { at: 200_000, line: 200_000, step: true } })), false);
-    assert.equal(stopOffered({ ...base, point: { at: 150_000, line: 120_000, step: true } }), true, "over its point the agent's own point acts first, the new line as a turn starts");
+    assert.equal(stopOffered({ ...base, point: { at: 150_000, line: 120_000, step: true } }), false, "over its point the agent's own point acts first, at its next step");
+    assert.equal(stopOffered({ ...base, held: 172_000, point: { at: 180_000, line: 180_000, step: true } }), false, "under its point, Filament's step");
+    assert.equal(stopOffered({ ...base, held: 172_000, line: { tokens: 170_000 }, point: { at: 160_000, line: 160_000 } }), false, "past its own point: it compacts by itself");
     assert.equal(stopOffered({ ...base, point: null, running: false }), false, "between turns the line acts");
     assert.equal(stopOffered({ ...base, point: null, agent: false }), false, "the loop acts on its line mid-turn");
     assert.match(lineSentence({ ...base, held: 50_000, running: false, ask: true, point: { at: 170_000, line: 170_000 } }), /compacts there by itself, even mid-turn\. A message you send past it asks first\.$/, "asking is a message's: the line is handed all the same");

@@ -2,9 +2,9 @@
 // Room made in the middle of a coding agent's turn, at its chat's line (the owner's of 12-05: "i reduced the
 // compaction line to 40% and the context was already over 50% so setting the compaction line to 40% did not compact
 // the content"). An agent handed its chat's line as its session opened (Claude Code's auto-compact window, toolset.js
-// `claudeCompactWindow`) acts on that one alone until its session opens again: a line moved lower while its turn runs,
-// or one under the least window it takes, would wait for the turn's end, where Filament weighs the line before the next
-// message. Where the line as it stands is under the point the session makes room at by itself and what the agent holds
+// `claudeCompactWindow`) acts on that one alone, which it keeps till a moment that costs nothing (bridge.js, X14d): a
+// line moved lower since, or one under the least window it takes, would wait for the turn's end, where Filament weighs
+// the line before the next message. Where the line as it stands is under the point the session makes room at by itself and what the agent holds
 // has reached it, the turn is cancelled at its next step (a call ended, none still running: never mid-call), as the
 // person's words at the next step are (next-step.js), for an agent whose cancel keeps what the turn did (the catalogue's
 // `cancelKeepsWork`, probed: scripts/parity-probe.mjs `lineStep`). The bridge then asks the agent's own compaction in

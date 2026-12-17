@@ -122,6 +122,24 @@
       "probe": "queueCancel",
       "seen": "its prompts ended turn: end_turn, words: cancelled, compact: end_turn, carry: end_turn; the words came back as a raw user message and went in the turn's next request; its compactions: manual; the call cancelled at its end went into its summary request; the request that carried it on held the summary; the held answer never reached its conversation",
       "at": "2026-12-17"
+    },
+    "window.liveAppends": {
+      "value": true,
+      "probe": "lineMove",
+      "seen": "its prompts ended one: end_turn, two: end_turn, moved: end_turn, compact: end_turn, after: end_turn, reopened: end_turn, cut: cancelled, compactCut: end_turn, carry: end_turn; the moved line's request held the one before it whole, its tools and system prompt byte for byte",
+      "at": "2026-12-17"
+    },
+    "window.reopenKeepsPrefix": {
+      "value": true,
+      "probe": "lineMove",
+      "seen": "its prompts ended one: end_turn, two: end_turn, moved: end_turn, compact: end_turn, after: end_turn, reopened: end_turn, cut: cancelled, compactCut: end_turn, carry: end_turn; its compactions: manual, manual; the first request after it opened again held the live query's before it whole, its tools and system prompt byte for byte, and the summary",
+      "at": "2026-12-17"
+    },
+    "window.reopenMidTurn": {
+      "value": true,
+      "probe": "lineMove",
+      "seen": "its prompts ended one: end_turn, two: end_turn, moved: end_turn, compact: end_turn, after: end_turn, reopened: end_turn, cut: cancelled, compactCut: end_turn, carry: end_turn; the cut call went into its summary request; the request that carried it on held the summary; the held answer never reached its conversation",
+      "at": "2026-12-17"
     }
   },
   "partial": true

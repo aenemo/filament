@@ -86,6 +86,16 @@ export function lineOf(headers) {
 }
 
 /**
+ * The house header a harness turn says the agent's prompt cache ran out in, by the clock the page shows it by
+ * (app/sessions/cache-clock.js `agentCacheClock`): opened again now, its session writes nothing a warm one would keep,
+ * so a session whose window its line moved takes the new one (the lead's X14d).
+ */
+export const CACHE_COLD_HEADER = "x-filament-cache-cold";
+
+/** Whether a request says the agent's prompt cache ran out. @param {Record<string, string> | null | undefined} headers  lower-cased names */
+export const cacheColdOf = (headers) => String(headers?.[CACHE_COLD_HEADER] ?? "").trim() === "1";
+
+/**
  * The house header a harness turn says its own earlier try in (HarnessV4_Tasks B8): the message went before, in a
  * turn that failed after doing work or that a restart cut off, and the chat kept that try. The new try goes on in the
  * same turn of the chat, while the request's history holds the message twice: the try with its work, then the message.

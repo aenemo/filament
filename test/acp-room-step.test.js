@@ -545,12 +545,13 @@ describe("through the app: the line moved in the session's settings while its ag
   });
 
   // (fails before: yes — the owner's of 12-05: the line set to 40% mid-turn did not compact, the context growing on)
-  test("the agent compacts at its next step, in the same turn, and the turn's facts say Filament makes room there", async () => {
+  test("the agent compacts at its next step, in the same turn; its session, opened before its window was known, keeps none, so its facts say Filament's step and no point of its own", async () => {
     const id = String((await (await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "ag/fake-a", preset: "plain" } })).json()).id);
     /** @param {string} content */
     const say = (content) => shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content, stream: false } });
     const prompts = () => lines(join(root, "prompts.jsonl")).map((p) => String(p.text));
-    // Its first turn names its 200,000-token window: the next is handed 85% of it.
+    // Its first turn names its 200,000-token window: the next names 85% of it, which the live session takes at a moment
+    // that costs nothing (the lead's X14d); until then Filament holds the line itself.
     const first = await say("one ~holds 1000");
     assert.equal(first.status, 200, await first.clone().text());
     const running = say("~steps ~holds 150000");
@@ -564,6 +565,6 @@ describe("through the app: the line moved in the session's settings while its ag
     assert.deepEqual(sent.slice(-3, -1), ["~steps ~holds 150000", "/compact"]);
     assert.equal(carryOnParts(String(sent.at(-1)))?.[0]?.text, MADE);
     const tr = await (await shim.api(`/api/sessions/${encodeURIComponent(id)}/transcript`)).json();
-    assert.deepEqual(tr.turns.at(-1)?.facts?.context?.point, { at: 170_000, line: 170_000, step: true });
+    assert.deepEqual(tr.turns.at(-1)?.facts?.context?.point, { at: null, line: null, step: true });
   });
 });

@@ -498,12 +498,15 @@ test("The way says what the method in force would leave now, and why it cannot r
   assert.ok(!row(cannot).includes("after"), `no figure for what cannot run: ${row(cannot)}`);
 });
 
-test("where a coding agent compacts by itself, in one line: at the line, at 67K at the earliest under it, before it at 967K, a moved line at the next turn, its own point with no line handed", () => {
+test("where a coding agent compacts by itself, in one line: at the line, at 67K at the earliest under it, before it at 967K, a moved line once its session takes it, its own point with no line handed", () => {
   const who = "Claude Code";
+  const later = "till its session takes your line: once Filament compacts it, its prompt cache runs out, or it opens again";
   assert.equal(pointLine({ who, line: 400_000, point: { at: 400_000, line: 400_000 } }), "Claude Code compacts at your line, even mid-turn.");
   assert.equal(pointLine({ who, line: 50_000, point: { at: 67_000, line: 50_000 } }), "Claude Code compacts by itself at 67K at the earliest, even mid-turn; Filament checks your line between turns.");
   assert.equal(pointLine({ who, line: 990_000, point: { at: 967_000, line: 990_000 } }), "Claude Code compacts by itself at 967K, before your line.");
-  assert.equal(pointLine({ who, line: 400_000, point: { at: 300_000, line: 300_000 } }), "Claude Code takes your new line as a turn starts.");
+  // (fails before: yes — the lead's X14d: a moved line leaves its session's point where it was till it takes the line)
+  assert.equal(pointLine({ who, line: 400_000, point: { at: 300_000, line: 300_000 } }), `Claude Code compacts by itself at 300K, before your line, ${later}.`);
+  assert.equal(pointLine({ who, line: 200_000, point: { at: 300_000, line: 300_000 } }), "Claude Code compacts by itself at 300K at the earliest, even mid-turn; Filament checks your line between turns.");
   assert.equal(pointLine({ who: "The agent", line: 400_000, point: null }), "Your line acts between turns; the agent compacts by itself at its own point.");
   assert.equal(pointLine({ who, line: null, point: null }), "Claude Code compacts by itself at its own point.");
   // (fails before: yes — the owner's of 12-05: a line under the agent's point waited for its turn's end; where Filament
@@ -511,7 +514,9 @@ test("where a coding agent compacts by itself, in one line: at the line, at 67K 
   const step = "Claude Code compacts at your line, even mid-turn: Filament pauses its turn there once a call ends, has it compact, and it goes on.";
   assert.equal(pointLine({ who, line: 50_000, point: { at: 67_000, line: 50_000, step: true } }), step, "under the least window it takes");
   assert.equal(pointLine({ who, line: 80_000, point: { at: 170_000, line: 170_000, step: true } }), step, "a line moved under its point");
-  assert.equal(pointLine({ who, line: 190_000, point: { at: 170_000, line: 170_000, step: true } }), "Claude Code takes your new line as a turn starts.", "over its point, its own acts first");
+  assert.equal(pointLine({ who, line: 190_000, point: { at: 170_000, line: 170_000, step: true } }), `Claude Code compacts by itself at 170K, before your line, ${later}.`, "over its point, its own acts first");
+  // (fails before: yes — X14d: a session handed no window keeps none, and Filament makes room for it at its steps)
+  assert.equal(pointLine({ who, line: 170_000, point: { at: null, line: null, step: true } }), "Claude Code compacts at your line, even mid-turn, or at its own point first: Filament pauses its turn there once a call ends, has it compact, and it goes on.");
 });
 
 // (fails before: yes — HarnessV4_Tasks C26: the card's "Don't ask again" wrote a switch no control on the page wrote

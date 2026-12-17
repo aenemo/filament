@@ -10,7 +10,7 @@ import { agentFollowsInTurn, agentFollowsNoneWhy, agentHoldsLineInTurn, agentKey
 import { isAgentUpstream } from "../../core/schema.js";
 import { nameIn, CARRY_WORDS } from "../../core/context-words.js";
 import { codingAgentOf, agentModeOf, agentSessionOf, harnessRunsLoop, upstreamsOffProblem } from "../engine.js";
-import { COMPACTION_HEADER, EARLIER_TRY_HEADER, LINE_HEADER, SEEN_HEADER, STANDS_ON_HEADER, marksSure, standsOn, standsOnHeader } from "../../adapters/agents/compactions.js";
+import { CACHE_COLD_HEADER, COMPACTION_HEADER, EARLIER_TRY_HEADER, LINE_HEADER, SEEN_HEADER, STANDS_ON_HEADER, marksSure, standsOn, standsOnHeader } from "../../adapters/agents/compactions.js";
 import { agentHeld, agentLine, agentSpent, agentWay, endedAtOf, hadSession, heldWords, namedWindow, ownShareOf, seedRoom, seenBy, startsFromOurs } from "./agent-line.js";
 import { REWIND_WAYS, letGo, planFiles, putBack, putForward, rewindNote, roundsFrom } from "./rewind.js";
 import { resolveRange } from "../hunt-range.js";
@@ -5135,6 +5135,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           // request holds them (`seenBy`).
           ...(seenHere ? { [SEEN_HEADER]: seenHere } : {}),
           ...(agentsLine ? { [LINE_HEADER]: String(agentsLine) } : {}),
+          // The agent's cache ran out by the clock the page shows: its session takes a moved line's window now (X14d).
+          ...(agentUp && cache?.state === "cold" ? { [CACHE_COLD_HEADER]: "1" } : {}),
           ...(earlierTry ? { [EARLIER_TRY_HEADER]: "1" } : {}),
           ...(load ? { "x-filament-memory-load": load } : {}),
         },
@@ -6185,10 +6187,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * Why a coding agent's running turn whose session keeps its compaction line (`takesOf`'s `line`) does not follow
    * another of its models: one whose window is not the one the turn runs in, by Filament's word for each (`sessionWindowFor`: the window the agent named for it, else the tables'), one
    * nobody named counted as another. The turn's compaction line is drawn from the window it began in, and the agent's
-   * session holds it until it opens again (Claude Code's auto-compact window, acp/toolset.js `claudeCompactWindow`; the
-   * step that makes room at it, acp/room-step.js), so inside the turn a model of a smaller window would be filled past
-   * it with no room made, and one of a bigger made room at too low a line. Its next turn draws the line from the new
-   * window, and opens the session again on it. Null where the windows are the same.
+   * session holds it (Claude Code's auto-compact window, acp/toolset.js `claudeCompactWindow`; the step that makes room
+   * at it, acp/room-step.js), so inside the turn a model of a smaller window would be filled past it with no room made,
+   * and one of a bigger made room at too low a line. Its next turn draws the line from the new window, which the session
+   * takes where that costs nothing (acp/bridge.js, X14d), Filament holding a lower one till then. Null where the windows
+   * are the same.
    * @param {any} cfg @param {any} eff @param {TurnSwitch} sw @param {{ name: string }} read
    */
   function otherWindow(cfg, eff, sw, read) {
@@ -6200,7 +6203,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     /** @param {number | null} w */
     const n = (w) => (w ? `${w.toLocaleString()} tokens` : "a window nobody named yet");
     const model = parseAgentModel(read.name)?.model || read.name;
-    return `${sideName(cfg, sw.on, sw.name)} keeps the compaction line of the window its turn began in (${n(from)}) until its session opens again, so ${model} (${n(to)}) goes in at its next turn`;
+    return `${sideName(cfg, sw.on, sw.name)} keeps the compaction line of the window its turn began in (${n(from)}) for this turn, so ${model} (${n(to)}) goes in at its next turn`;
   }
 
   /** @param {TurnSwitch} sw @param {number} [applied] */

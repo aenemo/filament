@@ -78,6 +78,7 @@ export const HOUSE_ONLY_HEADERS = Object.freeze([
   "x-filament-compaction",
   "x-filament-stands-on",
   "x-filament-compaction-line",
+  "x-filament-cache-cold",
   "x-filament-earlier-try",
   "x-filament-seen",
   "x-filament-call",

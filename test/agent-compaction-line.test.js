@@ -3,7 +3,9 @@
 // checks the line between turns only, so one long turn ran past it — the agent composes its own context, and nothing
 // told it where the session wants room made. Claude's adapter takes Claude Code's own setting for that at a session's
 // opening (`_meta.claudeCode.options.settings.autoCompactWindow`): a harness turn names its session's line in a house
-// header, a session that turn opens carries it, and a session opened with another line is opened again. Only while the
+// header, and a session that turn opens carries it. One opened with another line keeps it (the lead's X14d) till a
+// moment that costs nothing: right after Filament compacts it, once its prompt cache ran out, or as it opens again
+// anyway; Filament holds a lower line meanwhile. Only while the
 // session makes room by itself (`context.compaction.mode: auto`): on Ask, Claude compacting mid-turn is what Ask is
 // there to prevent. The rule, the session options, the bridge against its fake, then through the app.
 import { test, describe, before, after } from "node:test";
@@ -17,8 +19,9 @@ import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { CLAUDE_COMPACT_RESERVE, CLAUDE_COMPACT_WINDOWS, CLAUDE_FILAMENT_ATTRIBUTION, CLAUDE_NO_ATTRIBUTION, claudeCompactWindow, claudeHooks, planToolset } from "../src/adapters/agents/acp/toolset.js";
 import { createUpdateReader, modelWindow } from "../src/adapters/agents/acp/updates.js";
 import { COMPACT_WINDOW_FROM, SESSION_ENV_FROM, readProfile } from "../src/adapters/agents/acp/profile.js";
-import { COMPACTION_HEADER, LINE_HEADER, lineOf } from "../src/adapters/agents/compactions.js";
-import { npmShim } from "../src/adapters/agents/agent-process.js";
+import { CACHE_COLD_HEADER, COMPACTION_HEADER, LINE_HEADER, cacheColdOf, lineOf } from "../src/adapters/agents/compactions.js";
+import { packageHome } from "../src/adapters/agents/agent-process.js";
+import { ownTested } from "../src/adapters/agents/tested.js";
 import { admitHeaders, houseAuth } from "../src/services/house.js";
 import { confirmedOf } from "../src/core/catalogues.js";
 
@@ -67,6 +70,18 @@ describe("the rule", () => {
     assert.equal(admitted.headers[LINE_HEADER], undefined, "a client cannot move an agent's line");
     assert.ok(admitted.setAside.dropped.includes(LINE_HEADER));
     assert.equal(admitHeaders({ ...claimed, ...houseAuth() }).headers[LINE_HEADER], "5000");
+  });
+
+  // (fails before: no — a guard the mutation pass asked for: X14d's cold header was house-only, and nothing said so)
+  test("a harness turn says its session's prompt cache ran out in a house header alone, never a client's claim", () => {
+    /** @type {any[]} */
+    const asked = [{ [CACHE_COLD_HEADER]: "1" }, { [CACHE_COLD_HEADER]: " 1 " }, { [CACHE_COLD_HEADER]: "0" }, { [CACHE_COLD_HEADER]: "true" }, {}, null];
+    assert.deepEqual(asked.map(cacheColdOf), [true, true, false, false, false, false]);
+    const claimed = { [CACHE_COLD_HEADER]: "1", "user-agent": "opencode/1.0" };
+    const admitted = admitHeaders(claimed);
+    assert.equal(admitted.headers[CACHE_COLD_HEADER], undefined, "a client cannot open an agent's session again");
+    assert.ok(admitted.setAside.dropped.includes(CACHE_COLD_HEADER));
+    assert.equal(admitHeaders({ ...claimed, ...houseAuth() }).headers[CACHE_COLD_HEADER], "1");
   });
 
   // Seen live: Claude Code handed 83,000 ignored it whole and read on past it; handed 113,000 it made room on the
@@ -174,25 +189,33 @@ describe("the rule", () => {
   });
 });
 
-describe("Claude's adapter, as installed here", () => {
-  // The pin (HarnessV4_Tasks A3): Filament relies on three things of the adapter that no protocol declares. Where the
-  // adapter is installed, its own files are read for them, so an update that moves one fails here and not in a chat.
-  const script = process.platform === "win32" ? npmShim("claude-agent-acp") : null;
-  const root = script ? dirname(dirname(script)) : null;
-  test("it takes `options.settings` from a session's `_meta`, opens the session again when they change, and its Claude Code knows `autoCompactWindow`", { skip: root ? false : "claude-agent-acp is not installed here" }, () => {
-    const home = String(root);
-    const version = JSON.parse(readFileSync(join(home, "package.json"), "utf8")).version;
-    const agent = readFileSync(join(home, "dist", "acp-agent.js"), "utf8");
-    assert.match(agent, /const userProvidedOptions = sessionMeta\?\.claudeCode\?\.options;/, `${version}: a session's options come from _meta.claudeCode.options`);
-    // Since 0.93.0 it is read as `providedSettings`, laid over the model's own config — a session's keys win — and
-    // handed on as `settings`.
-    assert.match(agent, /const providedSettings = userProvidedOptions\?\.settings;/, `${version}: options.settings is read`);
-    assert.match(agent, /\{ \.\.\.modelConfig, \.\.\.providedSettingsObject \}/, `${version}: over the model's own config, the session's keys winning`);
-    assert.match(agent, /\.\.\.\(settings && \{ settings \}\),/, `${version}: and given to its Claude Code`);
-    const rebuilds = /const OPTION_REBUILDS_SESSION = \{([\s\S]*?)\n\};/.exec(agent)?.[1] || "";
-    assert.match(rebuilds, /\n\s+settings: true,/, `${version}: changed settings open the session again (its fingerprint)`);
-    const sdk = readFileSync(join(home, "node_modules", "@anthropic-ai", "claude-agent-sdk", "sdk.d.ts"), "utf8");
-    assert.match(sdk, /\* Auto-compact window size\s*\n\s*\*\/\s*\n\s*autoCompactWindow\?: number;/, `${version}: Claude Code's settings have autoCompactWindow`);
+describe("Claude's adapter at the version Filament pins", () => {
+  // The pin (HarnessV4_Tasks A3, X14d): Filament relies on four things of the adapter that no protocol declares. Where
+  // the version tested-agents.json pins is on this computer's PATH, its own files are read for them, so a pin that moves
+  // one fails here and not in a chat. Filament's own install of it lives in its data folder, which no test reads.
+  const pinned = ownTested().agents["claude-code"]?.version ?? null;
+  const home = packageHome("claude-agent-acp", "@agentclientprotocol/claude-agent-acp");
+  const skip = !pinned ? "tested-agents.json pins no Claude adapter" : !home ? `claude-agent-acp is not on the PATH here (Filament pins ${pinned})` : home.version !== pinned ? `the claude-agent-acp on the PATH is ${home.version}; Filament pins ${pinned}` : false;
+  test("it takes `options.settings` from a session's `_meta`, opens the session again when they change, and its Claude Code knows `autoCompactWindow`", { skip }, () => {
+    const folder = String(home?.folder);
+    const agent = readFileSync(join(folder, "dist", "v1", "acp-agent.js"), "utf8");
+    assert.match(agent, /const userProvidedOptions = sessionMeta\?\.claudeCode\?\.options;/, `${pinned}: a session's options come from _meta.claudeCode.options`);
+    assert.match(agent, /const configuredSettingsObject = await configuredSettings\(userProvidedOptions\?\.settings, params\.cwd\);/, `${pinned}: options.settings is read`);
+    assert.match(agent, /\.\.\.\(settings && \{ settings \}\),/, `${pinned}: and given to its Claude Code`);
+    const env = readFileSync(join(folder, "dist", "session-env.js"), "utf8");
+    assert.match(env, /return modelConfig \? \{ \.\.\.modelConfig, \.\.\.object \} : object;/, `${pinned}: over the model's own config, the session's keys winning`);
+    const providers = readFileSync(join(folder, "dist", "providers.js"), "utf8");
+    assert.match(providers, /const settings = \{\s*\.\.\.configured,/, `${pinned}: a provider's route keeps the session's keys`);
+    const fingerprint = readFileSync(join(folder, "dist", "v1", "session-fingerprint.js"), "utf8");
+    const rebuilds = /const OPTION_REBUILDS_SESSION = \{([\s\S]*?)\n\};/.exec(fingerprint)?.[1] || "";
+    assert.match(rebuilds, /\n\s+settings: true,/, `${pinned}: changed settings open the session again (its fingerprint)`);
+    // The SDK is the adapter's own, or one npm put beside it.
+    let sdk = "";
+    for (let at = folder; !sdk && dirname(at) !== at; at = dirname(at)) {
+      const f = join(at, "node_modules", "@anthropic-ai", "claude-agent-sdk", "sdk.d.ts");
+      if (existsSync(f)) sdk = readFileSync(f, "utf8");
+    }
+    assert.match(sdk, /\* Auto-compact window size\s*\n\s*\*\/\s*\n\s*autoCompactWindow\?: number;/, `${pinned}: Claude Code's settings have autoCompactWindow`);
   });
 });
 
@@ -227,7 +250,7 @@ describe("an ACP agent's session", () => {
   const turn = (upstream, text, headers, chat = "chat") => bridge.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: chat, headers, onEvent: () => {} });
 
   // (fails before: yes — a session was opened with no line, whatever its chat's was)
-  test("is opened with its chat's line, kept while the line stands, and opened again when the line moves or goes", async () => {
+  test("is opened with its chat's line, and kept while the line stands", async () => {
     const one = await turn(up("claude"), "one", harness(170_000));
     assert.deepEqual(opens("claude"), [["session/new", { autoCompactWindow: windowFor(170_000) }]]);
     assert.ok(one.notes.includes(`acp: Claude Code is given the session's compaction line, 170,000 tokens (its auto-compact window: ${windowFor(170_000).toLocaleString()}): it makes room by itself when a turn crosses it`), one.notes.join("\n"));
@@ -237,19 +260,87 @@ describe("an ACP agent's session", () => {
     assert.equal(opens("claude").length, 1, "the line stands: the session goes on as it is");
     assert.ok(!two.notes.some((/** @type {string} */ n) => /compaction line/.test(n)), "said once, when the session takes it");
     assert.deepEqual(two.point, { at: 170_000, line: 170_000 }, "and its point with it");
-    const moved = await turn(up("claude"), "three", harness(100_000));
-    assert.deepEqual(opens("claude").at(-1), ["session/resume", { autoCompactWindow: windowFor(100_000) }]);
-    assert.deepEqual(moved.point, { at: 100_000, line: 100_000 });
-    assert.equal(moved.sessionId, one.sessionId, "the same session, its own history kept");
-    assert.ok(moved.notes.includes(`acp: session ${one.sessionId.slice(0, 8)} resumed again: its compaction line moved from 170,000 to 100,000 tokens`), moved.notes.join("\n"));
-    assert.equal(lines(join(dir, "claude-prompts.jsonl")).at(-1).prompt, "three", "nothing seeded: the session has the chat");
-    // The chat went to Ask: the harness names no line, and Claude Code is left to its own point.
-    const asks = await turn(up("claude"), "four", harness(null));
-    assert.deepEqual(opens("claude").at(-1), ["session/resume", null]);
-    assert.ok(asks.notes.includes(`acp: session ${one.sessionId.slice(0, 8)} resumed again: its chat names no compaction line now (it was 100,000 tokens), so Claude Code compacts at its own point`), asks.notes.join("\n"));
-    assert.equal(asks.point, undefined, "a point of its own, not drawn until known");
-    await turn(up("claude"), "five", harness(null));
-    assert.equal(opens("claude").length, 3, "and stays so");
+  });
+
+  // (fails before: yes — the lead's X14d: every move of the line opened the session again, which wrote again what its
+  // session held; D1 "refined A": the new window waits for a moment that costs nothing)
+  test("a moved line keeps the live session, down, up or gone: Filament holds a lower one, and a higher one waiting is said once", async () => {
+    const one = await turn(up("claude"), "one", harness(170_000), "moves");
+    const was = opens("claude").length;
+    const down = await turn(up("claude"), "two", harness(100_000), "moves");
+    assert.equal(opens("claude").length, was, "down: the session goes on as it is");
+    assert.equal(down.sessionId, one.sessionId);
+    assert.deepEqual(down.point, { at: 170_000, line: 170_000 }, "Claude Code's own point is where it was; Filament holds the line under it");
+    assert.ok(!down.notes.some((/** @type {string} */ n) => /auto-compact window its session opened with/.test(n)), down.notes.join("\n"));
+    const raised = await turn(up("claude"), "three", harness(200_000), "moves");
+    assert.equal(opens("claude").length, was, "up: nor then");
+    assert.ok(raised.notes.includes("acp: Claude Code keeps the auto-compact window its session opened with: it makes room by itself at 170,000 tokens, before the chat's 200,000-token line, until Filament compacts it, its prompt cache runs out, or it is opened again"), raised.notes.join("\n"));
+    const again = await turn(up("claude"), "four", harness(200_000), "moves");
+    assert.ok(!again.notes.some((/** @type {string} */ n) => /auto-compact window its session opened with/.test(n)), "said once for the line");
+    const gone = await turn(up("claude"), "five", harness(null), "moves");
+    assert.equal(opens("claude").length, was, "gone: nor then");
+    assert.ok(gone.notes.includes("acp: Claude Code keeps the auto-compact window its session opened with: it makes room by itself at 170,000 tokens, where the chat names no line now, until Filament compacts it, its prompt cache runs out, or it is opened again"), gone.notes.join("\n"));
+    assert.equal(lines(join(dir, "claude-prompts.jsonl")).at(-1).prompt, "five", "nothing seeded: the session has the chat");
+    // Back on the window it opened with, a later move up is said again.
+    const raisedWords = "acp: Claude Code keeps the auto-compact window its session opened with: it makes room by itself at 170,000 tokens, before the chat's 200,000-token line, until Filament compacts it, its prompt cache runs out, or it is opened again";
+    await turn(up("claude"), "six", harness(170_000), "moves");
+    assert.ok((await turn(up("claude"), "seven", harness(200_000), "moves")).notes.includes(raisedWords));
+    await turn(up("claude"), "eight", harness(170_000), "moves");
+    const raisedAgain = await turn(up("claude"), "nine", harness(200_000), "moves");
+    assert.ok(raisedAgain.notes.includes(raisedWords), raisedAgain.notes.join("\n"));
+    assert.equal(opens("claude").length, was, "never opened again");
+  });
+
+  // (fails before: yes — as above) The moments a reopen writes nothing more than the live session would: right after a
+  // compaction Filament ran, before the session's next request (the probe's `window.reopenKeepsPrefix`), and once its
+  // prompt cache ran out.
+  test("right after Filament's own compaction, the session's next turn takes the moved line's window; one after it on the live session leaves the moment past", async () => {
+    const upstream = up("claude-i", { FAKE_ACP_OWN_COMPACT: "1" });
+    const at = (/** @type {number} */ line, /** @type {number} */ base) => ({ [COMPACTION_HEADER]: String(base), [LINE_HEADER]: String(line) });
+    const one = await turn(upstream, "one", at(170_000, 0), "i");
+    await turn(upstream, "two", at(100_000, 0), "i");
+    assert.equal(opens("claude-i").length, 1, "moved: kept");
+    await bridge.compactOwn({ upstream, conversationId: "i", base: 0, keep: "", fork: false, record: () => 1 });
+    const three = await turn(upstream, "three", at(100_000, 1), "i");
+    assert.deepEqual(opens("claude-i").at(-1), ["session/resume", { autoCompactWindow: windowFor(100_000) }]);
+    assert.ok(three.notes.includes(`acp: session ${one.sessionId.slice(0, 8)} resumed again: its compaction line moved from 170,000 to 100,000 tokens, and Filament compacted it just now: opened again before its next request, it writes nothing more than it would`), three.notes.join("\n"));
+    assert.deepEqual(three.point, { at: 100_000, line: 100_000 });
+    // A compaction the session's next turn goes on from as it is: the moment it made is past.
+    await bridge.compactOwn({ upstream, conversationId: "i", base: 1, keep: "", fork: false, record: () => 2 });
+    await turn(upstream, "four", at(100_000, 2), "i");
+    await turn(upstream, "five", at(150_000, 2), "i");
+    assert.equal(opens("claude-i").length, 2, "the line moved after a turn ran on the compacted session: kept");
+  });
+
+  test("the first turn after the session's prompt cache ran out takes the moved line's window", async () => {
+    const upstream = up("claude-ii");
+    const one = await turn(upstream, "one", harness(170_000), "ii");
+    await turn(upstream, "two", harness(100_000), "ii");
+    assert.equal(opens("claude-ii").length, 1, "warm: kept");
+    const cold = await turn(upstream, "three", { ...harness(100_000), [CACHE_COLD_HEADER]: "1" }, "ii");
+    assert.deepEqual(opens("claude-ii").at(-1), ["session/resume", { autoCompactWindow: windowFor(100_000) }]);
+    assert.ok(cold.notes.includes(`acp: session ${one.sessionId.slice(0, 8)} resumed again: its compaction line moved from 170,000 to 100,000 tokens, and its prompt cache ran out: opened again, it writes nothing more than it would`), cold.notes.join("\n"));
+    // Cold, the line where it stands: nothing to open again for.
+    await turn(upstream, "four", { ...harness(100_000), [CACHE_COLD_HEADER]: "1" }, "ii");
+    assert.equal(opens("claude-ii").length, 2);
+  });
+
+  test("a session opened again for something else takes the moved line's window with it; one the agent compacted itself in a turn keeps its own", async () => {
+    const upstream = up("claude-iii", { FAKE_ACP_SAVED_DIR: join(dir, "saved-iii") });
+    const one = await turn(upstream, "one ~ran", harness(170_000), "iii");
+    await turn(upstream, "two ~ran", harness(100_000), "iii");
+    const conv = [...bridge.convs.values()].find((/** @type {any} */ c) => c.sessionId === one.sessionId);
+    bridge.killProcess(String(conv.procKey));
+    await until(() => !conv.procKey || null, "the agent's process gone");
+    const three = await turn(upstream, "three ~ran", harness(100_000), "iii");
+    assert.deepEqual(opens("claude-iii").at(-1), ["session/resume", { autoCompactWindow: windowFor(100_000) }], "opened again in a new process, with the line as it stands");
+    assert.deepEqual(three.point, { at: 100_000, line: 100_000 });
+    // The agent's own compaction in a turn: the turn's requests after it wrote the cache the next turn reads.
+    const own = up("claude-own");
+    await turn(own, "one", harness(170_000), "own");
+    await turn(own, "two ~compactthen", harness(170_000), "own");
+    await turn(own, "three", harness(100_000), "own");
+    assert.equal(opens("claude-own").length, 1, "kept");
   });
 
   // (fails before: yes — each line was its own window, so a line moved under the least opened the session again for
@@ -262,10 +353,10 @@ describe("an ACP agent's session", () => {
     assert.deepEqual(low.point, { at: 67_000, line: 50_000 }, "it makes room at 67,000, past the line");
     await turn(up("claude"), "two", harness(60_000), "low");
     assert.equal(opens("claude").length, was, "60,000 asks the same 100,000 window");
-    // The session's line is the chat's now: the next move is told from it.
-    const up2 = await turn(up("claude"), "three", harness(80_000), "low");
+    // The session's line is the chat's now: the next move is told from it, and taken once its cache ran out.
+    const up2 = await turn(up("claude"), "three", { ...harness(80_000), [CACHE_COLD_HEADER]: "1" }, "low");
     assert.deepEqual(opens("claude").at(-1), ["session/resume", { autoCompactWindow: 113_000 }]);
-    assert.ok(up2.notes.includes(`acp: session ${low.sessionId.slice(0, 8)} resumed again: its compaction line moved from 60,000 to 80,000 tokens`), up2.notes.join("\n"));
+    assert.ok(up2.notes.includes(`acp: session ${low.sessionId.slice(0, 8)} resumed again: its compaction line moved from 60,000 to 80,000 tokens, and its prompt cache ran out: opened again, it writes nothing more than it would`), up2.notes.join("\n"));
   });
 
   // (fails before: yes — the session opened again in its own process for the line kept what its transcript had saved
@@ -275,8 +366,8 @@ describe("an ACP agent's session", () => {
   test("a session opened again in its own process for a moved line, its agent killed after, books the next turn's cost as not known: what its transcript saved as it was opened again is not Filament's", async () => {
     const upstream = up("claude-saved", { FAKE_ACP_SAVED_DIR: join(dir, "saved") });
     const one = await turn(upstream, "one ~ran", harness(170_000), "saved");
-    const two = await turn(upstream, "two ~ran", harness(100_000), "saved");
-    assert.ok(two.notes.includes(`acp: session ${one.sessionId.slice(0, 8)} resumed again: its compaction line moved from 170,000 to 100,000 tokens`), two.notes.join("\n"));
+    const two = await turn(upstream, "two ~ran", { ...harness(100_000), [CACHE_COLD_HEADER]: "1" }, "saved");
+    assert.ok(two.notes.includes(`acp: session ${one.sessionId.slice(0, 8)} resumed again: its compaction line moved from 170,000 to 100,000 tokens, and its prompt cache ran out: opened again, it writes nothing more than it would`), two.notes.join("\n"));
     const conv = [...bridge.convs.values()].find((/** @type {any} */ c) => c.sessionId === one.sessionId);
     const key = String(conv.procKey);
     bridge.killProcess(key);
@@ -326,12 +417,15 @@ describe("through the app: the session's line reaches its agent", () => {
     (await (await shim.api(`/api/runs/${encodeURIComponent(runId)}/events?since=0&limit=5000`)).json()).events
       .filter((/** @type {any} */ e) => e.type === "window")
       .map((/** @type {any} */ e) => ({ window: e.window, source: e.source, usable: e.usable }));
+  /** How far on from now the sessions' clock reads: an agent's cache runs out for the send that moves it on. */
+  let late = 0;
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-agent-compaction-line-app-"));
     projDir = join(root, "project");
     mkdirSync(projDir);
     writeFileSync(join(projDir, "README.md"), "hello agent\n");
     shim = await startApp({
+      overrides: { sessionsNow: () => Date.now() + late },
       configure: (cfg) => {
         cfg.upstreams = [{ id: "ag", name: "ag", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "ag/*", upstream: "ag", upstreamModel: "{1}", enabled: true }];
@@ -344,13 +438,19 @@ describe("through the app: the session's line reaches its agent", () => {
     await removeDirs(root);
   });
 
-  // (fails before: yes — the harness named its chat's compaction and never its line)
-  test("the share the session chose of the window its agent named; a changed share moves it, and it is the same line whether a message asks first or not", async () => {
+  // (fails before: yes — the harness named its chat's compaction and never its line; and the lead's X14d: every changed
+  // share opened the session again, which wrote again what it held)
+  test("the share the session chose of the window its agent named, which its session takes once its cache ran out; a changed share so, and it is the same line whether a message asks first or not", async () => {
     const id = String((await (await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "ag/fake-a", preset: "plain" } })).json()).id);
-    /** @param {string} content */
-    const say = async (content) => {
-      const res = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content, stream: false } });
-      assert.equal(res.status, 200, await res.clone().text());
+    /** @param {string} content @param {boolean} [cold]  sent once the agent's cache ran out, by the page's clock */
+    const say = async (content, cold = false) => {
+      if (cold) late = 2 * 60 * 60_000;
+      try {
+        const res = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content, stream: false, ...(cold ? { sendAsIs: true } : {}) } });
+        assert.equal(res.status, 200, await res.clone().text());
+      } finally {
+        late = 0;
+      }
     };
     /** @param {Record<string, any>} compaction */
     const set = async (compaction) => {
@@ -366,21 +466,25 @@ describe("through the app: the session's line reaches its agent", () => {
     await say("one ~holds 1000");
     assert.deepEqual(opens(), [["session/new", null]]);
     assert.equal(await point(), null, "nor a point");
-    // It named a 200,000-token window: 85% of it, from the next turn on.
+    // It named a 200,000-token window: 85% of it, which the live session takes once its cache ran out.
     await say("two ~holds 2000");
+    assert.equal(opens().length, 1, "warm: the session goes on as it is");
+    await say("three ~holds 3000", true);
     assert.deepEqual(opens().at(-1), ["session/resume", { autoCompactWindow: windowFor(170_000) }]);
     // (fails before: yes — the turn's facts said nothing of where the agent makes room, so the page could not draw it)
     assert.deepEqual(await point(), { at: 170_000, line: 170_000 }, "the turn's facts carry the point for the page");
-    await say("three ~holds 3000");
+    await say("four ~holds 4000");
     assert.equal(opens().length, 2, "the line stands");
     await set({ thresholdPercent: 50 });
-    await say("four ~holds 4000");
+    await say("five ~holds 5000");
+    assert.equal(opens().length, 2, "moved, warm: kept");
+    await say("six ~holds 6000", true);
     assert.deepEqual(opens().at(-1), ["session/resume", { autoCompactWindow: windowFor(100_000) }]);
     // (fails before: yes — HarnessV4_Tasks C26: a session that asks was handed no line, so its agent made room at a
     // point of its own in the middle of a turn, past the share the session chose)
     assert.equal((await (await shim.api(`/api/sessions/${encodeURIComponent(id)}/settings`)).json()).effective.context.compaction.mode, "ask", "the session asks first: the default");
     await set({ mode: "auto" });
-    await say("five ~holds 5000");
+    await say("seven ~holds 7000");
     assert.equal(opens().length, 3, "the line stands: asking is a message's, and a turn that is running makes room by itself either way");
     assert.deepEqual(await point(), { at: 100_000, line: 100_000 });
   });

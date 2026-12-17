@@ -388,6 +388,50 @@ describe("through the app: a coding agent in a harness chat Memory settings leav
     assert.deepEqual(tools.filter(memorys), [], `none of memory's: ${tools.join(", ")}`);
   });
 
+  // (fails before: no — the proof X14d owed: the graph's tool and Filament's agent tool ride the chat, never memory's
+  // reading of one turn, so a turn memory fails changes no tool and opens the agent's session again for nothing)
+  test("a turn whose situate fails, or whose prepare fails with its turn not kept, leaves the agent's session as it was: its tools, opened once", async () => {
+    const id = await chat("coder-in");
+    const sessionCalls = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []).filter((c) => /^session\/(new|resume|load)$/.test(c.method));
+    const before = sessionCalls().length;
+    await turn(id, "hello");
+    const conv = () => [.../** @type {any} */ (shim.app).acp.convs.values()].find((/** @type {any} */ c) => c.chain === id);
+    const tools = () => ({ graph: conv()?.toolsGraph, launch: conv()?.toolsLaunch, memory: conv()?.toolsMemory });
+    const was = tools();
+    assert.equal(was.graph, true, "the task graph's tool");
+    assert.ok(was.launch, "Filament's agent tool");
+    const brain = /** @type {any} */ (shim.app.memory).brain;
+    const archive = archiveOf(shim);
+    const real = { situate: brain.situate, beginTurn: archive.beginTurn };
+    let broke = 0;
+    brain.situate = function (/** @type {any} */ a, /** @type {any[]} */ ...rest) {
+      if (chainRefOf(a?.headers || {}) === id && broke === 0 && ++broke) throw new Error("the situate broke");
+      return real.situate.call(this, a, ...rest);
+    };
+    try {
+      await turn(id, "second, its situate failing");
+    } finally {
+      brain.situate = real.situate;
+    }
+    assert.equal(broke, 1, "its situate failed");
+    assert.deepEqual(tools(), was, "a turn whose situate failed");
+    // The archive writes neither its turn nor the try memory makes again: memory names no chain for it.
+    archive.beginTurn = function (/** @type {any} */ chain, /** @type {any[]} */ ...rest) {
+      if (chain === id && broke < 3 && ++broke) throw new Error("the write broke");
+      return real.beginTurn.call(this, chain, ...rest);
+    };
+    try {
+      await turn(id, "third, its turn not kept");
+    } finally {
+      archive.beginTurn = real.beginTurn;
+    }
+    assert.equal(broke, 3, "its prepare failed, and its try again");
+    assert.deepEqual(tools(), was, "a turn whose prepare failed with its turn not kept");
+    await turn(id, "fourth");
+    assert.deepEqual(tools(), was, "the turn after");
+    assert.deepEqual(sessionCalls().slice(before).map((c) => c.method), ["session/new"], "opened once, never again");
+  });
+
   // (fails before: yes — the owner's of 11-09: a chat memory works in whose own settings switch memory's tools off opened
   // Claude Code with its own auto memory on, and two memories wrote)
   test("Claude Code opens without its own auto memory where memory works in the chat, its tools switched off there or not; where Memory settings leave the chat out, it keeps it", async () => {

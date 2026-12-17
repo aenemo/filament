@@ -544,7 +544,7 @@ describe("the switch on the server", () => {
     try {
       t.s.patchSettings(t.id, { patch: { model: { name: "a/opus[1m]" } } });
       const p = t.s.switchOf(t.id)?.pending;
-      assert.deepEqual([p?.kind, p?.stays], ["model", "cc-a keeps the compaction line of the window its turn began in (a window nobody named yet) until its session opens again, so a/opus[1m] (1,000,000 tokens) goes in at its next turn"]);
+      assert.deepEqual([p?.kind, p?.stays], ["model", "cc-a keeps the compaction line of the window its turn began in (a window nobody named yet) for this turn, so a/opus[1m] (1,000,000 tokens) goes in at its next turn"]);
       assert.throws(() => t.s.answerSwitch(t.id, { when: "step" }), refused(409, /goes in at its next turn: the change waits for the next turn$/));
       assert.equal(t.hook.now(), null, "never handed");
     } finally {

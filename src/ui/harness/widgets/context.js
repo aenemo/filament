@@ -463,26 +463,32 @@ export function windowFace(view, live) {
  * over it. Null where none was handed (an older adapter, `CLAUDE_MODEL_CONFIG`, a first turn with no window
  * known, an agent that takes no line): it compacts at a point of its own, drawn once one is known. After a compaction
  * the newest turn's facts still say it. `step`: Filament has it make room at the line as it stands, at its next step,
- * where that line is under its point (acp/room-step.js).
+ * where that line is under its point (acp/room-step.js), or where it has none known (`at` null). A line moved since its
+ * session took one leaves that point as it is until it takes the new line at a moment that costs nothing (X14d).
  * @param {any} view  the session view @param {any} live  the composer's live figures
- * @returns {{ at: number, line: number | null, step?: boolean } | null}
+ * @returns {{ at: number | null, line: number | null, step?: boolean } | null}
  */
 export function agentPointOf(view, live) {
   const p = live?.rec?.context?.point || live?.facts?.context?.point || view?.facts?.context?.point || null;
-  return Number(p?.at) > 0 ? { at: Number(p.at), line: Number(p.line) > 0 ? Number(p.line) : null, ...(p.step === true ? { step: true } : {}) } : null;
+  if (Number(p?.at) > 0) return { at: Number(p.at), line: Number(p.line) > 0 ? Number(p.line) : null, ...(p.step === true ? { step: true } : {}) };
+  return p?.step === true ? { at: null, line: null, step: true } : null;
 }
+
+/** Until a session that took another line takes yours, as the sentences say it (acp/bridge.js, X14d). */
+export const TAKES_LATER = "till its session takes your line: once Filament compacts it, its prompt cache runs out, or it opens again";
 
 /**
  * The popover's one sentence (HarnessV4_Tasks U3.3, C26): the room before the line, who makes room, and where. A turn
  * that is running makes room by itself: Filament's loop at the line by its method, carrying on; a coding agent handed
- * the line (A3) there too, even mid-turn — at 67,000 at the earliest under it, at 967,000 before it over it — and it
- * takes a moved line as a turn starts; with no line handed it compacts at a point of its own and the line acts between
- * turns. Where Filament makes room at the line as it stands (`point.step`), a line under the agent's point acts
- * mid-turn too: its turn is paused once a call ends, compacts, and goes on. A message you send past the line asks
- * first (`ask`), or makes room first by itself. `point` is the agent's (agentPointOf). It is "your line" in every
- * session, the person's to drag; the loop's method is Compact now's to name, below it (V4-D214).
+ * the line (A3) there too, even mid-turn — at 67,000 at the earliest under it, at 967,000 before it over it — and a
+ * moved line leaves its session's point where it was till it takes the line (X14d); with no line handed it compacts at
+ * a point of its own and the line acts between turns. Where Filament makes room at the line as it stands
+ * (`point.step`), a line under the agent's point, or any where it has none known, acts mid-turn too: its turn is paused
+ * once a call ends, compacts, and goes on. A message you send past the line asks first (`ask`), or makes room first by
+ * itself. `point` is the agent's (agentPointOf). It is "your line" in every session, the person's to drag; the loop's
+ * method is Compact now's to name, below it (V4-D214).
  * @param {{ held: number, line: { tokens: number }, ask: boolean, agent: boolean, who: string,
- *   point: { at: number, line: number | null, step?: boolean } | null, running: boolean }} s
+ *   point: { at: number | null, line: number | null, step?: boolean } | null, running: boolean }} s
  *   `who`: the agent's name ("Claude Code", "The agent")
  */
 export function lineSentence(s) {
@@ -496,26 +502,24 @@ export function lineSentence(s) {
     return s.ask ? `Past your line (${at}) — your next message asks how to make room first.` : `Past your line (${at}) — your next message makes room first.`;
   }
   const p = s.point;
-  // The line its session took: the one it was handed is the line now.
-  const taken = !!p && p.line === s.line.tokens;
+  /** Where its session compacts by itself: the window it took, which a moved line leaves as it is (X14d). */
+  const own = p?.at ?? null;
   /** What a message sent past the line does, where the session asks first. */
   const asks = s.ask ? " A message you send past it asks first." : "";
-  /** Filament has the agent make room at this line mid-turn, at its next step: under the point it compacts at by itself. */
-  const stepped = !!p?.step && s.line.tokens < p.at;
+  /** Filament has the agent make room at this line mid-turn, at its next step: under its own point, or with none known. */
+  const stepped = !!p?.step && (own == null || s.line.tokens < own);
   if (room <= 0) {
     if (!s.running) return s.ask ? `Past your line (${at}) — your next message asks how to make room first.` : `Past your line (${at}) — your next message makes room first.`;
-    if (p && taken && s.held >= p.at) return `Past your line (${at}) — ${whoIn} compacts by itself at its next step.`;
+    if (own != null && s.held >= own) return `Past your line (${at}) — ${whoIn} compacts by itself at its next step.`;
     if (stepped) return `Past your line (${at}) — Filament has ${whoIn} compact at its next step, once a call ends.`;
-    if (p && taken) return `Past your line (${at}) mid-turn. ${who} compacts by itself at ${tok(p.at)} at the earliest; Filament checks your line between turns.`;
-    if (p) return `Past your line (${at}) mid-turn. ${who} takes your new line as a turn starts.`;
+    if (own != null) return `Past your line (${at}) mid-turn. ${who} compacts by itself at ${tok(own)} at the earliest; Filament checks your line between turns.`;
     return `Past your line (${at}) mid-turn. It acts between turns; ${whoIn} compacts by itself at its own point.`;
   }
   const before = `${tok(room)} before your line (${at}).`;
-  if (p && taken && p.at === s.line.tokens) return `${before} ${who} compacts there by itself, even mid-turn.${asks}`;
-  if (stepped) return `${before} ${who} compacts there, even mid-turn: Filament pauses its turn once a call ends, has it compact, and it goes on.${asks}`;
-  if (p && taken && p.at > s.line.tokens) return `Your line is ${at}. ${who} compacts by itself at ${tok(p.at)} at the earliest, even mid-turn; Filament checks your line between turns.${asks}`;
-  if (p && taken) return `${who} compacts by itself at ${tok(p.at)}, before your line (${at}).${asks}`;
-  if (p) return `${before} ${who} takes your new line as a turn starts.${asks}`;
+  if (own === s.line.tokens) return `${before} ${who} compacts there by itself, even mid-turn.${asks}`;
+  if (stepped) return `${before} ${who} compacts there, even mid-turn${own == null ? ", or at its own point first" : ""}: Filament pauses its turn once a call ends, has it compact, and it goes on.${asks}`;
+  if (own != null && own > s.line.tokens) return `Your line is ${at}. ${who} compacts by itself at ${tok(own)} at the earliest, even mid-turn; Filament checks your line between turns.${asks}`;
+  if (own != null) return `${who} compacts by itself at ${tok(own)}, before your line (${at})${p?.line === s.line.tokens ? "" : `, ${TAKES_LATER}`}.${asks}`;
   return `${before} Your line acts between turns. ${who} compacts by itself at its own point.${asks}`;
 }
 
@@ -523,15 +527,16 @@ export function lineSentence(s) {
  * Whether Stop and compact is offered (HarnessV4_Tasks U2, CW-D5): a coding agent's turn running past a line it can't
  * act on by itself — with no line handed or a moved one, or short of the point it took (a line under 67,000).
  * Filament's loop makes room at its line mid-turn by itself; so does a coding agent Filament pauses at its next step
- * to compact at a line under its point (`point.step`). A client decides for itself.
+ * to compact at a line under its point, or with none known (`point.step`), and one past its own point, which its
+ * session keeps whatever line it took (X14d). A client decides for itself.
  * @param {{ held: number, line: { tokens: number } | null, agent: boolean, running: boolean,
- *   point: { at: number, line: number | null, step?: boolean } | null }} s
+ *   point: { at: number | null, line: number | null, step?: boolean } | null }} s
  */
 export function stopOffered(s) {
   if (!s.agent || !s.running || !s.line || s.held < s.line.tokens) return false;
-  const p = s.point;
-  if (p?.step && s.line.tokens < p.at) return false;
-  return !(p && p.line === s.line.tokens && s.held >= p.at);
+  const own = s.point?.at ?? null;
+  if (s.point?.step && (own == null || s.line.tokens < own)) return false;
+  return !(own != null && s.held >= own);
 }
 
 /**
@@ -883,10 +888,11 @@ export function contextWidget(ctx, io = {}) {
       fillEl.classList.toggle("is-over", !parts.length && t === "error");
       fillEl.setAttribute("style", `width:${share ? Math.round(Math.min(100, (held / window) * 100) * 100) / 100 : 0}%`);
       drawIn(fillEl, parts.map((p) => m("span", { class: "inst-cap-part", style: `flex-basis:${Math.round((p.tokens / sum) * 10000) / 100}%;background:${p.color}`, title: `${p.label} · ${tok(p.tokens)}` })));
-      // The agent's own point, where the line it took is not where it acts (67,000 under it, 967,000 over it) — none
-      // where Filament has it compact at a line under that point, at its next step (`step`).
+      // The agent's own point, where your line is not where it acts (67,000 under the line it took, 967,000 over it, or
+      // the window it keeps from a line moved since: X14d) — none where Filament has it compact at a line under that
+      // point, at its next step (`step`).
       const point = agentPointOf(ctx.view(), l);
-      const mark = agent() && cl && point && point.line === cl.tokens && point.at !== cl.tokens && point.at < window && !(point.step && cl.tokens < point.at) ? point.at : null;
+      const mark = agent() && cl && point?.at != null && point.at !== cl.tokens && point.at < window && !(point.step && cl.tokens < point.at) ? point.at : null;
       pointEl.classList.toggle("hidden", mark == null);
       pointEl.setAttribute("style", mark == null ? "" : `left:${Math.round((mark / window) * 10000) / 100}%`);
       pointEl.setAttribute("title", mark == null ? "" : `${who()} compacts by itself here, at ${tok(mark)}`);

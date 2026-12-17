@@ -20,7 +20,7 @@ import { nameIn, CARRY_WORDS } from "../../lib/context-words.js";
 import { settingChangeWords, sourceOfKnob } from "../lib/labels.js";
 import { group, section, note, segmented, icon, tok, usd, ago, kids } from "../widgets/kit.js";
 import { compactionParts, noSmaller, onPlan, shareLine, shortModel, standing, wayNow } from "../widgets/compaction.js";
-import { agentPointOf, lineControl } from "../widgets/context.js";
+import { TAKES_LATER, agentPointOf, lineControl } from "../widgets/context.js";
 import { carryControl } from "../widgets/carry.js";
 
 /** The tool-result policy where none is chosen (`context.results`'s default): the turns sent whole keep their results
@@ -44,21 +44,22 @@ const opened = new Map();
 /**
  * Where a coding agent makes room by itself, in one line under its way (HarnessV4_Tasks UX-9; the facts of U3.4): at
  * the line it was handed, even mid-turn; at 67K at the earliest under it; at 967K, before it, over it; a moved line
- * taken as a turn starts. With none handed it compacts at its own point while the line acts between turns. Where
- * Filament makes room at the line as it stands (`step`, acp/room-step.js), a line under its point acts mid-turn too, at
- * its next step. `who` is the agent's name, `line` the line in tokens, `point` agentPointOf's.
- * @param {{ who: string, line: number | null, point: { at: number, line: number | null, step?: boolean } | null }} s
+ * leaving its session's point where it was till it takes the line (X14d). With none handed it compacts at its own point
+ * while the line acts between turns. Where Filament makes room at the line as it stands (`step`, acp/room-step.js), a
+ * line under its point, or any where it has none known, acts mid-turn too, at its next step. `who` is the agent's name,
+ * `line` the line in tokens, `point` agentPointOf's.
+ * @param {{ who: string, line: number | null, point: { at: number | null, line: number | null, step?: boolean } | null }} s
  */
 export function pointLine(s) {
   const who = s.who;
   const whoIn = who.replace(/^The /, "the ");
   const p = s.point;
+  const own = p?.at ?? null;
   if (!s.line) return `${who} compacts by itself at its own point.`;
-  if (p && p.line === s.line && p.at === s.line) return `${who} compacts at your line, even mid-turn.`;
-  if (p?.step && s.line < p.at) return `${who} compacts at your line, even mid-turn: Filament pauses its turn there once a call ends, has it compact, and it goes on.`;
-  if (p && p.line === s.line && p.at > s.line) return `${who} compacts by itself at ${tok(p.at)} at the earliest, even mid-turn; Filament checks your line between turns.`;
-  if (p && p.line === s.line) return `${who} compacts by itself at ${tok(p.at)}, before your line.`;
-  if (p) return `${who} takes your new line as a turn starts.`;
+  if (own === s.line) return `${who} compacts at your line, even mid-turn.`;
+  if (p?.step && (own == null || s.line < own)) return `${who} compacts at your line, even mid-turn${own == null ? ", or at its own point first" : ""}: Filament pauses its turn there once a call ends, has it compact, and it goes on.`;
+  if (own != null && own > s.line) return `${who} compacts by itself at ${tok(own)} at the earliest, even mid-turn; Filament checks your line between turns.`;
+  if (own != null) return `${who} compacts by itself at ${tok(own)}, before your line${p?.line === s.line ? "" : `, ${TAKES_LATER}`}.`;
   return `Your line acts between turns; ${whoIn} compacts by itself at its own point.`;
 }
 

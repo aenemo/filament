@@ -301,13 +301,13 @@ export function onPath(c, env = process.env) {
   return null;
 }
 /**
- * The version of the npm package `pkg` a command runs from (HarnessV3-ACP AF3): its own package.json's, found above the
- * script the command starts — npm's shim's on Windows, as `resolveAgentCommand` runs it; elsewhere the command's real
- * path. Null where the command isn't here, or isn't that package's.
+ * The npm package `pkg` a command runs from: its folder and its own package.json's version, found above the script the
+ * command starts — npm's shim's on Windows, as `resolveAgentCommand` runs it; elsewhere the command's real path. Null
+ * where the command isn't here, or isn't that package's.
  * @param {unknown} cmd @param {string} pkg  `@scope/name`
- * @returns {string | null}
+ * @returns {{ folder: string, version: string | null } | null}
  */
-export function packageVersion(cmd, pkg) {
+export function packageHome(cmd, pkg) {
   const c = String(cmd || "");
   if (!c) return null;
   const win = process.platform === "win32";
@@ -324,11 +324,17 @@ export function packageVersion(cmd, pkg) {
     if (!existsSync(f)) continue;
     try {
       const j = JSON.parse(readFileSync(f, "utf8"));
-      if (j?.name === pkg) return j.version || null;
+      if (j?.name === pkg) return { folder: dir, version: j.version || null };
     } catch {}
   }
   return null;
 }
+/**
+ * The version of the npm package `pkg` a command runs from (HarnessV3-ACP AF3), as `packageHome` finds it.
+ * @param {unknown} cmd @param {string} pkg  `@scope/name`
+ * @returns {string | null}
+ */
+export const packageVersion = (cmd, pkg) => packageHome(cmd, pkg)?.version ?? null;
 
 /** The longest a program has to print its version (`programVersion`): Grok Build 2.0.15's takes 80 ms. */
 const PROGRAM_VERSION_MS = 5000;
