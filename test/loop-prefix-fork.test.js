@@ -92,16 +92,37 @@ test("a nested fork keeps an unverified reply flag only at its original boundary
     head: 0, wire: "anthropic", tools: { blocks: [] }, system: { blocks: [] },
     scope: { turn: 3 }, messages: Array.from({ length: 7 }, () => []),
     cuts: [[1, 0, 0, 0], [2, 4, 4, 0], [3, 6, 6, 0]],
-    answerNotes: [{ ask: 2, answer: 4, draft: 5, at: 5, bound: false }],
+    answerNotes: [{ ask: 2, answer: 4, bound: false }],
   };
   const line = forkPrompt(prompt, new Map([[1, 10], [2, 20], [4, 40]]), new Map(), true);
   assert.equal(line.messages.length, 5);
   assert.equal(line.unverifiedAnswer, true);
+  assert.deepEqual(line.answerNotes, [], "the note it rejoined stands at its end, so it goes no further");
   const same = forkPrompt(line, new Map([[10, 11], [20, 21], [40, 41]]), new Map());
   assert.equal(same.unverifiedAnswer, true);
   const earlier = forkPrompt(line, new Map([[10, 11]]), new Map());
   assert.equal(earlier.messages.length, 4);
   assert.ok(!earlier.unverifiedAnswer);
+});
+
+// (fails before: yes — a note's places were the request's before its rewind, and the first note of the line's turns was
+// taken whichever turn the line ends on)
+test("a line fork rejoins at the pause of the turn it ends on, read from the cuts, and carries the notes inside it", () => {
+  // Turn 2 paused and turn 4's answer was rewound; turn 3 paused and turn 5's answer was rewound; turn 6 replaced it.
+  const prompt = {
+    head: 0, wire: "anthropic", tools: { blocks: [] }, system: { blocks: [] },
+    scope: { turn: 6 }, messages: Array.from({ length: 11 }, () => []),
+    cuts: [[1, 0, 0, 0], [2, 2, 3, 0], [3, 5, 7, 0], [6, 8, 10, 0]], gaps: [{ at: 6 }, { at: 7 }],
+    answerNotes: [{ ask: 2, answer: 4, bound: true }, { ask: 3, answer: 5, bound: true }],
+  };
+  const turns = new Map([[1, 10], [2, 20], [3, 30], [4, 40], [5, 50]]);
+  const line = forkPrompt(prompt, turns, new Map(), true);
+  assert.deepEqual([line.messages.length, line.unverifiedAnswer], [9, false], "up to turn 3's note, one message before turn 6");
+  assert.deepEqual(line.gaps, [{ at: 6 }], "in the draft too: the note's place is the line's end");
+  assert.deepEqual(line.answerNotes, [{ ask: 20, answer: 40, bound: true }], "turn 2's pause stands inside it; turn 3's was rejoined");
+  // Where the next turn answers the pause again, the fork keeps the call that asked, as any fork of a join does.
+  const joined = forkPrompt({ ...prompt, cuts: [[1, 0, 0, 0], [2, 2, 3, 0], [3, 5, 7, 0], [6, 6, 8, 1]] }, turns, new Map(), true);
+  assert.deepEqual([joined.messages.length, joined.splitAt], [9, 8]);
 });
 
 for (const [last, rewind] of [[2, 2], [3, 2], [3, 3]]) test("rewind to turn " + rewind + " before the first send in a fork at turn " + last, () => wireChat({
@@ -150,6 +171,64 @@ test("a line fork restores the signed question that the live line replaced with 
   assert.deepEqual(rewrites(chat), []);
   await next(chat, child);
   assert.deepEqual(rewrites(chat), []);
+}));
+
+// (fails before: yes — the note kept the place the answer had in the request before the rewind, one past the note once
+// the effort entry left, so the reopened line kept the note where the question goes: S2 stripped as "unexplained")
+test("a line fork rejoins the question where the note stood after an effort entry left the asking turn", () => wireChat({
+  strict: true,
+  configure(cfg) { cfg.rules = { ...cfg.rules, effort: { ...cfg.rules?.effort, inPlaceModels: "^brain-model$" } }; },
+  answer: (body, n) => signed(body, n === 2 ? use("q1", "ask", { question: "Go?" }) : text("Done " + n)),
+}, async chat => {
+  await chat.send("setup");
+  const effort = await chat.app.api(chat.api + "/settings", { method: "PATCH", body: { patch: { model: { effort: "high" } } } });
+  assert.equal(effort.status, 200, await effort.clone().text());
+  const asked = await chat.send("ask me");
+  assert.ok(asked.messages.length > 3, "the effort entry follows the asking message");
+  await chat.send("yes");
+  const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 3, what: "conversation" } });
+  assert.equal(back.status, 200);
+  const line = chat.archive.getTurns(chat.id).find(t => t.meta?.rewound)?.meta.rewound.line;
+  const { config } = await (await chat.app.api("/api/state")).json();
+  config.rules.effort.inPlaceModels = "^never$";
+  const put = await chat.app.api("/api/config", { method: "PUT", body: config });
+  assert.equal(put.status, 200, await put.clone().text());
+  await chat.send("instead", { sendAsIs: true });
+  const r = await chat.app.api(chat.api + "/lines/" + encodeURIComponent(line) + "/fork", { method: "POST", body: {} });
+  assert.equal(r.status, 200);
+  const child = (await r.json()).id;
+  const sent = await next(chat, child);
+  assert.ok(sent.messages.some(m => m.content?.some?.(b => b.type === "tool_use" && b.id === "q1")), "the joined question goes on the line");
+  // Its signature was made with the effort entry before it, which the line's request no longer holds.
+  assert.equal(invalidAt(sent), -1);
+  assert.deepEqual(rewrites(chat).filter(r => !r.event), []);
+}));
+
+// (fails before: yes — a rewind seen across a change of wire recorded no note, so the reopened line kept the note where
+// the joined question goes: "unexplained")
+test("a line fork rejoins the question where the note stood after the chat moved to another wire", () => wireChat({
+  strict: true,
+  configure(cfg) {
+    cfg.upstreams.push({ id: "o", name: "o", type: "openai", wireApi: "chat-completions", baseUrl: cfg.upstreams[0].baseUrl, apiKey: "test", enabled: true, pricing: { "gpt-model": { input: 1, output: 1, contextTokens: 200_000 } } });
+    cfg.routes.unshift({ match: "gpt-*", upstream: "o", upstreamModel: "{model}", enabled: true });
+  },
+  answer: (body, n) => signed(body, n === 1 ? use("ask", "ask", { question: "Continue?" }) : text()),
+}, async chat => {
+  await chat.send("ask");
+  await chat.send("yes");
+  const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+  assert.equal(back.status, 200);
+  const line = chat.archive.getTurns(chat.id).find(t => t.meta?.rewound)?.meta.rewound.line;
+  const moved = await chat.app.api(chat.api + "/settings", { method: "PATCH", body: { patch: { model: { name: "agent/gpt-model" } } } });
+  assert.equal(moved.status, 200, await moved.clone().text());
+  const instead = await chat.send("instead", { sendAsIs: true });
+  assert.ok(Array.isArray(instead.messages) && !instead.system, "the replacement went out on the other wire");
+  const r = await chat.app.api(chat.api + "/lines/" + encodeURIComponent(line) + "/fork", { method: "POST", body: {} });
+  assert.equal(r.status, 200);
+  const child = (await r.json()).id;
+  const sent = await next(chat, child);
+  assert.ok(sent.messages.some(m => m.tool_calls?.[0]?.id === "ask"), "the joined question goes on the line");
+  assert.deepEqual(rewrites(chat).filter(r => !r.event), []);
 }));
 
 test("reopening an answer after a prefix edit retires the old signature once", () => wireChat({

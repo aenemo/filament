@@ -1,5 +1,20 @@
 // @ts-check
 // Each cut records [turn, draft position, wire position, joined answer (0 or 1)]. A join starts with the call that asked.
+
+/**
+ * Where an asking turn's pause goes on in a prompt, read from its cuts: the call that asked, where the next turn answers
+ * it, else the pause's note, one message before the next turn's. An answer note names its turns alone, since an effort
+ * entry or another wire moves these places between requests. Null where no turn follows the ask's.
+ * @param {any[] | undefined} cuts @param {any} ask @returns {{ draft: number, sent: number, joined: boolean } | null}
+ */
+export function pauseAt(cuts, ask) {
+  const i = cuts?.findIndex(c => c[0] === ask) ?? -1;
+  const next = i >= 0 ? cuts?.[i + 1] : undefined;
+  if (!next) return null;
+  const joined = next[3] === 1;
+  return { draft: joined ? next[1] : next[1] - 1, sent: joined ? next[2] : next[2] - 1, joined };
+}
+
 /** @param {any} parent @param {Map<number, number>} turns @param {Map<number, number>} compactions @param {boolean} [line] */
 export function forkPrompt(parent, turns, compactions, line = false) {
   if (!parent?.scope || !Array.isArray(parent.messages) || !parent.messages.every(Array.isArray) ||
@@ -25,12 +40,14 @@ export function forkPrompt(parent, turns, compactions, line = false) {
     }
     cuts.push([id, ...start.slice(1)]);
   }
-  // The live line shows the note instead of the question. The old line resumes just before that reply.
-  const restored = line && parent.answerNotes?.find(n => turns.has(n.answer) && turns.has(n.ask));
-  const rejoined = restored && cuts.at(-1)?.[0] === turns.get(restored.ask) && restored.at < end;
+  // The live line shows the note instead of the question. The old line resumes just before that note.
+  const asked = starts[cuts.length - 1]?.[0];
+  const restored = line && parent.answerNotes?.find(n => n.ask === asked && turns.has(n.answer));
+  const pause = restored ? pauseAt(starts, restored.ask) : null;
+  const rejoined = !!pause && !pause.joined;
   if (rejoined) {
-    end = restored.at;
-    draftEnd = restored.draft;
+    end = pause.sent;
+    draftEnd = pause.draft;
     splitAt = undefined;
   }
   const [turn, draft, sent, joined] = cuts.at(-1) ?? [null, -1, -1];
@@ -42,8 +59,10 @@ export function forkPrompt(parent, turns, compactions, line = false) {
     unverifiedAnswer: rejoined ? !restored.bound : end === parent.messages.length && parent.unverifiedAnswer,
     scope: { ...scope, head, turn, turnUser, sentUser },
   };
+  // A note goes on where its pause stands inside what the fork keeps; the one it rejoined stands at its end.
   if (parent.answerNotes) prompt.answerNotes = parent.answerNotes.flatMap(n =>
-    n.at < end && turns.has(n.ask) && turns.has(n.answer) ? [{ ...n, ask: turns.get(n.ask), answer: turns.get(n.answer) }] : []);
+    turns.has(n.ask) && turns.has(n.answer) && (pauseAt(starts, n.ask)?.sent ?? end) < end
+      ? [{ ask: turns.get(n.ask), answer: turns.get(n.answer), bound: n.bound }] : []);
   if (parent.omitted) prompt.omitted = parent.omitted.filter(o => o.at < (parent.wire === "anthropic" ? end : draftEnd));
   if (parent.gaps) prompt.gaps = parent.gaps.filter(g => g.at < draftEnd);
   if (parent.media) prompt.media = parent.media.filter(([i]) => i < draftEnd);

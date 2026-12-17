@@ -6,6 +6,7 @@ import { matchingPricingRows } from "../../core/pricing.js";
 import { bareModel, strippedFields } from "../../core/shaping.js";
 import { mediaIn } from "../../core/media.js";
 import { refusedOn } from "../../core/turn-facts.js";
+import { pauseAt } from "../../services/memory/fork-prompt.js";
 import { bindingRefusal, boundThought, restoreOmissions, unbindAt, unbindThinking } from "./bindings.js";
 
 export const REWRITE_EVENTS = Object.freeze(["settings", "fork settings", "update", "upgrade", "destination", "remote access", "prefix missing", "history missing", "worker",
@@ -200,25 +201,29 @@ function firstMessageChange(was, now, restored, prefix) {
   return Infinity;
 }
 
-// Removing the answer restores the pause's note one message before the next user turn.
+// Removing the answer restores the pause's note one message before the next user turn. Its note is kept whatever the
+// wire or head (`pauseAt` finds the pause in each request); the split's event is said on the same wire and head alone.
 function splitAnswer(was, now) {
-  if (!was || now.wire !== was.wire || was.head !== now.head) return;
-  if (!was.scope || !now.scope) return;
+  if (!was?.scope || !now.scope) return;
   const kept = new Set(now.cuts?.map(c => c[0]));
   const notes = (was.answerNotes || []).filter(n => kept.has(n.ask));
   const rewound = was.scope.rewound !== now.scope.rewound || was.scope.rewind !== now.scope.rewind;
   const index = rewound ? was.cuts?.findIndex(([id, , , joined], i) => joined && !kept.has(id) && kept.has(was.cuts[i - 1]?.[0])) : -1;
   if (index > 0) {
-    const [answer, draft, at] = was.cuts[index];
-    notes.push({ ask: was.cuts[index - 1][0], answer, draft, at, bound: was.messages[at]?.some(reasoning) === true });
+    const [answer, , at] = was.cuts[index];
+    notes.push({ ask: was.cuts[index - 1][0], answer, bound: was.messages[at]?.some(reasoning) === true });
   }
-  // A reopened answer is still bound only while its entire signed prefix survives.
+  // A reopened answer is still bound only while its entire signed prefix survives, its pause where it stood.
   if (notes.length) {
     const prefix = was.model === now.model && was.provider === now.provider &&
       first(was.system.blocks, now.system.blocks) === -1 && first(was.tools.blocks, now.tools.blocks) === -1;
     const edge = prefix ? was.messages.findIndex((m, i) => !now.messages[i] || first(m, now.messages[i]) !== -1) : 0;
-    now.answerNotes = notes.map(n => n.bound && edge >= 0 && edge < n.at ? { ...n, bound: false } : n);
+    now.answerNotes = notes.map(n => {
+      const at = pauseAt(now.cuts, n.ask)?.sent;
+      return n.bound && (at == null || at !== pauseAt(was.cuts, n.ask)?.sent || (edge >= 0 && edge < at)) ? { ...n, bound: false } : n;
+    });
   }
+  if (now.wire !== was.wire || was.head !== now.head) return;
   if (was.splitAt != null && kept.has(was.scope.turn)) return { event: "fork", at: was.splitAt };
   if (index > 0) return { event: "rewind", at: was.cuts[index][2] };
 }
