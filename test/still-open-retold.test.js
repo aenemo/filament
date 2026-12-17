@@ -1469,7 +1469,9 @@ describe("through the app", () => {
 
   // (fails before: yes — the owner's of 11-08: the picker writes the model at once, so Filament's wake after it was
   // refused by the switch's card, which nobody was there to answer, and the command's end waited for the person)
-  test("a wake after the person picked another model goes through: the turn nobody is at the page for takes the chat's form", async () => {
+  // Changed in the open (the lead's X12 B7): the wake took the form a switch starts from, as Send as it is does; now it
+  // takes the switch's one order as a send where no card asks does, and its notes say the card's answer went.
+  test("a wake after the person picked another model goes through: the turn nobody is at the page for takes what the switch's card recommends", async () => {
     const id = await open("m-1");
     await say(id, "one");
     const moved = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { model: { name: "own/fake-a" } } } });
@@ -1481,7 +1483,9 @@ describe("through the app", () => {
       const seed = String(prompts().at(-1)?.prompt ?? "");
       assert.match(seed, /bg_pick/, "the end goes to the agent the chat moved to");
       const rec = await shim.record(String(woke.headers.get("x-filament-request-id")));
-      assert.ok([...(rec.changes || []), ...(rec.priorChanges || [])].map(String).some((n) => /carried as Folded \(a switch starts from Folded where no form was chosen\)/.test(n)), "the form a switch starts from, as Send as it is takes it (the lead's X12 B3)");
+      const notes = [...(rec.changes || []), ...(rec.priorChanges || [])].map(String);
+      assert.ok(notes.some((n) => /carried as Folded \(as the switch's card recommends\)/.test(n)), notes.join("\n"));
+      assert.ok(notes.some((n) => /asked: .*fresh session carries the chat as Folded, as the switch's card recommends/.test(n)), notes.join("\n"));
     } finally {
       takeShellExits({ session: id, agent: null });
     }

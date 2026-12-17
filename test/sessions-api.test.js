@@ -4257,6 +4257,36 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
       assert.deepEqual(archive.getCompactions(id).map((/** @type {any} */ c) => c.method), ["summary"]);
       assert.deepEqual(archive.turnBodies(id).at(-1).meta.carriedBy, { way: "side", struck: [] });
       assert.deepEqual(r.report.notes.filter((/** @type {string} */ n) => n.startsWith("asked: ")), ["asked: the switch to m2 went from a summary by side-1, as the switch's card recommends"]);
+      // The room was made for this turn, which took it: a wake after it is held by nothing of it.
+      await assert.rejects(s.turn(id, { wake: true }, fakeReq(), new FakeRes()), (/** @type {any} */ e) => e.extra?.wake === "told");
+    } finally {
+      memory.callModel = was;
+    }
+  });
+
+  // (fails before: yes — the lead's X12 B7 and Q2: a turn nobody attends made no room before it, and one its line made
+  // inside the turn could be stopped only with the turn)
+  test("a turn nobody attends whose room the person stopped: no other summary, and the turn does not go", async () => {
+    const { s, id, pipe } = await tightSwitch();
+    const was = memory.callModel;
+    const writing = deferred();
+    let calls = 0;
+    memory.callModel = (/** @type {any} */ a) => {
+      calls++;
+      writing.resolve(a);
+      return new Promise((_, reject) => a.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+    };
+    try {
+      const before = pipe.calls.length;
+      const going = s.turn(id, { content: "go on with the box's work", byFilament: true }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ x) => x);
+      await writing.promise;
+      assert.deepEqual(s.stopCompaction(id), { ok: true });
+      const e = await going;
+      assert.equal(e?.status, 409, String(e?.message));
+      assert.match(e.message, /the person stopped the room made for/);
+      assert.equal(calls, 1, "no other summary");
+      assert.equal(pipe.calls.length, before, "the turn did not go");
+      assert.equal(s.transcript(id).turns.length, 1);
     } finally {
       memory.callModel = was;
     }
@@ -4367,6 +4397,39 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
       assert.equal(s.goOnMoves(), 0, "a turn came since: owed no more");
       assert.equal(archive.metaOf(id, ["moveOwed"])?.moveOwed, undefined);
       assert.deepEqual(sent, [id]);
+    } finally {
+      memory.callModel = was;
+    }
+  });
+
+  // (fails before: yes — the lead's X12 B6: once the side model's summary chosen on the move's card failed, the record of
+  // the turn that went on said nothing of the handoff it then left unmade)
+  test("a summary chosen for a move that fails: its turn's record strikes the other summary too, with why, and no second is paid", async () => {
+    const pipe = fakePipeline({ resultText: () => "x".repeat(40000) });
+    const cfg = { ...config.get(), experimental: { askHandoff: false, askCompaction: true }, upstreams: [{ id: "u", type: "anthropic" }], routes: [{ match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] };
+    /** @type {any} */
+    let s = null;
+    s = createSessions({ ...deps(pipe), config: { get: () => cfg }, switchTurn: async (/** @type {string} */ chainId) => (await s.turn(chainId, { by: "switch", stream: false }, fakeReq(), new FakeRes()), { status: 200, body: {} }) });
+    const { id } = s.create({ cwd: folder, model: "agent/m", settings: { context: { compaction: { model: "side-1" } } } });
+    await s.turn(id, { content: "one" }, fakeReq(), new FakeRes());
+    archive.mergeTurnMeta(archive.turnBodies(id).at(-1).turnId, { facts: { upstream: "u", model: "m", tokens: { input: 10, output: 5, cacheRead: 900, cacheWrite: 100 } } });
+    s.patchSettings(id, { patch: { model: { name: "agent/m2" } } });
+    const side = { upstream: "u", agent: false, base: "m2", effort: null, fast: false, flex: false };
+    const was = memory.callModel;
+    let calls = 0;
+    memory.callModel = async () => {
+      calls++;
+      throw new Error("side writer refused");
+    };
+    try {
+      archive.mergeMeta(id, { moveOwed: { id: 8, name: "agent/m2", side, from: "m", to: "m2", carry: "side", sideModel: null, at: Date.now(), turn: archive.newestTurnN(id) } });
+      assert.equal(s.goOnMoves(), 1);
+      await until(() => (archive.turnBodies(id).length === 2 && archive.turnBodies(id).at(-1).finished ? true : null), "the move's turn ran");
+      const carriedBy = archive.turnBodies(id).at(-1).meta.carriedBy;
+      assert.deepEqual(carriedBy.struck.map((/** @type {any} */ x) => x.way), ["side", "handoff"], JSON.stringify(carriedBy));
+      assert.match(carriedBy.struck[0].why, /side writer refused/);
+      assert.equal(carriedBy.struck[1].why, "only the summary chosen on the switch's card is made");
+      assert.equal(calls, 1, "no second summary");
     } finally {
       memory.callModel = was;
     }
