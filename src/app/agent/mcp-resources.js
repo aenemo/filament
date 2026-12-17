@@ -6,6 +6,7 @@
 // a session without one sends the set it always sent. Its answers are the server's words, redacted as a tool's result
 // is and cut to the result budget. MCP's prompts stay out: they are the person's to pick, as a command, not the agent's.
 import { McpError, resourceResultText } from "../../adapters/tools/mcp-client.js";
+import { fitWhole } from "../../core/text.js";
 
 export const MCP_RESOURCES = "mcp_resources";
 /** At most this many resources a list names per server, templates included. */
@@ -125,9 +126,14 @@ export async function resourcesAnswer(input, servers, { signal = null, maxBytes,
       }
     }
     const whole = said.join("\n\n");
-    // Cut to the result budget, as a read is: the list of a server with many resources is long.
-    const text = Buffer.byteLength(whole) > maxBytes ? `${Buffer.from(whole).subarray(0, Math.max(0, maxBytes - 120)).toString("utf8").replace(/\uFFFD+$/, "")}\n… (the list was cut: name a server to see its own)` : whole;
-    return redact ? redact(text) : text;
+    const text = redact ? redact(whole) : whole;
+    if (Buffer.byteLength(text) <= maxBytes) return text;
+    // Cut to the result budget between its lines, redacted first: the list of a server with many resources is long, and
+    // a line is an address said whole (the lead's cut-fields rule).
+    const lines = text.split("\n");
+    const { kept } = fitWhole(lines, Math.max(0, maxBytes - 120), (l) => Buffer.byteLength(l) + 1);
+    const left = lines.slice(kept.length).filter(Boolean).length;
+    return `${kept.join("\n")}\n… (${left} more line${left === 1 ? "" : "s"} not shown${one ? "" : ": name a server to see its own"})`;
   }
   if (action === "read") {
     const uri = typeof input?.uri === "string" ? input.uri.trim() : "";

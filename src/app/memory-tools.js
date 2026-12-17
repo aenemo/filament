@@ -20,7 +20,7 @@ const PREFIX = "filament_memory_";
 import { usageFromAnthropic, usageFromOpenAI, usageFromResponses } from "../core/wire/usage.js";
 import { saysCache } from "../core/cache-facts.js";
 import { createSseEventReader } from "../core/wire/sse.js";
-import { clip, durationWords, headChars, tailChars } from "../core/text.js";
+import { clip, cut, durationWords, fitWhole, headChars, tailChars } from "../core/text.js";
 import { withTrace } from "../services/memory/trace.js";
 import { MEMORY_CHARS, MEMORY_WAIT_MS, REMEMBERED_KINDS, loadedMessagesText, projectOf } from "../services/memory/brain.js";
 import { RECALL_TOOL, recallAsync } from "./sessions/recall.js";
@@ -281,7 +281,39 @@ export function attachRecallTool(format, body, responsesBody = null) {
 // ---------------------------------------------------------------------------------------------------
 // Executing calls
 // ---------------------------------------------------------------------------------------------------
-const cap = (s, n = 12000) => (s.length > n ? s.slice(0, n - 20) + `\n…[${s.length - n} more chars]` : s);
+/** A recall's answer cut to `n` characters where it is longer, the line after it saying how many went. @param {string} s @param {number} n */
+const cap = (s, n) => {
+  if (s.length <= n) return s;
+  const h = headChars(s, n - 40);
+  return `${h}\n…[${(s.length - h.length).toLocaleString("en-US")} more chars]`;
+};
+/** The most characters a list's answer holds: a search's and a sessions list's; a grep's. */
+const LIST_CHARS = 12000;
+const GREP_CHARS = 30000;
+/** Room in a list's answer for what stands beside its items: its key, a grep's session, title and `next`, what it left. */
+const LIST_BESIDE = 1200;
+/** How far a list's words are cut, in turn, before whole items leave it (`listWithin`). */
+const PROSE_STEPS = [1000, 400, 160];
+/**
+ * A list's items as its answer holds them within `room` characters of JSON (the lead's cut-fields rule): whole where
+ * they fit; else each one's words cut by `shrink` to the first of PROSE_STEPS that fits; past the least of them, whole
+ * items leave from its end, counted. Its ids, paths and numbers are never cut, and the answer stays JSON.
+ * @template T @param {T[]} items @param {number} room @param {(item: T, most: number) => T} shrink
+ * @returns {{ kept: T[], left: number }}
+ */
+function listWithin(items, room, shrink) {
+  if (JSON.stringify(items).length <= room) return { kept: items, left: 0 };
+  let shrunk = items;
+  for (const most of PROSE_STEPS) {
+    shrunk = items.map((it) => shrink(it, most));
+    if (JSON.stringify(shrunk).length <= room) return { kept: shrunk, left: 0 };
+  }
+  return fitWhole(shrunk, room - 2, (it) => JSON.stringify(it).length + 1);
+}
+/** Words cut to `most`, where they are words. @param {unknown} s @param {number} most */
+const proseCut = (s, most) => (typeof s === "string" ? cut(s, most) : s);
+/** What a list left out, and how to have it. @param {number} n */
+const leftWords = (n) => ({ left: `${n} more: ask with a narrower query` });
 /**
  * A session's load cut to `n` characters where it is longer: a fifth from its start, the rest from its newest end, and
  * the line between them saying how much went. @param {string} s @param {number} n
@@ -298,23 +330,22 @@ const capMiddle = (s, n) => {
  * A search's answer, as the models' tool and an agent's over `/mcp/memory` give it: each item with its id, kind, how
  * it is known, its marks, when and where it was said (the project of one from another), and its words. @param {any[]} items
  */
-export const searchResults = (items) =>
-  cap(
-    JSON.stringify({
-      results: items.map((it) => ({
-        id: it.id,
-        kind: it.kind,
-        trust: it.trust || undefined,
-        flags: it.flags?.length ? it.flags : undefined,
-        when: it.when || undefined,
-        project: it.project || undefined,
-        session: it.chainId || undefined,
-        turn: it.turnId || undefined,
-        score: Math.round((it.score || 0) * 100) / 100,
-        text: it.text,
-      })),
-    }),
-  );
+export const searchResults = (items) => {
+  const results = items.map((it) => ({
+    id: it.id,
+    kind: it.kind,
+    trust: it.trust || undefined,
+    flags: it.flags?.length ? it.flags : undefined,
+    when: it.when || undefined,
+    project: it.project || undefined,
+    session: it.chainId || undefined,
+    turn: it.turnId || undefined,
+    score: Math.round((it.score || 0) * 100) / 100,
+    text: it.text,
+  }));
+  const { kept, left } = listWithin(results, LIST_CHARS - LIST_BESIDE, (r, most) => ({ ...r, text: proseCut(r.text, most) }));
+  return JSON.stringify({ results: kept, ...(left ? leftWords(left) : {}) });
+};
 /**
  * One call of a memory or recall tool, run on a memory handle (`memory.scope`): the handle says who asks
  * (its role is the `by` of a write) and where they stand. `tally` is the request's own count of past-session tokens
@@ -373,7 +404,8 @@ async function memoryCall(scope, name, a, tally) {
     }
     if (op === "sessions") {
       const list = scope.sessions(String(a.query || ""), { limit: Math.min(20, Number(a.limit) || 10) });
-      return cap(JSON.stringify({ sessions: list }));
+      const { kept, left } = listWithin(list, LIST_CHARS - LIST_BESIDE, (r, most) => ({ ...r, title: proseCut(r.title, most), preview: proseCut(r.preview, most) }));
+      return JSON.stringify({ sessions: kept, ...(left ? leftWords(left) : {}) });
     }
     if (op === "load" || op === "grep") {
       // A session by its id, or `current`: the one the call stands in (the filament-agent plan's Phase 4).
@@ -402,7 +434,12 @@ async function memoryCall(scope, name, a, tally) {
       tally.loadedTokens = used + tok;
       if (op === "grep") {
         const { tokens: _, ...found } = r;
-        return cap(JSON.stringify(r.more ? { ...found, next: `older turns have it too: grep again with to_turn ${r.matches.at(-1).turn - 1}` } : found), 30000);
+        /** @param {any} m @param {number} most */
+        const shrink = (m, most) => ({ ...m, places: m.places.map((/** @type {any} */ p) => ({ ...p, line: proseCut(p.line, most) })) });
+        const { kept, left } = listWithin(r.matches, GREP_CHARS - LIST_BESIDE - JSON.stringify(found.title ?? "").length - found.text.length, shrink);
+        // Where turns were left out, the next grep starts at the first of them; past the last, below it.
+        const next = left ? r.matches[kept.length].turn : r.more ? r.matches.at(-1).turn - 1 : null;
+        return JSON.stringify({ ...found, matches: kept, ...(next !== null ? { next: `${left ? "more turns have it" : "older turns have it too"}: grep again with to_turn ${next}` } : {}) });
       }
       // Room for the budget it was asked with, and never less than before; past it, its start and its newest end are
       // kept, and the middle goes, said (the owner's of 11-10: a cut from the end lost the newest of a 30,000-token load).

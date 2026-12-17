@@ -165,7 +165,8 @@ describe("the resources tool's edges", () => {
     const many = { request: async (/** @type {string} */ m) => (m === "resources/list" ? { resources: Array.from({ length: 150 }, (_, i) => ({ uri: `doc://${i}`, description: "x".repeat(100) })) } : { resourceTemplates: [] }) };
     const text = String(await resourcesAnswer({ action: "list" }, [{ name: "big", conn: /** @type {any} */ (many) }], { maxBytes: 2000 }));
     assert.ok(Buffer.byteLength(text) <= 2000, String(Buffer.byteLength(text)));
-    assert.match(text, /\n… \(the list was cut: name a server to see its own\)$/);
+    // Cut between its lines, each address whole, the rest counted (the cut-fields rule, group B 18).
+    assert.match(text, /\n- doc:\/\/\d+: x{100}\n… \(\d+ more lines not shown: name a server to see its own\)$/);
   });
 
   // (fails before: yes — a stopped read settled Filament's side alone; the server worked on)

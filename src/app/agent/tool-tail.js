@@ -49,13 +49,14 @@ export function cutWords(words, most) {
 const saidOf = (words) => (typeof words === "string" ? { text: words, alone: [] } : words);
 
 /**
- * Words cut at `at`: their head with CUT_LINE after it, the rest under REST_LINE. A span said to the session alone goes
- * on either side of the cut its words fell; one the cut runs through takes both lines with it, which say nothing to a
- * reader the words were not said to.
+ * Words cut at `at`: their head with CUT_LINE after it, the rest under REST_LINE, joined back exactly — a cut inside a
+ * line keeps its spaces where they fall (the lead's cut-fields rule); a cut at a line's end drops the line breaks between.
+ * A span said to the session alone goes on either side of the cut its words fell; one the cut runs through takes both
+ * lines with it, which say nothing to a reader the words were not said to.
  * @param {Said} said @param {number} at @returns {{ now: Said, rest: Said }}
  */
 const piecesAt = ({ text, alone }, at) => {
-  const head = text.slice(0, at).trimEnd();
+  const head = text.slice(0, at);
   const tail = text.slice(at);
   const skip = tail.length - tail.replace(/^\n+/, "").length;
   const now = `${head}\n\n${CUT_LINE}`;

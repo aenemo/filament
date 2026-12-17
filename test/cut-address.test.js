@@ -17,6 +17,11 @@ import { watchEventOf } from "../src/core/watchers.js";
 import { SKILL_NAME_MOST, loadSkills, skillAnswer } from "../src/app/agent/skills.js";
 import { VIEW_VERSION, stubLine } from "../src/core/fold.js";
 import { gitFactsOf } from "../src/app/agent/environment.js";
+import { executeMemoryTool, searchResults } from "../src/app/memory-tools.js";
+import { RECALL_TURN_CHARS, recallTurn } from "../src/app/sessions/recall.js";
+import { resultRef } from "../src/app/sessions/shapes.js";
+import { resourcesAnswer } from "../src/app/agent/mcp-resources.js";
+import { CUT_LINE, REST_LINE, cutWords } from "../src/app/agent/tool-tail.js";
 import { removeDirs } from "./helpers/wait.js";
 
 const dirs = /** @type {string[]} */ ([]);
@@ -144,4 +149,73 @@ test("a detached HEAD by git's own unique short form, its whole id where git giv
   const facts = await gitFactsOf(fresh("head"), { run: runWith({ code: 0, out: "abababab" }) });
   assert.equal(facts.head, "abababab");
   assert.equal((await gitFactsOf(fresh("head"), { run: runWith({ code: 128, out: "" }) })).head, oid);
+});
+
+// (fails before: yes — group B 16: the answer was cut mid-item at 12,000 characters — no longer JSON, ids lost, a grep's
+// next lost, and its count 20 short)
+test("memory's lists stay JSON within their room: words cut first, then whole items leave, counted", async () => {
+  const words = "word ".repeat(600);
+  const some = JSON.parse(searchResults(Array.from({ length: 20 }, (_, i) => ({ id: `i${i}`, kind: "fact", text: words, score: 1 }))));
+  assert.deepEqual(some.results.map((/** @type {any} */ r) => r.id), Array.from({ length: 20 }, (_, i) => `i${i}`));
+  assert.ok(some.results.every((/** @type {any} */ r) => r.text.length < words.length && r.text.endsWith("…")) && !some.left);
+  const answer = searchResults(Array.from({ length: 200 }, (_, i) => ({ id: `item-${i}`, kind: "fact", text: words, score: 1 })));
+  const many = JSON.parse(answer);
+  assert.ok(answer.length <= 12000, String(answer.length));
+  assert.deepEqual(many.results.map((/** @type {any} */ r) => r.id), Array.from({ length: many.results.length }, (_, i) => `item-${i}`));
+  assert.equal(many.left, `${200 - many.results.length} more: ask with a narrower query`);
+  const rows = Array.from({ length: 20 }, (_, i) => ({ id: `chat-${i}`, title: words, preview: null, cwd: LONG_PATH }));
+  const scope = { waitMs: () => 5000, chain: "c1", sessions: () => rows, loadCeiling: () => 1e9, grep: async () => found };
+  const sessions = JSON.parse(await executeMemoryTool(scope, "filament_memory_sessions", { query: "x", limit: 20 }));
+  assert.deepEqual(sessions.sessions.map((/** @type {any} */ r) => [r.id, r.cwd]), rows.map((r) => [r.id, LONG_PATH]));
+  /** @param {number} places */
+  const matches = (places) => Array.from({ length: 30 }, (_, i) => ({ turn: 100 - i, when: "2026-12-01", hits: 1, places: Array.from({ length: places }, () => ({ where: "user", line: words })) }));
+  let found = { session: "c1", title: "T", text: "word", searched: 100, matches: matches(3), more: true, tokens: 10 };
+  const all = JSON.parse(await executeMemoryTool(scope, "filament_memory_grep", { text: "word" }));
+  assert.equal(all.matches.length, 30);
+  assert.equal(all.next, "older turns have it too: grep again with to_turn 70");
+  found = { ...found, matches: matches(60), more: false };
+  const cut = JSON.parse(await executeMemoryTool(scope, "filament_memory_grep", { text: "word" }));
+  assert.ok(cut.matches.length > 0 && cut.matches.length < 30, String(cut.matches.length));
+  assert.equal(cut.next, `more turns have it: grep again with to_turn ${100 - cut.matches.length}`);
+});
+
+// (fails before: yes — group B 17: a turn past 24,000 characters lost its end, and the pointers of the results in it)
+test("a recalled turn past its room is cut between its parts, and names each result it left out by its pointer", () => {
+  const results = Array.from({ length: 12 }, (_, i) => `result ${i} ${"x".repeat(5000)}`);
+  const t = {
+    n: 3,
+    endedAt: 1,
+    user: { role: "user", content: "go" },
+    work: [
+      { role: "assistant", content: results.map((_, i) => ({ type: "tool_use", id: `u${i}`, name: "read", input: { path: `f${i}` } })) },
+      { role: "user", content: results.map((r, i) => ({ type: "tool_result", tool_use_id: `u${i}`, content: r })) },
+    ],
+    final: { role: "assistant", content: "done" },
+  };
+  const r = recallTurn({ turnBodies: () => [t] }, "c", 3);
+  assert.ok(r && r.text.length <= RECALL_TURN_CHARS, String(r?.text.length));
+  for (const x of results) assert.ok(r?.text.includes(`r:${resultRef(x)}`), `r:${resultRef(x)}`);
+  assert.match(r?.text ?? "", /\n…\[Filament: \d+ more parts of this turn not shown; filament_recall\(\{ result \}\) brings each of its results back whole: r:[0-9a-f]{8}(, r:[0-9a-f]{8})*\]$/);
+});
+
+// (fails before: yes — group B 18: the list was cut at its bytes, mid-address, and redacted after the cut)
+test("an MCP server's resource list is cut between whole lines, redacted first, the rest counted", async () => {
+  const resources = Array.from({ length: 20 }, (_, i) => ({ uri: `file://${LONG_PATH}/${i}.md`, description: "holds sk-SECRET-1234" }));
+  const server = /** @type {any} */ ({ name: "docs", conn: { request: async (/** @type {string} */ m) => (m === "resources/list" ? { resources } : { resourceTemplates: [] }) } });
+  const text = /** @type {string} */ (await resourcesAnswer({ action: "list", server: "docs" }, [server], { maxBytes: 1500, redact: (s) => s.replaceAll("sk-SECRET-1234", "[redacted]") }));
+  const lines = text.split("\n");
+  const told = lines.slice(1, -1);
+  assert.ok(told.length > 0 && told.every((l, i) => l === `- file://${LONG_PATH}/${i}.md: holds [redacted]`), text);
+  assert.equal(lines.at(-1), `… (${20 - told.length} more lines not shown)`);
+  assert.ok(Buffer.byteLength(text) <= 1500 && !text.includes("sk-"), text);
+});
+
+// (fails before: yes — group B 19: a cut inside a line dropped the space before it)
+test("words cut for two answers join back byte for byte", () => {
+  const text = "My Projects ".repeat(40).trim();
+  for (let most = 60; most < 160; most++) {
+    const { now, rest } = cutWords(text, most);
+    assert.ok(now.text.endsWith(`\n\n${CUT_LINE}`) && rest.text.startsWith(`${REST_LINE}\n\n`));
+    assert.equal(now.text.slice(0, -(CUT_LINE.length + 2)) + rest.text.slice(REST_LINE.length + 2), text, `cut at ${most} bytes`);
+  }
 });

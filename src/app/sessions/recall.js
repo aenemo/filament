@@ -11,6 +11,7 @@ import { textOfMessage, withoutAskLine } from "../../core/messages.js";
 import { partOf } from "../../core/result-fit.js";
 import { refusedLine, refusedTurn, resultRef, resultText, toolCalls } from "./shapes.js";
 import { summaryWordsOf } from "../../services/memory/brain.js";
+import { fitWhole, headChars } from "../../core/text.js";
 
 export const RECALL_TOOL = "filament_recall";
 /** How much of a recalled turn goes back to the model. */
@@ -20,7 +21,47 @@ export const RECALL_RESULT_CHARS = 30000;
 /** How much of the chat the turn list reads, newest first. */
 export const RECALL_LIST_TOKENS = 6000;
 
-const tail = (s, n) => (s.length > n ? `${s.slice(0, n)}\n…[Filament: ${s.length - n} more characters not shown; a single result comes back whole through filament_recall({ result: "r:…" }) with its pointer]` : s);
+/** The most a recalled turn's last line takes to name the results it left out, by their pointers. */
+const LEFT_REFS_CHARS = 2000;
+/** The least room worth a head of the first part that does not fit whole. */
+const HEAD_LEAST = 200;
+
+/**
+ * A recalled turn's parts within `cap` characters (the lead's cut-fields rule): whole, in order, while they fit; of the
+ * first that does not, its head where room is left, its header and pointer whole; the rest left out, its results named
+ * by their pointers, each whole, for filament_recall to bring back.
+ * @param {{ text: string, ref?: string }[]} parts @param {number} cap
+ */
+function turnWithin(parts, cap) {
+  const whole = parts.map((p) => p.text).join("\n");
+  if (whole.length <= cap) return whole;
+  const refs = parts.filter((p) => p.ref).length;
+  const room = cap - Math.min(LEFT_REFS_CHARS, 300 + 12 * refs);
+  /** @type {string[]} */
+  const out = [];
+  let used = 0;
+  let i = 0;
+  for (; i < parts.length && used + parts[i].text.length + 1 <= room; i++) {
+    out.push(parts[i].text);
+    used += parts[i].text.length + 1;
+  }
+  const free = room - used - 160;
+  if (i < parts.length && free >= HEAD_LEAST) {
+    const p = parts[i];
+    const h = headChars(p.text, free);
+    out.push(`${h}\n…[Filament: ${(p.text.length - h.length).toLocaleString("en-US")} more characters of it not shown${p.ref ? `; filament_recall({ result: "${p.ref}" }) brings it whole` : ""}]`);
+    i++;
+  }
+  const rest = parts.slice(i);
+  if (!rest.length) return out.join("\n");
+  const left = rest.flatMap((p) => (p.ref ? [p.ref] : []));
+  const named = fitWhole(left, LEFT_REFS_CHARS - 300, (r) => r.length + 2);
+  const results = left.length
+    ? `; filament_recall({ result }) brings each of its results back whole: ${named.kept.join(", ")}${named.left ? `, and ${named.left} more` : ""}`
+    : "";
+  out.push(`…[Filament: ${rest.length} more part${rest.length === 1 ? "" : "s"} of this turn not shown${results}]`);
+  return out.join("\n");
+}
 
 /**
  * A turn's pointer, as the shapes write it. @param {string} s
@@ -48,16 +89,17 @@ export function recallTurn(archive, chainId, n, { capChars = RECALL_TURN_CHARS }
     const text = `## Turn ${t.n}\n${refusedLine(t.work || [])}`;
     return { text, turn: t.n, chars: text.length, calls: 0 };
   }
-  const lines = [`## Turn ${t.n}${t.endedAt ? "" : " (still open)"}`, `User: ${textOfMessage(withoutAskLine(t.user))}`];
+  /** @type {{ text: string, ref?: string }[]} */
+  const parts = [{ text: `## Turn ${t.n}${t.endedAt ? "" : " (still open)"}` }, { text: `User: ${textOfMessage(withoutAskLine(t.user))}` }];
   const calls = toolCalls(t.work || []);
   let count = 0;
   for (const m of t.work || []) {
     if (m?.role === "assistant" && Array.isArray(m.content))
       for (const b of m.content) {
-        if (b?.type === "text" && String(b.text).trim()) lines.push(`Assistant: ${String(b.text)}`);
+        if (b?.type === "text" && String(b.text).trim()) parts.push({ text: `Assistant: ${String(b.text)}` });
         if (b?.type === "tool_use") {
           count++;
-          lines.push(`Tool call ${b.name} ${JSON.stringify(b.input ?? {})}`);
+          parts.push({ text: `Tool call ${b.name} ${JSON.stringify(b.input ?? {})}` });
         }
       }
     if (m?.role === "user" && Array.isArray(m.content))
@@ -65,12 +107,13 @@ export function recallTurn(archive, chainId, n, { capChars = RECALL_TURN_CHARS }
         if (b?.type !== "tool_result") continue;
         const text = resultText(b);
         const c = calls.get(String(b.tool_use_id));
-        lines.push(`Result of ${c?.name || "tool"} (r:${resultRef(text)}${b.is_error ? ", error" : ""}):\n${text}`);
+        const ref = `r:${resultRef(text)}`;
+        parts.push({ text: `Result of ${c?.name || "tool"} (${ref}${b.is_error ? ", error" : ""}):\n${text}`, ref });
       }
   }
-  if (t.final) lines.push(`Assistant: ${textOfMessage(t.final)}`);
-  if (t.summary) lines.push(`Summary: ${String(t.summary)}`);
-  const text = tail(lines.join("\n"), capChars);
+  if (t.final) parts.push({ text: `Assistant: ${textOfMessage(t.final)}` });
+  if (t.summary) parts.push({ text: `Summary: ${String(t.summary)}` });
+  const text = turnWithin(parts, capChars);
   return { text, turn: t.n, chars: text.length, calls: count };
 }
 
