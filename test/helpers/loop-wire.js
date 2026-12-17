@@ -33,11 +33,12 @@ export function callsOn(body, blocks, usage) {
   return body.input ? { json: chatToResponse(chat.json, body, { id: "resp_test", created: 1700000000 }) } : chat;
 }
 
-/** A real session with a local scripted provider. Only calls with tools are rounds of the loop or a fork of it.
- * @param {{ answer?: (body: any, n: number, headers: any) => any, translated?: (body: any, n: number) => any, configure?: (cfg: any) => void, settings?: any, model?: string, strict?: boolean }} opts
+/** A real session with a local scripted provider. Only calls with tools are rounds of the loop or a fork of it; one
+ * without (a title's, a summary written in one call) is `untooled`'s, else a title.
+ * @param {{ answer?: (body: any, n: number, headers: any) => any, untooled?: (body: any) => any, translated?: (body: any, n: number) => any, configure?: (cfg: any) => void, settings?: any, model?: string, strict?: boolean }} opts
  * @param {(chat: { rounds: any[], replies: any[], app: Awaited<ReturnType<typeof startApp>>, root: string, archive: any, send: (content: any, extra?: any) => Promise<any>, id: string, api: string, restart: (opts?: { drainMs?: number }) => Promise<void> }) => Promise<void>} run
  */
-export async function wireChat({ answer = body => signed(body, text()), translated, configure, settings, model = "brain-model", strict = false }, run) {
+export async function wireChat({ answer = body => signed(body, text()), untooled, translated, configure, settings, model = "brain-model", strict = false }, run) {
   const root = mkdtempSync(join(tmpdir(), "filament-wire-"));
   writeFileSync(join(root, "a.txt"), "alpha");
   /** @type {any[]} */
@@ -54,7 +55,7 @@ export async function wireChat({ answer = body => signed(body, text()), translat
       }
       return;
     }
-    if (!call.body?.tools?.length) return reply([text("A title")]);
+    if (!call.body?.tools?.length) return untooled?.(call.body) || reply([text("A title")]);
     if (strict) {
       const at = invalidAt(call.body);
       if (at >= 0) {

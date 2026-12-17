@@ -12,6 +12,9 @@ import { join } from "node:path";
 import { FIXTURES, FAKE_ACP_AGENT, startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { hookedIn } from "./helpers/fake-calls.js";
+import { splitHead } from "./helpers/agent-head.js";
+import { CONTEXT_HEAD } from "../src/adapters/agents/context.js";
+import { SUMMARY_ACK } from "../src/app/sessions/compaction.js";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { COMPACTED_WORDS, COMPACTION_HEADER } from "../src/adapters/agents/compactions.js";
@@ -1427,23 +1430,24 @@ ${AFTER}`]]);
     assert.ok((rec.changes || []).some((/** @type {string} */ c) => /^codex: thread [0-9a-f]{8} opened again: the chat's instruction files are off now/.test(c)), (rec.changes || []).join("\n"));
   });
 
+  const JUST_NOW = "You compacted your context just now";
+  /** A chat whose agent compacted its own context in its second turn, after which Filament told it its task graph. */
+  const compactedInTurn = async () => {
+    const id = await open("own/fake-a");
+    await say(id, `~rawmcp ~mcpcall tasks ${JSON.stringify({ action: "add", goal: "Ship the parser", tasks: [{ id: "t1", name: "Write the parser" }] })}`);
+    await say(id, `~rawmcp ~compactthen ~mcpcall tasks ${JSON.stringify({ action: "show" })}`);
+    assert.ok(hookedIn(join(root, "own-calls.jsonl")).some((w) => w.includes(JUST_NOW) && w.includes("Write the parser")), "the session heard the block, its graph in it");
+    // The session that heard it goes on: nothing of its turn is handed back.
+    await say(id, "three");
+    assert.equal(prompts("own").at(-1)?.text.split("\n\n")[0], "three", prompts("own").at(-1)?.text);
+    return id;
+  };
+
   // (fails before: yes — the owner's of 12-17: a fresh session from the copy after Claude Code compacted in a turn held
   // the task graph twice, the head's block and the stale one told the session in that turn, in words of a compaction it
   // never made; Filament's loop read the same)
   test("what comes back after the agent's own compaction in a turn is its session's alone: a fresh session from the copy, and Filament's loop, read the head's block and none of the turn's, while the session that heard it counts the turn as it did", async () => {
-    const JUST_NOW = "You compacted your context just now";
-    /** A chat whose agent compacted its own context in its second turn, after which Filament told it its task graph. */
-    const compacted = async () => {
-      const id = await open("own/fake-a");
-      await say(id, `~rawmcp ~mcpcall tasks ${JSON.stringify({ action: "add", goal: "Ship the parser", tasks: [{ id: "t1", name: "Write the parser" }] })}`);
-      await say(id, `~rawmcp ~compactthen ~mcpcall tasks ${JSON.stringify({ action: "show" })}`);
-      assert.ok(hookedIn(join(root, "own-calls.jsonl")).some((w) => w.includes(JUST_NOW) && w.includes("Write the parser")), "the session heard the block, its graph in it");
-      // The session that heard it goes on: nothing of its turn is handed back.
-      await say(id, "three");
-      assert.equal(prompts("own").at(-1)?.text.split("\n\n")[0], "three", prompts("own").at(-1)?.text);
-      return id;
-    };
-    const fresh = await compacted();
+    const fresh = await compactedInTurn();
     const res = await shim.api(`${at(fresh)}/turns`, { method: "POST", body: { content: "four", stream: false, settingsPatch: { model: { name: "plain/fake-a" } }, sendAsIs: true } });
     assert.equal(res.status, 200, await res.clone().text());
     const seed = String(prompts("plain").at(-1)?.text || "");
@@ -1451,11 +1455,38 @@ ${AFTER}`]]);
     assert.ok(!seed.includes(JUST_NOW), seed);
     // The head's block says the graph; the move's handover, which would say it again word for word, says the rest.
     assert.equal(seed.split("<tasks>").length, 2, `the graph once, the head's block's: ${seed}`);
-    const looped = await compacted();
+    const looped = await compactedInTurn();
     const asked = up.received.length;
     const loop = await shim.api(`${at(looped)}/turns`, { method: "POST", body: { content: "four", stream: false, settingsPatch: { model: { name: "m-1" } }, sendAsIs: true } });
     assert.equal(loop.status, 200, await loop.clone().text());
     const body = JSON.stringify(up.received.slice(asked).at(-1)?.body?.messages || []);
     assert.ok(body.includes("~compactthen") && body.includes("Write the parser") && !body.includes(JUST_NOW), body);
+  });
+
+  // (fails before: no — a pin of what a fresh session's seed holds now, the session a switch to another agent opens: each
+  // part named, so a duplicate or a turn from before the start fails here whichever reader brings it; the loop's first
+  // request is pinned in first-request-pins)
+  test("a fresh session's first prompt after the agent compacted in a turn: Filament's head, the summary with its block, the turn from its cut, the turns after and the new message, each once, and nothing from before the start", async () => {
+    const id = await compactedInTurn();
+    const res = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "four", stream: false, settingsPatch: { model: { name: "plain/fake-a" } }, sendAsIs: true } });
+    assert.equal(res.status, 200, await res.clone().text());
+    const whole = String(prompts("plain").at(-1)?.prompt || "");
+    const times = (/** @type {string} */ part) => whole.split(part).length - 1;
+    // Filament's head, each of its blocks once.
+    const { head, rest } = splitHead(whole);
+    assert.ok(head.startsWith(CONTEXT_HEAD), whole.slice(0, 300));
+    const kinds = [...head.matchAll(/<filament-context kind="([^"]+)">/g)].map((m) => m[1]);
+    assert.ok(kinds.includes("work") && kinds.includes("tasks"), kinds.join(", "));
+    assert.equal(new Set(kinds).size, kinds.length, kinds.join(", "));
+    // The copy: the agent's summary and the block that came back after it, the acknowledgment, turn 2 from its cut,
+    // turn 3, then the new message.
+    assert.ok(rest.startsWith(`${COMPACTED_WORDS}:\n\n### User\n[own compacted its own context during turn 2: its summary below stands for turn 1 and the work of turn 2 up to then.`), rest.slice(0, 400));
+    assert.ok(rest.endsWith("\n---\nLatest user message:\n\nfour"), rest.slice(-300));
+    const said = [...rest.matchAll(/^### (User|Assistant)$/gm)].map((m) => m[1]);
+    assert.deepEqual(said, ["User", "Assistant", ...Array(4).fill(["User", "Assistant"]).flat()], rest);
+    for (const part of [CONTEXT_HEAD, COMPACTED_WORDS, "Kept: the work so far.", "[Filament brought these back after the summary", "<tasks>", "[Filament: where you are", SUMMARY_ACK, "~compactthen", "### User\nthree\n", "Latest user message"])
+      assert.equal(times(part), 1, `${part} once: ${rest}`);
+    // Nothing from before the start: turn 1, and what the session alone was told after its compaction.
+    for (const part of ['"action":"add"', JUST_NOW]) assert.equal(times(part), 0, `${part}: ${rest}`);
   });
 });
