@@ -22,7 +22,7 @@ import { workerSpeed } from "../../core/routing.js";
 import { CliError, EXIT } from "../../services/machines/client.js";
 import { WIRE_KEPT_MS } from "../../services/machines/remotes.js";
 import { clip, headBytes } from "../../core/text.js";
-import { addressWords, inNotice, pathWords, unnoticed } from "../../core/notices.js";
+import { addressWords, inNotice, unnoticed } from "../../core/notices.js";
 
 /** How long a machine has to say who it is before it counts as not answering: a launch is refused, a list says so. */
 export const ANSWER_MS = 5000;
@@ -274,6 +274,8 @@ const GPUS_SAID = 4;
 const AGENTS_SAID = 8;
 const GRANTS_SAID = 8;
 const MODELS_SAID = 60;
+/** The longest model id another machine's list names: a longer one is no model's, and is not said. */
+const MODEL_ID_MOST = 256;
 /**
  * The last line of the machines' list: the skill Filament ships for one check on several machines at once
  * (src/skills/run-everywhere), which is on nowhere until the person turns it on, so the agent learns of it here.
@@ -616,7 +618,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
       const more = list.length - MODELS_SAID;
       return [
         `Models that answer on ${m.name} (${like ? `${list.length} of ${all.length}, named like "${want.slice(0, 80)}"` : list.length}) — name one as model, with machine "${m.name}":`,
-        ...list.slice(0, MODELS_SAID).map((x) => `- ${addressWords(x?.id)}${x?.label ? ` (${fieldThere(x.label)})` : ""}`),
+        ...list.slice(0, MODELS_SAID).map((x) => `- ${addressWords(x?.id, MODEL_ID_MOST)}${x?.label ? ` (${fieldThere(x.label)})` : ""}`),
         ...(more > 0 ? [`- and ${more} more, not listed here`] : []),
         ...unnarrowed,
       ].join("\n");
@@ -995,9 +997,9 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
               busy: num(cpu.busyPercent),
               memFree: num(caps?.memory?.freeBytes),
               memTotal: num(caps?.memory?.totalBytes),
-              models: models ? answering(models).slice(0, 300).map((x) => pathWords(x?.id)) : null,
+              models: models ? answering(models).slice(0, 300).map((x) => addressWords(x?.id, MODEL_ID_MOST)) : null,
               clones: Array.isArray(clones?.clones)
-                ? clones.clones.slice(0, 20).map((/** @type {any} */ x) => ({ path: pathWords(x?.path), head: /^[0-9a-f]{40,64}$/.test(String(x?.head)) ? String(x.head) : null, branch: x?.branch ? pathWords(x.branch) : null, dirty: typeof x?.dirty === "boolean" ? x.dirty : null }))
+                ? clones.clones.slice(0, 20).map((/** @type {any} */ x) => ({ path: addressWords(x?.path), head: /^[0-9a-f]{40,64}$/.test(String(x?.head)) ? String(x.head) : null, branch: x?.branch ? addressWords(x.branch) : null, dirty: typeof x?.dirty === "boolean" ? x.dirty : null }))
                 : null,
             });
           } catch (/** @type {any} */ e) {

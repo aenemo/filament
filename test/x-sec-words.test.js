@@ -209,7 +209,8 @@ describe("another machine's words in this Filament's", () => {
     const models = await r.modelsText("Box");
     const rows = models.split("\n");
     assert.equal(rows.length, 1 + 60 + 1, models.slice(0, 300));
-    assert.match(rows[1], /^- m-0 z+… \(z+…\)$/);
+    // A model's id is said whole or not at all (the cut-fields rule): one past any model's length is not said.
+    assert.match(rows[1], /^- \(not said: \d+ characters, longer than any address\) \(z+…\)$/);
     assert.ok(rows[1].length <= 205, String(rows[1].length));
     assert.equal(rows.at(-1), "- and 440 more, not listed here");
     assert.doesNotMatch(models, /\[Filament:/);
