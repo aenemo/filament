@@ -4239,6 +4239,54 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     }
   });
 
+  // (fails before: yes — the lead's X12 B7: a turn of Filament's own went into the switch as the chat stood, and its line
+  // made room by the session's method: no handoff from the warm cache, and nothing said what carried it)
+  test("a turn nobody attends takes the switch's one order before it holds the chat: the side model's summary, said on its record", async () => {
+    const { s, id, pipe } = await tightSwitch();
+    const was = memory.callModel;
+    let calls = 0;
+    memory.callModel = async () => {
+      calls++;
+      return long("SUMMARY: keep all fixtures intact.");
+    };
+    try {
+      const before = pipe.calls.length;
+      const r = await s.turn(id, { content: "go on with the box's work", byFilament: true }, fakeReq(), new FakeRes());
+      assert.equal(calls, 1);
+      assert.equal(pipe.calls.length, before + 1, "the turn went");
+      assert.deepEqual(archive.getCompactions(id).map((/** @type {any} */ c) => c.method), ["summary"]);
+      assert.deepEqual(archive.turnBodies(id).at(-1).meta.carriedBy, { way: "side", struck: [] });
+      assert.deepEqual(r.report.notes.filter((/** @type {string} */ n) => n.startsWith("asked: ")), ["asked: the switch to m2 went from a summary by side-1, as the switch's card recommends"]);
+    } finally {
+      memory.callModel = was;
+    }
+  });
+
+  // (fails before: yes — the lead's X12 B7 and Q1: unattended, a failed handoff from the warm cache was never tried, and
+  // the line paid the side model's summary)
+  test("a turn nobody attends after a paid handoff that failed: no second summary, the copy goes, and its line folds", async () => {
+    const { s, id, pipe } = await tightSwitch({ walled: null });
+    const was = memory.callModel;
+    let calls = 0;
+    memory.callModel = async () => {
+      calls++;
+      throw new Error("writer refused");
+    };
+    try {
+      const before = pipe.calls.length;
+      await s.turn(id, { content: "go on with the box's work", byFilament: true }, fakeReq(), new FakeRes());
+      assert.equal(calls, 1, "no second summary");
+      assert.equal(pipe.calls.length, before + 1, "the turn went, no card asked");
+      assert.deepEqual(archive.getCompactions(id).map((/** @type {any} */ c) => c.method), ["fold"], "room at the line by fold alone");
+      const carriedBy = archive.turnBodies(id).at(-1).meta.carriedBy;
+      assert.equal(carriedBy.way, "send");
+      assert.deepEqual(carriedBy.struck.map((/** @type {any} */ x) => [x.way, x.by]), [["handoff", "a summary by m"], ["side", "a summary by side-1"]]);
+      assert.equal(carriedBy.struck[1].why, "a summary was already attempted for this switch");
+    } finally {
+      memory.callModel = was;
+    }
+  });
+
   test("a late summary cannot cover turns that left the active conversation while it was written", async () => {
     const { s, id, pipe } = await tightSwitch();
     const was = memory.callModel;

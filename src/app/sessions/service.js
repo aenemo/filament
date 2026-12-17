@@ -1856,6 +1856,36 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const windowName = agentUp ? placeOfName(cfg, model)?.sent || model : "";
     return { lastUp, lastModel, fromUp, account, sentAs, windowName, sameModel: account && !!lastModel && !!sentAs && sameRouteModel(cfg, lastModel, sentAs) };
   };
+  /** The finished turns a switch is weighed on: no command's, none rewound. @param {any[]} all */
+  const finishedOf = (all) => all.filter((t) => t.finished && !t.meta?.command && !t.meta?.rewound);
+  /**
+   * Another coding agent's own turn (`meta.own`, AC3-9) than `agentUp`'s: that agent's work reporting back, nothing of
+   * this agent's session, its line or its cache. @param {string | null} agentUp
+   */
+  const othersOwnOf = (agentUp) => (/** @type {any} */ t) => !!t.meta?.own && t.meta?.facts?.upstream !== agentUp;
+  /**
+   * Whether a turn of `agentUp`'s since `movedRow` did work (`seen`, the turns the model reads): a turn that failed after
+   * doing work, or that a restart cut off — that turn was the switch, and the chat goes on from it. Not its own turn,
+   * which went on elsewhere, nor one its provider refused.
+   * @param {any[]} seen @param {any} movedRow @param {string} agentUp
+   */
+  const madeAlreadyOf = (seen, movedRow, agentUp) => !!movedRow && seen.some((t) => t.n > movedRow.n && !t.meta?.own && !t.meta?.refused && t.meta?.facts?.upstream === agentUp);
+  /**
+   * Where the chat's last turn `row` came from, against Filament's loop on `model` (`inner`, its name past an engine's
+   * prefix): a coding agent (`fromAgent`), or another model — by its name and by the model its route sent, so an
+   * effort, an alias or another provider of the same model is none (`fromModel`).
+   * @param {any} cfg @param {any} row @param {string} inner @param {string} model
+   */
+  const loopFromOf = (cfg, row, inner, model) => {
+    const rowUp = row?.meta?.facts?.upstream;
+    const outUp = row && rowUp ? findUpstream(cfg, String(rowUp)) || null : null;
+    const fromAgent = !!outUp && isAgentUpstream(outUp);
+    const nowRoute = row ? findRoute(cfg, inner) : null;
+    const nowWire = nowRoute ? renderUpstreamModel(nowRoute.upstreamModel, inner, nowRoute.captures || []) || inner : null;
+    const lastWire = String(row?.meta?.facts?.model || "") || null;
+    const fromModel = !!row && !fromAgent && !!row.model && !sameRouteModel(cfg, String(row.model), model) && !(lastWire && nowWire && sameRouteModel(cfg, lastWire, nowWire));
+    return { rowUp, outUp, fromAgent, fromModel };
+  };
   /**
    * The question a switch into a coding agent asks (HarnessV4_Tasks A7; switch-question.js `SwitchQuestion`), of the
    * chat's copy as `turns` hold it: the send's before its first message, and a running turn's move (`switchWeights`), that
@@ -4030,6 +4060,18 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       }
     }
     checkSend();
+    // A turn of Filament's own that nobody attends and that switches the chat takes the one order a person's send takes
+    // where no card asks, its room made before the turn holds the chat (`carryUnattended`, the lead's X12 B7). Not the
+    // move's turn, whose move carried it (`moveCarry`), nor the account continuation or a card's no, which keep their own
+    // rule (B9), nor a chat's first message.
+    const carriedFirst = !who.person && !who.opens && !owedMove && !recovering && !lapsing ? await carryUnattended(chain, input, content, { chose, send, res }) : null;
+    if (carriedFirst === "stopped") {
+      if (goaling) holdGoal(chain.id, "stopped");
+      throw refusal(409, `the person stopped the room made for ${who.what}: the chat's next message carries it`, waking || goaling ? { wake: "stopped" } : {});
+    }
+    if (carriedFirst === "changed") throw refusal(409, `the chat changed while room was made for ${who.what}: it goes again, weighed anew`, waking || goaling ? { wake: "held" } : {});
+    if (carriedFirst) input = carriedFirst.input;
+    checkSend();
     // A chat another machine's agents started in a copy here, or the person's own chat in the copy Run on placed for it
     // (or one made from it), holds it while its turn runs (services/copies.js `lease`): one whose copy went to a newer
     // launch, or went, is refused, its folder no longer what its agent worked in.
@@ -4061,7 +4103,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // Compact and send holds it as the person's does: what a wake waited with goes in its turn. No turn of Filament's
     // own is that message (a sync's or a team's result took it once, and a wake could run ahead of the person's).
     // So has the turn a move goes on in: the handoff written first was made for it (`moveOn`).
-    if (who.person || owedMove) roomTaken(chain.id);
+    if (who.person || owedMove || carriedFirst) roomTaken(chain.id);
     // A message of the person's own — a command they typed and an answer to what waits among them: not Filament's own
     // turns (core/turn-by.js), one nobody is there for (`unattended`), nor another machine's agents' (`commands: false`).
     // One rule for what reads it: when they last wrote, so a start wakes no chat they left over a day ago
@@ -4150,7 +4192,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // is told so, ahead of Filament's line — which still ends the message, where its readers find it.
       const planWaits = !who.person && planOfferWaits(all, bySince());
       if (planWaits) content = [{ type: "text", text: PLAN_OFFER_WAITS }, ...content];
-      const completed = all.filter((t) => t.finished && !t.meta?.command && !t.meta?.rewound);
+      const completed = finishedOf(all);
       // The history the model reads: the finished turns, those that failed after doing work (HarnessV3-FailurePoints
       // §6 item 1), and those a restart cut off before their reply (2b-C D8).
       const viewed = modelTurnsOf(all, bootAt);
@@ -4294,7 +4336,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // Another coding agent's own turn (`meta.own`, AC3-9) is that agent's work reporting back: nothing of this agent's
       // session, its line or its cache — nor of the loop's, every such turn another's there (the review of cb2d2d1f0:
       // Codex's cache was read off Claude's turn, and the loop's found none to read).
-      const othersOwn = (/** @type {any} */ t) => !!t.meta?.own && t.meta?.facts?.upstream !== agentUp;
+      const othersOwn = othersOwnOf(agentUp);
       const seen = viewed.filter((t) => !othersOwn(t));
       const done = completed.filter((t) => !othersOwn(t));
       // The turn the chat last went on from: the newest finished one but a coding agent's own — Claude's own turn after
@@ -4320,7 +4362,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // failed after doing work, or that a restart cut off, came since (`madeAlready`): that turn was the switch, and the
       // chat goes on from it. This agent's own turn since is no such turn — the chat went on elsewhere, and the session
       // it ran in missed that (the review of cb2d2d1f0: it went on with none of it handed over).
-      const madeAlready = !!movedRow && seen.some((t) => t.n > movedRow.n && !t.meta?.own && !t.meta?.refused && t.meta?.facts?.upstream === agentUp);
+      const madeAlready = !!agentUp && madeAlreadyOf(seen, movedRow, agentUp);
       const none = !!ref && !typedCommand && (rewoundAway || ((lastUp === agentUp || madeAlready) && !fromOurs && !spent && agentSelf?.holds(ref) === false));
       // The chat's last turn on this agent was refused by the model's provider: the bridge lets that session go, and this
       // turn starts a new one from the composition, which leaves the refused turn out. Nothing was lost to ask about.
@@ -4420,19 +4462,13 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // after doing work on the new model is the switch made already —, the one the handoff and `compact`'s `by: "last"`
       // read (the review of fd62160df: the card came again, offering the new model's own summary).
       const lastRow = !agentUp && !typedCommand ? viewed.findLast((t) => !t.meta?.own) || viewed.at(-1) || null : null;
-      const rowUp = lastRow?.meta?.facts?.upstream;
-      const outUp = lastRow && rowUp ? findUpstream(cfg, String(rowUp)) || null : null;
-      const fromAgent = !!outUp && isAgentUpstream(outUp);
-      const nowRoute = lastRow ? findRoute(cfg, inner) : null;
-      const nowWire = nowRoute ? renderUpstreamModel(nowRoute.upstreamModel, inner, nowRoute.captures || []) || inner : null;
-      const lastWire = String(lastRow?.meta?.facts?.model || "") || null;
-      const fromModel = !!lastRow && !fromAgent && !!lastRow.model && !sameRouteModel(cfg, String(lastRow.model), model) && !(lastWire && nowWire && sameRouteModel(cfg, lastWire, nowWire));
+      const { rowUp, outUp, fromAgent, fromModel } = loopFromOf(cfg, lastRow, inner, model);
       // A rejected first turn or a fresh start after manual compaction does not
       // by itself move the conversation to a new destination.
       if (!send.transfer && (owedMove || switchedIn || lost || lostTo || spent || fromAgent || fromModel)) {
         const destination = runsOnOf(cfg, eff, chain.model);
         send.transfer = {
-          attempted: owedMove?.transfer?.attempted ?? false,
+          attempted: owedMove?.transfer?.attempted ?? (typeof carriedFirst === "object" && !!carriedFirst?.attempted),
           to: selected ? agentName : destination ? sideName(cfg, destination.runsOn, destination.name) : inner,
           current: () => {
             if (live.cancel.signal.aborted || res.destroyed || res.writableEnded) return false;
@@ -5870,20 +5906,30 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   const firstOf = (owed) => owed.carry === "handoff" || owed.carry === "side" || (owed.carry === "fold" && !owed.side.agent);
 
   /**
-   * The handoff a move carries, written before its turn as the switch's card writes it between turns (the page's
-   * `roomAndSend`): by the model that answered last (`handoff`: `compact` with `by: "last"`, from its
-   * cache while it is warm, or a coding agent in its own session), by the side model (`side`, the one the person picked
-   * on the card for this once, else the chat's), or into Filament's loop the instant fold (`fold`). One that cannot be
-   * made now (`handoffOf`, `sideHandoffOf`, `foldFirstOf`: nothing since the newest compaction, no model to write it, a
-   * compaction that would leave the chat no smaller), or that fails, leaves the copy as it stands, said in the log, and
-   * the next way is taken (`moveCarry`): the person asked for the move.
-   * → true where it was made; "stopped" where the person stopped it: no turn goes on then; null where the chat changed
-   * under it or the move stands no more; else why not, and whether a summary was paid for on the move by then (`paid`).
+   * The handoff a move carries, written before its turn (`roomBefore`): the person asked for the move.
    * @param {string} chainId @param {MoveOwed} owed @returns {Promise<true | "stopped" | null | { why: string, paid: boolean }>}
    */
-  async function handOver(chainId, owed) {
-    const side = owed.carry === "side";
-    const fold = owed.carry === "fold";
+  const handOver = (chainId, owed) =>
+    roomBefore(chainId, { way: String(owed.carry), name: owed.name, to: owed.to, message: movedOnLine(owed.from, owed.to), content: moveContent(owed, owed.to), sideModel: owed.sideModel ?? null, transfer: owed.transfer });
+
+  /**
+   * The room a turn that starts a reader's session makes before it, outside the turn, as the switch's card makes it
+   * between turns (the page's `roomAndSend`): by the model that answered last (`handoff`: `compact` with `by: "last"`,
+   * from its cache while it is warm, or a coding agent in its own session), by the side model (`side`, `sideModel` where
+   * the person picked one on the card for this once, else the chat's), or into Filament's loop the instant fold (`fold`),
+   * weighed with the turn's message (`message`, `content`) as its question weighed it. Made for that turn (`sending`): no
+   * wake or goal round runs before it. One that cannot be made now (`handoffOf`, `sideHandoffOf`, `foldFirstOf`: nothing
+   * since the newest compaction, no model to write it, a compaction that would leave the chat no smaller), or that
+   * fails, leaves the copy as it stands, said in the log, and the next way is taken (`carryOn`).
+   * → true where it was made; "stopped" where the person stopped it; null where the chat changed under it or the
+   * transfer stands no more; else why not, and whether a summary was paid for on the transfer by then (`paid`).
+   * @param {string} chainId
+   * @param {{ way: string, name: string, to: string, message: string, content?: any[], sideModel?: string | null, transfer?: Transfer }} o
+   * @returns {Promise<true | "stopped" | null | { why: string, paid: boolean }>}
+   */
+  async function roomBefore(chainId, { way, name, to, message, content, sideModel = null, transfer }) {
+    const side = way === "side";
+    const fold = way === "fold";
     const what = fold ? "instant fold" : side ? "summary by the side model" : "handoff";
     try {
       const chain = chainOf(chainId);
@@ -5892,31 +5938,107 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const all = archive().turnBodies(chain.id);
       const viewed = modelTurnsOf(all, bootAt);
       const compactions = compactionsOf(chain.id);
-      const pick = side ? owed.sideModel || null : null;
-      // The fold weighed as the move's question weighed it (`loopMoveMeasured`): the one offered is the one made.
+      const pick = side ? sideModel || null : null;
+      // The fold weighed as the question weighed it (`loopMoveMeasured`): the one offered is the one made.
       const lastUp = String((viewed.findLast((t) => !t.meta?.own) || viewed.at(-1))?.meta?.facts?.upstream || "");
       const first = fold
-        ? await foldFirstOf(chain, cfg, settings, all, viewed, compactions, owed.name, (await loopMoveMeasured(chain, { message: movedOnLine(owed.from, owed.to), content: moveContent(owed, owed.to), turns: viewed, compactions, lastUp })).measure)
-        : side ? await sideHandoffOf(chain, cfg, settings, all, viewed, compactions, owed.name, pick) : await handoffOf(chain, cfg, settings, all, viewed, compactions, cwdOf(chain), owed.name);
+        ? await foldFirstOf(chain, cfg, settings, all, viewed, compactions, name, (await loopMoveMeasured(chain, { message, content, turns: viewed, compactions, lastUp })).measure)
+        : side ? await sideHandoffOf(chain, cfg, settings, all, viewed, compactions, name, pick) : await handoffOf(chain, cfg, settings, all, viewed, compactions, cwdOf(chain), name);
       if (!first) {
-        log("info", `sessions: session ${chainId}: no ${what} can be made now: the move to ${owed.to} takes the next way`);
-        return { why: `no ${what} can be made now`, paid: !!owed.transfer?.attempted };
+        log("info", `sessions: session ${chainId}: no ${what} can be made now: the turn on ${to} takes the next way`);
+        return { why: `no ${what} can be made now`, paid: !!transfer?.attempted };
       }
       const handoff = /** @type {import("./switch-question.js").Handoff | null} */ (fold ? null : first);
-      await compact(chain.id, { transfer: owed.transfer, sending: true, ...(!handoff
+      await compact(chain.id, { transfer, sending: true, ...(!handoff
         ? { method: "fold" }
         : handoff.way === "side" ? { method: "summary", once: { writer: "model", ...(pick ? { model: pick } : {}) } } : { ...(handoff.way === "summary" ? { method: "summary", once: { writer: "session" } } : { way: handoff.way }), by: "last" }) });
       return true;
     } catch (/** @type {any} */ e) {
       if (e?.extra?.stopped) {
-        log("info", `sessions: session ${chainId}: the person stopped the ${what}: no turn goes on on ${owed.to}, and their next message runs there`);
+        log("info", `sessions: session ${chainId}: the person stopped the ${what}: no turn goes on on ${to}, and their next message runs there`);
         return "stopped";
       }
-      // The chat changed under it, or the move stands no more: no other way is made for it.
-      if (owed.transfer?.stale || owed.transfer?.current() === false) return null;
-      log("warn", `sessions: session ${chainId}: the ${what} was not made (${e?.message || e}): the move to ${owed.to} takes the next way`);
-      return { why: String(e?.message || e), paid: !!owed.transfer?.attempted };
+      // The chat changed under it, or the transfer stands no more: no other way is made for it.
+      if (transfer?.stale || transfer?.current() === false) return null;
+      log("warn", `sessions: session ${chainId}: the ${what} was not made (${e?.message || e}): the turn on ${to} takes the next way`);
+      return { why: String(e?.message || e), paid: !!transfer?.attempted };
     }
+  }
+
+  /**
+   * What a turn of Filament's own that nobody attends carries into the reader's session it starts (the lead's X12 B7:
+   * a wake, a goal's round, a resume, a sync, a watcher's and a workflow's turns), where the chat's next turn is a switch:
+   * into a coding agent from another side, or into Filament's loop from a coding agent or another model (the send's own
+   * tests: `madeAlreadyOf`, `loopFromOf`). The switch question its send would ask, weighed on the chat as it stands
+   * (`questionTo`), is answered as its card recommends in the one order a person's send takes where no card asks
+   * (`carryOn`), its room made before the turn holds the chat (`roomBefore`): one paid summary at most. Not with automatic
+   * accounts, whose turn picks its account itself, nor where the turn names its form already.
+   * → the turn's input, with the form a coding agent's fresh session carries where that was the way, and whether a
+   * summary was attempted for the transfer (`attempted`: room at the turn's line is then a fold's); `send.carriedBy` and
+   * `chose` say what went. "stopped" where the person stopped the room made for it: no turn goes on then; "changed"
+   * where the chat changed under it: the turn is tried again, weighed anew.
+   * @param {any} chain @param {any} input @param {any[]} content
+   * @param {{ chose: string[], send: { carriedBy?: CarriedBy }, res: any }} o
+   * @returns {Promise<{ input: any, attempted: boolean } | "stopped" | "changed">}
+   */
+  async function carryUnattended(chain, input, content, { chose, send, res }) {
+    const cfg = config.get();
+    const settings = settingsBase(chain).resolved;
+    const eff = settings.effective;
+    const none = { input, attempted: false };
+    if (settings.layers.session?.model?.accountPriority || (typeof input?.carry === "string" && CARRY_FORMS.includes(input.carry))) return none;
+    const name = String(eff.model?.name || chain.model || "").trim();
+    const model = turnModelName(cfg, eff, name);
+    const inner = parseAgentModel(name)?.model || name;
+    const agentUp = agentSessionOf(cfg, inner);
+    const all = archive().turnBodies(chain.id);
+    const viewed = modelTurnsOf(all, bootAt);
+    const othersOwn = othersOwnOf(agentUp);
+    const done = finishedOf(all).filter((t) => !othersOwn(t));
+    const row = agentUp ? done.findLast((t) => !t.meta?.own) || done.at(-1) || null : viewed.findLast((t) => !t.meta?.own) || viewed.at(-1) || null;
+    const lastUp = String(row?.meta?.facts?.upstream || "");
+    const loopFrom = agentUp ? null : loopFromOf(cfg, row, inner, model);
+    const switched = agentUp ? !!lastUp && lastUp !== agentUp && !madeAlreadyOf(viewed.filter((t) => !othersOwn(t)), row, agentUp) : !!loopFrom?.fromAgent || !!loopFrom?.fromModel;
+    if (!switched) return none;
+    const message = textOfMessage({ content });
+    /** @type {Awaited<ReturnType<typeof questionTo>>} */
+    let asked = null;
+    try {
+      asked = await questionTo(chain, { name: model, message, content, all, turns: viewed, compactions: compactionsOf(chain.id), lastUp, lastModel: String(row?.meta?.facts?.model || "") || null });
+    } catch (/** @type {any} */ e) {
+      log("warn", `sessions: session ${chain.id}: what its turn carries into the switch was not weighed (${e?.message || e}): it carries the chat's own form`);
+    }
+    if (!asked) return none;
+    const destination = runsOnOf(cfg, eff, chain.model);
+    /** @type {Transfer} */
+    const transfer = {
+      attempted: false,
+      to: destination ? sideName(cfg, destination.runsOn, destination.name) : inner,
+      current: () => {
+        if (res.destroyed || res.writableEnded) return false;
+        const current = chainOf(chain.id);
+        const next = settingsBase(current).resolved;
+        const where = runsOnOf(config.get(), next.effective, current.model);
+        return !notByItself(current) && !stoppedSince(current) && next.hash === settings.hash && where?.runsOn.upstream === destination?.runsOn.upstream;
+      },
+    };
+    const q = asked.question;
+    const to = String(q.to?.name || transfer.to);
+    /** @type {Struck[]} */
+    const struck = [];
+    const went = await carryOn(q, {
+      forms: q.loop || q.resumes ? null : asked.forms || null,
+      noun: "switch",
+      to,
+      struck,
+      chose,
+      said: (words) => chose.push(`asked: ${words}, as the switch's card recommends`),
+      stops: true,
+      make: (way) => roomBefore(chain.id, { way, name: model, to, message, content, transfer }),
+    });
+    if (went === "stopped" || !went) return went ? "stopped" : "changed";
+    send.carriedBy = { way: wayOf(went), struck };
+    return { input: "carry" in went ? { ...input, carry: went.carry } : input, attempted: !!transfer.attempted };
   }
 
   /**
