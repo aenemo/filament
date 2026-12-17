@@ -306,6 +306,26 @@ test("a retyped message after a summary keeps the new answer outside the summary
   assert.doesNotMatch(fork, /Could not finish/);
 }));
 
+// (fails before: yes — the gates asked for a turn past the summary's last, so the retry that went on after it, which the
+// next request sends, was no turn since it: the window view held none, a switch offered no summary by the model that
+// answered last, and Compact now said every turn was under it)
+test("a retyped message after a summary: its part after the summary is in the window every gate reads", () => wireChat({
+  strict: true,
+  answer: (body, n) => (n === 3 ? signed(body, text(`The result ${"of the work, said at length. ".repeat(2000)}`)) : afterFailure(body, n)),
+  configure: cfg => { cfg.upstreams[0].pricing["brain-other"] = { input: 1, output: 1, contextTokens: 200_000 }; },
+}, async chat => {
+  await failOnce(chat);
+  chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: "Earlier work", kind: "manual", method: "summary", window: "harness" });
+  await chat.send("read again");
+  assert.equal((await chat.app.app.sessions.windowView(chat.id)).turns, 1);
+  const asks = await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "next", stream: false, settingsPatch: { model: { name: "brain-other" } } } });
+  const q = (await asks.json()).switchQuestion;
+  assert.deepEqual(q?.handoff && [q.handoff.way, q.handoff.by], ["summary", "brain-model"], JSON.stringify(q));
+  const res = await chat.app.api(chat.api + "/compact", { method: "POST", body: { method: "fold" } });
+  const body = await res.json();
+  assert.doesNotMatch(String(body.error), /already under the summary/, JSON.stringify(body));
+}));
+
 test("a retyped message after a fold preserves the folded try and the new answer", () => wireChat({
   strict: true, answer: afterFailure,
 }, async chat => {

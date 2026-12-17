@@ -521,6 +521,10 @@ test("the agent's own compaction of its session: its row once the agent says it 
   const failed = await r.compactor.own({ chain: CHAIN, turns: turnsOf(4), compactions: [], model: "claude/sonnet", trigger: "manual", fork: false, agent: async () => { throw new Error("no session"); } });
   assert.equal(failed.ok, false);
   assert.deepEqual(untold, ["c1"], "an own compaction that never happened tells nothing");
+  // (fails before: yes — asked again with no turn since, its refusal did not say the room was made already, so a card's
+  // Compact and send held the message back)
+  const again = /** @type {any} */ (await r.compactor.own({ chain: CHAIN, turns, compactions: [{ id: 1, method: "own", from_turn: 1, to_turn: 3 }], model: "claude/sonnet", trigger: "manual", fork: false, agent: async () => assert.fail("not asked: no turn has finished since") }));
+  assert.deepEqual([again.ok, again.status, again.covered], [false, 409, true]);
 });
 
 // (fails before: yes — the lead's X14a: the agent's compaction the chat keeps a row of already, heard again, was a

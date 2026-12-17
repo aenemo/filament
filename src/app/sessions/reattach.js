@@ -18,6 +18,7 @@ import { asksFirst, ruleFor, rulesFrom } from "../agent/rules.js";
 import { redactorOf } from "../../core/redact.js";
 import { openGraphText } from "../../core/task-graph.js";
 import { withoutNote } from "./shapes.js";
+import { windowFrom } from "./compaction.js";
 import { goThrough } from "../agent/still-open.js";
 import { openedLetters } from "../agent/envelopes.js";
 
@@ -201,17 +202,18 @@ export function unshown(files, kept) {
 /**
  * What comes back after a summary of the turns up to `toTurn`: the files those turns used, newest first, less the ones
  * a kept turn after them uses (its own call shows them); and their newest plan while it is live, unless a kept turn
- * recorded a newer one. Where the history starts from an earlier summary (`head`), the turns are those since it, and
- * what its block brought back comes after them — its files, and its plan where no turn since recorded one — as the
- * loop's fold carries an earlier fold's block (loop.js): the work an earlier summary stands for is not read again.
+ * recorded a newer one. Where the history starts from an earlier summary (`head`), the turns are those since it (from
+ * `windowFrom`, the copy's turns), and what its block brought back comes after them — its files, and its plan where no
+ * turn since recorded one — as the loop's fold carries an earlier fold's block (loop.js): the work an earlier summary
+ * stands for is not read again.
  * `letters`: the letters another agent wrote that those turns opened (envelopes.js `openedLetters`), each with the turn
  * it was opened in — what a summary may lose once its words are gone (the owner's of 11-09) — but those answered since,
  * and those still `owed` a reply, which the list of what is open says.
- * @param {readonly { n: number, work?: any[] }[]} turns @param {number} toTurn
- * @param {{ to_turn?: any, attached?: string | null } | null} [head] @param {{ owed?: readonly string[] }} [o]
+ * @param {readonly { n: number, work?: any[], meta?: any }[]} turns @param {number} toTurn
+ * @param {{ id?: any, to_turn?: any, detail?: any, attached?: string | null } | null} [head] @param {{ owed?: readonly string[] }} [o]
  */
 export function afterSummaryCandidates(turns, toTurn, head = null, { owed = [] } = {}) {
-  const from = head ? Number(head.to_turn) || 0 : 0;
+  const from = windowFrom(turns, head) - 1;
   const sorted = [...turns].sort((a, b) => a.n - b.n);
   const workOf = (/** @type {readonly { work?: any[] }[]} */ list) => list.flatMap((t) => t.work || []);
   const summarized = workOf(sorted.filter((t) => t.n > from && t.n <= toTurn));
@@ -596,8 +598,8 @@ export function withRecall(text, turns) {
 /**
  * What the model a chat moved to is handed (the owner's of 11-08: a switch, from a coding agent to the loop, the loop to
  * one, or one agent to another, lost the plan, the skills loaded, what was still open and the task graph's notes): the
- * block a summary brings back, of the turns since the copy's head, in words of the move (`from`, the model that
- * answered last). The turns the carry form folds lose their tool output, so the files they used come back as after a
+ * block a summary brings back, of the turns since the copy's head (`windowFrom`), in words of the move (`from`, the model
+ * that answered last). The turns the carry form folds lose their tool output, so the files they used come back as after a
  * summary, with their plan and the skills they loaded; the newest `whole` turns the form carries whole show their own,
  * as a kept turn does after a summary, and so does the head, which the history keeps (Infinity: every turn whole). The
  * task graph with what is kept behind each task and where its planner stands, and what is open now, whatever the form.
@@ -610,13 +612,13 @@ export function withRecall(text, turns) {
  * the switch's card says what the handover will carry; and where it carries the task graph, that part and the block
  * without it (`held`), for a prompt whose history says the graph already (adapters/agents/context.js `notHeldIn`). A
  * letter's line names filament_recall only to a model that has it (`recall`; the owner's of 11-09, D6).
- * @param {{ doc: any, turns: readonly { n: number, work?: any[] }[], head?: { to_turn?: any, attached?: string | null } | null,
+ * @param {{ doc: any, turns: readonly { n: number, work?: any[], meta?: any }[], head?: { id?: any, to_turn?: any, detail?: any, attached?: string | null } | null,
  *   root: string | null | undefined, window: number, graph?: import("../../core/task-graph.js").Graph | null,
  *   kept?: import("../../core/task-graph.js").Kept | null, where?: (() => string | null) | null, open?: readonly string[] | null, read?: BroughtBack | null, from: string,
  *   whole?: number, owed?: readonly string[], after?: number, recall?: boolean }} o
  */
 export const handoverFor = ({ doc, turns, head = null, root, window, graph = null, kept = null, where = null, open = null, read = null, from, whole = 0, owed = [], after = 0, recall = true }) => {
-  const since = Math.max(head ? Number(head.to_turn) || 0 : 0, Number(after) || 0);
+  const since = Math.max(windowFrom(turns, head) - 1, Number(after) || 0);
   const ns = turns.map((t) => Number(t.n) || 0).filter((n) => n > since).sort((a, b) => a - b);
   const toTurn = whole >= ns.length ? since : ns[ns.length - 1 - whole];
   const { files, plan, skills, letters } = afterSummaryCandidates(turns, toTurn, since ? { to_turn: since } : null, { owed });

@@ -32,7 +32,7 @@ import { COMPACTION_AGENT_WAYS, COMPACTION_METHODS, COMPACTION_WRITERS, INSTANT_
 import { summaryIdleMs } from "../../core/summary-clock.js";
 import { HISTORY_SHAPE } from "../../core/summary.js";
 import { SummaryRefusal } from "../../core/failure.js";
-import { POINTER_ACK, SUMMARY_ACK, compactionModelOf, compactionHead, headFrom, isPointer, pendingRow, pointerLine, summaryGone, summaryStart, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
+import { POINTER_ACK, SUMMARY_ACK, compactionModelOf, compactionHead, headFrom, isPointer, ownStill, pendingRow, pointerLine, summaryGone, summaryStart, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
 import { methodName } from "../../core/context-words.js";
 import { compactedShapeOf } from "./shapes.js";
 import { backAfterSummary } from "./reattach.js";
@@ -1093,14 +1093,15 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    *     onEvent: ((ev: any) => void) | null }) => Promise<import("../../core/ports.js").AgentOwnCompaction>,
    *   signal?: AbortSignal | null, onEvent?: ((ev: any) => void) | null }} o
    * @returns {Promise<{ ok: true, method: "own", kind: string, id: number, fromTurn: number, toTurn: number, chars: number, before: number, after: number, estimated?: boolean, model: string, how: "agent-own", forked: boolean, note: string, learning: null }
-   *   | { ok: false, method: "own", status: number, error: string }>}
+   *   | { ok: false, method: "own", status: number, error: string, covered?: true }>}
    */
   async function own({ chain, turns, compactions, model, by = null, upstream = null, share = null, trigger, words = "", fork, blockAfter = null, agent, signal = null, onEvent = null }) {
     const last = turns.at(-1);
     if (!last) return { ok: false, method: "own", status: 409, error: "nothing to compact: the session has no completed turns" };
-    const prior = compactions.filter((c) => c.method === "own").at(-1);
-    if (prior && Number(prior.to_turn) >= last.n)
-      return { ok: false, method: "own", status: 409, error: `nothing to compact: the agent compacted its own context after turn ${prior.to_turn}, and no turn has finished since` };
+    // What the agent's session holds is asked here, not Filament's copy (compaction.js `ownStill`): its room is made already.
+    const prior = ownStill(compactions, turns);
+    if (prior)
+      return { ok: false, method: "own", status: 409, error: `nothing to compact: the agent compacted its own context after turn ${prior.to_turn}, and no turn has finished since`, covered: true };
     const head = compactionHead(compactions);
     const fromTurn = head ? headFrom(head) : turns[0].n;
     const toTurn = last.n;

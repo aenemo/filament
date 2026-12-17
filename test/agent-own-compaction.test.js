@@ -810,6 +810,35 @@ describe("through the app", () => {
     assert.equal(called.seed.split("echo(2): two ~keptcall").length, 2, called.seed.slice(0, 1500));
   });
 
+  // (fails before: yes — every gate asked for a turn past the head's last, so once the agent kept its newest answer
+  // outside its summary, which Filament's copy sends, the window view held no turn, /autofit saw only turns under the
+  // summary, a switch offered no summary by the side model, and Compact now on Filament's copy said nothing was left)
+  test("after an own compaction that kept the agent's newest answer outside its summary: that turn is in the window every gate reads", async () => {
+    const id = await open("ownanswer/fake-a");
+    await say(id, "one");
+    await say(id, `two ${"words the turn said, long enough to weigh. ".repeat(3000)}`);
+    const own = await (await compact(id, { way: "own" })).json();
+    assert.deepEqual(own.compaction.detail.kept, { turn: 2, cutAfter: null }, JSON.stringify(own).slice(0, 300));
+    assert.equal((await shim.app.sessions.windowView(id)).turns, 1, "the window view holds it");
+    const fit = await json(`${at(id)}/autofit`, { method: "POST", body: { status: true, margin: 0.3 } });
+    assert.deepEqual([fit.wouldCompact?.fromTurn, fit.wouldCompact?.toTurn], [2, 2], fit.note);
+    const asks = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "three", stream: false, settingsPatch: { model: { name: "plain/fake-a" } } } });
+    const q = (await asks.json()).switchQuestion;
+    assert.deepEqual(q?.side, { way: "side", by: "m-1", cache: null }, JSON.stringify(q));
+    // The agent's own session is asked whether a turn finished since: compacted again, it would keep the same answer.
+    const again = await compact(id, { way: "own" });
+    const refused = await again.json();
+    assert.deepEqual([again.status, refused.error, refused.covered], [409, "nothing to compact: the agent compacted its own context after turn 2, and no turn has finished since", true], JSON.stringify(refused));
+    const three = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "three", stream: false, sendAsIs: true } });
+    assert.equal(three.status, 200, await three.clone().text());
+    const cut = await json(`${at(id)}/autofit`, { method: "POST", body: { status: true, margin: 0.3 } });
+    assert.deepEqual([cut.wouldCompact?.fromTurn, cut.wouldCompact?.toTurn], [2, 2], `the kept turn's rest covers what is needed: ${cut.note}`);
+    const res = await compact(id, { way: "ours", method: "summary" });
+    const done = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(done));
+    assert.deepEqual([done.compaction.fromTurn, done.compaction.toTurn], [1, 3]);
+  });
+
   test("an undo of it before the next message brings the session from before back", async () => {
     const id = await open("own/fake-a");
     await say(id, "one");

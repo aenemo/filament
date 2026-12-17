@@ -1095,9 +1095,38 @@ export function copyTurns(turns, compactions) {
 }
 
 /**
- * Where Filament's copy of a history starts: its head (`compactionHead`) and the turns after what the head stands for —
- * from the turn whose end a coding agent kept outside the head's summary (`keptTurn`), which the copy keeps the rest of.
- * What the composer sends and what a compaction weighs and summarizes are this, of the copy's turns (`copyTurns`).
+ * The first turn of Filament's copy after its head: the one after the turns the head stands for — the turn whose end a
+ * coding agent kept outside the head's summary (`keptTurn`), or the head's last turn where a retry of it went on after
+ * the summary (`afterSummaryRetry`), turns as archived or as the copy holds them. 1 with no head. Every question of the
+ * turns since the newest compaction asks it, so none counts from the head's last turn on its own.
+ * @param {readonly { n: number, meta?: any }[]} turns @param {{ id?: any, to_turn?: any, detail?: any } | null | undefined} head
+ * @returns {number}
+ */
+export function windowFrom(turns, head) {
+  if (!head) return 1;
+  const n = keptTurn(head) ?? Number(head.to_turn) + 1;
+  const retried = (/** @type {any} */ t) => t.meta?.afterSummary === head.id || (Array.isArray(t.meta?.retyped) && t.meta.retyped.some((/** @type {any} */ r) => r?.summary === head.id));
+  return head.id && turns.some((t) => t.n === n - 1 && retried(t)) ? n - 1 : n;
+}
+
+/**
+ * The newest compaction a coding agent made of its own context, where no turn of `turns` (the chat's finished ones) has
+ * finished since: its session holds that compaction, and asked to compact again it would keep the same answer outside a
+ * summary of the same words. The rest of a turn it kept may still be in Filament's copy (`windowFrom`): that is
+ * Filament's to compact, not the agent's. Null where a turn has finished since, or where it made none.
+ * @template {{ method?: string | null, to_turn?: any }} C
+ * @param {readonly C[]} compactions @param {readonly { n: number }[]} turns
+ * @returns {C | null}
+ */
+export function ownStill(compactions, turns) {
+  const prior = compactions.filter((c) => c.method === "own").at(-1);
+  const last = turns.at(-1);
+  return prior && last && Number(prior.to_turn) >= last.n ? prior : null;
+}
+
+/**
+ * Where Filament's copy of a history starts: its head (`compactionHead`) and the turns from `windowFrom` on. What the
+ * composer sends and what a compaction weighs and summarizes are this, of the copy's turns (`copyTurns`).
  * @template {{ n: number, meta?: any }} T
  * @template {{ id?: any, to_turn?: any, text?: string | null, detail?: any }} C
  * @param {readonly T[]} turns @param {readonly C[]} compactions
@@ -1105,8 +1134,7 @@ export function copyTurns(turns, compactions) {
  */
 export function copyWindow(turns, compactions) {
   const head = compactionHead(compactions);
-  let fromN = head ? (keptTurn(head) ?? Number(head.to_turn) + 1) : 1;
-  if (head?.id && turns.some(t => t.n === fromN - 1 && t.meta?.afterSummary === head.id)) fromN--;
+  const fromN = windowFrom(turns, head);
   return { head, fromN, inWindow: turns.filter((t) => t.n >= fromN) };
 }
 

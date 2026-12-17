@@ -63,7 +63,7 @@ import { normalizeCwd, projectIdOf, projectNameOf } from "../../core/project-id.
 import { projectFolderOf, repositoryFolderOf } from "../../services/project-folder.js";
 import { adoptOpenings, openingsOf, standingOf } from "../agent/openings.js";
 import { compose, DEFAULT_WINDOW, personBlocksOf } from "./compose.js";
-import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, earlierOf, isPointer, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownWriter, pendingRow, sessionsWentOn, summaryGone, summaryStart, summaryTranscript, usableWindow } from "./compaction.js";
+import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, earlierOf, isPointer, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownStill, ownWriter, pendingRow, sessionsWentOn, summaryGone, summaryStart, summaryTranscript, usableWindow, windowFrom } from "./compaction.js";
 import { adoptOwnMark, markUnkept, ownCompactionRow } from "./agent-copy.js";
 import { ASSUMED_WINDOW, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, sameRouteModel } from "./compactor.js";
 import { afterSummaryCandidates, backAfterSummary, handoverFor } from "./reattach.js";
@@ -1666,8 +1666,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * @returns {Promise<import("./switch-question.js").Handoff | null>}
    */
   const handoffOf = async (chain, cfg, settings, all, turns, compactions, cwd, to) => {
-    const head = compactionHead(compactions);
-    if (!turns.some((t) => t.n > (head ? Number(head.to_turn) : 0))) return null;
+    if (!copyWindow(turns, compactions).inWindow.length) return null;
     const last = turns.findLast((t) => !t.meta?.own) || turns.at(-1);
     const name = String(last?.model || "").trim();
     if (!name || sameRouteModel(cfg, name, to)) return null;
@@ -1721,8 +1720,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * @returns {Promise<import("./switch-question.js").Handoff | null>}
    */
   const sideHandoffOf = async (chain, cfg, settings, all, turns, compactions, to, pick = null) => {
-    const head = compactionHead(compactions);
-    if (!turns.some((t) => t.n > (head ? Number(head.to_turn) : 0))) return null;
+    if (!copyWindow(turns, compactions).inWindow.length) return null;
     const toInner = parseAgentModel(to)?.model || to;
     const once = { writer: "model", ...(pick ? { model: pick } : {}) };
     const by = String(compactor.writerFor({ doc: onceDoc(settings.effective, once), sessionModel: toInner, cache: null, transcriptTokens: 0, outTokens: 0 }).side?.model || "").trim();
@@ -4401,8 +4399,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // none where the session is lost).
       /** @returns {Promise<string[]>} */
       const resumeWays = async () => {
-        const head = compactionHead(compactions);
-        if (!viewed.some((t) => t.n > (head ? Number(head.to_turn) : 0))) return [];
+        if (!copyWindow(viewed, compactions).inWindow.length) return [];
         let p;
         try {
           p = await switchPlan(chain, cfg, settings, all, viewed, compactions, modelName, null, null, lost);
@@ -8113,12 +8110,15 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // Under the head already: Filament's summary, or the one the agent handed over as it compacted its own context —
     // said apart (`extra.covered`), where a card's Compact and send, or a switch's handoff, has what it asked for
     // already: its room made by a press whose send was refused (the hunt of 11-09). One that left the agent's context
-    // past the line says the next message starts afresh.
-    if (!completed.some((t) => t.n > (head ? Number(head.to_turn) : 0)))
-      throw refusal(409, !head ? "nothing to compact: the session has no completed turns"
-        : ownWriter(head) || isPointer(head)
-          ? `nothing to compact: the agent compacted its own context after turn ${head.to_turn}, and no turn has finished since${spent?.why === "own" ? `; it still holds ${spent.estimated ? "about " : ""}${spent.held.toLocaleString()} tokens, past the ${spent.usable.toLocaleString()}-token compaction line, so your next message starts a fresh agent session from Filament's copy` : ""}`
-          : `nothing to compact: every completed turn is already under the summary of turns ${head.from_turn}–${head.to_turn}`, head ? { covered: true } : {});
+    // past the line says the next message starts afresh. The agent's own way, named, asks what its session holds
+    // (`ownStill`): the rest of a turn it kept outside its summary is the copy's, for Filament's ways to compact.
+    const still = way === "own" ? ownStill(compactions, completed) : null;
+    if (still || !copyWindow(completed, compactions).inWindow.length) {
+      const own = still || (head && (ownWriter(head) || isPointer(head)) ? head : null);
+      throw refusal(409, own ? `nothing to compact: the agent compacted its own context after turn ${own.to_turn}, and no turn has finished since${spent?.why === "own" ? `; it still holds ${spent.estimated ? "about " : ""}${spent.held.toLocaleString()} tokens, past the ${spent.usable.toLocaleString()}-token compaction line, so your next message starts a fresh agent session from Filament's copy` : ""}`
+        : !head ? "nothing to compact: the session has no completed turns"
+          : `nothing to compact: every completed turn is already under the summary of turns ${head.from_turn}–${head.to_turn}`, own || head ? { covered: true } : {});
+    }
     // A session the agent lost to a move or a rewind holds nothing the chat goes on in: its next turn starts a fresh one,
     // the turns whole, and the composition is weighed so (the hunt of carry-move) — as at a turn's start (`none`).
     const lostTo = lostBy(chain.meta, agentUp, all, completed);
@@ -8906,12 +8906,15 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         note: `the loop's own part of every request — its prompt and tools${mcp ? ` (its MCP servers' ≈${fmt(mcp)})` : ""}, ≈${fmt(fixed)} tokens — is past the ${fmt(target)} target (${pct} of the ${fmt(usable)} line) on its own: compacting the history cannot reach it. Hold a larger margin (/autofit 95), switch tools off (loop.tools)${mcp ? " or MCP servers (plugins.mcp)" : ""}, or use a model with a larger window.`,
       };
     }
-    // The turns past the compaction head, oldest first, in the SHAPED tokens the request actually carries.
+    // The turns past the compaction head (compaction.js `windowFrom`), oldest first, in the SHAPED tokens the request
+    // actually carries.
     const headTo = Number(headRow?.to_turn) || 0;
+    const listed = modelTurns(chain.id);
+    const start = windowFrom(listed, headRow);
     // Where the summary it writes starts: over a pointer, from its cut on, keeping the turns the pointer stood for
     // (compaction.js `summaryStart`, the lead's X12 A11).
     const { fromTurn: headFrom, pointed } = headRow ? summaryStart(headRow, 1) : { fromTurn: null, pointed: null };
-    const past = (cur.perTurn || []).filter((t) => Number(t.n) > headTo);
+    const past = (cur.perTurn || []).filter((t) => Number(t.n) >= start);
     if (!past.length && isPointer(headRow))
       return { ok: true, action: status ? "status" : "none", ...numbers, note: `over the target but no turn has finished since ${headRow?.detail?.by || "the agent"} compacted its own context, and the turns before it are not in the copy: there is nothing to compact. Fold the earlier turns from the compaction card (/compaction) or start a fork.` };
     if (!past.length) return { ok: true, action: status ? "status" : "none", ...numbers, note: `over the target but every completed turn is already under the summary of ${turnsWord(headFrom ?? 1, headTo)}: compacting again would only re-summarize the same words. Fold the earlier turns from the compaction card (/compaction) or start a fork.` };
@@ -8928,7 +8931,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     };
     // ~800 tokens is the first guess for the summary that replaces them — on purpose (a summary is brief): the real
     // summary is weighed before anything is written, and a light guess deepens the cut once.
-    let upTo = coverTo(headTo, nowTokens + 800 - target) ?? Number(past[past.length - 1].n);
+    let upTo = coverTo(start - 1, nowTokens + 800 - target) ?? Number(past[past.length - 1].n);
     if (status) {
       const folded = past.filter((t) => Number(t.n) <= upTo);
       const frees = folded.reduce((n, t) => n + (Number(t.tokens) || 0), 0);
@@ -8937,11 +8940,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         ok: true,
         action: "status",
         ...numbers,
-        wouldCompact: { fromTurn: headTo + 1, toTurn: upTo, turns: folded.length, frees },
+        wouldCompact: { fromTurn: start, toTurn: upTo, turns: folded.length, frees },
         note:
           nowTokens - frees + 800 <= target
-            ? `${numbersNote}; compacting ${turnsWord(headTo + 1, upTo)} (≈${fmt(frees)} tokens) would hold the next request under ${fmt(target)} (${pct} of the line).`
-            : `${numbersNote}; even compacting every completed turn (${turnsWord(headTo + 1, upTo)}, ≈${fmt(frees)} tokens) would leave the next request over ${fmt(target)} (${pct} of the line). Fold the earlier turns from the compaction card (/compaction), or use a model with a larger window.`,
+            ? `${numbersNote}; compacting ${turnsWord(start, upTo)} (≈${fmt(frees)} tokens) would hold the next request under ${fmt(target)} (${pct} of the line).`
+            : `${numbersNote}; even compacting every completed turn (${turnsWord(start, upTo)}, ≈${fmt(frees)} tokens) would leave the next request over ${fmt(target)} (${pct} of the line). Fold the earlier turns from the compaction card (/compaction), or use a model with a larger window.`,
       };
     }
     // Only a write waits for the session — and never on the turn the caller itself runs in — or for the answer to the
@@ -8949,7 +8952,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (heldByOther(chain, within)) throw refusal(409, "a turn is running in this session; /autofit when it ends");
     if (askingNow(chain.id)) throw refusal(409, "a question waits for your answer: answer it first, then /autofit");
     const fromTurn = headFrom ?? 1;
-    const byN = new Map(adaptForCompose(modelTurns(chain.id), eff, chain, compactionsOf(chain.id)).map((t) => [Number(t.n), t]));
+    const byN = new Map(adaptForCompose(listed, eff, chain, compactionsOf(chain.id)).map((t) => [Number(t.n), t]));
     const lead = headRow ? earlierOf(headRow) : null;
     const listTo = (/** @type {number} */ to) => past.filter((t) => Number(t.n) <= to).map((t) => byN.get(Number(t.n))).filter(Boolean);
     // A coding agent's copy of the chat is summarized from its turns' folds (compaction.js `readTurn`).
@@ -9003,7 +9006,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const learning = compactor.learns(chain, "autofit");
       ops.record("compaction", `session ${chain.id}: turns ${fromTurn}–${upTo} compacted by /autofit`, { sub: "autofit", detail: { chainId: chain.id, fromTurn, toTurn: upTo, chars: text.length, model: writer.model, method: "summary", ...learningDetail(learning) }, ref: { chainId: chain.id } });
       // A pointer had no summary to take in: the new one stands for the turns from its cut on.
-      const covered = `${turnsWord(headTo + 1, upTo)}${headRow && !isPointer(headRow) ? ` (with the summary of ${turnsWord(fromTurn, headTo)})` : ""}`;
+      const covered = `${turnsWord(start, upTo)}${headRow && !isPointer(headRow) ? ` (with the summary of ${turnsWord(fromTurn, headTo)})` : ""}`;
       return {
         ok: true,
         action: "compacted",
@@ -9455,13 +9458,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const chain = chainOf(id);
     const completed = modelTurns(chain.id);
     const turn = Number(completed.at(-1)?.n) || 0;
-    const head = compactionHead(compactionsOf(chain.id));
     const live = runningView(chain, null, { whole: true });
     const exact = Array.isArray(messages) && messages.length > 0;
     // Its own compaction in the turn running now left the agent none of the finished turns, a summary handed over or
     // none; one Filament only inferred from a fall in what it held is no compaction said.
     const own = !exact && live?.compacted?.own && !live.compacted.inferred ? live.compacted : null;
-    let turns = own ? 0 : completed.filter((/** @type {any} */ t) => Number(t.n) > (Number(head?.to_turn) || 0)).length;
+    let turns = own ? 0 : copyWindow(completed, compactionsOf(chain.id)).inWindow.length;
     let text = "";
     if (exact) text = messagesTranscript(/** @type {any[]} */ (messages), Infinity);
     else {

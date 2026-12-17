@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { touchedFiles, planIn, afterSummaryCandidates, reattachBlock, reattachBudget, blockFiles, blockPlan, unshown, backAfterSummary, withRecall, REATTACH_FILES, REATTACH_FILE_TOKENS, REATTACH_REPLY_TOKENS } from "../src/app/sessions/reattach.js";
+import { touchedFiles, planIn, afterSummaryCandidates, reattachBlock, reattachBudget, blockFiles, blockPlan, unshown, backAfterSummary, handoverFor, withRecall, REATTACH_FILES, REATTACH_FILE_TOKENS, REATTACH_REPLY_TOKENS } from "../src/app/sessions/reattach.js";
 import { estimateTokens } from "../src/core/tokens.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { textOfMessage } from "../src/core/messages.js";
@@ -104,6 +104,18 @@ describe("AH-D9 step 3: the candidates", () => {
     // A head with no block (an agent's own summary): the turns since it alone.
     const alone = afterSummaryCandidates(/** @type {any[]} */ (turns), 4, { to_turn: 2, attached: null });
     assert.deepEqual({ files: alone.files, plan: alone.plan }, { files: ["mid.js", "new.js"], plan: null });
+  });
+
+  // (fails before: yes — the turns since a head were counted from its last turn on, so a summary written over the turn
+  // whose end the agent kept outside its own summary brought none of that turn's files back, nor its reply, and a switch
+  // handed none of them over)
+  test("over a head whose summary the agent kept a turn's end outside: that turn's files and reply come back, and a switch hands them over", () => {
+    const head = { id: 6, to_turn: 4, attached: null, detail: { kept: { turn: 4, cutAfter: null } } };
+    const turns = [turnOf(4, [use("a", "read", { path: "kept.js" }), use("b", "skill", { name: "deploy" })])];
+    const c = afterSummaryCandidates(/** @type {any[]} */ (turns), 4, head);
+    assert.deepEqual([c.files, c.reply, c.skills], [["kept.js"], { text: "turn 4 done", turn: 4 }, [{ name: "deploy", turn: 4 }]]);
+    assert.deepEqual(afterSummaryCandidates(/** @type {any[]} */ (turns), 4, { ...head, detail: {} }).files, [], "a head that kept nothing stands for the turn");
+    assert.equal(handoverFor({ doc: {}, turns: /** @type {any[]} */ (turns), head, root: "", window: 200_000, from: "Claude Code" }).skills, 1, "a switch hands its skill over");
   });
 
   // (fails before: yes — the owner's of 11-07: a compaction is the checkpoint to tell the agent what it is likely to

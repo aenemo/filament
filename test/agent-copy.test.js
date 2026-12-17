@@ -18,7 +18,7 @@ import { flattenMessages } from "../src/core/wire/flatten.js";
 import { CARRY_WORDS } from "../src/core/context-words.js";
 import { CARRY_FORMS, KNOBS, RESULTS_BY_FORM } from "../src/services/session-settings.js";
 import { callsOf, renderTurn, shapeAt } from "../src/app/sessions/shapes.js";
-import { afterOwnCompaction, compactionHead, copyTurns, copyWindow, cutTurn, earlierOf, keptTurn, leadOf, madeDuring, ofCopyAlone, ownCompactionMark, ownWriter, ROUNDS_LINE, sessionsWentOn, standsFor } from "../src/app/sessions/compaction.js";
+import { afterOwnCompaction, compactionHead, copyTurns, copyWindow, cutTurn, earlierOf, keptTurn, leadOf, madeDuring, ofCopyAlone, ownCompactionMark, ownWriter, ROUNDS_LINE, sessionsWentOn, standsFor, windowFrom } from "../src/app/sessions/compaction.js";
 import { followOwnCompaction } from "../src/app/sessions/agent-copy.js";
 import { agentHeld, seenBy } from "../src/app/sessions/agent-line.js";
 import { openWords } from "../src/app/agent/still-open.js";
@@ -370,6 +370,22 @@ describe("the copy's head: an agent's own summary, and the turn it compacted in 
     assert.deepEqual(cut[1].work.map(said), [`assistant:${ROUNDS_LINE}`, `user:${ownCompactionMark("Claude Code")}`], "turn 5's work up to the mark");
     assert.deepEqual([cut[1].user, cut[1].final], [turns[1].user, turns[1].final], "the person's message, and the answer the agent kept");
     assert.equal(keptTurn({ detail: { during: 6, kept: { turn: 6 } } }), null, "what it kept of its own turn is that turn's cut");
+  });
+
+  // (fails before: yes — the window stepped back to a retry of the head's last turn only where the copy had cut that turn
+  // already, so a gate that read the turns as archived counted no turn since the summary the retry went on after)
+  test("where the window starts: after the head's turns, at the turn whose end the agent kept, or at a retry of the head's last turn that went on after its summary, as archived or as the copy holds it", () => {
+    const s = { id: 8, from_turn: 1, to_turn: 4, text: "S", method: "summary", detail: {} };
+    const retried = { n: 4, user: user("go"), final: model("done"), work: [model("first try"), model("second")], meta: { retyped: [{ summary: 8, after: 1, message: user("again") }] } };
+    const turns = [{ n: 3, user: user("m3"), final: model("ok"), work: [] }, retried];
+    assert.deepEqual([windowFrom(turns, s), copyWindow(turns, [s]).inWindow.map((t) => t.n)], [4, [4]], "as archived");
+    const copied = copyTurns(turns, [s]);
+    assert.deepEqual([windowFrom(copied, s), copyWindow(copied, [s]).inWindow.map((t) => t.n)], [4, [4]], "as the copy holds it");
+    assert.deepEqual([said(copied[1].user), copied[1].work.map(said)], ["user:again", ["assistant:second"]], "its part after the summary");
+    assert.equal(windowFrom(turns, { ...s, id: 9 }), 5, "a retry after another summary is under this one");
+    assert.equal(windowFrom(turns, { ...s, to_turn: 3 }), 4);
+    assert.equal(windowFrom(turns, null), 1);
+    assert.equal(windowFrom(turns, { id: 6, to_turn: 4, detail: { kept: { turn: 4, cutAfter: null } } }), 4, "the turn whose end the agent kept");
   });
 });
 
