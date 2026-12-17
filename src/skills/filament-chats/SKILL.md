@@ -70,22 +70,21 @@ Open the desktop app or use `filament open`. Requests use the archive and chat s
 - In every mode, commands that only read run unasked (`ls`, `grep`, `git status/log/diff`, `uname -sm`, `sw_vers`,
   `whoami`…; never `hostname <name>` or `date <time>`, which set them); a `$` variable makes a
   command ask; writes inside `.git` ask even in Edit automatically; `privacy.bashDeny` patterns are refused always.
-- Edit automatically edits in its folder and runs read-only commands; it asks before other commands and before writing
-  outside its folder. Ask before changes asks before every edit and command. Full access allows everything, Filament's
+- Edit automatically edits in its folder and runs read-only commands; other commands and writes outside it ask.
+  Ask before changes asks before every edit and command. Full access allows everything, Filament's
   own asks too (`.git` writes, deletes through a link, buttons that send, an agent's allow-always, then taken); only
   your ask or review rules and **Second look** (`loop.secondLook`, once on) still ask.
 - The ask card: **Allow**, **Always allow in this project**, **Deny** (with a reason the model reads).
-- A coding agent's question comes one at a time (**Back**, **Skip**), its choices on the number keys or the arrows; a
-  choice with a preview (Claude Code's or Grok Build's mockup or code) shows it under them, as written, while focused or
-  picked, and Grok Build is told the preview picked.
+- A coding agent's questions come one at a time (**Back**, **Skip**), choices on number keys or arrows; a choice's
+  preview (Claude Code's or Grok Build's mockup or code) shows under them while focused or picked, and Grok Build is
+  told which was picked.
 - Settings › Permissions › **New chats start in** writes your defaults' `loop.permissions`, over the config's
   `agentLoop.permissions`. While the desktop app runs, Full access from a shell is refused: it needs the person's press.
-- While an orchestrator that only reads leads the chat (Bug Hunter), it reads only whatever the chat's mode; its
-  mode chip says Read-only.
-- Picking a mode while a question waits answers it: the action is judged again under the new mode. **Allow** given
-  after the chat went Read-only is refused.
-- The shield chip's menu lists **Remembered rules**: commands always allowed in this chat, then the project's, each in
-  words with **Forget**. There is no rule form: rules are made where the agent asks.
+- A read-only orchestrator leading the chat (Bug Hunter) only reads, whatever the mode; the chip says Read-only.
+- Picking a mode while a question waits judges it again under the new mode; **Allow** after the chat went Read-only
+  is refused.
+- The shield chip's **Remembered rules** lists commands always allowed in this chat, then the project's, each with
+  **Forget**; rules are made where the agent asks, never in a form.
 - The rest of Settings › Permissions (each for all chats or a project): **Cards wait for your answer**
   (`loop.cardWait`: 10 minutes by default, six hours at most, or *Until I answer*; past it Filament says no once, in
   every mode, the agent goes on with the rest and says what it would have run, and the card reads *Not answered in 10
@@ -103,8 +102,8 @@ Open the desktop app or use `filament open`. Requests use the archive and chat s
   these defaults. *Wait for the turn's end* queues messages.
 - Beside Send, ⌄ offers **Interrupt and send**, **Stop and compact** (Compact alone waits for the turn's end)
   and **Weigh aside first** (`/steer-fork`, or `loop.steerFork` for every message). A fork sorts corrections,
-  questions and extra work. Extra work becomes proposed Plan tasks. This works in Filament's loop and with
-  Claude Code session forks and Codex thread forks where Filament's hooks can reach the agent.
+  questions and extra work. Extra work becomes proposed Plan tasks. It works in Filament's loop, and with Claude
+  Code and Codex forks where Filament's hooks reach the agent.
 - Unread messages keep **Edit** and **Delete**. Pictures can join a running turn. Other files and messages
   that must wait enter the **queue** above the box. Each chat sends in order even when you're elsewhere.
   After a stop, failure or question, the queue explains the pause. **Continue** sends the next message.
@@ -122,11 +121,11 @@ Open the desktop app or use `filament open`. Requests use the archive and chat s
 - Pending messages and pictures follow the approved switch in order. The bubble names the model. **Edit** or
   **Delete** until handoff. Weighing stops. If the turn ends first, held messages start the next turn there.
   Stop cancels. Use **Copy to draft** for unsent messages. Check the reply before retrying an unconfirmed send.
-- A turn runs until the model ends it, the person stops it, or a call fails: no round cap, no clock. **Retry** under a
-  failed turn of Filament's own loop goes on from its last finished round, nothing sent or run twice; a coding agent's,
-  or one the model declined (a refusal, failed with its reason), is sent again as its message.
-- The rail at the frame's left edge (a chat of two turns or more): one dot per message of the person's, a preview on
-  hover, a press scrolls there; twenty dots show at most, then it scrolls.
+- A turn runs until the model ends it, the person stops it, or a call fails: no round cap, no clock. **Retry** on a
+  failed turn of Filament's loop resumes from its last finished round, nothing sent or run twice; a coding agent's,
+  or one the model declined (a refusal), is sent again.
+- The left rail (two turns or more): a dot per message of yours, a preview on hover, a press scrolls there; past
+  twenty dots it scrolls.
 
 ## Copyable drafts
 
@@ -231,10 +230,8 @@ run inside the draft.
   Restart recovery uses Instant fold if possible, else Send as it is.
 - Filament reuses agent summaries. Handoffs, recovery and wakes try an allowed local fold, then one automatic
   summary pass at most, possibly sliced, never two.
-- What waited (reports, results, a wake's letters) rides the next message oldest first, within half the room under
-  the line. The oldest goes whole where the window holds it, room made first; past the window, its head and a
-  `filament_recall` pointer. The rest waits, kept across a restart: *[Filament: 2 more letters and 1 report wait;
-  your next turn carries them.]*, and a wake follows. Each is carried once.
+- What waited (reports, results, letters) rides the next message oldest first, in half the room under the line;
+  the rest waits, across a restart too, for the turn after. Each goes once.
 - **Compact now…** or `/compaction` opens the card. **Show summary** opens the result. **Undo** until next send.
 - Sub-agents compact at 85%. Handoff shows what fits. After a limit, **Summary by** can use the last
   model or a side model (`context.compaction.model`, else memory's).
