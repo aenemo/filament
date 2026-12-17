@@ -71,7 +71,7 @@ import { ownArtifactsMadeLine } from "./agent/prompt.js";
 import { SHIM, workerAsker, workerNote, workerStatus, workerWords } from "./agent-worker.js";
 import { callsOf, countCalls, endedOf } from "../services/memory/outcomes.js";
 import { followedBody, joinTurns, ownTurnsOf } from "./agent-followon.js";
-import { followOwnCompaction } from "./sessions/agent-copy.js";
+import { followOwnCompaction, ownCounted } from "./sessions/agent-copy.js";
 import { switchedInTurnLine } from "./sessions/switch-question.js";
 import { summarizeExchanges, ASSUMED_WINDOW, FORK_SUMMARY_INSTRUCTION } from "./sessions/compactor.js";
 import { sideLineMostNow, sideLineOf, summaryLead, summaryOfReply } from "./sessions/compaction.js";
@@ -338,6 +338,16 @@ const NO_ACTS = new Set(["step", "usage", "note", "session", "config", "commands
  * @param {Steer | null} steer
  */
 const holds = (steer) => !!steer && (steer.at === "queued" || steer.at === "live");
+
+/**
+ * What the agent's own compaction in a turn that handed no summary over gives its pointer row (sessions/agent-copy.js
+ * `followOwnCompaction`): its cut and figures, its own id for it, and the first call counted after it.
+ * @param {any} cut  the run's word on it (app/agent-run.js `archive`'s `cut`)
+ */
+const pointedOf = (cut) => ({
+  summary: "", cutAfter: cut.cutAfter ?? null, ...(cut.earlier ? { earlier: cut.earlier } : {}), before: cut.before, after: cut.after, ms: cut.ms,
+  ...(cut.compactionId ? { compactionId: cut.compactionId } : {}), ...(cut.bare ? { bare: true } : {}), ...(cut.next ? { next: cut.next } : {}),
+});
 
 /**
  * What a model's name is read by beyond the model, each mark with what it names (the security review of f-fence):
@@ -631,11 +641,17 @@ export function createAcpTurn(deps) {
      * @param {{ chain: string, turn: number }} at
      */
     const followCompaction = (own, at) => {
+      // The turn next to the agent's own compaction, in the session it compacted, counts in its first request what that
+      // session held after it: the row's estimate gives way to it (the lead's X14b).
+      const session = run.facts?.sessionId ?? null;
+      ownCounted({ archive: memory.archive, chainId: at.chain, upstream: upstream.id, session, turn: Number(memory.archive.getTurn(at.turn)?.n) || 0, call: run.agent?.firstCall() ?? null });
       const blockAfter = deps.sessions?.blockAfterOwn ? (/** @type {number} */ toTurn, /** @type {any} */ cut) => /** @type {any} */ (deps.sessions).blockAfterOwn(at.chain, toTurn, cut) : null;
-      const row = own.compacted ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, upstream: upstream.id, model: modelId, compacted: own.compacted, blockAfter }) : null;
+      // The agent's own share of its context, for what its session held after a compaction no request in the turn counted.
+      const share = agentOwn(upstream.id, cwdHint, windowName)?.own ?? null;
+      const row = own.compacted ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, upstream: upstream.id, model: modelId, share, session, compacted: own.compacted, blockAfter }) : null;
       const cut = own.cut || null;
       const pointer = own.left === "unsaid" && cut && !cut.inferred
-        ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, upstream: upstream.id, model: modelId, pointer: true, compacted: { summary: "", cutAfter: cut.cutAfter ?? null, ...(cut.earlier ? { earlier: cut.earlier } : {}), before: cut.before, after: cut.after, ms: cut.ms }, blockAfter })
+        ? followOwnCompaction({ archive: memory.archive, chainId: at.chain, turnId: at.turn, by: agentName, upstream: upstream.id, model: modelId, pointer: true, share, session, compacted: pointedOf(cut), blockAfter })
         : null;
       // Its cut is named, null where it came before any call of the turn: a mark that names none is one written before
       // the copy followed such a compaction (sessions/agent-copy.js `markUnkept`).
@@ -4271,7 +4287,7 @@ export function createAcpTurn(deps) {
           facts: { upstream: String(rec.upstream || upstream.id), model: String(rec.upstreamModel || rec.model || ""), agentSession: !!rec.acp?.sessionId },
           // The newest of them: one that handed none over moves the copy to its cut all the same (`followCompaction`).
           own: kept.left === "unsaid" && kept.cut && !kept.cut.inferred
-            ? { by: agentName, model: modelId, pointer: true, compacted: { summary: "", cutAfter: kept.cut.cutAfter ?? null, ...(kept.cut.earlier ? { earlier: kept.cut.earlier } : {}), before: kept.cut.before, after: kept.cut.after, ms: kept.cut.ms } }
+            ? { by: agentName, model: modelId, pointer: true, compacted: pointedOf(kept.cut) }
             : kept.compacted ? { by: agentName, model: modelId, compacted: kept.compacted } : null,
         };
       });

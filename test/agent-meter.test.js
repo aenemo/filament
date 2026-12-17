@@ -10,7 +10,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createAgentRun } from "../src/app/agent-run.js";
-import { heldFigure, windowFacts, windowFace, contextSources, windowParts, factsAfterCompaction, factsOfFreshStart } from "../src/ui/harness/widgets/context.js";
+import { heldFigure, windowFacts, windowFace, contextSources, windowParts, factsAfterCompaction, factsAfterBoundary, factsOfFreshStart } from "../src/ui/harness/widgets/context.js";
 import { predictNextRead } from "../src/ui/harness/widgets/cache.js";
 import { WIDGETS } from "../src/ui/harness/widgets/registry.js";
 import { createSpeedMeter, createSpeedWindow, speedNumber, speedWords, LEAST_MS, EASE_MS, PAUSE_MS, SLICE_MS, STEADY_MS, pausesWriting } from "../src/ui/harness/lib/speed.js";
@@ -127,6 +127,17 @@ describe("the meter in a coding agent's session (AC3-5)", () => {
     assert.deepEqual(heldFigure({ ...idle, facts: fresh }), { tokens: 60_000, known: true, estimated: true });
     assert.deepEqual(factsAfterCompaction({ compactedSince: true, whole: 60_000, window: 1_000_000, usable: 850_000 })?.context, { window: 1_000_000, usable: 850_000, verdict: null, source: null }, "the loop's session: exact");
     assert.equal(factsAfterCompaction({ compactedSince: false, whole: 60_000, agentHeld: { held: 18_000 } }), null, "nothing compacted since");
+  });
+
+  // (fails before: yes — the lead's X14b: the agent's own figure after its compaction, which leaves out its prompt and
+  // tools, read as exact on the ring)
+  test("after the agent's own compaction: about what its session holds (≈) until a request after it counts it", () => {
+    const about = factsAfterCompaction({ compactedSince: true, whole: 60_000, agentHeld: { held: 38_743, window: 200_000, estimated: true } });
+    assert.deepEqual(heldFigure({ ...idle, facts: about }), { tokens: 38_743, known: true, estimated: true });
+    /** @param {boolean} exact */
+    const row = (exact) => ({ method: "own", detail: { after: 141_981, agentAfter: 29_743, exact } });
+    assert.deepEqual(heldFigure({ ...idle, facts: factsAfterBoundary(row(false), view) }), { tokens: 141_981, known: true, estimated: true }, "its row, still about");
+    assert.deepEqual(heldFigure({ ...idle, facts: factsAfterBoundary(row(true), view) }), { tokens: 141_981, known: true }, "once counted");
   });
 
   // (fails before: yes — HarnessV4_Tasks U3-10: after a switch the ring kept the figure the agent that answered last

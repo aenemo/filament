@@ -65,6 +65,7 @@ function rig({ turns = [], answer = async () => written, summarizer = "house-che
       rows.push({ id, chainId, ...o });
       return { id, hash: o.summaryText == null ? null : "h" };
     },
+    getCompactions: (/** @type {string} */ chainId) => rows.filter((r) => r.chainId === chainId),
     compactTurns(chainId, { turnIds = [], shape = "fold", marks = null, kind, method, fromTurn, toTurn, window, detail }) {
       const { id } = this.addCompaction(chainId, { fromTurn, toTurn, summaryText: null, kind, window, method, detail });
       const list = marks || turnIds.map((/** @type {number} */ turnId) => ({ turnId, shape }));
@@ -520,6 +521,20 @@ test("the agent's own compaction of its session: its row once the agent says it 
   const failed = await r.compactor.own({ chain: CHAIN, turns: turnsOf(4), compactions: [], model: "claude/sonnet", trigger: "manual", fork: false, agent: async () => { throw new Error("no session"); } });
   assert.equal(failed.ok, false);
   assert.deepEqual(untold, ["c1"], "an own compaction that never happened tells nothing");
+});
+
+// (fails before: yes — the lead's X14a: the agent's compaction the chat keeps a row of already, heard again, was a
+// second row)
+test("the agent's own compaction it names, heard again: the chat's row of it stands, no second row; its figure about the agent's own", async () => {
+  const turns = turnsOf(3);
+  const r = rig({ turns, stillOpen: { lines: () => [], told: () => {}, untold: () => {} } });
+  const facts = { summary: "MINE", tokensBefore: 900, tokensAfter: 100, ms: 5, forked: false, instructed: true, compactionId: "u_9", bare: true };
+  const o = { chain: CHAIN, turns, compactions: [], model: "claude/sonnet", upstream: "claude", share: 40, trigger: /** @type {const} */ ("manual"), fork: false, agent: async (/** @type {any} */ { record }) => (record(facts), facts) };
+  const first = /** @type {any} */ (await r.compactor.own(o));
+  assert.deepEqual([first.ok, first.after, first.estimated, r.rows[0].detail.compactionId, r.rows[0].detail.agentAfter], [true, 140, true, "u_9", 100]);
+  assert.match(first.note, / — 900 → about 140 tokens;/);
+  const again = /** @type {any} */ (await r.compactor.own(o));
+  assert.deepEqual([again.ok, again.id, r.rows.length], [true, first.id, 1]);
 });
 
 // (fails before: yes — the row stood for all of the newest turn, so the copy started after it: the answer Claude Code

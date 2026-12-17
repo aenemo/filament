@@ -1589,7 +1589,9 @@ describe("Codex's bridge against a fake app-server", () => {
     assert.equal(b.out.sessionId, a.out.sessionId, "the chat goes on in the thread it was set to");
     assert.ok(b.out.notes.includes("codex: Codex compacted its context during this turn"));
     // HarnessV3-ACP AC2-1: the item's start and end, once; the deprecated `thread/compacted` that follows is no second.
-    assert.deepEqual(b.events.filter((/** @type {any} */ e) => e.type === "compaction"), [{ type: "compaction", id: "cmp_1", state: "started" }, { type: "compaction", id: "cmp_1", state: "completed" }]);
+    const told = b.events.filter((/** @type {any} */ e) => e.type === "compaction");
+    assert.match(String(told[0]?.id), /^cmp_1_/, "Codex's own name for the item");
+    assert.deepEqual(told, [{ type: "compaction", id: told[0].id, state: "started" }, { type: "compaction", id: told[0].id, state: "completed" }]);
     const miss = await bridge.attach({ upstream: up, format: "anthropic", body: body("x"), conversationId: "c-t4", sessionId: "nope" });
     assert.match(String(miss.error), /^no Codex thread matches "nope" \(2 known; \/sessions lists them\)$/);
   });

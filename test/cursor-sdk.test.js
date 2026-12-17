@@ -148,6 +148,23 @@ test("each of Cursor's compactions has an id of its own across a chat's prompts"
   } finally {
     bridge.shutdown();
   }
+  // (fails before: yes — the lead's X14a review: a chat's rows keep each compaction by its id, and a restart named the
+  // next one `summary-1` again, so it was taken for the one kept already and never written)
+  // Two runs of Filament's, each the module fresh, as after a restart: each one's first compaction.
+  const up = { id: "csdk", name: "csdk", type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: projDir } };
+  /** @type {string[]} */
+  const firsts = [];
+  for (const run of [1, 2]) {
+    const { CursorSdkBridge: Fresh } = await import(`../src/adapters/agents/cursor-sdk.js?run=${run}-${Date.now()}`);
+    const b = new Fresh(/** @type {any} */ ({ log: () => {}, stateFile: join(dataDir, `sdk-ids-run${run}.json`), loader: () => import(FAKE) }));
+    try {
+      await b.run(/** @type {any} */ ({ upstream: up, modelId: "composer-2.5", format: "anthropic", body: { model: "m", max_tokens: 100, messages: [{ role: "user", content: "~compact one" }] }, conversationId: `compaction-ids-run${run}`, headers: {}, onEvent: (/** @type {any} */ ev) => void (ev.type === "compaction" && ev.state === "completed" && firsts.push(ev.id)) }));
+    } finally {
+      b.shutdown();
+    }
+  }
+  assert.equal(firsts.length, 2, JSON.stringify(firsts));
+  assert.notEqual(firsts[0], firsts[1], "a run of Filament's after a restart names its compactions anew");
 });
 
 // (fails before: yes — a Cursor agent that began without the chat before it, its seed off, said its compaction as one of

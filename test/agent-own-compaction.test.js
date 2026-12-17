@@ -15,7 +15,11 @@ import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { COMPACTED_WORDS, COMPACTION_HEADER } from "../src/adapters/agents/compactions.js";
 import { ownInstruction } from "../src/app/sessions/compactor.js";
-import { agentHeld, agentSpent } from "../src/app/sessions/agent-line.js";
+import { agentHeld, agentSpent, ownAfter } from "../src/app/sessions/agent-line.js";
+import { followOwnCompaction, ownCounted } from "../src/app/sessions/agent-copy.js";
+import { createUpdateReader } from "../src/adapters/agents/acp/updates.js";
+import { createAgentRun } from "../src/app/agent-run.js";
+import { Archive } from "../src/services/memory/archive.js";
 import { openWords } from "../src/app/agent/still-open.js";
 
 /** The first message after the agent's own compaction, with nothing open: recall's list of the turns named (the owner's of 11-08). */
@@ -115,6 +119,112 @@ describe("what the agent is told, and the words for it", () => {
   });
 });
 
+// The lead's X14a+b, chat 4wtlhhsi: Claude Code's /compact said 580,045 → 29,743; the next turn's count fell from 579,402
+// to 141,981 and was taken as a second compaction of the agent's, and the row, the meter and the line read 29,743.
+describe("one compaction one row, and what the session holds after it (the lead's X14a+b)", () => {
+  // (fails before: yes — every agent's fall to under half was taken as a compaction, Claude's adapter's too, which says
+  // each of its own)
+  test("a fall in what an agent that says its own compactions holds is none; an agent that says none still has its fall taken as one", () => {
+    /** @param {boolean} reports */
+    const fall = (reports) => {
+      /** @type {string[]} */
+      const notes = [];
+      /** @type {any[]} */
+      const events = [];
+      const conv = /** @type {any} */ ({ sessionId: "s1" });
+      const read = createUpdateReader({ out: { tools: [] }, conv, turn: { bridgePlan: () => null }, onEvent: (/** @type {any} */ e) => events.push(e), notes, reports });
+      for (const used of [579_402, 141_981]) read({ sessionUpdate: "usage_update", used, size: 1_000_000 });
+      return { compacted: read.compacted(), marks: events.filter((e) => e.type === "compaction").length, notes: notes.length, seen: conv.usedSeen };
+    };
+    assert.deepEqual(fall(true), { compacted: false, marks: 0, notes: 0, seen: 141_981 }, "Claude's adapter");
+    assert.deepEqual(fall(false), { compacted: true, marks: 1, notes: 1, seen: 141_981 }, "an agent that says none, as Gemini CLI compressed its history");
+  });
+
+  // (fails before: yes — nothing kept what the first request after the agent's compaction held, nor its own id for it)
+  test("the run keeps the first request counted after each of the agent's compactions, the turn's first before any, and the agent's own id for each", () => {
+    const run = createAgentRun({ publish: () => {}, sink: { breakBlock: () => 0 }, now: () => 1000 });
+    /** @param {number} input @param {number} cacheRead @param {number} cacheWrite */
+    const call = (input, cacheRead, cacheWrite) => run.take({ type: "usage", usage: { used: input + cacheRead + cacheWrite }, call: { input, cacheRead, cacheWrite } });
+    call(100, 141_000, 881);
+    run.take({ type: "compaction", id: "u_1", state: "started" });
+    run.take({ type: "compaction", id: "u_1", state: "completed", tokensBefore: 580_045, tokensAfter: 16_689 });
+    call(48, 60_000, 7_700);
+    call(48, 67_000, 700);
+    const own = run.archive();
+    assert.deepEqual(run.firstCall(), { held: 141_981, read: 141_000 });
+    assert.deepEqual([own.left, own.cut?.compactionId, own.cut?.next, own.cut?.after], ["unsaid", "u_1", { held: 67_748, read: 60_000 }, 16_689]);
+    const fell = createAgentRun({ publish: () => {}, sink: { breakBlock: () => 0 }, now: () => 1000 });
+    fell.take({ type: "compaction", id: "fell:60000:12000", state: "completed", inferred: true });
+    fell.take({ type: "usage", usage: { used: 12_100 }, call: { input: 100, cacheRead: 12_000, cacheWrite: 0 } });
+    assert.deepEqual([fell.firstCall(), fell.archive().cut?.compactionId, fell.archive().cut?.next], [null, undefined, { held: 12_100, read: 12_000 }], "one Filament only inferred names no id of the agent's; a request after a compaction in the turn counts that one, not the one before the turn");
+  });
+
+  // (fails before: yes — the row kept the agent's own figure, which leaves out its prompt and tools and what it attached
+  // again: 29,743 where the next request held 141,981)
+  test("what its session holds after it: about the agent's figure and what its session held beside it last time, until a request counts it; the line's check reads either", () => {
+    const counted = { method: "own", detail: { upstream: "cc", after: 67_748, agentAfter: 16_689, exact: true, firstRead: 60_000 } };
+    assert.deepEqual(ownAfter({ rows: [counted], upstream: "cc", said: 29_743, share: 9_000 }), { after: 80_802, agentAfter: 29_743 }, "what the first request after its last one counted beside its figure");
+    assert.deepEqual(ownAfter({ rows: [], upstream: "cc", said: 29_743, share: 9_000, bare: true }), { after: 38_743, agentAfter: 29_743 }, "else, its figure its messages alone (Claude's), its own share, as its sessions' starts measured it");
+    const read = { method: "own", detail: { upstream: "cc", after: 70_000, exact: true, firstRead: 60_000 } };
+    assert.deepEqual(ownAfter({ rows: [read], upstream: "cc", said: 29_743, bare: true }), { after: 89_743, agentAfter: 29_743 }, "else what the first request after its last one read from cache");
+    // (fails before: yes — the review of X14a+b: Codex's figure may hold its prompt already, and its share was added again)
+    assert.deepEqual(ownAfter({ rows: [read], upstream: "cc", said: 29_743, share: 9_000 }), { after: 29_743, agentAfter: 29_743 }, "a figure that may hold some of its prompt: nothing guessed beside it");
+    assert.deepEqual(ownAfter({ rows: [{ ...counted, detail: { ...counted.detail, upstream: "cx" } }], upstream: "cc", said: 29_743 }), { after: 29_743, agentAfter: 29_743 }, "another agent's says nothing of this one's");
+    assert.deepEqual(ownAfter({ rows: [{ ...counted, detail: { ...counted.detail, exact: false } }], upstream: "cc", said: 29_743, share: 9_000, bare: true }), { after: 38_743, agentAfter: 29_743 }, "nor does one still about");
+    assert.equal(ownAfter({ rows: [counted], upstream: "cc", said: 0 }), null, "where it said no figure");
+    const turn = { n: 1, startedAt: 1000, endedAt: 2000, meta: { facts: { upstream: "cc", context: { held: 579_402, window: 1_000_000, source: "agent" } } } };
+    const o = { turns: [turn], upstream: "cc", window: null, compaction: { thresholdPercent: 10 } };
+    /** @param {any} detail */
+    const row = (detail) => ({ created_at: 3000, method: "own", detail: { upstream: "cc", before: 580_045, agentAfter: 29_743, ...detail } });
+    const about = row({ after: 80_802, exact: false });
+    assert.deepEqual(agentHeld({ ...o, compactions: [about] }), { held: 80_802, window: 1_000_000, estimated: true, endedAt: 3000 });
+    assert.equal(agentSpent({ ...o, compactions: [about] }), null, "under the line, about");
+    const exact = row({ after: 141_981, exact: true });
+    assert.deepEqual(agentHeld({ ...o, compactions: [exact] }), { held: 141_981, window: 1_000_000, estimated: false, endedAt: 3000 });
+    assert.deepEqual(agentSpent({ ...o, compactions: [exact] }), { why: "own", held: 141_981, usable: 100_000, tried: false }, "past it, once counted");
+  });
+
+  // (fails before: yes — X14a: a compaction heard twice was two rows; X14b: a row kept the agent's figure for good)
+  test("the row: one per compaction the agent names; the request after it in its turn, or the next turn's first, counts what the session held after it", () => {
+    const a = new Archive({ file: join(dir, "x14.db") });
+    try {
+      const chain = a.chainForKey("h:x14", { cwd: dir, client: "harness", model: "m-1" }).id;
+      const turnIds = ["one", "two", "three"].map((w) => {
+        const { turnId } = a.beginTurn(chain, { requestId: `x14-${w}`, userMessage: { role: "user", content: [{ type: "text", text: w }] } });
+        a.finishTurn(turnId, { finalMessage: { role: "assistant", content: [{ type: "text", text: `Echo: ${w}` }] } });
+        return turnId;
+      });
+      const first = { summary: "SUMMARY ONE", cutAfter: null, before: 120_000, after: 16_689, ms: 900, compactionId: "u_1", next: { held: 67_748, read: 60_000 } };
+      const o = { archive: a, chainId: chain, by: "Claude Code", upstream: "cc", session: "s1" };
+      assert.ok(followOwnCompaction({ ...o, turnId: turnIds[1], compacted: first }));
+      assert.equal(followOwnCompaction({ ...o, turnId: turnIds[1], compacted: first }), null, "heard again: no second row");
+      const figures = () => a.getCompactions(chain).map((/** @type {any} */ c) => [c.detail.upstream, c.detail.after, c.detail.agentAfter, c.detail.firstRead, c.detail.exact, c.detail.compactionId]);
+      assert.deepEqual(figures(), [["cc", 67_748, 16_689, 60_000, true, "u_1"]], "its figure the first request's after it, the agent's beside it");
+      // One in the next turn that no request in it came after: about its figure and what the first one's request held beside it.
+      followOwnCompaction({ ...o, turnId: turnIds[2], compacted: { summary: "SUMMARY TWO", cutAfter: null, before: 580_045, after: 29_743, compactionId: "u_2" } });
+      assert.deepEqual(figures().at(-1), ["cc", 80_802, 29_743, undefined, false, "u_2"]);
+      const call = { held: 141_981, read: 90_000 };
+      assert.equal(ownCounted({ ...o, upstream: "cx", turn: 4, call }), false, "another agent's request says nothing of it");
+      // (fails before: yes — the review of X14a+b: a turn that resumed another of the agent's sessions, or came after a
+      // turn that worked in this one, counted what the row says nothing of)
+      assert.equal(ownCounted({ ...o, session: "s2", turn: 4, call }), false, "another session's");
+      assert.equal(ownCounted({ ...o, turn: 3, call }), false, "the turn it compacted in, whose first request came before it");
+      const begun = (/** @type {string} */ w) => a.beginTurn(chain, { requestId: `x14-${w}`, userMessage: { role: "user", content: [{ type: "text", text: w }] } }).turnId;
+      a.mergeTurnMeta(begun("/compact"), { command: "compact" });
+      begun("four");
+      assert.equal(ownCounted({ ...o, turn: 6, call }), false, "a turn worked in its session since");
+      assert.equal(ownCounted({ ...o, turn: 5, call }), true, "its session's next turn's first request, a command's turn between");
+      assert.deepEqual(figures().at(-1), ["cc", 141_981, 29_743, 90_000, true, "u_2"]);
+      assert.equal(ownCounted({ ...o, turn: 5, call: { held: 150_000, read: 90_000 } }), false, "counted once");
+      // Two in one turn, neither handing a summary over nor its cut known: alike in place, told apart by their ids.
+      for (const id of ["u_3", "u_4"]) assert.ok(followOwnCompaction({ ...o, turnId: turnIds[2], pointer: true, compacted: { summary: "", cutAfter: null, before: 300_000, after: 20_000, compactionId: id } }), id);
+      assert.deepEqual(a.getCompactions(chain).map((/** @type {any} */ c) => c.detail.compactionId), ["u_1", "u_2", "u_3", "u_4"]);
+    } finally {
+      a.close();
+    }
+  });
+});
+
 describe("an ACP agent: Claude Code's /compact", () => {
   /** @type {AcpBridge} */ let bridge;
   before(() => {
@@ -150,7 +260,14 @@ describe("an ACP agent: Claude Code's /compact", () => {
     /** @type {any[]} */ const events = [];
     const facts = await bridge.compactOwn({ ...where, keep: "the plan", fork: true, record: (f) => (listed.push(f), 7), onEvent: (ev) => events.push(ev) });
     // (fails before: yes — HarnessV4_Tasks C28: the summary the agent kept went no further than the page's row)
-    assert.deepEqual(facts, { tokensBefore: 120_000, tokensAfter: 18_000, ms: 31_000, usage: { input: 30, output: 900, cacheRead: 119_000, cacheWrite: 0, total: 119_930, cacheSeen: true }, forked: true, instructed: true, summary: "Kept: one | two (keeping the plan)" });
+    const { compactionId, session, ...rest } = facts;
+    assert.deepEqual(rest, { tokensBefore: 120_000, tokensAfter: 18_000, bare: true, ms: 31_000, usage: { input: 30, output: 900, cacheRead: 119_000, cacheWrite: 0, total: 119_930, cacheSeen: true }, forked: true, instructed: true, summary: "Kept: one | two (keeping the plan)" });
+    // (fails before: yes — the lead's X14a: the agent's own id for it went nowhere, and what the session held as last seen
+    // stayed the count from before it, which the next turn's fell under)
+    assert.match(String(compactionId), /^u_own-/);
+    assert.equal(session, two.sessionId, "the session it compacted, whose next turn alone counts what it held after");
+    const conv = [...bridge.convs.values()].find((/** @type {any} */ c) => c.sessionId === two.sessionId);
+    assert.deepEqual([conv?.usedSeen, conv?.usedSeenIn], [18_000, two.sessionId]);
     assert.deepEqual(listed, [facts]);
     assert.deepEqual(events.map((e) => e.state || "figures"), ["started", "completed", "figures"]);
     const fork = calls().find((c) => c.method === "session/fork");
@@ -424,11 +541,14 @@ describe("Codex: thread/compact/start", () => {
     assert.equal(bridge.compacts(where), "fork");
     /** @type {any[]} */ const listed = [];
     /** @type {any[]} */ const events = [];
-    const { ms, ...facts } = await bridge.compactOwn({ ...where, keep: "the plan", fork: true, record: (f) => (listed.push(f), 5), onEvent: (ev) => events.push(ev) });
+    const { ms, compactionId, session, ...facts } = await bridge.compactOwn({ ...where, keep: "the plan", fork: true, record: (f) => (listed.push(f), 5), onEvent: (ev) => events.push(ev) });
     assert.ok(ms >= 0);
     // (fails before: yes — the owner's of 12-14: Codex's own count of the thread as its compaction ended was never read,
     // so the Context card stood at "Not counted yet" over a thread Codex had just said holds 97K)
     assert.deepEqual(facts, { tokensBefore: 912, tokensAfter: 18_000, usage: { input: 2000, output: 2400, cacheRead: 118_000, cacheWrite: 0, total: 122_400, cacheSeen: true }, forked: true, instructed: false }, "what it held before, from its last turn; what it holds now, as Codex counted it once it had compacted");
+    // (fails before: yes — the lead's X14a) And Codex's own id for it, its item's.
+    assert.match(String(compactionId), /^cmp_/);
+    assert.equal(session, two.sessionId, "the thread it compacted");
     assert.equal(listed.length, 1);
     assert.deepEqual(events.map((e) => e.state), ["started", "completed"]);
     const [fork] = heard(up, "thread/fork");
@@ -633,12 +753,16 @@ describe("through the app", () => {
     assert.ok(said.some((p) => /^\S.* compacts its own session$/.test(p?.step || "")), JSON.stringify(said));
     assert.equal(said.at(-1), null, "and its end");
     assert.deepEqual([done.compaction.method, done.compaction.kind, done.compaction.fromTurn, done.compaction.toTurn], ["own", "manual", 1, 2]);
-    const { attached, ...detail } = done.compaction.detail;
-    assert.deepEqual(detail, { before: 120_000, after: 18_000, exact: true, model: "own/fake-a", by: "own", how: "agent-own", ms: 31_000, forked: true });
+    const { attached, after, compactionId, session: inSession, ...detail } = done.compaction.detail;
+    // What it holds after: about the agent's own figure and its own share, until its next request counts it (the lead's X14b).
+    assert.deepEqual(detail, { before: 120_000, agentAfter: 18_000, exact: false, model: "own/fake-a", by: "own", upstream: "own", how: "agent-own", ms: 31_000, forked: true });
+    assert.ok(after >= 18_000, String(after));
+    assert.match(String(compactionId), /^u_own-/);
+    assert.match(String(inSession), /^sess_/);
     // (fails before: yes — the review of cb2d2d1f0: a summary handed over on request kept no block, so what starts from
     // the copy lost what a summary of Filament's brings back) Here, the reply that ended turn 2.
     assert.ok(attached?.hash && attached.tokens > 0, JSON.stringify(attached));
-    assert.equal(done.note, "compaction: turns 1–2 compacted on request by the agent itself (own/fake-a), in its own session — 120,000 → 18,000 tokens; Filament's copy of the chat starts from its summary; a fork keeps the session from before, for Undo");
+    assert.equal(done.note, `compaction: turns 1–2 compacted on request by the agent itself (own/fake-a), in its own session — 120,000 → about ${after.toLocaleString()} tokens; Filament's copy of the chat starts from its summary; a fork keeps the session from before, for Undo`);
     // (fails before: yes — HarnessV4_Tasks C28: the row kept no summary, so Filament's copy kept every turn)
     assert.ok(done.compaction.chars > 0 && /^Kept: /.test(String(done.boundary.text || "")), JSON.stringify(done.boundary));
     assert.equal(done.boundary.undoable, true);
@@ -675,7 +799,7 @@ describe("through the app", () => {
     };
     const plain = await compacted("one ~keptcall", "two");
     assert.deepEqual([plain.done.compaction.toTurn, plain.done.compaction.detail.kept], [2, { turn: 2, cutAfter: null }], JSON.stringify(plain.done.compaction));
-    assert.equal(plain.done.note, "compaction: turns 1–2 compacted on request by the agent itself (ownanswer/fake-a), in its own session — 120,000 → 18,000 tokens; Filament's copy of the chat starts from its summary, then what it kept whole of turn 2; a fork keeps the session from before, for Undo");
+    assert.equal(plain.done.note, `compaction: turns 1–2 compacted on request by the agent itself (ownanswer/fake-a), in its own session — 120,000 → about ${plain.done.compaction.detail.after.toLocaleString()} tokens; Filament's copy of the chat starts from its summary, then what it kept whole of turn 2; a fork keeps the session from before, for Undo`);
     assert.match(plain.seed, /Kept: one[\s\S]*echo\(2\): two[\s\S]*three/, plain.seed.slice(0, 1500));
     assert.equal(plain.seed.split("echo(2): two").length, 2, "once: the block after the summary brings no reply of its own back");
     assert.ok(!plain.seed.includes("<last-reply"), plain.seed.slice(0, 1500));
@@ -739,8 +863,9 @@ describe("through the app", () => {
     const done = await (await compact(id, { way: "own" })).json();
     const after = await preview();
     assert.equal(done.boundary.detail.after, after.current.agentHeld.held);
-    assert.deepEqual([after.current.compactedSince, after.current.agentHeld], [true, { held: 18_000, window: 200_000 }], "the meter reads what it said it holds after");
-    assert.deepEqual([after.compaction.agent.held, after.compaction.agent.over], [18_000, false]);
+    // About what it said it holds after and its own share, until its next request counts it (the lead's X14b).
+    assert.deepEqual([after.current.compactedSince, after.current.agentHeld], [true, { held: 18_000 + a.share, window: 200_000, estimated: true }], "the meter reads about what it holds after");
+    assert.deepEqual([after.compaction.agent.held, after.compaction.agent.over, after.compaction.agent.estimated], [18_000 + a.share, false, true]);
     await json(`${at(id)}/compactions/${done.compaction.id}/undo`, { method: "POST", body: {} });
     const sum = await compact(id, { method: "summary" });
     assert.equal(sum.status, 200, await sum.clone().text());
@@ -750,14 +875,56 @@ describe("through the app", () => {
     assert.deepEqual([ours.current.agentHeld, ours.compaction.agent.weighed, ours.compaction.agent.way], [null, false, "ours"], "its next turn starts a fresh session from Filament's composition");
   });
 
+  // (fails before: yes — the lead's X14a+b, chat 4wtlhhsi: after Claude Code's /compact the next turn's count fell under
+  // half of the one before it and was taken as a second compaction; and the row, the meter and the line read the agent's
+  // own figure, 29,743, where its next request held 141,981)
+  test("the agent's own compaction, then the next turn: one compaction, its session said to hold about what it will until that turn's first request counts it", async () => {
+    const id = await open("own/fake-a");
+    const preview = () => json(`${at(id)}/compose?dry=1&compaction=1`);
+    await say(id, "one ~holds 1000");
+    await say(id, "two ~holds 120000");
+    const share = Number((await preview()).compaction.agent.share) || 0;
+    const done = await (await compact(id, { way: "own" })).json();
+    const d = done.compaction.detail;
+    assert.deepEqual([d.after, d.agentAfter, d.exact, d.upstream], [18_000 + share, 18_000, false, "own"], JSON.stringify(d));
+    assert.match(String(d.compactionId), /^u_own-/, "the agent's own id for it");
+    assert.ok(done.note.includes(` — 120,000 → about ${(18_000 + share).toLocaleString()} tokens;`), done.note);
+    const after = await preview();
+    assert.deepEqual([after.current.agentHeld, after.compaction.agent.held, after.compaction.agent.estimated], [{ held: 18_000 + share, window: 200_000, estimated: true }, 18_000 + share, true], "the meter and the line read it as about that");
+    const { rec } = await say(id, "three ~first 40 50000 8000");
+    assert.deepEqual(rows(id).map((/** @type {any} */ r) => [r.method, r.detail.after, r.detail.exact, r.detail.agentAfter, r.detail.firstRead]), [["own", 58_040, true, 18_000, 50_000]], "one row, what the next request held on it");
+    const three = /** @type {any} */ (shim.app.memory.archive).getTurns(id).at(-1);
+    assert.equal(three.meta?.ownCompaction, undefined, "no compaction taken from that turn's count");
+    assert.deepEqual((rec.changes || []).filter((/** @type {string} */ x) => /fell|compacted its own context/.test(x)), [], (rec.changes || []).join("\n"));
+    // Its next compaction: about its figure and what its session held beside it after this one, as counted.
+    await say(id, "four ~holds 120000");
+    const again = await (await compact(id, { way: "own" })).json();
+    assert.deepEqual([again.compaction.detail.after, again.compaction.detail.exact, rows(id).length], [58_040, false, 2]);
+  });
+
+  // (fails before: yes — the lead's X14b: what the session held after the agent's compaction in a turn that made no
+  // request after it was the agent's own figure, its prompt and tools left out)
+  test("the agent compacts in a turn that makes no request after it: about its figure and its own share, as its session's start measured it", async () => {
+    const id = await open("own/fake-a");
+    await say(id, "one ~first 40 6000 0");
+    const share = Number((await json(`${at(id)}/compose?dry=1&compaction=1`)).compaction.agent.share);
+    assert.ok(share > 0, "the chat's first turn measured the agent's own share");
+    await say(id, "two ~compact");
+    const d = rows(id).find((/** @type {any} */ r) => r.method === "own")?.detail;
+    assert.deepEqual([d?.after, d?.agentAfter, d?.exact], [31_000 + share, 31_000, false], JSON.stringify(d));
+  });
+
   test("at the compaction line, the way own: no fork; the turn goes on in the session the agent compacted", async () => {
     const id = await open("own/fake-a", { agent: "own" });
     const known = new Set(calls("own").map((c) => c.sessionId));
     await say(id, "one ~holds 1000");
     await say(id, "two ~holds 180000");
     const { rec, text } = await say(id, "three");
+    // A turn that counted no call of its own leaves what its row says it holds after about that (the lead's X14b).
+    const [{ detail: d }] = rows(id);
+    assert.deepEqual([d.agentAfter, d.exact], [18_000, false]);
     assert.deepEqual(composed(rec), [
-      "compose: compaction: turns 1–2 compacted at the compaction line by the agent itself (own/fake-a), in its own session — 120,000 → 18,000 tokens; Filament's copy of the chat starts from its summary",
+      `compose: compaction: turns 1–2 compacted at the compaction line by the agent itself (own/fake-a), in its own session — 120,000 → about ${d.after.toLocaleString()} tokens; Filament's copy of the chat starts from its summary`,
       "compose: agent: the agent's context holds 180,000 of its 200,000-token window, past the 170,000-token compaction line — the agent's own compaction (context.compaction.agent: own); this turn goes on in the session it compacted",
     ], (rec.changes || []).join("\n"));
     assert.deepEqual(calls("own").filter((c) => c.method === "session/fork" && !known.has(c.sessionId)), []);
@@ -833,8 +1000,9 @@ describe("through the app", () => {
     await say(id, "one ~holds 1000");
     await say(id, "two ~holds 180000");
     const { rec, text } = await say(id, "three");
+    const [{ detail: d }] = rows(id);
     assert.deepEqual(composed(rec), [
-      "compose: compaction: turns 1–2 compacted at the compaction line by the agent itself (own/fake-a), in its own session — 120,000 → 18,000 tokens; Filament's copy of the chat starts from its summary",
+      `compose: compaction: turns 1–2 compacted at the compaction line by the agent itself (own/fake-a), in its own session — 120,000 → about ${d.after.toLocaleString()} tokens; Filament's copy of the chat starts from its summary`,
       "compose: agent: the agent's context holds 180,000 of its 200,000-token window, past the 170,000-token compaction line — suggested: the agent's own compaction; this turn goes on in the session it compacted",
     ], (rec.changes || []).join("\n"));
     const [session] = calls("own").filter((c) => c.method === "session/new" && !known.has(c.sessionId)).map((c) => c.sessionId);
@@ -876,23 +1044,30 @@ describe("through the app", () => {
     const asks = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "three", stream: false } });
     assert.deepEqual([asks.status, (await asks.json()).needsCompaction], [409, true], "past the line, the card asks");
     const done = await (await compact(id, { way: "own" })).json();
-    assert.deepEqual([done.compaction.detail?.before, done.compaction.detail?.after], [180_000, 175_000], JSON.stringify(done).slice(0, 300));
+    const d = done.compaction.detail || {};
+    assert.deepEqual([d.before, d.agentAfter, d.exact], [180_000, 175_000, false], JSON.stringify(done).slice(0, 300));
+    // About what it holds after, its own prompt and tools beside its figure: the spent check reads that (the lead's X14b).
+    const held = Number(d.after).toLocaleString();
+    assert.ok(done.note.endsWith(`; it still holds about ${held} tokens, past the 170,000-token compaction line, so your next message starts a fresh agent session from Filament's copy`), done.note);
     // The page's: what the agent holds is weighed no more, its next turn starting afresh from Filament's copy.
     const preview = await json(`${at(id)}/compose?dry=1&compaction=1`);
     assert.deepEqual([preview.current.compactedSince, preview.current.agentHeld, preview.compaction.agent.weighed, preview.compaction.agent.over], [true, null, false, false]);
     const again = await compact(id, { way: "own" });
-    assert.deepEqual([again.status, (await again.json()).error], [409, "nothing to compact: the agent compacted its own context after turn 2, and no turn has finished since; it still holds 175,000 tokens, past the 170,000-token compaction line, so your next message starts a fresh agent session from Filament's copy"]);
+    assert.deepEqual([again.status, (await again.json()).error], [409, `nothing to compact: the agent compacted its own context after turn 2, and no turn has finished since; it still holds about ${held} tokens, past the 170,000-token compaction line, so your next message starts a fresh agent session from Filament's copy`]);
     const [spent] = calls("ownkeeps").filter((c) => c.method === "session/new" && !known.has(c.sessionId)).map((c) => c.sessionId);
     const fork = calls("ownkeeps").find((c) => c.method === "session/fork" && !known.has(c.sessionId))?.sessionId;
-    const { rec } = await say(id, "three");
+    const { rec } = await say(id, "three ~first 40 1000 0");
     const fresh = calls("ownkeeps").filter((c) => c.method === "session/new" && !known.has(c.sessionId) && c.sessionId !== spent).map((c) => c.sessionId);
     assert.equal(fresh.length, 1, "one fresh session");
+    // (fails before: no — a guard the mutation pass asked for: the fresh session's first request counts nothing of what
+    // the one let go held after its compaction)
+    assert.deepEqual(rows(id).filter((/** @type {any} */ r) => r.method === "own").map((/** @type {any} */ r) => [r.detail.after, r.detail.exact]), [[Number(d.after), false]]);
     assert.equal(prompts("ownkeeps").at(-1)?.sessionId, fresh[0]);
     // Filament's copy, which starts from the summary the agent handed over.
     const seed = String(prompts("ownkeeps").at(-1)?.text);
     assert.ok(seed.startsWith(`${COMPACTED_WORDS}:\n\n### User\n[ownkeeps compacted its own context: its summary below stands for turns 1–2.`) && seed.includes("\nKept: "), seed.slice(0, 400));
-    assert.ok(seed.endsWith("\n---\nLatest user message:\n\nthree"), seed.slice(-200));
-    assert.deepEqual(composed(rec), ["compose: agent: ownkeeps compacted its own context and still holds 175,000 tokens, past the 170,000-token compaction line, so this turn starts a fresh agent session from Filament's copy of the chat, earlier turns carried as Words (context.carry)"], (rec.changes || []).join("\n"));
+    assert.ok(seed.endsWith("\n---\nLatest user message:\n\nthree ~first 40 1000 0"), seed.slice(-200));
+    assert.deepEqual(composed(rec), [`compose: agent: ownkeeps compacted its own context and still holds about ${held} tokens, past the 170,000-token compaction line, so this turn starts a fresh agent session from Filament's copy of the chat, earlier turns carried as Words (context.carry)`], (rec.changes || []).join("\n"));
     await until(() => calls("ownkeeps").some((c) => c.method === "session/close" && c.sessionId === spent), "the spent session let go");
     await until(() => calls("ownkeeps").some((c) => c.method === "session/delete" && c.sessionId === fork), "and the fork kept from before its compaction");
     // The fresh session is the chat's from then: what it holds is weighed again.
@@ -907,9 +1082,10 @@ describe("through the app", () => {
     await say(id, "one ~holds 1000");
     await say(id, "two ~holds 180000");
     const { rec } = await say(id, "three");
+    const held = Number(rows(id)[0].detail.after).toLocaleString();
     assert.deepEqual(composed(rec), [
-      "compose: compaction: turns 1–2 compacted at the compaction line by the agent itself (ownkeeps/fake-a), in its own session — 180,000 → 175,000 tokens; Filament's copy of the chat starts from its summary",
-      "compose: agent: the agent's context holds 180,000 of its 200,000-token window, past the 170,000-token compaction line — the agent's own compaction (context.compaction.agent: own); its own compaction left it holding 175,000 tokens, past the line still, so that session is let go and this turn starts a fresh agent session from Filament's copy",
+      `compose: compaction: turns 1–2 compacted at the compaction line by the agent itself (ownkeeps/fake-a), in its own session — 180,000 → about ${held} tokens; Filament's copy of the chat starts from its summary`,
+      `compose: agent: the agent's context holds 180,000 of its 200,000-token window, past the 170,000-token compaction line — the agent's own compaction (context.compaction.agent: own); its own compaction left it holding about ${held} tokens, past the line still, so that session is let go and this turn starts a fresh agent session from Filament's copy`,
     ], (rec.changes || []).join("\n"));
     const made = calls("ownkeeps").filter((c) => c.method === "session/new" && !known.has(c.sessionId)).map((c) => c.sessionId);
     assert.equal(made.length, 2, "the session it compacted, then a fresh one");
@@ -930,8 +1106,9 @@ describe("through the app", () => {
     const { rec } = await say(id, "three");
     const said = composed(rec);
     assert.equal(said.length, 2, said.join("\n"));
-    assert.equal(said[0], "compose: compaction: turns 1–2 compacted at the compaction line by the agent itself (ownbare/fake-a), in its own session — 180,000 → 175,000 tokens; it handed no summary over: Filament's copy starts after turn 2 all the same, the turns before it in the archive");
-    assert.equal(said[1], "compose: agent: the agent's context holds 180,000 of its 200,000-token window, past the 40,000-token compaction line — the agent's own compaction (context.compaction.agent: own); its own compaction left it holding 175,000 tokens, past the line still, so that session is let go and this turn starts a fresh agent session from Filament's copy");
+    const held = Number(rows(id)[0].detail.after).toLocaleString();
+    assert.equal(said[0], `compose: compaction: turns 1–2 compacted at the compaction line by the agent itself (ownbare/fake-a), in its own session — 180,000 → about ${held} tokens; it handed no summary over: Filament's copy starts after turn 2 all the same, the turns before it in the archive`);
+    assert.equal(said[1], `compose: agent: the agent's context holds 180,000 of its 200,000-token window, past the 40,000-token compaction line — the agent's own compaction (context.compaction.agent: own); its own compaction left it holding about ${held} tokens, past the line still, so that session is let go and this turn starts a fresh agent session from Filament's copy`);
     assert.deepEqual(rows(id).map((/** @type {any} */ c) => [c.method, c.detail.pointer]), [["own", true]]);
     const made = calls("ownbare").filter((c) => c.method === "session/new" && !known.has(c.sessionId)).map((c) => c.sessionId);
     assert.equal(made.length, 2, "the session it compacted, then a fresh one");
@@ -1039,10 +1216,11 @@ describe("through the app", () => {
     await say(id, "one");
     await say(id, "two");
     const { text } = await say(id, "/compact the plan");
-    assert.equal(text, "✓ own compacted its context\n**Compacted.** own compacted its own context (turns 1–2) — 120.0k → 18.0k tokens, in 31.0s. Until your next message, Undo on its row in the conversation brings back the session from before it.", "its mark as the agent said it, then the answer");
+    // What it holds after is about its figure until its next request counts it (the lead's X14b).
+    assert.match(text, /^✓ own compacted its context\n\*\*Compacted\.\*\* own compacted its own context \(turns 1–2\) — 120\.0k → about [\d.]+k tokens, in 31\.0s\. Until your next message, Undo on its row in the conversation brings back the session from before it\.$/, "its mark as the agent said it, then the answer");
     assert.equal(compacted("own").at(-1)?.told, "the plan");
     const [row] = rows(id);
-    assert.deepEqual([row.method, row.kind, row.detail.forked], ["own", "manual", true]);
+    assert.deepEqual([row.method, row.kind, row.detail.forked, row.detail.agentAfter, row.detail.exact], ["own", "manual", true, 18_000, false]);
     const undone = await json(`${at(id)}/compactions/${row.id}/undo`, { method: "POST", body: {} });
     assert.equal(undone.undone?.id, row.id, "its own turn is no message past it");
 
@@ -1074,9 +1252,9 @@ describe("through the app", () => {
     await say(id, "one");
     await say(id, "two");
     const { text } = await say(id, "/compact the plan");
-    assert.match(text, /^✓ Codex compacted its context\n\*\*Compacted\.\*\* Codex compacted its own context \(turns 1–2\) — 912 → 18\.0k tokens, in [\d.]+s\. Until your next message, Undo on its row in the conversation brings back the session from before it\. Codex takes no instructions for its compaction: what you asked it to keep was not passed on\.$/, text);
+    assert.match(text, /^✓ Codex compacted its context\n\*\*Compacted\.\*\* Codex compacted its own context \(turns 1–2\) — 912 → about [\d.]+k tokens, in [\d.]+s\. Until your next message, Undo on its row in the conversation brings back the session from before it\. Codex takes no instructions for its compaction: what you asked it to keep was not passed on\.$/, text);
     const [row] = rows(id);
-    assert.deepEqual([row.method, row.detail.before, row.detail.after, row.detail.forked, row.detail.untold], ["own", 912, 18_000, true, true]);
+    assert.deepEqual([row.method, row.detail.before, row.detail.agentAfter, row.detail.forked, row.detail.untold], ["own", 912, 18_000, true, true]);
   });
 
   // (fails before: yes — the owner's of 12-14: Codex's own count of the thread as its compaction ended was never read)
@@ -1088,7 +1266,11 @@ describe("through the app", () => {
     assert.equal(done.status, 200, await done.clone().text());
     const after = await json(`${at(id)}/compose?dry=1&compaction=1`);
     const a = after.compaction.agent;
-    assert.deepEqual([after.current.agentHeld, a.weighed, a.held, a.unsaid, a.over], [{ held: 18_000, window: a.window }, true, 18_000, false, false]);
+    // About Codex's own figure, until its next request counts it (the lead's X14b): a figure that may hold some of its
+    // prompt already has nothing guessed beside it.
+    const [{ detail: d }] = rows(id);
+    assert.deepEqual([d.agentAfter, d.exact, d.after], [18_000, false, 18_000]);
+    assert.deepEqual([after.current.agentHeld, a.weighed, a.held, a.estimated, a.unsaid, a.over], [{ held: d.after, window: a.window, estimated: true }, true, d.after, true, false, false]);
   });
 
   // (fails before: yes — a Codex that names no figure after its compaction was taken to hold 0 tokens: the meter

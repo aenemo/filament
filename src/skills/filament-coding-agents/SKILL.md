@@ -222,6 +222,8 @@ Its request's pill in the console's Traffic names the kind:
 - **Its context filled up** or compaction left the session too large. Next turn, Filament opens a fresh
   session from its copy, which starts at the agent's newest compaction, summary handed over or not, making
   room first if needed. Check the turn record; `/new` starts fresh by hand.
+- **After its own compaction** the ring reads ≈ (*about N*): Filament adds its prompt and tools to the
+  agent's figure until its next request counts it.
 - **It works in the home folder**: no project folder reached it; start the chat in a folder.
 - **A new model is missing**: **Refresh** on its card; for Antigravity **Update** first.
 

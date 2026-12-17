@@ -3,7 +3,8 @@
 // Filament no summary, the copy of the chat starts there all the same, and this line stands in the summary's place —
 // which turns are not in the copy, and whose they are. The session's composer writes it (app/sessions/compaction.js)
 // and so does an import of the agent's own files (services/memory/import/codex.js): one line for both, and one key
-// that tells one of the agent's own compactions from another (`ownCompactionKey`).
+// that tells one of the agent's own compactions from another (`ownCompactionKey`), by the agent's own id where a row
+// keeps it.
 
 /** A span of turns in words. @param {number} from @param {number} to */
 const spanOf = (from, to) => (from === to ? `turn ${from}` : `turns ${from}–${to}`);
@@ -45,11 +46,15 @@ export const pointerLeadOf = (text) => {
  * What tells a coding agent's own compaction (a row of `method: "own"`) from the chat's others, however often the agent's
  * files are read (the lead's X12 A M9): where it fell — the turns it stands for, the turn it was made in (`detail.during`)
  * and the call it cut after — and the summary it handed over, where it handed one. A pointer's words are Filament's
- * (`pointerLine`), so a row kept of it with none, or with older ones, is the same compaction. Null for any other row.
+ * (`pointerLine`), so a row kept of it with none, or with older ones, is the same compaction. A row that keeps the
+ * agent's own id for it (`detail.compactionId`, as a live turn or `/compact` heard it) is told by that id and the agent
+ * that named it alone (the lead's X14a). An import keeps no id, so its rows are told by where they fell. Null for any
+ * other row.
  * @param {{ method?: string | null, to_turn?: any, summary_hash?: string | null, detail?: any } | null | undefined} c
  */
 export const ownCompactionKey = (c) => {
   if (c?.method !== "own") return null;
+  if (c.detail?.compactionId) return JSON.stringify(["id", c.detail.upstream ?? null, String(c.detail.compactionId)]);
   const during = Number.isInteger(c.detail?.during) && c.detail.during > 0 ? c.detail.during : null;
   return JSON.stringify([Number(c.to_turn) || 0, during, c.detail?.cutAfter ?? null, c.detail?.pointer === true ? null : (c.summary_hash ?? null)]);
 };

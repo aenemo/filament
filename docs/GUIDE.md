@@ -9418,6 +9418,11 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   starts a background summary. The context ring follows the live agent. Codex chats from before this release are
   moved to Codex's newest such compaction once, at their first read, where the records show its thread still holds
   the chat and both settings are on.
+- **What it holds after.** One compaction is one row, heard once or twice: where the agent names it, by its own id. The
+  row, the ring and the line say *about* the agent's own figure after it (≈) — Claude Code's leaves out its prompt and
+  tools, so what they took last time is added — until the first request of that session's next turn counts it
+  exactly. A fall in what an agent holds is taken as a compaction only where the agent does not say its own (Claude
+  Code does).
 - **Starting again.** A session that can resume gets the work it missed. A fresh session reads the saved history
   in the chosen form. If it needs more room, your compaction and handoff settings apply. A summary starts
   from the previous summary and the turns since. You can still use **Compact now** yourself.

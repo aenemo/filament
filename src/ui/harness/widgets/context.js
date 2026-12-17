@@ -281,16 +281,16 @@ export const factsHeld = (facts) => (Number(facts?.context?.held) > 0 ? Number(f
  * What the meter reads once a compaction was written since the session's newest model turn — Compact now, or
  * `/autofit` (an Undo takes it back): the server's measure of the next request, the compose preview's `current`, as
  * facts. Exact, not an estimate; no verdict until it is sent. Null when nothing was compacted since (LD-D6, F20). In a
- * coding agent's session (HarnessV3-ACP AC5-8): after its own compaction, what it said it holds, in its window — or,
- * where it named nothing after it, no figure (`unsaid`) until its next turn counts; after one of Filament's, the
- * composition its next turn starts a fresh agent session from — an estimate, the agent adding its own prompt and
- * tools.
+ * coding agent's session (HarnessV3-ACP AC5-8): after its own compaction, what its row says it holds, in its window —
+ * about that (`estimated`) until a request after it counted it (the lead's X14b) — or, where it named nothing after it,
+ * no figure (`unsaid`) until its next turn counts; after one of Filament's, the composition its next turn starts a
+ * fresh agent session from — an estimate, the agent adding its own prompt and tools.
  * @param {any} current  the compose preview's `current`
  */
 export function factsAfterCompaction(current) {
   if (!current?.compactedSince) return null;
   const own = current.agentHeld;
-  if (Number(own?.held) > 0) return { held: Number(own.held), context: { window: Number(own.window) || null, usable: null, verdict: null, source: "agent" }, afterCompaction: true };
+  if (Number(own?.held) > 0) return { held: Number(own.held), context: { window: Number(own.window) || null, usable: null, verdict: null, source: "agent", ...(own.estimated ? { estimated: true } : {}) }, afterCompaction: true };
   if (own) return { held: 0, context: { window: Number(own.window) || null, usable: null, verdict: null, source: "agent" }, afterCompaction: true, unsaid: true };
   if (!(Number(current.whole) > 0)) return null;
   const fresh = "agentHeld" in current || current.estimated;
@@ -305,7 +305,7 @@ export function factsAfterBoundary(row, view) {
   return factsAfterCompaction({
     compactedSince: true, window, usable: compactionLine(view, window, usable)?.tokens ?? usable, whole: held,
     estimated: row.detail?.exact === false,
-    ...(row.method === "own" ? { agentHeld: { held, window } } : {}),
+    ...(row.method === "own" ? { agentHeld: { held, window, ...(row.detail?.exact === false ? { estimated: true } : {}) } } : {}),
   });
 }
 
@@ -601,7 +601,9 @@ export function contextWidget(ctx, io = {}) {
     if (!l.rec && l.facts?.afterCompaction)
       return {
         note: l.facts.context?.source === "agent"
-          ? "What the agent said it holds after its compaction."
+          ? l.facts.context.estimated
+            ? "About what the agent holds after its compaction: its own figure and what its prompt and tools took last time. Its next request counts it."
+            : "What the agent holds after its compaction."
           : "An estimate after the compaction: the agent's next turn starts afresh from it, as Filament composes it — the agent adds its own prompt and tools.",
         how: "",
       };

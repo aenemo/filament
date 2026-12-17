@@ -86,8 +86,12 @@ export function unknownToolNames(e) {
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** The modes Cursor's SDK runs an agent in. */
 const SDK_MODES = ["agent", "plan"];
-/** Cursor's compactions so far in this process: each one's id (`summary-<n>`), never one an earlier prompt had. */
+/**
+ * Cursor's compactions so far in this process: each one's id (`summary-<run>-<n>`), never one an earlier prompt had,
+ * nor one of an earlier run of Filament's, which a chat's rows keep (core/pointer.js `ownCompactionKey`).
+ */
 let summaryIds = 0;
+const SUMMARY_RUN = randomBytes(4).toString("hex");
 /** @type {import("../../core/ports.js").SignInWay[]} */
 const CURSOR_WAYS = [
   { id: "cursor", name: "Cursor", description: "Sign in on Cursor's page; Filament keeps the API key Cursor makes for this account", kind: "browser" },
@@ -2043,14 +2047,14 @@ export class CursorSdkBridge extends TurnBridge {
       // `compactedAfter`; the hunt of c-compact, sa_014723a3).
       case "summary-started":
         if (ctx.parent) return;
-        ctx.summary = `summary-${++summaryIds}`;
+        ctx.summary = `summary-${SUMMARY_RUN}-${++summaryIds}`;
         onEvent({ type: "compaction", id: ctx.summary, state: "started" });
         return;
       // One whose summary failed (`failed`, the SDK's from 1.2.0) left the context as it was: nothing compacted. Its id
       // goes with its end: a next one whose start comes unsaid has its own.
       case "summary-completed": {
         if (ctx.parent) return;
-        const id = ctx.summary || `summary-${++summaryIds}`;
+        const id = ctx.summary || `summary-${SUMMARY_RUN}-${++summaryIds}`;
         ctx.summary = null;
         if (update.failed === true) {
           onEvent({ type: "compaction", id, state: "failed" });

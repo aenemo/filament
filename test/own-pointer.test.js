@@ -258,6 +258,9 @@ describe("A9: a mark written before the copy followed it", () => {
     assert.equal(no([...chat(), turn(5, "cx", { facts: { upstream: "cx", context: { own: 9000 } } })]), "turn 5 began a session new to the agent");
     assert.equal(no(chat(), { compactions: [{ id: 3, method: "summary", created_at: 250, detail: {} }] }), "Filament compacted the chat since turn 2 began");
     assert.equal(no(chat(), { compactions: [{ id: 3, method: "own", created_at: 350, detail: { during: 3, by: "Codex" } }] }), "Filament's copy of the chat moved since turn 2 began");
+    // (fails before: no — a guard for the lead's X14a) A compaction of the agent's that the chat keeps a row of since,
+    // asked between turns, is never adopted as a second.
+    assert.equal(no(chat(), { compactions: [{ id: 3, method: "own", created_at: 250, detail: { by: "Codex", upstream: "cx", compactionId: "cmp_9", after: 18_000, exact: false } }] }), "Filament compacted the chat since turn 2 began");
     // (reviewer sa_52479cae: an ACP agent's fall in what it held, or a session that held less than the chat, left the
     // same mark as Codex's said compaction)
     assert.equal(no(chat(), { sure: false }), "the mark in turn 2 may be of a fall in what the agent held, or of a session that held less than the chat: its records do not say which");
@@ -303,11 +306,14 @@ describe("through the app, on Codex", () => {
         cfg.upstreams = [
           { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: heard }, cwdDefault: projDir, permissions: "allow-all" } },
           { id: "cc", name: "Claude Code (agent via ACP)", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          // An agent that says none of its compactions, as Gemini CLI compressed its history.
+          { id: "qt", name: "Quiet (agent via ACP)", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
         ];
         cfg.routes = [
           { match: "cx/*", upstream: "cx", upstreamModel: "{1}", enabled: true },
           { match: "cc/*", upstream: "cc", upstreamModel: "{1}", enabled: true },
+          { match: "qt/*", upstream: "qt", upstreamModel: "{1}", enabled: true },
           { match: "m-1", upstream: "m", upstreamModel: "{model}", enabled: true },
         ];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
@@ -390,7 +396,11 @@ describe("through the app, on Codex", () => {
     assert.deepEqual(more, []);
     assert.deepEqual([row.method, row.kind, row.from_turn, row.to_turn], ["own", "plain", 1, 7]);
     // The row names the agent that wrote it, which goes on past it whatever its turn became (the lead's H1).
-    assert.deepEqual(row.detail, { during: 8, cutAfter: "cmd_c1", by: "Codex", upstream: "cx", exact: true, model: "gpt-6-astra", how: "agent-own", pointer: true });
+    const { compactionId, session, ...detail } = row.detail;
+    assert.deepEqual(detail, { during: 8, cutAfter: "cmd_c1", by: "Codex", upstream: "cx", exact: true, model: "gpt-6-astra", how: "agent-own", pointer: true });
+    // And Codex's own id for it (the lead's X14a): one compaction, one row.
+    assert.match(String(compactionId), /^cmp_1_/);
+    assert.ok(session, "the thread it compacted in");
     // The turn's mark names its cut: one that names none is from before the copy followed it, and is adopted (A9).
     const mark = /** @type {any} */ (shim.app.memory.archive).turnBodies(id).find((/** @type {any} */ t) => t.n === 8)?.meta.ownCompaction;
     assert.deepEqual(mark, { by: "Codex", left: "unsaid", cutAfter: "cmd_c1" });
@@ -620,13 +630,19 @@ describe("through the app, on Codex", () => {
 
   // (fails before: no — pinned for the lead's X12 A5: nothing is cut on a guess)
   test("A5: a compaction Filament only inferred from a fall in what the agent held writes nothing; the turn keeps that it was inferred", async () => {
-    const id = await open("cc/haiku");
+    const id = await open("qt/haiku");
     await say(id, "one");
     const two = await say(id, "~fell two");
-    assert.ok(two.notes.includes("acp: what Claude Code held fell during the turn, with no compaction it said: Filament's copy keeps the turns as they were"), two.notes.join("\n"));
+    assert.ok(two.notes.includes("acp: what Quiet held fell during the turn, with no compaction it said: Filament's copy keeps the turns as they were"), two.notes.join("\n"));
     assert.deepEqual(rows(id), []);
     const t = /** @type {any} */ (shim.app.memory.archive).turnBodies(id).at(-1);
     assert.deepEqual([t.meta.ownCompaction?.left, t.meta.ownCompaction?.inferred], ["unsaid", true]);
+    // (fails before: yes — the lead's X14a) Claude's adapter says each compaction of its own: a fall there is none.
+    const cc = await open("cc/haiku");
+    await say(cc, "one");
+    const fell = await say(cc, "~fell two");
+    assert.ok(!fell.notes.some((/** @type {string} */ n) => n.includes("fell")), fell.notes.join("\n"));
+    assert.equal(/** @type {any} */ (shim.app.memory.archive).turnBodies(cc).at(-1).meta.ownCompaction, undefined);
   });
 
   // (fails before: yes — the lead's X12 A11: a summary written over the copy's head stood for the head's turns too)

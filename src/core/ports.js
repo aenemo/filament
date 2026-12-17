@@ -191,8 +191,11 @@
  * its own conversation gives them, in order, where it says it kept any (Claude keeps its newest answer): the newest
  * turn's record places them (sessions/compactor.js `own`). `owes`: its session held less than the whole chat, so what
  * it compacted is not the chat's (adapters/agents/compactions.js `owes`): Filament's copy does not follow it.
+ * `compactionId`: the agent's own id for it, where it names one: one compaction is one row of the chat's. `bare`: its
+ * figure after counts its messages alone, its prompt and tools beside them (Claude's). `session`: the agent's session it
+ * compacted, whose next turn alone counts what it held after it.
  * @typedef {{ tokensBefore: number, tokensAfter: number, ms: number, usage: AgentSummary["usage"], forked: boolean, instructed: boolean, summary?: string,
- *   kept?: string[], owes?: boolean }} AgentOwnCompaction
+ *   kept?: string[], owes?: boolean, compactionId?: string, bare?: boolean, session?: string }} AgentOwnCompaction
  */
 /**
  * Where a coding agent's call to Filament's own tools stands (HarnessV3-ACP AC4-2, AC4-5): the agent's folder and

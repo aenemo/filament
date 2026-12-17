@@ -1099,7 +1099,7 @@ async function play(threadId, turnId, text) {
   }
   if (script === "fail" || script === "fail-unsaid" || script === "fail-spent" || script === "fail-calls" || script === "fail-tool" || script === "fail-open" || script === "fail-edit" || script === "fail-read" || script === "fail-effect" || script === "fail-ps" || script === "fail-bash" || script === "fail-compact") {
     if (script === "fail-compact") {
-      whole(threadId, turnId, { type: "contextCompaction", id: "cmp_f" });
+      whole(threadId, turnId, { type: "contextCompaction", id: `cmp_f_${randomUUID().slice(0, 8)}` });
       notify("thread/compacted", { threadId, turnId });
     }
     if (["fail-read", "fail-effect", "fail-ps", "fail-bash"].includes(script)) {
@@ -1154,7 +1154,7 @@ async function play(threadId, turnId, text) {
     // after a command of its own (`cmd_s1`).
     if (/~compactfirst\b/.test(text)) {
       if (/~aftercall\b/.test(text)) await echoed(threadId, turnId, "cmd_s1", "before");
-      whole(threadId, turnId, { type: "contextCompaction", id: "cmp_s" });
+      whole(threadId, turnId, { type: "contextCompaction", id: `cmp_s_${randomUUID().slice(0, 8)}` });
       notify("thread/compacted", { threadId, turnId });
     }
     await say(threadId, turnId, "Working on it…");
@@ -1307,7 +1307,8 @@ async function play(threadId, turnId, text) {
     for (const [k, id] of (/~twice\b/.test(text) ? ["cmp_1", "cmp_2"] : ["cmp_1"]).entries()) {
       if (calls) await echoed(threadId, turnId, `cmd_c${k + 1}`, `before ${k + 1}`);
       await hook(threadId, turnId, "PreCompact", { trigger: "auto" });
-      whole(threadId, turnId, { type: "contextCompaction", id });
+      // Each named anew, as Codex names its items.
+      whole(threadId, turnId, { type: "contextCompaction", id: `${id}_${randomUUID().slice(0, 8)}` });
       notify("thread/compacted", { threadId, turnId });
     }
     if (calls) await echoed(threadId, turnId, "cmd_after", "after");

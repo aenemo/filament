@@ -280,7 +280,9 @@ function costSoFar(s, usd) {
 // whatever the client declared); FAKE_ACP_COMPACT_FORM=0.76: 0.76's call, marked `_meta.contextCompaction`. Then the
 // usage it refreshes. `{ kept }`: the uuids of the messages it kept whole outside its summary, which its boundary
 // names (`preserved_messages`), as Claude Code 2.1.300's does.
-const compacting = (sessionId, id, raw, manual) => {
+const compacting = (sessionId, name, raw, manual) => {
+  // Each compaction named anew, as Claude's adapter names one by its SDK message's uuid.
+  const id = `${name}-${Math.random().toString(36).slice(2, 8)}`;
   const asked = process.env.FAKE_ACP_COMPACT_FORM;
   const declared = !!clientCaps.session?.compaction && typeof clientCaps.session.compaction === "object";
   const form = asked === "0.76" ? "0.76" : asked === "tool" || !declared ? "tool" : "update";
@@ -3836,6 +3838,16 @@ async function handle(m) {
       notify(sessionId, { sessionUpdate: "usage_update", used: 60000, size: 200000 });
       notify(sessionId, { sessionUpdate: "usage_update", used: 10000, size: 200000 });
       return reply({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 20, cachedReadTokens: 9990, cachedWriteTokens: 0, totalTokens: 10020 } });
+    }
+    // `~first <input> <read> <write>` (FAKE_ACP_CLAUDE): the turn's model call counted as Claude's SDK message carries it —
+    // its prompt's input, what it read from cache and what it wrote —, then the context as its adapter counts it. Read
+    // before `~holds`, which a fresh session's seed may carry from an earlier turn.
+    const first = /~first (\d+) (\d+) (\d+)/i.exec(text);
+    if (claude && first) {
+      const [input, read, wrote] = first.slice(1).map(Number);
+      raw({ type: "assistant", parent_tool_use_id: null, message: { id: `msg_first${s.prompts.length}`, model: answersOn(s), role: "assistant", content: [{ type: "text", text: "counted" }], usage: { input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: wrote, output_tokens: 5 } } });
+      notify(sessionId, { sessionUpdate: "usage_update", used: input + read + wrote + 5, size: 200000 });
+      return reply({ stopReason: "end_turn", usage: { inputTokens: input, outputTokens: 5, cachedReadTokens: read, cachedWriteTokens: wrote, totalTokens: input + read + wrote + 5 } });
     }
     // `~holds <n>`: the context holds n tokens of its 200,000-token window as the turn ends, as Claude's adapter counts
     // it (`usage_update`): an agent's line and the resume question (AC5-3).

@@ -393,7 +393,8 @@ describe("the row the turn's end writes, with no model call", () => {
     assert.deepEqual(followOwnCompaction({ archive: a, chainId: "c1", turnId: 77, by: "Claude Code", model: "haiku", compacted }), { id: 41 });
     assert.deepEqual(a.added, [{
       chainId: "c1", fromTurn: 2, toTurn: 8, summaryText: "Kept: the plan.", kind: "plain", window: "harness", method: "own",
-      detail: { during: 9, cutAfter: "r1", by: "Claude Code", before: 180_000, after: 31_000, exact: true, model: "haiku", how: "agent-own", ms: 42_000 },
+      // About the agent's own figure, no request after it in its turn and nothing measured beside it (the lead's X14b).
+      detail: { during: 9, cutAfter: "r1", by: "Claude Code", before: 180_000, after: 31_000, agentAfter: 31_000, exact: false, model: "haiku", how: "agent-own", ms: 42_000 },
       attached: null,
     }]);
   });
@@ -480,14 +481,14 @@ describe("what the run keeps of the agent's own compactions", () => {
     run.take(result("t2", "B"));
     run.take(assistant("m3", [{ type: "text", text: "Done." }]));
     const { compacted, left, final } = run.archive();
-    assert.deepEqual(compacted, { summary: long, cutAfter: "t1", manual: false, before: 180_000, after: 31_000, ms: 42_000 });
+    assert.deepEqual(compacted, { summary: long, cutAfter: "t1", manual: false, before: 180_000, after: 31_000, ms: 42_000, compactionId: "c1" });
     assert.deepEqual([left, final], [null, [{ type: "text", text: "Done." }]]);
   });
 
   test("before any call: no call to cut after; two in one turn: the newest; one that failed: none", async () => {
     const early = make({ rawMessages: true });
     early.take({ type: "compaction", id: "c1", state: "completed", summary: "S1", manual: true });
-    assert.deepEqual(early.archive().compacted, { summary: "S1", cutAfter: null, manual: true, before: 0, after: 0, ms: 0 });
+    assert.deepEqual(early.archive().compacted, { summary: "S1", cutAfter: null, manual: true, before: 0, after: 0, ms: 0, compactionId: "c1" });
     const twice = make({ rawMessages: true });
     twice.take(assistant("m1", [{ type: "tool_use", id: "t1", name: "Read", input: {} }]));
     twice.take(result("t1", "A"));
@@ -812,9 +813,12 @@ describe("through the app", () => {
     const [row, ...more] = rows(id);
     assert.deepEqual(more, []);
     assert.deepEqual([row.method, row.kind, row.window, row.from_turn, row.to_turn], ["own", "plain", "harness", 1, 1]);
-    const { attached, ...detail } = row.detail;
-    // The row names the agent that wrote it, which goes on past it whatever its turn became (the lead's H1).
-    assert.deepEqual(detail, { during: 2, cutAfter: "mc_r1", by: "Claude Code", upstream: "cc", before: 180_000, after: 31_000, exact: true, model: "haiku", how: "agent-own", ms: 42_000 });
+    const { attached, compactionId, session: inSession, ...detail } = row.detail;
+    // The row names the agent that wrote it, which goes on past it whatever its turn became (the lead's H1), and its own
+    // id for it; what its session holds after it, about its own figure, no request after it in the turn (the lead's X14a+b).
+    assert.deepEqual(detail, { during: 2, cutAfter: "mc_r1", by: "Claude Code", upstream: "cc", before: 180_000, after: 31_000, agentAfter: 31_000, exact: false, model: "haiku", how: "agent-own", ms: 42_000 });
+    assert.match(String(compactionId), /^u_mc-/);
+    assert.match(String(inSession), /^sess_/, "the session it compacted in");
     // (fails before: yes — the review of cb2d2d1f0) The readme the turn read before it compacted comes back with the summary.
     assert.deepEqual([attached?.shown, attached?.named, attached?.plan], [1, 0, false], JSON.stringify(attached));
     // The copy under Words, the default: the summary, then turn 2 from the compaction on, its one call since counted.

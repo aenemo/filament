@@ -41,8 +41,9 @@ function saidBy(t) {
  * the last count of a turn a restart cut off or that failed after it, where one was kept (HarnessV4_Tasks A2, B1; a
  * turn that ended without its reply and with no count says nothing, the filament-agent plan's 2b-C D8) —
  * when that turn ran on this agent and no compaction of Filament's came since, which starts the next turn on a fresh
- * agent session (HarnessV3-ACP AC5-1). After the agent's own compaction since (AC5-5), what it said it holds after it,
- * from then — 0, `unsaid`, where it did not say; one it made in the middle of that turn is in the turn's own count,
+ * agent session (HarnessV3-ACP AC5-1). After the agent's own compaction since (AC5-5), what its row says it holds after
+ * it, from then — about that (`estimated`) until a request after it counted it (`ownAfter`); 0, `unsaid`, where it said
+ * nothing after it; one it made in the middle of that turn is in the turn's own count,
  * which stands, and a summary Filament wrote for its copy alone changed nothing the agent holds (`ofCopyAlone`). Null
  * where there is nothing to judge: another engine answered last,
  * the agent counted nothing, or the next turn starts fresh. The window is the one the agent named, else `window`
@@ -70,7 +71,30 @@ function heldOf({ turns, compactions, upstream, window }) {
   const own = since.at(-1);
   if (!own) return { at, own: null };
   const after = Number(own.detail?.after) || 0;
-  return { at: { ...at, held: after, estimated: false, endedAt: Number(own.created_at) || 0, ...(after ? {} : { unsaid: true }) }, own };
+  return { at: { ...at, held: after, estimated: own.detail?.exact === false, endedAt: Number(own.created_at) || 0, ...(after ? {} : { unsaid: true }) }, own };
+}
+
+/**
+ * What an agent's session holds after its own compaction, until a request after it counts it (the lead's X14b). The
+ * agent's own figure (`said`) may leave out what its session holds beside the conversation — Claude Code's counts
+ * neither its system prompt and tools nor what it attached again (29,743 said, 141,981 at the next request) — so it is
+ * said as about that figure plus what its session held beside it after its newest own compaction in the chat that a
+ * request counted (`agentAfter` there). Where none did and its figure counts its messages alone (`bare`, Claude's), its
+ * own share as its sessions' starts measured it (`share`), else what the first request after its newest own compaction
+ * read from its cache (`firstRead`); another agent's figure may hold some of its prompt already (Codex's), so nothing
+ * is added to it until a request counts it. Null where it said no figure.
+ * @param {{ rows: readonly any[], upstream: string | null, said: number, share?: number | null, bare?: boolean }} o  `rows`:
+ *   the chat's compactions in force, oldest first
+ * @returns {{ after: number, agentAfter: number } | null}
+ */
+export function ownAfter({ rows, upstream, said, share = null, bare = false }) {
+  if (!(said > 0)) return null;
+  const mine = rows.filter((c) => c.method === "own" && c.detail?.upstream === upstream);
+  const counted = mine.findLast((c) => c.detail?.exact === true && Number(c.detail.agentAfter) > 0 && Number(c.detail.after) > 0);
+  const read = mine.findLast((c) => Number(c.detail?.firstRead) > 0);
+  const guessed = !bare ? 0 : Number(share) > 0 ? Number(share) : read ? Number(read.detail.firstRead) : 0;
+  const beside = counted ? Math.max(0, Number(counted.detail.after) - Number(counted.detail.agentAfter)) : guessed;
+  return { after: said + beside, agentAfter: said };
 }
 
 /**
@@ -94,7 +118,8 @@ function heldOf({ turns, compactions, upstream, window }) {
  * @param {{ turns: readonly any[], tried?: readonly any[], compactions: readonly any[], upstream: string, window: number | null, compaction: any }} o
  *   `turns`: those the model reads (`modelTurnsOf`); `tried`: the chat's every turn, as the archive keeps them;
  *   `compaction`: the document's `context.compaction` section
- * @returns {{ why: "own", held: number, usable: number, tried: boolean } | { why: "full", turn: number, tried: boolean } | null}
+ * @returns {{ why: "own", held: number, usable: number, tried: boolean, estimated?: boolean } | { why: "full", turn: number, tried: boolean } | null}
+ *   `estimated`: what it holds is about that, until a request after its compaction counts it (`ownAfter`)
  */
 export function agentSpent({ turns, tried = turns, compactions, upstream, window, compaction }) {
   // Never another agent's own turn reporting back (AC3-9), a command Filament answered, or a rewound turn.
@@ -118,7 +143,7 @@ export function agentSpent({ turns, tried = turns, compactions, upstream, window
   if (last < 0) return null;
   const held = heldOf({ turns: read.slice(0, last + 1), compactions: rowsAfter(read[last]), upstream, window });
   const line = held?.own && !held.at.unsaid ? agentLine(held.at, compaction) : null;
-  return held && line?.over ? { why: "own", held: held.at.held, usable: line.usable, tried: triedSince(Number(held.own.created_at) || 0) } : null;
+  return held && line?.over ? { why: "own", held: held.at.held, usable: line.usable, tried: triedSince(Number(held.own.created_at) || 0), ...(held.at.estimated ? { estimated: true } : {}) } : null;
 }
 
 /** The agent a turn ran on, as its record says, or its run log for one a restart cut off; null where neither does. @param {any} t */

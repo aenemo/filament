@@ -8,7 +8,8 @@
 // compaction.js). Where it hands none over, the copy starts at its cut all the same, with a pointer in the summary's
 // place (the lead's X12 A). The archive keeps every turn whole, for the page, the search and memory.
 import { placeKeptIn } from "../../core/kept-marks.js";
-import { sessionSince } from "./agent-line.js";
+import { ownCompactionKey } from "../../core/pointer.js";
+import { ownAfter, sessionSince } from "./agent-line.js";
 import { activeCompactions, compactionHead, headFrom, pointerLine } from "./compaction.js";
 
 /**
@@ -30,17 +31,24 @@ import { activeCompactions, compactionHead, headFrom, pointerLine } from "./comp
  * stays whole (`afterOwnCompaction`).
  * `upstream`: the agent that compacted, as a turn's facts name it, kept on the row (`detail.upstream`): its session holds
  * all the row stands for, whatever became of the turn it compacted in (the lead's H1; compaction.js `compactionBases`).
- * @param {{ archive: any, chainId: string, turnId: number, by: string, upstream?: string | null, model?: string | null, pointer?: boolean,
- *   compacted: { summary: string, cutAfter: string | null, earlier?: readonly string[], manual?: boolean, before?: number, after?: number, ms?: number },
+ * `compacted.compactionId`: the agent's own id for it, kept on the row: a compaction the chat keeps a row of by that id
+ * already is not written again (the lead's X14a; core/pointer.js `ownCompactionKey`) — null then. `share`: the agent's own
+ * share of its context, for what its session held after it where no request in the turn counted that (`ownAfter`, where
+ * its figure is `bare`). `session`: the agent's session it compacted, kept on the row: its next turn alone counts what
+ * it held after it (`ownCounted`).
+ * @param {{ archive: any, chainId: string, turnId: number, by: string, upstream?: string | null, model?: string | null, pointer?: boolean, share?: number | null, session?: string | null,
+ *   compacted: { summary: string, cutAfter: string | null, earlier?: readonly string[], manual?: boolean, before?: number, after?: number, ms?: number, compactionId?: string, bare?: boolean, next?: { held: number, read: number } },
  *   blockAfter?: ((toTurn: number, cut: { during: number, cutAfter: string | null, by: string, pointer?: boolean }) => { text: string, files: readonly { shown: boolean }[], plan: boolean, graph?: boolean, tokens: number } | null) | null }} o
  * @returns {{ id: number, kept?: number } | null}
  */
-export function followOwnCompaction({ archive, chainId, turnId, by, upstream = null, model = null, pointer = false, compacted, blockAfter = null }) {
+export function followOwnCompaction({ archive, chainId, turnId, by, upstream = null, model = null, pointer = false, share = null, session = null, compacted, blockAfter = null }) {
   const text = String(compacted?.summary || "").trim();
   const turn = text || pointer ? archive?.getTurn?.(turnId) : null;
-  const row = ownCompactionRow({ archive, chainId, during: Number(turn?.n) || 0, by, upstream, model, pointer, compacted, blockAfter });
+  const row = ownCompactionRow({ archive, chainId, during: Number(turn?.n) || 0, by, upstream, model, pointer, share, session, compacted, blockAfter });
   if (!row) return null;
   const { kept, ...fields } = row;
+  const key = fields.detail.compactionId ? ownCompactionKey({ method: "own", detail: fields.detail }) : null;
+  if (key && archive.getCompactions(chainId).some((/** @type {any} */ c) => ownCompactionKey(c) === key)) return null;
   const { id } = archive.addCompaction(chainId, fields);
   return { id, ...(kept ? { kept } : {}) };
 }
@@ -50,10 +58,13 @@ export function followOwnCompaction({ archive, chainId, turnId, by, upstream = n
  * archive's row would be written, written nowhere: what a change of the chat's model made while that turn runs weighs
  * the copy at (sessions/service.js `switchWeights`), as the turn's end will write it. `kept`: the turn the agent kept
  * whole from, where it kept one. Null where there is neither a summary nor a pointer (`pointer`), or no such turn.
- * @param {{ archive: any, chainId: string, during: number, by: string, upstream?: string | null, model?: string | null, pointer?: boolean,
+ * What its session held after it (`detail.after`) is what the first request after it counted where one came in the turn
+ * (`compacted.next`), the agent's own figure kept beside it (`agentAfter`); else about that figure (`exact` false,
+ * `ownAfter`) until the next turn's first request counts it (`ownCounted`).
+ * @param {{ archive: any, chainId: string, during: number, by: string, upstream?: string | null, model?: string | null, pointer?: boolean, share?: number | null, session?: string | null,
  *   compacted: Parameters<typeof followOwnCompaction>[0]["compacted"], blockAfter?: Parameters<typeof followOwnCompaction>[0]["blockAfter"] }} o
  */
-export function ownCompactionRow({ archive, chainId, during, by, upstream = null, model = null, pointer = false, compacted, blockAfter = null }) {
+export function ownCompactionRow({ archive, chainId, during, by, upstream = null, model = null, pointer = false, share = null, session = null, compacted, blockAfter = null }) {
   const summary = String(compacted?.summary || "").trim();
   if ((!summary && !pointer) || !(during >= 1)) return null;
   // Where the copy started: the head it stood on, of the compactions in force (`activeCompactions`: a preview no window
@@ -77,10 +88,16 @@ export function ownCompactionRow({ archive, chainId, during, by, upstream = null
   const back = blockAfter ? blockAfter(cut.during - 1, { ...cut, by, ...(summary ? {} : { pointer: true }) }) : null;
   const from = head ? headFrom(head) : 1;
   const text = summary || pointerLine({ by, from, to: cut.during - 1, during: cut.during, cutKnown: cut.cutAfter != null });
+  const next = Number(compacted.next?.held) > 0 ? /** @type {{ held: number, read: number }} */ (compacted.next) : null;
+  const about = next ? null : ownAfter({ rows, upstream, said: after, share, bare: !!compacted.bare });
+  const figure = next
+    ? { after: next.held, ...(after ? { agentAfter: after } : {}), ...(next.read > 0 ? { firstRead: next.read } : {}), exact: true }
+    : about ? { ...about, exact: false } : { exact: true };
   const detail = {
-    during, cutAfter: compacted.cutAfter ?? null, by, ...(upstream ? { upstream: String(upstream) } : {}), ...(before ? { before } : {}), ...(after ? { after } : {}), exact: true, ...(model ? { model } : {}), how: "agent-own", ...(ms ? { ms } : {}),
+    during, cutAfter: compacted.cutAfter ?? null, by, ...(upstream ? { upstream: String(upstream) } : {}), ...(before ? { before } : {}), ...figure, ...(model ? { model } : {}), how: "agent-own", ...(ms ? { ms } : {}),
     ...(summary ? {} : { pointer: true }),
     ...(kept ? { kept: { turn: kept.turn, cutAfter: kept.cutAfter, ...(kept.placed ? {} : { placed: false }) } } : {}),
+    ...(compacted.compactionId ? { compactionId: String(compacted.compactionId) } : {}), ...(session ? { session: String(session) } : {}),
   };
   return {
     fromTurn: from,
@@ -139,4 +156,24 @@ export function adoptOwnMark({ archive, chainId, turns, compactions, sure, moved
   const mark = k.meta.ownCompaction;
   const row = followOwnCompaction({ archive, chainId, turnId: k.turnId, by: String(mark.by || "The agent"), upstream: since.upstream, model: k.meta?.facts?.model || null, pointer: true, compacted: { summary: "", cutAfter: null }, blockAfter });
   return row ? { turn, adopted: true, row: row.id } : { turn, adopted: false, why: `turn ${turn} is no longer in the archive` };
+}
+
+/**
+ * The first request after a coding agent's own compaction, counted (the lead's X14b): what its session held after it
+ * replaces the estimate its row says (`ownCompactionRow`, sessions/compactor.js `own`), so the meter, the line and the
+ * agent's next compaction read it. The row is the chat's newest compaction in force, made by this agent in the session
+ * turn `turn` ran in (`session`) and still an estimate, and no turn ran in between but a command's; `call` is that
+ * turn's first model call, before any compaction of the agent's in it (app/agent-run.js `firstCall`). A session another
+ * turn worked in since, or another session, holds what the row says nothing of. True where it was replaced.
+ * @param {{ archive: any, chainId: string, upstream: string, session: string | null, turn: number, call: { held: number, read: number } | null }} o
+ */
+export function ownCounted({ archive, chainId, upstream, session, turn, call }) {
+  if (!(Number(call?.held) > 0)) return false;
+  const row = activeCompactions(archive.getCompactions(chainId), archive.rewoundOf?.(chainId) || []).at(-1);
+  if (row?.method !== "own" || row.detail?.upstream !== upstream || row.detail?.exact !== false || row.detail?.session !== session) return false;
+  // The turn it compacted in, or the newest it stands for where it compacted between turns.
+  const base = Number(row.detail.during ?? row.to_turn);
+  if (!(turn > base) || archive.getTurns(chainId, { after: base, to: turn - 1 }).some((/** @type {any} */ t) => !t.meta?.command)) return false;
+  const { held, read } = /** @type {{ held: number, read: number }} */ (call);
+  return archive.mergeCompactionDetail(row.id, { after: held, ...(read > 0 ? { firstRead: read } : {}), exact: true });
 }

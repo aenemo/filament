@@ -2026,6 +2026,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       return await compactor.own({
         ...o,
         by: agentTitle(findUpstream(config.get(), ref.upstream) || { id: ref.upstream }),
+        upstream: ref.upstream,
+        share: ownShareOf(modelTurns(o.chain.id), ref.upstream, cwdOf(o.chain), placeOfName(config.get(), o.model)?.sent || o.model),
         blockAfter: (toTurn, cut) => blockAfterOwn(o.chain.id, toTurn, cut),
         onEvent: (ev) => {
           progress?.onAgent(ev);
@@ -4285,7 +4287,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         : refusedLast
           ? `${agentName} refused the chat's last turn`
         : spent?.why === "own"
-          ? `${agentName} compacted its own context and still holds ${spent.held.toLocaleString()} tokens, past the ${spent.usable.toLocaleString()}-token compaction line`
+          ? `${agentName} compacted its own context and still holds ${spent.estimated ? "about " : ""}${spent.held.toLocaleString()} tokens, past the ${spent.usable.toLocaleString()}-token compaction line`
         : spent
           ? `${agentName}'s context filled up in turn ${spent.turn}`
         : lost
@@ -4747,7 +4749,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           if (leftPast && leftPast !== compacted) c.report.notes.push(leftPast.note);
           c.report.notes.push(compacted.note);
           /** What the agent's own compaction left, where it left the session past the line. */
-          const left = leftPast ? `its own compaction left it holding ${Number(leftPast.after).toLocaleString()} tokens, past the line still, so that session is let go and this turn starts a fresh agent session from Filament's copy${leftPast !== compacted ? ", which was past the line too, so Filament made room on it first" : ""}` : "";
+          const left = leftPast ? `its own compaction left it holding ${leftPast.estimated ? "about " : ""}${Number(leftPast.after).toLocaleString()} tokens, past the line still, so that session is let go and this turn starts a fresh agent session from Filament's copy${leftPast !== compacted ? ", which was past the line too, so Filament made room on it first" : ""}` : "";
           if (updateFold) c.report.notes.push(`agent: what ${agentName} is given ahead changed (${print?.changes.join("; ")}), so going on with the turn a restart cut off, Filament folded the earlier turns as Instant fold does: this turn starts a fresh agent session from the fold, which reads it all anew`);
           else if (at && agentAt && room)
             c.report.notes.push(`agent: ${heldWords(at, agentAt.usable)} — ${agentFailed ? `${agentFailed}, so Filament made room on its copy instead` : room.way.why}; ${left || (compacted.method === "own" ? "this turn goes on in the session it compacted" : "this turn starts a fresh agent session from the compaction")}`);
@@ -8113,7 +8115,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (!completed.some((t) => t.n > (head ? Number(head.to_turn) : 0)))
       throw refusal(409, !head ? "nothing to compact: the session has no completed turns"
         : ownWriter(head) || isPointer(head)
-          ? `nothing to compact: the agent compacted its own context after turn ${head.to_turn}, and no turn has finished since${spent?.why === "own" ? `; it still holds ${spent.held.toLocaleString()} tokens, past the ${spent.usable.toLocaleString()}-token compaction line, so your next message starts a fresh agent session from Filament's copy` : ""}`
+          ? `nothing to compact: the agent compacted its own context after turn ${head.to_turn}, and no turn has finished since${spent?.why === "own" ? `; it still holds ${spent.estimated ? "about " : ""}${spent.held.toLocaleString()} tokens, past the ${spent.usable.toLocaleString()}-token compaction line, so your next message starts a fresh agent session from Filament's copy` : ""}`
           : `nothing to compact: every completed turn is already under the summary of turns ${head.from_turn}–${head.to_turn}`, head ? { covered: true } : {});
     // A session the agent lost to a move or a rewind holds nothing the chat goes on in: its next turn starts a fresh one,
     // the turns whole, and the composition is weighed so (the hunt of carry-move) — as at a turn's start (`none`).
@@ -8199,7 +8201,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // Its own compaction that left it past the line still: the next message starts a fresh agent session from Filament's
       // copy, said now, as the send will judge it (`agentSpent`).
       const left = made.method === "own" && agentUp ? agentSpent({ turns: completed, tried: all, compactions: compactionsOf(chain.id), upstream: agentUp, window, compaction: eff.context?.compaction }) : null;
-      const past = left?.why === "own" ? `; it still holds ${left.held.toLocaleString()} tokens, past the ${left.usable.toLocaleString()}-token compaction line, so your next message starts a fresh agent session from Filament's copy` : "";
+      const past = left?.why === "own" ? `; it still holds ${left.estimated ? "about " : ""}${left.held.toLocaleString()} tokens, past the ${left.usable.toLocaleString()}-token compaction line, so your next message starts a fresh agent session from Filament's copy` : "";
       const said = made.note + past;
       const note = agentFailed ? `${said} — ${agentFailed}, so Filament made room on its copy instead` : said;
       // A pointer (`isPointer`) has no summary to show, as on the transcript's row: its words are the row's own (labels.js).
@@ -9144,10 +9146,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // A fresh session after a move or a rewind carries the turns whole (the hunt of carry-move).
       ...await run(eff, seedOf(eff, settings, agentUp, lostBy(chain.meta, agentUp, all, completed) ? lostFormOf(settings, eff) : null), prompt),
       compactedSince,
-      // What an agent holds after a compaction since its newest turn (AC5-8): after its own, what it said it holds
-      // (null where it named nothing after it); after one of Filament's, null — its next turn starts a fresh agent
-      // session from the composition (`whole`).
-      ...(agentUp && compactedSince ? { agentHeld: at ? { held: at.unsaid ? null : at.held, window: at.window } : null } : {}),
+      // What an agent holds after a compaction since its newest turn (AC5-8): after its own, what its row says it holds,
+      // about that (`estimated`) until a request counts it (null where it named nothing after it); after one of
+      // Filament's, null — its next turn starts a fresh agent session from the composition (`whole`).
+      ...(agentUp && compactedSince ? { agentHeld: at ? { held: at.unsaid ? null : at.held, window: at.window, ...(at.estimated && !at.unsaid ? { estimated: true } : {}) } : null } : {}),
       // A try of it failed with its context full (`agentSpent`): the count it failed at is of a session the chat lets go.
       // One its own compaction left past the line reads as after one of Filament's (`agentHeld` null above).
       ...(spent?.why === "full" ? { freshStart: { why: "full" } } : {}),

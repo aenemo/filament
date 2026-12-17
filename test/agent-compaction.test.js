@@ -49,7 +49,8 @@ describe("the agent's own compaction, read (AC2-1)", () => {
     assert.deepEqual(events, [
       { type: "compaction", id: "u1", state: "started" },
       { type: "compaction", id: "u1", state: "completed" },
-      { type: "compaction", id: "u1", tokensBefore: 180000, tokensAfter: 31000, ms: 42000, manual: true },
+      // Claude's figure after counts its messages alone, its prompt and tools beside them (`bare`, the lead's X14b).
+      { type: "compaction", id: "u1", tokensBefore: 180000, tokensAfter: 31000, bare: true, ms: 42000, manual: true },
       { type: "compaction", id: "u2", state: "failed", error: "Not enough messages to compact." },
       { type: "compaction", id: "u3", state: "completed", subagent: "task_1" },
     ]);
@@ -109,7 +110,7 @@ describe("the agent's own compaction, read (AC2-1)", () => {
     assert.deepEqual(compactions(), [
       { type: "compaction", id: "c1", state: "started" },
       { type: "compaction", id: "c1", state: "completed", summary: "Kept: the reading so far." },
-      { type: "compaction", id: "c1", tokensBefore: 180000, tokensAfter: 31000, ms: 42000 },
+      { type: "compaction", id: "c1", tokensBefore: 180000, tokensAfter: 31000, bare: true, ms: 42000 },
       { type: "compaction", id: "c2", state: "started" },
       { type: "compaction", id: "c2", state: "completed", summary: "Kept: all of it." },
       { type: "compaction", id: "c3", state: "failed", error: "Not enough messages to compact." },
@@ -205,7 +206,7 @@ describe("the agent's own compaction, read (AC2-1)", () => {
     assert.deepEqual(compactions(), [
       { type: "compaction", id: "u1", state: "started" },
       { type: "compaction", id: "u1", state: "completed" },
-      { type: "compaction", id: "u1", tokensBefore: 120000, tokensAfter: 18000, ms: 31000, manual: true },
+      { type: "compaction", id: "u1", tokensBefore: 120000, tokensAfter: 18000, bare: true, ms: 31000, manual: true },
       { type: "compaction", id: "u2", state: "failed", error: "Not enough messages to compact." },
     ]);
     assert.deepEqual(out.tools, [], "no call the model made");

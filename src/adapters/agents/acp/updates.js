@@ -235,6 +235,12 @@ const figuresOf = (before, after, ms, trigger) => ({
   ...(Number(ms) > 0 ? { ms: Number(ms) } : {}),
   ...(trigger === "manual" ? { manual: true } : {}),
 });
+/**
+ * Claude's figures for its compaction: what it holds after (`post_tokens`) counts its messages alone, its prompt and
+ * tools beside them (`bare`, agent-line.js `ownAfter`).
+ * @param {any} before @param {any} after @param {any} ms @param {any} trigger
+ */
+const claudeFigures = (before, after, ms, trigger) => ({ ...figuresOf(before, after, ms, trigger), ...(Number(after) > 0 ? { bare: true } : {}) });
 
 /** How much more of its summary an agent writes before its growth is said again: about fifty tokens. */
 const WRITTEN_STEP = 200;
@@ -326,7 +332,7 @@ export function createCompactionReader() {
     const status = String(u.status || "");
     const state = status === "completed" || status === "failed" ? status : status ? "started" : "";
     return said(String(u.toolCallId || ""), state, {
-      ...figuresOf(facts.preTokens, facts.postTokens, facts.durationMs, facts.trigger),
+      ...claudeFigures(facts.preTokens, facts.postTokens, facts.durationMs, facts.trigger),
       ...(typeof facts.error === "string" && facts.error ? { error: facts.error } : {}),
     });
   };
@@ -337,7 +343,7 @@ export function createCompactionReader() {
     newest.bounded = true;
     const m = message.compact_metadata || {};
     const kept = keptOfBoundary(m);
-    const facts = { ...(newest.figured ? {} : figuresOf(m.pre_tokens, m.post_tokens, m.duration_ms, m.trigger)), ...(kept.length ? { kept } : {}) };
+    const facts = { ...(newest.figured ? {} : claudeFigures(m.pre_tokens, m.post_tokens, m.duration_ms, m.trigger)), ...(kept.length ? { kept } : {}) };
     return Object.keys(facts).length ? said(newest.id, "", facts) : [];
   };
   return { update, raw };
@@ -457,9 +463,10 @@ const OWN_CLOSE_MS = 2000;
  * ended, spent theirs (`resultsAfterOwn`); a model cycle after its result (`ownOver`) is not the turn's unless the turn
  * reads on for words it queued, still waiting for the cycle that runs them (`readsOn`). `state` is Claude's word for
  * whether it works, as it stood when the turn began. While the agent waits on Filament's answer to something it asked
- * (`waitsOn`: a permission, a write, a command), it is not idle, whatever its word.
+ * (`waitsOn`: a permission, a write, a command), it is not idle, whatever its word. `reports`: the agent declares it
+ * says its own compactions (profile.js `reportsCompaction`), so a fall in what it holds is never taken as one.
  */
-export function createUpdateReader({ out, conv, turn, onEvent, notes, keepRaw = 0, own = false, state = "", carried = (/** @type {any} */ _result) => false, readsOn = () => false, waitsOn = () => false }) {
+export function createUpdateReader({ out, conv, turn, onEvent, notes, keepRaw = 0, own = false, state = "", carried = (/** @type {any} */ _result) => false, readsOn = () => false, waitsOn = () => false, reports = false }) {
   const named = new Set();
   /** A background task ended (`task_notification`) since Claude's last model call began: no call has read it yet. */
   let unread = false;
@@ -688,10 +695,12 @@ export function createUpdateReader({ out, conv, turn, onEvent, notes, keepRaw = 
       // prompt says Filament's standing context again (the review of 11-10: summarised away, it was never said again).
       // Said as a compaction the agent says is, completed with the figures seen: the turn hears it, and what its summary
       // may have lost comes back at the agent's next step in this turn, not its next prompt alone (the persona's words
-      // after a compaction, 12-11: Gemini's and Antigravity's said nothing mid-turn).
+      // after a compaction, 12-11: Gemini's and Antigravity's said nothing mid-turn). Never for an agent that says its
+      // compactions itself (`reports`): a fall there is one it said, or none (the lead's X14a: after Claude Code's
+      // /compact the next turn's count was taken as a second compaction).
       if (typeof u.used === "number" && !sub && conv) {
         const before = conv.usedSeenIn === conv.sessionId ? Number(conv.usedSeen) || 0 : 0;
-        if (!compactedHere && before >= 20000 && u.used < before / 2) {
+        if (!reports && !compactedHere && before >= 20000 && u.used < before / 2) {
           say("compaction", `acp: the agent's context fell from ${before.toLocaleString("en-US")} to ${u.used.toLocaleString("en-US")} tokens with no compaction said: taken as one, and Filament's standing context is said again`);
           compaction({ type: "compaction", id: `fell:${before}:${u.used}`, state: "completed", ...figuresOf(before, u.used, 0, ""), inferred: true }, emit, false);
         }

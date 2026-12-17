@@ -2191,6 +2191,8 @@ export class CodexBridge extends TurnBridge {
     const out = { text: "", tools: [], linesAdded: 0, linesRemoved: 0, title: null, agentModel: null, error: null };
     let forkId = "";
     let compactedNow = false;
+    /** Codex's own id of the compaction, its item's: one compaction is one row of the chat's, whoever writes it. */
+    let compactionId = "";
     /** @type {ReturnType<typeof createCodexReader> | null} */
     let reader = null;
     /** @type {{ read: (method: string, params: any) => void } | null} */
@@ -2231,7 +2233,9 @@ export class CodexBridge extends TurnBridge {
         threadId: tid,
         out,
         onEvent: (/** @type {any} */ ev) => {
-          if (ev.type === "compaction") onEvent?.(ev);
+          if (ev.type !== "compaction") return;
+          if (ev.id) compactionId = String(ev.id);
+          onEvent?.(ev);
         },
         notes: [],
         turn: { bridgePlan: () => false },
@@ -2260,7 +2264,7 @@ export class CodexBridge extends TurnBridge {
       // What the thread holds now, where Codex counted it as its compaction ended.
       const held = r.held();
       /** @type {import("../../../core/ports.js").AgentOwnCompaction} */
-      const facts = { tokensBefore: Number(conv.context?.used) || 0, tokensAfter: held?.used || 0, ms: Date.now() - started, usage: r.usage().usage, forked: !!forkId, instructed: false, ...(owes(conv) ? { owes: true } : {}) };
+      const facts = { tokensBefore: Number(conv.context?.used) || 0, tokensAfter: held?.used || 0, ms: Date.now() - started, usage: r.usage().usage, forked: !!forkId, instructed: false, ...(compactionId ? { compactionId } : {}), session: tid, ...(owes(conv) ? { owes: true } : {}) };
       // The thread as it stood before, with what it had of Filament's context then.
       const was = forkId ? { ...conv, sessionId: forkId, given: conv.given ? stateOf(conv.given) : conv.given, before: conv.before ?? null, made: true } : null;
       if (held) conv.context = { ...(conv.context || {}), used: held.used, ...(held.size ? { size: held.size } : {}) };

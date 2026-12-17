@@ -118,7 +118,8 @@ async function compactOwn(deps, { chain, cmd, res, onEvent = null, agentName }) 
   const c = r.compaction;
   const d = c.detail || {};
   const span = c.fromTurn === c.toTurn ? `turn ${c.toTurn}` : `turns ${c.fromTurn}–${c.toTurn}`;
-  const figures = d.before && d.after ? ` — ${k(d.before)} → ${k(d.after)} tokens` : d.before ? ` — at ${k(d.before)} tokens` : "";
+  // What it holds after is about the agent's own figure until its next request counts it (the lead's X14b).
+  const figures = d.before && d.after ? ` — ${k(d.before)} → ${d.exact === false ? "about " : ""}${k(d.after)} tokens` : d.before ? ` — at ${k(d.before)} tokens` : "";
   const undo = d.forked
     ? "Until your next message, Undo on its row in the conversation brings back the session from before it."
     : "Until your next message, Undo on its row in the conversation goes back to Filament's copy of the chat, which a fresh session then starts from.";

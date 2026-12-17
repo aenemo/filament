@@ -37,6 +37,8 @@ import { methodName } from "../../core/context-words.js";
 import { compactedShapeOf } from "./shapes.js";
 import { backAfterSummary } from "./reattach.js";
 import { placeKeptIn } from "../../core/kept-marks.js";
+import { ownCompactionKey } from "../../core/pointer.js";
+import { ownAfter } from "./agent-line.js";
 import { MORE_WAIT_MS } from "../agent/still-open.js";
 import { CHATS_AGENT, createSkillsBack } from "../agent/skills-back.js";
 import { agentSessionOf, codingAgentOf } from "../engine.js";
@@ -1081,15 +1083,19 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    * reaches into the one before it; the newest turn whole where none holds it): the copy keeps that turn
    * from there on and the turns after it (compaction.js `keptTurn`), so what starts from it knows what the agent last
    * said, and the block after the summary is of the turns before what it keeps.
-   * @param {{ chain: any, turns: any[], compactions: any[], model: string, by?: string | null, trigger: "line" | "manual", words?: string, fork: boolean,
+   * What its session holds after it is said as about the agent's own figure (agent-line.js `ownAfter`, with its own
+   * `share` of its context where that figure is `bare`; `exact` false), which can leave out its prompt and tools, until
+   * its session's next turn counts it in its first request (agent-copy.js `ownCounted`, by `session`; the lead's X14b). The row keeps the agent's own id for it (`compactionId`, with
+   * `upstream`): one the chat keeps a row of already is not written again (core/pointer.js `ownCompactionKey`).
+   * @param {{ chain: any, turns: any[], compactions: any[], model: string, by?: string | null, upstream?: string | null, share?: number | null, trigger: "line" | "manual", words?: string, fork: boolean,
    *   blockAfter?: ((toTurn: number, cut?: { during?: number, cutAfter?: string | null, pointer?: boolean } | null) => { text: string } | null) | null,
    *   agent: (o: { keep: string, fork: boolean, record: (facts: import("../../core/ports.js").AgentOwnCompaction) => number, signal: AbortSignal | null,
    *     onEvent: ((ev: any) => void) | null }) => Promise<import("../../core/ports.js").AgentOwnCompaction>,
    *   signal?: AbortSignal | null, onEvent?: ((ev: any) => void) | null }} o
-   * @returns {Promise<{ ok: true, method: "own", kind: string, id: number, fromTurn: number, toTurn: number, chars: number, before: number, after: number, model: string, how: "agent-own", forked: boolean, note: string, learning: null }
+   * @returns {Promise<{ ok: true, method: "own", kind: string, id: number, fromTurn: number, toTurn: number, chars: number, before: number, after: number, estimated?: boolean, model: string, how: "agent-own", forked: boolean, note: string, learning: null }
    *   | { ok: false, method: "own", status: number, error: string }>}
    */
-  async function own({ chain, turns, compactions, model, by = null, trigger, words = "", fork, blockAfter = null, agent, signal = null, onEvent = null }) {
+  async function own({ chain, turns, compactions, model, by = null, upstream = null, share = null, trigger, words = "", fork, blockAfter = null, agent, signal = null, onEvent = null }) {
     const last = turns.at(-1);
     if (!last) return { ok: false, method: "own", status: 409, error: "nothing to compact: the session has no completed turns" };
     const prior = compactions.filter((c) => c.method === "own").at(-1);
@@ -1102,8 +1108,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const kind = KIND_BY_TRIGGER[trigger] || "manual";
     // The skills it has loaded, read before it compacts: a summary it hands over moves the copy's head past them.
     const loaded = skillsLoaded?.(chain.id) ?? [];
-    /** The row once written, with what the agent said. */
-    const got = { row: /** @type {{ id: number, facts: import("../../core/ports.js").AgentOwnCompaction, kept: { turn: number, placed: boolean } | null } | null} */ (null) };
+    /** The row once written, with what the agent said, and what its session holds after it by the row (`after`, `about`). */
+    const got = { row: /** @type {{ id: number, facts: import("../../core/ports.js").AgentOwnCompaction, kept: { turn: number, placed: boolean } | null, after: number, about: boolean } | null} */ (null) };
     /** @param {import("../../core/ports.js").AgentOwnCompaction} facts */
     const record = (facts) => {
       // `untold`: the agent takes no instructions for it, and what to keep was not passed on. `kept`: the end of a turn
@@ -1115,12 +1121,23 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       // turns it compacted all the same, the line that says so in a summary's place (the lead's X12 A2). One whose
       // session held less than the chat (`owes`) moves nothing: its row keeps no text.
       const pointer = !facts.summary && !facts.owes;
-      const detail = { ...(facts.tokensBefore ? { before: facts.tokensBefore } : {}), ...(facts.tokensAfter ? { after: facts.tokensAfter } : {}), exact: true, model, ...(by ? { by } : {}), how: "agent-own", ms: facts.ms, ...(facts.forked ? { forked: true } : {}), ...(keep && !facts.instructed ? { untold: true } : {}), ...(kept ? { kept } : {}), ...(pointer ? { pointer: true } : {}) };
+      const about = ownAfter({ rows: compactions, upstream, said: facts.tokensAfter, share, bare: !!facts.bare });
+      const detail = {
+        ...(facts.tokensBefore ? { before: facts.tokensBefore } : {}), ...(about ? { ...about, exact: false } : { exact: true }), model, ...(by ? { by } : {}), ...(upstream ? { upstream } : {}), how: "agent-own", ms: facts.ms,
+        ...(facts.forked ? { forked: true } : {}), ...(keep && !facts.instructed ? { untold: true } : {}), ...(kept ? { kept } : {}), ...(pointer ? { pointer: true } : {}), ...(facts.compactionId ? { compactionId: facts.compactionId } : {}), ...(facts.session ? { session: facts.session } : {}),
+      };
+      // One compaction is one row: the chat's row of it already, by the agent's own id for it, stands.
+      const key = facts.compactionId ? ownCompactionKey({ method: "own", detail }) : null;
+      const same = key ? archive().getCompactions(chain.id).find((/** @type {any} */ c) => ownCompactionKey(c) === key) : null;
+      if (same) {
+        got.row = { id: same.id, facts, kept: at ? { turn: at.turn, placed: at.placed } : null, after: Number(same.detail?.after) || 0, about: same.detail?.exact === false };
+        return same.id;
+      }
       // As one made in the middle of a turn: the block is of the turns before the one the copy keeps from its cut.
       const back = (facts.summary || pointer) && blockAfter ? blockAfter(kept ? kept.turn - 1 : toTurn, kept ? { during: kept.turn, cutAfter: kept.cutAfter } : pointer ? { pointer: true } : null) : null;
       const summaryText = facts.summary ? String(facts.summary) : pointer ? pointerLine({ by, from: fromTurn, to: toTurn }) : null;
       const { id } = archive().addCompaction(chain.id, { fromTurn, toTurn, summaryText, kind, window: "harness", method: "own", detail, attached: back?.text ? back : null });
-      got.row = { id, facts, kept: at ? { turn: at.turn, placed: at.placed } : null };
+      got.row = { id, facts, kept: at ? { turn: at.turn, placed: at.placed } : null, after: about?.after ?? 0, about: !!about };
       return id;
     };
     try {
@@ -1135,13 +1152,13 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       }
     }
     // The agent's bridge lists the compaction (`record`) before it answers.
-    const { id, facts: f, kept: held } = /** @type {NonNullable<typeof got.row>} */ (got.row);
+    const { id, facts: f, kept: held, after, about } = /** @type {NonNullable<typeof got.row>} */ (got.row);
     // Its own summary may have left out what is still open, and nothing after it said it: the next turn's first prompt
     // does — and names the skills it had loaded, kept with the chat until then as a compaction in a turn keeps them.
     stillOpen?.untold(chain.id);
     skillsBack.compacted(chain.id, CHATS_AGENT, [...loaded].reverse());
     const when = trigger === "line" ? "at the compaction line" : "on request";
-    const figures = f.tokensBefore && f.tokensAfter ? ` — ${f.tokensBefore.toLocaleString()} → ${f.tokensAfter.toLocaleString()} tokens` : f.tokensBefore ? ` — at ${f.tokensBefore.toLocaleString()} tokens` : "";
+    const figures = f.tokensBefore && after ? ` — ${f.tokensBefore.toLocaleString()} → ${about ? "about " : ""}${after.toLocaleString()} tokens` : f.tokensBefore ? ` — at ${f.tokensBefore.toLocaleString()} tokens` : "";
     const kept = f.forked ? "; a fork keeps the session from before, for Undo" : "";
     const unsaid = keep && !f.instructed ? "; it takes no instructions for it, so what to keep was not passed on" : "";
     const copy = f.summary
@@ -1156,12 +1173,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       sub: kind,
       detail: {
         chainId: chain.id, fromTurn, toTurn, model, how: "agent-own", method: "own", trigger, ms: f.ms,
-        ...(f.tokensBefore ? { before: f.tokensBefore } : {}), ...(f.tokensAfter ? { after: f.tokensAfter } : {}), ...(f.forked ? { forked: true } : {}),
+        ...(f.tokensBefore ? { before: f.tokensBefore } : {}), ...(after ? { after, ...(about ? { estimated: true } : {}) } : {}), ...(f.tokensAfter ? { agentAfter: f.tokensAfter } : {}), ...(f.forked ? { forked: true } : {}),
         ...(u ? { inputTokens: u.input, outputTokens: u.output, cacheReadTokens: u.cacheRead, cacheWriteTokens: u.cacheWrite } : {}),
       },
       ref: { chainId: chain.id },
     });
-    return { ok: true, method: "own", kind, id, fromTurn, toTurn, chars: String(f.summary || "").length, before: f.tokensBefore, after: f.tokensAfter, model, how: "agent-own", forked: f.forked, note, learning: null };
+    return { ok: true, method: "own", kind, id, fromTurn, toTurn, chars: String(f.summary || "").length, before: f.tokensBefore, after, ...(about ? { estimated: true } : {}), model, how: "agent-own", forked: f.forked, note, learning: null };
   }
 
   /**

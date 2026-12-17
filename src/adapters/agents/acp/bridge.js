@@ -681,6 +681,13 @@ const sessionCan = (proc) => {
   const p = readProfile(proc.initResult);
   return { fork: !!p.sessions.fork, reopen: !!(p.sessions.resume || p.sessions.load), reportsCompaction: !!p.reportsCompaction };
 };
+/**
+ * A reader of a session's `session/update` stream (updates.js `createUpdateReader`): where the agent says its own
+ * compactions, a fall in what it holds is none (`reports`, the lead's X14a). Every reader of the bridge's is made here.
+ * @param {any} proc  the process that holds the session, if any
+ * @param {any} o  the reader's options but `reports`
+ */
+const readerFor = (proc, o) => createUpdateReader({ ...o, reports: !!proc && sessionCan(proc).reportsCompaction });
 
 /**
  * The agent's own commands among the person's words sent while it works (`/compact`), by its session's word: one is
@@ -3878,7 +3885,7 @@ export class AcpBridge extends TurnBridge {
     if (!h?.items.length) return null;
     /** @type {any} */
     const out = { tools: [] };
-    const reader = createUpdateReader({ out, conv, turn: { bridgePlan: () => null }, onEvent: () => {}, notes: [] });
+    const reader = readerFor(proc, { out, conv, turn: { bridgePlan: () => null }, onEvent: () => {}, notes: [] });
     for (const piece of h.items) piece.read(reader);
     const spent = turnUsage([], [...reader.resultsSince(0), ...reader.followups(true)]);
     if (!spent.usage) return null;
@@ -4774,13 +4781,17 @@ export class AcpBridge extends TurnBridge {
       const summary = owes(conv) ? "" : String(said.summary || "").trim();
       const kept = summary && Array.isArray(said.kept) && said.kept.length ? said.kept.map(String) : null;
       /** @type {import("../../../core/ports.js").AgentOwnCompaction} */
-      const facts = { tokensBefore: Number(said.tokensBefore) || 0, tokensAfter: Number(said.tokensAfter) || 0, ms: Number(said.ms) || Date.now() - started, usage: turnUsage([res], [], readProfile(proc.initResult, confirmedOf(upstream))).usage, forked: !!forkId, instructed: !!keep, ...(summary ? { summary } : {}), ...(kept ? { kept } : {}), ...(owes(conv) ? { owes: true } : {}) };
+      const facts = { tokensBefore: Number(said.tokensBefore) || 0, tokensAfter: Number(said.tokensAfter) || 0, ms: Number(said.ms) || Date.now() - started, usage: turnUsage([res], [], readProfile(proc.initResult, confirmedOf(upstream))).usage, forked: !!forkId, instructed: !!keep, ...(said.id ? { compactionId: String(said.id) } : {}), ...(said.bare ? { bare: true } : {}), session: sid, ...(summary ? { summary } : {}), ...(kept ? { kept } : {}), ...(owes(conv) ? { owes: true } : {}) };
       // The session as it stood before, with what it had of Filament's context then.
       const was = forkId ? { ...conv, sessionId: forkId, procKey: null, given: conv.given ? stateOf(conv.given) : conv.given, before: conv.before ?? null, made: true } : null;
       // What Filament said ahead of its prompts may be summarised away, steering too: the next prompt says it again
       // (AC4-1, AC-R4).
       agentCompacted(conv);
       if (facts.tokensAfter) conv.context = { ...(conv.context || {}), used: facts.tokensAfter };
+      // What it holds as last said is from after its compaction, none where it said no figure: the next turn's step weighs
+      // its line against it (`heldNow`), never the count from before (the lead's X14a).
+      conv.usedSeen = facts.tokensAfter;
+      conv.usedSeenIn = facts.tokensAfter ? sid : null;
       const id = record(facts);
       if (was) conv.before = was;
       conv.basedOn = id;
@@ -7189,7 +7200,7 @@ export class AcpBridge extends TurnBridge {
       if (took) toReply({ type: "taken", ...took });
       return toReply(ev);
     };
-    const reader = createUpdateReader({ out, conv, turn, onEvent: heard, notes, keepRaw: rawKept(acp), carried: (m) => !!queued?.carries(m), waitsOn: () => this.#asking.has(conv.sessionId) });
+    const reader = readerFor(proc, { out, conv, turn, onEvent: heard, notes, keepRaw: rawKept(acp), carried: (m) => !!queued?.carries(m), waitsOn: () => this.#asking.has(conv.sessionId) });
     this.#listeners.set(conv.sessionId, reader);
     /** The answers of the turn's prompts, as they come. @type {any[]} */
     const results = [];
@@ -7913,7 +7924,7 @@ export class AcpBridge extends TurnBridge {
       if (took) onEvent({ type: "taken", ...took });
       return onEvent(ev);
     };
-    const reader = createUpdateReader({ out, conv, turn, onEvent: heard, notes, keepRaw: rawKept(acp), own: true, state: this.#cycles.get(conv.sessionId)?.state || "", readsOn: () => !!queued?.waiting(), waitsOn: () => this.#asking.has(conv.sessionId) });
+    const reader = readerFor(proc, { out, conv, turn, onEvent: heard, notes, keepRaw: rawKept(acp), own: true, state: this.#cycles.get(conv.sessionId)?.state || "", readsOn: () => !!queued?.waiting(), waitsOn: () => this.#asking.has(conv.sessionId) });
     const onAbort = () => {
       try {
         proc.notify("session/cancel", { sessionId: conv.sessionId });

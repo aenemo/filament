@@ -387,6 +387,12 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
   /** The call and the figures `round-cache` last said: a call is said once, whatever its messages repeat. */
   let lastModelCallKey = "";
   /**
+   * The turn's first model call of its own, before any compaction of the agent's in it: what its session held as the
+   * turn began (`held`, its prompt as counted) and what of it the cache gave (`read`). Null where none was counted.
+   * @type {{ held: number, read: number } | null}
+   */
+  let firstCall = null;
+  /**
    * The cache lifetime the agent's own markers asked for, as its provider's usage split its writes (Claude's
    * `cache_creation`): an hour's where any write was an hour's. Kept from call to call, as a call that only reads says
    * nothing of it; 0 until one says.
@@ -408,12 +414,19 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
    * the call before the first of them (`keptMarks`), else the last it had made by then — and whether its session held
    * less than the whole chat (`partial`), whose summary is not the chat's. Where the first of them is none of this
    * turn's (Claude compacting at a turn's first request keeps the turn before's answer), `earlier` keeps them, for the
-   * earlier turn whose record holds it (sessions/agent-copy.js `followOwnCompaction`).
-   * @type {{ id: string, inferred: boolean, summary: string, cutAfter: string | null, earlier: string[] | null, partial: boolean, manual: boolean, before: number, after: number, ms: number }[]}
+   * earlier turn whose record holds it (sessions/agent-copy.js `followOwnCompaction`). `next`: the first model call
+   * counted after it — what its session held then, which the agent's own figure after it may leave out (the lead's X14b).
+   * @type {{ id: string, inferred: boolean, summary: string, cutAfter: string | null, earlier: string[] | null, partial: boolean, manual: boolean, before: number, after: number, bare: boolean, ms: number, next: { held: number, read: number } | null }[]}
    */
   const ownCompactions = [];
   /** The messages each of those says it kept whole outside its summary, by its id, as it said them (`kept`). @type {Map<string, string[]>} */
   const keptSaid = new Map();
+  /**
+   * How one of those was heard, as its row keeps it: the agent's own id for it, where it named one and Filament did not
+   * only infer it (`compactionId`), and the first model call counted after it (`next`).
+   * @param {(typeof ownCompactions)[number]} c
+   */
+  const heardOf = (c) => ({ ...(c.id && !c.inferred ? { compactionId: c.id } : {}), ...(c.bare ? { bare: true } : {}), ...(c.next ? { next: c.next } : {}) });
   /**
    * The agent's questions to the person still open (HarnessV3-ACP AC2-4), by their id: the round each is in, the call
    * it belongs to, or its own card where it belongs to none, and when it was asked.
@@ -1202,7 +1215,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     // between two of the agent's model calls: what comes after it is the next one's, a round of its own, even from an
     // agent that names no call (Codex) — so the copy's cut after its last call keeps every call after it.
     if (ev.state === "completed" && !ownCompactions.some((c) => c.id === id)) {
-      ownCompactions.push({ id, inferred: !!ev.inferred, summary: "", cutAfter: lastCall(), earlier: null, partial: false, manual: false, before: 0, after: 0, ms: 0 });
+      ownCompactions.push({ id, inferred: !!ev.inferred, summary: "", cutAfter: lastCall(), earlier: null, partial: false, manual: false, before: 0, after: 0, bare: false, ms: 0, next: null });
       anew = true;
     }
     if (Array.isArray(ev.kept) && ev.kept.length) keptSaid.set(id, ev.kept.map(String));
@@ -1221,7 +1234,10 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       if (ev.partial) kept.partial = true;
       if (ev.manual) kept.manual = true;
       if (Number(ev.tokensBefore) > 0) kept.before = Number(ev.tokensBefore);
-      if (Number(ev.tokensAfter) > 0) kept.after = Number(ev.tokensAfter);
+      if (Number(ev.tokensAfter) > 0) {
+        kept.after = Number(ev.tokensAfter);
+        kept.bare = !!ev.bare;
+      }
       if (Number(ev.ms) > 0) kept.ms = Number(ev.ms);
     }
     if (was === "marked") return;
@@ -1299,6 +1315,9 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     else if (Number(c.split?.ephemeral_5m_input_tokens) > 0) callTtlMs = 300_000;
     lastModelCall = { input, cacheRead, cacheWrite, ...(callTtlMs ? { ttlMs: callTtlMs } : {}) };
     lastModelCallAt = readyAt;
+    const counted = { held: input + cacheRead + cacheWrite, read: cacheRead };
+    if (!firstCall && !compactions.size) firstCall = counted;
+    for (const c of ownCompactions) if (!c.next) c.next = counted;
     publish({ type: "round-cache", round, input, cacheRead, cacheWrite, ...(callTtlMs ? { ttlMs: callTtlMs } : {}) });
   };
 
@@ -1853,6 +1872,8 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     },
     /** The agent's newest model call of its own, its prompt as counted; null where it counted none by itself. */
     lastModelCall: () => lastModelCall,
+    /** The turn's first model call of its own, before any compaction of the agent's in it (`firstCall`). */
+    firstCall: () => firstCall,
     /** When its newest model call was heard (ms), 0 for none. */
     lastModelCallAt: () => lastModelCallAt,
     /** The agent's window as its own count last named it, null where it named none. */
@@ -1933,8 +1954,8 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
      * its newest messages in Claude's own conversation (`ends`, `keptMarks`), which place what a compaction after the
      * turn keeps whole of it (sessions/compactor.js `own`).
      * @returns {{ work: any[], final: any[], filamentWork?: number[], workAuthors?: Record<number, AuthorSpans>, commandEnds?: import("../core/tool-vocab.js").CommandEnd[],
-     *   compacted: { summary: string, cutAfter: string | null, earlier?: string[], manual: boolean, before: number, after: number, ms: number } | null,
-     *   left: "partial" | "unsaid" | null, cut?: { inferred?: boolean, cutAfter: string | null, earlier?: string[], summary?: string, before?: number, after?: number, ms?: number },
+     *   compacted: { summary: string, cutAfter: string | null, earlier?: string[], manual: boolean, before: number, after: number, ms: number, compactionId?: string, bare?: boolean, next?: { held: number, read: number } } | null,
+     *   left: "partial" | "unsaid" | null, cut?: { inferred?: boolean, cutAfter: string | null, earlier?: string[], summary?: string, before?: number, after?: number, ms?: number, compactionId?: string, bare?: boolean, next?: { held: number, read: number } },
      *   ends: import("../core/kept-marks.js").KeptMarks }}
      */
     archive() {
@@ -1968,11 +1989,11 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
         ...(Object.keys(workAuthors).length ? { workAuthors } : {}),
         ...(commandEnds.length ? { commandEnds: commandEnds.slice() } : {}),
         final: closed ? last.content : [],
-        compacted: own ? { summary: own.summary, cutAfter: own.cutAfter, ...(own.earlier ? { earlier: own.earlier } : {}), manual: own.manual, before: own.before, after: own.after, ms: own.ms } : null,
+        compacted: own ? { summary: own.summary, cutAfter: own.cutAfter, ...(own.earlier ? { earlier: own.earlier } : {}), manual: own.manual, before: own.before, after: own.after, ms: own.ms, ...heardOf(own) } : null,
         left: /** @type {"partial" | "unsaid" | null} */ (!newest || newest === own ? null : newest.partial ? "partial" : newest.summary ? null : "unsaid"),
         ...(newest && newest !== own ? { cut: {
           cutAfter: newest.cutAfter, ...(newest.inferred ? { inferred: true } : {}), ...(newest.earlier ? { earlier: newest.earlier } : {}), ...(newest.summary ? { summary: newest.summary } : {}),
-          ...(newest.before ? { before: newest.before } : {}), ...(newest.after ? { after: newest.after } : {}), ...(newest.ms ? { ms: newest.ms } : {}),
+          ...(newest.before ? { before: newest.before } : {}), ...(newest.after ? { after: newest.after } : {}), ...(newest.ms ? { ms: newest.ms } : {}), ...heardOf(newest),
         } } : {}),
         ends: keptMarks.ends(),
       };
