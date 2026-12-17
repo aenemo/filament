@@ -241,7 +241,8 @@ const KEEP_CALLS = 30;
  * @property {{ path: string, added: number, removed: number }[]} files
  * @property {string[]} unnamed  the files it changed that its task's writes did not name (G2-5): said, never refused —
  *   who owns a file while the work runs is §6's
- * @property {{ command: string, exit: number | null }[]} ran
+ * @property {{ command: string, exit: number | null }[]} ran  the newest KEEP_RAN commands it ran, each cut to KEEP.command
+ * @property {number} [ranMade]  how many commands it ran in all, where that is more than it keeps
  * @property {string[]} calls  its newest tool calls in a card's words ("Read src/a.js"): a new worker's brief carries
  *   them, and the try outlives the worker (HarnessV3-FailurePoints §6 item 3)
  * @property {number} callsMade  how many tool calls it made in all
@@ -2085,7 +2086,7 @@ function attemptLines(a) {
   if (a.files.length) lines.push(`Files: ${filesWords(a.files)}`);
   if (a.inFolder && a.written.length) lines.push(`Wrote, in the folder: ${a.written.slice(0, 8).join(", ")}${a.written.length > 8 ? `, and ${a.written.length - 8} more` : ""}`);
   if (a.unnamed.length) lines.push(`Outside its writes: ${a.unnamed.slice(0, 8).join(", ")}${a.unnamed.length > 8 ? `, and ${a.unnamed.length - 8} more` : ""}`);
-  if (a.ran.length) lines.push(`Ran: ${a.ran.map((r) => `${r.command} (${r.exit === null ? "no exit code" : `exit ${r.exit}`})`).join("; ")}`);
+  if (a.ran.length) lines.push(`Ran${(a.ranMade ?? 0) > a.ran.length ? `, the newest ${a.ran.length} of ${a.ranMade}` : ""}: ${a.ran.map((r) => `${r.command} (${r.exit === null ? "no exit code" : `exit ${r.exit}`})`).join("; ")}`);
   return lines;
 }
 
@@ -5215,8 +5216,9 @@ export function commandProgress(graph, id, progress) {
 }
 
 /**
- * The table a command task keeps of its runs (V2-3): those that ended — a run a stop cut never did — each command cut
- * to a record's length, and the end of the output of the first that did not pass alone.
+ * The table a command task keeps of its runs (V2-3): those that ended — a run a stop cut never did — each command whole,
+ * as its task names it (LIMIT.command at most), to be run again as it is said, and the end of the output of the first
+ * that did not pass alone.
  * @param {Extract<CommandOutcome, { ran: true }>} o @param {number} at @returns {CommandResult}
  */
 function resultOf(o, at) {
@@ -5226,7 +5228,7 @@ function resultOf(o, at) {
     .map((r) => {
       const keep = !r.passed && kept < KEEP_RED_RUNS;
       if (keep) kept += 1;
-      return { item: r.item, command: cut(squash(r.command), KEEP.command), invert: !!r.invert, exit: r.exit, ms: r.ms, passed: !!r.passed, output: keep ? lastLines(r.output, RED_RUN_LINES).slice(-RED_RUN_CHARS) : "" };
+      return { item: r.item, command: r.command, invert: !!r.invert, exit: r.exit, ms: r.ms, passed: !!r.passed, output: keep ? lastLines(r.output, RED_RUN_LINES).slice(-RED_RUN_CHARS) : "" };
     });
   return { runs, of: o.of, lanes: o.lanes, ms: o.ms, cut: !!o.cut, at };
 }
@@ -5394,6 +5396,7 @@ export function taskEnded(graph, id, end, at) {
     files: end.files.slice(0, KEEP_FILES).map(({ path, added, removed }) => ({ path, added, removed })),
     unnamed: end.files.filter((f) => !t.writes.some((w) => names(norm(w), norm(f.path)))).slice(0, KEEP_FILES).map((f) => f.path),
     ran: end.ran.slice(-KEEP_RAN).map(({ command, exit }) => ({ command: cut(squash(unnoticed(command)), KEEP.command), exit })),
+    ...(end.ran.length > KEEP_RAN ? { ranMade: end.ran.length } : {}),
     calls: end.calls.slice(-KEEP_CALLS).map((c) => cut(squash(unnoticed(c)), KEEP.call)),
     callsMade: end.calls.length,
     inFolder: end.shared,

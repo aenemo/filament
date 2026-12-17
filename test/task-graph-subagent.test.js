@@ -357,6 +357,9 @@ test("anything else fails the task, in words that say why — and the agent hear
   assert.equal(why({ report: { status: "failed", did: "Tried twice.", met: false, evidence: "npm test: 2 failed", left: "" } }), "it reported failed");
   assert.equal(why({ report: NOT_MET }), "its acceptance check did not pass: npm test: 2 failed.");
   assert.equal(why({ workError: "git add failed" }), "its work could not be captured (git add failed)");
+  // (fails before: yes — the cut-fields rule, group C 21: past its newest 30, what it ran was left out with no count)
+  const ranMany = ended(run3, "t3", END("sa-3", { report: NOT_MET, ran: Array.from({ length: 45 }, (_, i) => ({ command: `npm test -- part${i}`, exit: 1 })) }), 9_000).graph;
+  assert.match(endText(ranMany, "t3"), /\nRan, the newest 30 of 45: npm test -- part15 \(exit 1\);/);
   const notMet = ended(run3, "t3", END("sa-3", { report: NOT_MET, files: FIX, ran: [{ command: "npm test", exit: 1 }] }), 9_000).graph;
   const words = [
     '[Filament: task t3 "Fix the parser" failed: its acceptance check did not pass: npm test: 2 failed.',

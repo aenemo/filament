@@ -90,6 +90,9 @@ describe("an event picked and said (core)", () => {
     assert.deepEqual([ask.id, ask.at, ask.summary], ["ask:c2:run-1:q1", T + 12 * 60_000, 'A question of Build the login flow has waited 12 min for you: "May it push to main?"']);
     assert.equal(watchEventOf({ kind: "shell", chain: "c2", at: T, id: "run-1:u3", command: "npm test", exit: 1 }, trig({ kind: "shell" }), nameOf).summary, 'A command of Build the login flow failed with exit 1: "npm test"');
     assert.equal(watchEventOf({ kind: "shell", chain: "c2", at: T, id: "run-1:u3", command: "npm test", exit: null }, trig({ kind: "shell" }), nameOf).summary, 'A command of Build the login flow failed: "npm test"', "a coding agent that said no exit");
+    // (fails before: yes — the cut-fields rule, group C 22: a command past 160 characters was cut, unmarked)
+    const long = `npm run ${"build:all ".repeat(30)}`.trim();
+    assert.equal(watchEventOf({ kind: "shell", chain: "c2", at: T, id: "run-1:u4", command: long, exit: 1 }, trig({ kind: "shell" }), nameOf).summary, `A command of Build the login flow failed with exit 1: "${long.slice(0, 159)}…"`);
     const sa = watchEventOf({ kind: "subagent", chain: "c2", at: T, agent: "sa_1", exchange: 2, description: "Map the hooks", ok: true, status: "done", report: "Two hook points.\nOne each." }, trig({ kind: "subagent" }), nameOf);
     assert.deepEqual([sa.id, sa.summary], ["subagent:sa_1:2", 'Sub-agent "Map the hooks" of Build the login flow reported: Two hook points. One each.']);
     assert.equal(watchEventOf({ kind: "subagent", chain: "c2", at: T, agent: "sa_1", exchange: 0, description: "Map", ok: false, status: "budget-stopped", report: "" }, trig({ kind: "subagent" }), nameOf).summary, 'Sub-agent "Map" of Build the login flow ended budget-stopped');

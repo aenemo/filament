@@ -222,6 +222,12 @@ describe("the script trigger, read (core)", () => {
     assert.deepEqual([triggerWords(MENTIONS, name), triggerWords(every, name)], ["when `node scripts/mentions.mjs` prints a line", "when `node scripts/mentions.mjs` prints a line, run every 15 min"]);
     assert.deepEqual([namedText(watchedParts(MENTIONS, name)), namedText(watchedParts(every, name))], ["what `node scripts/mentions.mjs` prints", "what `node scripts/mentions.mjs` prints, run every 15 min"]);
     assert.equal(watchedName(MENTIONS, name), "`node scripts/mentions.mjs`");
+    // (fails before: yes — the cut-fields rule, group C 23: a program past 120 characters was cut in what the trigger
+    // watches, its spaces squashed) Whole there; its row's name keeps to a line, cut where it says so.
+    const deep = read({ ...MENTIONS, command: ["node", `scripts/${"deep/".repeat(30)}mentions.mjs`, "--since", "a  b"] });
+    const ran = `node scripts/${"deep/".repeat(30)}mentions.mjs --since "a  b"`;
+    assert.equal(triggerWords(deep, name), `when \`${ran}\` prints a line`);
+    assert.equal(watchedName(deep, name), `\`${ran.slice(0, 119)}…\``);
     assert.deepEqual(triggerShort(MENTIONS), { each: "each line it prints", when: "when it prints a line" });
     assert.equal(namedText(wokeParts("Mentions", MENTIONS, null, { nameOf: name })), "“Mentions” woke this chat · `node scripts/mentions.mjs` printed something");
     // A part with a space is said in quotes, and a long command cut: the row's line stays a line.

@@ -16,6 +16,7 @@ import { runSetup } from "./setup.js";
 import { runService, startUnit, underSystemd } from "./service.js";
 import { runUpdate } from "./update.js";
 import { pageLabelOf } from "../services/machine.js";
+import { cut } from "../core/text.js";
 import { SET_USAGE, SHOW_USAGE, newChatModelNow, projectOf, runSet, runShow } from "./set.js";
 import { AGENTS_USAGE, runAgents } from "./library.js";
 import { CONNECTORS_USAGE, FLOWS_USAGE, PLUGINS_USAGE, SKILLS_USAGE, runConnectors, runFlows, runPlugins, runSkills } from "./library-tools.js";
@@ -1318,7 +1319,7 @@ export const COMMANDS = [
               r.write(text);
               said = true;
               if (text) open = !text.endsWith("\n");
-            } else if (ev?.type === "tool-start") r.err(`  · ${ev.name || "a tool"}${ev.args ? ` ${String(ev.args).slice(0, 120)}` : ""}`);
+            } else if (ev?.type === "tool-start") r.err(`  · ${ev.name || "a tool"}${ev.args ? ` ${cut(String(ev.args), 120)}` : ""}`);
             else if (ev?.type === "tool-end" && ev.ok === false) r.err(`  · ${toolLine(toolSummary(ev))}`);
             else if (ev?.type === "compaction" && !ev.own) {
               if (ev.result === "cleared") r.err(`  · Cleared ${ev.cleared} older tool result${ev.cleared === 1 ? "" : "s"}`);

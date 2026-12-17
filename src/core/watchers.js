@@ -16,7 +16,7 @@ import { shortHash } from "./hash.js";
 import { secretFileOf } from "./secret-files.js";
 import { namedText } from "./space.js";
 import { addressWords } from "./notices.js";
-import { clip } from "./text.js";
+import { clip, cut } from "./text.js";
 import { FILAMENT, STEERING_HEAD, mixedPrompt, relayHead } from "./relay-words.js";
 
 export const WAKES = Object.freeze(/** @type {const} */ (["new", "chat", "you"]));
@@ -222,8 +222,13 @@ const troubleIn = (s) => {
     ? { at: Number(t.at), why: String(t.why || "it failed").slice(0, WATCH_LIMITS.summary), fails: t.fails }
     : undefined;
 };
-/** A script trigger's command in a line, between backticks: where it begins and ends in a sentence. @param {{ command: string[] }} t */
-const ranWords = (t) => `\`${clip(argvWords(t.command), 120)}\``;
+/**
+ * A script trigger's command in a line, between backticks: where it begins and ends in a sentence. Each part as it runs:
+ * whole in what the trigger says it watches (SCRIPT_LIMITS bound it), for a reader to run or change it as it is said; a
+ * row's name cut at `most`, where it says so.
+ * @param {{ command: string[] }} t @param {number} [most]
+ */
+const ranWords = (t, most = Infinity) => `\`${cut(argvWords(t.command), most)}\``;
 /** …and how often it is run to its end, where it is not kept running. @param {{ everyMin?: number }} t */
 const ranEvery = (t) => (t.everyMin ? `, run every ${t.everyMin} min` : "");
 
@@ -527,9 +532,9 @@ export const TRIGGER_ROWS = {
     bus: null,
     parts: (t) => [`when ${ranWords(t)} prints a line${ranEvery(t)}`],
     watched: (t) => [`what ${ranWords(t)} prints${ranEvery(t)}`],
-    name: (t) => ranWords(t),
+    name: (t) => ranWords(t, 120),
     short: () => ({ each: "each line it prints", when: "when it prints a line" }),
-    woke: (t) => `${ranWords(t)} printed something`,
+    woke: (t) => `${ranWords(t, 120)} printed something`,
     // By the key its source gives it (app/watchers/script.js): the line's own id, heard once, else its hash and moment.
     event: (e) => ({
       id: `script:${e.key}`,
@@ -768,9 +773,9 @@ export function picks(t, e, now) {
 
 /** @param {number} n @param {string} one @param {string} [many] */
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-/** A task's or a report's words, quoted in a line. @param {string} s @param {number} max */
+/** A task's or a report's words, quoted in a line: past `max`, cut where it says so. @param {string} s @param {number} max */
 const quoted = (s, max) => {
-  const l = line(s, max);
+  const l = cut(line(s, Infinity), max);
   return l ? ` "${l}"` : "";
 };
 

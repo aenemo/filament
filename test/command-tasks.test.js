@@ -157,6 +157,10 @@ test("a command task with runs that did not pass fails, naming each, the end of 
       "Now: 0 of 1 done · failed: mut.]",
     ].join("\n"),
   );
+  // (fails before: yes — the cut-fields rule, group C 20: a command past 200 characters was cut, its spaces squashed)
+  const long = `node try.js ${"--flag  value ".repeat(20)}m02`;
+  const longRed = /** @type {any} */ (tg.commandEnded(s, "mut", { ran: true, runs: [RUN("m02", 1, { command: long })], of: 1, lanes: 1, ms: 1500, cut: null }, 9000));
+  assert.ok(tg.endText(longRed.graph, "mut").includes(`- m02: \`${long}\` exit 1 (2 s)`), tg.endText(longRed.graph, "mut"));
   const tsc = add([{ id: "tsc", name: "Typecheck", by: "command", run: ["npm test"] }]).graph;
   const one = /** @type {any} */ (tg.commandEnded(/** @type {any} */ (tg.commandStarted(tsc, "tsc", 2000, 1)), "tsc", { ran: true, runs: [RUN(null, 1, { ms: 6000, output: "1 failing" })], of: 1, lanes: 1, ms: 6000, cut: null }, 9000));
   assert.match(tg.endText(one.graph, "tsc"), /^\[Filament: task tsc "Typecheck" failed: its run did not pass: `npm test` exit 1 \(6 s\)\.\nThe end of its output:\n1 failing\nYour choices: take it as done — tasks done with its id and a summary — when its failing is what you ran it to find: the tasks that need it start; run it again/);
