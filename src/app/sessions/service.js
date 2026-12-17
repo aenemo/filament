@@ -65,7 +65,7 @@ import { adoptOpenings, openingsOf, standingOf } from "../agent/openings.js";
 import { compose, DEFAULT_WINDOW, personBlocksOf } from "./compose.js";
 import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, earlierOf, isPointer, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownStill, ownWriter, pendingRow, sessionsWentOn, summaryGone, summaryStart, summaryTranscript, usableWindow, windowFrom } from "./compaction.js";
 import { adoptOwnMark, markUnkept, ownCompactionRow, readThread } from "./agent-copy.js";
-import { ASSUMED_WINDOW, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, sameRouteModel } from "./compactor.js";
+import { ASSUMED_WINDOW, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, foldedTurnsWeight, sameRouteModel } from "./compactor.js";
 import { afterSummaryCandidates, backAfterSummary, handoverFor } from "./reattach.js";
 import { createBlockWeights, estimateTokens, keepNamed, tailWithinTokens, THINKING_MIN } from "../../core/tokens.js";
 import { cacheSaid } from "../../core/cache-facts.js";
@@ -1812,21 +1812,22 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     }
   };
   /**
-   * Into a coding agent, whether the chat's window is within the instant line (the lead's X12 B1): what its earlier
-   * turns weigh in the Folded form, the head before them among them — the figure the instant fold of the loop's copy is
-   * held against (compactor.js `weigh`) — at `context.compaction.instantTokens` or under. The agent's fresh session then
+   * Into a coding agent, whether the chat's window is within the instant line (the lead's X12 B1): what the turns past
+   * the copy's head weigh in the Folded form, the head aside — the figure the instant fold of the loop's copy is held
+   * against (compactor.js `foldedTurnsWeight`) — at `context.compaction.instantTokens` or under. The agent's fresh session then
    * carries its form with no model call. Null where the line is off, nothing is earlier, or it could not be weighed.
    * @param {{ chain: any, eff: any, settings: any, turns: any[], compactions: any[], model: string, agentUp: string, window: number | null }} o
    * @returns {Promise<import("./switch-question.js").AgentFold | null>}
    */
   const agentFoldOf = async ({ chain, eff, settings, turns, compactions, model, agentUp, window }) => {
     const line = compactionSettingsOf(eff).instantTokens;
-    if (!(line > 0) || !copyWindow(turns, compactions).inWindow.length) return null;
+    const { inWindow } = copyWindow(turns, compactions);
+    if (!(line > 0) || !inWindow.length) return null;
     try {
       const inner = parseAgentModel(model)?.model || model;
       const { report: r } = await measuredCompose(chain, eff, { seed: seedOf(eff, settings, agentUp, "fold"), newUser: { role: "user", content: [{ type: "text", text: "" }] }, model, calib: inner, window, fixed: await fixedOf(chain, eff) })
         .compose(adaptForCompose(turns, eff, chain, compactions, { loop: false }), compactions);
-      return { after: r.sentTokens + r.fixedTokens, instant: r.earlierTokens <= line };
+      return { after: r.sentTokens + r.fixedTokens, instant: foldedTurnsWeight(r.turns, inWindow) <= line };
     } catch (/** @type {any} */ e) {
       log("warn", `sessions: ${chain.id}: a switch's Folded form was not weighed against the instant line (${e?.message || e})`);
       return null;

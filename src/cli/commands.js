@@ -952,6 +952,10 @@ export const COMMANDS = [
         const summary = plan.methods?.summary;
         const price = summary?.cost;
         if (w?.refused) r.out(`${[w.refused.model, ...(w.refused.others || [])].join(", ")} declined a summary in this chat. Reset with filament chats context ${id} retry`);
+        // The figure the instant line is held against: what a fold leaves of the turns it folds, the summary before them aside.
+        const fold = plan.methods?.fold;
+        if (fold?.possible && Number(plan.instantTokens) > 0)
+          r.out(`A fold leaves ${Number(fold.earlier).toLocaleString("en-US")} tokens of the turns it folds, ${fold.instant ? "within" : "over"} the ${Number(plan.instantTokens).toLocaleString("en-US")}-token instant line.`);
         if (summary?.reads === "instant") return void r.out("Instant fold. No model call.");
         if (!w?.chosen) return void r.out("Local fold when possible.");
         r.out(`Next summary by ${w.chosen.model}${price != null ? ` (about $${price.toFixed(4)})` : ""}`);

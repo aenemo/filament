@@ -12,7 +12,7 @@
 //               session);
 //   side model  a side model writes it (`context.compaction.model`, else memory's model where one is set; writer model);
 //   fold        every finished turn folds to its report, the newest too — local, no model call; offered where the
-//               earlier turns it leaves weigh `context.compaction.instantTokens` or less.
+//               turns it folds weigh `context.compaction.instantTokens` or less as it leaves them (`foldedTurnsWeight`).
 // A writer that does not fork reads the turns whole where they fit one call of its window; else their tool calls fold
 // first (`readingOf`): a side model's folded turns at the instant line or under are that fold, with no call; above it,
 // the folded copy is summarized in one call where it fits, and in the slice pass's sequential slices where nothing else does.
@@ -81,6 +81,19 @@ export const ownInstruction = (words) => String(words || "").replace(/\s+/g, " "
  */
 export const roundsForkInstruction = (keep, door = "line") =>
   `[Filament: ${door === "manual" ? "the developer asked to compact this turn now" : "this turn has reached the compaction line"}. Write the summary that replaces this turn's work so far — everything after the user's newest message, a summary of earlier rounds included —${keep > 0 ? ` except your last ${keep} round${keep === 1 ? "" : "s"} of tool calls and their results, which stay as they are. A later model continues the work from your summary alone.` : " your newest tool calls and their results too: nothing of it stays but your summary. You continue the work from it, as from your brief."}\n\n${SUMMARY_SHAPE}\n\nDo not call tools. Return only the <summary> block.]`;
+
+/**
+ * What the instant line (`context.compaction.instantTokens`) is held against (the lead's X12 C2): what a fold leaves of
+ * the turns it folds, each as the folded copy sends it — never the copy's head (a summary or a pointer), the block that
+ * came back with it, the system prompt, the tools or the new message. The compaction plan, its cards and a switch's
+ * Folded form into a coding agent all weigh it here.
+ * @param {{ n: number, tokens: number }[]} perTurn  the folded copy's turns (`Measure.perTurn`)
+ * @param {{ n: number }[]} inWindow  the turns past the copy's head (`copyWindow`)
+ */
+export function foldedTurnsWeight(perTurn, inWindow) {
+  const folds = new Set(inWindow.map((t) => Number(t.n)));
+  return perTurn.reduce((sum, t) => sum + (folds.has(Number(t.n)) ? Number(t.tokens) || 0 : 0), 0);
+}
 
 /**
  * @typedef {"fold" | "summary"} Method
@@ -615,9 +628,10 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     // if it had.
     const foldFrees = foldAfter < now;
     const foldRuns = foldTargets.length > 0 && foldFrees;
-    // The instant line (`context.compaction.instantTokens`): what the fold leaves of the earlier turns, the summary
-    // before them included, at it or under — the fold is offered then, and a side model's reading is the fold itself.
-    const instant = foldRuns && set.instantTokens > 0 && folded.earlier <= set.instantTokens;
+    // The instant line (`context.compaction.instantTokens`): what the fold leaves of the turns it folds, at it or under
+    // (`foldedTurnsWeight`) — the fold is offered then, and a side model's reading is the fold itself.
+    const foldedTurns = foldedTurnsWeight(folded.perTurn, inWindow);
+    const instant = foldRuns && set.instantTokens > 0 && foldedTurns <= set.instantTokens;
 
     // summary: every turn since the head, and the transcript a writer reads of them — whole, or with their tool calls
     // folded. A coding agent's copy holds each turn's words and not its tool output: its whole is its folds.
@@ -685,7 +699,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       const r = readingOf(w, isSide(w));
       const by = { model: w.model, ...(w.agent ? { agentWriter: true } : {}) };
       if (r.reads === "instant")
-        return { after: foldAfter, exact: !agentCopy, headTurns: inWindow.length, turns: foldTargets.length, earlier: folded.earlier, ...by, fork: false, reads: r.reads, transcriptTokens: source.fold().tokens, slices: 0, sliceBudget: r.sliceBudget, calls: 0, cost: 0, listCost: 0, aboutMs: null, possible: true };
+        return { after: foldAfter, exact: !agentCopy, headTurns: inWindow.length, turns: foldTargets.length, earlier: foldedTurns, ...by, fork: false, reads: r.reads, transcriptTokens: source.fold().tokens, slices: 0, sliceBudget: r.sliceBudget, calls: 0, cost: 0, listCost: 0, aboutMs: null, possible: true };
       const priced = w.fork ? pricedOf(cfg, w.model, { cacheRead: r.tokens, cacheWrite: FORK_INSTRUCTION_TOKENS, output }) : pricedOf(cfg, w.model, { input: r.tokens, output });
       return {
         after: summaryAfter,
@@ -728,7 +742,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
         after: foldAfter,
         exact: !agentCopy,
         turns: foldTargets.length,
-        earlier: folded.earlier,
+        // What the fold leaves of the turns it folds: the figure the instant line is held against.
+        earlier: foldedTurns,
         calls: 0,
         cost: 0,
         listCost: 0,
@@ -741,7 +756,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
           : !foldFrees
             ? { why: "folding frees nothing: what it would fold already goes as its fold or smaller" }
             : !instant
-              ? { instantWhy: set.instantTokens > 0 ? `it leaves ≈${folded.earlier.toLocaleString()} tokens of the earlier turns, over the ${set.instantTokens.toLocaleString()} an instant fold may leave` : "an instant fold is off (context.compaction.instantTokens 0)" }
+              ? { instantWhy: set.instantTokens > 0 ? `it leaves ≈${foldedTurns.toLocaleString()} tokens of the turns it folds, over the ${set.instantTokens.toLocaleString()} an instant fold may leave` : "an instant fold is off (context.compaction.instantTokens 0)" }
               : {}),
       },
       summary,

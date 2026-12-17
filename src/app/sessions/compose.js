@@ -452,7 +452,7 @@ export async function compose(args) {
     // clamps to zero whenever the fold saved less than the draft weighed. This one is the shaped history alone.
     shapedTokens: estBody({ messages: history }),
     // The earlier turns as they go — the summary before them and the shaped history, never the system prompt, the tools
-    // or the new message: what an instant fold is held to (`context.compaction.instantTokens`).
+    // or the new message. The instant line is held against the turns alone (compactor.js `foldedTurnsWeight`).
     earlierTokens: counted == null ? Math.round(wire({ messages: [...headMsgs, ...history] }) * ratio) : Math.max(0, counted - fixed),
     ...(ratio === 1 ? {} : { contextRatio: ratio }),
     ...(counted == null ? {} : { receipt }),

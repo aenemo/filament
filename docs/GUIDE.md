@@ -9224,7 +9224,8 @@ Through the API a turn's `carry`, `sendAsIs` or Compact and send is followed as 
   model —, then **Side model** and **Instant fold**. In Filament's own chats, the three kinds: while the cache is
   warm, **Same model** (Recommended), **Side model** and **Instant fold**; once it has gone cold, **Side model**
   (Recommended), **Instant fold** and **Same model** (Costly). The kind the chat chose is chosen first, else the
-  recommended one. Instant fold can be chosen where it leaves the earlier turns at the instant line or under; over it,
+  recommended one. Instant fold can be chosen where it leaves the turns it folds at the instant line or under (the
+  summary before them and what came back with it are not counted); over it,
   it is listed with its count and why. **More ways** opens the rest, one that can't run now with why, and **Just do it
   from now on**, which stops the question (switch it back in **How earlier turns are kept › Then**). In a coding
   agent's chat Filament's kinds work on Filament's copy of the chat, and the agent starts a fresh session from what

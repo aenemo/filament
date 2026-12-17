@@ -355,13 +355,36 @@ test("plan: fold and summary weighed by composing each; the fold folds every tur
   assert.ok(p.methods.fold.after < p.now && p.methods.fold.possible, `${p.methods.fold.after} of ${p.now}`);
   assert.equal(p.methods.fold.calls, 0);
   const folded = await measureFor(doc, 20000)({ turns: turns.map((t) => ({ ...t, meta: { compacted: { shape: "fold", id: 0, at: 0 } } })), compactions: [] });
-  assert.equal(p.methods.fold.earlier, folded.earlier, "what the fold leaves of the earlier turns, as the composer weighs them");
+  // Changed in the open (the lead's X12 C2): the turns it folds alone, each as the composer weighs it.
+  assert.equal(p.methods.fold.earlier, folded.perTurn.reduce((s, t) => s + t.tokens, 0), "what the fold leaves of the turns it folds, as the composer weighs them");
   assert.ok(p.methods.fold.earlier < p.methods.fold.after, "the earlier turns alone: no system prompt, no new message");
   assert.equal(p.methods.summary.headTurns, 5); assert.equal(p.methods.summary.model, "m", "no writer chosen: the session's model");
   assert.deepEqual(Object.keys(p.methods), ["fold", "summary"], "no tail, no least lossy, no newest");
   assert.equal(r.calls.length, 0, "a plan calls no model");
   assert.equal(r.rows.length, 0, "and writes nothing");
   assert.equal(turns[1].meta.compacted, undefined, "the turns it weighed are untouched");
+});
+
+// (fails before: yes — the lead's X12 C2: the instant line counted the summary before the turns, so right after a
+// compaction a long summary over a few small turns was never folded at once: the owner's chat read 17,715 earlier tokens
+// with no turn in its window)
+test("plan: the instant line counts the turns a fold folds alone, never the summary before them", async () => {
+  const turns = turnsOf(3, { big: 200 });
+  const head = { id: 1, from_turn: 1, to_turn: 1, kind: "plain", method: "summary", text: `EARLIER: ${"the work so far. ".repeat(1500)}` };
+  const plan = async (/** @type {number} */ line) => {
+    const doc = settingsFor({ context: { compaction: { instantTokens: line } } });
+    return { doc, p: await rig({ turns }).compactor.plan({ chain: CHAIN, doc, turns, compactions: [head], sessionModel: "m", window: 200000, measure: measureFor(doc, 200000) }) };
+  };
+  const { doc, p } = await plan(2000);
+  const marks = turns.map((t) => (t.n > 1 ? { ...t, meta: { compacted: { shape: "fold", id: 0, at: 0 } } } : t));
+  const folded = await measureFor(doc, 200000)({ turns: marks, compactions: [head] });
+  assert.ok(folded.earlier > 2000, `the summary and the turns weigh ${folded.earlier}, over the line`);
+  assert.equal(p.methods.fold.earlier, folded.perTurn.filter((t) => t.n > 1).reduce((s, t) => s + t.tokens, 0), "the turns it folds, as they go folded");
+  assert.ok(p.methods.fold.earlier <= 2000, String(p.methods.fold.earlier));
+  assert.equal(p.methods.fold.instant, true, "within the line: an instant fold");
+  const over = (await plan(Math.max(1, p.methods.fold.earlier - 1))).p.methods.fold;
+  assert.equal(over.instant, false, "the turns it folds over the line: not instant");
+  assert.match(String(over.instantWhy), /of the turns it folds, over the/);
 });
 
 // (fails before: yes — the plan had no line, no settings, no summary size or slice budget, no writer windows, and a
