@@ -11,7 +11,7 @@ import { isAgentUpstream } from "../../core/schema.js";
 import { nameIn, CARRY_WORDS } from "../../core/context-words.js";
 import { codingAgentOf, agentModeOf, agentSessionOf, harnessRunsLoop, upstreamsOffProblem } from "../engine.js";
 import { CACHE_COLD_HEADER, COMPACTION_HEADER, EARLIER_TRY_HEADER, LINE_HEADER, SEEN_HEADER, STANDS_ON_HEADER, marksSure, standsOn, standsOnHeader } from "../../adapters/agents/compactions.js";
-import { agentHeld, agentLine, agentSpent, agentWay, endedAtOf, hadSession, heldWords, namedWindow, ownShareOf, seedRoom, seenBy, startsFromOurs } from "./agent-line.js";
+import { agentHeld, agentLine, agentSpent, agentWay, endedAtOf, hadSession, heldWords, namedWindow, ownShareOf, seedRoom, seenBy, sessionsSince, startsFromOurs } from "./agent-line.js";
 import { REWIND_WAYS, letGo, planFiles, putBack, putForward, rewindNote, roundsFrom } from "./rewind.js";
 import { resolveRange } from "../hunt-range.js";
 import { isRangeBlock } from "../../core/hunt-range.js";
@@ -9134,13 +9134,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // The loop's part, weighed once: the same beside every form's history (LD-D6).
     const fixed = await fixedOf(chain, eff);
     const run = composeAsNext(chain, cfg, eff, completed, compactions, fixed, probe);
-    // A compaction written after the newest model turn began: that turn's request no longer says what the session
-    // holds, so the meter shows this preview's `whole` until the next reply (LD-D6, F20). An Undo that takes it back
-    // leaves the newest request true again.
-    const lastStart = Math.max(0, ...completed.map((/** @type {any} */ t) => Number(t.startedAt) || 0));
-    // One a coding agent made in the middle of that turn is in the turn's own count, and one Filament wrote for its
-    // copy alone changed nothing the session holds (`ofCopyAlone`).
-    const compactedSince = compactions.some((c) => Number(c.created_at) > lastStart && !ofCopyAlone(c));
+    // A compaction in force written after the newest model turn last started (agent-line.js `sessionsSince`: a retry that
+    // went on in its row after it held it): that turn's request no longer says what the session holds, so the meter
+    // shows this preview's `whole` until the next reply (LD-D6, F20). An Undo that takes it back leaves the newest request
+    // true again. One a coding agent made in the middle of that turn is in the turn's own count, and one Filament wrote
+    // for its copy alone changed nothing the session holds (`ofCopyAlone`).
+    const compactedSince = sessionsSince(completed.at(-1) ?? { startedAt: 0 }, compactions).length > 0;
     // A coding agent's session is weighed by what the agent holds (HarnessV3-ACP AC5-3).
     const agentUp = agentSessionOf(cfg, inner);
     // A session the agent can go on no further in (`agentSpent`): its next turn starts a fresh one from the composition.

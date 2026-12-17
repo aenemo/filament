@@ -318,6 +318,10 @@ test("a retyped message after a summary: its part after the summary is in the wi
   chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 1, summaryText: "Earlier work", kind: "manual", method: "summary", window: "harness" });
   await chat.send("read again");
   assert.equal((await chat.app.app.sessions.windowView(chat.id)).turns, 1);
+  // (fails before: yes — the gauge took the turn's first try for when it last started, so the summary written before the
+  // retry read as one its newest request had not held, and the meter showed the estimate in place of that request's count)
+  const { current } = await (await chat.app.api(chat.api + "/compose?dry=1")).json();
+  assert.equal(current.compactedSince, false, "the retry's requests held the summary");
   const asks = await chat.app.api(chat.api + "/turns", { method: "POST", body: { content: "next", stream: false, settingsPatch: { model: { name: "brain-other" } } } });
   const q = (await asks.json()).switchQuestion;
   assert.deepEqual(q?.handoff && [q.handoff.way, q.handoff.by], ["summary", "brain-model"], JSON.stringify(q));

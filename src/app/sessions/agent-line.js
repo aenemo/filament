@@ -163,8 +163,11 @@ const counts = (t) => (!t.meta?.cutOff && !t.meta?.failed) || saidBy(t).held > 0
  */
 const startOf = (t) => Math.max(Number(t.startedAt) || 0, Number(t.meta?.lastStart) || 0);
 
-/** The compactions since a turn last started that an agent's session answers to: not one written for Filament's copy alone. @param {any} t @param {readonly any[]} compactions */
-const sessionsSince = (t, compactions) => compactions.filter((c) => Number(c.created_at) > startOf(t) && !ofCopyAlone(c));
+/**
+ * The compactions since a turn last started that a session answers to — an agent's, or the loop's next request —: not
+ * one written for Filament's copy alone. Its requests held none of them. @param {any} t @param {readonly any[]} compactions
+ */
+export const sessionsSince = (t, compactions) => compactions.filter((c) => Number(c.created_at) > startOf(t) && !ofCopyAlone(c));
 
 /**
  * The agent whose one session ran turn `k` and every turn since, as the turns' records say — else why the records do
