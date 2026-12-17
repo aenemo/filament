@@ -230,7 +230,10 @@ run inside the draft.
   on instruction or tool changes or agent reopen. **Just send from now on** stops it.
   Restart recovery uses Instant fold if possible, else Send as it is.
 - Filament reuses agent summaries. Handoffs and recovery try an allowed local fold, then at most one
-  automatic summary pass, possibly sliced.
+  automatic summary pass, possibly sliced. A failed pass strikes every other summary: the fold that fits goes,
+  else the copy as it stands, and past the line the compaction card lists what was tried. Wakes, goal rounds,
+  resumes and syncs take the same order and fold at their line. A turn's record keeps what carried its switch
+  (`carriedBy`).
 - **Compact now…** or `/compaction` opens the card. **Show summary** opens the result. **Undo** until next send.
 - Sub-agents compact at 85%. Handoff shows what fits. Even after a limit, **Summary by** can use the last
   model or a side model (`context.compaction.model`, else memory's) on Filament’s copy.

@@ -178,7 +178,10 @@ The default is **At its next step**, once the agent's calls and hooks finish. Wi
   recommended form that fits at launch. Agents take `words`, `fold`, `fold+2` or `plain`. The loop takes
   `send` or `fold` (one line per tool call without a model call). Either can summarize first with `handoff`
   or `side`. The card can pick a side model for this move alone. Stop cancels. If the turn ends first,
-  only a held message starts the next turn.
+  only a held message starts the next turn. A chosen summary that fails is not replaced by another: the
+  next way that needs no model call goes, and the turn's notes say why.
+- An agent session that owes the chat turns (taken in from elsewhere, or not yet told them) writes no
+  summary of it: Filament's side model or fold takes its place.
 - **Messages waiting in Filament** follow an approved step to the selected account. A message already handed
   to the agent stays there. Until handoff you can edit or delete a waiting message. If the switch fails, check
   the bubble and use **Copy to draft**. Check the reply before resending if delivery is unconfirmed.

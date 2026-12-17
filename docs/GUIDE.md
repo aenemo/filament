@@ -9391,8 +9391,13 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   chat's form, Whole on another account of the same agent, each stepping down to the fullest form that fits; back on an
   agent whose session is still up, the turns it missed). Where it does not fit: a summary by the side that answered
   last from its warm cache (never one whose provider just ran out), else into Filament's loop the instant fold within
-  its line, else the side model's summary, else it goes as it is and the new side's line makes room. One that fails
-  gives way to the next. With the switch on, the card asks: the first message after you switch the chat to another
+  its line, else the side model's summary, else it goes as it is and the new side's line makes room. Filament pays for
+  one summary at most: one that fails strikes the other summary too, and the fold that fits goes, else the copy as it
+  stands; past the line your message then waits on the compaction card, which lists what was tried and why it was not
+  made. A step that could not start (no route to its writer) costs nothing, and the next is taken. A turn nobody is
+  there for — a wake, a goal's round, a resume, a sync — takes the same order before it holds the chat, and folds at
+  its line where a summary was already tried. The turn's notes, and its record (`carriedBy`), say what carried the
+  switch and what was passed over first. With the switch on, the card asks: the first message after you switch the chat to another
   account or another model of a coding agent (the composer's model menu, *Switch to* on a limit card) stops, and a card says what
   happens now: the new side starts a new session of the chat and Filament hands it its own copy — the newest
   compaction's summary and the turns since, or every turn — while the agent's thinking stays behind and nothing is
@@ -9471,7 +9476,7 @@ a change made on the chat itself (its model menu, its effort chip, `/set`, `fila
 step, and one quiet line over the box says so: *Switching the effort from High
 to Low at its next step*, or *Moving to Claude Code at its next step*. A move to another engine carries what the
 switch's card would recommend, picked as the turn that goes on there starts (see *A switch asks first, where you let
-it*), a summary that fails giving way to the next way. A change no turn could run on, or one its engine takes only at
+it*), a summary that fails giving way to the next way that calls no model. A change no turn could run on, or one its engine takes only at
 its next turn, waits for that turn, the line saying why; so does one from your defaults or a project's settings, which
 every chat on them takes at its next turn. An answer given from the CLI or the API stands.
 
