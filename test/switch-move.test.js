@@ -41,6 +41,8 @@ describe("a move to another engine, provider or account while the turn runs", ()
   let sideHold = Promise.resolve();
   /** @type {(() => void) | null} */
   let sideAsked = null;
+  /** Whether the side model refuses to write a summary. */
+  let sideFails = false;
   before(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "filament-switch-move-")));
     gate = join(root, "step-gate");
@@ -52,6 +54,7 @@ describe("a move to another engine, provider or account while the turn runs", ()
       if (call.kind !== "anthropic") return undefined;
       if (b.model === "brain-side") {
         sideAsked?.();
+        if (sideFails) return { status: 400, json: { error: { type: "invalid_request_error", message: "side writer refused" } } };
         await sideHold;
         return anthropicReply(SIDE_SUMMARY, { model: b.model });
       }
@@ -482,6 +485,45 @@ describe("a move to another engine, provider or account while the turn runs", ()
     assert.equal(turns(id).length, 2, "no turn went on");
     assert.equal(turns(id)[1].meta?.steerMove?.status, "returned");
     assert.deepEqual(/** @type {any} */ (shim.app.memory.archive).getCompactions(id), [], "nothing was written");
+  });
+
+  // (fails before: yes — the lead's X12 B P4: a summary chosen for the move that failed once paid for left no turn on the
+  // side switched to)
+  test("a summary chosen for the move that fails: no second summary is made, and the turn goes on, said in its notes", async () => {
+    rmSync(gate, { force: true });
+    const { at, id } = await newChat("ag/fake-big");
+    const side = await shim.api(`${at}/settings`, { method: "PATCH", body: { patch: { context: { compaction: { model: "brain-side" } } } } });
+    assert.equal(side.status, 200, await side.clone().text());
+    writeFileSync(gate, "");
+    const first = await shim.api(`${at}/turns`, { method: "POST", body: { content: `one ${"words ".repeat(3000)}`, stream: false } });
+    assert.equal(first.status, 200, await first.clone().text());
+    rmSync(gate, { force: true });
+    brain = (b) => anthropicReply("done on brain-model", { model: b.model });
+    const sideBefore = up.received.filter((c) => c.body?.model === "brain-side").length;
+    sideFails = true;
+    /** @type {any[]} */
+    let all = [];
+    try {
+      const going = shim.api(`${at}/turns`, { method: "POST", body: { content: "~steps", stream: false } });
+      try {
+        await until(async () => (await (await shim.api(`${at}/switch`)).json()).switch?.on?.upstream === "ag", "the agent's turn running");
+        await setModel(at, "agent/brain-model");
+        await step(at, "side");
+      } finally {
+        writeFileSync(gate, "");
+      }
+      assert.equal((await going).status, 200);
+      all = await finished(id, 3);
+    } finally {
+      sideFails = false;
+    }
+    assert.deepEqual([all[2].meta?.by, all[2].meta?.facts?.upstream], ["switch", "agent-loop"], "the turn went on");
+    assert.equal(up.received.filter((c) => c.body?.model === "brain-side").length, sideBefore + 1, "one summary asked for, none after it");
+    const rows = /** @type {any} */ (shim.app.memory.archive).getCompactions(id);
+    assert.deepEqual(rows.map((/** @type {any} */ c) => [c.method, c.detail?.how]), [["fold", "local"]], "the fold that fits next, with no model call");
+    const notes = (await shim.record(String(all[2].requestIds?.at(-1) || "")))?.changes || [];
+    assert.ok(notes.some((/** @type {string} */ n) => n.includes("a summary by the side model, chosen on the switch's card, could not be made")), JSON.stringify(notes));
+    assert.ok(notes.some((/** @type {string} */ n) => n.includes("went from Filament's instant fold, as the switch's card recommends")), JSON.stringify(notes));
   });
 
   // (fails before: yes — the agent's turn said nothing of a change it does not take inside a turn: the step was taken,

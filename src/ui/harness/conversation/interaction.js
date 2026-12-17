@@ -371,12 +371,13 @@ export function errorBanner(message, cb = {}) {
  * `carry` the form a switch's fresh session was weighed in — the answer sends it back —, and on `lost` the form the new
  * session carries the turns in (the owner's of 11-06), which the card lets you change; `moved`, on `lost`, the folder the
  * chat moved to (a worktree), where the agent starts its new session; `changes`, on `changed` and on a cold one, what
- * the chat sends ahead of its history that changed since it last sent it, in words.
+ * the chat sends ahead of its history that changed since it last sent it, in words. `struck`: what Filament tried
+ * first in the card's place where no card asks, and why each was not made (a summary failed, or one was paid already).
  * @typedef {{ kind: "size" | "cold" | "lost" | "changed" | "refused" | "switched" | "summoned", why?: string | null, sends?: boolean, midTurn?: boolean,
  *   reads?: { kind: "model" | "agent", name: string, from: "session" | "copy" } | null,
  *   cache?: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null,
  *   tokens?: number | null, estimated?: boolean, usable?: number | null, window?: number | null, switch?: SwitchAsk, maxInput?: number, forms?: Record<string, { tokens: number, whole: number, fixed: number }>,
- *   carry?: string, moved?: string, changes?: string[], ways?: string[] }} Ask
+ *   carry?: string, moved?: string, changes?: string[], ways?: string[], struck?: { by: string, why: string }[] }} Ask
  */
 
 /**
@@ -409,12 +410,13 @@ export function errorBanner(message, cb = {}) {
  */
 export function askOf(errorBody, facts) {
   const forms = errorBody?.forms ? { forms: errorBody.forms } : {};
+  const struck = Array.isArray(errorBody?.struck) && errorBody.struck.length ? { struck: errorBody.struck.map((/** @type {any} */ x) => ({ by: String(x?.by || ""), why: String(x?.why || "") })) } : {};
   const s = errorBody?.switchQuestion;
-  if (s) return { ...forms, kind: "switched", switch: s, usable: s.usable ?? null, window: s.window ?? null };
+  if (s) return { ...forms, ...struck, kind: "switched", switch: s, usable: s.usable ?? null, window: s.window ?? null };
   const q = errorBody?.resumeQuestion;
-  if (q) return { ...forms, ...(Array.isArray(q.ways) ? { ways: q.ways } : {}), ...(q.maxInput != null ? { maxInput: q.maxInput } : {}), kind: q.why === "lost" ? "lost" : q.why === "changed" ? "changed" : "cold", reads: q.reads || null, cache: q.cache || null, tokens: q.held ?? null, estimated: !!q.estimated, usable: q.usable ?? null, window: q.window ?? null, ...(q.moved ? { moved: String(q.moved) } : {}), ...(q.why === "lost" && q.carry ? { carry: String(q.carry) } : {}), ...(Array.isArray(q.changes) && q.changes.length ? { changes: q.changes.map(String) } : {}) };
+  if (q) return { ...forms, ...struck, ...(Array.isArray(q.ways) ? { ways: q.ways } : {}), ...(q.maxInput != null ? { maxInput: q.maxInput } : {}), kind: q.why === "lost" ? "lost" : q.why === "changed" ? "changed" : "cold", reads: q.reads || null, cache: q.cache || null, tokens: q.held ?? null, estimated: !!q.estimated, usable: q.usable ?? null, window: q.window ?? null, ...(q.moved ? { moved: String(q.moved) } : {}), ...(q.why === "lost" && q.carry ? { carry: String(q.carry) } : {}), ...(Array.isArray(q.changes) && q.changes.length ? { changes: q.changes.map(String) } : {}) };
   if (errorBody?.needsCompaction)
-    return { kind: "size", why: errorBody.why || null, reads: errorBody.reads || null, cache: errorBody.cache || null, tokens: errorBody.sentTokens ?? null, estimated: errorBody.estimated !== false, usable: errorBody.usable ?? null, window: errorBody.window ?? null, ...(errorBody.carry ? { carry: String(errorBody.carry) } : {}) };
+    return { ...struck, kind: "size", why: errorBody.why || null, reads: errorBody.reads || null, cache: errorBody.cache || null, tokens: errorBody.sentTokens ?? null, estimated: errorBody.estimated !== false, usable: errorBody.usable ?? null, window: errorBody.window ?? null, ...(errorBody.carry ? { carry: String(errorBody.carry) } : {}) };
   return facts?.needsRoom ? { kind: "refused" } : null;
 }
 
@@ -440,11 +442,13 @@ export function withoutAsked(turns, turn) {
  */
 export function askFacts(ask) {
   const out = [];
+  // What Filament tried first in the card's place, and why it was not made (the lead's Q1).
+  const tried = (ask.struck || []).map((x) => `Not made first: ${x.by} (${x.why})`);
   const s = ask.switch;
   if (s) {
     if (ask.window) out.push(`${toNamed(s)}'s window: ${fmt.n(ask.window)} tokens${ask.usable ? ` · the line is at ${fmt.n(ask.usable)}` : ""}`);
     if (s.own && !s.resumes) out.push(`Its own prompt and tools take ≈${fmt.n(s.own)}`);
-    return out;
+    return [...out, ...tried];
   }
   const r = ask.reads;
   if (r) out.push(r.kind !== "agent" ? `Read by ${r.name}` : r.from === "session" ? `Read by ${r.name}, in its own session` : `Read by ${r.name}, in a new session started from Filament's copy`);
@@ -453,7 +457,7 @@ export function askFacts(ask) {
   if (c?.state === "warm") out.push(`Cache warm · ${spanWords(c.leftMs)} left`);
   else if (c?.state === "cold") out.push(`Cache cold · idle ${spanWords(c.idleMs)}, it lasts ${spanWords(c.ttlMs)}`);
   else if (c?.state === "none") out.push("No cache · its replies cached nothing");
-  return out;
+  return [...out, ...tried];
 }
 
 /**

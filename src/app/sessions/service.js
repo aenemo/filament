@@ -22,8 +22,8 @@ import { redactorOf } from "../../core/redact.js";
 import { AGENT_CACHE_MS, agentCacheClock, cacheClock, cacheLifetime, resumeWords, writtenTtlMs, routeCacheTtl, ttlMsOf } from "./cache-clock.js";
 import { STEERING_HEAD, relayedWords } from "../../core/relay-words.js";
 import { imageBlock } from "../../core/media.js";
-import { AGENT_CARRIES, LOOP_CARRIES, handedNote, handedOf, movedLine, movedOnLine, switchWords } from "./switch-question.js";
-import { askPick, carryPick, chosenKind, roomLastResort, switchPick, switchWay, transferFits } from "../../core/card-picks.js";
+import { AGENT_CARRIES, LOOP_CARRIES, carryOn, handedNote, handedOf, lineRoomBy, movedLine, movedOnLine, switchWords } from "./switch-question.js";
+import { askPick, carryPick, chosenKind, roomLastResort, switchPick, transferFits } from "../../core/card-picks.js";
 import { hasOpenTasks } from "../../core/task-graph.js";
 import { createAccountRecovery, filesProblem, recoveryChanged, recoveryLine, workProblem } from "./account-recovery.js";
 import { createProjectMove } from "./project-move.js";
@@ -564,7 +564,10 @@ export function settingsChangeOfLine(line) {
  * waits for it. `fellThrough`: what the moved turn's end left to the turn that goes on, done where none does (its
  * goal's next round weighed). `chose`: what Filament chose it carries where nobody did (`moveCarry`), said in the notes
  * of the turn that goes on.
- * @typedef {{ attempted: boolean, current: () => boolean, to: string, failure?: string }} Transfer
+ * A transfer, one send's or one move's: `attempted` once a summary pass began on it (one per transfer); `current` whether
+ * its destination still stands; `stale` once the conversation changed under a pass (`transferWrite`'s guard): the message
+ * waits then, as where the destination changed; `failure` the words the waiting message's card says.
+ * @typedef {{ attempted: boolean, current: () => boolean, to: string, stale?: boolean, failure?: string }} Transfer
  * @typedef {{ id: number, transfer?: Transfer, sourceTurn?: number, attemptedSend?: boolean, answered?: boolean, sameEngine?: boolean, carrying?: import("../../services/runs.js").SteerMessage[], name: string, side: import("../../core/switch-kind.js").RunsOn, from: string, to: string, carry: string | null, sideModel?: string | null,
  *   at: number, claimed: Promise<void>, settle: () => void, fellThrough: (() => void) | null, chose?: string[] }} MoveOwed
  */
@@ -3497,7 +3500,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
      * The questions answered so far, each kind once a send (asked again, it is the card's), and whether the person
      * stopped room Filament was making for it (`stopped`: from there on, room is the card's to make).
      */
-    const sent = { asked: /** @type {Set<string>} */ (new Set()), stopped: false };
+    const sent = { asked: /** @type {Set<string>} */ (new Set()), stopped: false, struck: /** @type {Struck[]} */ ([]) };
     /** @type {{ id: string, account?: string, transfer?: Transfer }} */
     const send = { id: "" };
     let message = input;
@@ -3523,7 +3526,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
             log("warn", `sessions: chat ${id}: the card its send asked was not answered by Filament (${err?.message || err}): it asks the person`);
           }
           if (!next && send.transfer?.failure) throw refusal(409, send.transfer.failure, { ...e.extra, transferError: send.transfer.failure });
-          if (!next) throw e;
+          // The card asks, saying what was tried first and why it was not made (the lead's Q1).
+          if (!next) throw sent.struck.length ? refusal(409, e.message, { ...e.extra, struck: sent.struck }) : e;
           // A retry must not replay a settings edit over a newer choice made during the handoff.
           message = { ...next, settingsPatch: undefined };
         }
@@ -3549,7 +3553,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       archive().getCompactions(chain.id).map((c) => c.id),
     ]);
     const source = version();
-    const guard = () => transfer.current() && version() === source ? null : "the destination or conversation changed during the transfer";
+    const guard = () => {
+      if (transfer.current() && version() === source) return null;
+      transfer.stale = true;
+      return "the destination or conversation changed during the transfer";
+    };
     return {
       guard,
       /** @param {string} model @param {boolean} self */
@@ -3571,6 +3579,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   /** A send answering its own 409 still owns its place between attempts. @type {Map<string, object>} */
   const sending = new Map();
 
+  /** @typedef {import("./switch-question.js").Struck} Struck */
+
   /**
    * The way on from a question the send asked (`refusal` 409 with `switchQuestion`, `resumeQuestion` or
    * `needsCompaction`), where Settings › Experimental says no card asks for it: Ask before a handoff
@@ -3580,16 +3590,17 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * question (`sendAsIs`), room made first where that is the answer (`compact` with `sending`, the page's Compact and
    * send). A way that cannot be taken — a writer whose provider ran out though its cache reads warm, a summary that
    * failed — is struck, and the next the rule gives is taken (the owner's of 12-07: "there should be fallbacks just in
-   * case one strategy about compaction or handoff fails"); Stop pressed on a handoff takes the way with no summary. Null
-   * — the card asks, with why — where its switch is on, the question came again, no way is left, the person stopped
-   * the room being made, or the asker hung up. What it chose goes to `chose`.
+   * case one strategy about compaction or handoff fails"); a switch's by `carryOn`, one paid summary at most. Stop
+   * pressed on a switch's handoff takes the fold where it fits, else the copy as it stands. Null — the card asks, with
+   * why and what was struck (`struck`) — where its switch is on, the question came again, no way is left, the person
+   * stopped the room being made, a summary was attempted already, or the asker hung up. What it chose goes to `chose`.
    * Once the person stopped room it was making for this send (`stopped`), it makes none again: a question that needs room
    * is the card's.
    * @param {string} id @param {any} input  the message as last sent @param {any} e  what the send threw
-   * @param {{ asked: Set<string>, transfer?: Transfer, stopped: boolean, stop: () => void, chose: string[], res: import("node:http").ServerResponse | null }} o
+   * @param {{ asked: Set<string>, transfer?: Transfer, stopped: boolean, stop: () => void, struck: Struck[], chose: string[], res: import("node:http").ServerResponse | null }} o
    * @returns {Promise<any | null>}  the message to send again, or null
    */
-  async function answerAsked(id, input, e, { asked, transfer, stopped, stop, chose, res }) {
+  async function answerAsked(id, input, e, { asked, transfer, stopped, stop, struck, chose, res }) {
     const x = e?.status === 409 && e.extra ? e.extra : null;
     const q = x?.switchQuestion || x?.resumeQuestion || null;
     const kind = x?.switchQuestion ? "switch" : x?.resumeQuestion ? String(x.resumeQuestion.why) : x?.needsCompaction ? "size" : null;
@@ -3600,36 +3611,25 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const said = (/** @type {string} */ words, how = "as its card recommends") => chose.push(`asked: ${words}, ${how}: Settings › Experimental › ${kind === "switch" ? "Ask before a handoff" : "Ask before compacting"} is off`);
     const formName = (/** @type {string} */ form) => CARRY_WORDS.find((w) => w.id === form)?.name || form;
     if (kind === "switch") {
-      const forms = x.forms ?? null;
-      const to = String(q.to?.name || "the side switched to");
-      let ask = q;
-      /** The ways taken so far: none twice, so a way that comes back after it failed is the card's. @type {Set<string>} */
-      const tried = new Set();
-      for (;;) {
-        const pick = switchPick(ask, { forms });
-        if (tried.has(pick)) return null;
-        tried.add(pick);
-        // As the card's press does it (core/card-picks.js `switchWay`): into Filament's loop the fold is the copy folded
-        // first; into a coding agent's fresh session it is a form the session carries.
-        const way = switchWay(pick, ask);
-        if (!("room" in way)) {
-          said("send" in way ? `the switch to ${to} went as the chat stands` : `${to}'s fresh session carries the chat as ${formName(way.carry)}`);
-          return "send" in way ? { ...input, sendAsIs: true } : { ...input, carry: way.carry };
-        }
-        const room = way.room === "handoff" ? handoffRoom(ask.handoff) : way.room === "side" ? { method: "summary", once: { writer: "model" } } : { method: "fold" };
-        const by = pick === "fold" ? "Filament's instant fold" : `a summary by ${String((pick === "handoff" ? ask.handoff : ask.side)?.by || "the side model")}`;
-        const made = await roomFirst(id, room, res, transfer);
-        if (made === true) {
-          said(`the switch to ${to} went from ${by}`);
-          return { ...input, sendAsIs: true };
-        }
-        if (made === null) return null;
-        // Stopped: the way with no summary, and room past the line the card's to make. Failed: the next way, this one
-        // struck.
-        chose.push(`asked: ${by} first ${made === "stopped" ? "was stopped" : `could not be made (${made})`}`);
-        if (made === "stopped") stop();
-        ask = made === "stopped" ? { ...ask, handoff: null, side: null, fold: null } : { ...ask, [pick]: null };
-      }
+      const went = await carryOn(q, {
+        forms: x.forms ?? null,
+        noun: "switch",
+        to: String(q.to?.name || "the side switched to"),
+        struck,
+        chose,
+        said,
+        make: async (way, ask) => {
+          const made = await roomFirst(id, way === "handoff" ? handoffRoom(ask.handoff) : way === "side" ? { method: "summary", once: { writer: "model" } } : { method: "fold" }, res, transfer);
+          // Stopped (the lead's Q2): no summary is made for this send again, and room past the line is the card's.
+          if (made === "stopped") {
+            stop();
+            if (transfer) transfer.attempted = true;
+          }
+          return made;
+        },
+      });
+      if (!went || went === "stopped") return null;
+      return "carry" in went ? { ...input, carry: went.carry } : { ...input, sendAsIs: true };
     }
     const chain = chainOf(id);
     const eff = settingsOf(chain.id).effective;
@@ -3647,9 +3647,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const carried = x.carry && input?.carry == null ? { carry: x.carry } : {};
     const plan = (await preview(id, { compaction: true })).compaction;
     /** @type {Set<string>} */
-    const struck = new Set(Object.keys(ROOM_SAID).filter((way) => q?.ways && !q.ways.includes(way)));
+    const off = new Set(Object.keys(ROOM_SAID).filter((way) => q?.ways && !q.ways.includes(way)));
     for (;;) {
-      const open = withoutStruck(plan, struck, (m) => writerProblem(cfg, m));
+      const open = withoutStruck(plan, off, (m) => writerProblem(cfg, m));
       const changed = kind === "changed";
       // The way recommended; past the line with none, any way that can run (`roomLastResort`): a message nobody is asked
       // about never waits on a card.
@@ -3666,18 +3666,21 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         return { ...input, ...carried, sendAsIs: true };
       }
       if (made === null || made === "stopped") return null;
-      chose.push(`asked: ${ROOM_SAID[pick]} could not make room (${made})`);
-      struck.add(pick);
+      chose.push(`asked: ${ROOM_SAID[pick]} could not make room (${made.why})`);
+      struck.push({ way: pick, by: ROOM_SAID[pick], why: made.why });
+      off.add(pick);
     }
   }
 
   /**
    * Room made before a message a card's answer sends (`answerAsked`), as the page's Compact and send makes it: true
    * where it was made — or stands made already (`covered`, a press whose send was refused) —; "stopped" where the
-   * person stopped it; null where the asker hung up meanwhile, and nobody waits for the message; else why it was not.
+   * person stopped it; null where the asker hung up meanwhile, and nobody waits for the message, or the transfer's
+   * destination changed (`transfer.failure` says so); else why it was not, and whether a summary was paid for on the
+   * transfer by then (`paid`).
    * @param {string} id @param {{ method?: string, way?: string, once?: { writer: string }, by?: "last" }} room
    * @param {import("node:http").ServerResponse | null} res @param {Transfer} [transfer]
-   * @returns {Promise<true | null | string>}
+   * @returns {Promise<true | null | "stopped" | { why: string, paid: boolean }>}
    */
   async function roomFirst(id, room, res, transfer) {
     const gone = () => !!res && (res.destroyed || res.writableEnded);
@@ -3690,11 +3693,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (gone()) return null;
       if (err?.extra?.covered === true) return true;
       if (err?.extra?.stopped === true) return "stopped";
-      if (transfer && (transfer.attempted || !transfer.current())) {
-        transfer.failure = String(err?.message || err);
+      const why = String(err?.message || err);
+      if (transfer && (transfer.stale || !transfer.current())) {
+        transfer.failure = why;
         return null;
       }
-      return String(err?.message || err);
+      return { why, paid: !!transfer?.attempted };
     } finally {
       roomForSend.delete(chainId);
     }
@@ -4733,13 +4737,17 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       /** The agent's own compaction at the line, where it left the agent's context past the line still. */
       /** @type {Awaited<ReturnType<typeof compactor.own>> & { ok: true } | null} */
       let leftPast = null;
-      if ((agentUp ? !!agentAt?.over || (seeds && c.report.overLine) || updateFold : c.report.overLine) && !typedCommand && !asks && !operation?.attempted) {
+      // Once a summary was attempted for the transfer, room at the line is the compaction card's for a message the person
+      // sends, and a fold's for a turn nobody attends (`lineRoomBy`).
+      const lineBy = lineRoomBy({ attempted: !!operation?.attempted, attended: who.person && !unattended });
+      const foldOnly = lineBy === "fold";
+      if ((agentUp ? !!agentAt?.over || (seeds && c.report.overLine) || updateFold : c.report.overLine) && !typedCommand && !asks && lineBy) {
         // Said while it runs (decision 1 of the codebase pass): a summary can take minutes, and until the request is
         // sent the page has no run to draw — the holder's phase is what tells it, and any tab following the session.
         // A summary Filament writes can be let go from there (`skippable`, the filament-agent plan's D6).
         const since = now();
-        const method = updateFold ? "fold" : compactionSettingsOf(eff).method;
-        const agentWay = updateFold ? null : room;
+        const method = updateFold || foldOnly ? "fold" : compactionSettingsOf(eff).method;
+        const agentWay = updateFold || foldOnly ? null : room;
         /** @param {string} m @param {boolean} [skippable] */
         const saying = (m, skippable = false) => {
           if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, { kind: "compacting", method: m, since, ...(skippable ? { skippable: true } : {}) });
@@ -4789,7 +4797,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
                 skip, fallback: !held, job: progress.job, onStep: progress.onStep,
                 ...(operation ? transferWrite(chain, operation, "The conversation is too large") : {}),
                 ...(held ? { held: held.held, orFold: true } : {}),
-                ...(updateFold ? { method } : {}),
+                ...(updateFold || foldOnly ? { method } : {}),
               };
               const self = agentFailed ? null : agentWay?.writer || null;
               compacted = await compactor.run({ ...ours, self, fallback: !held && !self });
@@ -5653,8 +5661,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         why = "the chat's model was switched to another engine again";
         return;
       }
-      // Nobody chose what it carries — Ask before a handoff is off, or a step said with no carry —: Filament chooses as the
-      // card recommends (`moveCarry`); a choice the person made is made as they chose it.
+      // A choice the person made is made as they chose it; where nobody chose what it carries — Ask before a handoff is
+      // off, or a step said with no carry —, or what they chose could not be made, Filament chooses as the card
+      // recommends (`moveCarry`).
       owed.transfer = {
         attempted: false, to: owed.to,
         current: () => {
@@ -5662,10 +5671,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           return movesOwed.get(chainId) === owed && !notByItself(current) && !stoppedSince(current) && !!moveStands(current, owed);
         },
       };
-      const went = owed.sameEngine ? "none" : owed.carry == null ? await moveCarry(chain, owed) : firstOf(owed) ? await handOver(chainId, owed) : "none";
-      if ((went === "failed" && owed.transfer.attempted) || !owed.transfer.current()) {
+      const went = owed.sameEngine ? "none" : await moveCarry(chain, owed);
+      if (owed.transfer.stale || !owed.transfer.current()) {
         held = true;
-        why = "the handoff failed or the destination changed";
+        why = "the chat was stopped or moved again while its handoff was made";
         return;
       }
       if (went === "stopped") {
@@ -5713,18 +5722,33 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   }
 
   /**
-   * What a move nobody chose a carry for carries (the owner's of 12-07): the switch question its turn's send would ask,
-   * weighed on the chat as the moved turn left it (`questionTo`), answered as its card recommends (core/card-picks.js
-   * `switchPick`) — a form for a coding agent's fresh session, set on `owed.carry` for the turn's send; or a handoff, the
-   * side model's summary or into Filament's loop the instant fold, made first (`handOver`). One that cannot be made, or
-   * fails, gives way to the next the rule gives, down to the copy as it stands. What it chose goes to `owed.chose`.
+   * What a move carries (the owner's of 12-07, the lead's X12 B). A carry the person chose on the switch's card is made
+   * first (`handOver`). Where nobody chose one, or the one chosen could not be made, the switch question its turn's send
+   * would ask, weighed on the chat as the moved turn left it (`questionTo`), is answered as its card recommends, in the
+   * one order a send's answer takes (`carryOn`): a form for a coding agent's fresh session, set on `owed.carry` for the
+   * turn's send; or a handoff, the side model's summary or into Filament's loop the fold, made first (`handOver`). A way
+   * that cannot be made gives way to the next, one paid summary at most, and none the person did not choose after one
+   * they chose, down to the copy as it stands: the turn goes on, and its line makes room by fold. What it chose goes to
+   * `owed.chose`.
    * → "stopped" where the person stopped a handoff (no turn goes on then), else "made" or "none".
-   * @param {any} chain @param {MoveOwed} owed @returns {Promise<"made" | "none" | "failed" | "stopped">}
+   * @param {any} chain @param {MoveOwed} owed @returns {Promise<"made" | "none" | "stopped">}
    */
   async function moveCarry(chain, owed) {
     /** @type {string[]} */
     const chose = (owed.chose = []);
     const said = (/** @type {string} */ words) => chose.push(`asked: ${words}, as the switch's card recommends`);
+    /** @type {Struck[]} */
+    const struck = [];
+    if (owed.carry != null) {
+      if (!firstOf(owed)) return "none";
+      const made = await handOver(chain.id, owed);
+      if (made === true) return "made";
+      if (made === "stopped") return "stopped";
+      if (made === null) return "none";
+      const by = owed.carry === "fold" ? "Filament's instant fold" : owed.carry === "side" ? "a summary by the side model" : "a summary by the model that answered last";
+      struck.push({ way: owed.carry, by, why: made.why });
+      chose.push(`asked: ${by}, chosen on the switch's card, could not be made (${made.why}), and no summary is made that was not chosen`);
+    }
     /** @type {Awaited<ReturnType<typeof questionTo>>} */
     let asked = null;
     try {
@@ -5735,27 +5759,28 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     } catch (/** @type {any} */ e) {
       log("warn", `sessions: session ${chain.id}: what its move carries was not weighed (${e?.message || e}): the turn on ${owed.to} carries the chat's own form`);
     }
-    if (!asked) return "none";
-    let q = asked.question;
-    for (;;) {
-      const pick = switchPick(q, { forms: q.loop || q.resumes ? null : asked.forms || null });
-      // As the card's press does it (core/card-picks.js `switchWay`): into a coding agent a fold is a form its session carries.
-      if (!("room" in switchWay(pick, q))) {
-        owed.carry = pick === "send" ? null : pick;
-        said(pick === "send" ? `the move to ${owed.to} went on as the chat stands` : `${owed.to}'s fresh session carries the chat as ${CARRY_WORDS.find((w) => w.id === pick)?.name || pick}`);
-        return "none";
-      }
-      owed.carry = pick;
-      const by = pick === "fold" ? "Filament's instant fold" : `a summary by ${String((pick === "handoff" ? q.handoff : q.side)?.by || "the side model")}`;
-      const made = await handOver(chain.id, owed);
-      if (made === "made") {
-        said(`the move to ${owed.to} went on from ${by}`);
-        return made;
-      }
-      if (made === "stopped" || (made === "failed" && owed.transfer?.attempted)) return made;
-      chose.push(`asked: ${by} could not be made first`);
-      q = { ...q, [pick]: null };
+    if (!asked) {
+      owed.carry = null;
+      return "none";
     }
+    const q = struck.length ? { ...asked.question, handoff: null, side: null } : asked.question;
+    const went = await carryOn(q, {
+      forms: q.loop || q.resumes ? null : asked.forms || null,
+      noun: "move",
+      to: owed.to,
+      struck,
+      chose,
+      said,
+      stops: true,
+      make: (way) => {
+        owed.carry = way;
+        return handOver(chain.id, owed);
+      },
+    });
+    if (went === "stopped") return "stopped";
+    if (went && "made" in went) return "made";
+    owed.carry = went && "carry" in went ? went.carry : null;
+    return "none";
   }
 
   /**
@@ -5772,9 +5797,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * on the card for this once, else the chat's), or into Filament's loop the instant fold (`fold`). One that cannot be
    * made now (`handoffOf`, `sideHandoffOf`, `foldFirstOf`: nothing since the newest compaction, no model to write it, a
    * compaction that would leave the chat no smaller), or that fails, leaves the copy as it stands, said in the log, and
-   * the turn goes on: the person asked for the move, and the turn's own line makes room where the copy does not fit.
-   * → "stopped" where the person stopped it: no turn goes on then.
-   * @param {string} chainId @param {MoveOwed} owed @returns {Promise<"made" | "none" | "failed" | "stopped">}
+   * the next way is taken (`moveCarry`): the person asked for the move.
+   * → true where it was made; "stopped" where the person stopped it: no turn goes on then; null where the chat changed
+   * under it or the move stands no more; else why not, and whether a summary was paid for on the move by then (`paid`).
+   * @param {string} chainId @param {MoveOwed} owed @returns {Promise<true | "stopped" | null | { why: string, paid: boolean }>}
    */
   async function handOver(chainId, owed) {
     const side = owed.carry === "side";
@@ -5794,21 +5820,23 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         ? await foldFirstOf(chain, cfg, settings, all, viewed, compactions, owed.name, (await loopMoveMeasured(chain, { message: movedOnLine(owed.from, owed.to), content: moveContent(owed, owed.to), turns: viewed, compactions, lastUp })).measure)
         : side ? await sideHandoffOf(chain, cfg, settings, all, viewed, compactions, owed.name, pick) : await handoffOf(chain, cfg, settings, all, viewed, compactions, cwdOf(chain), owed.name);
       if (!first) {
-        log("info", `sessions: session ${chainId}: no ${what} can be made now: the turn on ${owed.to} reads the copy as it stands`);
-        return "none";
+        log("info", `sessions: session ${chainId}: no ${what} can be made now: the move to ${owed.to} takes the next way`);
+        return { why: `no ${what} can be made now`, paid: !!owed.transfer?.attempted };
       }
       const handoff = /** @type {import("./switch-question.js").Handoff | null} */ (fold ? null : first);
       await compact(chain.id, { transfer: owed.transfer, sending: true, ...(!handoff
         ? { method: "fold" }
         : handoff.way === "side" ? { method: "summary", once: { writer: "model", ...(pick ? { model: pick } : {}) } } : { ...(handoff.way === "summary" ? { method: "summary", once: { writer: "session" } } : { way: handoff.way }), by: "last" }) });
-      return "made";
+      return true;
     } catch (/** @type {any} */ e) {
       if (e?.extra?.stopped) {
         log("info", `sessions: session ${chainId}: the person stopped the ${what}: no turn goes on on ${owed.to}, and their next message runs there`);
         return "stopped";
       }
-      log("warn", `sessions: session ${chainId}: the ${what} was not made (${e?.message || e}): the turn on ${owed.to} reads the copy as it stands`);
-      return "failed";
+      // The chat changed under it, or the move stands no more: no other way is made for it.
+      if (owed.transfer?.stale || owed.transfer?.current() === false) return null;
+      log("warn", `sessions: session ${chainId}: the ${what} was not made (${e?.message || e}): the move to ${owed.to} takes the next way`);
+      return { why: String(e?.message || e), paid: !!owed.transfer?.attempted };
     }
   }
 

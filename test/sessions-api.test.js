@@ -4125,12 +4125,16 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     assert.equal(chosen?.extra?.switchQuestion?.suggested, "words", "the form a layer chose");
   });
 
-  const tightSwitch = async () => {
-    // m2's window holds the chat's prompt and tools and little more: the chat is past its line. The model that answered
-    // last is held out, and the instant fold is off: the side model's summary is the way.
+  /**
+   * m2's window holds the chat's prompt and tools and little more: the chat is past its line. The model that answered last
+   * is held out (`walled`; null: its handoff from its warm cache is the first way), and the instant fold is off: the side
+   * model's summary is the way.
+   * @param {{ walled?: ((name: string) => string | null) | null }} [o]
+   */
+  const tightSwitch = async ({ walled = (name) => (name === "m" ? "its allowance is spent" : null) } = {}) => {
     let small = 1_000_000;
     const pipe = fakePipeline({ resultText: () => "x".repeat(40000) });
-    const s = createSessions({ ...deps(pipe), walled: (/** @type {string} */ name) => (name === "m" ? "its allowance is spent" : null), config: { get: () => ({ ...config.get(), experimental: { askHandoff: false, askCompaction: false }, upstreams: [{ id: "u", type: "anthropic", pricing: { m2: { input: 1, output: 1, contextTokens: small } } }], routes: [{ match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] }) } });
+    const s = createSessions({ ...deps(pipe), walled, config: { get: () => ({ ...config.get(), experimental: { askHandoff: false, askCompaction: false }, upstreams: [{ id: "u", type: "anthropic", pricing: { m2: { input: 1, output: 1, contextTokens: small } } }], routes: [{ match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] }) } });
     const { id } = s.create({ cwd: folder, model: "agent/m", settings: { context: { compaction: { instantTokens: 0, model: "side-1" } } } });
     await s.turn(id, { content: "one" }, fakeReq(), new FakeRes());
     archive.mergeTurnMeta(archive.turnBodies(id).at(-1).turnId, { facts: { upstream: "u", model: "m", tokens: { input: 10, output: 5, cacheRead: 900, cacheWrite: 100 } } });
@@ -4179,7 +4183,10 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     }
   });
 
-  test("a failed handoff cannot start a second paid summary at the line", async () => {
+  // Changed in the open (the lead's X12 B Q1): the summary's error was the card, with no way on from it; now the copy goes
+  // on in the one order, no second summary is made, and the room the line needs is the compaction card's, which says
+  // what was tried first.
+  test("a failed handoff cannot start a second paid summary at the line: the compaction card asks, saying what was tried", async () => {
     const { s, id, pipe } = await tightSwitch();
     const was = memory.callModel;
     let calls = 0;
@@ -4191,12 +4198,40 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     };
     try {
       const before = pipe.calls.length;
-      await assert.rejects(s.turn(id, { content: "two" }, fakeReq(), new FakeRes()), { status: 409, message: /writer refused/ });
+      const e = await s.turn(id, { content: "two" }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ x) => x);
+      assert.equal(e?.status, 409);
+      assert.equal(e.extra?.needsCompaction, true, `the compaction card asks: ${e?.message}`);
+      assert.deepEqual(e.extra.struck.map((/** @type {any} */ x) => [x.way, x.by]), [["side", "a summary by side-1"]]);
+      assert.match(e.extra.struck[0].why, /writer refused/);
       assert.match(progress, /Making room.*m2.*side-1 via u may incur a charge/);
       assert.equal(calls, 1);
       assert.equal(pipe.calls.length, before);
       assert.deepEqual(archive.getCompactions(id), []);
       assert.equal(s.transcript(id).turns.length, 1);
+    } finally {
+      memory.callModel = was;
+    }
+  });
+
+  // (fails before: yes — the lead's X12 B Q1: a paid handoff by the model that answered last that failed left the transfer's
+  // error alone on the card, and said nothing of the side model's summary, which no answer may pay for after it)
+  test("a paid handoff that failed strikes the side model's summary: one model call, and the card says both", async () => {
+    const { s, id, pipe } = await tightSwitch({ walled: null });
+    const was = memory.callModel;
+    let calls = 0;
+    memory.callModel = async () => {
+      calls++;
+      throw new Error("writer refused");
+    };
+    try {
+      const before = pipe.calls.length;
+      const e = await s.turn(id, { content: "two" }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ x) => x);
+      assert.equal(e?.extra?.needsCompaction, true, `the compaction card asks: ${e?.message}`);
+      assert.deepEqual(e.extra.struck.map((/** @type {any} */ x) => [x.way, x.by]), [["handoff", "a summary by m"], ["side", "a summary by side-1"]]);
+      assert.equal(e.extra.struck[1].why, "a summary was already attempted for this switch");
+      assert.equal(calls, 1, "no second summary");
+      assert.equal(pipe.calls.length, before);
+      assert.deepEqual(archive.getCompactions(id), []);
     } finally {
       memory.callModel = was;
     }

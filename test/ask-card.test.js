@@ -123,6 +123,17 @@ describe("the card that asks before a message is sent", () => {
     assert.deepEqual([spanWords(40_000), spanWords(720_000), spanWords(7_800_000), spanWords(3_600_000)], ["40 s", "12 min", "2 h 10 min", "1 h"]);
   });
 
+  // (fails before: yes — the lead's X12 B Q1: a summary that failed in the card's place left only its error, and the
+  // card that came after said nothing of what was tried)
+  test("the facts end with what Filament tried first in the card's place, and why each was not made", () => {
+    const struck = [{ way: "side", by: "a summary by side-1", why: "writer refused" }, { way: "handoff", by: "a summary by m", why: "a summary was already attempted for this switch" }];
+    const size = /** @type {any} */ (askOf({ needsCompaction: true, sentTokens: 180_000, estimated: false, window: 200_000, struck }, null));
+    assert.deepEqual(askFacts(size), ["180,000 of 200,000 tokens", "Not made first: a summary by side-1 (writer refused)", "Not made first: a summary by m (a summary was already attempted for this switch)"]);
+    const switched = /** @type {any} */ (askOf({ switchQuestion: { from: { name: "A" }, to: { name: "B" } }, struck: [struck[0]] }, null));
+    assert.deepEqual(askFacts(switched), ["Not made first: a summary by side-1 (writer refused)"]);
+    assert.equal(/** @type {any} */ (askOf({ needsCompaction: true, struck: [] }, null)).struck, undefined, "none tried: no line");
+  });
+
   // (fails before: yes — the card opened with the server's "the agent's context holds 408,244 of its 1,000,000-token
   // window, past the 400,000-token compaction line" and seven ways under it; the owner: "no one would understand what
   // is happening")

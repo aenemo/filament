@@ -15,6 +15,8 @@
 // on where the login that answered last can write none, its plan's limit reached (the owner's of 11-27). Into the loop,
 // Filament can fold its copy first too, with no model call (`fold`, the owner's of 12-07).
 import { CARRY_FORMS } from "../../services/session-settings.js";
+import { switchPick, switchWay } from "../../core/card-picks.js";
+import { CARRY_WORDS, nameIn } from "../../core/context-words.js";
 
 /**
  * What can be written before the chat moves on, the head Filament's copy starts from: by the model that answered last,
@@ -211,3 +213,67 @@ export const LOOP_CARRIES = Object.freeze(["send", "handoff", "side", "fold"]);
  * (`handoff`) or by the session's side model (`side`), the fresh session then starting from it in the chat's own form.
  */
 export const AGENT_CARRIES = Object.freeze([...CARRY_FORMS, "handoff", "side"]);
+
+/**
+ * How a turn makes room at its line (the lead's X12 B Q1, Q2): by the session's own method (`method`) until a summary
+ * was attempted for its transfer, paid for or stopped; after that a message the person sends waits on the compaction
+ * card (null), and a turn nobody attends (B7) makes it by fold, which calls no model.
+ * @param {{ attempted: boolean, attended: boolean }} o
+ * @returns {"method" | "fold" | null}
+ */
+export const lineRoomBy = ({ attempted, attended }) => (!attempted ? "method" : attended ? null : "fold");
+
+/** A way a switch's carry, or a card's answer in its place, could not take, and why. @typedef {{ way: string, by: string, why: string }} Struck */
+
+/**
+ * One order for what a chat carries into a reader's session where nobody is asked (the lead's X12 B, B6): the way the
+ * switch's card recommends (core/card-picks.js `switchPick`, pressed as `switchWay` maps it), its room made first where
+ * it makes room (`make`), struck where it could not be, and the next taken. Each struck way goes in `struck` and is said
+ * in `chose`. Filament pays for at most one summary per transfer by itself (the lead's Q1): once one was paid for and
+ * failed, or the person stopped one (Q2), no summary is a way any more. The fold goes where it fits, else the copy as it
+ * stands or the smallest form, and room at the line is then the compaction card's to make, or a fold's where nobody
+ * attends the turn. Ways already in `struck` are none from the start, and each way struck is none from then on.
+ * → `{ made }` the way whose room was made; `{ sent: true }` the copy as it stands; `{ carry }` the form a coding agent's
+ * fresh session carries; "stopped" where the person stopped one and `stops` (no turn goes on then); null where nobody
+ * waits for the message any more.
+ * @param {SwitchQuestion} q
+ * @param {{ forms?: Record<string, { tokens: number, fixed: number, whole: number }> | null, noun: string, to: string, struck: Struck[], chose: string[],
+ *   said: (words: string) => void, make: (way: "handoff" | "side" | "fold", q: any) => Promise<true | null | "stopped" | { why: string, paid: boolean }>, stops?: boolean }} o
+ * @returns {Promise<{ made: string } | { sent: true } | { carry: string } | "stopped" | null>}
+ */
+export async function carryOn(q, { forms = null, noun, to, struck, chose, said, make, stops = false }) {
+  /** @param {string} way @param {any} ask */
+  const byOf = (way, ask) => (way === "fold" ? "Filament's instant fold" : `a summary by ${String((way === "handoff" ? ask.handoff : ask.side)?.by || "the side model")}`);
+  /** @type {any} */
+  let ask = q;
+  for (const s of struck) ask = { ...ask, [s.way]: null };
+  for (;;) {
+    const way = switchWay(switchPick(ask, { forms }), ask);
+    if (!("room" in way)) {
+      said("send" in way ? `the ${noun} to ${to} went as the chat stands` : `${to}'s fresh session carries the chat as ${nameIn(CARRY_WORDS, way.carry)}`);
+      return "send" in way ? { sent: true } : { carry: way.carry };
+    }
+    const room = way.room;
+    const by = byOf(room, ask);
+    const made = await make(room, ask);
+    if (made === true) {
+      said(`the ${noun} to ${to} went from ${by}`);
+      return { made: room };
+    }
+    if (made === null) return null;
+    const stopped = made === "stopped";
+    struck.push({ way: room, by, why: stopped ? "stopped" : made.why });
+    chose.push(`asked: ${by} first ${stopped ? "was stopped" : `could not be made (${made.why})`}`);
+    if (stopped && stops) return "stopped";
+    if (stopped || made.paid) {
+      const why = stopped ? "Stop was pressed on the way before it" : "a summary was already attempted for this switch";
+      for (const other of /** @type {const} */ (["handoff", "side"])) {
+        if (other === room || !ask[other]) continue;
+        struck.push({ way: other, by: byOf(other, ask), why });
+        chose.push(`asked: ${byOf(other, ask)} was not made: ${why}`);
+      }
+      ask = { ...ask, handoff: null, side: null };
+    }
+    ask = { ...ask, [room]: null };
+  }
+}
