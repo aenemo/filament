@@ -4290,6 +4290,38 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     }
   });
 
+  // (fails before: yes — the lead's X12 B3: a move owed was kept in the process alone, and a restart before its turn lost it)
+  test("a move kept on the chat goes on as Filament starts: its turn is sent, a summary begun before counts as the one, and one a newer turn passed is dropped", async () => {
+    /** @type {string[]} */
+    const sent = [];
+    const pipe = fakePipeline({ resultText: () => "x".repeat(40000) });
+    const cfg = { ...config.get(), experimental: { askHandoff: false, askCompaction: true }, upstreams: [{ id: "u", type: "anthropic" }], routes: [{ match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] };
+    const s = createSessions({ ...deps(pipe), config: { get: () => cfg }, switchTurn: async (/** @type {string} */ chainId) => (sent.push(chainId), { status: 200, body: {} }) });
+    const { id } = s.create({ cwd: folder, model: "agent/m", settings: { context: { compaction: { model: "side-1" } } } });
+    await s.turn(id, { content: "one" }, fakeReq(), new FakeRes());
+    archive.mergeTurnMeta(archive.turnBodies(id).at(-1).turnId, { facts: { upstream: "u", model: "m", tokens: { input: 10, output: 5, cacheRead: 900, cacheWrite: 100 } } });
+    s.patchSettings(id, { patch: { model: { name: "agent/m2" } } });
+    const side = { upstream: "u", agent: false, base: "m2", effort: null, fast: false, flex: false };
+    const kept = { id: 7, name: "agent/m2", side, from: "m", to: "m2", carry: "side", sideModel: null, at: Date.now(), turn: archive.newestTurnN(id), attempted: true };
+    const was = memory.callModel;
+    let calls = 0;
+    memory.callModel = async () => (calls++, "SUMMARY: should not be written");
+    try {
+      archive.mergeMeta(id, { moveOwed: kept });
+      assert.equal(s.goOnMoves(), 1);
+      await until(() => (sent.length ? sent : null), "the move's turn sent");
+      await until(() => (archive.metaOf(id, ["moveOwed"])?.moveOwed ? null : true), "the move kept no more");
+      assert.deepEqual(sent, [id]);
+      assert.equal(calls, 0, "the summary begun before the restart was the transfer's one: none is written again");
+      archive.mergeMeta(id, { moveOwed: { ...kept, turn: kept.turn - 1 } });
+      assert.equal(s.goOnMoves(), 0, "a turn came since: owed no more");
+      assert.equal(archive.metaOf(id, ["moveOwed"])?.moveOwed, undefined);
+      assert.deepEqual(sent, [id]);
+    } finally {
+      memory.callModel = was;
+    }
+  });
+
   // (fails before: yes — the review of 12-07: a handoff the person stopped sent the message without it, and the line it
   // was past then had another summary started for it, unasked)
   test("a handoff the person stopped: the message goes without it, and the room the line needs is the card's", async () => {

@@ -276,6 +276,9 @@ describe("a move to another engine, provider or account while the turn runs", ()
       const owed = (await (await shim.api(`${at}/switch`)).json()).switch;
       assert.deepEqual(owed, { on: null, takes: null, pending: null, moving: null, owed: { id: owed?.owed?.id, name: "agent/brain-model", carry: "side", loop: true, at: owed?.owed?.at } });
       assert.ok(Number(owed.owed.at) > 0 && Number(owed.owed.at) <= Date.now(), "since when, on the clock a holder's since is on");
+      // (fails before: yes — the lead's X12 B3: kept in the process alone, a restart now lost it)
+      const kept = /** @type {any} */ (shim.app.memory.archive).metaOf(id, ["moveOwed"])?.moveOwed;
+      assert.deepEqual([kept?.carry, kept?.attempted], ["side", true], "kept on the chat, its summary begun");
       // A message the person sends now waits for the turn that goes on, and meets it.
       const meanwhile = shim.api(`${at}/turns`, { method: "POST", body: { content: "and then this", stream: false } });
       await new Promise((res) => setTimeout(res, 300));
@@ -289,6 +292,7 @@ describe("a move to another engine, provider or account while the turn runs", ()
       sideAsked = null;
     }
     const all = await finished(id, 3);
+    assert.equal(/** @type {any} */ (shim.app.memory.archive).metaOf(id, ["moveOwed"])?.moveOwed, undefined, "its turn took the chat: kept no more");
     assert.deepEqual(all[1].meta?.moved, { to: "agent/brain-model", carry: "side" });
     assert.deepEqual([all[2].meta?.by, all[2].meta?.facts?.upstream], ["switch", "agent-loop"]);
     assert.equal(up.received.filter((c) => c.body?.model === "brain-side").length, sideBefore + 1, "the side model wrote it");

@@ -4651,6 +4651,14 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
         }
       };
       resumedAtStart = resumeCutTurns({ plan, archive: memory?.archive ?? null, post, log });
+      // The moves the last stop left owed go on where they still stand (the lead's X12 B3): a chat's turn ended for a move,
+      // and Filament stopped before the turn on the side moved to took the chat.
+      try {
+        const moves = sessions.goOnMoves();
+        if (moves) log("info", `sessions: ${moves} move${moves === 1 ? "" : "s"} left owed as Filament last stopped, going on`);
+      } catch (/** @type {any} */ e) {
+        log("warn", `sessions: the moves left owed could not go on (${e?.message || e})`);
+      }
       // The chats owed a wake are woken once the cut turns went on, a few seconds apart (the nudge map of 11-10): a chat
       // that went on holds its turn, which carries what came.
       // At most OWED_HOLD_MAX_MS: one cut turn that compacts first holds no chat's wake as long (FabeleHelper's of 11-10).

@@ -563,13 +563,15 @@ export function settingsChangeOfLine(line) {
  * `claimed` settles once it took the chat, or will not (`settle`): a send that comes meanwhile
  * waits for it. `fellThrough`: what the moved turn's end left to the turn that goes on, done where none does (its
  * goal's next round weighed). `chose`: what Filament chose it carries where nobody did (`moveCarry`), said in the notes
- * of the turn that goes on.
- * A transfer, one send's or one move's: `attempted` once a summary pass began on it (one per transfer); `current` whether
- * its destination still stands; `stale` once the conversation changed under a pass (`transferWrite`'s guard): the message
- * waits then, as where the destination changed; `failure` the words the waiting message's card says.
- * @typedef {{ attempted: boolean, current: () => boolean, to: string, stale?: boolean, failure?: string }} Transfer
+ * of the turn that goes on. `turn`: the moved turn's number; `attempted`: a summary pass began for it — both kept on the
+ * chat with the move (`keepMove`), so a restart goes on with it (the lead's X12 B3).
+ * A transfer, one send's or one move's: `attempted` once a summary pass began on it (one per transfer), said to
+ * `onAttempt`; `current` whether its destination still stands; `stale` once the conversation changed under a pass
+ * (`transferWrite`'s guard): the message waits then, as where the destination changed; `failure` the words the waiting
+ * message's card says.
+ * @typedef {{ attempted: boolean, current: () => boolean, to: string, stale?: boolean, failure?: string, onAttempt?: () => void }} Transfer
  * @typedef {{ id: number, transfer?: Transfer, sourceTurn?: number, attemptedSend?: boolean, answered?: boolean, sameEngine?: boolean, carrying?: import("../../services/runs.js").SteerMessage[], name: string, side: import("../../core/switch-kind.js").RunsOn, from: string, to: string, carry: string | null, sideModel?: string | null,
- *   at: number, claimed: Promise<void>, settle: () => void, fellThrough: (() => void) | null, chose?: string[] }} MoveOwed
+ *   at: number, claimed: Promise<void>, settle: () => void, fellThrough: (() => void) | null, chose?: string[], turn?: number, attempted?: boolean }} MoveOwed
  */
 
 /**
@@ -1137,8 +1139,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   /**
    * The moves owed (the owner's of 12-05: "i should be able to switch models and efforts in a running turn"), by chat: a
    * turn that ended at its next step for a move to another engine, provider or account the person said step to, and the
-   * turn Filament starts on it (`moveOn`). Kept in this process alone: after a restart the chat's settings name the side
-   * switched to, and its next message runs there, its switch's card asking first.
+   * turn Filament starts on it (`moveOn`). Kept on the chat too (`keepMove`): a restart goes on with it (`goOnMoves`).
    * @type {Map<string, MoveOwed>}
    */
   const movesOwed = new Map();
@@ -3569,6 +3570,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         const problem = !self && writerProblem(cfg, model);
         if (problem) return problem;
         transfer.attempted = true;
+        transfer.onAttempt?.();
         const account = self ? "the current agent session" : String(route?.upstream);
         const cost = self ? "uses this account" : billingForModel(cfg, inner) === "plan" ? "uses the plan" : "may incur a charge";
         return { message: `${reason} for ${transfer.to}. Summary by ${model} via ${account} ${cost}.` };
@@ -4072,7 +4074,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     liveTurns.set(chain.id, live);
     // The move's turn holds the chat: what waited for it goes on, and meets this turn.
     if (owedMove && movesOwed.get(chain.id) === owedMove) {
-      movesOwed.delete(chain.id);
+      forgetMove(chain.id, owedMove);
       live.receivesFrom = owedMove.sourceTurn;
       owedMove.settle();
     }
@@ -5574,14 +5576,75 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     let settle = () => {};
     const claimed = new Promise((r) => (settle = () => r(undefined)));
     /** @type {MoveOwed} */
-    const owed = { id: p.id, name: p.name, side: p.to, from: sideName(cfg, sw.on, sw.name), to: sideName(cfg, p.to, p.name), carry: p.carry, sideModel: p.sideModel ?? null, at: now(), claimed: /** @type {Promise<void>} */ (claimed), settle, fellThrough };
+    const owed = { id: p.id, name: p.name, side: p.to, from: sideName(cfg, sw.on, sw.name), to: sideName(cfg, p.to, p.name), carry: p.carry, sideModel: p.sideModel ?? null, at: now(), claimed: /** @type {Promise<void>} */ (claimed), settle, fellThrough, turn: archive().newestTurnN(chain.id) };
     if (sw.carrying?.length) {
       owed.carrying = sw.carrying;
       owed.sourceTurn = sw.sourceTurn;
       owed.sameEngine = p.kind !== "engine";
     }
     movesOwed.set(chain.id, owed);
+    keepMove(chain.id, owed);
     return owed;
+  }
+
+  /**
+   * A move owed, kept on the chat (`meta.moveOwed`) until its turn takes the chat or will not (`forgetMove`), so a
+   * restart goes on with it (`goOnMoves`). The notes it carries go with their words; a note with a picture is not kept,
+   * nor its pictures' bytes, and a move kept for its notes alone is not kept then: its source turn's receipt reads
+   * "uncertain" after a restart, as any note whose turn never came. Said in the log where it cannot be kept.
+   * @param {string} chainId @param {MoveOwed} owed
+   */
+  function keepMove(chainId, owed) {
+    const pictures = !!owed.carrying?.some((m) => m.images?.length);
+    if (owed.sameEngine && pictures) return;
+    try {
+      archive().mergeMeta(chainId, { moveOwed: {
+        id: owed.id, name: owed.name, side: owed.side, from: owed.from, to: owed.to, carry: owed.carry, sideModel: owed.sideModel ?? null, at: owed.at, turn: owed.turn,
+        ...(owed.attempted ? { attempted: true } : {}),
+        ...(owed.carrying?.length && !pictures ? { carrying: owed.carrying, sourceTurn: owed.sourceTurn, sameEngine: owed.sameEngine } : {}),
+      } });
+    } catch (/** @type {any} */ e) {
+      log("warn", `sessions: session ${chainId}: the move owed is not kept on the chat (${e?.message || e}): a restart before its turn loses it`);
+    }
+  }
+
+  /** A move owed no more: out of this process's and off the chat, where the chat keeps that one. @param {string} chainId @param {MoveOwed} owed */
+  function forgetMove(chainId, owed) {
+    if (movesOwed.get(chainId) === owed) movesOwed.delete(chainId);
+    try {
+      if (archive().metaOf(chainId, ["moveOwed"])?.moveOwed?.id === owed.id) archive().mergeMeta(chainId, { moveOwed: undefined });
+    } catch (/** @type {any} */ e) {
+      log("warn", `sessions: session ${chainId}: the move kept on the chat is not cleared (${e?.message || e})`);
+    }
+  }
+
+  /**
+   * As Filament starts, each move a chat keeps (`keepMove`) goes on (`moveOn`), the step it would take next taken: a
+   * summary that began before the restart counts as the transfer's one. One whose chat had another turn since, or that
+   * cannot be read, is owed no more. → how many go on.
+   */
+  function goOnMoves() {
+    let going = 0;
+    for (const chainId of archive().movesOwed?.() || []) {
+      try {
+        const kept = archive().metaOf(chainId, ["moveOwed"])?.moveOwed;
+        if (movesOwed.has(chainId) || !kept?.side || archive().newestTurnN(chainId) !== Number(kept.turn)) {
+          if (!movesOwed.has(chainId)) archive().mergeMeta(chainId, { moveOwed: undefined });
+          continue;
+        }
+        /** @type {() => void} */
+        let settle = () => {};
+        const claimed = new Promise((r) => (settle = () => r(undefined)));
+        /** @type {MoveOwed} */
+        const owed = { ...kept, claimed: /** @type {Promise<void>} */ (claimed), settle, fellThrough: null };
+        movesOwed.set(chainId, owed);
+        going++;
+        void moveOn(chainId, owed);
+      } catch (/** @type {any} */ e) {
+        log("warn", `sessions: session ${chainId}: the move it kept could not go on as Filament started (${e?.message || e})`);
+      }
+    }
+    return going;
   }
 
   /**
@@ -5665,7 +5728,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // off, or a step said with no carry —, or what they chose could not be made, Filament chooses as the card
       // recommends (`moveCarry`).
       owed.transfer = {
-        attempted: false, to: owed.to,
+        attempted: owed.attempted === true, to: owed.to,
+        // A summary begun is kept with the move: after a restart it was the transfer's one.
+        onAttempt: () => {
+          owed.attempted = true;
+          if (movesOwed.get(chainId) === owed) keepMove(chainId, owed);
+        },
         current: () => {
           const current = chainOf(chainId);
           return movesOwed.get(chainId) === owed && !notByItself(current) && !stoppedSince(current) && !!moveStands(current, owed);
@@ -5696,7 +5764,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       why = String(e?.message || e);
     } finally {
       const unclaimed = movesOwed.get(chainId) === owed;
-      if (unclaimed) movesOwed.delete(chainId);
+      if (unclaimed) forgetMove(chainId, owed);
       owed.settle();
       if (why != null) {
         // Once the receiving turn took the chat it owns the receipt, including any failure after send.
@@ -10153,6 +10221,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
      * (`watchCardWait`) — one whose wait went by while Filament was stopped is answered at once. → how many.
      */
     watchCardWaits: () => rewatchCards(archive().pausedCards?.() || []),
+    goOnMoves,
     /** Every chat's check-in that is due (idle-wake.js): the holders read's, for the page. */
     idleWakesNow: () => idleWake?.list() ?? [],
     /**

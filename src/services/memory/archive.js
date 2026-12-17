@@ -3783,6 +3783,13 @@ export class Archive {
       .all()
       .map((r) => String(r.id));
   }
+  // The chats a move is owed in (sessions/service.js `keepMove`), for the start to go on with.
+  /** @returns {string[]} */
+  movesOwed() {
+    return this.#q(`SELECT id FROM chains WHERE ${jsonAt("meta_json", "moveOwed.id")} IS NOT NULL`)
+      .all()
+      .map((r) => String(r.id));
+  }
   // One entry onto a list in the chain's meta, as it is NOW (like mergeMeta), keeping the newest `max`.
   /** @param {string} chainId @param {string} key @param {any} entry @param {number} max */
   appendMeta(chainId, key, entry, max) {
