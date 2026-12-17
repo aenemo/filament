@@ -23,7 +23,7 @@ import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
 import { COMPACTED_WORDS, COMPACTION_HEADER, EARLIER_WORDS } from "../src/adapters/agents/compactions.js";
 import { estimateTokens, estimateBodyTokens } from "../src/core/tokens.js";
-import { flattenMessages } from "../src/core/wire/flatten.js";
+import { flattenMessages, withShared } from "../src/core/wire/flatten.js";
 
 const quiet = () => {};
 /** JSON lines of a file, oldest first. @param {string} file */
@@ -525,6 +525,33 @@ describe("Codex's fresh thread", () => {
       await ask(chat, form, [...more, make(7, ["next"])]);
       assert.equal(heard("thread/inject_items").length, n, "no replay of a turn whose message was a developer item");
     }
+  });
+
+  // (fails before: yes — the owner's of 12-17: what came back after the agent's own compaction went into a fresh
+  // thread's history, the task graph a second time beside the copy's head)
+  test("a fresh thread's history reads none of what was said to the agent's session alone", async () => {
+    const back = '[Filament: You compacted your context just now.]\n\n<tasks>\n- t1 "Write the parser" — running\n</tasks>';
+    const alone = [{ start: 0, end: back.length }];
+    const t = {
+      n: 1, turnId: 1, meta: { filamentWork: [1, 2], workAlone: { 1: alone, 2: alone } },
+      user: { role: "user", content: [{ type: "text", text: "start" }] },
+      work: [{ role: "assistant", content: [{ type: "text", text: "working" }] },
+        { role: "user", content: [{ type: "text", text: back }, { type: "text", text: `${back}\n\nreport` }, { type: "text", text: "check again" }] }],
+      final: { role: "assistant", content: "answer 1" },
+    };
+    const { body } = await compose({ turns: [t], settings: {}, form: "plain", model: "m", newUser: { role: "user", content: "next" } });
+    await bridge.run({ upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: "said-alone", headers: naming(0), onEvent: () => {} });
+    assert.deepEqual(heard("thread/inject_items").at(-1).params.items.map((/** @type {any} */ i) => [i.role, i.content[0].text]), [
+      ["user", "start"], ["assistant", "working"], ["developer", "Filament's message for this turn:\n\nreport"], ["user", "check again"], ["assistant", "answer 1"],
+    ]);
+    // A message marked so with no authors' marks reads the same: the words between, and none where nothing is left.
+    const marked = (/** @type {string} */ text) => withShared({ type: "text", text }, alone);
+    const messages = [{ role: "user", content: "start" }, { role: "assistant", content: "working" }, { role: "user", content: [marked(`${back}\n\nreport`), marked(back)] },
+      { role: "assistant", content: "answer 1" }, { role: "user", content: [marked(back)] }, { role: "assistant", content: "answer 2" }, { role: "user", content: "next" }];
+    await bridge.run({ upstream: up, modelId: "gpt-6-astra", format: "anthropic", body: { model: "m", max_tokens: 100, messages }, conversationId: "said-alone-unauthored", headers: naming(0), onEvent: () => {} });
+    assert.deepEqual(heard("thread/inject_items").at(-1).params.items.map((/** @type {any} */ i) => [i.role, i.content[0].text]), [
+      ["user", "start"], ["assistant", "working"], ["user", "report"], ["assistant", "answer 1"], ["assistant", "answer 2"],
+    ]);
   });
 
   // (fails before: yes — HarnessV4_Tasks A7: the thread's history was cut as the ACP seed was)

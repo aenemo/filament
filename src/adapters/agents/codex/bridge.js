@@ -553,17 +553,20 @@ function startError(proc, e) {
   );
 }
 
-/** A message of the client's history as an item of Codex's history. @param {{ role: string, text: string }} m */
+/**
+ * A message of the client's history as an item of Codex's history, in the words every reader but the agent's session
+ * they were said to reads (flatten.js `shared`). @param {{ role: string, text: string, shared?: string }} m
+ */
 const historyItem = (m) =>
   m.role === "assistant"
     ? { type: "message", role: "assistant", content: [{ type: "output_text", text: m.text }] }
-    : { type: "message", role: "user", content: [{ type: "input_text", text: m.text }] };
+    : { type: "message", role: "user", content: [{ type: "input_text", text: m.shared ?? m.text }] };
 /** Filament's own words as an item of Codex's history: the developer's, which its compaction lets go of. @param {string} text */
 const developerItem = (text) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
 
 /** Split only after counting the original turns, including the ones a developer item takes whole. @param {any} m */
 function historyItems(m) {
-  if (!m.authored) return [historyItem(m)];
+  if (!m.authored) return m.shared === "" ? [] : [historyItem(m)];
   const { filament, person } = m.authored;
   return [...(filament.length ? [developerItem(filamentMessage(filament))] : []), ...(person ? [historyItem({ role: "user", text: person })] : [])];
 }

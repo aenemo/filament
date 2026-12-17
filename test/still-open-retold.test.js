@@ -1291,6 +1291,21 @@ describe("through the app", () => {
     await stopShell(run.id, { session: id, agent: null });
   });
 
+  // (fails before: yes — the owner's of 12-17: a switch's fresh session heard the task graph in the copy's head and
+  // again, word for word, in what the move handed over)
+  test("a switch after the agent's own compaction with its task graph open: the graph once, in the seed's head, and the handover says the rest", async () => {
+    const id = await open("own/fake-a");
+    await say(id, `~mcpcall tasks ${JSON.stringify({ action: "add", goal: "Ship the parser", tasks: [{ id: "t1", name: "Write the parser" }] })}`);
+    const run = command(id);
+    await say(id, "~compact");
+    const res = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "two", stream: false, settingsPatch: { model: { name: "deaf/fake-a" } }, sendAsIs: true } });
+    assert.equal(res.status, 200, await res.clone().text());
+    const seeded = String(deafPrompts().at(-1)?.text);
+    assert.equal(seeded.split("<tasks>").length, 2, seeded);
+    assert.ok(seeded.includes("[Filament handed these over as this chat moved to you from") && seeded.split(`- background command ${run.id}: `).length >= 2, seeded);
+    await stopShell(run.id, { session: id, agent: null });
+  });
+
   // (fails before: yes — the owner's of 11-08: a coding agent's checklist, called through Filament's tool by its MCP name,
   // was never read as a plan, so a switch handed the loop none of it)
   test("a coding agent's checklist, kept with Filament's tool, is handed to the loop the chat moves to while it is live", async () => {

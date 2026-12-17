@@ -36,6 +36,7 @@ import { bounds } from "../../core/agent-limits.js";
 import { causeWords, isCauseKind } from "../../core/provider-cause.js";
 import { redactSecrets } from "../../core/redact.js";
 import { TAIL_MOST } from "../../core/task-graph.js";
+import { throughWords } from "../../core/wire/flatten.js";
 import { activeCompactions, ofCopyAlone } from "../sessions/compaction.js";
 import { tookWords } from "./commands.js";
 import { listedLine } from "./envelopes.js";
@@ -876,11 +877,8 @@ export function bodyWithDismiss(body, dismiss) {
       return text === m.content ? m : { ...m, content: text };
     }
     if (!Array.isArray(m?.content)) return m;
-    const content = m.content.map((/** @type {any} */ b) => {
-      if (b?.type !== "text" || typeof b.text !== "string") return b;
-      const text = withDismiss(b.text, false);
-      return text === b.text ? b : { ...b, text };
-    });
+    // A block's words as every other reader reads them (flatten.js `SHARED`) are told the same way.
+    const content = m.content.map((/** @type {any} */ b) => (b?.type !== "text" || typeof b.text !== "string" ? b : throughWords(b, (text) => withDismiss(text, false))));
     return content.every((b, i) => b === m.content[i]) ? m : { ...m, content };
   };
   const messages = body.messages.map(told);

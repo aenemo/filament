@@ -16,6 +16,7 @@ import { callsMade } from "../../core/messages.js";
 import { kindOfName, pathsWritten } from "../../core/tool-vocab.js";
 import { SHAPE_RANK } from "../../services/session-settings.js";
 import { refusedAfterWork, refusedOn } from "../../core/turn-facts.js";
+import { sharedCut, sharedSpan } from "../../core/relay-words.js";
 
 export { VIEW_VERSION };
 /** The shapes a turn renders at. `rounds` only an older fold's mark gives (its `cutAfter`): no form plans it. */
@@ -40,6 +41,92 @@ export const CLEARED_TEXT = "[Old tool result content cleared]";
 export function rawMessages(t) {
   return [t.user, ...(t.work || []), t.final].filter(Boolean);
 }
+
+/**
+ * A turn as every reader of the chat but the agent's session reads it (the owner's of 12-17: a fresh session from the
+ * copy heard the task graph twice): Filament's words in its work said to that session alone (`meta.workAlone`,
+ * agent-run.js — what came back after a compaction of its own, in words of a compaction no other reader made; the
+ * copy's head tells them what stands) taken out of the blocks they rode, a block left with no words dropped, and the
+ * marks of each block moved with its words. Every message stays, one left with nothing empty (`content: []`): a reader
+ * its messages go to as they are takes it out (`sharedLoopTurn`). The turn itself where nothing was said so.
+ * @param {TurnBody} t @returns {TurnBody}
+ */
+export function sharedTurn(t) {
+  const alone = t.meta?.workAlone;
+  if (!alone || !Object.keys(alone).length) return t;
+  const marks = new Set(t.meta.filamentWork || []);
+  /** @type {number[]} */
+  const filamentWork = [];
+  /** @type {Record<number, any[]>} */
+  const workAuthors = {};
+  // Counted from the end, as the archive counts them (agent-run.js `archive`): `at` as kept, `to` as they are now.
+  let at = 0;
+  let to = 0;
+  const work = (t.work || []).toReversed().map((m) => {
+    if (m?.role !== "user" || !Array.isArray(m.content)) return m;
+    /** @type {any[]} */
+    const content = [];
+    let changed = false;
+    for (const b of m.content.toReversed()) {
+      if (b?.type !== "text") {
+        content.push(b);
+        continue;
+      }
+      const was = at++;
+      const cut = alone[was] ? sharedCut(String(b.text ?? ""), alone[was]) : null;
+      if (cut && cut.text !== b.text) changed = true;
+      if (cut && !cut.text) continue;
+      const now = to++;
+      if (marks.has(was)) filamentWork.push(now);
+      const authors = t.meta.workAuthors?.[was];
+      const spans = authors && cut ? authors.flatMap((/** @type {any} */ s) => sharedSpan(s, cut.kept) ?? []) : authors;
+      if (spans?.length) workAuthors[now] = spans;
+      content.push(cut && cut.text !== b.text ? { ...b, text: cut.text } : b);
+    }
+    return changed ? { ...m, content: content.reverse() } : m;
+  });
+  /** @type {Record<string, any>} */
+  const meta = { ...t.meta, filamentWork, workAuthors };
+  delete meta.workAlone;
+  if (!filamentWork.length) delete meta.filamentWork;
+  if (!Object.keys(workAuthors).length) delete meta.workAuthors;
+  return { ...t, work: work.reverse(), meta };
+}
+
+/**
+ * The turn `sharedTurn` made of `t`, for a reader its messages go to as they are (the loop): each message of its work
+ * the cut left with nothing gone, and the agent's replies on either side of one joined as the one reply they are to a
+ * reader that never heard what came between — so the roles still take turns (`conversationProblem`). `t` itself where
+ * nothing was said to the session alone, so a turn without such words goes as it always went.
+ * @param {TurnBody} t @returns {TurnBody}
+ */
+export function sharedLoopTurn(t) {
+  const shared = sharedTurn(t);
+  if (shared === t || !shared.work?.some(emptied)) return shared;
+  /** @type {any[]} */
+  const work = [];
+  let gone = false;
+  for (const m of shared.work) {
+    if (emptied(m)) gone = true;
+    else {
+      const last = work.at(-1);
+      if (gone && joins(last, m)) work[work.length - 1] = joined(last, m);
+      else work.push(m);
+      gone = false;
+    }
+  }
+  if (!gone || !joins(work.at(-1), shared.final)) return { ...shared, work };
+  return { ...shared, work: work.slice(0, -1), final: joined(work.at(-1), shared.final) };
+}
+
+/** A message of a turn's work the cut left with nothing (`sharedTurn`). @param {any} m */
+const emptied = (m) => m?.role === "user" && Array.isArray(m.content) && !m.content.length;
+/** Whether two messages are the agent's, one after the other. @param {any} a @param {any} b */
+const joins = (a, b) => a?.role === "assistant" && b?.role === "assistant";
+/** The agent's two replies as one, the later's fields kept. @param {any} a @param {any} b */
+const joined = (a, b) => ({ ...b, content: [...blocksOf(a.content), ...blocksOf(b.content)] });
+/** A message's content as blocks. @param {any} content @returns {any[]} */
+const blocksOf = (content) => (Array.isArray(content) ? content : content ? [{ type: "text", text: String(content) }] : []);
 
 /** What a turn cut off before its reply answers with (`modelTurnsOf`): words alone, valid in every wire format. */
 export const CUT_OFF_LINE =
@@ -437,8 +524,10 @@ export function renderTurn(t, kind, view = {}) {
   }
   const part = kind === "rounds" ? roundsOf(t, raw, view) : null;
   if (part) return part;
-  // A turn asked for raw that folded says why: without it the composer wrote no note.
-  return { ...foldOf(t, raw, view), ...(problem ? { fallback: problem } : {}) };
+  // A fold says the turn's words as every reader reads them (`sharedTurn`). A turn asked for raw that folded says why:
+  // without it the composer wrote no note.
+  const shared = sharedTurn(t);
+  return { ...foldOf(shared, shared === t ? raw : rawMessages(shared), view), ...(problem ? { fallback: problem } : {}) };
 }
 
 /**

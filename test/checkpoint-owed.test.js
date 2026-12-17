@@ -17,6 +17,7 @@ import { disposeBackgroundShells, disposeSpills, startCommandShell, stopShell } 
 import { SHELL } from "../src/adapters/tools/shell.js";
 import { RECALL_AFTER } from "../src/app/agent/still-open.js";
 import { reattachBlock } from "../src/app/sessions/reattach.js";
+import { sharedTurn } from "../src/app/sessions/shapes.js";
 import { FAKE_ACP_AGENT, FIXTURES, anthropicReply, fakeUpstream, startApp, copyFakeAcp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { hookedIn } from "./helpers/fake-calls.js";
@@ -450,6 +451,11 @@ describe("what a checkpoint owes, through the app", () => {
     assert.equal(mine.length, 2, `its prompt, then the reminder with the block: ${mine.join("\n----\n")}`);
     assert.ok(notes.some((n) => n.startsWith("acp: what comes back after own's compaction went with the prompt that")), notes.join("\n"));
     assert.ok(heard(id) && !("lost" in heard(id)), `the block went: nothing is owed its next turn: ${JSON.stringify(heard(id))}`);
+    // It was said to the session alone: the copy keeps it as heard, and every other reader reads the reminder without it.
+    const kept = /** @type {any} */ (shim.app).memory.archive.turnBodies(id).at(-1);
+    const work = (/** @type {any} */ t) => JSON.stringify(t.work);
+    assert.ok(work(kept).includes(JUST_NOW), work(kept));
+    assert.ok(!work(sharedTurn(kept)).includes(JUST_NOW) && work(sharedTurn(kept)).includes("[Filament: one envelope is still sealed (envelope 1, "), work(sharedTurn(kept)));
     await say(id, "three");
     assert.ok(!(prompts("own").at(-1) || "").includes("compacted your context"), prompts("own").at(-1));
     await stopShell(run.id, { session: id, agent: null });

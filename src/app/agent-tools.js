@@ -807,7 +807,9 @@ export function createAgentTools({ memory, memoryToolsOn, graphs, turns, subagen
       } catch {
         return "";
       }
-      const words = tails.take(at, sent, room ? Math.max(0, room - Buffer.byteLength(`${TAIL_HEAD}\n\n`)) : null);
+      // The tail rides a tool's result, which Filament's copy keeps as the agent's: words in it said to the agent's session
+      // alone are not marked there.
+      const words = tails.take(at, sent, room ? Math.max(0, room - Buffer.byteLength(`${TAIL_HEAD}\n\n`)) : null).text;
       if (!words) return "";
       const text = `${TAIL_HEAD}\n\n${words}`;
       return clean ? clean(text) : text;

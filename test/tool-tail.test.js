@@ -249,9 +249,9 @@ test("words cut to an answer's room are each said once the whole of them went: t
   owe("long", Array.from({ length: 40 }, (_, i) => `[Filament: line ${i} of a long report.]`).join("\n\n"));
   /** @type {(ok: boolean) => void} */
   let reached = () => {};
-  const head = tails.take("c1", new Promise((r) => (reached = r)), 600);
+  const head = tails.take("c1", new Promise((r) => (reached = r)), 600).text;
   assert.ok(head.startsWith("[Filament: a short line.]\n\n[Filament: line 0") && head.endsWith(CUT_LINE), head);
-  assert.equal(tails.take("c1", Promise.resolve(true), 600), "", "an answer beside it carries none of the rest before the head reached the agent");
+  assert.equal(tails.take("c1", Promise.resolve(true), 600).text, "", "an answer beside it carries none of the rest before the head reached the agent");
   reached(true);
   await settle();
   assert.deepEqual(marks, ["short said"], "the long one only once all of it went");
@@ -267,7 +267,7 @@ test("words cut to an answer's room are each said once the whole of them went: t
   owe("whole", Array.from({ length: 40 }, (_, i) => `[Filament: line ${i} whole.]`).join("\n\n"));
   tails.take("c1", Promise.resolve(true), 600);
   await settle();
-  const rest = tails.take("c1", Promise.resolve(true));
+  const rest = tails.take("c1", Promise.resolve(true)).text;
   await settle();
   assert.ok(rest.startsWith(REST_LINE) && rest.endsWith("[Filament: line 39 whole.]"), rest.slice(0, 200));
   assert.deepEqual(marks.slice(3), ["whole said"]);
@@ -288,13 +288,15 @@ const wordsOf = (pieces) =>
 test("words cut to one answer's room: each piece fits, cut where a block ends, the rest under its line; every word once", () => {
   const text = blocksOf(12, 20);
   const size = (/** @type {string} */ s) => Buffer.byteLength(s, "utf8");
-  assert.deepEqual(cutWords("short words", 9000), { now: "short words", rest: "" }, "words that fit go whole");
-  assert.deepEqual(cutWords(text, null), { now: text, rest: "" }, "no room said: whole");
+  /** The pieces' words. @param {ReturnType<typeof cutWords>} cut */
+  const wordsCut = (cut) => ({ now: cut.now.text, rest: cut.rest.text });
+  assert.deepEqual(wordsCut(cutWords("short words", 9000)), { now: "short words", rest: "" }, "words that fit go whole");
+  assert.deepEqual(wordsCut(cutWords(text, null)), { now: text, rest: "" }, "no room said: whole");
   /** @type {string[]} */
   const pieces = [];
   let left = text;
   while (left) {
-    const { now, rest } = cutWords(left, 9000);
+    const { now, rest } = wordsCut(cutWords(left, 9000));
     assert.ok(size(now) <= 9000, `a piece of ${size(now)} bytes`);
     pieces.push(now);
     if (rest) {
@@ -309,7 +311,7 @@ test("words cut to one answer's room: each piece fits, cut where a block ends, t
   assert.deepEqual(wordsOf(pieces), wordsOf([text]), "every line once, in order");
   // One long line with no block or line end in reach: cut where the room ends, never inside a character.
   const line = "🧵".repeat(5000);
-  const { now, rest } = cutWords(line, 9000);
+  const { now, rest } = wordsCut(cutWords(line, 9000));
   assert.ok(size(now) <= 9000);
   assert.equal(now.replace(`\n\n${CUT_LINE}`, "") + rest.replace(`${REST_LINE}\n\n`, ""), line);
   assert.ok(!/�/.test(Buffer.from(now, "utf8").toString("utf8")));
@@ -319,7 +321,7 @@ test("the rest of words an answer carried part of goes ahead of what was owed al
   const tails = createToolTails();
   tails.owe("c1", { text: "later words" });
   tails.owe("c1", { text: "the rest" }, true);
-  assert.equal(tails.take("c1"), "the rest\n\nlater words");
+  assert.equal(tails.take("c1").text, "the rest\n\nlater words");
 });
 
 // (fails before: yes — owed words waiting on a hook or tail could not be taken back atomically when the agent went
@@ -338,7 +340,7 @@ test("cancel takes back one waiting entry without firing said or dropped, and re
   assert.equal(tails.cancel("c1", first), false, "already removed: false");
   assert.deepEqual(marks, [], "neither said nor dropped fired on cancel");
   assert.equal(tails.owes("c1"), true, "other waiting entries remain");
-  assert.equal(tails.take("c1"), "second");
+  assert.equal(tails.take("c1").text, "second");
   assert.deepEqual(marks, ["said2"]);
   assert.equal(tails.cancel("c1", second), false, "already taken: false");
   const third = { text: "third", dropped: mark("drop3") };
@@ -350,9 +352,9 @@ test("cancel takes back one waiting entry without firing said or dropped, and re
   // Once take() cut an entry into a head + rest piece, cancelling the original entry returns false.
   const long = { text: "a line of text\n".repeat(120), said: mark("saidLong") };
   tails.owe("c1", long);
-  const head = tails.take("c1", null, 300);
+  const head = tails.take("c1", null, 300).text;
   assert.ok(head.includes(CUT_LINE), "cut into head + rest");
   assert.equal(tails.cancel("c1", long), false, "already taken into a cut piece: cannot cancel original entry");
-  assert.ok(tails.take("c1").includes(REST_LINE));
+  assert.ok(tails.take("c1").text.includes(REST_LINE));
   assert.deepEqual(marks, ["said2", "saidLong"]);
 });

@@ -70,7 +70,7 @@ import { afterSummaryCandidates, backAfterSummary, handoverFor } from "./reattac
 import { createBlockWeights, estimateTokens, keepNamed, tailWithinTokens, THINKING_MIN } from "../../core/tokens.js";
 import { cacheSaid } from "../../core/cache-facts.js";
 import { teamsSpendOf, usageOf } from "../../services/spend.js";
-import { compactedShapeOf, conversationProblem, cutOffBefore, modelTurnsOf, rawMessages, refusedTurn, statusResults } from "./shapes.js";
+import { compactedShapeOf, conversationProblem, cutOffBefore, modelTurnsOf, rawMessages, refusedTurn, sharedLoopTurn, statusResults } from "./shapes.js";
 import { mediaWeights, readPdfs } from "../pipeline/dispatch/pdfs.js";
 import { LEAD_WORDS_CHARS, compactionWords, leadNow, newestCompaction, runningWork } from "../../core/run-work.js";
 import { eventsOf } from "./cut-turns.js";
@@ -1455,9 +1455,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const coder = loop && agents;
       const crossed = own && !coder && !agents && t.meta?.engine?.kind === "team";
       if (own && !crossed && !coder) return t;
-      const r = adaptTurn(coder ? filamentNamed(t) : t, { format: "anthropic", tools: (tools ??= asTools(composeToolArgs(doc, { skill: skill() }))), ...(crossed ? { madeWith: [] } : {}) });
-      if (!r.messages.length) return t;
-      return { ...t, ...parts(t, r.messages), ...(r.tallied ? { tallied: parts(t, r.tallied) } : {}), ...(r.talliedBare ? { talliedBare: parts(t, r.talliedBare) } : {}), meta: { ...t.meta, adapted: r.mode, ...(r.mode === "folded" && r.reason ? { adaptedWhy: r.reason } : {}) } };
+      // The loop reads a coding agent's turn as every reader but that agent's session does (shapes.js `sharedLoopTurn`).
+      const turn = coder ? sharedLoopTurn(t) : t;
+      const r = adaptTurn(coder ? filamentNamed(turn) : turn, { format: "anthropic", tools: (tools ??= asTools(composeToolArgs(doc, { skill: skill() }))), ...(crossed ? { madeWith: [] } : {}) });
+      if (!r.messages.length) return turn;
+      return { ...turn, ...parts(turn, r.messages), ...(r.tallied ? { tallied: parts(turn, r.tallied) } : {}), ...(r.talliedBare ? { talliedBare: parts(turn, r.talliedBare) } : {}), meta: { ...turn.meta, adapted: r.mode, ...(r.mode === "folded" && r.reason ? { adaptedWhy: r.reason } : {}) } };
     });
   };
   /**
@@ -5186,7 +5188,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         ...(unattended ? { unattended: true } : {}),
         // What the model the chat moved to is handed, with its first prompt or request (`handoverFor`), and the turn its
         // session held already (`after`), which what is owed past an agent's own command keeps.
-        ...(handover?.text && movedFrom ? { handover: { from: movedFrom, text: handover.text, ...(after ? { after } : {}) } } : {}),
+        ...(handover?.text && movedFrom ? { handover: { from: movedFrom, text: handover.text, ...(after ? { after } : {}), ...(handover.held ? { held: handover.held } : {}) } } : {}),
         // A turn that answers the loop's pause: what stands ahead of the reply that asked (`aheadOf`), and whether the
         // chat was compacted since the pause — at this send, on the card, by Compact now —, which the resumed turn goes
         // on from rather than the conversation it paused with.
@@ -5259,7 +5261,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
             body: copy.body, line: usableWindow(size, eff.context?.compaction),
             composition: { ...r, settingsHash: settings.hash, compactions: [...stamps], timing: pre.composition.timing },
             seen: held ? seenInCopy(upstream, copy) : undefined,
-            handover: copy.handover?.text ? { from: agentName, text: copy.handover.text, ...(through ? { after: through } : {}) } : null,
+            handover: copy.handover?.text ? { from: agentName, text: copy.handover.text, ...(through ? { after: through } : {}), ...(copy.handover.held ? { held: copy.handover.held } : {}) } : null,
           };
         });
       }

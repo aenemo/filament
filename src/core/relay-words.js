@@ -41,11 +41,88 @@ export const FILAMENT_HEAD = "Word from Filament, which runs this session and an
 
 /**
  * Who sent words that wait for a coding agent's next step: the person, or Filament — its own words, or another's it
- * relays (the agent that launched a sub-agent or planned its task), which say whose inside them.
+ * relays (the agent that launched a sub-agent or planned its task), which say whose inside them. A part of Filament's
+ * may be said to the agent's session alone (`alone`, `Said`).
  * @typedef {"person" | "filament"} SentBy
- * @typedef {string | { by: SentBy, text: string }} PromptPart
+ * @typedef {string | { by: SentBy, text: string, alone?: boolean }} PromptPart
  * @typedef {{ by: SentBy, start: number, end: number }} AuthorSpan
+ * @typedef {{ start: number, end: number }} Span
  */
+
+/**
+ * Words with the spans of them said to the agent's session alone (`alone`): what comes back after a compaction of its
+ * own context, in words of that compaction — no other reader of the chat made it, and the copy's head tells them what
+ * stands (the owner's of 12-17: a fresh session from the copy heard the task graph twice). The session reads them
+ * whole; every other reader reads the words between them (`sharedCut`).
+ * @typedef {{ text: string, alone: Span[] }} Said
+ */
+
+/** Words said to the agent's session alone, whole. @param {string} text @returns {Said} */
+export const aloneSaid = (text) => ({ text, alone: text ? [{ start: 0, end: text.length }] : [] });
+
+/**
+ * Words joined by `sep`, each part's spans said to the session alone where it went; a part with no words is left out,
+ * as a join of the words that are leaves it.
+ * @param {readonly (string | Said | null | undefined)[]} parts @param {string} [sep] @returns {Said}
+ */
+export function saidJoin(parts, sep = "\n\n") {
+  let text = "";
+  /** @type {Span[]} */
+  const alone = [];
+  for (const part of parts) {
+    const said = typeof part === "string" ? { text: part, alone: [] } : part;
+    if (!said?.text) continue;
+    if (text) text += sep;
+    for (const a of said.alone) alone.push({ start: text.length + a.start, end: text.length + a.end });
+    text += said.text;
+  }
+  return { text, alone };
+}
+
+/**
+ * `text` as every reader but the session it was said to reads it: the words between its spans said to that session
+ * alone, each piece trimmed, joined by a blank line — `text` itself where none is. `kept`: where each piece came from
+ * (`from`–`to` of `text`) and where it begins in the words left (`at`), so marks on the same words follow them
+ * (`sharedSpan`). Spans past the ends of `text` cut nothing: they are no marks of these words.
+ * @param {string} text @param {readonly Span[] | null | undefined} alone
+ * @returns {{ text: string, kept: { from: number, to: number, at: number }[] }}
+ */
+export function sharedCut(text, alone) {
+  const list = alone || [];
+  const cuts = list.some((a) => a.start < 0 || a.end > text.length) ? [] : list.filter((a) => a.end > a.start).sort((a, b) => a.start - b.start);
+  if (!cuts.length) return { text, kept: text ? [{ from: 0, to: text.length, at: 0 }] : [] };
+  /** @type {[number, number][]} */
+  const pieces = [];
+  let at = 0;
+  for (const a of cuts) {
+    if (a.start > at) pieces.push([at, a.start]);
+    at = Math.max(at, a.end);
+  }
+  if (at < text.length) pieces.push([at, text.length]);
+  let out = "";
+  /** @type {{ from: number, to: number, at: number }[]} */
+  const kept = [];
+  for (let [from, to] of pieces) {
+    while (from < to && /\s/.test(text[from])) from++;
+    while (to > from && /\s/.test(text[to - 1])) to--;
+    if (from === to) continue;
+    if (out) out += "\n\n";
+    kept.push({ from, to, at: out.length });
+    out += text.slice(from, to);
+  }
+  return { text: out, kept };
+}
+
+/**
+ * A span of a text's words where they went in what `sharedCut` left of it: null where none of them is left.
+ * @template {Span} S @param {S} span @param {ReturnType<typeof sharedCut>["kept"]} kept @returns {S | null}
+ */
+export function sharedSpan(span, kept) {
+  const first = kept.find((k) => k.to > span.start && k.from < span.end);
+  const last = kept.findLast((k) => k.to > span.start && k.from < span.end);
+  if (!first || !last) return null;
+  return { ...span, start: first.at + Math.max(0, span.start - first.from), end: last.at + Math.min(span.end, last.to) - last.from };
+}
 
 /** Keep relay formatting in the transcript. Mark only the words to send through separate roles.
  * @param {readonly PromptPart[]} parts
@@ -54,6 +131,8 @@ export function mixedPrompt(parts) {
   let text = "";
   /** @type {AuthorSpan[]} */
   const spans = [];
+  /** @type {Span[]} */
+  const alone = [];
   const filament = [];
   const person = [];
   for (const part of parts) {
@@ -62,10 +141,11 @@ export function mixedPrompt(parts) {
       const start = text.length;
       text += part.text;
       spans.push({ by: part.by, start, end: text.length });
+      if (part.alone && part.text) alone.push({ start, end: text.length });
       (part.by === "person" ? person : filament).push(part.text);
     }
   }
-  return { text, spans, filament, person };
+  return { text, spans, alone, filament, person };
 }
 
 /** Whose words a part of a carry-on prompt is, said ahead of them. @param {SentBy} by */

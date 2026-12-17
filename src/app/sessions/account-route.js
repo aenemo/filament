@@ -12,7 +12,7 @@ import { agentTurnModel } from "../engine.js";
 /** @typedef {import("../../core/account-priority.js").AccountBook} AccountBook
  * @typedef {import("../../core/account-priority.js").AccountRequest} AccountRequest
  * @typedef {ReturnType<typeof import("../../services/account-payments.js").createAccountPayments>} Payments
- * @typedef {{ body: any, composition: any, handover: { from: string, text: string, after?: number } | null, line: number | null, seen?: string }} AccountTransfer
+ * @typedef {{ body: any, composition: any, handover: { from: string, text: string, after?: number, held?: { part: string, rest: string } } | null, line: number | null, seen?: string }} AccountTransfer
  * @typedef {(upstream: string, model: string) => Promise<AccountTransfer | null>} PrepareTransfer
  * @typedef {NonNullable<Awaited<ReturnType<ReturnType<typeof createAccountRoutes>>>["route"]>} AccountRoute
  */

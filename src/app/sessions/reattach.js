@@ -482,7 +482,7 @@ export function reattachBlock({ files, plan, graph = null, root, rules, redact, 
     parts.push(element);
   }
   if (plan) parts.push(`<plan>\n${plan.map((it) => `- [${it.status}] ${it.text}`).join("\n")}\n</plan>`);
-  if (graph) parts.push(`<tasks>\n${graph}\n</tasks>`);
+  if (graph) parts.push(tasksPart(graph));
   const opened = open?.length ? (redact ? open.map(redact) : open) : null;
   if (opened) parts.push(`<open>\n${opened.join("\n")}\n</open>`);
   const lettered = letters?.length ? letters.map((l) => letterLine(l, recall)) : null;
@@ -607,8 +607,9 @@ export function withRecall(text, turns) {
  * the loop's copy, which keeps the loop's own turns with what it was handed then — whose files, plan, skills and letters
  * go from the turns after it alone (the bug hunt of 11-09: a side the chat went back to was handed its own again). The
  * task graph and what is open stand now, and go whatever it holds. With the block, how many skills and letters it names:
- * the switch's card says what the handover will carry. A letter's line names filament_recall only to a model that has
- * it (`recall`; the owner's of 11-09, D6).
+ * the switch's card says what the handover will carry; and where it carries the task graph, that part and the block
+ * without it (`held`), for a prompt whose history says the graph already (adapters/agents/context.js `notHeldIn`). A
+ * letter's line names filament_recall only to a model that has it (`recall`; the owner's of 11-09, D6).
  * @param {{ doc: any, turns: readonly { n: number, work?: any[] }[], head?: { to_turn?: any, attached?: string | null } | null,
  *   root: string | null | undefined, window: number, graph?: import("../../core/task-graph.js").Graph | null,
  *   kept?: import("../../core/task-graph.js").Kept | null, where?: (() => string | null) | null, open?: readonly string[] | null, read?: BroughtBack | null, from: string,
@@ -619,5 +620,14 @@ export const handoverFor = ({ doc, turns, head = null, root, window, graph = nul
   const ns = turns.map((t) => Number(t.n) || 0).filter((n) => n > since).sort((a, b) => a - b);
   const toTurn = whole >= ns.length ? since : ns[ns.length - 1 - whole];
   const { files, plan, skills, letters } = afterSummaryCandidates(turns, toTurn, since ? { to_turn: since } : null, { owed });
-  return { ...reattachBlock({ files, plan, skills, letters, graph: openGraphText(graph, kept, where ? where() : null, { done: true }), root: String(root || ""), rules: rulesFrom(doc), redact: redactorOf(doc?.privacy?.redact), window, open, read, handover: { from }, recall }), skills: skills.length, letters: letters.length };
+  const tasks = openGraphText(graph, kept, where ? where() : null, { done: true });
+  const o = { files, plan, skills, letters, root: String(root || ""), rules: rulesFrom(doc), redact: redactorOf(doc?.privacy?.redact), window, open, read: read ?? new Map(), handover: { from }, recall };
+  const block = reattachBlock({ ...o, graph: tasks });
+  // The task graph may stand word for word in the history the handover goes with — a summary's block at the head of a
+  // fresh session's seed (the owner's of 12-17: a switch's seed said it three times): the handover without it (`held`).
+  const held = tasks && block.text ? { part: tasksPart(tasks), rest: reattachBlock({ ...o, graph: null }).text } : null;
+  return { ...block, skills: skills.length, letters: letters.length, ...(held ? { held } : {}) };
 };
+
+/** The task graph's part of a block, as `reattachBlock` says it. @param {string} graph */
+const tasksPart = (graph) => `<tasks>\n${graph}\n</tasks>`;

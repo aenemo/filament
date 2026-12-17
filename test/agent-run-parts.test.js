@@ -1152,6 +1152,24 @@ describe("the person's words the agent took into its running turn (HarnessV3-ACP
     assert.deepEqual(workAuthors, { 1: spans });
   });
 
+  // (fails before: yes — the owner's of 12-17: what came back after the agent's own compaction was kept as any word of
+  // Filament's, and every reader of the copy read it again)
+  test("the archive marks what of Filament's words was said to the agent's session alone, by the same count from the end", async () => {
+    const t = make();
+    const back = "You compacted just now.";
+    t.run.take({ type: "text", text: "Done.", itemId: "i1" });
+    t.run.prompted(`${back}\n\nreport`, [{ by: "filament", start: 0, end: back.length + 8 }], [{ start: 0, end: back.length }]);
+    t.run.steered("mine", [], false, false, [{ start: 0, end: 4 }]);
+    t.run.take({ type: "text", text: "Again.", itemId: "i2" });
+    t.run.hooked(back, null, [{ start: 0, end: back.length }]);
+    t.run.take({ type: "text", text: "Last.", itemId: "i3" });
+    await t.run.close({ status: "done" });
+    const { work, filamentWork, workAlone } = t.run.archive();
+    assert.deepEqual(work.map(said), ["assistant:Done.", `user:${back}\n\nreport|mine`, "assistant:Again.", `user:${back}`], "the words as the session heard them");
+    assert.deepEqual(filamentWork, [0, 2]);
+    assert.deepEqual(workAlone, { 0: [{ start: 0, end: back.length }], 2: [{ start: 0, end: back.length }] }, "the person's words are never Filament's to keep from a reader");
+  });
+
   test("taken before the agent said anything, they come first; after a round's calls, with their results", async () => {
     const t = make();
     t.run.steered("short answers please");

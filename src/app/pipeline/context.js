@@ -42,9 +42,10 @@
  *   §5.1 items 2 and 3)
  * @property {boolean} [workerChoices]
  * @property {boolean} [runEvents]  a session turn whose page asked for the run's events in its reply (R3)
- * @property {{ from: string, text: string, after?: number }} [handover]  what the model a session moved to is handed with
- *   its first prompt or request (sessions/reattach.js `handoverFor`), from the model that answered last; `after`, the
- *   newest turn the side moved to held already, whose own went unhanded
+ * @property {{ from: string, text: string, after?: number, held?: { part: string, rest: string } }} [handover]  what the
+ *   model a session moved to is handed with its first prompt or request (sessions/reattach.js `handoverFor`), from the
+ *   model that answered last; `after`, the newest turn the side moved to held already, whose own went unhanded; `held`,
+ *   its task graph's part and the handover without it
  * @property {boolean} [unattended]  a session turn nobody is at the page for: Filament's replay of a session in a copy
  *   (HarnessV4_Tasks C26), where a coding agent's request its mode asks about is refused at once
  *   (HarnessV4_Overnight_Plan OV-D34)

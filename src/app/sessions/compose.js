@@ -11,7 +11,7 @@
 import { countedHistory, contextRatio, createBlockWeights, DEFAULT_OUTPUT_TOKENS, estimateBodyTokens, replyHeadroom, THINKING_MIN } from "../../core/tokens.js";
 import { renderTurn, callsOf, shapePlan, statusResults, pointerResults, lineResults, dedupeResults, rawMessages, compactedShapeOf, answeredPause, withoutNote, VIEW_VERSION } from "./shapes.js";
 import { TURN_BY, byOfTurn } from "../../core/turn-by.js";
-import { AUTHORS, authoredParts } from "../../core/wire/flatten.js";
+import { AUTHORS, authoredParts, throughWords, withShared } from "../../core/wire/flatten.js";
 import { ADAPTER_VERSION } from "../../core/turn-adapter.js";
 import { breather } from "../../core/breather.js";
 import { POINTER_ACK, SUMMARY_ACK, thinkingLine, usableWindow, leadOf, summaryHead, copyWindow, cutKnown, cutTurn, madeDuring, isPointer, headFrom, pointedOf, pointedUnder } from "./compaction.js";
@@ -85,10 +85,9 @@ const lettersSaid = (msgs, recall) =>
     let changed = false;
     const content = m.content.map((/** @type {any} */ b) => {
       if (b?.type !== "text" || typeof b.text !== "string") return b;
-      const text = withLettersRecall(b.text, recall);
-      if (text === b.text) return b;
-      changed = true;
-      return { ...b, text };
+      const told = throughWords(b, (text) => withLettersRecall(text, recall));
+      if (told !== b) changed = true;
+      return told;
     });
     if (!changed) return m;
     const authors = m[AUTHORS];
@@ -235,6 +234,9 @@ export async function compose(args) {
     let ids = 0;
     if (sends && results === "line") ({ messages: msgs, ids } = lineResults(msgs, { recall: args.recall !== false }));
     rememberResults(r.messages, msgs);
+    // Filament's words in the turn's work, by whose they are; those said to the agent's session alone go as they ran,
+    // each block with the words every other reader reads beside it (flatten.js `SHARED`): the session holds the turn as
+    // it heard it, and its count of the chat's turns stands (acp/prompt.js `turnsWithin`).
     if (sends && t.meta?.filamentWork?.length) {
       msgs = msgs.slice();
       const marks = new Set(t.meta.filamentWork);
@@ -244,15 +246,21 @@ export async function compose(args) {
         if (m.role !== "user" || !Array.isArray(m.content)) continue;
         const own = new Set();
         const spans = new Map();
+        /** @type {Map<number, import("../../core/relay-words.js").Span[]>} */
+        const alone = new Map();
         for (let k = m.content.length - 1; k >= 0; k--) if (m.content[k]?.type === "text") {
           if (marks.has(at)) {
             own.add(k);
             const authors = t.meta.workAuthors?.[at];
             if (authors) spans.set(k, authors);
+            const said = t.meta.workAlone?.[at];
+            if (said) alone.set(k, said);
           }
           at++;
         }
-        if (own.size) msgs[j] = { ...m, [AUTHORS]: authoredParts(m.content, false, own, spans) };
+        if (!own.size) continue;
+        const content = alone.size ? m.content.map((/** @type {any} */ b, /** @type {number} */ k) => (alone.has(k) ? withShared(b, alone.get(k)) : b)) : m.content;
+        msgs[j] = { ...m, content, [AUTHORS]: authoredParts(m.content, false, own, spans, alone) };
       }
     }
     msgs = lettersSaid(msgs, args.recall !== false);

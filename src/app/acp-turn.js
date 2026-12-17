@@ -92,7 +92,7 @@ import { CODEX_PATCH, callRewritten, claudeCall, filamentCalls, filamentResult, 
 import { CODER_CHECKLIST_TOOL, CODER_TASKS_TOOL, CODER_UNPLANNED_LINE, changesWhatFailed, keepsAgentsMachine, launchKey, plainSleepSeconds, SLEEP_REFUSAL, SLEEP_REFUSAL_REASON, SLEEP_REFUSE_SECONDS, cardOffTools } from "./agent/tools.js";
 import { callsCardOff, cardOffWords } from "../core/tools-off.js";
 import { LATE_OBJECTION, objectedWords, objectionPictures } from "../core/refusal-words.js";
-import { FILAMENT, FILAMENT_HEAD, carryOnPrompt, mixedPrompt, relayedWords, whoseStop } from "../core/relay-words.js";
+import { FILAMENT, FILAMENT_HEAD, aloneSaid, carryOnPrompt, mixedPrompt, relayedWords, saidJoin, whoseStop } from "../core/relay-words.js";
 import { OPEN_BLOCK, RECALL_AFTER, WAITS_AGAIN, bodyWithDismiss, withDismiss } from "./agent/still-open.js";
 import { READERS, compose, textOf, viaOf } from "./agent/checkpoint.js";
 import { createToolTails, cutWords, tailOf } from "./agent/tool-tail.js";
@@ -158,9 +158,10 @@ import { UNREAD_DEVICE, fullControl, heldGrant } from "../services/devices.js";
  * @property {import("../core/wire/flatten.js").PersonBlocks | null} [personBlocks]  the person's words in a mixed message
  * @property {import("../core/turn-by.js").TurnBy | null} [by]  a harness session's turn: who began it, where it is not
  *   the person (core/turn-by.js)
- * @property {{ from: string, text: string, after?: number } | null} [handover]  what the agent the session moved to is
- *   handed with its first prompt, from the model that answered last (sessions/reattach.js `handoverFor`); `after`, the
- *   newest turn its session held already, whose own went unhanded
+ * @property {{ from: string, text: string, after?: number, held?: { part: string, rest: string } } | null} [handover]  what the
+ *   agent the session moved to is handed with its first prompt, from the model that answered last (sessions/reattach.js
+ *   `handoverFor`); `after`, the newest turn its session held already, whose own went unhanded; `held`, its task graph's
+ *   part and the handover without it, where its history may say the graph already
  * @property {boolean} [session]  a harness session's own turn, its page's or not: its typed `/compact` is the session's
  *   own compaction (AC5-5)
  * @property {{ upstream: string, sessionId: string, agent: string, tasks: any[], place?: number | null } | null} [ownCycle]  the agent's own
@@ -659,6 +660,7 @@ export function createAcpTurn(deps) {
       if (own.ends.length || own.commandEnds || own.filamentWork) memory.archive.mergeTurnMeta(at.turn, {
         filamentWork: own.filamentWork,
         workAuthors: own.workAuthors,
+        ...(own.workAlone ? { workAlone: own.workAlone } : {}),
         ...(own.ends.length ? { keptMarks: own.ends } : {}),
         ...(own.commandEnds ? { commandEnds: own.commandEnds } : {}),
       });
@@ -1083,11 +1085,16 @@ export function createAcpTurn(deps) {
     // Where it stands, as a summary's block brings it back: a fresh session's seed that holds it, or this, says it
     // already, and the bridge leaves the block out (context.js `notHeldIn`), as the loop's turn start does (`whereHeld`).
     const whereBack = whereAtStart && memChain && graphs?.where ? graphs.where(memChain, { back: true }) : null;
+    // The task graph a move hands over may stand word for word in the seed or the catch-up the prompt goes with (the
+    // owner's of 12-17): said there, the handover says the rest of what stands (`kept`), or nothing (reattach.js `held`).
+    const handedHeld = switched && handedOver?.held?.part ? handedOver.held : null;
+    const handedRest = handedHeld ? [withDismiss(String(handedHeld.rest || ""), dismissOk), owedRecall ? RECALL_AFTER : ""].filter(Boolean).join("\n\n") : "";
     // Each composed block as the agent's context carries it, by its id: its words, and the tool it is said for.
     /** @param {readonly import("./agent/checkpoint.js").Block[]} blocks @param {string} open  the block that says what is open */
     const blocksOf = (blocks, open) =>
       startBlocks(blocks, {
         open: () => ({ id: OPEN_BLOCK, text: openSaid(open) }),
+        handover: () => ({ id: OPEN_BLOCK, text: openSaid(open), ...(handedHeld ? { sameAs: [openSaid(handedHeld.part)], ...(handedRest ? { kept: { id: OPEN_BLOCK, text: openSaid(handedRest) } } : {}) } : {}) }),
         sealed: () => envelopesBlock(sealedAtStart),
         // What of it asks something of this turn goes all the same where the history holds it (`kept`).
         where: () => ({ ...whereBlock(String(whereAtStart)), sameAs: [String(whereAtStart), ...(whereBack ? [whereBack] : [])], ...(whereOpening?.nudges ? { kept: nudgesBlock(whereOpening.nudges) } : {}) }),
@@ -1529,12 +1536,13 @@ export function createAcpTurn(deps) {
      * Filament's words its model read from a hook of its own (k3), once that answer reached it: kept in Filament's copy
      * where it read them (agent-run.js `hooked`), and the session's from then on, by the steer of the prompt the hook ran
      * in (`Steer.heard`), as the request's history will hold them (`bodyWithDismiss`): else the next prompt reads them as
-     * turns the session missed, and hands it its own turn back from them on.
-     * @param {import("../adapters/agents/turn-bridge.js").Steer | null} steer @param {string} text @param {string | null} call
+     * turns the session missed, and hands it its own turn back from them on. What of them was said to its session alone
+     * is marked so in the copy (`Said`): no other reader reads it.
+     * @param {import("../adapters/agents/turn-bridge.js").Steer | null} steer @param {import("../core/relay-words.js").Said} said @param {string | null} call
      */
-    const readFromHook = (steer, text, call) => {
-      run.agent?.hooked(text, call);
-      steer?.heard?.(withDismiss(text, dismissOk));
+    const readFromHook = (steer, said, call) => {
+      run.agent?.hooked(said.text, call, said.alone);
+      steer?.heard?.(withDismiss(said.text, dismissOk));
     };
     /**
      * What keeps the agent's turn going as it would end where Filament owes it nothing else (k3): the loop's gates at its
@@ -1565,11 +1573,11 @@ export function createAcpTurn(deps) {
         const steer = steerNow;
         const back = backNow(steer, { tail: true, sealed });
         // What one answer carries whole; the rest goes with the next hook (`fitHook`).
-        const text = fitHook("Stop", back ? `${back.text}\n\n${words}` : words, sent);
+        const going = fitHook("Stop", saidJoin([back?.said, words]), sent);
         const went = () => {
           back?.heard("hook", []);
           heard();
-          readFromHook(steer, text, null);
+          readFromHook(steer, going, null);
         };
         if (sent)
           void sent.then((ok) => {
@@ -1578,7 +1586,7 @@ export function createAcpTurn(deps) {
             missed();
           });
         else went();
-        return { decision: "block", reason: text };
+        return { decision: "block", reason: going.text };
       };
       const mb = run.mailbox;
       // A note of the person's that a fork weighs aside (k16): the turn does not end before its verdict, as the loop's
@@ -1836,7 +1844,7 @@ export function createAcpTurn(deps) {
       }
       /**
        * The hook's answer with `words`, kept in Filament's copy where its model read them once they reached it: its
-       * stream never says what a hook gave it. @param {string} words
+       * stream never says what a hook gave it. @param {string | import("../core/relay-words.js").Said} words
        */
       const answer = (words) => {
         // What one answer carries whole; the rest goes with the next hook (`fitHook`).
@@ -1845,7 +1853,7 @@ export function createAcpTurn(deps) {
         const kept = () => readFromHook(steer, going, call || null);
         if (o.sent) void o.sent.then((ok) => ok && kept());
         else kept();
-        return event === "Stop" ? { decision: "block", reason: going } : { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: going } };
+        return event === "Stop" ? { decision: "block", reason: going.text } : { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: going.text } };
       };
       /** Once the answer reached the agent, `heard`; where it did not, `missed`. @param {() => void} heard @param {() => void} [missed] */
       const onSent = (heard, missed = () => {}) => (o.sent ? void o.sent.then((ok) => (ok ? heard() : missed())) : heard());
@@ -1897,19 +1905,19 @@ export function createAcpTurn(deps) {
       hookNow++;
       const owedWords = hookWords.take(HOOKED, o.sent ?? null);
       // Read after the wait above: a turn that ended meanwhile has let go of its news, and woken the chat for it.
-      const shells = event === "PostToolUse" || owedWords ? shellsHere : null;
+      const shells = event === "PostToolUse" || owedWords.text ? shellsHere : null;
       const news = shells ? peekShellExits(shells) : [];
       const told = shells && news.length ? tellShellExits(shells, news.map((x) => x.id)) : null;
       // The errors the server found after an earlier call's answer went (MT-05), as the loop's ride its next step: as its
       // turn would end, only where they list an error or the turn goes on anyway — as the loop's end takes them.
       const errors = errorsLater();
-      const going = [posted, news.length, files?.names, owedWords].some(Boolean);
+      const going = [posted, news.length, files?.names, owedWords.text].some(Boolean);
       const lateErrors = errors.text && (event === "PostToolUse" || errors.listed || going) ? errors.text : "";
       if (lateErrors) onSent(errors.heard, errors.missed);
       // The news first, as the loop's step tells its shells' ahead of what reached its door: a command's watched lines and
       // its end (which waited at the door) in the order they came; then the files that changed, as the loop's results;
       // then the errors found late, as the loop's are said after its step's results.
-      const words = [posted, news.map((x) => x.text).join("\n"), files?.names, lateErrors, owedWords].filter(Boolean).join("\n\n");
+      const words = saidJoin([posted, news.map((x) => x.text).join("\n"), files?.names, lateErrors, owedWords]);
       if (files?.names) {
         const moved = () => {
           files.commit();
@@ -1927,7 +1935,7 @@ export function createAcpTurn(deps) {
         if (o.sent) void o.sent.then((ok) => (ok ? heard() : untellShellExits(shells, told)));
         else heard();
       }
-      return words ? answer(words) : null;
+      return words.text ? answer(words) : null;
     };
     // `by`: the sub-agent whose run it is and which of its exchanges, which its visuals are kept under. `callOf`: the
     // agent's own call a call over MCP came in, on the turn's run (agent-run.js `callFor`), whose id and round a visual
@@ -2821,16 +2829,18 @@ export function createAcpTurn(deps) {
      * Filament's words for one answer of the agent's hook, cut to what that answer carries whole (the steer's `hookMost`,
      * t-hook-cap: past it the agent's model reads a part, the whole in a file of the agent's own): the rest goes ahead of
      * what is owed already to its next hook, which cuts it again where it still runs past — every word once, the record
-     * saying so. The rest waits on this answer: where it never reached the agent, the rest goes no further either.
-     * @param {"PostToolUse" | "Stop"} event @param {string} words @param {Promise<boolean> | null} sent
+     * saying so. The rest waits on this answer: where it never reached the agent, the rest goes no further either. The
+     * spans said to the session alone go with their words (tool-tail.js `cutWords`).
+     * @param {"PostToolUse" | "Stop"} event @param {string | import("../core/relay-words.js").Said} words @param {Promise<boolean> | null} sent
+     * @returns {import("../core/relay-words.js").Said}
      */
     const fitHook = (event, words, sent) => {
       const most = steerNow?.hookMost?.[event] ?? null;
       const { now, rest } = cutWords(words, most);
-      if (!rest) return now;
+      if (!rest.text) return now;
       let lost = false;
       if (sent) void sent.then((ok) => void (lost = !ok));
-      const size = Buffer.byteLength(words, "utf8");
+      const size = Buffer.byteLength(typeof words === "string" ? words : words.text, "utf8");
       const what = `Filament's words to ${agentName} ran past what one answer of its ${event} hook carries whole (${size} bytes, ${most} at most)`;
       hookWords.owe(
         HOOKED,
@@ -2900,12 +2910,12 @@ export function createAcpTurn(deps) {
           if (!words.owes(HOOKED)) return;
           /** @type {(ok: boolean) => void} */
           let reached = () => {};
-          const text = takeFor(new Promise((r) => (reached = r)), "next");
-          if (!text) {
+          const said = takeFor(new Promise((r) => (reached = r)), "next");
+          if (!said.text) {
             reached(false);
             return;
           }
-          void send(text)
+          void send(said.text)
             .catch(() => false)
             .then((took) => reached(!!took));
         },
@@ -3757,7 +3767,7 @@ export function createAcpTurn(deps) {
             quietLine = quietTakes ? quietNow() : "";
             const action = compose("action", reader, { open: waits?.text || "", sealed: waits?.sealedText || "", unplanned: asked ? CODER_UNPLANNED_LINE : "", memory: memoryText, drift: driftNow(), quiet: quietLine });
             // A subfolder's notes with the step's results, ahead of the door's and the step's end, as the loop's.
-            return [back?.text, folders?.text, ...taken, textOf(action.blocks)].filter(Boolean).join("\n\n");
+            return saidJoin([back?.said, folders?.text, ...taken, textOf(action.blocks)]);
           },
           said: () => {
             tailsOwed--;
@@ -3811,8 +3821,8 @@ export function createAcpTurn(deps) {
       };
       if (!steers || !steer) return void lost();
       const taken = back && doorTurn ? doorTurn.take({ seal: true }) : [];
-      const text = [back?.text, ...taken, textOf(action.blocks)].filter(Boolean).join("\n\n");
-      const unplaced = steer.at === "queued" ? place(text, (after) => run.agent?.steered(text, [], !!after, true)) : () => true;
+      const { text, alone } = saidJoin([back?.said, ...taken, textOf(action.blocks)]);
+      const unplaced = steer.at === "queued" ? place(text, (after) => run.agent?.steered(text, [], !!after, true, alone)) : () => true;
       const took = await steer.send(text, text, [], "filament").catch(() => /** @type {const} */ (false));
       if (!took) {
         unplaced();
@@ -3820,7 +3830,7 @@ export function createAcpTurn(deps) {
         lost();
         return;
       }
-      if (unplaced()) run.agent?.steered(text, [], took === "after", true);
+      if (unplaced()) run.agent?.steered(text, [], took === "after", true, alone);
       back?.heard(took, taken);
       remindHeard(reminded);
       said(took === "after" ? "after its turn's answer, as words of their own" : "at its next step", unplanned);
@@ -5257,7 +5267,8 @@ export function createAcpTurn(deps) {
       const b = backText("now", { sealed, steer: steer?.at ?? null, session: runSession.sessionId, opens: opensNow() ?? declaredOwn(), recall: typeof run.facts?.ownTools === "boolean" ? run.facts.ownTools : declaredOwn(), standing: again?.text ?? "" });
       if (!b.text) return null;
       return {
-        text: b.text,
+        // Its words, said to the agent's session alone (core/relay-words.js `Said`): every way they go keeps them so.
+        said: aloneSaid(b.text),
         /** @param {boolean | "after" | "tail" | "hook" | "report" | "reminder" | "end"} took  how it went: `hook`, with the agent's next hook (k3); `report` and `reminder`, with the prompt that asks a task's report or reminds of sealed envelopes; `end`, with the one that keeps its turn going (`endPrompt`) @param {readonly string[]} behind  what went in behind it */
         heard: (took, behind) => {
           // It compacted again while this block was on its way: the block is of the compaction before, and what that
@@ -5286,6 +5297,12 @@ export function createAcpTurn(deps) {
         keep: () => void (backPending = true),
       };
     };
+    /**
+     * A prompt of the run's own with what comes back after the agent's compaction ahead of its words, where that goes with
+     * it: said to its session alone (core/relay-words.js `Said`), the words after it Filament's as they were.
+     * @param {{ said: import("../core/relay-words.js").Said } | null} back @param {string | MixedPrompt} words @returns {string | MixedPrompt}
+     */
+    const afterBack = (back, words) => (!back ? words : [{ by: "filament", text: back.said.text, alone: true }, "\n\n", ...(typeof words === "string" ? [{ by: /** @type {const} */ ("filament"), text: words }] : words)]);
     /**
      * The turn's end, for what is still open: where the agent's prompt reached it (`reachedNow`) — with the list, where
      * one was due — the chat keeps the list as it stands (`ended`); else nothing moves, and its next turn's first prompt
@@ -5620,12 +5637,12 @@ export function createAcpTurn(deps) {
           (rec.priorChanges ||= []).push(`acp: ${agentName} woken in the same turn: ${[fromFilament(texts), notes.length > guided && `${notes.length - guided} of the developer's`, guided && `${guided} a watcher's guidance`, items.length && `${items.length} background item${items.length === 1 ? "" : "s"} (a come-back, a command's end, a watch's lines)`].filter(Boolean).join(" and ")}`);
           wakeWent = back ? () => back.heard(true, texts) : null;
           // The background items ahead of the door's, as its hook tells them (`hookSaid`).
-          const blocks = [...(back ? [back.text] : []), ...items.map(x => x.text), ...texts];
-          if (host || !notes.length) return [...blocks, ...notes.map(workerNote)].join("\n\n");
+          const blocks = [...items.map(x => x.text), ...texts];
+          if (host || !notes.length) return afterBack(back, [...blocks, ...notes.map(workerNote)].join("\n\n"));
           /** @type {MixedPrompt} */
           const parts = [];
           for (const text of blocks) parts.push({ by: "filament", text }, "\n\n");
-          return [...parts, ...heardParts(notes)];
+          return afterBack(back, [...parts, ...heardParts(notes)]);
         }
         back?.keep();
         if (!owes) return null;
@@ -5690,7 +5707,7 @@ export function createAcpTurn(deps) {
         (rec.priorChanges ||= []).push(`acp: asked ${agentName} for its task's report — its turn would have ended without one`);
         const back = backNow(steerNow, { prompt: true });
         wakeWent = back ? () => back.heard("report", []) : null;
-        return back ? `${back.text}\n\n${REPORT_ASK}` : REPORT_ASK;
+        return afterBack(back, REPORT_ASK);
       }
       if (doorTurn) {
         const woken = await wakeWith(doorTurn);
@@ -5701,7 +5718,7 @@ export function createAcpTurn(deps) {
         if (reminder) {
           const back = backNow(steerNow, { prompt: true, sealed: false });
           wakeWent = back ? () => back.heard("reminder", []) : null;
-          return back ? `${back.text}\n\n${reminder}` : reminder;
+          return afterBack(back, reminder);
         }
       }
       if (!prompted) return null;
@@ -5721,8 +5738,7 @@ export function createAcpTurn(deps) {
         back?.heard("end", []);
         said.heard();
       };
-      if (!said.authors) return back ? back.text + "\n\n" + said.text : said.text;
-      return back ? [{ by: "filament", text: back.text }, "\n\n", ...said.authors] : said.authors;
+      return afterBack(back, said.authors || said.text);
     };
     /**
      * The reports of Filament's sub-agents into the agent's running turn as they land (AC6-4), where the agent takes
@@ -5761,7 +5777,8 @@ export function createAcpTurn(deps) {
             let back = null;
             /** @type {string[]} */
             let texts = [];
-            let text = "";
+            /** @type {import("../core/relay-words.js").Said} */
+            let carried = { text: "", alone: [] };
             let settledHere = false;
             const finish = () => {
               if (settledHere) return;
@@ -5778,14 +5795,14 @@ export function createAcpTurn(deps) {
               text: () => {
                 back = backNow(steer, { tail: true });
                 texts = waits.door(lt);
-                if (texts.length) return (text = [...(back ? [back.text] : []), ...texts].join("\n\n"));
+                if (texts.length) return (carried = saidJoin([back?.said, ...texts]));
                 back?.keep();
                 back = null;
                 return "";
               },
               said: (way) => {
                 // Gone at the agent's next step instead (`byStep`), the words are a prompt of the run's, as a steer's.
-                if (way) run.agent?.steered(text, [], false, true);
+                if (way) run.agent?.steered(carried.text, [], false, true, carried.alone);
                 back?.heard(way ? true : waits.took, texts);
                 (rec.priorChanges ||= []).push(`acp: ${fromFilament(texts)} went to ${agentName} ${wentHow(waits, way)}`);
                 finish();
@@ -5813,9 +5830,9 @@ export function createAcpTurn(deps) {
           back?.keep();
           continue;
         }
-        const text = [...(back ? [back.text] : []), ...texts].join("\n\n");
+        const { text, alone } = saidJoin([back?.said, ...texts]);
         // Queued at the agent, the reports are read where it took them, at its echo.
-        const unplaced = steer.at === "queued" ? place(text, (after) => run.agent?.steered(text, [], !!after, true)) : () => true;
+        const unplaced = steer.at === "queued" ? place(text, (after) => run.agent?.steered(text, [], !!after, true, alone)) : () => true;
         // Filament's words, said as Filament's where they wait for the agent's next step (the nudge map of 11-10).
         wordsGoing++;
         const took = await steer
@@ -5828,7 +5845,7 @@ export function createAcpTurn(deps) {
           back?.keep();
           return;
         }
-        if (unplaced()) run.agent?.steered(text, [], took === "after", true);
+        if (unplaced()) run.agent?.steered(text, [], took === "after", true, alone);
         clearBgWait();
         modelDoneRound = -1;
         saidInRound = -1;
@@ -6549,15 +6566,15 @@ export function createAcpTurn(deps) {
           for (let owes = ownCycle ? null : await owed(result); owes; owes = await owed(result)) {
             // The change of the chat's model or effort the turn follows from here goes with it (`followSwitch`).
             const more = followSwitch(owes);
-            const { text: words, person, filament, spans } = typeof more === "string"
-              ? { text: more, person: [], filament: [more], spans: undefined }
+            const { text: words, person, filament, spans, alone } = typeof more === "string"
+              ? { text: more, person: [], filament: [more], spans: undefined, alone: [] }
               : mixedPrompt(more);
             const soFar = run.agent?.archive() || { work: [], final: [] };
             const held = /** @type {import("../adapters/agents/turn-bridge.js").FollowNotes | null} */ (promptNotes);
             const input = held ? carryOnPrompt([{ text: words, by: "filament" }, ...held.sent]) : words;
             const pictures = [...(result[WAKE_IMAGES] || []), ...(held?.images || [])];
             const asked = followedBody(body, soFar, input, pictures);
-            run.agent?.prompted(words, spans);
+            run.agent?.prompted(words, spans, alone);
             const next = await prompt(asked, ownTurnsOf(format, soFar), held ? { pictures: !!held.images.length } : undefined, {
               ...(!words && !held ? { wakeOnly: true } : {}),
               filament: [...filament, ...(held?.sent || []).filter(m => m.by === "filament").map(m => m.text)].map(s => withDismiss(s, dismissOk)),

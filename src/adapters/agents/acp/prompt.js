@@ -184,10 +184,15 @@ export function ownTurnsSeen(conv, userTurns, own) {
   return turns.length;
 }
 
+/**
+ * The history as a session that did not hold it reads it: each message's words as every reader but the agent's session
+ * they were said to reads them (flatten.js `shared`) — a message with none left after them goes out.
+ * @param {readonly { role: string, text: string, shared?: string }[]} history
+ */
 export function transcript(history) {
   return history
-    .filter((m) => m.role !== "system")
-    .map((m) => `### ${m.role === "assistant" ? "Assistant" : "User"}\n${m.text}`)
+    .filter((m) => m.role !== "system" && m.shared !== "")
+    .map((m) => `### ${m.role === "assistant" ? "Assistant" : "User"}\n${m.shared ?? m.text}`)
     .join("\n\n");
 }
 

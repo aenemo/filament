@@ -7,13 +7,15 @@
 // written to the agent (http/mcp.js, agent-tools.js `tail`); the turn's end lets go of what none took. The same queue
 // holds what a turn owes its agent's next hook after a call ("hook", DIVERGENCE next-hook: acp-turn.js). Each hears
 // whether its answer reached the agent (`sent`).
+import { saidJoin } from "../../core/relay-words.js";
 
 /**
  * What a turn owes its agent's next answer: its words — or what makes them as that answer goes, judged then (the review
- * of bcc37fbb7, sa_ea3782cd) —, `said` once an answer carried them — with the way they went where it was another
- * (`way`: "next", the agent's next step, acp-turn.js `tailWords`) —, `dropped` where none did by the turn's end, or they
- * came to nothing as it went.
- * @typedef {{ text: string | (() => string), said?: (way?: "next") => void, dropped?: () => void }} Owed
+ * of bcc37fbb7, sa_ea3782cd), with the spans of them said to its session alone (core/relay-words.js `Said`) —, `said`
+ * once an answer carried them — with the way they went where it was another (`way`: "next", the agent's next step,
+ * acp-turn.js `tailWords`) —, `dropped` where none did by the turn's end, or they came to nothing as it went.
+ * @typedef {import("../../core/relay-words.js").Said} Said
+ * @typedef {{ text: string | Said | (() => string | Said), said?: (way?: "next") => void, dropped?: () => void }} Owed
  */
 
 /**
@@ -33,17 +35,40 @@ export const REST_LINE = "[Filament: the rest of the words from your last step.]
  * and tail, each the whole in a file of its own) —: `now`, as many as fit with CUT_LINE after them, ended where a block
  * ends, else a line, keeping half the room at least, else where the room ends; `rest`, the others under REST_LINE, for
  * the next answer, which cuts them again where they still run past it. Every word goes once. Words that fit, or no
- * room (`most` 0 or null), are `now` whole.
- * @param {string} text @param {number | null | undefined} most
- * @returns {{ now: string, rest: string }}
+ * room (`most` 0 or null), are `now` whole. The spans said to the session alone go with their words.
+ * @param {string | Said} words @param {number | null | undefined} most
+ * @returns {{ now: Said, rest: Said }}
  */
-export function cutWords(text, most) {
-  const at = cutAt(text, most);
-  return at === null ? { now: text, rest: "" } : piecesAt(text, at);
+export function cutWords(words, most) {
+  const said = saidOf(words);
+  const at = cutAt(said.text, most);
+  return at === null ? { now: said, rest: { text: "", alone: [] } } : piecesAt(said, at);
 }
 
-/** `text` cut at `at`: its head with CUT_LINE after it, the rest under REST_LINE. @param {string} text @param {number} at */
-const piecesAt = (text, at) => ({ now: `${text.slice(0, at).trimEnd()}\n\n${CUT_LINE}`, rest: `${REST_LINE}\n\n${text.slice(at).replace(/^\n+/, "")}` });
+/** @param {string | Said} words @returns {Said} */
+const saidOf = (words) => (typeof words === "string" ? { text: words, alone: [] } : words);
+
+/**
+ * Words cut at `at`: their head with CUT_LINE after it, the rest under REST_LINE. A span said to the session alone goes
+ * on either side of the cut its words fell; one the cut runs through takes both lines with it, which say nothing to a
+ * reader the words were not said to.
+ * @param {Said} said @param {number} at @returns {{ now: Said, rest: Said }}
+ */
+const piecesAt = ({ text, alone }, at) => {
+  const head = text.slice(0, at).trimEnd();
+  const tail = text.slice(at);
+  const skip = tail.length - tail.replace(/^\n+/, "").length;
+  const now = `${head}\n\n${CUT_LINE}`;
+  const lead = `${REST_LINE}\n\n`;
+  const across = (/** @type {import("../../core/relay-words.js").Span} */ a) => a.start < head.length && a.end > at + skip;
+  return {
+    now: { text: now, alone: alone.filter((a) => a.start < head.length).map((a) => ({ start: a.start, end: across(a) ? now.length : Math.min(a.end, head.length) })) },
+    rest: {
+      text: `${lead}${tail.slice(skip)}`,
+      alone: alone.filter((a) => a.end > at + skip).map((a) => ({ start: across(a) ? 0 : lead.length + Math.max(0, a.start - at - skip), end: lead.length + a.end - at - skip })),
+    },
+  };
+};
 
 /**
  * Where `cutWords` cuts `text` to `most` bytes: null where it fits whole, or no room is said.
@@ -142,13 +167,15 @@ export function createToolTails() {
       return true;
     },
     /**
-     * The words owed, taken for an answer that goes now: each `said`, or `dropped` where it came to nothing. "" where
-     * none is. `sent`: whether the answer reached the agent, where the caller hears it — each is said or dropped then;
+     * The words owed, taken for an answer that goes now: each `said`, or `dropped` where it came to nothing. No words
+     * where none is. `sent`: whether the answer reached the agent, where the caller hears it — each is said or dropped then;
      * a way's name where it reached it another way (`Owed`'s `said`). `room`: the bytes of them the answer carries
      * whole, where it carries no more — past it they are cut (`cutWords`), and the rest goes ahead of what is owed, for
      * the next answer once this one reached the agent, no further where it never did; nothing owed after it goes before
-     * it. Each is said once the whole of it went: one the cut leaves any of behind, with the rest.
+     * it. Each is said once the whole of it went: one the cut leaves any of behind, with the rest. With the words, the
+     * spans of them said to the agent's session alone.
      * @param {string} chain @param {Promise<boolean | "next"> | null} [sent] @param {number | null} [room]
+     * @returns {Said}
      */
     take(chain, sent = null, room = null) {
       const list = owed.get(chain) || [];
@@ -156,24 +183,24 @@ export function createToolTails() {
       const taking = stop < 0 ? list : list.slice(0, stop);
       if (taking.length === list.length) owed.delete(chain);
       else owed.set(chain, list.slice(taking.length));
-      /** @type {string[]} */
+      /** @type {Said[]} */
       const words = [];
       /** @type {Owed[]} */
       const going = [];
       for (const o of taking) {
-        const text = typeof o.text === "function" ? o.text() : o.text;
-        if (!text) {
+        const said = saidOf(typeof o.text === "function" ? o.text() : o.text);
+        if (!said.text) {
           o.dropped?.();
           continue;
         }
-        words.push(text);
+        words.push(said);
         going.push(o);
       }
-      const text = words.join("\n\n");
-      const at = cutAt(text, room);
+      const all = saidJoin(words);
+      const at = cutAt(all.text, room);
       if (at === null) {
         settle(going, sent);
-        return text;
+        return all;
       }
       // Which went whole with this answer, and which the rest holds any of.
       /** @type {Owed[]} */
@@ -182,11 +209,11 @@ export function createToolTails() {
       const left = [];
       let end = -2;
       words.forEach((w, i) => {
-        end += 2 + w.length;
+        end += 2 + w.text.length;
         (end <= at ? whole : left).push(going[i]);
       });
       settle(whole, sent);
-      const pieces = piecesAt(text, at);
+      const pieces = piecesAt(all, at);
       /** @type {Owed} */
       const rest = { text: pieces.rest, said: (way) => left.forEach((o) => o.said?.(way)), dropped: () => left.forEach((o) => o.dropped?.()) };
       owed.set(chain, [rest, ...(owed.get(chain) || [])]);

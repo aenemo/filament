@@ -5,6 +5,7 @@
 // a turn the composition sends whole reaches the agent whole. Another model's reasoning is never replayed.
 import { carriesReturned } from "./responses.js";
 import { isEffortMark } from "../effort-marks.js";
+import { sharedCut, sharedSpan } from "../relay-words.js";
 
 /** A message's content as text: a call's input cut at 800 characters and a result at 4,000, unless `whole`. */
 const render = (content, whole) => {
@@ -65,13 +66,36 @@ export const answersCallsOnly = (content) =>
 // Only the session can mark a message. The mark survives object spreads but never crosses a JSON wire.
 export const AUTHORS = Symbol("authors");
 
+/**
+ * A text block's words as every reader but the agent's session they were said to reads them (relay-words.js `Said`,
+ * the composer's mark: sessions/compose.js): its words between those said to that session alone, "" where nothing is
+ * left. A history's text for such a reader — a fresh session's seed, the turns another catches up on — reads them in
+ * the block's place (`shared`); the block's own words stay, which the session that heard them counts its turns by.
+ */
+export const SHARED = Symbol("shared");
+
+/** A text block marked with the words every other reader reads of it (`SHARED`). @param {any} b @param {import("../relay-words.js").Span[] | undefined} alone */
+export const withShared = (b, alone) => ({ ...b, [SHARED]: sharedCut(String(b.text ?? ""), alone).text });
+
+/**
+ * A text block with its words through `f`, the words every other reader reads of it too (`SHARED`): the same block where
+ * neither changes. @param {any} b @param {(text: string) => string} f
+ */
+export function throughWords(b, f) {
+  const text = f(b.text);
+  const shared = typeof b[SHARED] === "string" ? f(b[SHARED]) : b[SHARED];
+  return text === b.text && shared === b[SHARED] ? b : { ...b, text, ...(typeof shared === "string" ? { [SHARED]: shared } : {}) };
+}
+
 /** @typedef {{ start: number, end: number, skip?: number }} PersonBlocks  the person's range and any relay prefix on each text block */
 /**
- * The author comes from the session, never from what a message says.
+ * The author comes from the session, never from what a message says. Filament's words said to the agent's session
+ * alone (`alone`, by block) are no part of either: an author's words are what other readers are told it said.
  * @param {any} content @param {boolean} own @param {PersonBlocks | Set<number> | null} [parts]
  * @param {Map<number, import("../relay-words.js").AuthorSpan[]>} [spans]
+ * @param {Map<number, import("../relay-words.js").Span[]>} [alone]
  */
-export function authoredParts(content, own, parts = null, spans) {
+export function authoredParts(content, own, parts = null, spans, alone) {
   if (!own && !parts) return undefined;
   const blocks = Array.isArray(content) ? content : [content];
   const filament = [];
@@ -79,11 +103,15 @@ export function authoredParts(content, own, parts = null, spans) {
   for (const [i, b] of blocks.entries()) {
     const theirs = parts instanceof Set ? !parts.has(i) : parts && i >= parts.start && i < parts.end;
     const mixed = spans?.get(i);
+    const cut = alone?.get(i) ? sharedCut(String(b.text ?? ""), alone.get(i)) : null;
     if (mixed?.length && b.type === "text") {
       const words = [];
-      for (const { by, start, end } of mixed) (by === "person" ? words : filament).push(b.text.slice(start, end));
+      for (const span of mixed) {
+        const left = cut ? sharedSpan(span, cut.kept) : span;
+        if (left) (span.by === "person" ? words : filament).push((cut ? cut.text : b.text).slice(left.start, left.end));
+      }
       if (words.length) person.push(words.join("\n\n"));
-    } else if (!theirs) filament.push(stripReminders(textOf([b])).text);
+    } else if (!theirs) filament.push(stripReminders(cut ? cut.text : textOf([b])).text);
     else if (!(parts instanceof Set) && parts?.skip && b.type === "text") person.push(b.text.slice(parts.skip));
     else person.push(b);
   }
@@ -96,7 +124,8 @@ export const isUserTurn = (/** @type {{ role: string, toolResults?: boolean }} *
 // Normalize either wire format into [{role:'system'|'user'|'assistant', text}]; a user message that only answers tool
 // calls is marked `toolResults` (no turn of the person's: `isUserTurn`), as is what a Responses client's tools returned
 // beside their outputs (`carriesReturned`). `whole`: every call with its whole input, every result whole — where an
-// answer made only of calls is otherwise named by its tools alone.
+// answer made only of calls is otherwise named by its tools alone. `shared`: a user message's text as every reader but
+// the agent's session reads it, where a block of it carries words said to that session alone (`SHARED`).
 export function flattenMessages(format, body, { whole = false, authors = false } = {}) {
   const textOf = whole ? wholeTextOf : cutTextOf;
   const out = [];
@@ -114,7 +143,9 @@ export function flattenMessages(format, body, { whole = false, authors = false }
       }
       if (m.role !== "assistant") {
         const sr = stripReminders(text);
-        out.push({ role: "user", text: sr.text, reminders: sr.removed, ...(authors && m[AUTHORS] ? { authored: m[AUTHORS] } : {}), ...(answersCallsOnly(m.content) ? { toolResults: true } : {}) });
+        const said = Array.isArray(m.content) && m.content.some((b) => typeof b?.[SHARED] === "string");
+        const shared = said ? stripReminders(textOf(m.content.flatMap((b) => (typeof b?.[SHARED] !== "string" ? [b] : b[SHARED] ? [{ ...b, text: b[SHARED] }] : [])))).text : null;
+        out.push({ role: "user", text: sr.text, ...(shared != null ? { shared } : {}), reminders: sr.removed, ...(authors && m[AUTHORS] ? { authored: m[AUTHORS] } : {}), ...(answersCallsOnly(m.content) ? { toolResults: true } : {}) });
         continue;
       }
       out.push({ role: "assistant", text });

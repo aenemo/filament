@@ -113,14 +113,15 @@ export const envelopesBlock = (list) => ({ id: ENVELOPES_BLOCK, text: sealedList
 /**
  * The blocks a coding agent's turn start composed (checkpoint.js `compose`: "turn-start", "switch"), each as its first
  * prompt carries it, by its id (sw-map): what comes back, what is still open and what is handed over as the list's block
- * (`open`), the envelopes still sealed (`sealed`), where it stands (`where`); any other in its own words, under its own
- * id — what changed in the files it read is no word of where it stands.
+ * (`open`), the handover as its own builder says it where it has one (`handover`), the envelopes still sealed
+ * (`sealed`), where it stands (`where`); any other in its own words, under its own id — what changed in the files it read
+ * is no word of where it stands.
  * @param {readonly { id: string, text?: string }[]} blocks
- * @param {{ open: () => ContextBlock, sealed: () => ContextBlock, where: () => ContextBlock }} as
+ * @param {{ open: () => ContextBlock, sealed: () => ContextBlock, where: () => ContextBlock, handover?: () => ContextBlock }} as
  * @returns {ContextBlock[]}
  */
 export const startBlocks = (blocks, as) =>
-  blocks.map((b) => (b.id === "back" || b.id === "still-open" || b.id === "handover" ? as.open() : b.id === "sealed" ? as.sealed() : b.id === "where" ? as.where() : { id: b.id, text: String(b.text ?? "") }));
+  blocks.map((b) => (b.id === "handover" && as.handover ? as.handover() : b.id === "back" || b.id === "still-open" || b.id === "handover" ? as.open() : b.id === "sealed" ? as.sealed() : b.id === "where" ? as.where() : { id: b.id, text: String(b.text ?? "") }));
 /** What an agent is told when the task graph no longer stands for its session. */
 const GRAPH_GONE = "Filament's task graph no longer stands for this session: the tasks tool is gone. Carry on as you see fit.";
 /** The standing block that says what of its services the chat's place uses (the owner's word of 10-26). */
