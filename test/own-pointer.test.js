@@ -12,7 +12,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FIXTURES, FAKE_ACP_AGENT, startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
-import { pointedLine, pointerLeadOf, pointerLine } from "../src/core/pointer.js";
+import { ownRangeWords, pointedLine, pointerLeadOf, pointerLine } from "../src/core/pointer.js";
+import { resumeWords } from "../src/app/sessions/cache-clock.js";
+import { switchWords } from "../src/app/sessions/switch-question.js";
+import { askFacts, askOf } from "../src/ui/harness/conversation/interaction.js";
 import { MISSING_SUMMARY, POINTER_ACK, ROUNDS_LINE, SUMMARY_ACK, activeCompactions, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, earlierOf, isPointer, leadOf, ownCompactionMark, ownWriter, sessionsWentOn, summaryStart } from "../src/app/sessions/compaction.js";
 import { adoptOwnMark, readThread } from "../src/app/sessions/agent-copy.js";
 import { sessionSince } from "../src/app/sessions/agent-line.js";
@@ -31,6 +34,31 @@ import { REFUSED_USER } from "../src/app/sessions/shapes.js";
 
 /** A pointer row: Codex compacted during turn 8 after call c3, turns 1–7 before it. */
 const POINTER = { id: 5, method: "own", kind: "plain", from_turn: 1, to_turn: 7, created_at: 800, text: pointerLine({ by: "Codex", from: 1, to: 7, during: 8, cutKnown: true }), detail: { during: 8, cutAfter: "c3", by: "Codex", how: "agent-own", pointer: true } };
+
+// (fails before: yes — the lead's X12 D4: nothing said which turns the active window holds after an agent's own
+// compaction, nor that the turns before it are in the archive)
+test("the range where the copy starts at an agent's own compaction: chats context's, and the switch's, cold and Compact cards' words", () => {
+  const unknown = { ...POINTER, detail: { ...POINTER.detail, during: null, cutAfter: null } };
+  assert.equal(ownRangeWords(unknown, 12), "turns 8–12, since Codex compacted its own context; turns 1–7 are in the archive");
+  assert.equal(ownRangeWords(POINTER, 12), "turns 8–12, since Codex compacted its own context during turn 8; turns 1–7 are in the archive");
+  const summary = { ...unknown, detail: { by: "Claude Code", how: "agent-own" } };
+  assert.equal(ownRangeWords(summary, 8), "turn 8, since Claude Code compacted its own context; turns 1–7 are in its summary and in the archive");
+  assert.equal(ownRangeWords(summary, 7), "no turn yet since Claude Code compacted its own context; turns 1–7 are in its summary and in the archive");
+  assert.equal(ownRangeWords({ ...POINTER, to_turn: 0, detail: { ...POINTER.detail, during: 1 } }, 3), "turns 1–3, since Codex compacted its own context during turn 1");
+  assert.equal(ownRangeWords({ ...unknown, to_turn: 1 }, 4), "turns 2–4, since Codex compacted its own context; turn 1 is in the archive");
+  assert.equal(ownRangeWords({ method: "summary", to_turn: 7, detail: {} }, 12), null, "Filament's own summary: the copy says its own range");
+  assert.equal(ownRangeWords(null, 12), null);
+  const range = /** @type {string} */ (ownRangeWords(unknown, 12));
+  const reads = /** @type {const} */ ({ kind: "agent", name: "Codex", from: "session" });
+  assert.match(resumeWords({ why: "cold", range, idleMs: 3_600_000, held: 90_000, estimated: false, window: 200_000, usable: 170_000, reads, cache: null }), /Filament's copy holds turns 8–12, since Codex compacted its own context; turns 1–7 are in the archive\. Send it as it is, or make room first\?$/);
+  const q = /** @type {any} */ ({ from: { upstream: "cx", name: "Codex", model: null }, to: { upstream: "agent-loop", name: "m-1", model: "m-1" }, account: false, sameModel: false, resumes: false, loop: true, fromAgent: true, compacted: true, pointer: true, range, suggested: "send", session: "fold", window: 200_000, usable: 170_000, own: null, held: 9000 });
+  assert.match(switchWords(q), /it reads the conversation from Filament's copy: every turn since its agent compacted its own context, which handed no summary over, Codex's tool calls in its own tools\. Codex's thinking stays behind\. Filament's copy holds turns 8–12, since Codex compacted its own context; turns 1–7 are in the archive\. /);
+  const into = { ...q, loop: false, fromAgent: false, to: { upstream: "cc", name: "Claude Code", model: null }, pointer: false, range: ownRangeWords(summary, 8) };
+  assert.match(switchWords(into), /from its own copy: the summary of the newest compaction, then every turn since, in the form you choose below\. Filament's copy holds turn 8, since Claude Code compacted its own context; turns 1–7 are in its summary and in the archive\. The agent's thinking/);
+  assert.match(switchWords({ ...into, resumes: true }), /the turns it missed from its own copy, in the form you choose below\. Filament's copy holds turn 8, since Claude Code compacted its own context; turns 1–7 are in its summary and in the archive\.( |$)/);
+  assert.ok(askFacts(/** @type {any} */ (askOf({ switchQuestion: q }, null))).includes(`The copy holds ${range}`));
+  assert.ok(askFacts(/** @type {any} */ (askOf({ resumeQuestion: { why: "cold", range, reads, cache: null, held: 9000 } }, null))).includes(`The copy holds ${range}`));
+});
 
 describe("the pointer's words and what reads it", () => {
   // (fails before: yes — the line did not exist: an agent's compaction that handed no summary over moved nothing)
@@ -805,7 +833,9 @@ describe("through the app, on Codex", () => {
     const asked = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "thirteen", stream: true, settingsPatch: { model: { name: "cc/haiku" } } } });
     const card = JSON.parse(await asked.text());
     assert.equal(asked.status, 409, JSON.stringify(card));
-    assert.match(card.error, /Filament hands it the conversation from its own copy: every turn since its agent compacted its own context, which handed no summary over/);
+    // (changed in the open: the lead's X12 D4 — the card says the range the copy holds, and that the turns before it are
+    // in the archive, where it said "every turn since")
+    assert.match(card.error, /Filament hands it the conversation from its own copy: every turn since its agent compacted its own context, which handed no summary over, in the form you choose below\. Filament's copy holds turns 8–12, since Codex compacted its own context during turn 8; turns 1–7 are in the archive\. /);
     assert.deepEqual(Object.keys(card.forms || {}).sort(), ["fold", "fold+2", "plain", "words"]);
     for (const [form, f] of Object.entries(card.forms)) assert.ok(f.tokens < 1500, `${form} of the switch question weighs the copy from the cut: ${f.tokens}`);
     // The archive keeps every turn whole: turn 3's words, for recall, search and the page.
@@ -1328,6 +1358,8 @@ describe("an update over marks written before the copy followed them (A9, I4)", 
       assert.equal(set.status, 200, await set.clone().text());
       const pv = (await json(`${at(adopted)}/compose?dry=1`)).current;
       assert.deepEqual([pv.perTurn.map((/** @type {any} */ t) => t.n), pv.head?.pointer, pv.head?.during], [[3, 4, 5, 6], true, 3]);
+      // (the lead's X12 D4) The range it holds, for chats context and the cards.
+      assert.equal(pv.range, "turns 3–6, since Codex compacted its own context during turn 3; turns 1–2 are in the archive");
       // Recall names the turns before it alone: where in turn 3 Codex compacted is not known, and the copy keeps it whole.
       const lead = JSON.stringify((await json(`${at(adopted)}/compose?dry=1&prompt=1&text=next`)).current.prompt.messages[0].content);
       assert.match(lead, /Any of turns 1–2 comes back word for word with filament_recall/, lead);

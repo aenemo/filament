@@ -2989,6 +2989,8 @@ const transcript = createTimeline(shell.convFrame, {
       writable: true,
       same: String(plan.writers?.session?.model || ""),
       writer: String(plan.writers?.side?.model || ""),
+      // Where the copy starts at a coding agent's own compaction (the lead's X12 D4).
+      ...(plan.range ? { range: String(plan.range) } : {}),
     };
   },
   // The card's writer for this once: any model, a coding agent's among them, each under its own source.
@@ -5696,6 +5698,12 @@ function paintMeter(chat) {
   composer.setCall(chat.lastCall || null);
   composer.setUsedAt(chat.live?.usedAt || null);
   if (chat.live) meterBack(chat.live);
+  // The move the chat's next turn makes to another reader (the lead's X12 D2, D3), as weighed for the chat as it stands;
+  // until the preview says whether settings changed since the newest turn move it at all, the meter holds that turn's
+  // window (`pending`): its count is never weighed in a window it was not counted in.
+  const key = previewKeyOf(chat);
+  const unsure = !!newest && String(newest.settingsHash || "") !== String(chat.view?.settings?.hash || "");
+  composer.setMove(chat.live ? null : chat.move?.key === key ? chat.move.value : unsure ? { pending: true } : null);
   // A popped pane's window shows no composer, so no meter: it reads nothing for one.
   if (POPPED) return;
   if (!landed && newest && !rec && newest.requestId && !meterRecords.has(newest)) {
@@ -5712,14 +5720,41 @@ function paintMeter(chat) {
   // (a long chat's plan took over a minute to weigh, for a meter that never reads it). A chat whose transcript has not
   // landed is weighed once it has: a preview asked before is for a state the chat is not in once its turns are read.
   if (chat.live || opening.has(chat) || sessionChat() !== chat) return;
-  const key = previewKeyOf(chat);
   plainPreview()
     .then((p) => {
-      // …or, after a switch into a coding agent that holds none of the chat, Filament's copy (U3-10).
+      if (chat.live || chatOf(state.currentId) !== chat || previewKeyOf(chat) !== key) return;
+      // A switch to another reader: the preview's `current` is that reader's start, never what the meter shows.
+      if (p?.moving) {
+        if (chat.move?.key !== key) weighMove(chat, key, p.moving);
+        return;
+      }
+      chat.move = { key, value: null };
+      composer.setMove(null);
+      // …or, after a turn that filled a coding agent's context, Filament's copy its fresh session starts from.
       const after = factsAfterCompaction(p?.current) || factsOfFreshStart(p?.current);
-      if (!after || chat.live || chatOf(state.currentId) !== chat || previewKeyOf(chat) !== key) return;
+      if (!after) return;
       composer.setRecord(null, null);
       composer.setFacts(after);
+    })
+    .catch(() => {});
+}
+
+/**
+ * The move the chat's next turn makes to another reader, weighed once per state (GET …/switch/next; the lead's X12 D2,
+ * D3), said beside the meter, which keeps the side that answered last: at once whether that side is a coding agent
+ * (the preview's `moving`), then where to, the way the one order takes now and what the new session starts with.
+ * @param {any} chat @param {string} key  the state weighed (`previewKeyOf`) @param {{ fromAgent: boolean }} moving
+ */
+function weighMove(chat, key, moving) {
+  const shown = () => chatOf(state.currentId) === chat && !chat.live && previewKeyOf(chat) === key;
+  const marked = { fromAgent: !!moving.fromAgent };
+  chat.move = { key, value: marked };
+  if (shown()) composer.setMove(marked);
+  api(`/sessions/${encodeURIComponent(String(chat.chainId))}/switch/next`)
+    .then((r) => {
+      if (chat.move?.key !== key || !r?.move) return;
+      chat.move = { key, value: r.move };
+      if (shown()) composer.setMove(r.move);
     })
     .catch(() => {});
 }

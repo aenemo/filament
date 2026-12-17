@@ -60,6 +60,26 @@ export const ownCompactionKey = (c) => {
 };
 
 /**
+ * Where Filament's copy starts at a coding agent's own compaction, as a card and `filament chats context` say it (the
+ * lead's X12 D4): the turns its active window holds, since whom, and the turns before it — "turns 8–12, since Codex
+ * compacted its own context; turns 1–7 are in the archive", or in its summary too where it handed one over. The turn
+ * it was made in (`during`) opens the window. `last`: the newest turn the copy holds. Null where the head is none of an
+ * agent's own.
+ * @param {{ method?: string | null, to_turn?: any, detail?: any } | null | undefined} head  the copy's head row
+ *   (compaction.js `compactionHead`)
+ * @param {number} last
+ */
+export const ownRangeWords = (head, last) => {
+  if (head?.method !== "own") return null;
+  const during = Number.isInteger(head.detail?.during) && head.detail.during > 0 ? head.detail.during : null;
+  const from = during ?? (Number(head.to_turn) || 0) + 1;
+  const by = `${head.detail?.by || "the agent"} compacted its own context${during == null ? "" : ` during turn ${during}`}`;
+  const held = Number(last) >= from ? `${spanOf(from, Number(last))}, since ${by}` : `no turn yet since ${by}`;
+  const where = head.detail?.pointer === true ? "in the archive" : "in its summary and in the archive";
+  return from > 1 ? `${held}; ${spanOf(1, from - 1)} ${from - 1 === 1 ? "is" : "are"} ${where}` : held;
+};
+
+/**
  * The line a summary of Filament's says after its lead where it was written over a pointer (`pointed`: what that
  * pointer stood for, as the summary's row keeps it): those turns, and the work of the turn its cut fell in up to then
  * where the cut was known (`during`), are still not in the copy, and whose they are.

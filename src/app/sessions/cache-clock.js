@@ -98,8 +98,9 @@ export function idleWords(ms) {
  * folder's name, where that is because the chat moved there since the agent's last turn (HarnessV4_Git_Plan §12);
  * `carry`, the form that new session carries the earlier turns in (`context.carry`'s); `changed`, what the chat sends
  * ahead of its history is no longer what it last sent (agent/prefix.js) — `changes` says what moved, in words, and goes
- * with a cold question too.
- * @typedef {{ why: "cold" | "lost" | "changed", moved?: string, carry?: string, changes?: string[], ways?: string[], idleMs: number, held: number | null, estimated: boolean,
+ * with a cold question too. `range`: where the copy starts at a coding agent's own compaction, in words (the lead's X12
+ * D4; core/pointer.js `ownRangeWords`).
+ * @typedef {{ why: "cold" | "lost" | "changed", moved?: string, carry?: string, changes?: string[], range?: string, ways?: string[], idleMs: number, held: number | null, estimated: boolean,
  *   window: number | null, usable: number | null, reads: Reader, cache: CacheClock | null }} ResumeQuestion
  */
 
@@ -112,6 +113,8 @@ const heldOf = (q) => (q.held ? `${q.estimated ? "≈" : ""}${q.held.toLocaleStr
  */
 export function resumeWords(q) {
   const held = heldOf(q);
+  // Where the copy starts at a coding agent's own compaction (the lead's X12 D4).
+  const copy = q.range ? ` Filament's copy holds ${q.range}.` : "";
   const ask = q.why === "lost" && q.ways?.length === 0 ? "What should the agent carry into its new session?" : "Send it as it is, or make room first?";
   // A lost session's copy past the line says so: its card offers the forms that fit, and makes room for one that does not.
   const past = q.usable && Number(q.held) > q.usable ? `, past its ${q.usable.toLocaleString()}-token line` : "";
@@ -120,19 +123,19 @@ export function resumeWords(q) {
   const form = q.carry ? CARRY_WORDS.find((x) => x.id === q.carry) : null;
   const as = form ? ` as ${form.name} (${form.line})` : "";
   if (q.why === "lost" && q.moved)
-    return `This chat moved to ${q.moved}, so ${q.reads.name} starts a new session there from Filament's copy of the chat${as}${weighs}: nothing of it is cached, so all of it is paid for at the full price. ${ask}`;
+    return `This chat moved to ${q.moved}, so ${q.reads.name} starts a new session there from Filament's copy of the chat${as}${weighs}: nothing of it is cached, so all of it is paid for at the full price.${copy} ${ask}`;
   if (q.why === "lost")
-    return `${q.reads.name} keeps no session of this chat any more, so this message starts a new one from Filament's copy of the chat${as}${weighs}: nothing of it is cached, so all of it is paid for at the full price. ${ask}`;
+    return `${q.reads.name} keeps no session of this chat any more, so this message starts a new one from Filament's copy of the chat${as}${weighs}: nothing of it is cached, so all of it is paid for at the full price.${copy} ${ask}`;
   const changed = q.changes?.length ? q.changes.join("; ") : "";
   if (q.why === "changed" && q.reads.kind === "agent")
-    return `What ${q.reads.name} is given ahead of this chat changed (${changed || "Filament's words or tools"}): its session goes on, and what it already loaded there can keep its old form — a tool it has used, the definition it first read. Making room first starts a fresh session from the compaction, which reads it all anew. ${ask}`;
+    return `What ${q.reads.name} is given ahead of this chat changed (${changed || "Filament's words or tools"}): its session goes on, and what it already loaded there can keep its old form — a tool it has used, the definition it first read. Making room first starts a fresh session from the compaction, which reads it all anew.${copy} ${ask}`;
   if (q.why === "changed")
-    return `What this chat sends ahead of its history changed (${changed || "Filament's words or tools"}), so going on writes ${held ? `all ${held}` : "the whole session"} to ${q.reads.name}'s cache again, at a write's price — making room first leaves less to write. ${ask}`;
+    return `What this chat sends ahead of its history changed (${changed || "Filament's words or tools"}), so going on writes ${held ? `all ${held}` : "the whole session"} to ${q.reads.name}'s cache again, at a write's price — making room first leaves less to write.${copy} ${ask}`;
   const too = changed ? ` What it sends ahead of its history changed too: ${changed}.` : "";
   const life = idleWords(q.cache?.ttlMs ?? 0);
   if (q.reads.kind === "agent" && q.cache?.seen)
-    return `This session has been idle ${idleWords(q.idleMs)}. ${q.reads.name}'s last request reported a cache lifetime of ${q.cache.ttlMs === 300_000 ? "5 minutes" : life}. It has gone cold, so going on pays for ${held || "the whole session"} again.${too} ${ask}`;
+    return `This session has been idle ${idleWords(q.idleMs)}. ${q.reads.name}'s last request reported a cache lifetime of ${q.cache.ttlMs === 300_000 ? "5 minutes" : life}. It has gone cold, so going on pays for ${held || "the whole session"} again.${too}${copy} ${ask}`;
   if (q.reads.kind === "agent")
-    return `This session has been idle ${idleWords(q.idleMs)}${held ? `, and ${q.reads.name} holds ${held}` : `, and ${q.reads.name} has not said how much it holds`}: a coding agent's cache lasts ${life} at the most, so going on pays for all of it again at the full price.${too} ${ask}`;
-  return `This session has been idle ${idleWords(q.idleMs)}, and ${q.reads.name} keeps its cache ${life} after a turn: the cache has gone cold, so going on sends ${held ? `all ${held}` : "the whole session"} at the full price again.${too} ${ask}`;
+    return `This session has been idle ${idleWords(q.idleMs)}${held ? `, and ${q.reads.name} holds ${held}` : `, and ${q.reads.name} has not said how much it holds`}: a coding agent's cache lasts ${life} at the most, so going on pays for all of it again at the full price.${too}${copy} ${ask}`;
+  return `This session has been idle ${idleWords(q.idleMs)}, and ${q.reads.name} keeps its cache ${life} after a turn: the cache has gone cold, so going on sends ${held ? `all ${held}` : "the whole session"} at the full price again.${too}${copy} ${ask}`;
 }

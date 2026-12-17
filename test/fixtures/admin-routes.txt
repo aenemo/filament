@@ -195,6 +195,7 @@ GET /api/sessions/*/subagents/*/changes
 GET /api/sessions/*/subagents/*/end
 GET /api/sessions/*/subagents/views
 GET /api/sessions/*/switch
+GET /api/sessions/*/switch/next
 GET /api/sessions/*/switch/weights
 GET /api/sessions/*/thread-cards
 GET /api/sessions/*/thread-view

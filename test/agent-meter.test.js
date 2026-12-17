@@ -15,6 +15,8 @@ import { predictNextRead } from "../src/ui/harness/widgets/cache.js";
 import { WIDGETS } from "../src/ui/harness/widgets/registry.js";
 import { createSpeedMeter, createSpeedWindow, speedNumber, speedWords, LEAST_MS, EASE_MS, PAUSE_MS, SLICE_MS, STEADY_MS, pausesWriting } from "../src/ui/harness/lib/speed.js";
 import { fakeH, fakeDrawIn, textOf, buttonsOf } from "./helpers/fake-dom.js";
+import { stubDocument } from "./helpers/dom-stub.js";
+import { createComposer } from "../src/ui/harness/composer/composer.js";
 
 /** @param {string} p */
 const source = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
@@ -140,16 +142,58 @@ describe("the meter in a coding agent's session (AC3-5)", () => {
     assert.deepEqual(heldFigure({ ...idle, facts: factsAfterBoundary(row(true), view) }), { tokens: 141_981, known: true }, "once counted");
   });
 
-  // (fails before: yes — HarnessV4_Tasks U3-10: after a switch the ring kept the figure the agent that answered last
-  // held, in that agent's window; nothing said the session's agent holds none of the chat)
-  test("after a switch into an agent that holds none of the chat (U3-10): Filament's copy, which its fresh session starts from — an estimate, in the session's window", () => {
-    const fresh = factsOfFreshStart({ freshStart: { why: "switch" }, whole: 42_000, window: 400_000, usable: 340_000 });
-    assert.deepEqual(fresh, { held: 42_000, context: { window: 400_000, usable: 340_000, verdict: null, source: null, estimated: true }, freshStart: "switch" });
+  // The lead's X12 D1–D3 (T22, T23); U3-10's figure after a switch, Filament's copy weighed in the new reader's window as
+  // if that reader held it, is gone: a switch is a move, said beside the meter.
+  test("after a turn that filled the agent's context: Filament's copy, which its fresh session starts from — an estimate, in its window", () => {
+    const fresh = factsOfFreshStart({ freshStart: { why: "full" }, whole: 42_000, window: 400_000, usable: 340_000 });
+    assert.deepEqual(fresh, { held: 42_000, context: { window: 400_000, usable: 340_000, verdict: null, source: null, estimated: true }, freshStart: "full" });
     assert.deepEqual(heldFigure({ ...idle, facts: fresh }), { tokens: 42_000, known: true, estimated: true });
-    assert.equal(windowFacts(view, { ...idle, facts: fresh }).source !== "agent", true, "not a window the agent named: it has said nothing yet");
-    assert.equal(factsOfFreshStart({ whole: 42_000, window: 400_000 }), null, "no switch: the newest turn's count stands");
-    assert.equal(factsOfFreshStart({ freshStart: { why: "switch" }, whole: 0 }), null, "nothing weighed is no figure");
+    assert.equal(factsOfFreshStart({ whole: 42_000, window: 400_000 }), null, "none filled: the newest turn's count stands");
+    assert.equal(factsOfFreshStart({ freshStart: { why: "full" }, whole: 0 }), null, "nothing weighed is no figure");
     assert.equal(factsOfFreshStart(null), null);
+  });
+
+  // (fails before: yes for D3 — the lead's X12 D1–D3: between turns the window was the settings' next model's, under the
+  // count the side that answered last took in its own)
+  test("the meter is the reader's, its count in its window, whatever the settings name next (D1 while a turn runs, D3 between turns)", () => {
+    const loopFacts = { held: 64_000, context: { window: 200_000, usable: 170_000, verdict: null, source: "operator" } };
+    // D1: the loop's turn runs in 200K while the settings already name a 1M model.
+    const running = { ...idle, agent: false, streaming: true, liveHeld: 64_000, liveOut: 100, liveOutBase: 100, runWindow: { window: 200_000, source: "operator", usable: 170_000 } };
+    assert.deepEqual([windowFacts(view, running).window, heldFigure(running).tokens], [200_000, 64_000]);
+    assert.equal(windowFace(view, running).fill, 0.32);
+    // …and a move waiting changes nothing while it runs.
+    assert.equal(windowFacts(view, { ...running, move: { fromAgent: false, to: "Codex", way: "fold" } }).window, 200_000);
+    // D3: between turns, a move waiting holds the window the count was taken in.
+    const after = { ...idle, agent: false, facts: loopFacts };
+    assert.equal(windowFacts(view, after).window, 1_000_000, "no move: the window of the model in force");
+    for (const move of [{ pending: true }, { fromAgent: false }, { fromAgent: false, from: "opus", to: "Codex", way: "fold", starts: 30_500, window: 400_000 }]) {
+      const face = windowFace(view, { ...after, move });
+      assert.deepEqual([face.window, face.tokens, face.fill], [200_000, 64_000, 0.32], JSON.stringify(move));
+    }
+    // An agent that answered last: its own window and count, the window it named.
+    const agentFacts = { held: 90_000, context: { window: 400_000, usable: null, verdict: null, source: "agent" } };
+    assert.deepEqual([windowFacts(view, { ...idle, facts: agentFacts, move: { fromAgent: true } }).window, windowFacts(view, { ...idle, agent: false, facts: agentFacts, move: { pending: true } }).window], [400_000, 400_000]);
+  });
+
+  // (fails before: yes — the lead's X12 D3: between turns the composer's meter read as the model the settings name next,
+  // a coding agent's count that answered last read as the loop's)
+  test("while a move waits the composer's meter reads as the side that answered last, and as the model picked once none does", () => {
+    const doc = stubDocument();
+    const g = /** @type {any} */ (globalThis);
+    g.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+    try {
+      const c = createComposer(/** @type {any} */ (doc.document.createElement("div")), { onSend: () => true, onStop: () => {}, getChat: () => ({ chainId: "c1", turns: [] }) });
+      assert.equal(c.live().agent, false, "the loop's model picked");
+      c.setMove({ fromAgent: true });
+      assert.deepEqual([c.live().agent, c.live().move], [true, { fromAgent: true }], "a coding agent answered last");
+      c.setMove({ pending: true });
+      assert.equal(c.live().agent, false, "not yet known whether the chat moves: the model picked");
+      c.setMove(null);
+      assert.deepEqual([c.live().agent, c.live().move], [false, null]);
+    } finally {
+      delete g.localStorage;
+      doc.restore();
+    }
   });
 
   test("nothing counted yet is no figure: a draft is no measure of what the agent holds", () => {

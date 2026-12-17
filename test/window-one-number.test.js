@@ -119,7 +119,7 @@ test("the Compact response wins before a queued turn starts and a late preview c
     setFacts: facts => Object.assign(figures, { facts, liveHeld: 0 }),
     setRecord: rec => Object.assign(figures, { rec, liveHeld: 0 }),
     setLiveHeld: tokens => { figures.liveHeld = tokens; },
-    setCall() {}, setUsedAt() {}, setLiveOut() {}, setRunWindow() {},
+    setCall() {}, setUsedAt() {}, setLiveOut() {}, setRunWindow() {}, setMove() {},
   };
   const previews = [];
   const { paintMeter, compactAsk, compactionUndone } = lift([
@@ -157,6 +157,53 @@ test("the Compact response wins before a queued turn starts and a late preview c
   paintMeter(chat);
   assert.equal(held(), 22000);
   assert.equal(figures.facts.context.source, "agent");
+});
+
+// (fails before: yes — the lead's X12 D2, D3: after a change of model the meter weighed the newest turn's count in the
+// next model's window, and nothing said the move the next message makes)
+test("a move to another reader waits beside the meter: its window held until the preview says, then the move, weighed once per state", async () => {
+  const done = { n: 1, status: "done", settingsHash: "h1", facts: { held: 64_000, context: { held: 64_000, window: 200_000 } }, boundariesAfter: [] };
+  /** @type {any} */
+  const chat = { chainId: "c", turns: [done], live: null, view: { settings: { hash: "h2", window: { tokens: 1_000_000 } } } };
+  /** @type {any[]} */
+  const moves = [];
+  const composer = { setFacts() {}, setRecord() {}, setLiveHeld() {}, setCall() {}, setUsedAt() {}, setLiveOut() {}, setRunWindow() {}, setMove: (/** @type {any} */ m) => moves.push(m) };
+  /** @type {((p: any) => void)[]} */
+  const previews = [];
+  /** @type {string[]} */
+  const asked = [];
+  /** @type {(r: any) => void} */
+  let answer = () => {};
+  const { paintMeter } = lift(["paintMeter", "meterRecords", "meterBack", "weighMove", "previewKeyOf", "previewCache"], {
+    ...history, ...context, composer, state: { currentId: "c" }, chatOf: () => chat, sessionChat: () => chat,
+    opening: new WeakSet(), POPPED: "", plainPreview: () => new Promise(resolve => previews.push(resolve)),
+    api: (/** @type {string} */ path) => (asked.push(path), new Promise(resolve => { answer = resolve; })),
+  });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  paintMeter(chat);
+  assert.deepEqual(moves.at(-1), { pending: true }, "the settings changed since the newest turn: whether they move the chat is not known yet");
+  previews[0]({ current: { whole: 9_000, window: 1_000_000 }, moving: { fromAgent: true } });
+  await settle();
+  assert.deepEqual([moves.at(-1), asked], [{ fromAgent: true }, ["/sessions/c/switch/next"]], "the side that answered last at once, then the move asked for");
+  const move = { from: "Codex", to: "m-2", loop: true, fromAgent: true, way: "fold", by: null, starts: 9_000, window: 1_000_000, usable: 850_000 };
+  answer({ move });
+  await settle();
+  assert.deepEqual(moves.at(-1), move);
+  paintMeter(chat);
+  assert.deepEqual(moves.at(-1), move, "a repaint of the same state keeps the move");
+  previews[1]({ current: { whole: 9_000 }, moving: { fromAgent: true } });
+  await settle();
+  assert.deepEqual(asked, ["/sessions/c/switch/next"], "weighed once per state");
+  chat.live = {};
+  paintMeter(chat);
+  assert.equal(moves.at(-1), null, "a turn running: the gauge is the running reader's");
+  chat.live = null;
+  chat.view.settings.hash = "h1";
+  paintMeter(chat);
+  assert.equal(moves.at(-1), null, "the settings of the newest turn: nothing moves, nothing waits");
+  previews[2]({ current: { whole: 64_000 } });
+  await settle();
+  assert.deepEqual([moves.at(-1), chat.move?.value], [null, null]);
 });
 
 test("after a compaction the meter reads the server's measure of the next request: exact, with no stale verdict", () => {

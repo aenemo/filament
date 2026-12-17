@@ -974,6 +974,8 @@ describe("through the app", () => {
     assert.equal(asked.status, 409, JSON.stringify(body));
     assert.deepEqual([body.switchQuestion.account, body.switchQuestion.sameModel, body.switchQuestion.resumes, body.switchQuestion.compacted], [true, true, false, true]);
     assert.match(body.error, /It starts a new session of this chat now, and Filament hands it the conversation from its own copy: the summary of the newest compaction, then every turn since, whole unless you choose less below/);
+    // (the lead's X12 D4: the turns the copy holds, in a sentence of their own)
+    assert.match(body.error, /with its result\. Filament's copy holds turn 3, since Claude Code compacted its own context during turn 3; turns 1–2 are in its summary and in the archive\. The agent's thinking/);
     const four = await say(id, "four", { sendAsIs: true });
     assert.ok(four.notes.includes(`acp: the chat was compacted since session ${String(was).slice(0, 8)} started: it is let go, and a fresh session starts from the compaction`), four.notes.join("\n"));
     const seed = prompts("cc2").at(-1);

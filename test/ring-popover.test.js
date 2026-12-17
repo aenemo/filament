@@ -392,19 +392,41 @@ describe("the pieces the popover reads", () => {
   });
 });
 
-// (fails before: yes — HarnessV4_Tasks U3-10: the note read "The agent's own count, as its last turn ended" over a
-// figure another agent had counted)
-test("after a switch into an agent (U3-10): the note says whose figure it is — Filament's copy, an estimate, with what the fresh start carries", () => {
-  const facts = { held: 42_000, context: { window: 400_000, usable: 340_000, verdict: null, source: null, estimated: true }, freshStart: "switch" };
-  const p = popover({ agent: true, name: "Codex", window: 400_000, live: { facts } });
-  /** @type {any} */ (p.view.settings).effective = { context: { carry: "fold" } };
-  const body = p.draw();
-  const text = textOf(body);
-  assert.ok(text.includes("An estimate: another model answered last, so Codex holds none of this chat yet. Its next turn starts a fresh session from Filament's copy, earlier turns carried as Folded; it adds its own prompt and tools."), text);
-  assert.ok(!text.includes("The agent's own count"), text);
-  // Whole unless chosen, and the agent named plainly where it has no name.
-  const q = popover({ agent: true, window: 400_000, live: { facts } });
-  assert.ok(textOf(q.draw()).includes("so the agent holds none of this chat yet. Its next turn starts a fresh session from Filament's copy, earlier turns carried as Whole;"), textOf(q.draw()));
+// (fails before: yes — the lead's X12 D2, D3 (T24): after a switch the ring weighed Filament's copy in the new reader's
+// window as if it held it, and nothing said what the next message does)
+test("a move waiting between turns: the ring keeps the side that answered last, and its sentence says where the chat moves, the way and what the new session starts with", () => {
+  const facts = { held: 64_000, context: { window: 200_000, usable: 170_000, verdict: null, source: "operator" } };
+  const models = [{ id: "opus", label: "Opus" }, { id: "m-2", label: "M Two" }];
+  /** @param {any} move */
+  const drawn = (move) => {
+    const p = popover({ window: 400_000, models, live: { facts, move } });
+    /** @type {any} */ (p.view.settings).effective = { model: { name: "codex/gpt" } };
+    const body = p.draw();
+    return { body, text: textOf(body), title: String(p.spec.title?.() || "") };
+  };
+  const folded = drawn({ from: "opus", to: "Codex", loop: false, fromAgent: false, way: "fold", by: null, starts: 30_500, window: 400_000, usable: 340_000 });
+  assert.equal(sentenceOf(folded.body), "Your next message moves the chat to Codex: its new session carries the chat as Folded. Its session starts with ≈30.5K of its 400K window. The figure is what Opus holds now.");
+  assert.ok(folded.text.includes("64K of 200K"), folded.text);
+  assert.ok(folded.title.startsWith("Context: 64,000 of 200,000 tokens — Your next message moves the chat to Codex"), folded.title);
+  const ways = /** @type {[any, string][]} */ ([
+    [{ way: "send", starts: 70_000, loop: true, to: "m-2" }, "Your next message moves the chat to M Two, which reads Filament's copy as it stands. Its session starts with ≈70K of its 400K window."],
+    [{ way: "fold", starts: 20_000, loop: true, to: "m-2" }, "Your next message moves the chat to M Two: Filament folds its copy first, with no model call. Its session starts with ≈20K of its 400K window."],
+    [{ way: "handoff", by: "Opus", starts: null, to: "Codex" }, "Your next message moves the chat to Codex: Opus writes a summary first, from its cache, and Codex starts from it."],
+    [{ way: "side", by: "haiku", starts: null, to: "Codex" }, "Your next message moves the chat to Codex: haiku, the side model, writes a summary first, and Codex starts from it."],
+    [{ way: "resume", starts: null, to: "Codex" }, "Your next message moves the chat to Codex, which goes on in its own session of this chat, handed the turns it missed."],
+  ]);
+  for (const [move, said] of ways) assert.equal(sentenceOf(drawn({ from: "opus", fromAgent: false, window: 400_000, ...move }).body), `${said} The figure is what Opus holds now.`);
+  // Not weighed yet: where to alone, the model the settings name; not known yet whether anything moves: no move said.
+  assert.equal(sentenceOf(drawn({ fromAgent: false }).body), "Your next message moves the chat to GPT. The figure is what the side that answered last holds now.");
+  const unsure = drawn({ pending: true });
+  assert.ok(!unsure.text.includes("moves the chat"), unsure.text);
+  assert.ok(unsure.text.includes("64K of 200K"), "the window the count was taken in, still");
+  // The overview's tile names the side the figure is: the one that answered last while a move waits.
+  const tile = popover({ window: 400_000, models, live: { facts, move: { from: "opus", fromAgent: false, to: "Codex", way: "fold" } } });
+  assert.equal(String(tile.spec.tileSub?.() || "").split(" · ")[0], "Opus");
+  // While a turn runs the gauge is the running reader's: no move said.
+  const runs = popover({ window: 400_000, models, live: { facts, streaming: true, liveHeld: 64_000, move: { from: "opus", fromAgent: false, to: "Codex", way: "fold" } } });
+  assert.ok(!textOf(runs.draw()).includes("moves the chat"));
 });
 
 // (fails before: yes — the owner's of 12-03: every fresh start said another model had answered last)

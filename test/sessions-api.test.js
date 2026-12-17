@@ -4125,6 +4125,24 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     assert.equal(chosen?.extra?.switchQuestion?.suggested, "words", "the form a layer chose");
   });
 
+  // (fails before: yes — the lead's X12 C2: into a coding agent the instant line was held against the whole Folded copy,
+  // so a long summary over a few small turns was never folded at once)
+  test("into a coding agent the instant line counts the turns past the copy's head alone, never the summary before them", async () => {
+    const pipe = fakePipeline({ resultText: () => "x".repeat(400) });
+    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null });
+    const s = createSessions({ ...deps(pipe), agentSelf, config: { get: () => ({ ...config.get(), experimental: { askHandoff: true, askCompaction: true }, upstreams: [{ id: "ag", type: "acp", acp: { command: "agent" } }, { id: "u", type: "anthropic" }], routes: [{ match: "ag/*", upstream: "ag", upstreamModel: "{1}" }, { match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] }) } });
+    const { id } = s.create({ cwd: folder, model: "agent/m", settings: { context: { compaction: { instantTokens: 5000 } } } });
+    for (const content of ["one", "two"]) await s.turn(id, { content }, fakeReq(), new FakeRes());
+    archive.mergeTurnMeta(archive.turnBodies(id).at(-1).turnId, { facts: { upstream: "u", model: "m" } });
+    archive.addCompaction(id, { fromTurn: 1, toTurn: 1, summaryText: "the summary at length ".repeat(4000), method: "summary" });
+    s.patchSettings(id, { patch: { model: { name: "ag/sonnet" } } });
+    const asked = await s.turn(id, { content: "three" }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ e) => e);
+    assert.equal(asked?.status, 409, String(asked?.message));
+    const fold = asked.extra.switchQuestion.fold;
+    assert.ok(fold?.after > 5000, `the session starts with the summary too: ${JSON.stringify(fold)}`);
+    assert.equal(fold.instant, true, "turn 2 alone is within the line");
+  });
+
   /**
    * m2's window holds the chat's prompt and tools and little more: the chat is past its line. The model that answered last
    * is held out (`walled`; null: its handoff from its warm cache is the first way), and the instant fold is off: the side

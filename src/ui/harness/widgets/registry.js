@@ -119,11 +119,19 @@ import { changesWidget, forkWidget, howKeptWidget, mayWidget, rulesWidget, toldW
  */
 
 /**
+ * The move the chat's next turn makes, as GET …/switch/next says it (app/sessions/switch-question.js `NextMove`);
+ * `fromAgent` alone until it is weighed; `pending` while the page does not know yet whether the settings changed since
+ * the newest turn move the chat at all — the meter holds that turn's window, and says nothing of a move.
+ * @typedef {{ from?: string, to?: string, loop?: boolean, fromAgent?: boolean, way?: string, by?: string | null, starts?: number | null,
+ *   window?: number | null, usable?: number | null, pending?: boolean }} MeterMove
+ */
+
+/**
  * @typedef {{ rec: any, usage: any, facts: any, liveOut: number, estimate: number, streaming: boolean, liveHeld?: number,
  *   liveOutBase?: number, liveWindow?: number | null, liveExact?: boolean, agent?: boolean,
  *   runWindow?: { window: number | null, source: string | null, usable: number | null } | null,
  *   speed?: import("../lib/speed.js").SpeedFigure | null, call?: { input: number, cacheRead: number, cacheWrite: number, at: number, ttlMs?: number } | null,
- *   usedAt?: number | null }} LiveFigures
+ *   usedAt?: number | null, move?: MeterMove | null }} LiveFigures
  *   `liveHeld`: what the running turn holds now — the loop's own measure of what a round sends (its round-start's
  *   `context`), or a coding agent's own count as it works (its run's `held`, HarnessV3-ACP AC3-5); `liveOutBase`: the
  *   streamed output when that figure came — the meter adds only what streamed after it (BUG-20); `liveWindow`: the
@@ -136,7 +144,9 @@ import { changesWidget, forkWidget, howKeptWidget, mayWidget, rulesWidget, toldW
  *   model writes (HarnessV3-AtHome AH-S1); `call`: the shown chat's newest model call its runs said (`round-cache`) —
  *   its prompt as the provider counted it, and when — the Cache instrument's last request while no newer one is booked;
  *   its `ttlMs`, the cache lifetime its writes asked for where the provider said (a coding agent's own markers);
- *   `usedAt`: the running turn's newest use of the cache the page saw — its start, else the newest moment its model wrote
+ *   `usedAt`: the running turn's newest use of the cache the page saw — its start, else the newest moment its model wrote;
+ *   `move`: between turns, the chat's next turn switches to another reader (the lead's X12 D2, D3): the meter keeps the
+ *   side that answered last, its count in its window, and says the move beside it — `{}` until the move is weighed
  */
 
 /** @typedef {(ctx: WidgetContext, io?: import("./frame.js").WidgetIO) => import("./frame.js").WidgetSpec} WidgetBuilder */

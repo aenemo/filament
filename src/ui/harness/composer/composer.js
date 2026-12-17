@@ -230,7 +230,7 @@ export function createComposer(host, cb) {
   // turn's facts, the streamed output folded in while a reply streams, and the typed estimate before any of those;
   // whether the session's model is a coding agent's (HarnessV3-ACP AC3-5), and how fast the model writes (AH-S1).
   /** @type {import("../widgets/registry.js").LiveFigures} */
-  const figures = { rec: null, usage: null, facts: null, liveOut: 0, estimate: 0, streaming: false, liveHeld: 0, liveOutBase: 0, liveWindow: null, liveExact: true, agent: false, runWindow: null, speed: null, call: null, usedAt: null };
+  const figures = { rec: null, usage: null, facts: null, liveOut: 0, estimate: 0, streaming: false, liveHeld: 0, liveOutBase: 0, liveWindow: null, liveExact: true, agent: false, runWindow: null, speed: null, call: null, usedAt: null, move: null };
   /** @param {Partial<import("../widgets/registry.js").LiveFigures>} part */
   const setFigures = (part) => {
     Object.assign(figures, part);
@@ -244,9 +244,10 @@ export function createComposer(host, cb) {
   /**
    * Whether the meter reads a coding agent's session: while a turn runs whose run is known, what that turn runs on (a
    * change of the chat's model made meanwhile moves the picker at once, and the turn at its next step or its end; the
-   * owner's of 12-05); else the picked model.
+   * owner's of 12-05); between turns where the next one switches to another reader, the side that answered last, whose
+   * figure the meter keeps (the lead's X12 D3); else the picked model.
    */
-  const meterAgent = () => (live && runKnown ? agentTurn : modelIsAgent);
+  const meterAgent = () => (live && runKnown ? agentTurn : typeof figures.move?.fromAgent === "boolean" ? figures.move.fromAgent : modelIsAgent);
   /** A stored model name that carries an effort suffix, split against this page's catalogue. @param {string} name */
   const effortLane = (name) => splitEffortLane(name, (id) => modelRows.some((r) => r.id === id), families);
   /** @type {any[]} the server's model families (the catalogue's `families`, core/model-families.js) */
@@ -1509,6 +1510,14 @@ export function createComposer(host, cb) {
     setUsedAt(at) {
       const next = Number(at) > 0 ? Number(at) : null;
       if (figures.usedAt !== next) setFigures({ usedAt: next });
+    },
+    /** Between turns, the move the chat's next turn makes to another reader (the lead's X12 D2, D3): the meter keeps the
+     *  side that answered last and says the move beside it; null where the next turn switches nothing.
+     *  @param {import("../widgets/registry.js").MeterMove | null} move */
+    setMove(move) {
+      if (JSON.stringify(figures.move) === JSON.stringify(move || null)) return;
+      figures.move = move || null;
+      setFigures({ agent: meterAgent() });
     },
     /** The speed gauge's figure (HarnessV3-AtHome AH-S1): the average over the chat's last minute of writing, as the
      *  running reply reads it, else as the last reply left it; null before any. Drawn again only when it moved.

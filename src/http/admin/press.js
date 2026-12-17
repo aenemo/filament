@@ -468,6 +468,7 @@ export const PRESS_TABLE = [
   // them met its own press.
   ["GET /sessions/:id/switch", READS],
   ["GET /sessions/:id/switch/weights", READS],
+  ["GET /sessions/:id/switch/next", READS],
   ["POST /sessions/:id/switch", CHAT],
   ["POST /sessions/:id/wait/skip", CHAT],
   ["POST /sessions/:id/page", CHAT],

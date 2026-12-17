@@ -897,7 +897,7 @@ export const COMMANDS = [
       "filament chats changes <id> [turn]   list a turn’s saved changes and files with uncertain authorship",
       "filament chats tools <id> [turn]   inspect saved tool outcomes in a turn (latest by default), without inputs or output",
       "filament chats cache <id>          inspect the latest turn’s cache counts, rewrites and reasoning refusals",
-      "filament chats context <id> [retry]  show the count after compaction, writer, calls and price, or let the same model try again at the next compaction",
+      "filament chats context <id> [retry]  show the count after compaction, the turns the active window holds after an agent's own compaction, writer, calls and price, or let the same model try again at the next compaction",
       "  In Codex a blank message or “Continue.” can wake the agent for a report. Request details explain any fallback to the user role.",
       "filament chats recovery <id>       check the latest interruption or continuation and its original agent",
       "filament chats projects            list registered projects by id, name and folder",
@@ -938,7 +938,7 @@ export const COMMANDS = [
         } : null;
         // A coding agent compacted its own context and handed no summary over: the copy starts there all the same.
         const head = current?.head?.pointer ? current.head : null;
-        if (json(r, { id, compaction: plan || null, ...(after ? { after } : {}), ...(head ? { head } : {}) })) return;
+        if (json(r, { id, compaction: plan || null, ...(after ? { after } : {}), ...(head ? { head } : {}), ...(current?.range ? { range: current.range } : {}) })) return;
         if (after) r.out(after.tokens
           ? `After compaction, ${after.estimated ? "about " : ""}${after.tokens.toLocaleString("en-US")} tokens.`
           : "After compaction, the coding agent did not report a count.");
@@ -947,6 +947,8 @@ export const COMMANDS = [
         const gone = p ? [p.to >= p.from ? (p.from === p.to ? `turn ${p.from}` : `turns ${p.from}–${p.to}`) : "", p.during ? `the work of turn ${p.during} up to its cut` : ""].filter(Boolean).join(" and ") : "";
         const many = !!p && (p.to > p.from || (p.to >= p.from && !!p.during));
         if (head) r.out(`Filament's copy starts ${head.during != null ? `in turn ${head.during}` : `after turn ${head.toTurn}`}: ${head.by || "the agent"} compacted its own context and handed no summary over; ${gone ? `${gone} ${many ? "are" : "is"} not in the copy` : "the copy holds that turn whole"}.`);
+        // The active window where the copy starts at a coding agent's own compaction (the lead's X12 D4).
+        if (current?.range) r.out(`The active window holds ${current.range}.`);
         if (!plan) return void r.out("The coding agent manages this chat's context.");
         const w = plan.writers;
         const summary = plan.methods?.summary;

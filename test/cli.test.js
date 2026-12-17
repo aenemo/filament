@@ -721,6 +721,12 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
       // 1 whose cut is not known, that "the turns before it" were compacted)
       assert.match(await read(), /Filament's copy starts in turn 8: Codex compacted its own context and handed no summary over; turns 1–7 and the work of turn 8 up to its cut are not in the copy\./);
       assert.deepEqual(JSON.parse(await read("--json")).head, current.head);
+      // (fails before: yes — the lead's X12 D4: the range the active window holds, said where the copy starts)
+      assert.doesNotMatch(await read(), /active window/);
+      current.range = "turns 8–12, since Codex compacted its own context during turn 8; turns 1–7 are in the archive";
+      assert.match(await read(), /The active window holds turns 8–12, since Codex compacted its own context during turn 8; turns 1–7 are in the archive\./);
+      assert.equal(JSON.parse(await read("--json")).range, current.range);
+      delete current.range;
       current.head = { fromTurn: 1, toTurn: 0, kind: "plain", during: 1, pointer: true, by: "Codex" };
       assert.match(await read(), /Filament's copy starts in turn 1: Codex compacted its own context and handed no summary over; the copy holds that turn whole\./);
       current.head = { fromTurn: 1, toTurn: 5, kind: "plain", pointer: true, by: "Codex", pointed: { by: "Codex", from: 1, to: 5 } };
@@ -735,11 +741,13 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
 
   test("chats context distinguishes one folded call from a slice pass", async () => {
     let reads = "folded";
+    /** @type {number | null} */
+    let folds = null;
     const f = await fakeFilament({
       "GET /memory/sessions?client=harness&outside=1&ids=c1": () => ({ sessions: [{ id: "c1" }] }),
       "GET /sessions/c1/compose?dry=1&compaction=1": () => ({ compaction: {
-        writers: { chosen: { model: "side" } },
-        methods: { summary: { reads, slices: reads === "slices" ? 3 : 1, sliceBudget: 100000 } },
+        writers: { chosen: { model: "side" } }, instantTokens: 20000,
+        methods: { summary: { reads, slices: reads === "slices" ? 3 : 1, sliceBudget: 100000 }, ...(folds == null ? {} : { fold: { possible: true, earlier: folds, instant: folds <= 20000 } }) },
       } }),
     });
     try {
@@ -749,6 +757,13 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
         return r.out.join(" ");
       };
       assert.match(await context(), /side.*folded turns in one call/i);
+      assert.doesNotMatch(await context(), /A fold leaves/, "no fold weighed: no figure");
+      // (fails before: yes — the lead's X12 C2: the figure the instant line is held against was said nowhere)
+      folds = 31000;
+      assert.match(await context(), /A fold leaves 31,000 tokens of the turns it folds, over the 20,000-token instant line\./);
+      folds = 1200;
+      assert.match(await context(), /A fold leaves 1,200 tokens of the turns it folds, within the 20,000-token instant line\./);
+      folds = null;
       reads = "slices";
       assert.match(await context(), /about 3 calls.*100,000 tokens per slice/i);
       reads = "instant";

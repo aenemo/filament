@@ -2395,6 +2395,13 @@ export function sessionRoutes(a) {
       "/sessions/:id/switch/weights",
       guard(async (r) => sendJson(r.res, 200, { weights: await native().switchWeights(String(r.params.id || "")) })),
     ],
+    // The move the chat's next turn makes, between turns (switch-question.js `NextMove`): where to, the way it takes now
+    // and what the new session starts with, for the meter to say beside its own figure. Null where it switches nothing.
+    [
+      "GET",
+      "/sessions/:id/switch/next",
+      guard(async (r) => sendJson(r.res, 200, { move: await native().nextMove(String(r.params.id || "")) })),
+    ],
     // Send without it (the filament-agent plan's D6, HarnessV3-FailurePoints §5.1 item 3): what the session's running turn
     // waits on — a summary Filament writes, memory's lookups or its capture — is let go, and the turn goes on at once.
     // 409 when it waits on none of them.

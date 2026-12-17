@@ -15,6 +15,8 @@ import { hookedIn } from "./helpers/fake-calls.js";
 import { splitHead } from "./helpers/agent-head.js";
 import { CONTEXT_HEAD } from "../src/adapters/agents/context.js";
 import { SUMMARY_ACK } from "../src/app/sessions/compaction.js";
+import { AGENT_CARRIES } from "../src/app/sessions/switch-question.js";
+import { CARRY_FORMS } from "../src/services/session-settings.js";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { COMPACTED_WORDS, COMPACTION_HEADER } from "../src/adapters/agents/compactions.js";
@@ -1007,18 +1009,23 @@ describe("through the app", () => {
       } finally {
         loopScript = null;
       }
-      // Before the switch nothing is fresh; once the session's model is the agent, the preview says its agent holds
-      // none of the chat (HarnessV4_Tasks U3-10), with what its start weighs; after its turn it has counted.
-      const preview = async () => (await json(`${at(id)}/compose?dry=1&compaction=1`)).current;
-      assert.equal((await preview()).freshStart, undefined, "Filament's loop holds the chat itself");
+      // Before the switch nothing moves; once the session's model is the agent, the preview says the next turn moves the
+      // chat (the lead's X12 D2: never Filament's copy weighed as the agent's, as U3-10 had it), and GET …/switch/next
+      // says the way the one order takes and what the new session starts with; after its turn the agent holds the chat.
+      const preview = async () => await json(`${at(id)}/compose?dry=1&compaction=1`);
+      const next = async () => (await json(`${at(id)}/switch/next`)).move;
+      assert.deepEqual([(await preview()).moving, await next()], [undefined, null], "Filament's loop holds the chat itself");
       const moved = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { model: { name: "plain/fake-a" } } } });
       assert.equal(moved.status, 200, await moved.clone().text());
       const fresh = await preview();
-      assert.deepEqual(fresh.freshStart, { why: "switch" });
-      assert.ok(fresh.whole > 0 && fresh.window > 0, JSON.stringify({ whole: fresh.whole, window: fresh.window }));
+      assert.deepEqual([fresh.current.freshStart, fresh.moving], [undefined, { fromAgent: false }]);
+      const move = await next();
+      assert.deepEqual([move.from, move.loop, move.fromAgent], ["m-1", false, false], JSON.stringify(move));
+      assert.ok(String(move.to) && AGENT_CARRIES.includes(move.way) && move.window > 0, JSON.stringify(move));
+      if (CARRY_FORMS.includes(move.way)) assert.ok(move.starts > 0, JSON.stringify(move));
       const res = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "two", stream: false, settingsPatch: { model: { name: "plain/fake-a" } }, sendAsIs: true } });
       assert.equal(res.status, 200, `the switched turn: ${await res.clone().text()}`);
-      assert.equal((await preview()).freshStart, undefined, "the agent answered: it holds the chat now");
+      assert.deepEqual([(await preview()).moving, await next()], [undefined, null], "the agent answered: it holds the chat now");
       said = composed(await shim.record(String(res.headers.get("x-filament-request-id"))));
       return String(prompts("plain").at(-1)?.text || "");
     };
@@ -1049,6 +1056,36 @@ describe("through the app", () => {
     assert.ok(said.length === 2 && handed.test(said[1]), said.join("\n"));
     assert.match(folded, /read the readme[\s\S]*\[Filament folded this turn: 1 tool call shown one line each[\s\S]*The readme says hello\./, "chosen outright: Folded");
     assert.ok(!/\[tool result:/.test(folded) && /\[tool result:/.test(whole), "the tool's result is a line of the fold, not a message of its own");
+  });
+
+  // (fails before: yes — the lead's X12 D1: GET …/switch/next weighed a move while a turn ran, whose own card says a
+  // change made meanwhile)
+  test("while a turn runs no move is weighed; once it ends, the move its change of model makes is", async () => {
+    const made = await json("/api/sessions", { method: "POST", body: { cwd: projDir, model: "agent/m-1", preset: "plain" } });
+    const id = String(made.id);
+    /** @type {(v?: any) => void} */
+    let release = () => {};
+    const held = new Promise((resolve) => (release = resolve));
+    /** @type {(v?: any) => void} */
+    let reached = () => {};
+    const running = new Promise((resolve) => (reached = resolve));
+    loopScript = (call) => (JSON.stringify(call.body?.messages ?? "").includes("hold this turn")
+      ? (reached(), held.then(() => anthropicReply("Done.", { model: "m-1", usage: { input_tokens: 5, output_tokens: 3 } })))
+      : undefined);
+    try {
+      await say(id, "one");
+      const turn = shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "hold this turn", stream: false } });
+      await running;
+      const moved = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { model: { name: "plain/fake-a" } } } });
+      assert.equal(moved.status, 200, await moved.clone().text());
+      assert.equal((await json(`${at(id)}/switch/next`)).move, null, "the turn runs");
+      release();
+      assert.equal((await turn).status, 200);
+      assert.equal((await json(`${at(id)}/switch/next`)).move?.fromAgent, false, "between turns, the move into the agent");
+    } finally {
+      release();
+      loopScript = null;
+    }
   });
 
   // (fails before: yes — HarnessV4_Tasks U3-6, decision 15: with nothing set the agent wrote Filament's summary (Self), and

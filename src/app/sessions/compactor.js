@@ -87,12 +87,11 @@ export const roundsForkInstruction = (keep, door = "line") =>
  * the turns it folds, each as the folded copy sends it — never the copy's head (a summary or a pointer), the block that
  * came back with it, the system prompt, the tools or the new message. The compaction plan, its cards and a switch's
  * Folded form into a coding agent all weigh it here.
- * @param {{ n: number, tokens: number }[]} perTurn  the folded copy's turns (`Measure.perTurn`)
- * @param {{ n: number }[]} inWindow  the turns past the copy's head (`copyWindow`)
+ * @param {{ n: number, tokens: number }[]} perTurn  the folded copy's turns (`Measure.perTurn`): the composer reports the
+ *   turns past the copy's head alone (`copyWindow`)
  */
-export function foldedTurnsWeight(perTurn, inWindow) {
-  const folds = new Set(inWindow.map((t) => Number(t.n)));
-  return perTurn.reduce((sum, t) => sum + (folds.has(Number(t.n)) ? Number(t.tokens) || 0 : 0), 0);
+export function foldedTurnsWeight(perTurn) {
+  return perTurn.reduce((sum, t) => sum + (Number(t.tokens) || 0), 0);
 }
 
 /**
@@ -630,7 +629,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const foldRuns = foldTargets.length > 0 && foldFrees;
     // The instant line (`context.compaction.instantTokens`): what the fold leaves of the turns it folds, at it or under
     // (`foldedTurnsWeight`) — the fold is offered then, and a side model's reading is the fold itself.
-    const foldedTurns = foldedTurnsWeight(folded.perTurn, inWindow);
+    const foldedTurns = foldedTurnsWeight(folded.perTurn);
     const instant = foldRuns && set.instantTokens > 0 && foldedTurns <= set.instantTokens;
 
     // summary: every turn since the head, and the transcript a writer reads of them — whole, or with their tool calls

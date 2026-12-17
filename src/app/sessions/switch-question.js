@@ -15,7 +15,7 @@
 // on where the login that answered last can write none, its plan's limit reached (the owner's of 11-27). Into the loop,
 // Filament can fold its copy first too, with no model call (`fold`, the owner's of 12-07).
 import { CARRY_FORMS } from "../../services/session-settings.js";
-import { switchPick, switchWay } from "../../core/card-picks.js";
+import { FORMS_FULLEST, switchPick, switchWay, transferTokens } from "../../core/card-picks.js";
 import { CARRY_WORDS, nameIn } from "../../core/context-words.js";
 
 /**
@@ -64,8 +64,9 @@ import { CARRY_WORDS, nameIn } from "../../core/context-words.js";
  * answered an earlier turn of the chat (what it cached then may still be warm); asked only where a handoff, the side
  * model's summary or the instant fold can be made first, `suggested` is then the way core/card-picks.js `switchPick`
  * takes. `handed`: from a coding
- * agent, what the handover will carry (`handedOf`), read from the handover itself.
- * @typedef {{ from: SwitchSide, to: SwitchSide, account: boolean, sameModel: boolean, resumes: boolean, compacted: boolean, pointer?: boolean,
+ * agent, what the handover will carry (`handedOf`), read from the handover itself. `range`: where the copy starts at a
+ * coding agent's own compaction, in words (the lead's X12 D4; core/pointer.js `ownRangeWords`).
+ * @typedef {{ from: SwitchSide, to: SwitchSide, account: boolean, sameModel: boolean, resumes: boolean, compacted: boolean, pointer?: boolean, range?: string,
  *   suggested: string, session: string, window: number | null, usable: number | null, own: number | null,
  *   handoff?: Handoff | null, side?: Handoff | null, fold?: FoldFirst | AgentFold | null, loop?: boolean, fromAgent?: boolean, answeredBefore?: boolean, held?: number | null, handed?: Handed[] }} SwitchQuestion
  */
@@ -122,6 +123,8 @@ export function switchWords(q) {
   const copy = q.pointer
     ? "every turn since its agent compacted its own context, which handed no summary over"
     : q.compacted ? "the summary of the newest compaction, then every turn since" : "every turn so far";
+  // Where the copy starts at an agent's own compaction, the turns it holds (the lead's X12 D4), a sentence of its own.
+  const range = q.range ? ` Filament's copy holds ${q.range}.` : "";
   const h = q.handoff;
   const s = q.side;
   const handoff = (h ? ` ${h.by} can write a summary of it first${h.cache?.state === "warm" ? ", from its cache while it is still warm" : ""}, for ${to} to start from.` : "")
@@ -138,7 +141,7 @@ export function switchWords(q) {
       ? `it reads the conversation from Filament's copy: ${copy}, ${loop ? `${q.from.name}'s tool calls in its own tools` : `${q.from.name}'s tool calls with their results`}${handed ? `, and is handed ${handed}` : ""}. ${q.from.name}'s thinking stays behind.`
       : `it reads the conversation from Filament's copy as it stands: ${copy}, every call with its result.`;
     const cached = q.answeredBefore ? "" : ` Nothing of the chat is cached on ${to} yet.`;
-    return `You switched to ${withModel(q.to)} from ${withModel(q.from)}. ${loop ? `Its instructions and tools are built for it now, and ${reads}` : reads.replace(/^./, (c) => c.toUpperCase())}${cached}${handoff}`;
+    return `You switched to ${withModel(q.to)} from ${withModel(q.from)}. ${loop ? `Its instructions and tools are built for it now, and ${reads}` : reads.replace(/^./, (c) => c.toUpperCase())}${range}${cached}${handoff}`;
   }
   const what = q.account
     ? q.sameModel
@@ -146,8 +149,8 @@ export function switchWords(q) {
       : `You switched accounts and models: ${withModel(q.to)} takes over from ${withModel(q.from)}.`
     : `You switched to ${withModel(q.to)} from ${withModel(q.from)}.`;
   const form = q.account ? "whole unless you choose less below: your words, the agent's, and every tool call with its result" : "in the form you choose below";
-  if (q.resumes) return `${what} ${to} still has its own session of this chat from before: it goes on in it now, and Filament hands it the turns it missed from its own copy, ${form}.${handoff}`;
-  return `${what} It starts a new session of this chat now, and Filament hands it the conversation from its own copy: ${copy}, ${form}. The agent's thinking stays behind, and nothing of the chat is cached on ${q.account ? "this account" : to} yet.${handoff}`;
+  if (q.resumes) return `${what} ${to} still has its own session of this chat from before: it goes on in it now, and Filament hands it the turns it missed from its own copy, ${form}.${range}${handoff}`;
+  return `${what} It starts a new session of this chat now, and Filament hands it the conversation from its own copy: ${copy}, ${form}.${range} The agent's thinking stays behind, and nothing of the chat is cached on ${q.account ? "this account" : to} yet.${handoff}`;
 }
 
 /**
@@ -243,6 +246,32 @@ export const wayOf = (went) => ("made" in went ? went.made : "carry" in went ? w
  * @param {string} way @param {any} q
  */
 export const wayBy = (way, q) => (way === "fold" ? "Filament's instant fold" : `a summary by ${String((way === "handoff" ? q.handoff : q.side)?.by || "the side model")}`);
+
+/**
+ * The move a chat's next turn makes, said beside the meter between turns (the lead's X12 D2, D3; GET …/switch/next):
+ * the sides (`from`, `to`; `loop` where `to` is a model Filament calls, named by its id), the way the one order takes
+ * now (core/card-picks.js `switchPick`; `resume` where the side switched to goes on in its own session), the writer
+ * where that way is a summary (`by`), and what the new session starts with (`starts`, an estimate; null where nothing
+ * says it before it is made: a summary, or the turns a resumed session missed) in its window. `fromAgent`: a coding
+ * agent answered last, so the meter's figure is its count.
+ * @typedef {{ from: string, to: string, loop: boolean, fromAgent: boolean, way: string, by: string | null, starts: number | null,
+ *   window: number | null, usable: number | null }} NextMove
+ */
+
+/**
+ * The move the question `q` makes where nobody answers it (`switchPick`, as `carryOn` takes it first). `forms`: what
+ * each form a coding agent's fresh session carries weighs, its own prompt and tools aside (`q.own`).
+ * @param {SwitchQuestion} q @param {Record<string, { tokens: number, fixed: number, whole: number }> | null} forms @param {boolean} fromAgent
+ * @returns {NextMove}
+ */
+export function nextMoveOf(q, forms, fromAgent) {
+  const way = q.resumes ? "resume" : switchPick(q, { forms: q.loop ? null : forms });
+  const by = (way === "handoff" ? q.handoff : way === "side" ? q.side : null)?.by ?? null;
+  const starts = way === "send" ? Number(q.held) || null
+    : way === "fold" && q.loop ? Number(q.fold?.after) || null
+    : FORMS_FULLEST.includes(way) ? transferTokens(forms?.[way], q.own) : null;
+  return { from: q.from.name, to: q.to.name, loop: !!q.loop, fromAgent, way, by, starts, window: q.window, usable: q.usable };
+}
 
 /**
  * One order for what a chat carries into a reader's session where nobody is asked (the lead's X12 B, B6): the way the

@@ -9028,7 +9028,9 @@ It keeps that count until the next request reports usage. For a coding agent, th
 count when available. It marks Filament's estimate when a new session will start from Filament's copy.
 Run `filament chats context <id>` to check the count after compaction, the next writer and the estimated cost.
 After a coding agent compacted its own context and handed no summary over, it also says where Filament's copy
-starts, and what is not in it. Append `retry` to reset the decision without starting a compaction.
+starts, and what is not in it. After any compaction of the agent's own, it says the turns the active window holds:
+"turns 8–12, since Codex compacted its own context; turns 1–7 are in the archive". The Compact, cold and switch cards
+say the same. Append `retry` to reset the decision without starting a compaction.
 
 `filament chats cache <id>` reads the latest turn’s saved events. Each round that reports cache usage shows new
 input, tokens read and tokens written. Some coding agents supply no counts. A busy turn can still add requests.
@@ -9435,8 +9437,12 @@ Then and Back after a break; under How it makes room, its way; and under Advance
 - **Starting again.** A session that can resume gets the work it missed. A fresh session reads the saved history
   in the chosen form. If it needs more room, your compaction and handoff settings apply. A summary starts
   from the previous summary and the turns since. You can still use **Compact now** yourself.
-- **The ring after a switch.** Until the agent has answered once, the ring shows Filament's copy as an estimate, and
-  its popover says so. Then the agent's own count takes over.
+- **The ring after a switch.** The ring stays on the side that answered last: what it holds, in the window it ran in.
+  It never shows Filament's copy in the new side's window as if that side held it. While a turn runs, it shows that
+  turn's own count and window, whatever the settings name next. Between turns, its popover and title say where your
+  next message moves the chat, the way the switch takes now (a resumed session, the fold, a form, a summary or the copy
+  as it stands), and what the new session starts with (≈) in its window. The new side's own count takes over with its
+  first turn. `GET /api/sessions/<id>/switch/next` gives the same move.
 
 A client's session (another client's chat opened here) says that the client compacts by itself: its own model writes the
 summary.
@@ -9608,7 +9614,9 @@ card answers it. Through the API, the settings write (`PATCH /api/sessions/<id>/
 switch as that write left it;
 `GET /api/sessions/<id>/switch` reads the switch (with `takes`, the parts of a change of its own model or effort a
 coding agent's turn follows inside it, null on Filament's loop, which follows every change), `POST` with `{ "when": "step" | "next", "id": …, "carry": …, "sideModel": … }`
-answers it, and `GET /api/sessions/<id>/switch/weights` says what each way weighs.
+answers it, and `GET /api/sessions/<id>/switch/weights` says what each way weighs. Between turns,
+`GET /api/sessions/<id>/switch/next` says the move the next turn makes: where to, the way, and what the new session
+starts with (null where it switches nothing).
 
 ### A client's chat, and two tabs
 

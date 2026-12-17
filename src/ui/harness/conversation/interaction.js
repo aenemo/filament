@@ -377,7 +377,7 @@ export function errorBanner(message, cb = {}) {
  *   reads?: { kind: "model" | "agent", name: string, from: "session" | "copy" } | null,
  *   cache?: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null,
  *   tokens?: number | null, estimated?: boolean, usable?: number | null, window?: number | null, switch?: SwitchAsk, maxInput?: number, forms?: Record<string, { tokens: number, whole: number, fixed: number }>,
- *   carry?: string, moved?: string, changes?: string[], ways?: string[], struck?: { by: string, why: string }[] }} Ask
+ *   carry?: string, moved?: string, changes?: string[], ways?: string[], struck?: { by: string, why: string }[], range?: string }} Ask
  */
 
 /**
@@ -395,7 +395,7 @@ export function errorBanner(message, cb = {}) {
  * answered last. `pointer`: the copy starts where an agent compacted its own context and handed no summary over.
  * @typedef {{ way: "summary" | "self" | "side", by: string, cache: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null }} Handoff
  * @typedef {{ from: { upstream: string, name: string, model: string | null }, to: { upstream: string, name: string, model: string | null },
- *   account: boolean, sameModel: boolean, resumes?: boolean, compacted: boolean, pointer?: boolean, suggested: string, session: string,
+ *   account: boolean, sameModel: boolean, resumes?: boolean, compacted: boolean, pointer?: boolean, range?: string, suggested: string, session: string,
  *   window: number | null, usable: number | null, maxInput?: number, own: number | null, handoff?: Handoff | null, side?: Handoff | null,
  *   fold?: { after: number, turns: number, instant?: boolean } | null, loop?: boolean,
  *   fromAgent?: boolean, answeredBefore?: boolean, held?: number | null }} SwitchAsk
@@ -414,7 +414,7 @@ export function askOf(errorBody, facts) {
   const s = errorBody?.switchQuestion;
   if (s) return { ...forms, ...struck, kind: "switched", switch: s, usable: s.usable ?? null, window: s.window ?? null };
   const q = errorBody?.resumeQuestion;
-  if (q) return { ...forms, ...struck, ...(Array.isArray(q.ways) ? { ways: q.ways } : {}), ...(q.maxInput != null ? { maxInput: q.maxInput } : {}), kind: q.why === "lost" ? "lost" : q.why === "changed" ? "changed" : "cold", reads: q.reads || null, cache: q.cache || null, tokens: q.held ?? null, estimated: !!q.estimated, usable: q.usable ?? null, window: q.window ?? null, ...(q.moved ? { moved: String(q.moved) } : {}), ...(q.why === "lost" && q.carry ? { carry: String(q.carry) } : {}), ...(Array.isArray(q.changes) && q.changes.length ? { changes: q.changes.map(String) } : {}) };
+  if (q) return { ...forms, ...struck, ...(Array.isArray(q.ways) ? { ways: q.ways } : {}), ...(q.maxInput != null ? { maxInput: q.maxInput } : {}), kind: q.why === "lost" ? "lost" : q.why === "changed" ? "changed" : "cold", reads: q.reads || null, cache: q.cache || null, tokens: q.held ?? null, estimated: !!q.estimated, usable: q.usable ?? null, window: q.window ?? null, ...(q.moved ? { moved: String(q.moved) } : {}), ...(q.why === "lost" && q.carry ? { carry: String(q.carry) } : {}), ...(Array.isArray(q.changes) && q.changes.length ? { changes: q.changes.map(String) } : {}), ...(q.range ? { range: String(q.range) } : {}) };
   if (errorBody?.needsCompaction)
     return { ...struck, kind: "size", why: errorBody.why || null, reads: errorBody.reads || null, cache: errorBody.cache || null, tokens: errorBody.sentTokens ?? null, estimated: errorBody.estimated !== false, usable: errorBody.usable ?? null, window: errorBody.window ?? null, ...(errorBody.carry ? { carry: String(errorBody.carry) } : {}) };
   return facts?.needsRoom ? { kind: "refused" } : null;
@@ -444,11 +444,14 @@ export function askFacts(ask) {
   const out = [];
   // What Filament tried first in the card's place, and why it was not made (the lead's Q1).
   const tried = (ask.struck || []).map((x) => `Not made first: ${x.by} (${x.why})`);
+  // Where the copy starts at a coding agent's own compaction (the lead's X12 D4).
+  const range = ask.switch?.range || ask.range;
+  const held = range ? [`The copy holds ${range}`] : [];
   const s = ask.switch;
   if (s) {
     if (ask.window) out.push(`${toNamed(s)}'s window: ${fmt.n(ask.window)} tokens${ask.usable ? ` · the line is at ${fmt.n(ask.usable)}` : ""}`);
     if (s.own && !s.resumes) out.push(`Its own prompt and tools take ≈${fmt.n(s.own)}`);
-    return [...out, ...tried];
+    return [...out, ...held, ...tried];
   }
   const r = ask.reads;
   if (r) out.push(r.kind !== "agent" ? `Read by ${r.name}` : r.from === "session" ? `Read by ${r.name}, in its own session` : `Read by ${r.name}, in a new session started from Filament's copy`);
@@ -457,7 +460,7 @@ export function askFacts(ask) {
   if (c?.state === "warm") out.push(`Cache warm · ${spanWords(c.leftMs)} left`);
   else if (c?.state === "cold") out.push(`Cache cold · idle ${spanWords(c.idleMs)}, it lasts ${spanWords(c.ttlMs)}`);
   else if (c?.state === "none") out.push("No cache · its replies cached nothing");
-  return [...out, ...tried];
+  return [...out, ...held, ...tried];
 }
 
 /**
@@ -468,8 +471,9 @@ export function askFacts(ask) {
 /**
  * What the card lists: the ways; `writable` where a side model can be picked for this once (`writer`: the side model
  * that writes now, "" where none can); `same`: the chat's own model, which writes the same model's summary;
- * `agentName`: the coding agent the session runs on, where it runs on one — the card's sentence names it.
- * @typedef {{ ways: WayChoice[], writable?: boolean, writer?: string, same?: string, agentName?: string }} AskOptions
+ * `agentName`: the coding agent the session runs on, where it runs on one — the card's sentence names it. `range`:
+ * where the copy starts at a coding agent's own compaction, in the plan's words (the lead's X12 D4).
+ * @typedef {{ ways: WayChoice[], writable?: boolean, writer?: string, same?: string, agentName?: string, range?: string }} AskOptions
  */
 
 /**
@@ -822,7 +826,7 @@ export function askCard(message, ask, cb = {}) {
     },
   });
   const factsEl = h("span", { class: "ix-ask-facts" });
-  const paintFacts = () => factsEl.replaceChildren(...askFacts(askNow()).map((f) => h("span", { class: "ix-ask-fact" }, f)));
+  const paintFacts = () => factsEl.replaceChildren(...askFacts(opts?.range && !ask.range ? { ...askNow(), range: opts.range } : askNow()).map((f) => h("span", { class: "ix-ask-fact" }, f)));
   const acts = h("span", { class: "ix-error-acts" }, asIs, notNow, act);
   const foot = h("div", { class: "ix-ask-foot" }, factsEl, acts);
   const formsEl = choiceGroup({ class: "ix-choices", "aria-label": "What the new session carries" });

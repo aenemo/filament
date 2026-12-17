@@ -6,7 +6,7 @@
 // stands or the smallest form. Each case counts the ways made: a summary nobody may pay for is never asked for.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { carryOn, lineRoomBy } from "../src/app/sessions/switch-question.js";
+import { carryOn, lineRoomBy, nextMoveOf } from "../src/app/sessions/switch-question.js";
 
 const WARM = { state: "warm", idleMs: 1000, ttlMs: 300_000, leftMs: 299_000 };
 /** Into Filament's loop: the copy past m2's line, the handoff by m warm, the side model's summary, a fold past the instant line that fits. */
@@ -112,5 +112,31 @@ describe("carryOn: one order, one paid summary per transfer", () => {
     const struck = [{ way: "handoff", by: "a summary by the model that answered last", why: "writer refused" }];
     const r = await run(LOOP, {}, { struck });
     assert.deepEqual([r.made, r.went], [["fold"], { made: "fold" }], "the warm handoff, struck, is not made");
+  });
+});
+
+// The lead's X12 D2 (T24): the move the meter says beside its figure is the one `carryOn` takes first.
+describe("nextMoveOf: the move the next turn makes, as the meter says it", () => {
+  const from = { name: "m" };
+  /** The forms' weights, as the server's sweep types them. */
+  const forms = /** @type {any} */ (FORMS);
+  test("the way switchPick takes, its writer where a summary, and what the new session starts with in its window", async () => {
+    const loop = { ...LOOP, from, window: 20_000 };
+    assert.deepEqual(nextMoveOf(/** @type {any} */ (loop), null, false), { from: "m", to: "m2", loop: true, fromAgent: false, way: "handoff", by: "m", starts: null, window: 20_000, usable: 10_000 });
+    const cold = { ...loop, handoff: null };
+    assert.deepEqual([nextMoveOf(/** @type {any} */ (cold), null, false).way, nextMoveOf(/** @type {any} */ (cold), null, false).starts], ["fold", 6000], "the fold: what the copy weighs after it");
+    assert.deepEqual([nextMoveOf(/** @type {any} */ ({ ...cold, fold: null }), null, false).by], ["side-1"]);
+    const none = { ...cold, fold: null, side: null };
+    assert.deepEqual([nextMoveOf(/** @type {any} */ (none), null, false).way, nextMoveOf(/** @type {any} */ (none), null, false).starts], ["send", 12_000], "as it stands: what it weighs");
+    const agent = { ...AGENT, from, window: 20_000, own: 1000, handoff: null };
+    assert.deepEqual([nextMoveOf(/** @type {any} */ (agent), forms, true).way, nextMoveOf(/** @type {any} */ (agent), forms, true).starts], ["fold", 9000], "the form, with the agent's own prompt and tools");
+    assert.deepEqual(nextMoveOf(/** @type {any} */ ({ ...agent, resumes: true }), forms, true).way, "resume");
+    assert.equal(nextMoveOf(/** @type {any} */ ({ ...agent, resumes: true }), forms, true).starts, null, "the turns it missed are not weighed");
+    // The way is carryOn's first: the two never part.
+    for (const [q, weighed] of /** @type {[any, any][]} */ ([[loop, null], [cold, null], [none, null], [agent, forms]])) {
+      const r = await run(q, {}, { forms: weighed });
+      const went = /** @type {any} */ (r.went);
+      assert.equal(nextMoveOf(q, weighed, false).way, r.made[0] ?? (went.sent ? "send" : went.carry), JSON.stringify(q.to));
+    }
   });
 });

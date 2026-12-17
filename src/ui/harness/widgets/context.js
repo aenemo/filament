@@ -310,16 +310,16 @@ export function factsAfterBoundary(row, view) {
 }
 
 /**
- * What the meter reads after a switch into a coding agent that holds none of the chat (HarnessV4_Tasks U3-10), or after
- * a turn that filled the agent's context (`full`, the owner's of 12-03): the composition its next turn starts a fresh
- * agent session from — the compose preview's `current`, marked `freshStart` by the server — an estimate, in the window
- * of the model in force. The newest turn's count is what the engine that answered last held, in its own window, or what
- * the session the chat lets go held, and says nothing of the next. Null where neither happened.
+ * What the meter reads after a turn that filled the agent's context (`full`, the owner's of 12-03): the composition its
+ * next turn starts a fresh session of the same agent from — the compose preview's `current`, marked `freshStart` by the
+ * server — an estimate, in the agent's window. The newest turn's count is what the session the chat lets go held. Null
+ * where none filled it. A switch to another reader is no such start: the meter keeps the side that answered last, and
+ * says the move beside it (`moveSentence`).
  * @param {any} current  the compose preview's `current`
  */
 export function factsOfFreshStart(current) {
   if (!current?.freshStart || !(Number(current.whole) > 0)) return null;
-  return { held: Number(current.whole), context: { window: Number(current.window) || null, usable: Number(current.usable) || null, verdict: null, source: null, estimated: true }, freshStart: String(current.freshStart.why || "switch") };
+  return { held: Number(current.whole), context: { window: Number(current.window) || null, usable: Number(current.usable) || null, verdict: null, source: null, estimated: true }, freshStart: String(current.freshStart.why || "full") };
 }
 
 /**
@@ -351,12 +351,14 @@ export function heldFigure({ rec = null, usage = null, facts = null, liveOut = 0
  * while the page has it, else its facts — after a compaction, the server's measure of the next request, which has no
  * verdict yet), else the newest turn's facts. A coding agent runs against its own window (HarnessV3-ACP AC3-5): the
  * one it names — as it works, else at its newest turn's end — wins over the one Filament reads from the model's name;
- * while a turn runs, the window its run says it runs against wins over the settings' (`runWindow`).
+ * while a turn runs, the window its run says it runs against wins over the settings' (`runWindow`). Between turns where
+ * the next one switches to another reader (`move`, the lead's X12 D3), the window the side that answered last ran in:
+ * its count is never weighed in the window of a reader that holds none of it yet.
  * @param {any} view  the session view @param {any} live  the composer's live figures
  * @returns {{ window: number | null, source: string | null, usable: number | null, verdict: string | null }}
  */
 export function windowFacts(view, live) {
-  const inForce = view?.settings?.window || null;
+  const inForce = live?.move && !live.streaming ? null : view?.settings?.window || null;
   const last = live?.rec?.context || live?.facts?.context || view?.facts?.context || null;
   const named = !live?.agent ? 0 : Number(live.liveWindow) > 0 ? Number(live.liveWindow) : last?.source === "agent" && Number(last.window) > 0 ? Number(last.window) : 0;
   if (named) return { window: named, source: "agent", usable: null, verdict: null };
@@ -524,6 +526,27 @@ export function lineSentence(s) {
 }
 
 /**
+ * What the chat's next message does where it switches to another reader, said beside the meter's figure, which stays
+ * the side that answered last, its count in its window (the lead's X12 D2, D3): where to, the way the switch's one
+ * order takes now, and what the new session starts with, an estimate, in its window. Until the move is weighed (no
+ * `way`), where to alone. `to` and `from`: each side as the page names it, `from` null where the move does not say it yet.
+ * @param {import("./registry.js").MeterMove} move @param {{ to: string, from: string | null }} named
+ */
+export function moveSentence(move, { to, from: named }) {
+  const from = named || "the side that answered last";
+  const way = move.way || "";
+  const starts = Number(move.starts) > 0 ? ` Its session starts with ≈${tok(Number(move.starts))}${Number(move.window) > 0 ? ` of its ${tok(Number(move.window))} window` : ""}.` : "";
+  const how = !way ? "."
+    : way === "resume" ? ", which goes on in its own session of this chat, handed the turns it missed."
+    : way === "send" ? `, which reads Filament's copy as it stands.${starts}`
+    : way === "fold" && move.loop ? `: Filament folds its copy first, with no model call.${starts}`
+    : way === "handoff" ? `: ${move.by || from} writes a summary first, from its cache, and ${to} starts from it.`
+    : way === "side" ? `: ${move.by ? `${move.by}, the side model,` : "the side model"} writes a summary first, and ${to} starts from it.`
+    : `: its new session carries the chat as ${nameIn(CARRY_WORDS, way)}.${starts}`;
+  return `Your next message moves the chat to ${to}${how} The figure is what ${from} holds now.`;
+}
+
+/**
  * Whether Stop and compact is offered (HarnessV4_Tasks U2, CW-D5): a coding agent's turn running past a line it can't
  * act on by itself — with no line handed or a moved one, or short of the point it took (a line under 67,000).
  * Filament's loop makes room at its line mid-turn by itself; so does a coding agent Filament pauses at its next step
@@ -560,10 +583,27 @@ export function contextWidget(ctx, io = {}) {
   const toneColor = () => face().color;
   const pctText = () => face().text;
 
+  /** The move the chat's next message makes to another reader, between turns; null while a turn runs, whose reader the
+   *  gauge is (X12 D1). */
+  const waiting = () => (live().streaming ? null : live().move || null);
+  /** The move the chat's next message makes to another reader, in words (`moveSentence`), between turns; "" where none
+   *  waits. The side switched to as the page names it: the question's name, else the model the settings name. */
+  const moveWords = () => {
+    const mv = waiting();
+    if (!mv || mv.pending) return "";
+    const to = mv.to ? (mv.loop ? modelName(mv.to) : mv.to) : modelName(String(ctx.view()?.settings?.effective?.model?.name || ""));
+    return moveSentence(mv, { to, from: movedFrom(mv) });
+  };
+  /** The side that answered last, as the page names it: a coding agent by its login's title, a model as the pickers
+   *  name it; null before the move says it. @param {import("./registry.js").MeterMove} mv */
+  const movedFrom = (mv) => (!mv.from ? null : mv.fromAgent ? mv.from : modelName(mv.from));
   /** The room before the line, in the words a person would use: the pill's title, and the popover's sentence where it
-   *  draws no line (no window known, no line, nothing counted yet). */
+   *  draws no line (no window known, no line, nothing counted yet) — or, where the next message moves the chat to another
+   *  reader, that move (X12 D2). */
   const loopEstimate = "Filament estimates new material and uses the provider’s count for unchanged history when available.";
   const roomSentence = () => {
+    const moving = moveWords();
+    if (moving) return moving;
     const f = figure();
     const wf = facts();
     const l = line();
@@ -590,13 +630,12 @@ export function contextWidget(ctx, io = {}) {
   const agentNote = (l, f) => {
     if (!l.rec && l.facts?.unsaid) return { note: "The agent compacted its context and didn't say what it holds now — it counts again at its next turn.", how: "" };
     if (!f.known) return { note: "The agent counts its context after its first model call.", how: "" };
-    // After a switch (U3-10), or a turn that filled the agent's context (the owner's of 12-03): the figure is Filament's
-    // copy, which the agent's fresh session starts from.
+    // After a turn that filled the agent's context (the owner's of 12-03): the figure is Filament's copy, which the
+    // agent's fresh session starts from.
     if (!l.rec && l.facts?.freshStart) {
       const who = String(ctx.accounts?.session?.()?.agentName || "the agent");
       const carry = nameIn(CARRY_WORDS, String(ctx.view()?.settings?.effective?.context?.carry || "plain"));
-      const why = l.facts.freshStart === "full" ? `${who}'s context filled up, so that session can go on no further` : `another model answered last, so ${who} holds none of this chat yet`;
-      return { note: `An estimate: ${why}. Its next turn starts a fresh session from Filament's copy, earlier turns carried as ${carry}; it adds its own prompt and tools.`, how: "" };
+      return { note: `An estimate: ${who}'s context filled up, so that session can go on no further. Its next turn starts a fresh session from Filament's copy, earlier turns carried as ${carry}; it adds its own prompt and tools.`, how: "" };
     }
     if (!l.rec && l.facts?.afterCompaction)
       return {
@@ -913,7 +952,7 @@ export function contextWidget(ctx, io = {}) {
       // The one sentence (U3.3); where no line is drawn, the room words.
       const words = client
         ? `${clientName()} compacts by itself; its own model writes the summary.`
-        : !cl || (agent() && !f.known)
+        : !cl || (agent() && !f.known) || moveWords()
           ? roomSentence()
           : lineSentence({ held, line: cl, ask: ask(), agent: agent(), who: who(), point, running: !!l.streaming });
       drawIn(sentence, [words]);
@@ -1028,7 +1067,7 @@ export function contextWidget(ctx, io = {}) {
     const bar = parts.length ? parts.map((p) => ({ value: p.tokens, color: p.color, label: `${p.label} ${tok(p.tokens)}` })) : f.tokens > 0 ? [{ value: f.tokens, color: toneColor(), label: `Held ${tok(f.tokens)}` }] : [];
     const turns = ctx.turns().filter((t) => t?.facts && !t.command);
     const strip = foldColumns(turns.map((t) => ({ n: Number(t.n) || 0, value: factsHeld(t.facts) })));
-    const sentence = l && f.known ? lineSentence({ held: f.tokens, line: l, ask: ask(), agent: agent(), who: who(), point: agentPointOf(ctx.view(), live()), running: !!live().streaming }) : roomSentence();
+    const sentence = l && f.known && !moveWords() ? lineSentence({ held: f.tokens, line: l, ask: ask(), agent: agent(), who: who(), point: agentPointOf(ctx.view(), live()), running: !!live().streaming }) : roomSentence();
     return kids([
       m("div", { class: "ov-ctx-fig" },
         m("span", { class: `ov-ctx-pct${tone() ? ` is-${tone()}` : ""}` }, pctText() || "—"),
@@ -1057,8 +1096,11 @@ export function contextWidget(ctx, io = {}) {
     tile,
     tileSub: () => {
       const wf = facts();
+      // The window is the side that answered last's where a move waits (X12 D3): so is the name beside it.
+      const mv = waiting();
       const model = ctx.subagents?.sessionModel?.() || "";
-      return [model ? modelName(model) : "", wf.window ? `${tok(wf.window)} window` : "", agent() ? `${who()}'s own count` : ""].filter(Boolean).join(" · ");
+      const reader = mv ? movedFrom(mv) : null;
+      return [reader || (model ? modelName(model) : ""), wf.window ? `${tok(wf.window)} window` : "", agent() ? `${who()}'s own count` : ""].filter(Boolean).join(" · ");
     },
     tileTrail: (m) => (live().streaming ? m("span", { class: "ov-quiet" }, "live") : null),
     face: (m) => m("span", { class: "inst-face" },

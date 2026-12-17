@@ -365,6 +365,29 @@ test("plan: fold and summary weighed by composing each; the fold folds every tur
   assert.equal(turns[1].meta.compacted, undefined, "the turns it weighed are untouched");
 });
 
+// (fails before: no — the lead's X12 C1, pinned: the destination's prompt and tools are counted once beside the history,
+// and are never part of what a fold leaves, what the instant line counts or what a writer reads)
+test("the destination's prompt and tools are counted once beside the turns: never folded, never read by a writer", async () => {
+  const turns = turnsOf(3);
+  const doc = settingsFor({});
+  const composed = (/** @type {number} */ fixed, /** @type {any[]} */ ts = turns, /** @type {any[]} */ compactions = []) => compose({ turns: ts, compactions, settings: doc, newUser: NEW, model: "m", window: 200000, fixed });
+  const [bare, heavy] = [(await composed(0)).report, (await composed(30000)).report];
+  assert.equal(heavy.fixedTokens, 30000);
+  assert.equal(heavy.sentTokens, bare.sentTokens, "the history's figure holds none of it");
+  assert.equal(heavy.earlierTokens, bare.earlierTokens);
+  /** @param {number} fixed */
+  const measure = (fixed) => async (/** @type {any} */ { turns: ts, compactions }) => {
+    const c = (await composed(fixed, ts, compactions)).report;
+    return { sent: c.sentTokens + c.fixedTokens, earlier: c.earlierTokens, perTurn: c.turns.map((t) => ({ n: t.n, tokens: t.tokens })) };
+  };
+  const plan = (/** @type {number} */ fixed) => rig({ turns }).compactor.plan({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 200000, measure: measure(fixed) });
+  const [p0, p1] = [await plan(0), await plan(30000)];
+  assert.equal(p1.now - p0.now, 30000, "counted once in what the session holds");
+  assert.equal(p1.methods.fold.after - p0.methods.fold.after, 30000, "and once after a fold: never folded");
+  assert.equal(p1.methods.fold.earlier, p0.methods.fold.earlier, "nor in what the instant line counts");
+  assert.equal(p1.methods.summary.transcriptTokens, p0.methods.summary.transcriptTokens, "nor in what a writer reads");
+});
+
 // (fails before: yes — the lead's X12 C2: the instant line counted the summary before the turns, so right after a
 // compaction a long summary over a few small turns was never folded at once: the owner's chat read 17,715 earlier tokens
 // with no turn in its window)
@@ -1490,7 +1513,7 @@ test("over the instant line, the side model summarizes the folded copy in one ca
   // The fold leaves ≈300 tokens of these earlier turns, the newest folded too: the line stands under it.
   const { p, out, r, read } = await sideRun({ window: 4000, instant: 200 });
   assert.equal(p.methods.fold.instant, false);
-  assert.match(p.methods.fold.instantWhy, /^it leaves ≈[\d,]+ tokens of the earlier turns, over the 200 an instant fold may leave$/);
+  assert.match(p.methods.fold.instantWhy, /^it leaves ≈[\d,]+ tokens of the turns it folds, over the 200 an instant fold may leave$/);
   assert.equal(p.methods.fold.possible, true, "a fold still runs where it is asked for by name: the line is the offer's");
   assert.deepEqual([p.methods.summary.reads, p.methods.summary.slices], ["folded", 1]);
   assert.ok(p.methods.summary.transcriptTokens < 1000, `the folded copy: ${p.methods.summary.transcriptTokens}`);

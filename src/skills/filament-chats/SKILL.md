@@ -162,12 +162,12 @@ run inside the draft.
   `/goal go` resumes. `/goal done` or `/goal abandon` closes.
 - `/subagent <task>` (`model=`, `may=`, `start=ask|job|review|catchup`, `as=<tag>`…), `/subagent list|stop|apply <id>`;
   `/btw <question>` asks a read-only fork of this chat on the same model and effort. Its answer stays in Agents.
-  If the fork is unavailable the draft comes back. The CLI uses `filament chat --chat <id> "/btw <question>"`.
+  If the fork is unavailable the draft comes back. CLI: `filament chat --chat <id> "/btw <question>"`.
 - `filament chats changes <id> [turn] --json` lists paths. Commands are inferred. Undo skips uncertain
   (`during`) and newer edits. `filament chats tools <id> [turn] --json` lists outcomes without inputs or output.
   Both default to the latest turn. Check `busy`.
-- Check `filament chats recovery <id> --json` after a limit. Wait if busy. When `agent` is set, review
-  `filament agents order <agent>`. Check actual work even without a receipt. On request, send only what
+- Check `filament chats recovery <id> --json` after a limit. Wait if busy. With `agent` set, review
+  `filament agents order <agent>`. Check actual work, receipt or not. On request, send only what
   remains with `filament chat --chat <id> "<remaining task>"`.
 - `/set <path> <value>`, `/unset <path>`, `/settings [all|prefix]`: this chat's own layer.
 - `/set model.meta <tag>`, `/unset model.meta` (skills **filament-orchestrators**, **filament-agents**); `/graph`,
@@ -199,13 +199,13 @@ run inside the draft.
 - Each chat keeps its panes. Open **Changes** and **Terminal** in the header. **⋯** has Outputs, Files, Run
   (*Rounds*, *Calls*, *For developers*), Next request, **Hide panes** and **Layout** (**Grid as they open**,
   **One column**, **Tabs in one pane**, **Beside**, **Over the chat**, **Auto**). **Open beside** opens an agent's
-  thread. A tile's **⋯** lets you move, close, **Pop out** or, on desktop, open **In a window of its own**.
+  thread. A tile's **⋯** moves, closes, **Pop out** or, on desktop, opens **In a window of its own**.
 - **Threads** appears in the header when present, orange for attention. Cards group by Needs you, Working and Done,
   with model, runner, branch, merge state, agents, **Allow once** / **Deny** or last letter, and **Open**.
-  **Archive** requires finished work with nothing to merge and asks first for nested threads. The chip after the
-  tabs opens parent or child chats, including *Archived*, and offers **Show in the Threads pane**.
+  **Archive** needs finished work with nothing to merge, and asks first for nested threads. The chip after the
+  tabs opens parent or child chats (*Archived* too) and **Show in the Threads pane**.
 - Ctrl+Alt+B toggles panes, Ctrl+Shift+D Changes, Ctrl+J Terminal, Ctrl+Alt+F floats or docks, F6 moves focus,
-  Alt+W closes a pane. In Terminal, Alt+PageUp/PageDown cycle tabs (also in Ctrl+K, rebind in Settings).
+  Alt+W closes a pane. In Terminal, Alt+PageUp/PageDown cycle tabs (rebind in Settings).
 
 ## Context and compaction
 
@@ -218,8 +218,8 @@ run inside the draft.
   A thinking budget moves it earlier where the reply lacks room.
   A refusal or two failures allow a free fold. `filament chat` shows cost
   and recall. Without `filament_recall`, replies stay whole. Learning skips declined writers.
-- `filament chats context <id>` lists count, writer, calls, cost and
-  refusals. Add `retry` to clear them. **Same model** excludes side writers.
+- `filament chats context <id>` lists count, writer, calls, cost, refusals and,
+  after an agent's own compaction, the window's turns. `retry` clears refusals. **Same model** excludes side writers.
 - `filament chats cache <id> --json` lists retries. Sum only `round-cache`. Report `unexplained`.
   `upgrade` runs once. `rules` marks operator edits. A loop `compaction` row reads its tools and prompt.
 - Calls fit the writer's window, slices fit `rules.trim.maxSliceTokens`. Rows explain fallbacks.
