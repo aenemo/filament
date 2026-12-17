@@ -15,7 +15,7 @@ import { createRemoteAgents } from "../src/app/agent/remote-agents.js";
 import { leftLine } from "../src/app/agent/subagents.js";
 import { watchEventOf } from "../src/core/watchers.js";
 import { SKILL_NAME_MOST, loadSkills, skillAnswer } from "../src/app/agent/skills.js";
-import { VIEW_VERSION, stubLine } from "../src/core/fold.js";
+import { VIEW_VERSION, foldLines, stubLine } from "../src/core/fold.js";
 import { gitFactsOf } from "../src/app/agent/environment.js";
 import { executeMemoryTool, searchResults } from "../src/app/memory-tools.js";
 import { RECALL_TURN_CHARS, recallTurn } from "../src/app/sessions/recall.js";
@@ -132,6 +132,12 @@ test("a folded call names its tool whole, under the fold's fourth view", () => {
   const tool = `mcp__${"a_server_with_a_long_name_".repeat(2)}__read_the_thing`;
   assert.ok(tool.length > 60);
   assert.equal(stubLine(tool, { path: "a.md" }, "ok"), `⚙ ${tool} a.md → ok`);
+  const turn = [
+    { role: "assistant", content: [{ type: "tool_use", id: "u1", name: tool, input: { path: "a.md" } }] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "u1", content: "ok" }] },
+  ];
+  const line = foldLines(turn, 0, turn.length, "anthropic", { stubChars: 160, calls: "tally" }).tally?.line(3) ?? "";
+  assert.ok(line.startsWith(`⚙ [Filament left this turn's 1 tool call out: ${tool} — `), line);
   assert.equal(VIEW_VERSION, 4);
 });
 
