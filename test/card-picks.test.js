@@ -17,37 +17,46 @@ describe("card picks", () => {
     assert.equal(body("../src/ui/lib/card-picks.js"), body("../src/core/card-picks.js"));
   });
 
-  // (fails before: yes — the owner's of 12-07: a switch carried nothing without the person's answer on its card)
-  test("into Filament's loop: send if it fits, then a fitting instant fold, warm handoff or side model", () => {
+  // (fails before: yes — the lead's X12 B8: into the loop a copy that fit went as it stood, the window whole, where the
+  // reader's warm cache or the instant fold could start it from less; a fold past the instant line was never taken)
+  test("into Filament's loop, one order: the instant fold that fits, a warm handoff, the fold past its line that fits, the side model, the copy as it stands", () => {
     const q = { loop: true, usable: 100_000, held: 80_000, handoff: { way: "summary", by: "m-1", cache: warm }, side: { way: "side", by: "side-1", cache: null }, fold: { after: 30_000, turns: 4, now: 150_000, instant: true } };
-    assert.equal(switchPick(q), "send", "it fits under the line");
-    assert.equal(switchPick({ ...q, usable: null }), "send", "no window known: it counts as fitting");
-    const past = { ...q, held: 150_000 };
-    assert.equal(switchPick(past), "fold", "a fitting instant fold needs no writer");
-    assert.equal(switchPick({ ...past, fold: { ...q.fold, after: q.usable } }), "handoff", "a fold right at the line still needs room");
-    assert.equal(switchPick({ ...past, handoff: { ...q.handoff, cache: cold } }), "fold", "a cold cache reads it all again: not chosen for you");
-    assert.equal(switchPick({ ...past, handoff: null, fold: { ...q.fold, instant: false } }), "side", "a fold past the instant line is never chosen for you");
-    assert.equal(switchPick({ ...past, handoff: null, fold: { ...q.fold, after: 120_000 } }), "side", "a fold that would not fit either");
-    assert.equal(switchPick({ ...past, handoff: null, fold: null, side: null }), "send", "no way first: the side switched to makes room at its own line");
+    assert.equal(switchPick(q), "fold", "B1: within the instant line, no model call, though the copy fits");
+    assert.equal(switchPick({ ...q, usable: null }), "fold", "no window known: the fold counts as fitting");
+    const past = { ...q, fold: { ...q.fold, instant: false } };
+    assert.equal(switchPick(past), "handoff", "B2: past the instant line, the summary from the warm cache, though the copy fits");
+    assert.equal(switchPick({ ...q, fold: { ...q.fold, after: q.usable } }), "handoff", "an instant fold right at the line does not fit: B2");
+    assert.equal(switchPick({ ...past, handoff: { ...q.handoff, cache: cold } }), "fold", "B3: a cold cache reads it all again; the copy folded, no model call");
+    assert.equal(switchPick({ ...past, handoff: null }), "fold", "B3: no handoff listed");
+    assert.equal(switchPick({ ...past, handoff: null, fold: { ...q.fold, after: 120_000 } }), "side", "B4: a fold that would not fit");
+    assert.equal(switchPick({ ...past, handoff: null, fold: null }), "side", "B4: nothing to fold");
+    assert.equal(switchPick({ ...q, handoff: null, fold: null, side: null }), "send", "B5: a short chat, nothing that would shrink it, goes as it stands");
+    assert.equal(switchPick({ ...q, held: 150_000, handoff: null, fold: null, side: null }), "send", "B5: past the line, the loop makes room at its own line");
   });
 
-  // (fails before: yes — as above, into a coding agent's fresh session)
-  test("into a coding agent: the chat's form, Whole on another login of the same agent, stepping down to the fullest that fits; none fits, a summary first", () => {
+  // (fails before: yes — the lead's X12 B: a form that fit went before a warm summary, the window whole; Words where no
+  // layer chose a form; and the chat's form where nothing could write one)
+  test("into a coding agent, the same order: within the instant line its form, a warm handoff, the fullest form that fits from Folded, the side model, Words", () => {
     const forms = { plain: { tokens: 90_000 }, "fold+2": { tokens: 60_000 }, fold: { tokens: 40_000 }, words: { tokens: 10_000 } };
-    const q = { usable: 100_000, own: 5_000, suggested: "words", account: false, handoff: { way: "self", by: "Claude Code", cache: warm }, side: { way: "side", by: "side-1", cache: null } };
-    assert.equal(switchPick(q, { forms }), "words", "another agent: the chat's own form");
-    assert.equal(switchPick({ ...q, suggested: "plain" }, { forms }), "plain", "Whole as the chat's form, where it fits with the agent's own prompt");
+    const q = { usable: 100_000, own: 5_000, suggested: "fold", account: false, handoff: { way: "self", by: "Claude Code", cache: warm }, side: { way: "side", by: "side-1", cache: null }, fold: { after: 8_000, turns: 3, now: 60_000, instant: true } };
+    assert.equal(switchPick(q, { forms }), "fold", "B1: within the instant line, the form that fits, no model call");
+    assert.equal(switchPick({ ...q, suggested: "plain" }, { forms }), "plain", "B1: a layer chose Whole, and it fits with the agent's own prompt");
     assert.equal(switchPick({ ...q, suggested: "plain", own: 15_000 }, { forms }), "fold+2", "Whole past the line with the agent's own prompt: the next that fits");
-    assert.equal(switchPick({ ...q, account: true }, { forms }), "plain", "another login of the same agent: Whole");
-    assert.equal(switchPick({ ...q, account: true, usable: 50_000 }, { forms }), "fold", "the fullest that fits");
+    assert.equal(switchPick({ ...q, account: true, usable: 50_000 }, { forms }), "fold", "another login of the same agent: from Whole, the fullest that fits");
+    const past = { ...q, fold: { ...q.fold, instant: false } };
+    assert.equal(switchPick(past, { forms }), "handoff", "B2: past the instant line, the agent that answered last writes the summary from its warm cache");
+    assert.equal(switchPick({ ...past, fold: null }, { forms }), "handoff", "B2: nothing to fold first");
+    assert.equal(switchPick({ ...past, handoff: { ...q.handoff, cache: cold } }, { forms }), "fold", "B3: its cache cold, Folded, the turns to one line per call");
+    assert.equal(switchPick({ ...past, handoff: null, account: true }, { forms }), "plain", "B3: Whole on another login of the same agent");
+    assert.equal(switchPick({ ...past, handoff: null, suggested: "words" }, { forms }), "words", "B3: the form a layer chose");
     const none = { plain: { tokens: 300_000 }, "fold+2": { tokens: 250_000 }, fold: { tokens: 200_000 }, words: { tokens: 150_000 } };
-    assert.equal(switchPick(q, { forms: none }), "handoff", "none fits: the side that answered last writes a summary from its warm cache");
-    assert.equal(switchPick({ ...q, handoff: null }, { forms: none }), "side", "the side that answered last can write none now (its question lists none): the side model");
-    assert.equal(switchPick({ ...q, handoff: { ...q.handoff, cache: cold } }, { forms: none }), "side", "its cache cold: the side model");
-    assert.equal(switchPick({ ...q, handoff: null, side: null }, { forms: none }), "words", "nothing writes one: the chat's form, its fresh session making room at its line");
-    assert.equal(switchPick({ ...q, resumes: true, account: true }, { forms: none }), "plain", "back in its own session: the turns it missed, the forms' figures of the whole copy not weighed");
-    assert.equal(switchPick({ ...q, suggested: "nothing" }, { forms }), "words", "a form nobody knows reads as Words");
-    assert.equal(switchPick(q), "words", "no figures: the chat's form");
+    assert.equal(switchPick(q, { forms: none }), "handoff", "within the instant line but no form fits: B2");
+    assert.equal(switchPick({ ...past, handoff: null }, { forms: none }), "side", "B4: no form fits and no handoff listed");
+    assert.equal(switchPick({ ...past, handoff: { ...q.handoff, cache: cold } }, { forms: none }), "side", "B4: its cache cold");
+    assert.equal(switchPick({ ...past, handoff: null, side: null, account: true }, { forms: none }), "words", "B5: the smallest form, its fresh session making room at its line");
+    assert.equal(switchPick({ ...q, resumes: true, account: true }, { forms: none }), "plain", "B0: back in its own session, the turns it missed, nothing weighed");
+    assert.equal(switchPick({ ...past, handoff: null, suggested: "nothing" }, { forms }), "fold", "a form nobody knows reads as Folded");
+    assert.equal(switchPick({ ...past, handoff: null }), "fold", "no figures: the form it starts from");
   });
 
   // (fails before: yes — the review of 12-07: Filament's answer made an instant-fold compaction of an agent's Folded,
@@ -62,7 +71,7 @@ describe("card picks", () => {
     assert.deepEqual(switchWay("handoff", { ...agent, handoff: null }), { carry: "handoff" }, "none listed: the server refuses it in words");
     // What Filament answers on an account switch where Folded is the fullest form that fits: that form, carried.
     const forms = { plain: { tokens: 90_000 }, "fold+2": { tokens: 60_000 }, fold: { tokens: 40_000 }, words: { tokens: 10_000 } };
-    const q = { usable: 50_000, own: 5_000, suggested: "words", account: true, handoff: null, side: null };
+    const q = { usable: 50_000, own: 5_000, suggested: "fold", account: true, handoff: null, side: null };
     assert.deepEqual(switchWay(switchPick(q, { forms }), q), { carry: "fold" });
   });
 

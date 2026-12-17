@@ -4092,10 +4092,37 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     const out = await switched({ ask: true, walled: (name) => (name === "m" ? "its allowance is spent" : null) });
     const asked = await out.s.turn(out.id, { content: "two" }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ e) => e);
     assert.equal(asked?.extra?.switchQuestion?.handoff ?? null, null, "no handoff by a model held out");
+    // (fails before: yes — the lead's X12 B1: the copy fit, and went as it stood, the window whole)
     const off = await switched();
     const r = await off.s.turn(off.id, { content: "two" }, fakeReq(), new FakeRes());
     assert.equal(off.s.transcript(off.id).turns.length, 2, "the turn ran");
-    assert.deepEqual(r.report.notes.filter((/** @type {string} */ n) => n.startsWith("asked: ")), ["asked: the switch to m2 went as the chat stands, as its card recommends: Settings › Experimental › Ask before a handoff is off"]);
+    assert.deepEqual(r.report.notes.filter((/** @type {string} */ n) => n.startsWith("asked: ")), ["asked: the switch to m2 went from Filament's instant fold, as its card recommends: Settings › Experimental › Ask before a handoff is off"]);
+    assert.deepEqual(archive.getCompactions(off.id).map((/** @type {any} */ c) => c.method), ["fold"], "within the instant line, the fold, with no model call");
+  });
+
+  // (fails before: yes — the lead's X12 B1: a switch into a coding agent weighed no fold, and suggested Words whatever
+  // no layer chose, so a small window waited on a summary from a warm cache before its form)
+  test("into a coding agent the question weighs the instant fold too, and suggests Folded where no layer chose a form", async () => {
+    const pipe = fakePipeline({ resultText: () => "x".repeat(40000) });
+    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null });
+    const s = createSessions({ ...deps(pipe), agentSelf, config: { get: () => ({ ...config.get(), experimental: { askHandoff: true, askCompaction: true }, upstreams: [{ id: "ag", type: "acp", acp: { command: "agent" } }, { id: "u", type: "anthropic" }], routes: [{ match: "ag/*", upstream: "ag", upstreamModel: "{1}" }, { match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] }) } });
+    const { id } = s.create({ cwd: folder, model: "agent/m" });
+    for (const content of ["one", "two"]) await s.turn(id, { content }, fakeReq(), new FakeRes());
+    archive.mergeTurnMeta(archive.turnBodies(id).at(-1).turnId, { facts: { upstream: "u", model: "m" } });
+    s.patchSettings(id, { patch: { model: { name: "ag/sonnet" } } });
+    const asked = await s.turn(id, { content: "three" }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ e) => e);
+    assert.equal(asked?.status, 409, String(asked?.message));
+    const q = asked.extra.switchQuestion;
+    assert.equal(q.fold?.instant, true, JSON.stringify(q.fold));
+    assert.equal(q.suggested, "fold");
+    const again = async () => (await s.turn(id, { content: "three" }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ e) => e))?.extra?.switchQuestion;
+    s.patchSettings(id, { patch: { context: { compaction: { instantTokens: 1 } } } });
+    assert.equal((await again())?.fold?.instant, false, "past a line of one token");
+    s.patchSettings(id, { patch: { context: { compaction: { instantTokens: 0 } } } });
+    assert.equal((await again())?.fold, null, "the instant fold switched off");
+    s.patchSettings(id, { patch: { context: { carry: "words" } } });
+    const chosen = await s.turn(id, { content: "three" }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ e) => e);
+    assert.equal(chosen?.extra?.switchQuestion?.suggested, "words", "the form a layer chose");
   });
 
   const tightSwitch = async () => {

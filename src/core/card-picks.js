@@ -34,13 +34,14 @@ export function fullestFitting(forms, { start, usable, maxInput, own = null }) {
 }
 
 /**
- * The way a switch carries the chat over to the side switched to (app/sessions/switch-question.js `SwitchQuestion`).
- * Where it fits under that side's line it goes as it is: into Filament's loop the copy as composed (`send`); into a
- * coding agent's fresh session whole on another login of the same agent (`account`), else the chat's own form
- * (`suggested`), each stepping down to the fullest form that fits; back in an agent's session that is still up, the
- * turns it missed in that form. Where it does not fit, prefer a fitting instant fold into the loop before
- * asking a warm session to write a handoff or calling the side model. If none is available the destination
- * makes room at its own line.
+ * The way a switch carries the chat over to the side switched to (app/sessions/switch-question.js `SwitchQuestion`), one
+ * order into Filament's loop and into a coding agent (the lead's X12 B0–B5, B8): back in an agent's session that is
+ * still up, the turns it missed (B0); a window the instant fold takes within its line, as that fold, no model call
+ * (B1); else a summary by the side that answered last, from its warm cache (B2); else the copy folded where that fits —
+ * into the loop the instant fold past its line, into an agent's fresh session its form, whole on another login of the
+ * same agent (`account`), else the chat's where a layer chose one (`suggested`), else Folded, each stepping down to the
+ * fullest that fits (B3); else the side model's summary (B4); else the copy as it stands into the loop, the smallest
+ * form into an agent, the side switched to making room at its own line (B5).
  * @param {any} q  the switch's question
  * @param {{ forms?: Record<string, TransferWeight | undefined> | null }} [o]  `forms`: what each form's history
  *   weighs in the fresh session, its own prompt and tools aside (`q.own`)
@@ -49,20 +50,23 @@ export function fullestFitting(forms, { start, usable, maxInput, own = null }) {
 export function switchPick(q, { forms = null } = {}) {
   const usable = Number(q?.usable) > 0 ? Number(q.usable) : null;
   const warm = !!q?.handoff && q.handoff.cache?.state === "warm";
+  const instant = q?.fold?.instant === true;
   if (q?.loop) {
-    const held = Number(q.held) || 0;
-    if (transferFits(held, q)) return "send";
-    if (q.fold?.instant === true && transferFits(Number(q.fold.after), q)) return "fold";
+    const folds = !!q.fold && transferFits(Number(q.fold.after), q);
+    if (folds && instant) return "fold";
     if (warm) return "handoff";
+    if (folds) return "fold";
     if (q.side) return "side";
     return "send";
   }
-  const start = q?.account ? "plain" : FORMS_FULLEST.includes(q?.suggested) ? String(q.suggested) : "words";
-  const fitting = fullestFitting(q?.resumes ? null : forms, { start, usable, maxInput: q?.maxInput, own: Number(q?.own) || null });
-  if (fitting) return fitting;
+  const start = q?.account ? "plain" : FORMS_FULLEST.includes(q?.suggested) ? String(q.suggested) : "fold";
+  if (q?.resumes) return start;
+  const fitting = fullestFitting(forms, { start, usable, maxInput: q?.maxInput, own: Number(q?.own) || null });
+  if (fitting && instant) return fitting;
   if (warm) return "handoff";
+  if (fitting) return fitting;
   if (q?.side) return "side";
-  return start;
+  return "words";
 }
 
 /**

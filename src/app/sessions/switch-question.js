@@ -34,6 +34,13 @@ import { CARRY_FORMS } from "../../services/session-settings.js";
  */
 
 /**
+ * Into a coding agent, the Folded form weighed against the instant line (the lead's X12 B1): `after` what the copy
+ * weighs in it; `instant`, what its earlier turns weigh is within the line — the fresh session carries its form with
+ * no model call.
+ * @typedef {{ after: number, instant: boolean }} AgentFold
+ */
+
+/**
  * One side of the switch: the upstream, its name as the page says it, and the model it was sent (the turn's facts'
  * `model`; for the side switched to, the name its route renders).
  * @typedef {{ upstream: string, name: string, model: string | null }} SwitchSide
@@ -48,16 +55,17 @@ import { CARRY_FORMS } from "../../services/session-settings.js";
  * prompt and tools take, as a turn of it measured last — the card weighs each form with it. `handoff`: what the model
  * that answered last can write first, or null — none where its summary would leave the chat no smaller; `side`: what
  * the side model can write first, from Filament's copy, or null, on the same terms; `fold`: into the loop, the instant
- * fold Filament can make first, or null where it would leave the chat no smaller.
+ * fold Filament can make first, or null where it would leave the chat no smaller; into a coding agent, its Folded form
+ * weighed against the instant line (`AgentFold`).
  * `loop`: the side switched to is a model Filament calls, which reads the copy as composed — no form to choose —,
  * `held` what that weighs, `fromAgent` where a coding agent answered last, `answeredBefore` where the model switched to
  * answered an earlier turn of the chat (what it cached then may still be warm); asked only where a handoff, the side
- * model's summary or the instant fold can be made first, `suggested` is then "send", or "handoff" where the copy does
- * not fit under the line (the side model's summary where no handoff is listed). `handed`: from a coding
+ * model's summary or the instant fold can be made first, `suggested` is then the way core/card-picks.js `switchPick`
+ * takes. `handed`: from a coding
  * agent, what the handover will carry (`handedOf`), read from the handover itself.
  * @typedef {{ from: SwitchSide, to: SwitchSide, account: boolean, sameModel: boolean, resumes: boolean, compacted: boolean, pointer?: boolean,
  *   suggested: string, session: string, window: number | null, usable: number | null, own: number | null,
- *   handoff?: Handoff | null, side?: Handoff | null, fold?: FoldFirst | null, loop?: boolean, fromAgent?: boolean, answeredBefore?: boolean, held?: number | null, handed?: Handed[] }} SwitchQuestion
+ *   handoff?: Handoff | null, side?: Handoff | null, fold?: FoldFirst | AgentFold | null, loop?: boolean, fromAgent?: boolean, answeredBefore?: boolean, held?: number | null, handed?: Handed[] }} SwitchQuestion
  */
 
 /**
@@ -116,7 +124,8 @@ export function switchWords(q) {
   const s = q.side;
   const handoff = (h ? ` ${h.by} can write a summary of it first${h.cache?.state === "warm" ? ", from its cache while it is still warm" : ""}, for ${to} to start from.` : "")
     + (s ? h ? ` Or ${s.by}, the side model, can write it from Filament's copy.` : ` ${s.by}, the side model, can write a summary of it first from Filament's copy, for ${to} to start from.` : "")
-    + (q.fold ? h || s ? ` Or Filament can fold its copy first, every tool call to one line, with no model call.` : ` Filament can fold its copy first, every tool call to one line, with no model call, for ${to} to start from.` : "");
+    // Into a coding agent the fold is a form its fresh session carries (`AgentFold`), listed with the others.
+    + (q.loop && q.fold ? h || s ? ` Or Filament can fold its copy first, every tool call to one line, with no model call.` : ` Filament can fold its copy first, every tool call to one line, with no model call, for ${to} to start from.` : "");
   if (q.loop) {
     // Filament's loop builds its instructions and tools for the model; a model it calls without its loop takes none, and
     // a coding agent's calls reach it with their results, in whatever form its request carries them.

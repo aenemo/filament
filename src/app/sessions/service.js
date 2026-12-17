@@ -1550,6 +1550,13 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   /** The form a fresh agent session carries the earlier turns in, as the session chose it: Words unless chosen. @param {any} eff */
   const carryOf = (eff) => (CARRY_FORMS.includes(eff.context?.carry) ? String(eff.context.carry) : "words");
   /**
+   * The form a switch into a coding agent starts from (the lead's X12 B3), stepping down from it to the fullest that
+   * fits: Whole on another login of the same agent, else the chat's `context.carry` where a layer chose one, else Folded
+   * (the owner's of 12-15). The switch's question suggests it, and Send as it is carries it.
+   * @param {any} eff @param {{ sources: Record<string, string> }} settings @param {boolean} account
+   */
+  const switchStartOf = (eff, settings, account) => (account ? "plain" : settings.sources["context.carry"] !== "default" ? carryOf(eff) : "fold");
+  /**
    * A form of the earlier turns and the result policy with it: the form's own (`RESULTS_BY_FORM`) unless a layer chose
    * `context.results`.
    * @typedef {{ form: string, results: string, recall?: boolean }} Formed
@@ -1782,7 +1789,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * per tool call and the reply, with no model call — the compaction with `method: "fold"` —, weighed as the model the
    * chat moves to (`to`) reads it. Null where nothing is left to fold, the fold would leave the chat no smaller, or the
    * instant fold is switched off (`context.compaction.instantTokens` 0), which the compaction card offers it under too. A move
-   * into a coding agent has its Folded form instead (CARRY_FORMS), which carries the turns so without compacting the copy.
+   * into a coding agent has its Folded form instead (CARRY_FORMS), which carries the turns so without compacting the copy
+   * (`agentFoldOf`).
    * @param {any} chain @param {any} cfg @param {any} settings @param {any[]} all @param {any[]} turns
    * @param {any[]} compactions @param {string} to
    * @param {import("./compactor.js").MeasureFn | null} [measure]
@@ -1795,6 +1803,27 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       return f.possible && f.after < p.now && (f.instant === true || Number(p.instantTokens) > 0) ? { after: f.after, turns: f.turns, now: p.now, instant: f.instant === true } : null;
     } catch (/** @type {any} */ e) {
       log("warn", `sessions: ${chain.id}: a switch's instant fold was not weighed, and is not offered (${e?.message || e})`);
+      return null;
+    }
+  };
+  /**
+   * Into a coding agent, whether the chat's window is within the instant line (the lead's X12 B1): what its earlier
+   * turns weigh in the Folded form, the head before them among them — the figure the instant fold of the loop's copy is
+   * held against (compactor.js `weigh`) — at `context.compaction.instantTokens` or under. The agent's fresh session then
+   * carries its form with no model call. Null where the line is off, nothing is earlier, or it could not be weighed.
+   * @param {{ chain: any, eff: any, settings: any, turns: any[], compactions: any[], model: string, agentUp: string, window: number | null }} o
+   * @returns {Promise<import("./switch-question.js").AgentFold | null>}
+   */
+  const agentFoldOf = async ({ chain, eff, settings, turns, compactions, model, agentUp, window }) => {
+    const line = compactionSettingsOf(eff).instantTokens;
+    if (!(line > 0) || !copyWindow(turns, compactions).inWindow.length) return null;
+    try {
+      const inner = parseAgentModel(model)?.model || model;
+      const { report: r } = await measuredCompose(chain, eff, { seed: seedOf(eff, settings, agentUp, "fold"), newUser: { role: "user", content: [{ type: "text", text: "" }] }, model, calib: inner, window, fixed: await fixedOf(chain, eff) })
+        .compose(adaptForCompose(turns, eff, chain, compactions, { loop: false }), compactions);
+      return { after: r.sentTokens + r.fixedTokens, instant: r.earlierTokens <= line };
+    } catch (/** @type {any} */ e) {
+      log("warn", `sessions: ${chain.id}: a switch's Folded form was not weighed against the instant line (${e?.message || e})`);
       return null;
     }
   };
@@ -1846,7 +1875,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // its own context and handed none over (`pointer`, the lead's X12 A).
       compacted: !!compactionHead(compactions),
       ...(isPointer(compactionHead(compactions)) ? { pointer: true } : {}),
-      suggested: account ? "plain" : session,
+      suggested: switchStartOf(eff, settings, account),
       session,
       window,
       usable,
@@ -1854,6 +1883,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       own: destinationOwn(turns, agentUp, cwd, sides),
       handoff: resumes ? null : await handoffOf(chain, cfg, settings, all, turns, compactions, cwd, model),
       side: resumes ? null : await sideHandoffOf(chain, cfg, settings, all, turns, compactions, model),
+      fold: resumes ? null : await agentFoldOf({ chain, eff, settings, turns, compactions, model, agentUp, window }),
     };
   };
   /**
@@ -1872,9 +1902,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const outUp = rowUp ? findUpstream(cfg, String(rowUp)) || null : null;
     const fromAgent = !!outUp && isAgentUpstream(outUp);
     const nowRoute = findRoute(cfg, inner);
-    // Past the line as the composition's own is: at it, or over.
     const limit = replyLimit(window, usable);
-    const fits = transferFits(held, { usable, ...limit });
     return {
       from: { upstream: String(rowUp || ""), name: fromAgent ? agentTitle(/** @type {any} */ (outUp)) : parseAgentModel(String(row.model))?.model || String(row.model), model: String(row.meta?.facts?.model || "") || null },
       to: { upstream: harnessRunsLoop(cfg, inner) ? "agent-loop" : String(nowRoute?.upstream || ""), name: inner, model: nowRoute ? renderUpstreamModel(nowRoute.upstreamModel, inner, nowRoute.captures || []) || inner : null },
@@ -1887,7 +1915,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       answeredBefore: turns.some((t) => t.n < row.n && !!t.model && sameRouteModel(cfg, String(t.model), model)),
       compacted: !!compactionHead(compactions),
       ...(isPointer(compactionHead(compactions)) ? { pointer: true } : {}),
-      suggested: fits ? "send" : "handoff",
+      // The way the card recommends and Filament takes with no card asked: one rule (core/card-picks.js).
+      suggested: switchPick({ loop: true, usable, ...limit, held, handoff, side, fold }),
       session,
       window,
       usable,
@@ -4318,7 +4347,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         throw refusal(409, "The backup account cannot take the interrupted history on this model.");
       const chosenForm = typeof input?.carry === "string" && CARRY_FORMS.includes(input.carry) ? input.carry : null;
       const sessionForm = carryOf(eff);
-      const switchForm = accountSwitch ? "plain" : sessionForm;
+      const switchForm = switchStartOf(eff, settings, accountSwitch);
       // A session the agent lost — the chat moved to another folder, where its sessions are by folder, or the agent let it
       // go — is the same agent on the same model: its fresh one is handed the turns whole, what the lost one held (the
       // owner's word of 11-06: a move carried five sub-agents' reports as one counted line). The card's answer stands,
@@ -4836,6 +4865,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           : switchedIn && accountSwitch ? `an account switch on ${modelKept ? "the same model" : "another model"} carries them whole`
           : chosenForm ? "chosen on the card"
           : (lost || lostTo) && settings.sources["context.carry"] === "default" ? `${lostTo === "rewind" ? "a rewind" : movedTo || lostTo ? "a move" : "a lost session"} keeps the agent and its model, so the turns go whole`
+          : switchedIn && settings.sources["context.carry"] === "default" ? "a switch starts from Folded where no form was chosen"
           : "context.carry";
         const carried = `${nameIn(CARRY_WORDS, c.report.form)} (${whence})`;
         c.report.notes.push(
@@ -5758,8 +5788,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const viewed = modelTurnsOf(all, bootAt);
       const compactions = compactionsOf(chain.id);
       const pick = side ? owed.sideModel || null : null;
+      // The fold weighed as the move's question weighed it (`loopMoveMeasured`): the one offered is the one made.
+      const lastUp = String((viewed.findLast((t) => !t.meta?.own) || viewed.at(-1))?.meta?.facts?.upstream || "");
       const first = fold
-        ? await foldFirstOf(chain, cfg, settings, all, viewed, compactions, owed.name)
+        ? await foldFirstOf(chain, cfg, settings, all, viewed, compactions, owed.name, (await loopMoveMeasured(chain, { message: movedOnLine(owed.from, owed.to), content: moveContent(owed, owed.to), turns: viewed, compactions, lastUp })).measure)
         : side ? await sideHandoffOf(chain, cfg, settings, all, viewed, compactions, owed.name, pick) : await handoffOf(chain, cfg, settings, all, viewed, compactions, cwdOf(chain), owed.name);
       if (!first) {
         log("info", `sessions: session ${chainId}: no ${what} can be made now: the turn on ${owed.to} reads the copy as it stands`);
@@ -6615,12 +6647,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const agentName = agentUp ? agentTitle(findUpstream(cfg, agentUp) || { id: agentUp }) : "";
     const configured = (inner && sessionWindowFor(cfg, inner, eff.model?.window).tokens) || null;
     const cwd = cwdOf(chain);
-    const fixed = await fixedOf(chain, eff);
-    const { reportsFor } = pendingFor(chain, cfg, eff, inner, agentUp, message, false, false);
-    const probe = { role: "user", content: [...reportsFor().map((text) => ({ type: "text", text })), ...(content || [{ type: "text", text: message }])] };
-    const adapted = adaptForCompose(turns, eff, chain, compactions, { loop: !agentUp });
     if (agentUp) {
       if (lastUp === agentUp) return null;
+      const fixed = await fixedOf(chain, eff);
+      const { reportsFor } = pendingFor(chain, cfg, eff, inner, agentUp, message, false, false);
+      const probe = { role: "user", content: [...reportsFor().map((text) => ({ type: "text", text })), ...(content || [{ type: "text", text: message }])] };
+      const adapted = adaptForCompose(turns, eff, chain, compactions, { loop: false });
       const sides = switchSides(cfg, lastUp, lastModel, agentUp, name);
       const ref = { upstream: agentUp, chainId: chain.id, cwd, base: basesOf(compactions, turns).of(agentUp) };
       const spent = agentSpent({ turns, tried: all, compactions, upstream: agentUp, window: configured, compaction: eff.context?.compaction });
@@ -6633,13 +6665,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       return { window: lineWindow, usable: question.usable, question, forms };
     }
     const row = /** @type {any} */ (turns.findLast((t) => !t.meta?.own) || turns.at(-1));
-    const outUp = findUpstream(cfg, lastUp) || null;
-    const fromAgent = !!outUp && isAgentUpstream(outUp);
-    const toolsSaid = modelCapsFor(cfg, inner)?.tools || null;
-    const ranTo = Number(turns.findLast((t) => !t.meta?.own && !t.meta?.refused && t.meta?.facts?.upstream === "agent-loop")?.n) || 0;
-    const handover = fromAgent ? transferBlock(chain, eff, { source: () => turns, window: configured || DEFAULT_WINDOW, recall: !(toolsSaid && !toolsSaid.available), from: agentTitle(/** @type {any} */ (outUp)), after: ranTo }) : null;
-    const measured = measuredCompose(chain, eff, { newUser: probe, model: named, calib: named, window: configured, fixed, handover });
-    const { report: c, handover: handed } = await measured.compose(adapted, compactions);
+    const measured = await loopMoveMeasured(chain, { message, content, turns, compactions, lastUp });
+    const { report: c, handover: handed } = await measured.compose(adaptForCompose(turns, eff, chain, compactions, { loop: true }), compactions);
     const question = loopQuestion({
       cfg, row, inner, model: name, turns, compactions, session: carryOf(eff), window: c.window, usable: c.usable, held: c.sentTokens + c.fixedTokens,
       handoff: await handoffOf(chain, cfg, settings, all, turns, compactions, cwd, name),
@@ -6648,6 +6675,29 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       handed,
     });
     return { window: c.window, usable: c.usable, question };
+  }
+
+  /**
+   * How a move into Filament's loop weighs the chat's copy: composed for the model the chat moves to, with the move's
+   * message (`message`, `content`) and, from a coding agent (`lastUp`), the handover the loop is handed. The move's
+   * question (`questionTo`) and the fold the move makes (`handOver`) weigh it alike, so the fold offered is the one made.
+   * @param {any} chain
+   * @param {{ message: string, content?: any[], turns: any[], compactions: any[], lastUp: string }} o
+   */
+  async function loopMoveMeasured(chain, { message, content, turns, compactions, lastUp }) {
+    const cfg = config.get();
+    const eff = settingsBase(chain).resolved.effective;
+    const named = modelNameOf(eff, chain.model);
+    const inner = parseAgentModel(named)?.model || named;
+    const configured = (inner && sessionWindowFor(cfg, inner, eff.model?.window).tokens) || null;
+    const { reportsFor } = pendingFor(chain, cfg, eff, inner, null, message, false, false);
+    const probe = { role: "user", content: [...reportsFor().map((text) => ({ type: "text", text })), ...(content || [{ type: "text", text: message }])] };
+    const outUp = findUpstream(cfg, lastUp) || null;
+    const fromAgent = !!outUp && isAgentUpstream(outUp);
+    const toolsSaid = modelCapsFor(cfg, inner)?.tools || null;
+    const ranTo = Number(turns.findLast((t) => !t.meta?.own && !t.meta?.refused && t.meta?.facts?.upstream === "agent-loop")?.n) || 0;
+    const handover = fromAgent ? transferBlock(chain, eff, { source: () => turns, window: configured || DEFAULT_WINDOW, recall: !(toolsSaid && !toolsSaid.available), from: agentTitle(/** @type {any} */ (outUp)), after: ranTo }) : null;
+    return measuredCompose(chain, eff, { newUser: probe, model: named, calib: named, window: configured, fixed: await fixedOf(chain, eff), handover });
   }
 
   /**

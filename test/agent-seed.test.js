@@ -800,13 +800,15 @@ describe("through the app: a switch into an agent", () => {
     const res = await post({ content: "two", settingsPatch: { model: { name: "ag/fake-big" } } });
     const body = JSON.parse(await res.text());
     assert.equal(res.status, 409, JSON.stringify(body));
-    const { handoff, side, ...asked } = body.switchQuestion;
+    const { handoff, side, fold, ...asked } = body.switchQuestion;
     assert.equal(side, null, "the side model is the model that answered last: its summary is offered once, as the handoff");
     assert.deepEqual(asked, {
       from: { upstream: "agent-loop", name: "m-1", model: "m-1" },
       to: { upstream: "ag", name: "ag", model: "fake-big" },
-      account: false, sameModel: false, resumes: false, compacted: false, suggested: "words", session: "words", window: 1_000_000, usable: 850_000, own: null,
+      // Folded first where no layer chose a form (the lead's X12 B3).
+      account: false, sameModel: false, resumes: false, compacted: false, suggested: "fold", session: "words", window: 1_000_000, usable: 850_000, own: null,
     });
+    assert.equal(fold?.instant, true, "one turn of words: within the instant line in the Folded form (B1)");
     assert.equal(body.error, "You switched to ag on fake-big from m-1. It starts a new session of this chat now, and Filament hands it the conversation from its own copy: every turn so far, in the form you choose below. The agent's thinking stays behind, and nothing of the chat is cached on ag yet. m-1 can write a summary of it first, for ag to start from.");
     assert.deepEqual([handoff.way, handoff.by, handoff.cache], ["summary", "m-1", null], "the model that answered last can write the summary first; its usage said no cache numbers, so nothing is said of a cache");
     assert.equal(calls().filter((c) => c.method === "session/new").length, opened, "nothing was opened or sent");
@@ -1095,7 +1097,7 @@ describe("through the app: a switch into an agent", () => {
     const body = JSON.parse(said);
     assert.deepEqual([body.needsCompaction, body.reads.kind, body.reads.from, body.estimated, body.cache], [true, "agent", "copy", true, null]);
     // (fails before: yes — HarnessV4_Tasks A7: the switch's form was not sent back, so Compact and send lost the card's answer)
-    assert.equal(body.carry, "words", "the switch's form goes back with the question");
+    assert.equal(body.carry, "fold", "the switch's form goes back with the question: Folded, where no layer chose one (the lead's X12 B3)");
     assert.equal(calls().filter((c) => c.method === "session/new").length, opened, "nothing was opened or sent");
   });
 

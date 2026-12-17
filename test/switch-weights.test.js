@@ -191,12 +191,14 @@ describe("through the app: what a switch made while the turn runs weighs", () =>
 
     const g = got.engine;
     assert.deepEqual([g.kind, g.cache, g.running, g.fits, g.writer], ["engine", "cold", true, null, null]);
-    const { handoff, side, ...q } = g.question;
+    const { handoff, side, fold, ...q } = g.question;
     assert.deepEqual(q, {
       from: { upstream: "agent-loop", name: "brain-model", model: "brain-model" },
       to: { upstream: "ag", name: "ag", model: "fake-big" },
-      account: false, sameModel: false, resumes: false, compacted: false, suggested: "words", session: "words", window: 1_000_000, usable: 850_000, own: null,
+      // Folded first where no layer chose a form (the lead's X12 B3).
+      account: false, sameModel: false, resumes: false, compacted: false, suggested: "fold", session: "words", window: 1_000_000, usable: 850_000, own: null,
     });
+    assert.equal(fold?.instant, true, "folded, a line a call: within the instant line (B1)");
     assert.deepEqual([handoff?.way, handoff?.by, handoff?.cache?.state], ["summary", "brain-model", "warm"], "the model the turn runs on writes it first, from its warm cache");
     assert.deepEqual([g.window, g.usable], [1_000_000, 850_000]);
     // Each form weighed with the running turn in it: whole, it is the three files; folded, a line a call.

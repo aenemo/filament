@@ -91,10 +91,13 @@ describe("what the card says of a change made while the turn runs", () => {
     assert.equal(switchWaitsWords(null, "model", "GLM-5.3"), "Its next step comes once its next call ends. If the turn finishes first, a message held for the switch starts the next turn. Without one, your next message runs on the change.");
   });
 
+  // (fails before: yes — the lead's X12 B: a fitting form went before a summary from the warm cache, the window whole)
   test("what a move carries: into a coding agent each form and a summary written first, into the loop the copy or a summary", () => {
     assert.equal(moveChoices(null), null);
     assert.equal(moveChoices({ ...W_EFFORT }), null, "no question: no move");
-    assert.deepEqual(moveChoices(W_ENGINE)?.ways.map((o) => [o.id, o.recommended]), [["plain", false], ["fold+2", false], ["fold", true], ["words", false], ["handoff", false], ["side", false]]);
+    assert.deepEqual(moveChoices(W_ENGINE)?.ways.map((o) => [o.id, o.recommended]), [["plain", false], ["fold+2", false], ["fold", false], ["words", false], ["handoff", true], ["side", false]], "past the instant line, the summary from the warm cache (B2)");
+    const small = { ...W_ENGINE, question: { ...W_ENGINE.question, fold: { after: 9_000, turns: 3, now: 60_000, instant: true } } };
+    assert.deepEqual(moveChoices(small)?.ways.map((o) => [o.id, o.recommended]), [["plain", false], ["fold+2", false], ["fold", true], ["words", false], ["handoff", false], ["side", false]], "within the instant line, Folded, no model call (B1)");
     const intoLoop = { ...W_ENGINE, question: { ...W_ENGINE.question, loop: true, suggested: "send", held: 84_000, to: { upstream: "zai", name: "GLM-5.3", model: "glm-5.3" } } };
     assert.deepEqual(moveChoices(/** @type {any} */ (intoLoop))?.ways.map((o) => o.id), ["send", "handoff", "side"]);
   });
@@ -221,7 +224,7 @@ describe("the card over the running turn", () => {
     await tick();
     await tick();
     assert.equal(el.querySelector(".ix-ask-carry").querySelector(".ix-ask-lead").textContent, "Claude Code's new session carries the chat as");
-    assert.deepEqual(formsOf(el), [["Whole", "false"], ["Folded, newest 2 whole", "false"], [FOLDED, "true"], ["Words", "false"], ["Summary by Claude Opus 5.5 first", "false"], ["Summary by Haiku first", "false"]]);
+    assert.deepEqual(formsOf(el), [["Whole", "false"], ["Folded, newest 2 whole", "false"], [FOLDED, "false"], ["Words", "false"], ["Summary by Claude Opus 5.5 first", "true"], ["Summary by Haiku first", "false"]]);
     assert.equal(actOf(el, "Move at its next step").disabled, false);
     el.querySelector(".ix-ask-carry").querySelectorAll(".ix-choice")[5].dispatch("click");
     assert.equal(formsOf(el)[5][1], "true", "the side model's summary picked");

@@ -786,10 +786,11 @@ describe("a move to another engine, provider or account while the turn runs", ()
       const [moved, on] = await finished(id, 2);
       assert.deepEqual(moved.meta?.moved, { to: "ag/fake-big" }, "nobody named a form");
       assert.deepEqual([on.meta?.by, on.meta?.facts?.upstream], ["switch", "ag"]);
-      // Into another coding agent the chat's own form (Words) fits its million-token window: it carries that.
-      assert.equal(on.meta?.composed?.form, "words");
+      // Into another coding agent, no layer having chosen a form, Folded fits its million-token window: it carries that
+      // (the lead's X12 B3; the owner's of 12-15).
+      assert.equal(on.meta?.composed?.form, "fold");
       const notes = (await shim.record(String(on.requestIds?.at(-1) || "")))?.changes || [];
-      assert.ok(notes.includes("compose: asked: ag's fresh session carries the chat as Words, as the switch's card recommends"), JSON.stringify(notes));
+      assert.ok(notes.includes("compose: asked: ag's fresh session carries the chat as Folded, as the switch's card recommends"), JSON.stringify(notes));
     } finally {
       await shim.api("/api/config/fields", { method: "PATCH", body: { set: { "experimental.askHandoff": true } } });
     }

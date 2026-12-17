@@ -1481,7 +1481,7 @@ describe("through the app", () => {
       const seed = String(prompts().at(-1)?.prompt ?? "");
       assert.match(seed, /bg_pick/, "the end goes to the agent the chat moved to");
       const rec = await shim.record(String(woke.headers.get("x-filament-request-id")));
-      assert.ok([...(rec.changes || []), ...(rec.priorChanges || [])].map(String).some((n) => /carried as Words \(context\.carry\)/.test(n)), "the chat's own form, as Send as it is takes it");
+      assert.ok([...(rec.changes || []), ...(rec.priorChanges || [])].map(String).some((n) => /carried as Folded \(a switch starts from Folded where no form was chosen\)/.test(n)), "the form a switch starts from, as Send as it is takes it (the lead's X12 B3)");
     } finally {
       takeShellExits({ session: id, agent: null });
     }
@@ -1817,7 +1817,8 @@ describe("through the app", () => {
     const toM2 = await ask(loop, "two");
     assert.equal(toM2.status, 409, JSON.stringify(toM2.body));
     const q = toM2.body.switchQuestion;
-    assert.deepEqual([q.loop, q.fromAgent, q.from.name, q.to.name, q.to.upstream, q.suggested], [true, false, "m-1", "m-2", "agent-loop", "send"]);
+    // The copy fits, and the model that answered last writes the summary from its warm cache first (the lead's X12 B8).
+    assert.deepEqual([q.loop, q.fromAgent, q.from.name, q.to.name, q.to.upstream, q.suggested], [true, false, "m-1", "m-2", "agent-loop", "handoff"]);
     assert.deepEqual([q.handoff.way, q.handoff.by, q.handoff.cache.state], ["summary", "m-1", "warm"]);
     assert.ok(q.held > 0 && q.usable > q.held, JSON.stringify(q));
     const words = String(toM2.body.error);
