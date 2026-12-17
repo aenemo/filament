@@ -6287,6 +6287,7 @@ function switchHeard(chat, msg) {
   /** @type {ChatSwitch} */
   const sw = (chat.switching ||= { on: null, pending: null, move: null });
   sw.heard = (sw.heard || 0) + 1;
+  sw.switchFrom = msg.switchFrom || msg.moves?.switchFrom || msg.owed?.switchFrom || null;
   if (msg.fellThrough) {
     const name = prettyModel(sw.move?.name || msg.fellThrough.name);
     sw.move = null;
@@ -6365,7 +6366,7 @@ async function readSwitch(chat, { gap = false } = {}) {
     }
   }
   if (r === undefined) return;
-  switchHeard(chat, { on: r?.on || null, takes: r?.takes ?? null, pending: r?.pending || null, moving: r?.moving || null, owed: r?.owed || null });
+  switchHeard(chat, { switchFrom: r?.switchFrom, on: r?.on || null, takes: r?.takes ?? null, pending: r?.pending || null, moving: r?.moving || null, owed: r?.owed || null });
 }
 
 /**

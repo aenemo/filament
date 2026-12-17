@@ -26,7 +26,7 @@ import { SummaryRefusal } from "../../core/failure.js";
 import { SETTINGS_UNREAD } from "../../core/redact.js";
 import { handCardOff } from "../../core/tools-off.js";
 import { composePrompt, countTaken, told } from "./acp/prompt.js";
-import { ARTIFACT_TOOL_NAME, ENVELOPES_TOOL, GRAPH_TOOL, LAUNCH_TOOL, SERVED_ASK_TOOL, SKILLS_TOOL, THREAD_TOOL_NAME, agentCompacted, contextUpdate, givenNote, givenRecord, givenSays, givenTools, promptFor, said, standingFor, stateOf, steeringAgain } from "./context.js";
+import { ARTIFACT_TOOL_NAME, ENVELOPES_TOOL, GRAPH_TOOL, LAUNCH_TOOL, SERVED_ASK_TOOL, SKILLS_TOOL, THREAD_TOOL_NAME, agentCompacted, contextUpdate, givenNote, givenRecord, givenSays, givenTools, promptFor, said, standingFor, nextPrompt, steeringAgain } from "./context.js";
 import { compactionOf, earlierTriesOf, moveFor, owes, seenOf, takenInOwes } from "./compactions.js";
 import { idleDropOp, idleStep } from "./idle.js";
 import { sessionSaves, writeWhole } from "./whole-file.js";
@@ -1536,7 +1536,8 @@ export class CursorSdkBridge extends TurnBridge {
     // Prompt: the newest message, plus what this agent missed (seeding a new agent, catching up after a detour) and
     // Filament's context (AC4-1) — composed as the ACP agents' are. Cursor has no system channel: the standing context
     // goes ahead of the first prompt, and what changes ahead of the next.
-    conv.given = stateOf(conv.given);
+    const sentPrompt = nextPrompt(conv, context, format, body, last);
+    conv.given = sentPrompt.given;
     // Filament's ask, where it is served the agent in place of Cursor's own (`CURSOR_OWN_ASK`), with its rule.
     const has = givenTools({ graph: graphGiven, launch: launchGiven, skills: !!own[SKILLS_TOOL], ask: !!own[SERVED_ASK_TOOL], artifact: !!own[ARTIFACT_TOOL_NAME], thread: !!own[THREAD_TOOL_NAME] });
     const standing = standingFor(context, has, ownHeld);
@@ -1546,7 +1547,7 @@ export class CursorSdkBridge extends TurnBridge {
       acp,
       flat,
       history,
-      last,
+      last: sentPrompt.last,
       conv,
       reused,
       resumed,
@@ -1565,7 +1566,7 @@ export class CursorSdkBridge extends TurnBridge {
     });
     const given = givenRecord({ opened: null, update, recall: recall.filter((b) => !heldIds.includes(b.id)), held: heldIds });
     if (given && givenSays(given)) notes.push(givenNote("sdk", given));
-    const images = extractImages(format, body)
+    const images = extractImages(format, sentPrompt.body)
       .map((i) => (i.data ? { data: i.data, mimeType: i.mimeType } : { url: i.uri }))
       .filter((i) => i.data || i.url);
     if (images.length) notes.push(`sdk: ${images.length} image(s) attached`);

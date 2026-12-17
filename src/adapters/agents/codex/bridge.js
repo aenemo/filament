@@ -29,7 +29,7 @@ import { agentLaunchEnv, agentTitle, catalogueSignIn, signInAdvice } from "../..
 import { CODEX_WAKES } from "../../../core/memory-channels-probed.js";
 import { accountRecord, codexCredits, codexIdentity, codexMain, codexResetCredits, codexWindows, mergeWindows, sameIdentity } from "../../../core/agent-limits.js";
 import { LiveTurn, TurnBridge, WAKE_IMAGES, addressGiven, addressKept, askingPolicy, describeToolCall, isPolicy, mcpAddress, noteUnanswerable, policyRefused, preToolDecision } from "../turn-bridge.js";
-import { ENVELOPES_TOOL, MESSAGE_HEAD, STEER_HEAD, ahead, authoredPrompt, besideAgain, besidePrompt, compacted, contextFingerprint, contextUpdate, filamentMessage, givenNote, givenRecord, givenSays, givenTools, memoryChanges, notHeldIn, openedWith, ownRead, promptFor, readingFor, said, standingFor, standingText, stateOf, steeringAgain, withPromptBlocks } from "../context.js";
+import { ENVELOPES_TOOL, MESSAGE_HEAD, STEER_HEAD, ahead, authoredPrompt, besideAgain, besidePrompt, compacted, contextFingerprint, contextUpdate, filamentMessage, givenNote, givenRecord, givenSays, givenTools, memoryChanges, notHeldIn, openedWith, ownRead, promptFor, readingFor, said, standingFor, standingText, nextPrompt, stateOf, steeringAgain, withPromptBlocks } from "../context.js";
 import { fromCodexQuestion, fromElicitation, toCodexQuestion, toElicitation } from "../asks.js";
 import { ClientToolset } from "../client-bridge.js";
 import { determineCwd, extractAttachments, findSession } from "../acp/bridge.js";
@@ -2890,7 +2890,8 @@ export class CodexBridge extends TurnBridge {
     }
     // What the thread has of Filament's context (AC4-1). Its model reads the instructions it started with until Codex
     // compacts it, which rebuilds them from its newest open's (`instructed`): what changed goes beside its prompts.
-    conv.given = stateOf(conv.given);
+    const sentPrompt = nextPrompt(conv, context, format, body, last);
+    conv.given = sentPrompt.given;
     if (started) openedWith(conv.given, opening);
     if (opened && (started || devText || unnamed)) conv.instructed = naming;
     // What Codex read itself of the instruction files (k5b): a new thread read them now; one loaded again keeps what it
@@ -2976,7 +2977,7 @@ export class CodexBridge extends TurnBridge {
     // Filament's context; Codex connects to the servers itself, so none is said as not answering.
     const mcpNote = context && conv.mcpHeard ? mcpChangeNote(conv.mcpHeard, conv.chatServers || [], [], () => "its tools") : null;
     const changes = memoryChanges(context, conv.given, standing, update);
-    const authored = authoredPrompt(context);
+    const authored = authoredPrompt(sentPrompt.context);
     const historyText = carry.flatMap((/** @type {any} */ it) => (Array.isArray(it?.content) ? it.content : []).map((/** @type {any} */ p) => String(p?.text ?? ""))).join("\n\n");
     const promptBlocks = (withChanges = true) => notHeldIn([
       ...(withChanges ? changes?.blocks || [] : []), ...promptFor(context, has, seeded, withChanges ? changes?.turn : undefined),
@@ -2984,7 +2985,7 @@ export class CodexBridge extends TurnBridge {
     ], historyText);
     let kept = promptBlocks();
     for (const id of kept.held) notes.push(`codex: what the ${id} block says came with the thread's ${seeded ? "seed" : "catch-up"} — not said again with its prompt`);
-    let promptText = authored?.person ?? String(last.text || "Continue.");
+    let promptText = authored?.person ?? String(sentPrompt.last.text || "Continue.");
     const beside = besidePrompt(update, kept.blocks, !promptText);
     // The thread has the chat before this message once its history went in (or it was owed none), and the message once
     // it goes out (`told`): a turn stopped between told it only the first (the bug report's L21). History Codex refused
@@ -3048,7 +3049,7 @@ export class CodexBridge extends TurnBridge {
       }
     const given = givenRecord({ opened: opened ? opening : null, update, recall: kept.blocks, held: kept.held });
     if (given && givenSays(given)) notes.push(givenNote("codex", given, "Codex's developer instructions", besideSaid ? "a developer item" : ""));
-    const att = extractAttachments(format, body, { image: true, embeddedContext: false });
+    const att = extractAttachments(format, sentPrompt.body, { image: true, embeddedContext: false });
     appendNotes(notes, structured, att);
     const pictures = this.#pictures.get(conv);
     const input = [

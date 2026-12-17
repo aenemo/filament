@@ -76,6 +76,7 @@
  * @property {(instructions: string | null) => string} [checkGoal]  an automatic round checks its instructions before dispatch
  * @property {import("../agent/subagents.js").Envelope[]} [wakeEnvelopes]  the cards whose letters this wake opened
  * @property {import("../../core/wire/flatten.js").PersonBlocks | null} [personBlocks]  the person's words in a mixed message
+ * @property {number} [switchFrom]  the turn whose unanswered message this switch carries
  * @property {import("../../core/turn-by.js").TurnBy | null} [by]  a session turn's: who began it where it is not the
  *   person (core/turn-by.js) — the turn it begins is marked so (the archive's `by`), none of the person's to quote
  * @property {{ upstream: string, sessionId: string, agent: string, tasks: any[], place?: number | null } | null} [ownCycle]  a session turn of
@@ -119,6 +120,7 @@
  * `soFar(read)`: the turn hands over, once, how to read what it holds so far (`SwitchSoFar`), for what a change weighs it
  * at while it runs (service.js `switchWeights`); `read` answers null while it holds nothing yet.
  * @typedef {{ now: () => TurnSwitchTo | null, asked: () => boolean, switched: (id: number) => boolean, cannot: (id: number, why: string) => boolean,
+ *   agentPrompt?: (before: object | null, current: object) => number,
  *   reserved?: { upstream: string | null, pictures: boolean }, attach?: (mailbox: import("../../services/runs.js").Mailbox) => void,
  *   moving?: (id: number) => string | null, soFar?: (read: () => SwitchSoFar | null) => void }} SwitchHook
  */

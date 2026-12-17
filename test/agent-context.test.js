@@ -34,6 +34,7 @@ import {
   givenTools,
   memoryChanges,
   isAgentCommand,
+  nextPrompt,
   notHeldIn,
   openedWith,
   said,
@@ -52,6 +53,27 @@ import { TASK_CALLS, applyTasks } from "../src/core/task-graph.js";
 import { McpToolServer, serverInstructions } from "../src/http/mcp.js";
 import { limitsKey, toolLimitsAt } from "../src/core/tool-limits.js";
 import { WRITING_REFUSAL } from "../src/adapters/agents/turn-bridge.js";
+
+test("returning to the original agent keeps new steers and replays the question after compaction", () => {
+  const first = contextState();
+  const personBlocks = { start: 1, end: 4, direct: 2, skip: 5 };
+  const prior = { type: "text", text: "same words" };
+  const picture = { type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } };
+  const note = { type: "text", text: "note:same words" };
+  const moved = { type: "text", text: "continue" };
+  const content = [moved, prior, picture, note];
+  const body = { messages: [{ role: "user", content }] };
+  const last = flattenMessages("anthropic", body)[0];
+  const context = { standing: [], prompt: [], personBlocks, agentPrompt: (/** @type {object | null} */ was) => was === first ? 2 : 0 };
+  const sent = nextPrompt({ given: first }, context, "anthropic", body, last);
+  assert.deepEqual(sent.body.messages[0].content, [moved, note]);
+  assert.deepEqual(sent.context?.authored, { filament: ["continue"], person: "same words" });
+  assert.equal(sent.pictures, false);
+  assert.deepEqual(content, [moved, prior, picture, note]);
+  assert.equal(nextPrompt({ given: stateOf(first) }, context, "anthropic", body, last).body, body);
+  compacted(first);
+  assert.equal(nextPrompt({ given: first }, context, "anthropic", body, last).body, body);
+});
 
 test("a saved session with no memory cursor keeps its first baseline through renewal and restart", () => {
   const state = contextState();

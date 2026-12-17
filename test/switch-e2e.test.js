@@ -18,6 +18,7 @@ import { movedLine, movedOnLine, switchedInTurnLine } from "../src/app/sessions/
 import { carryOnParts } from "../src/core/relay-words.js";
 import { startApp, fakeUpstream, anthropicReply, openaiReply, copyFakeAcp, FAKE_ACP_AGENT, TEST_ENVIRONMENT } from "./helpers/app.js";
 import { readEvents, removeDirs, until } from "./helpers/wait.js";
+import { scriptNode } from "../src/adapters/agents/agent-process.js";
 
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 const thought = (/** @type {string} */ sig) => ({ type: "thinking", thinking: `weighing it (${sig})`, signature: sig });
@@ -45,7 +46,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(dir, `${name}.cmd`);
   }
-  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${scriptNode() || "node"}" "${FAKE_ACP_AGENT}" "$@"\n`);
   chmodSync(join(dir, name), 0o755);
   return join(dir, name);
 };
@@ -269,9 +270,11 @@ describe("one chat switched while its turns run, through every engine", () => {
       const moved = await finished(id, 4);
       assert.deepEqual(moved[2].meta?.moved, { to: "cc/sonnet-low", carry: "fold" }, "where it went by the name the switch said, its level on it");
       // The turn it moved from named as the switch names what a turn runs on: the model at its level.
-      assert.deepEqual([moved[3].meta?.by, moved[3].meta?.facts?.upstream, words(moved[3].user)], ["switch", "cc", movedOnLine("gpt-model-low", "cc")]);
+      assert.deepEqual([moved[3].meta?.by, moved[3].meta?.facts?.upstream, words(moved[3].user)], ["switch", "cc", movedOnLine("gpt-model-low", "cc") + "and read it on gpt-model"]);
+      assert.equal(moved[3].meta?.switchFrom, 3);
       const handed = sentToCc();
       assert.equal(handed.length, 1);
+      assert.equal(handed[0].text.split("and read it on gpt-model").length - 1, 1, "only the continuing message carries the question");
       assert.ok(handed[0].text.includes(movedOnLine("gpt-model-low", "cc")), "Claude Code's fresh session is handed the turn that moved");
       assert.match(handed[0].text, /\[Filament folded this turn: 2 tool calls shown one line each/, "folded, as the person chose");
       assert.ok(handed[0].text.includes(switchedLine("the model from brain-model to brain-other")), "where a turn switched stays where it was told");
@@ -307,9 +310,11 @@ describe("one chat switched while its turns run, through every engine", () => {
       assert.match(t7.text, /"model":"cc\/haiku-high"/, "the reply names the model the turn ended on");
       assert.ok(!t7.text.includes("all steps done"), "the agent's second step never ran to its end");
       const all = await finished(id, 8);
-      assert.deepEqual([all[7].meta?.by, all[7].meta?.facts?.upstream, words(all[7].user)], ["switch", "agent-loop", movedOnLine("cc", "brain-model-high")]);
+      assert.deepEqual([all[7].meta?.by, all[7].meta?.facts?.upstream, words(all[7].user)], ["switch", "agent-loop", movedOnLine("cc", "brain-model-high") + "~steps"]);
+      assert.equal(all[7].meta?.switchFrom, 7);
       assert.equal(back.length, 1);
       assert.equal(back[0].model, "brain-model");
+      assert.equal(words(back[0].messages.at(-1)).split("~steps").length - 1, 1, "the loop gets the question in its current turn");
       assert.ok(JSON.stringify(back[0].messages).includes("step 1 done"), "the loop reads what Claude Code did before the move");
 
       // Every turn's row names the model it ended on, by the chat's name for it; the moves and the turns Filament started

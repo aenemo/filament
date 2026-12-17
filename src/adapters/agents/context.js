@@ -8,6 +8,7 @@
 // (`besidePrompt`). A prompt that is the agent's own command is never wrapped: what waits goes with the next prompt.
 import { createHash } from "node:crypto";
 import { estimateTokens } from "../../core/tokens.js";
+import { authoredParts, flattenMessages } from "../../core/wire/flatten.js";
 import { isList } from "../../core/lists.js";
 /** @typedef {import("../../core/catalogues.js").BriefingCursor} BriefingCursor */
 
@@ -57,6 +58,8 @@ import { isList } from "../../core/lists.js";
  *   for its prompt alone
  * @property {ContextBlock[]} standing
  * @property {ContextBlock[]} prompt
+ * @property {(before: object | null, current: object) => number} [agentPrompt]  previous delivery of the same interrupted message in this session
+ * @property {import("../../core/wire/flatten.js").PersonBlocks | null} [personBlocks]
  * @property {{ filament: string[], person: string, wakeOnly?: boolean }} [authored]  the prompt before its two authors' words are joined
  * @property {{ ids: string[], cursor?: BriefingCursor, recordRecall?: () => void, changes: (prior: string[], held: string[], cursor?: BriefingCursor) => { text: string, said: string[], through?: BriefingCursor, carry?: string[], turn?: { before: string, after: string }, record: (recallOnly?: boolean) => void }, hook?: (text: string, mark: () => void) => void }} [memory]
  * @property {(text: string) => void} [repoHook]
@@ -168,6 +171,31 @@ export function stateOf(v) {
   const own = v?.own && typeof v.own === "object" ? pinOf(v.own) : null;
   const again = Array.isArray(v?.again) ? v.again.filter((/** @type {unknown} */ m) => m === "load" || m === "compact") : [];
   return { sys: map(v?.sys), said: map(v?.said), ...(Array.isArray(v?.changes) ? { changes: v.changes } : {}), ...(v?.changeCursor ? { changeCursor: v.changeCursor } : {}), ...(Object.keys(left).length ? { left } : {}), ...(v?.anew === true ? { anew: /** @type {const} */ (true) } : {}), ...(own ? { own } : {}), ...(again.length ? { again } : {}) };
+}
+
+/**
+ * A second switch can return to the session that took the question. Keep its new notes and the handoff.
+ * Only the very same prompt state can vouch for those blocks, until the agent compacts or opens another session.
+ * @param {{ given?: ContextState }} conv @param {AgentContext | null | undefined} context
+ * @param {string} format @param {any} body @param {{role: string, text: string}} last
+ */
+export function nextPrompt(conv, context, format, body, last) {
+  const before = conv.given;
+  const given = stateOf(before);
+  const held = context?.agentPrompt?.(before?.anew ? null : before ?? null, given);
+  const part = context?.personBlocks;
+  const user = body.messages?.at(-1);
+  if (!held || !part || !Array.isArray(user?.content) || held > part.end - part.start || part.end > user.content.length)
+    return { given, body, last, context };
+  const content = [...user.content.slice(0, part.start), ...user.content.slice(part.start + held)];
+  const parts = { ...part, end: part.end - held, direct: Math.max(0, (part.direct || 0) - held) };
+  const message = { ...user, content };
+  const authored = authoredParts(content, true, parts);
+  return {
+    given, body: { ...body, messages: [...body.messages.slice(0, -1), message] },
+    last: flattenMessages(format, { messages: [message] })[0], context: { ...context, authored },
+    pictures: content.slice(parts.start, parts.end).some((/** @type {any} */ b) => b.type === "image"),
+  };
 }
 
 /** A pin as it was kept, each file's name and hash. @param {any} v @returns {OwnPin} */

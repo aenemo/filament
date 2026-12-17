@@ -52,7 +52,7 @@ import { SWITCH_GONE, carryOnPrompt, roomWords } from "../../../core/relay-words
 import { createQueued } from "./queued.js";
 import { createOpenEnd } from "./open-end.js";
 import { LIST_WAIT_MS, leftRunning, leftRunningWords, startedSince } from "../left-running.js";
-import { ENVELOPES_TOOL, agentCompacted, commandNameOf, contextUpdate, givenNote, givenRecord, givenSays, givenTools, memoryChanges, isAgentCommand, openedWith, ownRead, promptFor, readAgain, readingFor, said, standingFor, standingText, stateOf, steeringAgain } from "../context.js";
+import { ENVELOPES_TOOL, agentCompacted, commandNameOf, contextUpdate, givenNote, givenRecord, givenSays, givenTools, memoryChanges, isAgentCommand, openedWith, ownRead, promptFor, readAgain, readingFor, said, standingFor, standingText, nextPrompt, stateOf, steeringAgain } from "../context.js";
 import { cacheColdOf, compactionOf, earlierTriesOf, lineOf, moveFor, owes, seenOf, takenInOwes } from "../compactions.js";
 import { idleDropOp } from "../idle.js";
 import { widenFor } from "../../git/worktree.js";
@@ -6742,7 +6742,8 @@ export class AcpBridge extends TurnBridge {
     // What the session has of Filament's context (AC4-1): an open just now gave it the graph's tool or not, and Claude's
     // system prompt the standing context whole. What changed since goes ahead of the prompt, and the session has it
     // once the prompt is taken.
-    conv.given = stateOf(conv.given);
+    const sentPrompt = nextPrompt(conv, context, format, body, last);
+    conv.given = sentPrompt.given;
     // The chat whose settings its answers go by, kept for when no turn of it runs (`#mcpAt` `privacyChain`, k15).
     if (turn.toolsAt?.chain) conv.toolsChain = String(turn.toolsAt.chain);
     if (offeredNow) {
@@ -6811,12 +6812,12 @@ export class AcpBridge extends TurnBridge {
       prompt = prompt.filter(b => b.id !== "repo");
     }
     const recall = [...(changes?.blocks || []), ...prompt, ...(mcpNote ? [{ id: MCP_CHANGE_BLOCK, text: mcpNote.text }] : [])];
-    const commands = await this.#commandsFor({ proc, conv, upstream, words: last.text, was: commandsWas, offeredNow, signal, notes, onEvent });
+    const commands = await this.#commandsFor({ proc, conv, upstream, words: sentPrompt.last.text, was: commandsWas, offeredNow, signal, notes, onEvent });
     let { promptText, userTurns, command, steered, skipped, carried: carriedHistory, held: heldIds } = composePrompt({
       acp,
       flat,
       history,
-      last,
+      last: sentPrompt.last,
       conv,
       reused,
       resumed,
@@ -7224,7 +7225,7 @@ export class AcpBridge extends TurnBridge {
     proc.on("unhandled", onUnhandled);
     const att = extractAttachments(
       format,
-      body,
+      sentPrompt.body,
       proc.initResult?.agentCapabilities?.promptCapabilities || {},
     );
     appendNotes(notes, structured, att);
@@ -7241,7 +7242,7 @@ export class AcpBridge extends TurnBridge {
         if (beforePrompt && missed)
           throw Object.assign(new Error(`The agent could not confirm the selected model and effort on this account (${missed}).`), { code: "ACCOUNT_CHANGED" });
         if (missed) throw new Error(`The waiting messages were not sent. The agent did not accept the selection (${missed}).`);
-        if (reserved?.pictures && !att.blocks.some((b) => b.type === "image")) throw new Error("The waiting messages were not sent. This agent cannot accept their pictures.");
+        if (reserved?.pictures && sentPrompt.pictures !== false && !att.blocks.some((b) => b.type === "image")) throw new Error("The waiting messages were not sent. This agent cannot accept their pictures.");
       }
       // The model the session is on as the agent says it, before any reply: what its answer to the set named, or the
       // one its last turn was answered by.

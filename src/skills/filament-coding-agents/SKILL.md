@@ -173,12 +173,12 @@ The default is **At its next step**, once the agent's calls and hooks finish. Wi
   for a new turn because the session keeps its compaction line. A separate process can decline at the step.
 - **Antigravity, Grok Build 1.x, Qoder, Cursor's SDK, older Claude adapters and other ACP agents** change
   model or effort next turn. See the card for why and `filament agents` for MID-TURN (`inTurn` in `--json`).
-- **Changing engine, account or `model.window`** ends the turn at the next safe step, outside plan proposals
-  and once its own background agents finish. Filament starts the next turn with the selected history or the
-  recommended form that fits at launch. Agents take `words`, `fold`, `fold+2` or `plain`. The loop takes
-  `send` or `fold` (one line per tool call without a model call). Either can summarize first with `handoff`
-  or `side`, never two. The card can pick a side model for this move. Stop cancels. If the turn ends first,
-  only a held message starts the next turn.
+- **Another engine, account or `model.window`** moves at a safe step, outside plan proposals, after background
+  agents finish. The new turn gets the unanswered message and pictures, with the selected history or the recommended
+  form that fits at launch. Only earlier turns can be summarized (`handoff` or `side`, with an optional one-time
+  writer), never two. Agents take `words`, `fold`, `fold+2` or `plain`; the loop takes `send` or `fold` (a line per
+  tool call, no model call). An open session that has the question gets only the updates. Stop cancels. If the first
+  turn ends normally, only held messages continue.
 - **Messages waiting in Filament** follow an approved step to the selected account. A message already handed
   to the agent stays there. Until handoff you can edit or delete a waiting message. If the switch fails, check
   the bubble and use **Copy to draft**. Check the reply before resending if delivery is unconfirmed.

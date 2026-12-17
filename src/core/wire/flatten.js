@@ -87,7 +87,7 @@ export function throughWords(b, f) {
   return text === b.text && shared === b[SHARED] ? b : { ...b, text, ...(typeof shared === "string" ? { [SHARED]: shared } : {}) };
 }
 
-/** @typedef {{ start: number, end: number, skip?: number }} PersonBlocks  the person's range and any relay prefix on each text block */
+/** @typedef {{ start: number, end: number, skip?: number, direct?: number }} PersonBlocks  the person's range, with any relay prefix skipped after the direct blocks */
 /**
  * The author comes from the session, never from what a message says. Filament's words said to the agent's session
  * alone (`alone`, by block) are no part of either: an author's words are what other readers are told it said.
@@ -112,7 +112,7 @@ export function authoredParts(content, own, parts = null, spans, alone) {
       }
       if (words.length) person.push(words.join("\n\n"));
     } else if (!theirs) filament.push(stripReminders(cut ? cut.text : textOf([b])).text);
-    else if (!(parts instanceof Set) && parts?.skip && b.type === "text") person.push(b.text.slice(parts.skip));
+    else if (!(parts instanceof Set) && parts?.skip && i >= parts.start + (parts.direct || 0) && b.type === "text") person.push(b.text.slice(parts.skip));
     else person.push(b);
   }
   return { filament: filament.filter(Boolean), person: stripReminders(wholeTextOf(person)).text };

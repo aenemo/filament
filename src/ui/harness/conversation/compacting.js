@@ -36,6 +36,7 @@ export function ranFor(ms) {
  */
 export function compactingParts(p, now) {
   const parts = [p.step || (p.own ? "the agent compacts its own session" : "getting ready")];
+  if (p.door === "switch") parts.unshift("for a model switch");
   const text = Number(p.textChars) || 0;
   const thinking = Number(p.thinkingChars) || 0;
   if (text > 0) parts.push(`≈${fmt.n(fmt.tokens(text))} tokens written${thinking > 0 ? ` after ≈${fmt.n(fmt.tokens(thinking))} of thinking` : ""}`);

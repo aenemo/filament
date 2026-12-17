@@ -497,12 +497,15 @@ export function unansweredRow(turn) {
  * What began the turn Filament started where the person moved the chat to another engine, provider or account while the
  * turn above ran (core/turn-by.js `switch`; the owner's of 12-05), in the message's place: where it went on and where it
  * came from, Filament's line on hover (labels.js `movedOnWords`) — no Copy, no Edit.
- * @param {{ userText?: string, receivedSteers?: string[] }} turn
+ * @param {{ userText?: string, switchFrom?: number, receivedSteers?: string[] }} turn
  */
 export function movedOnRow(turn) {
   const count = turn?.receivedSteers?.length;
-  const { words, title } = count
-    ? { words: `Continued with ${count} held message${count === 1 ? "" : "s"}`, title: "The original messages are shown in the previous turn." }
+  const held = count ? `${count} held message${count === 1 ? "" : "s"}` : "";
+  const { words, title } = turn?.switchFrom
+    ? { words: `Continued your message from turn ${turn.switchFrom}${held ? " and " + held : ""} after the model switch`, title: "Your original message and any attachments are shown above." }
+    : count
+    ? { words: `Continued with ${held}`, title: "The original messages are shown in the previous turn." }
     : movedOnWords(String(turn?.userText || ""));
   return h("div", { class: "own-turn" },
     h("div", { class: "boundary-row is-own", title },

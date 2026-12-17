@@ -2010,7 +2010,7 @@ export const steerForkRefusal = (why) =>
  * turns until Filament summarizes them. A summary Filament wrote for its copy alone (`detail.copy`, C29) says why, and that the
  * agent's own session went on. `here`: said on the turn it fell in, where it happened (the owner's words of 10-18:
  * "it should sit where it happened") — "here", not "during turn N".
- * @param {{ fromTurn?: number | null, toTurn?: number | null, method?: string | null, chars?: number | null, detail?: { by?: string, model?: string | null, refusal?: { message: string } | null, during?: number, kept?: { turn?: number }, copy?: string, leftFrom?: number, rounds?: number[], foldedTo?: number, pointer?: boolean, cutAfter?: string | null } | null }} b
+ * @param {{ fromTurn?: number | null, toTurn?: number | null, method?: string | null, chars?: number | null, detail?: { trigger?: string, by?: string, model?: string | null, refusal?: { message: string } | null, during?: number, kept?: { turn?: number }, copy?: string, leftFrom?: number, rounds?: number[], foldedTo?: number, pointer?: boolean, cutAfter?: string | null } | null }} b
  * @param {{ here?: boolean }} [o]
  */
 export function compactionWords(b, { here = false } = {}) {
@@ -2018,6 +2018,7 @@ export function compactionWords(b, { here = false } = {}) {
     const writer = b.method === "summary" && b.detail.model ? ` by ${b.detail.model}` : "";
     return `${compactionWords({ ...b, detail: { ...b.detail, refusal: null } }, { here })}${writer}. ${b.detail.refusal.message}`;
   }
+  if (b.detail?.trigger === "switch") return `${compactionWords({ ...b, detail: { ...b.detail, trigger: undefined } }, { here })} for a model switch`;
   const one = !!b.fromTurn && b.fromTurn === b.toTurn;
   const span = b.fromTurn && b.toTurn ? (one ? `turn ${b.toTurn}` : `turns ${b.fromTurn}–${b.toTurn}`) : "the earlier turns";
   if (b.method === "own") {

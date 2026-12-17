@@ -7,7 +7,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compactingParts, compactingRow, ranFor, QUIET_MS } from "../src/ui/harness/conversation/compacting.js";
-import { compactionFacts, compactionCostWords, undoWords } from "../src/ui/harness/lib/labels.js";
+import { compactionWords, compactionFacts, compactionCostWords, undoWords } from "../src/ui/harness/lib/labels.js";
 import { afterCompactionCost } from "../src/ui/harness/conversation/history.js";
 import { fakeH, textOf, buttonsOf } from "./helpers/fake-dom.js";
 
@@ -19,6 +19,13 @@ const NOW = T0 + 42_000;
 describe("the Compacting row's words", () => {
   test("a clock for the time run: minutes and seconds, an hour's as h:mm:ss, never under zero", () => {
     assert.deepEqual([ranFor(0), ranFor(42_999), ranFor(72_000), ranFor(3_727_000), ranFor(-5000)], ["0:00", "0:42", "1:12", "1:02:07", "0:00"]);
+  });
+  test("the live indicator and the saved boundary explain a switch", () => {
+    assert.match(compactingParts(said({ door: "switch" }), NOW).join(" "), /model switch/);
+    for (const method of ["summary", "fold"]) {
+      const row = compactionWords({ method, fromTurn: 1, toTurn: 47, detail: { trigger: "switch" } });
+      assert.match(row, /turns 1.47 .*for a model switch/);
+    }
   });
 
   test("who writes, what has been written as tokens (an estimate, said as one), the time run", () => {

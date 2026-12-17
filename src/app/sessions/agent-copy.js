@@ -16,7 +16,7 @@ import { authoredParts, stripReminders, textOf } from "../../core/wire/flatten.j
 import { threadShows } from "../../services/memory/import/codex.js";
 import { ownAfter, sessionSince } from "./agent-line.js";
 import { activeCompactions, compactionHead, headFrom, ofCopyAlone, pointerLine, windowFrom } from "./compaction.js";
-import { personBlocksOf } from "./compose.js";
+import { personBlocksOf } from "./shapes.js";
 import { modelTurnsOf } from "./shapes.js";
 
 /** @typedef {NonNullable<Awaited<ReturnType<typeof threadShows>>>} ThreadShows */

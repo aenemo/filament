@@ -238,6 +238,9 @@ describe("the timeline", () => {
     const received = turnMod.movedOnRow({ userText: "steering words", receivedSteers: ["s1"] });
     assert.match(received.querySelector(".boundary-label").textContent, /1 held message/);
     assert.doesNotMatch(received.textContent, /steering words/);
+    const continued = turnMod.movedOnRow({ userText: "private question", switchFrom: 48, receivedSteers: ["s1"] });
+    assert.match(continued.textContent, /turn 48.*1 held message/);
+    assert.doesNotMatch(continued.querySelector(".boundary-row").title + continued.textContent, /private question/);
     const row = turnMod.movedOnRow({ userText: movedOnLine("claude-opus-5-5", "Claude Code") });
     assert.equal(row.querySelector(".boundary-label").textContent, labels.movedOnWords(movedOnLine("claude-opus-5-5", "Claude Code")).words);
     assert.equal(walk(row).some((n) => has(n, "u-act")), false);

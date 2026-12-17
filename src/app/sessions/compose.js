@@ -9,7 +9,7 @@
 // Determinism: the same turns, compactions and settings hash give identical bytes, so the provider's cached prefix
 // holds from one turn to the next (D8).
 import { countedHistory, contextRatio, createBlockWeights, DEFAULT_OUTPUT_TOKENS, estimateBodyTokens, replyHeadroom, THINKING_MIN } from "../../core/tokens.js";
-import { renderTurn, callsOf, shapePlan, statusResults, pointerResults, lineResults, dedupeResults, rawMessages, compactedShapeOf, answeredPause, withoutNote, VIEW_VERSION } from "./shapes.js";
+import { personBlocksOf, renderTurn, callsOf, shapePlan, statusResults, pointerResults, lineResults, dedupeResults, rawMessages, compactedShapeOf, answeredPause, withoutNote, VIEW_VERSION } from "./shapes.js";
 import { TURN_BY, byOfTurn } from "../../core/turn-by.js";
 import { AUTHORS, authoredParts, throughWords, withShared } from "../../core/wire/flatten.js";
 import { ADAPTER_VERSION } from "../../core/turn-adapter.js";
@@ -42,14 +42,6 @@ function renderAttempts(t, kind, view) {
     from = next?.after;
   }
   return { kind: "raw", firstKind: kind, messages, original, openings, stubs, stripped, fallback };
-}
-
-/** Older turn records count the reports ahead of the person's words in deliveries. @param {any} t */
-export function personBlocksOf(t) {
-  if (t.meta?.personBlocks) return t.meta.personBlocks;
-  const start = Number(t.meta?.deliveries);
-  if (TURN_BY[byOfTurn(t)].person && start > 0 && Array.isArray(t.user?.content)) return { start, end: t.user.content.length };
-  return null;
 }
 
 /**

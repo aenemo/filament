@@ -9593,12 +9593,15 @@ back into a coding agent whose session of the chat is still up, the form the tur
 loop **Send as it is** or a summary first. The turn ends at
 its next step (Filament's loop at a round's start; a coding agent once a call of its own ended with none still
 running and none of its own background agents at work, never at the call that proposes a plan), its reply closing on
-Filament's line, and Filament starts the next turn there by itself with what you chose, its row saying *Filament
-went on by itself on Claude Code — you moved this chat there from Claude Opus 5.5 while the turn above ran*. The card
-reads *Moving to …* until that turn ends; what you send meanwhile waits in the queue and goes once that turn ended
-done. Your **Stop** wins: a stopped turn moves nothing, and a Stop while the summary is written starts nothing. A
-turn that ends by itself before its next step moves nothing either: your next message asks as any switch does. A
-move switched elsewhere again before it went on starts nothing there.
+Filament's line. The next model receives your unanswered message and pictures directly. A written summary covers
+only earlier turns. If you switch back to a session that still has the question, it only gets the updates.
+A coding agent that can only summarize its whole session cannot write this handoff.
+The chat shows which model is continuing your message and which turn it came from, even before the first word
+of the reply. New messages wait in the queue until the continuation finishes.
+**Stop** cancels a move, even during a summary. You can still adjust effort. A text question can follow a
+model change on the same account. If you pick another account or change models again with pictures waiting,
+the handoff stops. Check delivery in the chat before resending. When the first model finishes before the switch, only a held
+message starts the next turn automatically.
 
 **What you see.** While the turn runs on what it began on, everything that reads the running turn follows the turn,
 not the picker: the context ring, the meter, the coding agent named, the plan notice over the box, the Account

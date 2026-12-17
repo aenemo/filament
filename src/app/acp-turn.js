@@ -6504,7 +6504,7 @@ export function createAcpTurn(deps) {
             promptSaid.worked = false;
             const sent = bodyWithDismiss(b, dismissOk);
             const authored = follow || authoredParts(sent.messages?.at(-1)?.content, !!beganBy, personBlocks);
-            const p = orForced(bridge.run({ ...prompted, modelId, effort: effortSent, reserved, signal: AbortSignal.any([signal, step.signal]), tasksHeldMs, context: { ...(firstContext || laterContext), authored }, body: sent, ...(ownTurns ? { ownTurns } : {}) })).then(
+            const p = orForced(bridge.run({ ...prompted, modelId, effort: effortSent, reserved, signal: AbortSignal.any([signal, step.signal]), tasksHeldMs, context: { ...(firstContext || laterContext), authored, ...(firstContext && switching?.agentPrompt && { agentPrompt: switching.agentPrompt, personBlocks }) }, body: sent, ...(ownTurns ? { ownTurns } : {}) })).then(
               (r) => {
                 // Its one reply the agent's notice that its account's limit stops it, its prompt ended well with no call
                 // made (agy 1.5's "⚠ Individual quota reached. … Resets in 86h36m34s.", the owner's of 12-09): the

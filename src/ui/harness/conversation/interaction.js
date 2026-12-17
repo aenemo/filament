@@ -1427,7 +1427,7 @@ export function switchCard(message, ask, cb = {}) {
  * `taken` while the turn Filament starts there runs, and `ending` while the page reads how that turn ended; `ended` once
  * the turn's end said it owes the move. What the person sends meanwhile waits for that turn (app.js `movingBetween`).
  * @typedef {{ on: (RunsOnView & { name: string }) | null, takes?: string[] | null, pending: PendingSwitchView | null,
- *   move: { name: string, carry: string | null, sideModel?: string | null, loop?: boolean, phase: "moving" | "owed" | "free" | "taken" | "ending", ended?: boolean } | null }} SwitchState
+ *   switchFrom?: number | null, move: { name: string, carry: string | null, sideModel?: string | null, loop?: boolean, phase: "moving" | "owed" | "free" | "taken" | "ending", ended?: boolean } | null }} SwitchState
  */
 
 /**
@@ -1632,6 +1632,12 @@ export function switchNowCard(sw, cb = {}) {
   const kept = cb.kept || {};
   const p = sw.pending;
   const move = sw.move && sw.move.phase !== "taken" && sw.move.phase !== "ending" ? sw.move : null;
+  if (!move && !p && sw.switchFrom && (sw.on || sw.move?.phase === "taken")) {
+    const to = prettyModel(sw.on?.name || sw.move?.name);
+    return h("div", { class: "ix-switch-line", role: "status" },
+      h("span", { class: "ix-switch-line-tile", "aria-hidden": "true", html: ICONS.arrowRightLeft }),
+      h("span", {}, `${to} is continuing your message from turn ${sw.switchFrom} after the model switch.`));
+  }
   if (!move && !p) return null;
   if (!move && p && p.asks === false) return switchNowLine(sw, p);
   /** @type {SwitchWeightsView | null} */
@@ -1744,7 +1750,9 @@ export function switchNowCard(sw, cb = {}) {
     carryEl.classList.add("hidden");
     if (move) {
       title.textContent = `Moving to ${to}`;
-      msg.textContent = move.phase === "moving"
+      msg.textContent = sw.switchFrom && move.phase !== "moving"
+        ? `Filament is preparing your message from turn ${sw.switchFrom} and its attachments for ${to}. New messages wait for that reply.`
+        : move.phase === "moving"
         ? `This turn ends at this step, and Filament starts the next turn on ${to}${move.carry ? `, carrying ${carrySaid(move.carry, w, { sideModel: move.sideModel, loop: intoLoop })}` : ""}.`
         : `This turn ended where you moved the chat. Filament starts the next turn on ${to}${move.carry === "handoff" || move.carry === "side" ? " once its summary is written" : move.carry === "fold" && intoLoop ? " once its copy is folded" : ""}: what you send now waits for that turn.`;
     } else if (p && p.stays) {

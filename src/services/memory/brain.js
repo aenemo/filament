@@ -2867,6 +2867,7 @@ export class MemoryBrain {
         // Who began it where it is not the person (core/turn-by.js): none of theirs to quote.
         by: sit.by || null,
         personBlocks: sit.personBlocks ?? null,
+        switchFrom: sit.switchFrom ?? null,
         // This request runs the turn until its record closes (HarnessV3-FailurePoints finding 3).
         running: true,
         // It came alongside its window's turn, or as a second send of a request of it that runs now — as alignHistory

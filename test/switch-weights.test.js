@@ -18,6 +18,7 @@ import { toolSetFor } from "../src/app/agent/tools.js";
 import { movedLine, switchWords } from "../src/app/sessions/switch-question.js";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT, TEST_ENVIRONMENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { scriptNode } from "../src/adapters/agents/agent-process.js";
 
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 const reply = (/** @type {any[]} */ content) => ({ ok: true, status: 200, json: { content, usage: { input_tokens: 10, output_tokens: 5 } }, id: null });
@@ -86,8 +87,8 @@ const configure = (cfg, root, url, gate, gate2) => {
   cfg.upstreams = [
     { id: "m", name: "m", type: "anthropic", baseUrl: url, apiKey: "s", enabled: true, pricing: { "brain-model": { input: 1, output: 1, contextTokens: 200000 } } },
     { id: "n", name: "n", type: "anthropic", baseUrl: url, apiKey: "s", enabled: true, pricing: { "small-model": { input: 2, output: 2, contextTokens: 20000 } } },
-    { id: "ag", name: "ag", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_STEP_GATE: gate }, cwdDefault: root, permissions: "allow-all", hints: false }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
-    { id: "cl", name: "cl", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_STEP_GATE: gate2, FAKE_ACP_CLAUDE: "1" }, cwdDefault: root, permissions: "allow-all", hints: false }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
+    { id: "ag", name: "ag", type: "acp", acp: { command: scriptNode() || "node", args: [FAKE_ACP_AGENT], env: { FAKE_ACP_STEP_GATE: gate }, cwdDefault: root, permissions: "allow-all", hints: false }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
+    { id: "cl", name: "cl", type: "acp", acp: { command: scriptNode() || "node", args: [FAKE_ACP_AGENT], env: { FAKE_ACP_STEP_GATE: gate2, FAKE_ACP_CLAUDE: "1" }, cwdDefault: root, permissions: "allow-all", hints: false }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
   ];
   cfg.routes = [
     { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },
@@ -199,7 +200,8 @@ describe("through the app: what a switch made while the turn runs weighs", () =>
       account: false, sameModel: false, resumes: false, compacted: false, suggested: "fold", session: "words", window: 1_000_000, usable: 850_000, own: null,
     });
     assert.equal(fold?.instant, true, "folded, a line a call: within the instant line (B1)");
-    assert.deepEqual([handoff?.way, handoff?.by, handoff?.cache?.state], ["summary", "brain-model", "warm"], "the model the turn runs on writes it first, from its warm cache");
+    assert.equal(handoff, null, "the only turn is still answering the person, so there is no earlier turn to summarize");
+    assert.equal(side, null, "the side model cannot summarize this question either");
     assert.deepEqual([g.window, g.usable], [1_000_000, 850_000]);
     // Each form weighed with the running turn in it: whole, it is the three files; folded, a line a call.
     const f = g.forms;

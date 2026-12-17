@@ -13,12 +13,22 @@ import { shortHash } from "../../core/hash.js";
 import { lazyOver } from "../../core/lazy.js";
 import { estimateTokens } from "../../core/tokens.js";
 import { callsMade } from "../../core/messages.js";
+import { TURN_BY, byOfTurn } from "../../core/turn-by.js";
 import { kindOfName, pathsWritten } from "../../core/tool-vocab.js";
 import { SHAPE_RANK } from "../../services/session-settings.js";
 import { refusedAfterWork, refusedOn } from "../../core/turn-facts.js";
 import { sharedCut, sharedSpan } from "../../core/relay-words.js";
 
 export { VIEW_VERSION };
+
+/** Older turn records count the reports ahead of the person's words in deliveries. @param {any} t */
+export function personBlocksOf(t) {
+  if (t.meta?.personBlocks) return t.meta.personBlocks;
+  const start = Number(t.meta?.deliveries);
+  if (TURN_BY[byOfTurn(t)].person && start > 0 && Array.isArray(t.user?.content)) return { start, end: t.user.content.length };
+  return null;
+}
+
 /** The shapes a turn renders at. `rounds` only an older fold's mark gives (its `cutAfter`): no form plans it. */
 export const SHAPES = Object.freeze(["raw", "rounds", "fold"]);
 /** Only these tools' results are cleared by the loop's overflow recovery. */
@@ -205,12 +215,12 @@ function beforeRetry(t) {
  * taken into it, its work, its summary — are refused again, and every message after with them. One that did work
  * stands as Filament's line on what it wrote (`refusedLine`, `meta.refused`), so the agent neither repeats nor
  * contradicts it; one that did none drops out. Pure.
- * @param {TurnBody[]} bodies @param {number} bootAt
+ * @param {TurnBody[]} bodies @param {number} bootAt @param {number | null} [continuing]
  * @returns {TurnBody[]}
  */
-export function modelTurnsOf(bodies, bootAt) {
+export function modelTurnsOf(bodies, bootAt, continuing = null) {
   // Each copy leaves what its turn has not opened unopened (`lazyOver`): a turn's messages are opened where they are read.
-  return bodies.flatMap((t) =>
+  const turns = bodies.flatMap((t) =>
     t.meta?.command || t.meta?.rewound
       ? []
       : refusedTurn(t)
@@ -225,6 +235,19 @@ export function modelTurnsOf(bodies, bootAt) {
           ? [lazyOver(t, { final: { role: "assistant", content: CUT_OFF_LINE }, meta: { ...t.meta, cutOff: true } })]
         : t.meta?.retyped?.length ? [beforeRetry(t)] : [],
   );
+  if (!continuing && !turns.some((t) => t.meta?.switchFrom)) return turns;
+
+  // Keep earlier work in place. The following turn carries the actual question.
+  const moved = new Set(turns.filter((t) => t.meta?.by === "switch" && !t.meta.refused && t.meta.switchFrom).map((t) => t.meta.switchFrom));
+  if (continuing) moved.add(continuing);
+  return turns.map((t) => {
+    if (!moved.has(t.n) || (!t.meta?.moved && t.n !== continuing) || t.meta?.refused) return t;
+    const note = { type: "text", text: "[Filament: work before a model switch. The original question follows this work.]" };
+    const blocks = t.user?.content;
+    const part = personBlocksOf(t);
+    const content = Array.isArray(blocks) && part ? [...blocks.slice(0, part.start), note, ...blocks.slice(part.end)] : [note];
+    return lazyOver(t, { user: { role: "user", content }, summary: null, meta: { ...t.meta, ...(t.n === continuing && { switchPending: true }), personBlocks: { start: 0, end: 0 } } });
+  });
 }
 
 /** A result's pointer: the first eight hex digits of its text's hash — what `filament_recall({ result })` takes. @param {string} text */

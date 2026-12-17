@@ -549,7 +549,23 @@ describe("what the page keeps of a chat's switch", () => {
     };
     return { app, chat, seen, scope };
   };
-  // (fails before: yes — the outgoing agent's normal queue label outlived a change of destination)
+  test("the new turn says which question it continues from its first event and on reload", async () => {
+    const live = { on: { name: "cc/claude-sonnet-5-5" }, switchFrom: 48, pending: null, moving: null };
+    const { app, chat } = page({ api: async () => ({ switch: live }) });
+    const c = chat("c1");
+    app.switchHeard(c, MOVE);
+    app.switchHeard(c, { ...MOVES, moves: { ...MOVES.moves, switchFrom: 48 } });
+    assert.match(app.switchNowOf(c).textContent, /message from turn 48/i);
+    app.moveHolder(c, null);
+    app.moveHolder(c, { window: "harness" });
+    assert.match(app.switchNowOf(c).textContent, /Claude Sonnet 5.5.*continuing.*turn 48/i);
+    const reloaded = chat("c2");
+    await app.readSwitch(reloaded);
+    assert.match(app.switchNowOf(reloaded).textContent, /Claude Sonnet 5.5.*continuing.*turn 48/i);
+    app.switchHeard(reloaded, { ended: true });
+    assert.equal(app.switchNowOf(reloaded), null);
+  });
+
   test("a switched note follows its destination until confirmed, including on replay", () => {
     const start = { type: "run-start", kind: "coding-agent", meta: { agent: "Old", steer: "queued", holds: true } };
     const typed = { type: "steer", id: "s1", kind: "note", text: "first", from: "harness" };

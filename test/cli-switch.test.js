@@ -59,7 +59,7 @@ describe("filament set while a chat's turn runs", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "ag", name: "ag", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], cwdDefault: root, permissions: "allow-all", hints: false }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
+          { id: "ag", name: "ag", type: "acp", acp: { command: process.versions.electron ? "node" : process.execPath, args: [FAKE_ACP_AGENT], cwdDefault: root, permissions: "allow-all", hints: false }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },
@@ -213,6 +213,7 @@ describe("filament set while a chat's turn runs", () => {
     await heldTurn(id, async () => {
       const said = await run(["set", "model.name", "ag/fake-big", "--chat", id, "--now", "--carry", "plain"]);
       assert.equal(said.code, EXIT.ok, said.text);
+      assert.match(said.out.join("\n"), /unanswered message and pictures/);
       assert.match(said.out.join("\n"), /\nThe running turn ends at its next step, and Filament starts the next turn on ag\/fake-big, carrying plain\.$/);
       const p = (await switchOf(id))?.pending;
       assert.deepEqual([p?.kind, p?.follows, p?.carry], ["engine", true, "plain"]);
