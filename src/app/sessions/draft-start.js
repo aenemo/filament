@@ -196,9 +196,11 @@ export function startAnatomy({ cfg, eff, cwd, projectId, text = "", memory = nul
   }
 
   // A coding agent's: the chat's files its own program does not read, and the session's text, in its standing context
-  // (acp-turn.js); those it reads itself are named. Another machine's agents' chat never starts here.
+  // (acp-turn.js); those it reads itself are named. Another machine's agents' chat never starts here. With the files off
+  // (`instructions.load`), Filament tells none, and those it still reads are the ones its program has no way to skip.
   const agentUp = agent ? upstreamOf(cfg, engine.model) : null;
-  const agentInstr = agent && cwd ? instructionsBlock(eff, cwd, { own: ownReads(agentOwnInstructions(agentUp, agentEnv(agentLaunchEnv(agentUp), agentUp?.acp?.envRemove).env)) }) : null;
+  const filesOff = eff?.instructions?.load === false;
+  const agentInstr = agent && cwd ? instructionsBlock(eff, cwd, { own: ownReads(agentOwnInstructions(agentUp, agentEnv(agentLaunchEnv(agentUp), agentUp?.acp?.envRemove).env), { off: filesOff }) }) : null;
   const shownInstr = sys?.instr || agentInstr;
   // A coding agent's prompt is its own program's: what Filament adds to it is the loop's working rules, in the main
   // agent's words, and what its own program leaves out — care with actions, the environment as captured (catalogues.js
@@ -231,10 +233,10 @@ export function startAnatomy({ cfg, eff, cwd, projectId, text = "", memory = nul
     loopFixed: sys ? systemTokens + toolTokens : 0,
     // What the prompt's Environment tells the agent, in the board's few words (null when the loop sends none).
     environment: sys?.environment ? environmentSummary(environment) : null,
-    // `theirs`: a coding agent's, the files its own program reads.
+    // `theirs`: a coding agent's, the files its own program reads; `off`: the chat's instruction files are off.
     instructions: shownInstr
-      ? { files: shownInstr.files.map((f) => ({ file: f.file, chars: f.chars, truncated: !!f.truncated, ...(f.from ? { from: f.from } : {}) })), missing: shownInstr.missing, sessionChars: shownInstr.sessionChars || 0, ...(agentInstr ? { theirs: agentInstr.theirs } : {}) }
-      : { files: [], missing: [], sessionChars: 0 },
+      ? { files: shownInstr.files.map((f) => ({ file: f.file, chars: f.chars, truncated: !!f.truncated, ...(f.from ? { from: f.from } : {}) })), missing: shownInstr.missing, sessionChars: shownInstr.sessionChars || 0, ...(agentInstr ? { theirs: agentInstr.theirs } : {}), off: filesOff }
+      : { files: [], missing: [], sessionChars: 0, off: filesOff },
     // The skills on here: the loop's prompt lists them, a coding agent's skill tool offers them; plain chat takes none,
     // and its card still names those on here, greyed, so none reads as none on.
     skills: {

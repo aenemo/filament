@@ -5245,7 +5245,9 @@ The cards, each with its value at its head's end ("9 tools", "On · 3 memories",
   coding agent's way in its chat), **The line**, **Summaries written by**, and **Ask before making room**.
 - **Instructions**: the instruction files found in the folder and the defaults that were not found. **Also tell it…**
   adds text for this task to the end of the agent's own prompt, ahead of memory's briefing. For a coding agent the card names the files its own program
-  reads itself ("Claude Code reads it itself") beside those Filament gives it.
+  reads itself ("Claude Code reads it itself") beside those Filament gives it. **Read instruction files**, on by
+  default, turned off starts the chat without any of them; an agent with no way to start without its own still reads
+  them, and the card says which.
 
 The **↺** at the end of Starts from drops everything held for this task. There is no settings form to fill in before you start: the cards hold what matters for a first message,
 and anything else can be set after it (`/set`, or the session's widgets).
@@ -9698,7 +9700,14 @@ own. A change reaches every chat that has not chosen its own from its next reque
   first reads, edits or writes one, as Claude Code reads its rules — so every agent and Filament's own read the same
   set. A chat keeps its instruction files as its prompt was written with them until its next compaction: one edited
   meanwhile is told on your next message, once, and so is a rule put in a folder since, so what the provider caches
-  holds. A coding agent is given the files its own program does not read — Claude Code reads
+  holds. **Read instruction files** (`instructions.load`, on by default; here, on the new chat's Instructions card and
+  on the chat's overview) turned off, the chat works without them: Filament tells none, Claude Code starts reading
+  none of its CLAUDE.md files (its account folder's too), and Codex none of the project's AGENTS.md (it still reads
+  its account folder's, which no switch of Codex's keeps out); Antigravity and GLM have no way to start without
+  theirs, and still read them. Moved in a running chat it holds from the chat's next compaction, as an edited file
+  does: nothing is written again for it, and nothing it turned off comes back after that compaction — Claude Code's
+  session is opened again once its compaction is done, and Codex's thread at once, which changes nothing it sends
+  until it compacts. A coding agent is given the files its own program does not read — Claude Code reads
   CLAUDE.md, CLAUDE.local.md, .claude/rules, the CLAUDE.md and CLAUDE.local.md of each folder above, its account
   folder's CLAUDE.md and what they import with `@path` from inside the folder it works in; Codex AGENTS.md, in its
   folder, each folder above and its account folder; Cursor CLAUDE.md, CLAUDE.local.md and AGENTS.md, and Antigravity

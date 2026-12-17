@@ -60,7 +60,7 @@ import { cardSkillsText, libraryFinder, readCardSkills } from "./agent/card-skil
 import { browserOffered } from "./agent/browser-tool.js";
 import { spaceProjectOf } from "./agent/space.js";
 import { SKILL_TOOL_NAME, agentSkillFolders, loadSkills, skillsForAgent } from "./agent/skills.js";
-import { folderInstructions, instructionsBlock, ownPin, ownReads } from "./agent/instructions.js";
+import { folderInstructions, instructionFiles, instructionsBlock, instructionsOn, ownPin, ownReads } from "./agent/instructions.js";
 import { agentFollowsInTurn, agentKey, agentLaunchEnv, memoryChannelFor, agentOwnArtifacts, agentOwnAsk, agentOwnContext, agentOwnEditTrims, agentOwnInstructions, agentOwnWakes, agentServedAsk, ownArtifactIn } from "../core/catalogues.js";
 import { coderEnvironmentText, createEnvironmentKeeper } from "./agent/environment.js";
 import { dateToSay } from "../core/date-words.js";
@@ -74,7 +74,7 @@ import { followedBody, joinTurns, ownTurnsOf } from "./agent-followon.js";
 import { followOwnCompaction, ownCounted } from "./sessions/agent-copy.js";
 import { switchedInTurnLine } from "./sessions/switch-question.js";
 import { summarizeExchanges, ASSUMED_WINDOW, FORK_SUMMARY_INSTRUCTION } from "./sessions/compactor.js";
-import { sideLineMostNow, sideLineOf, summaryLead, summaryOfReply } from "./sessions/compaction.js";
+import { sideLineMostNow, sideLineOf, standingHead, summaryLead, summaryOfReply } from "./sessions/compaction.js";
 import { LINE_HEADER, lineOf } from "../adapters/agents/compactions.js";
 import { claudeCompactWindow, relayHere } from "../adapters/agents/acp/toolset.js";
 import { determineCwd } from "../adapters/agents/acp/bridge.js";
@@ -816,8 +816,14 @@ export function createAcpTurn(deps) {
     // The chat's instruction files (k5): the ones its agent's own program does not read, from the folder it works in. Another
     // machine's agents' chat is told none of the person's own by Filament, as on the loop's fenced path (what an agent's
     // own program reads of them there: instructions.js `ownReads`).
-    const agentReads = ownReads(agentOwnInstructions(upstream, launchEnv), { fenced });
-    const instrDoc = mem?.sit?.composed && !ownCall && workCwd && mem?.sit?.settings ? (fenced ? { ...mem.sit.settings, instructions: { ...mem.sit.settings.instructions, userFiles: [] } } : mem.sit.settings) : null;
+    // Whether the chat reads them at all (`instructions.load`), as what it stands on was opened with it: moved mid-chat,
+    // from its next compaction (`instructionsOn`). Off, its agent's session opens reading none where its program can
+    // (`instructionsOff` below, the catalogue's `off`), and Filament tells it none.
+    const settingsNow = mem?.sit?.composed && !ownCall && workCwd ? mem?.sit?.settings || null : null;
+    const instrChain = settingsNow && !host && memChain && memory.archive?.mergeMeta && memory.archive?.getCompactions ? memChain : null;
+    const loadOn = instructionsOn(settingsNow, instrChain ? { archive: memory.archive, chain: instrChain, head: standingHead(memory.archive, instrChain) } : null);
+    const agentReads = ownReads(agentOwnInstructions(upstream, launchEnv), { fenced, off: !!settingsNow && !loadOn });
+    const instrDoc = settingsNow ? { ...settingsNow, instructions: { ...settingsNow.instructions, load: loadOn, ...(fenced ? { userFiles: [] } : {}) } } : null;
     const agentInstructions = instrDoc ? instructionsBlock(instrDoc, workCwd, { own: agentReads }) : null;
     // What its own program read is pinned with its session (k5b, context.js `ownRead`): the blocks are written here
     // against what it would read now, and again by its bridge against what it read, where that differs.
@@ -831,10 +837,7 @@ export function createAcpTurn(deps) {
           }
         : null;
     // A subfolder's instruction files (MT-08): the chat's names, less those its own program reads there itself.
-    const folderNames =
-      mem?.sit?.composed && !ownCall && workCwd && Array.isArray(mem?.sit?.settings?.instructions?.files)
-        ? mem.sit.settings.instructions.files.map(String).filter((/** @type {string} */ n) => !(agentReads?.below || []).includes(n))
-        : [];
+    const folderNames = instrDoc ? instructionFiles(instrDoc).files.filter((n) => !(agentReads?.below || []).includes(n)) : [];
     // What the agent's own program tells its model of the session, as the catalogue says the probe saw it (SS-14, SS-16):
     // Filament gives a harness chat's agent the rest, as it gives the working rules — the loop's care with actions, and
     // the environment captured as the chat began, kept on its chain so its bytes hold across turns and restarts.
@@ -1968,6 +1971,11 @@ export function createAcpTurn(deps) {
       // `theirsOff`), and Claude Code with none of the person's settings nor its own tools that reach past the folder
       // (acp/toolset.js).
       ...(fenced ? { agentsChat: true } : {}),
+      // The chat's instruction files off (`loadOn` above): its session opens reading none of its own where its program can
+      // (Claude Code's variable, acp/toolset.js). An agent that takes them in only as it starts or compacts its thread
+      // (Codex's project docs, codex/bridge.js) follows the switch as it stands now: its next compaction goes without them.
+      ...(instrDoc && !loadOn ? { instructionsOff: true } : {}),
+      ...(instrDoc && settingsNow?.instructions?.load === false ? { instructionsOffNext: true } : {}),
       // Filament's co-author line on (Settings › Agent loop, the owner's of 11-10): Claude Code's attribution carries it
       // (acp/toolset.js), and the standing context asks it of every agent (`commitTrailer` above).
       ...(commitTrailer ? { trailer: true } : {}),
@@ -3625,7 +3633,7 @@ export function createAcpTurn(deps) {
       // A rule that names the files it holds for comes as the call reaches one (n5): but those its own program reads in
       // the folder it works in (Claude Code's `.claude/rules`), the person's own with them but in another machine's
       // agents' chat (`instrDoc`).
-      const r = folderInstructions(workCwd, folderNames, [...new Set(paths)].map((path) => ({ path, how })), told, { theirs: agentReads?.files || [], userFiles: instrDoc?.instructions?.userFiles });
+      const r = folderInstructions(workCwd, folderNames, [...new Set(paths)].map((path) => ({ path, how })), told, { theirs: agentReads?.files || [], userFiles: instructionFiles(instrDoc).userFiles });
       if (!r.text) return null;
       return { ...r, unmark: () => marked.forEach((h) => heads.delete(h)) };
     };

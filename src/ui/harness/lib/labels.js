@@ -2555,6 +2555,7 @@ export function settingChangeWords(path, to, from) {
     case "instructions.session": return reset || !to ? "What every chat is also told: nothing" : "What every chat is also told: changed";
     case "instructions.userFiles": return reset || !Array.isArray(to) || !to.length ? "Your files read in every chat: none" : `Your files read in every chat: ${to.join(", ")}`;
     case "instructions.files": return reset ? "Project instruction files: the default" : `Project instruction files: ${countWords(to, "file")}`;
+    case "instructions.load": return reset ? "Instruction files: the default" : to ? "Reads instruction files" : "Reads no instruction files";
     case "skills.on": {
       // Library › Skills' switches and the Start board's (HarnessV4_Skills_Plan S1-6): the skills a place turns on, and off.
       const list = Array.isArray(to) ? to : [];

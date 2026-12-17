@@ -341,11 +341,12 @@ export function rulesWidget(ctx) {
     id: "rules",
     label: "Instructions and rules",
     icon: "scrollText",
-    state: () => (String(flat(ctx, "instructions.session") || "").trim() ? "also tells it" : "nothing extra"),
+    state: () => (flat(ctx, "instructions.load") === false ? "files off" : String(flat(ctx, "instructions.session") || "").trim() ? "also tells it" : "nothing extra"),
     sheet: () => ctx.openSetup?.("rules"),
     tile: (mk) => {
       const c = coderName(ctx);
       const extra = String(flat(ctx, "instructions.session") || "").trim();
+      const filesOn = flat(ctx, "instructions.load") !== false;
       const files = flat(ctx, "instructions.files");
       const fileWords = files === false ? "none" : Array.isArray(files) && files.length ? files.join(" · ") : "the project's own (CLAUDE.md, AGENTS.md)";
       const hooks = Array.isArray(flat(ctx, "hooks")) && flat(ctx, "hooks").length ? `${flat(ctx, "hooks").length} hooks` : "none";
@@ -355,7 +356,11 @@ export function rulesWidget(ctx) {
       return [
         // A coding agent is told both too: the files its own program does not read, and the words (acp-turn.js).
         setRow(mk, ctx, { label: "Also tell it", paths: ["instructions.session"], value: extra ? `“${extra.length > 40 ? `${extra.slice(0, 39)}…` : extra}”` : "nothing yet" }),
-        setRow(mk, ctx, { label: "Project files it reads", paths: ["instructions.files"], value: fileWords }),
+        // Moved in a running chat, it holds from the chat's next compaction (agent/instructions.js `instructionsOn`): its
+        // prompt is not written again for it, and nothing it turned off comes back after that compaction.
+        setRow(mk, ctx, { label: "Read instruction files", paths: ["instructions.load"], on: filesOn, flip: (on) => ctx.write({ patch: { instructions: { load: on } } }) }),
+        filesOn ? null : greyed(mk, "Off: from the chat's next compaction it works without them, and they are not put back."),
+        setRow(mk, ctx, { label: "Project files it reads", paths: ["instructions.files"], value: filesOn ? fileWords : "none: switched off", dim: !filesOn }),
         // Every agent takes the chat's skills: a coding agent through Filament's skill tool (HarnessV4_Skills_Plan S1-1);
         // which are on is Library › Skills' to say, for all chats, a project or this chat.
         setRow(mk, ctx, { label: "Skills", paths: ["skills.on"], value: skills ? `${skills} on` : "none on" }),

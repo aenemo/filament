@@ -11,7 +11,7 @@ import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { argSummary } from "../src/app/agent/tools.js";
 import { cardOf } from "../src/core/tool-vocab.js";
-import { instructionsBlock, instructionsChanged, folderInstructions, folderNoteHead, importsOf, ownPin, ownReads, ruleOf, yourFilesCheck, INSTRUCTIONS_FILE_CAP } from "../src/app/agent/instructions.js";
+import { instructionFiles, instructionsBlock, instructionsChanged, instructionsOn, folderInstructions, folderNoteHead, importsOf, ownPin, ownReads, ruleOf, yourFilesCheck, INSTRUCTIONS_FILE_CAP } from "../src/app/agent/instructions.js";
 import { instructionsOver } from "../src/adapters/tools/patch-hands.js";
 import { agentOwnInstructions } from "../src/core/catalogues.js";
 import { agentContext, instructionsBlocks } from "../src/app/agent-context.js";
@@ -158,6 +158,57 @@ describe("instruction files from your own folder, the folders above and the fold
     const set = new Set();
     return { set, has: (/** @type {string} */ h) => set.has(h), add: (/** @type {string} */ h) => void set.add(h) };
   };
+
+  // (fails before: yes — the owner's of 12-17: no switch, so the files were read whatever the chat said, and a coding agent
+  // was opened reading its own: a project's 35K-token CLAUDE.md rode every request, and came back after each compaction)
+  test("the instruction files switched off: none read nor looked for, the session's words still told; each coding agent read as reading only what its program cannot skip", () => {
+    const base = mkdtempSync(join(tmpdir(), "filament-instr-off-"));
+    const home = join(base, "home");
+    const root = join(base, "repo");
+    mkdirSync(home);
+    mkdirSync(join(root, ".git"), { recursive: true });
+    writeFileSync(join(root, "AGENTS.md"), "Use tabs.\n");
+    writeFileSync(join(root, "CLAUDE.md"), "Use spaces.\n");
+    writeFileSync(join(home, "mine.md"), "Mine.\n");
+    mkdirSync(join(home, ".codex"));
+    writeFileSync(join(home, ".codex", "AGENTS.md"), "Codex's own.\n");
+    const doc = { instructions: { load: false, files: ["AGENTS.md", "CLAUDE.md", "GONE.md"], userFiles: [join(home, "mine.md")], session: "Be brief." } };
+    assert.deepEqual(instructionFiles(doc), { files: [], userFiles: [] });
+    assert.deepEqual(instructionFiles({ instructions: { files: ["AGENTS.md"], userFiles: ["~/mine.md"] } }), { files: ["AGENTS.md"], userFiles: ["~/mine.md"] }, "on unless switched off");
+    const b = instructionsBlock(doc, root, { home });
+    assert.deepEqual([b.files, b.missing, b.yoursMissing, Object.keys(b.read)], [[], [], [], []]);
+    assert.equal(b.text, "# Session instructions\nBe brief.");
+    assert.deepEqual(folderInstructions(root, instructionFiles(doc).files, [{ path: "src/a.js", how: "read" }], heads(), { userFiles: instructionFiles(doc).userFiles }).told, []);
+    // Claude Code opens reading none of its files (CLAUDE_CODE_DISABLE_CLAUDE_MDS), Codex its account folder's alone
+    // (project_doc_max_bytes 0), and Antigravity, which has no way, all of its own still: named, never told.
+    const claude = ownReads(agentOwnInstructions({ acp: { command: "claude-agent-acp" } }), { home, off: true });
+    assert.deepEqual(claude, { files: [], up: [], below: [], home: [], imports: false, again: ["load", "compact"] });
+    const codex = ownReads(agentOwnInstructions({ type: "codex", acp: { command: "codex" } }), { home, off: true });
+    assert.deepEqual([codex?.files, codex?.up, codex?.home], [[], [], [join(home, ".codex", "AGENTS.md")]]);
+    const agy = ownReads(agentOwnInstructions({ type: "acp", acp: { command: "agy" } }), { home, off: true });
+    assert.deepEqual(agy?.files, ["AGENTS.md", "GEMINI.md"]);
+    const agyBlock = instructionsBlock(doc, root, { home, own: agy });
+    assert.deepEqual([agyBlock.files, agyBlock.theirs], [[], ["AGENTS.md"]]);
+    assert.deepEqual(instructionsBlock(doc, root, { home, own: claude }).theirs, []);
+    assert.deepEqual(instructionsBlock(doc, root, { home, own: codex }).theirs, ["~/.codex/AGENTS.md"], "what Codex still reads, named");
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  // (fails before: yes — the owner's of 12-17: the switch moved in a running chat would write its prompt again, its whole
+  // history with it; it holds as the prompt was written until the chat's next compaction, as an edited file does)
+  test("the switch as a chat's prompt was written with it: kept by the compaction it stands on, so a move holds from the next one", () => {
+    /** @type {Record<string, any>} */
+    const meta = {};
+    const archive = { metaOf: () => ({ ...meta }), mergeMeta: (/** @type {string} */ _c, /** @type {object} */ patch) => Object.assign(meta, patch) };
+    const on = { instructions: {} };
+    const off = { instructions: { load: false } };
+    assert.equal(instructionsOn(on, { archive, chain: "c", head: 0 }), true, "a new chat: as the switch stands");
+    assert.equal(instructionsOn(off, { archive, chain: "c", head: 0 }), true, "moved mid-chat: as its prompt was written");
+    assert.equal(instructionsOn(off, { archive, chain: "c", head: 7 }), false, "from the chat's next compaction");
+    assert.equal(instructionsOn(on, { archive, chain: "c", head: 7 }), false, "and held again until the one after");
+    assert.equal(instructionsOn(on, { archive, chain: "c", head: 9 }), true);
+    assert.equal(instructionsOn(off, null), false, "a turn with no chat of its own: as the switch stands");
+  });
 
   // (fails before: yes — only the chat's own folder was read: your own files were never read, a folder above the chat's
   // in its repository told nothing, and a CLAUDE.md that holds what the AGENTS.md beside it holds was told twice)
@@ -853,6 +904,63 @@ describe("instructions and skills through the loop", () => {
     assert.ok(rec.changes.some((c) => /instruction files not found/.test(c)), "the default file list is looked for and said to be missing");
     // The running app may still hold the chat's folder a moment (EPERM under the full suite's load): removed once it lets go.
     await removeDirs(dir);
+  });
+
+  // (fails before: yes — the owner's of 12-17: no switch; AGENTS.md rode every prompt, and came back after each compaction)
+  test("the instruction files switched off: a new chat's prompt holds none; moved mid-chat, the prompt holds byte for byte until the chat's next compaction, and goes without them from it", async () => {
+    /** @type {string[]} */
+    const systems = [];
+    brain = (call) => {
+      if ((call.body.tools || []).length) systems.push(Array.isArray(call.body.system) ? call.body.system.map((b) => b.text).join("") : String(call.body.system || ""));
+      return reply([{ type: "text", text: "ok" }]);
+    };
+    up.reset();
+    const at = (/** @type {string} */ id) => `/api/sessions/${encodeURIComponent(id)}`;
+    const send = async (/** @type {string} */ id, /** @type {string} */ content) => {
+      const r = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content, stream: false } });
+      assert.equal(r.status, 200, await r.clone().text());
+      await r.json();
+      return shim.record(String(r.headers.get("x-filament-request-id")));
+    };
+    const off = (await (await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings: { instructions: { load: false }, skills: { on: [OFF_INDEX] } } } })).json()).id;
+    const offRec = await send(off, "hello");
+    assert.ok(!systems.at(-1)?.includes("Always answer with a haiku") && !systems.at(-1)?.includes("# Project instructions"), systems.at(-1));
+    assert.ok(!offRec.changes.some((/** @type {string} */ c) => /instruction files not found/.test(c)), "none looked for");
+    // Nor a folder's below, as the agent works there.
+    mkdirSync(join(root, "offsub"), { recursive: true });
+    writeFileSync(join(root, "offsub", "AGENTS.md"), "PROBE-SUB rules\n");
+    writeFileSync(join(root, "offsub", "x.js"), "export const x = 1;\n");
+    /** @type {string[]} */
+    const results = [];
+    brain = (call) => {
+      const got = (call.body.messages || []).at(-1)?.content;
+      if (Array.isArray(got) && got.some((/** @type {any} */ c) => c.type === "tool_result")) {
+        results.push(JSON.stringify(got));
+        return reply([{ type: "text", text: "read" }]);
+      }
+      return (call.body.tools || []).length ? reply([toolUse("r1", "read", { path: join(root, "offsub", "x.js") })], "tool_use") : reply([{ type: "text", text: "A title" }]);
+    };
+    await send(off, "read offsub/x.js");
+    assert.ok(results.length && !results.join("").includes("PROBE-SUB"), results.join("\n"));
+    brain = (call) => {
+      if ((call.body.tools || []).length) systems.push(Array.isArray(call.body.system) ? call.body.system.map((b) => b.text).join("") : String(call.body.system || ""));
+      return reply([{ type: "text", text: "ok" }]);
+    };
+
+    const id = (await (await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings: { skills: { on: [OFF_INDEX] } } } })).json()).id;
+    await send(id, "one");
+    const written = String(systems.at(-1));
+    assert.ok(written.includes("Always answer with a haiku"), written);
+    const set = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { instructions: { load: false } } } });
+    assert.equal(set.status, 200, await set.clone().text());
+    await send(id, "two");
+    assert.equal(systems.at(-1), written, "moved mid-chat: the prompt as it was written");
+    // The chat's next compaction: its row, as a summary writes it.
+    /** @type {any} */ (shim.app.memory).archive.addCompaction(id, { fromTurn: 1, toTurn: 2, summaryText: "Said hello twice.", kind: "manual", method: "summary" });
+    await send(id, "three");
+    assert.ok(!systems.at(-1)?.includes("Always answer with a haiku"), "after the chat's next compaction, none comes back");
+    await send(id, "four");
+    assert.ok(!systems.at(-1)?.includes("Always answer with a haiku"));
   });
 
   // (fails before: yes — the agent that read src/ui/app.js was told nothing of src/ui/AGENTS.md)

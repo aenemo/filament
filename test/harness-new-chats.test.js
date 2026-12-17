@@ -328,7 +328,8 @@ describe("Settings › Instructions", () => {
     // (fails before: skills were a master switch and a list of folders here; HarnessV4_Skills_Plan S1-6 moved them to
     // Library › Skills, which this row links to)
     // (the owner's of 11-09: Weigh your messages aside moved to Settings › Experimental, harness-filament-pages)
-    assert.deepEqual(labels(body), ["What every chat is also told", "Your files, read in every chat", "Project instruction files", "Your skills", "Hooks", "Read web pages", "Search the web", "Drive a browser"]);
+    // (the owner's of 12-17: a switch to start chats without their instruction files, on by default)
+    assert.deepEqual(labels(body), ["What every chat is also told", "Read instruction files", "Your files, read in every chat", "Project instruction files", "Your skills", "Hooks", "Read web pages", "Search the web", "Drive a browser"]);
     assert.deepEqual(all(body, "inst-skills").map((a) => [textOf(a), a.attrs.href]), [["Library › Skills", "#/library/skills"]]);
     const hooks = field(body, "Hooks, one a line");
     hooks.value = "post-tool(edit) npm run lint\nwhenever npm test";
@@ -355,13 +356,17 @@ describe("Settings › Instructions", () => {
     await flush();
     assert.deepEqual(srv.writes().at(-1)?.[2], { patch: { plugins: { browser: true } } });
     assert.match(toasts.at(-1)?.[0] || "", /^Your default changed: Drives a browser — every chat that has not chosen its own/);
+    find(body, (n) => n.attrs?.["aria-label"] === "Read instruction files")[0].dispatch("click");
+    await flush();
+    assert.deepEqual(srv.writes().at(-1)?.[2], { patch: { instructions: { load: false } } });
+    assert.match(toasts.at(-1)?.[0] || "", /^Your default changed: Reads no instruction files — every chat that has not chosen its own/);
     const files = field(body, "Project instruction files");
     files.value = "";
     files.onblur();
     await flush();
     assert.deepEqual(srv.own.all["instructions.files"], [], "emptied: none read, of your own");
     const p = await mount(renderInstructions, server(), { project: true });
-    assert.deepEqual(labels(p.body), ["Told and given in every chat", "Project instruction files", "Your skills", "Hooks"]);
+    assert.deepEqual(labels(p.body), ["Told and given in every chat", "Read instruction files", "Project instruction files", "Your skills", "Hooks"]);
     assert.ok(textOf(p.body).includes("Told and given in every chat|A project holds no words of its own for every chat, nor the web tools: its chats take what All chats sets."), textOf(p.body));
   });
 

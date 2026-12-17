@@ -208,6 +208,9 @@ import { MEMORY_CHANNELS } from "./memory-channels-probed.js";
  * @property {OwnAgain[]} [again]  when it reads them again besides as a new session opens, where its program shows it:
  *   what Filament pins of them is taken again then (adapters/agents/context.js `ownRead`). With none, the pin stands
  *   until a new session: a change it read already is told again at worst, never one it missed left untold
+ * @property {"none" | "home"} [off]  what its session still reads where the chat's instruction files are off
+ *   (`instructions.load`), as Filament opens it without them: none, or its account folder's files alone. With none
+ *   here its program has no way to start without them, and it reads them all still
  */
 /**
  * A moment an agent's own program reads its instruction files again: `load`, as it opens a session it held before (in
@@ -505,7 +508,9 @@ export const KNOWN_AGENTS = [
     // files any of them imports. It reads them once a process, and again after it compacts: its program keeps what it read
     // in a cache of the process's own, which its compaction and a cleared session empty (Claude Code 2.x as the Agent SDK
     // ships it), and its adapter opens each session it opens again in a process of its own.
-    ownInstructions: { files: ["CLAUDE.md", "CLAUDE.local.md", ".claude/rules"], up: ["CLAUDE.md", "CLAUDE.local.md"], below: ["CLAUDE.md"], home: { folder: "~/.claude", files: ["CLAUDE.md"] }, imports: true, again: ["load", "compact"] },
+    // Off (`off`), it reads none of them, its account folder's with them: a session opened with CLAUDE_CODE_DISABLE_CLAUDE_MDS
+    // (probed 12-17 on the claude.exe of claude-agent-sdk 0.3.300: its requests carry none of them).
+    ownInstructions: { files: ["CLAUDE.md", "CLAUDE.local.md", ".claude/rules"], up: ["CLAUDE.md", "CLAUDE.local.md"], below: ["CLAUDE.md"], home: { folder: "~/.claude", files: ["CLAUDE.md"] }, imports: true, again: ["load", "compact"], off: "none" },
     // Probed on 0.93.0: its AskUserQuestion, which its adapter sends as an elicitation form, Filament's ask on the page.
     ownAsk: "AskUserQuestion",
     // Probed on 0.93.0: care with actions, the environment whole, and the day once it changed.
@@ -550,7 +555,9 @@ export const KNOWN_AGENTS = [
     signInFolders: { folders: ["~/.codex"] },
     // Probed on 0.163.0: AGENTS.md alone; as Codex's documentation says, the AGENTS.md of each folder from its
     // repository's top down, and its account folder's.
-    ownInstructions: { files: ["AGENTS.md"], up: ["AGENTS.md"], home: { folder: "~/.codex", files: ["AGENTS.md"] } },
+    // Off (`off`), its account folder's alone: a thread opened with project_doc_max_bytes 0 (probed 12-17 with `codex debug
+    // prompt-input` 0.163.0: the project's AGENTS.md goes, ~/.codex/AGENTS.md stays, as no switch of its keeps it out).
+    ownInstructions: { files: ["AGENTS.md"], up: ["AGENTS.md"], home: { folder: "~/.codex", files: ["AGENTS.md"] }, off: "home" },
     // Probed on 0.163.0: its request_user_input, which its app-server asks as `item/tool/requestUserInput`, Filament's ask
     // on the page.
     ownAsk: "request_user_input",

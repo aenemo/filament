@@ -31,7 +31,7 @@ import { createEnvironmentKeeper } from "./environment.js";
 import { composition } from "../../core/fold.js";
 import { moveNote, toldPatch } from "../../core/move-note.js";
 import { mcpChangeNote } from "../../core/mcp-change.js";
-import { folderInstructions, instructionsBlock, instructionsChanged } from "./instructions.js";
+import { folderInstructions, instructionFiles, instructionsBlock, instructionsChanged, instructionsOn } from "./instructions.js";
 import { createInternalCall, summaryAttempt } from "../internal-call.js";
 import { requestHistory } from "./request-history.js";
 import { archivedWork } from "./bindings.js";
@@ -65,7 +65,7 @@ import { clientConversationId, chainRefOf, CHAIN_HEADER, SESSION_HEADER, shellSe
 import { sendJson, replyLocally } from "../pipeline/respond.js";
 import { readRules, rulesFrom } from "./rules.js";
 import { keptNow } from "./chat-always.js";
-import { activeCompactions, sideLineMostNow, sideLineOf, summaryHead, summaryLead, usableWindow, summarize as summarizeTranscript, summaryOfReply } from "../sessions/compaction.js";
+import { sideLineMostNow, sideLineOf, standingHead, summaryHead, summaryLead, usableWindow, summarize as summarizeTranscript, summaryOfReply } from "../sessions/compaction.js";
 import { afterSummaryRefusal, summaryMemory, chooseWriter, sameRouteModel, summaryEstimate, EARLIER_FORK_INSTRUCTION, roundsForkInstruction, summarizeExchanges, FORK_MIN_TOKENS, FORK_SUMMARY_INSTRUCTION, ASSUMED_WINDOW } from "../sessions/compactor.js";
 import { reattachBlock } from "../sessions/reattach.js";
 import { createStillOpen } from "./still-open.js";
@@ -1554,9 +1554,7 @@ export function createAgentLoopTurn(deps) {
     // One assembly for the loop and the New Task board (agent/system.js, HarnessV3-NewTask NT-D6).
     // The newest compaction the chat stands on: a skill its agent turned on since is held out of the list until a newer one.
     const rewound = sessionChain && archiveOf?.rewoundOf ? archiveOf.rewoundOf(sessionChain) : [];
-    const headNow = () => sessionChain && archiveOf?.getCompactions
-      ? Math.max(0, ...activeCompactions(archiveOf.getCompactions(sessionChain), rewound).map(c => Number(c?.id) || 0))
-      : 0;
+    const headNow = () => sessionChain && archiveOf?.getCompactions ? standingHead(archiveOf, sessionChain, rewound) : 0;
     const compactionHead = headNow();
     // The instruction files as the chat's prompt was written with them, since its newest compaction: told as they were,
     // so an edit mid-chat moves no byte of the prompt (the owner's of 11-07) — the change rides the next message (below).
@@ -1565,9 +1563,13 @@ export function createAgentLoopTurn(deps) {
     const keptRead = chainMeta.instructionsRead;
     const chatKept = instrChain && Number(keptRead?.head) === compactionHead && keptRead?.root === root &&
       keptRead.remoteAccess === remoteAccess && keptRead.texts && typeof keptRead.texts === "object" ? keptRead.texts : null;
+    // Whether it reads them at all (`instructions.load`), as the prompt it stands on was written with it: moved mid-chat,
+    // from its next compaction.
+    const loadOn = instructionsOn(doc, instrChain ? { archive: archiveOf, chain: instrChain, head: compactionHead } : null);
     // Another machine's agents' chat is told its folder's instruction files alone: the person's own
     // (`instructions.userFiles`, from their home folder) are theirs — under Full control, it reads them as theirs.
-    const instrDoc = fenced && doc?.instructions?.userFiles?.length ? { ...doc, instructions: { ...doc.instructions, userFiles: [] } } : doc;
+    const yoursOut = fenced && doc?.instructions?.userFiles?.length;
+    const instrDoc = doc && (yoursOut || loadOn !== (doc.instructions?.load !== false)) ? { ...doc, instructions: { ...doc.instructions, load: loadOn, ...(yoursOut ? { userFiles: [] } : {}) } } : doc;
     // Nor is it told where this Filament listens or its command line — its admin API and its settings are the person's,
     // never their business (the x-sec hunt's): only that Filament runs it. Under Full control it is told, as the person is.
     const envSaid = fenced && environment?.harness ? { ...environment, harness: { command: environment.harness.command, listen: null } } : environment;    // A patch's folders hold none of the project's files until read: its instruction files are the session folder's.
@@ -3188,8 +3190,8 @@ export function createAgentLoopTurn(deps) {
         // A patch's folders hold none of them until read: they are read in the session's folder, at the same paths.
         folderNews: (worked, told) =>
           patchHold && host?.folder
-            ? folderInstructions(host.folder, Array.isArray(doc?.instructions?.files) ? doc.instructions.files : [], worked.map((w) => ({ ...w, path: isAbsolute(w.path) && !relative(root, w.path).startsWith("..") ? relative(root, w.path) : w.path })), told, { redact: redact || undefined, userFiles: instrDoc?.instructions?.userFiles })
-            : folderInstructions(root, Array.isArray(doc?.instructions?.files) ? doc.instructions.files : [], worked, told, { redact: redact || undefined, userFiles: instrDoc?.instructions?.userFiles }),
+            ? folderInstructions(host.folder, instructionFiles(instrDoc).files, worked.map((w) => ({ ...w, path: isAbsolute(w.path) && !relative(root, w.path).startsWith("..") ? relative(root, w.path) : w.path })), told, { redact: redact || undefined, userFiles: instructionFiles(instrDoc).userFiles })
+            : folderInstructions(root, instructionFiles(instrDoc).files, worked, told, { redact: redact || undefined, userFiles: instructionFiles(instrDoc).userFiles }),
         // What the language server that serves a file says of its problems once the agent wrote or edited it (the owner's
         // LSP of 11-04): asked as the agent's own lsp tool asks, redacted and cut as its answers are.
         problemsOf: (path, { signal }) => runHandFn(LSP, { action: "diagnostics", path }, { root, signal, afterWrite: true }).then(String),

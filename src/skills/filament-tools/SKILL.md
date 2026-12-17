@@ -218,7 +218,9 @@ replaces the built-in role and report sentences; the folder, tools and steering 
 Instruction files: AGENTS.md, CLAUDE.md, CLAUDE.local.md, `.claude/rules` and `.filament/instructions.md`, in the
 chat's folder and each above it up to the repository's top. A rule whose front matter lists `paths` holds only for the
 files they match, told as the agent first reads, edits or writes one. A coding agent is given those its own program
-does not read.
+does not read. **Read instruction files** off (`instructions.load`: the Instructions card, the overview, Settings): none
+is read; Claude Code starts without its CLAUDE.md files, Codex without the project's AGENTS.md. A running chat takes it
+from its next compaction, so nothing is put back after it.
 
 ## Common questions
 

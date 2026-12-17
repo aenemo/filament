@@ -1464,6 +1464,8 @@ export const COMMANDS = [
       "filament set loop.permissions ask --chat <id>      one chat, from its next turn (filament chats lists their ids)",
       "filament set privacy.learn off --project <folder>  a project's chats; a project holds only its repository's own",
       "                                                    settings (privacy.learn, privacy.index…), and says so",
+      "filament set instructions.load off --chat <id>     the chat works without CLAUDE.md, AGENTS.md and the rest",
+      "                                                    from its next compaction (a new chat from its start)",
       "filament set model.name <model> --defaults         the model new chats start on, on every device (ui.newChatModel)",
       "filament set model.effort --unset --chat <id>      back to what the layers below say",
       "filament set model.defaultCacheTtl 5m --defaults   shorten the one-hour default on supported Anthropic services",

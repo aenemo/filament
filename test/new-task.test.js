@@ -241,8 +241,9 @@ describe("which engine a name reaches (NT-D8)", () => {
     assert.match(parse, /pre\?\.api === "session" && harnessRunsLoop\(cfg, body\.model, ctx\.requested\.base\)\) ctx\.agent = parseAgentModel\(`agent\/\$\{body\.model\}`\);/, "the parse stage asks the same function");
     const turn = readFileSync("src/app/agent/turn.js", "utf8");
     // Another machine's agents' chat, fenced (no Full control), reads its prompt from the document without the person's
-    // own instruction files (`instrDoc`); every other chat's is the document itself.
-    assert.match(turn, /const instrDoc = fenced && doc\?\.instructions\?\.userFiles\?\.length \? \{ \.\.\.doc, instructions: \{ \.\.\.doc\.instructions, userFiles: \[\] \} \} : doc;/);
+    // own instruction files (`instrDoc`), and a chat whose instruction files switch moved since its prompt was written
+    // with the switch as it was then (`instructionsOn`, the owner's of 12-17); every other chat's is the document itself.
+    assert.match(turn, /const yoursOut = fenced && doc\?\.instructions\?\.userFiles\?\.length;\n    const instrDoc = doc && \(yoursOut \|\| loadOn !== \(doc\.instructions\?\.load !== false\)\) \? \{ \.\.\.doc, instructions: \{ \.\.\.doc\.instructions, load: loadOn, \.\.\.\(yoursOut \? \{ userFiles: \[\] \} : \{\}\) \} \} : doc;/);
     // What the prompt is written from is kept (`sysInput`): a switch to another model the turn takes writes it again.
     assert.match(turn, /const sysInput = \{ cfg, doc: forked \? null : instrDoc, root, readerModel, off, web, mcp: mcpLine, host, requestSystem: sysText, environment: envSaid, model: promptModel, window: loopWindow, graph: graphOn, asks: asks\.length > 0, noTools: wordsOnly, added: wordsOnly \? \[\] : added\.folders, browser: browserOn, skillSet: forked \? null : skillsBase, hooksSaid: startSaid, instructionsKept, metaParallel \};/);
     assert.match(turn, /const sys = loopSystem\(sysInput\);/, "the loop assembles its prompt through loopSystem");
@@ -294,6 +295,25 @@ describe("startAnatomy, unit by unit", () => {
     assert.equal(memOf(noTurnBlock).tokens, 1200);
     const notReady = startAnatomy({ cfg: cfgOf(), eff, cwd, projectId: "p1", memory: null });
     assert.deepEqual([memOf(notReady).tokens, notReady.memory.knows], [0, { memories: 0, dossier: null }]);
+  });
+
+  // (fails before: yes — the owner's of 12-17: no switch; a new chat's card had no way to say it starts without them)
+  test("the instruction files switched off: the draft names none told, and of a coding agent's own only what its program cannot skip", () => {
+    const dir = mkdtempSync(join(tmpdir(), "filament-draft-off-"));
+    writeFileSync(join(dir, "AGENTS.md"), "Use tabs.\n");
+    writeFileSync(join(dir, "CLAUDE.md"), "Use spaces.\n");
+    const cfg = cfgOf((c) => {
+      c.upstreams.push({ id: "cc", name: "cc", type: "acp", acp: { command: "claude-agent-acp" }, enabled: true });
+      c.routes.unshift({ match: "claude-*", upstream: "cc", upstreamModel: "{model}", enabled: true });
+    });
+    const files = ["AGENTS.md", "CLAUDE.md"];
+    const on = startAnatomy({ cfg, eff: { model: { name: "claude-sonnet" }, instructions: { files } }, cwd: dir, projectId: "p1" });
+    assert.deepEqual([on.instructions.files.map((f) => f.file), on.instructions.theirs, on.instructions.off], [["AGENTS.md"], ["CLAUDE.md"], false]);
+    const off = startAnatomy({ cfg, eff: { model: { name: "claude-sonnet" }, instructions: { files, load: false } }, cwd: dir, projectId: "p1" });
+    assert.deepEqual([off.instructions.files, off.instructions.missing, off.instructions.theirs, off.instructions.off], [[], [], [], true], "Claude Code starts reading none of its own");
+    const loop = startAnatomy({ cfg, eff: { model: { name: "brain-model" }, instructions: { files, load: false } }, cwd: dir, projectId: "p1" });
+    assert.deepEqual([loop.instructions.files, loop.instructions.missing, loop.instructions.off], [[], [], true]);
+    rmSync(dir, { recursive: true, force: true });
   });
 
   test("a coding agent's draft weighs what memory hands it through its own channels — the briefing, the recall, memory's tools — never the recall tool", () => {

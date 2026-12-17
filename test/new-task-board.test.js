@@ -269,6 +269,24 @@ test("every engine has every card (D8): what it does not read is greyed under th
   assert.equal(el.querySelector(".nt-extra-why").classList.contains("hidden"), true);
 });
 
+// (fails before: yes — the owner's of 12-17: no switch to start a chat without its instruction files, a 35K-token
+// CLAUDE.md riding every request) On by default; off is held as the chat's change, the card says none is read, and a
+// coding agent's files it cannot skip are named.
+test("the Instructions card's switch: on by default, off held as one change; off, none read, and what an agent still reads itself named", () => {
+  const { board, calls, card } = boardWith({ agentName: "Codex" });
+  board.paint(answer());
+  const load = () => allWith(card("instructions"), "ios-switch").find((/** @type {any} */ s) => s.attrs["aria-label"] === "Read instruction files");
+  assert.equal(load()?.checked, true);
+  load().dispatch("change", { target: { checked: false } });
+  assert.deepEqual(calls.at(-1), ["set", "instructions.load", false]);
+  board.paint(answer({ flat: { ...answer().flat, "instructions.load": false }, instructions: { files: [], missing: [], sessionChars: 0, off: true } }));
+  assert.equal(load()?.checked, false);
+  assert.match(textOf(card("instructions")), /None is read\./);
+  assert.doesNotMatch(textOf(card("instructions")), /Folders below/);
+  board.paint(answer({ engine: { kind: "agent", model: "cx/gpt" }, flat: { ...answer().flat, "instructions.load": false }, instructions: { files: [], missing: [], sessionChars: 0, theirs: ["~/.codex/AGENTS.md"], off: true } }));
+  assert.match(textOf(card("instructions")), /Codex still reads ~\/\.codex\/AGENTS\.md itself: it has no way to start without it\./);
+});
+
 test("the cards hold, never write: a tool's chip, memory's switch and the permission each go to the host as one held change", () => {
   const { board, calls, card } = boardWith();
   board.paint(answer());

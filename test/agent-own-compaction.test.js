@@ -1336,4 +1336,43 @@ describe("through the app", () => {
 
 ${AFTER}`]]);
   });
+
+  // (fails before: yes — the owner's of 12-17: no switch, so a project's 35K-token CLAUDE.md came back after each of
+  // Claude Code's compactions; and a switch moved mid-chat must not open its session again, its history written again)
+  test("the chat's instruction files switched off mid-chat: Claude Code's session goes on as it is until it compacts, then opens again reading none of its CLAUDE.md files; a Codex thread opens again at once, without the project's AGENTS.md as it next compacts", async () => {
+    const id = await open("own/fake-a");
+    await say(id, "one");
+    /** The variables Claude Code's session was last opened with. */
+    const env = () => [.../** @type {any} */ (shim.app).acp.convs.values()].find((/** @type {any} */ c) => c.chain === id)?.opened?.sessionMeta?._meta?.claudeCode?.options?.env || {};
+    const opens = () => calls("own").filter((c) => /^session\/(new|resume|load)$/.test(c.method)).length;
+    assert.equal(env().CLAUDE_CODE_DISABLE_CLAUDE_MDS, undefined, "on by default");
+    const set = (/** @type {string} */ chat) => shim.api(`${at(chat)}/settings`, { method: "PATCH", body: { patch: { instructions: { load: false } } } });
+    assert.equal((await set(id)).status, 200);
+    const before = opens();
+    await say(id, "two");
+    assert.deepEqual([opens(), env().CLAUDE_CODE_DISABLE_CLAUDE_MDS], [before, undefined], "the session as it is: nothing written again for the switch");
+    assert.equal((await compact(id, { way: "own" })).status, 200);
+    await say(id, "three");
+    assert.equal(env().CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1", "after its compaction it reads none of them");
+    assert.ok(opens() > before, "opened again with it");
+
+    // Off from its start: nothing of a CLAUDE.md it no longer reads is told it, not even its change.
+    const own = join(root, "off-project");
+    mkdirSync(own);
+    writeFileSync(join(own, "CLAUDE.md"), "PROBE-OFF first\n");
+    const fresh = String((await json("/api/sessions", { method: "POST", body: { cwd: own, model: "own/fake-a", preset: "plain", settings: { instructions: { load: false }, context: { compaction: { model: "m-1", mode: "auto" } } } } })).id);
+    await say(fresh, "one");
+    writeFileSync(join(own, "CLAUDE.md"), "PROBE-OFF changed\n");
+    await say(fresh, "two");
+    assert.ok(!JSON.stringify(prompts("own")).includes("PROBE-OFF"), "its CLAUDE.md is no file of its own to tell");
+
+    const cx = await open("cx/gpt-6-astra");
+    await say(cx, "one");
+    const threads = () => lines(join(root, "cx.jsonl")).filter((c) => c.method === "thread/start" || c.method === "thread/resume");
+    assert.equal(threads().at(-1)?.params?.config?.project_doc_max_bytes, undefined);
+    assert.equal((await set(cx)).status, 200);
+    const { rec } = await say(cx, "two");
+    assert.deepEqual([threads().at(-1)?.method, threads().at(-1)?.params?.config?.project_doc_max_bytes], ["thread/resume", 0]);
+    assert.ok((rec.changes || []).some((/** @type {string} */ c) => /^codex: thread [0-9a-f]{8} opened again: the chat's instruction files are off now/.test(c)), (rec.changes || []).join("\n"));
+  });
 });

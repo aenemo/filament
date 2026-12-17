@@ -655,14 +655,27 @@ describe("Overview changed in place (the design pass of 10-24, UX4)", () => {
     learn.dispatch("change", { target: learn });
     assert.deepEqual(did, ['write {"patch":{"privacy":{"learn":false}}}']);
     const rules = tileOf(ctx, "rules", "L");
-    assert.deepEqual(rows(rules).map((r) => r.split("|")[0]), ["Also tell it", "Project files it reads", "Skills", "Hooks", "A new worktree gets"]);
+    assert.deepEqual(rows(rules).map((r) => r.split("|")[0]), ["Also tell it", "Read instruction files", "Project files it reads", "Skills", "Hooks", "A new worktree gets"]);
     // (fails before: yes — HarnessV4_Skills_Plan S1-6: Skills was one switch over every skill; which are on is Library ›
-    // Skills' now, a place at a time)
-    assert.equal(all(rules.el, "ov-set-switch").length, 0, "no switch: Library › Skills turns each on");
-    assert.match(rows(rules)[2], /^Skills\|none on/);
+    // Skills' now, a place at a time) The tile's one switch is the instruction files'.
+    assert.deepEqual(all(rules.el, "ov-set").filter((r) => all(r, "ov-set-switch").length).map((r) => textOf(r).split("|")[0]), ["Read instruction files"], "no switch on Skills: Library › Skills turns each on");
+    assert.match(rows(rules)[3], /^Skills\|none on/);
+    // (fails before: yes — the owner's of 12-17: no switch to stop a chat's instruction files coming back after each
+    // compaction) Off from here, it says from when, and the files row is greyed.
+    const load = all(rules.el, "ov-set-switch")[0];
+    assert.equal(load.checked, true, "on by default");
+    load.checked = false;
+    load.dispatch("change", { target: load });
+    assert.deepEqual(did.at(-1), 'write {"patch":{"instructions":{"load":false}}}');
+    const offWorld = world();
+    offWorld.ctx.view().settings.flat["instructions.load"] = false;
+    const offTile = tileOf(offWorld.ctx, "rules", "L");
+    assert.match(textOf(offTile.el), /Off: from the chat's next compaction it works without them, and they are not put back\./);
+    assert.ok(all(offTile.el, "ov-set").some((r) => textOf(r).startsWith("Project files it reads|none: switched off") && r.attrs.class.includes("is-dim")));
+    assert.equal(WIDGETS.rules(offWorld.ctx, { h: fakeH, drawIn: fakeDrawIn }).state(), "files off");
     const some = world();
     some.ctx.view().settings.flat["skills.on"] = [{ name: "pdf" }, { name: "deploy" }];
-    assert.match(rows(tileOf(some.ctx, "rules", "L"))[2], /^Skills\|2 on/);
+    assert.match(rows(tileOf(some.ctx, "rules", "L"))[3], /^Skills\|2 on/);
     // A coding agent takes the chat's skills through Filament's skill tool (HarnessV4_Skills_Plan S1-1), and the chat's
     // instruction files and words in its context (the parity plan's k5): its rows are live.
     // (fails before: yes — the rows were greyed for every coding agent)

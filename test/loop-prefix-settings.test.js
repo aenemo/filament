@@ -137,6 +137,17 @@ test("pending settings reject stale records for another selection or window", t 
   assert.equal(promptEdit(pin(), promptChoice({ loop: { tools: { write: false } } }), () => null), "prefix missing");
 });
 
+// (fails before: yes — as a prompt setting, its write released a held prefix, and drift held behind it went out mid-chat)
+test("the instruction files' switch moved mid-chat releases no held prefix: it holds from the chat's next compaction", t => {
+  const { write, select } = pendingSettings(t);
+  const pending = select("drifted");
+  assert.ok(pending.held);
+  assert.ok(pending.keep());
+  assert.ok(write({ "instructions.load": false }));
+  const after = select("drifted");
+  assert.deepEqual([after.event, after.held, after.system], ["", true, "original"]);
+});
+
 test("pending settings preserve a real edit beside the fork's Parallelize reset", t => {
   const { write, select } = pendingSettings(t, true);
   assert.ok(write({ "plugins.browser": false }));

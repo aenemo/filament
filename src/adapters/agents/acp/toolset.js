@@ -212,10 +212,12 @@ const ACP_SWITCHES = Object.freeze(["plan", "show_visual", "artifact", "space", 
  * read in claude.exe of claude-agent-sdk 0.3.300, its environment flags): its auto memory, its background tasks and its
  * artifacts; and its word to its model of a stretch of steps with no words to the person (its silent-turn reminder,
  * k10: probed offline on 0.93.0, scripts/parity-probe.mjs `reminders` — 0 silences it, 1 turns it on for a model it
- * leaves out).
+ * leaves out); and its CLAUDE.md files, every one, where the chat's instruction files are off (`instructions.load`,
+ * probed 12-17: its requests carry none of them).
  */
 export const CLAUDE_OFF = Object.freeze({
   memory: Object.freeze(["CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"]),
+  instructions: Object.freeze(["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"]),
   background: Object.freeze(["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"]),
   artifact: Object.freeze(["CLAUDE_CODE_DISABLE_ARTIFACT", "1"]),
   quiet: Object.freeze(["CLAUDE_CODE_SILENT_TURN_REMINDER", "0"]),
@@ -1005,11 +1007,15 @@ export function planToolset({
   // beside Filament's artifact tool — by the variables it reads, laid over its environment (`sessionEnv`). Another
   // machine's agents' chat has neither its auto memory nor its artifacts, offered Filament's or not. A session that
   // had them is opened again once, as its options changed.
-  // Its background shells go too where the person switched the loop's off (`bash_background`, k13).
+  // Its background shells go too where the person switched the loop's off (`bash_background`, k13), and its CLAUDE.md
+  // files where the chat's instruction files are off (app/acp-turn.js `instructionsOff`).
   const backgroundOff = !!profile.rawMessages && switchedOff.has("bash_background");
+  const instructionsOff = turn.toolsAt?.instructionsOff === true;
   const offs = profile.sessionEnv
-    ? Object.fromEntries(/** @type {[string, string][]} */ ([((wantMcp && memoryWanted) || memoryWorks || fenced) && CLAUDE_OFF.memory, ((wantMcp && (launchWanted || subWanted)) || backgroundOff) && CLAUDE_OFF.background, ((wantMcp && artifactsWanted) || fenced) && CLAUDE_OFF.artifact].filter(Boolean)))
+    ? Object.fromEntries(/** @type {[string, string][]} */ ([((wantMcp && memoryWanted) || memoryWorks || fenced) && CLAUDE_OFF.memory, ((wantMcp && (launchWanted || subWanted)) || backgroundOff) && CLAUDE_OFF.background, ((wantMcp && artifactsWanted) || fenced) && CLAUDE_OFF.artifact, instructionsOff && CLAUDE_OFF.instructions].filter(Boolean)))
     : {};
+  if (instructionsOff && !profile.sessionEnv && agentKey(upstream) === "claude-code")
+    notes.push(`acp: ${title} reads its CLAUDE.md files still: its adapter takes no variables of a session's own (before 0.93.0), so the chat's instruction files being off reaches Filament's alone`);
   // What the session is opened without of what the person switched off, as the agent knows each (k13, SS-28): Claude
   // Code's own held back and Filament's hands kept from its list (k18) — one name where they share it —, Grok Build's
   // own that Filament refuses at their call (held-calls.js `grokOffNamed`), those its process started without for this

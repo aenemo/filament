@@ -139,6 +139,13 @@ test("the hash changes with a live knob, not with display; identical documents h
   const standard = settingsHash({ ...base.flat, "model.codexSpeed": "standard" });
   assert.notEqual(standard, base.hash);
   assert.notEqual(standard, settingsHash({ ...base.flat, "model.codexSpeed": "fast" }));
+  // (fails before: yes — `instructions.load`, added on at true, moved every chat's hash: each would draw a "Settings
+  // changed" row with no change after the update that brought it)
+  const { "instructions.load": _load, ...withoutLoad } = base.flat;
+  assert.equal(settingsHash(withoutLoad), base.hash, "a knob added later moves no hash at its default");
+  assert.equal(resolveSettings({ session: { context: { results: "status" }, instructions: { load: true } } }).hash, base.hash, "switched back on, as it was");
+  assert.notEqual(resolveSettings({ session: { context: { results: "status" }, instructions: { load: false } } }).hash, base.hash, "off moves it");
+  assert.deepEqual(Object.keys(KNOBS).filter((p) => KNOBS[p].later).sort(), ["instructions.load", "model.codexSpeed"]);
   assert.notEqual(resolveSettings({ session: { context: { results: "status" }, model: { meta: "orchestrator" } } }).hash, base.hash, "model.meta set moves the hash");
   assert.equal(sessionMetaOf({ model: { meta: "@Orchestrator" } }), "orchestrator");
   assert.equal(sessionMetaOf({ model: { meta: null } }), null);
@@ -157,9 +164,9 @@ test("the skills Filament turns on move no chat's hash while on; one turned off 
   // filament-skill shipped on. The settings Teams left count at their last default, as they did while they were knobs
   // (core/legacy-teams.js).
   const before = (/** @type {Record<string, any>} */ flat) => {
-    // Per-turn Codex speed was absent from that settings document, even on a Codex chat.
-    const { "model.codexSpeed": _speed, ...then } = KNOBS;
-    const live = Object.keys(then).filter((p) => !p.startsWith("display.") && KNOBS[p].turns !== false && KNOBS[p].phase <= BUILT_PHASE && !(flat[p] == null && KNOBS[p].default === null)).map((p) => [p, `${p}=${JSON.stringify(flat[p] ?? null)}`]);
+    // The knobs added later (`later`: per-turn Codex speed, the instruction files' switch) were absent from that settings
+    // document, even on a Codex chat.
+    const live = Object.keys(KNOBS).filter((p) => !KNOBS[p].later && !p.startsWith("display.") && KNOBS[p].turns !== false && KNOBS[p].phase <= BUILT_PHASE && !(flat[p] == null && KNOBS[p].default === null)).map((p) => [p, `${p}=${JSON.stringify(flat[p] ?? null)}`]);
     const retired = Object.entries(RETIRED_KNOBS).filter(([, r]) => r.was !== null).map(([p, r]) => [p, `${p}=${JSON.stringify(r.was)}`]);
     return shortHash([...live, ...retired].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, line]) => line).join("\n"), 16);
   };

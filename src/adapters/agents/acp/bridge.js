@@ -265,7 +265,7 @@ const readOnlyMode = (c) => READ_ONLY_MODES.find((m) => c.availableModes?.includ
 /**
  * Where Filament's own tools stand while a turn runs, with what app/acp-turn.js gives beyond the turn bridge's `ToolsAt`.
  * @typedef {import("../turn-bridge.js").ToolsAt & { run?: string, launch?: string, thread?: boolean, flow?: boolean,
- *   browser?: boolean, skills?: boolean, ask?: boolean, agentsChat?: boolean, trailer?: boolean, off?: string[],
+ *   browser?: boolean, skills?: boolean, ask?: boolean, agentsChat?: boolean, instructionsOff?: boolean, instructionsOffNext?: boolean, trailer?: boolean, off?: string[],
  *   ownPlugins?: import("../../../core/plugins.js").OwnPlugins, commandEnv?: Record<string, string>, tell?: (text: string) => void }} ToolsAtGiven
  */
 /**

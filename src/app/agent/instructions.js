@@ -74,6 +74,35 @@ export const INSTRUCTIONS_HEADS = Object.freeze({ yours: "# The user's instructi
 const pathsOf = (v) => (Array.isArray(v) ? v.filter((f) => typeof f === "string" && f.trim()) : []);
 
 /**
+ * The instruction files a chat reads: the project's names (`instructions.files`) and the person's own
+ * (`instructions.userFiles`) — none of either where the chat's switch is off (`instructions.load`).
+ * @param {any} doc  the effective settings document
+ * @returns {{ files: string[], userFiles: string[] }}
+ */
+export function instructionFiles(doc) {
+  const on = doc?.instructions?.load !== false;
+  return { files: on ? pathsOf(doc?.instructions?.files) : [], userFiles: on ? pathsOf(doc?.instructions?.userFiles) : [] };
+}
+
+/**
+ * Whether a chat reads its instruction files (`instructions.load`), as what it stands on was written with it: kept on its
+ * chain by the compaction it stands on (`head`), so the switch moved in a running chat holds from its next compaction, as
+ * an edit of a file does (the owner's of 11-07 and 12-17) — no prompt nor agent session is written again for it, and what
+ * it turned off is not told again after that compaction. A turn with no chat of its own reads the switch as it stands.
+ * @param {any} doc  the effective settings document
+ * @param {{ archive: { metaOf?: (chain: string, keys: string[]) => any, mergeMeta: (chain: string, patch: object) => unknown }, chain: string, head: number } | null} at
+ * @returns {boolean}
+ */
+export function instructionsOn(doc, at) {
+  const now = doc?.instructions?.load !== false;
+  if (!at) return now;
+  const kept = at.archive.metaOf?.(at.chain, ["instructionsLoad"])?.instructionsLoad;
+  if (Number(kept?.head) === at.head && typeof kept?.on === "boolean") return kept.on;
+  at.archive.mergeMeta(at.chain, { instructionsLoad: { head: at.head, on: now } });
+  return now;
+}
+
+/**
  * The instruction files' texts, kept while each stands: a turn reads them up to three times, and a round that touched
  * files again. One past 256 KB, some ten times what its section tells of it (INSTRUCTIONS_FILE_CAP), is read each time.
  */
@@ -237,16 +266,27 @@ export function importsOf(text, dir, home) {
  * of one (`ownPin` pins none). Claude Code reads none of them there either (its fence's `settingSources`); Codex still
  * reads its own `~/.codex/AGENTS.md` and skills, which no switch of its keeps out (x-codex-home: `codex debug
  * prompt-input` 0.163.0 shows them under every config override), as its sandbox reads the person's files anyway. Null
- * for an agent the catalogue says nothing of: it is given every file.
+ * for an agent the catalogue says nothing of: it is given every file. Where the chat's instruction files are off
+ * (`off`, `instructions.load`), what its session is opened still reading (the catalogue's `off`): none, its account
+ * folder's alone, or — an agent with no way to start without them — all of them still.
  * @param {{ own: import("../../core/catalogues.js").OwnInstructions, folder: string | null } | null} of
- * @param {{ home?: string, fenced?: boolean }} [o]
+ * @param {{ home?: string, fenced?: boolean, off?: boolean }} [o]
  * @returns {OwnReads | null}
  */
-export function ownReads(of, { home = homedir(), fenced = false } = {}) {
+export function ownReads(of, { home = homedir(), fenced = false, off = false } = {}) {
   if (!of) return null;
-  const at = of.own.home;
+  const keeps = off ? of.own.off : undefined;
+  const at = keeps === "none" ? undefined : of.own.home;
   const folder = at && !fenced ? of.folder || yourFilePath(at.folder, home) : null;
-  return { files: [...of.own.files], up: [...(of.own.up || [])], below: [...(of.own.below || [])], home: folder && at ? at.files.map((f) => join(folder, f)) : [], imports: of.own.imports === true, again: [...(of.own.again || [])] };
+  const project = !keeps;
+  return {
+    files: project ? [...of.own.files] : [],
+    up: project ? [...(of.own.up || [])] : [],
+    below: project ? [...(of.own.below || [])] : [],
+    home: folder && at ? at.files.map((f) => join(folder, f)) : [],
+    imports: keeps !== "none" && of.own.imports === true,
+    again: [...(of.own.again || [])],
+  };
 }
 
 /** Whether a path is `dir` or inside it. @param {string} dir @param {string} abs */
@@ -319,7 +359,7 @@ const walkedName = (up, file) => (up ? `${"../".repeat(up)}${file}` : file);
  * @returns {InstructionsBlock}
  */
 export function instructionsBlock(doc, root, { extra = [], home = homedir(), kept = null, own = null, pinned = null } = {}) {
-  const names = pathsOf(doc?.instructions?.files);
+  const { files: names, userFiles } = instructionFiles(doc);
   /** @type {InstructionsBlock["read"]} */
   const read = {};
   /** A file's text, as the chat keeps it or from disk, recorded as read. @param {string} abs @param {string} file */
@@ -423,7 +463,7 @@ export function instructionsBlock(doc, root, { extra = [], home = homedir(), kep
   };
   /** @type {string[]} */
   const yours = [];
-  for (const file of pathsOf(doc?.instructions?.userFiles)) {
+  for (const file of userFiles) {
     const abs = yourFilePath(file, home);
     const rules = listed(abs, slashed(file));
     if (rules) {
@@ -479,7 +519,9 @@ export function instructionsBlock(doc, root, { extra = [], home = homedir(), kep
   if (session) parts.push(`${INSTRUCTIONS_HEADS.session}\n${sessionText}`);
   for (const x of extra) if (x && String(x).trim()) parts.push(String(x).trim());
   const text = parts.join("\n\n");
-  return { text, files: found, missing, yoursMissing, same, theirs: [...new Set(left)], sections: parted, sessionChars: session.length, hash: text ? createHash("sha256").update(text).digest("hex").slice(0, 12) : null, read, pin, changed };
+  // Switched off, what its program still reads is all of what it reads, the chat's list told nothing (`ownReads`).
+  const still = doc?.instructions?.load === false ? Object.values(held || {}).map((r) => r.file) : left;
+  return { text, files: found, missing, yoursMissing, same, theirs: [...new Set(still)], sections: parted, sessionChars: session.length, hash: text ? createHash("sha256").update(text).digest("hex").slice(0, 12) : null, read, pin, changed };
 }
 
 /**

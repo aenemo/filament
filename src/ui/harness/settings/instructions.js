@@ -15,6 +15,7 @@ import { api } from "../lib/api.js";
 export const SEARCH_ROWS = Object.freeze([
   { label: "What every chat is also told", words: "system prompt instructions" },
   { label: "Told and given in every chat" },
+  { label: "Read instruction files", words: "CLAUDE.md AGENTS.md off skip load" },
   { label: "Your files, read in every chat", words: "CLAUDE.md user home global instructions" },
   { label: "Project instruction files", words: "AGENTS.md CLAUDE.md" },
   { label: "Your skills", words: "SKILL.md skill folders" },
@@ -50,6 +51,7 @@ export function instructionRows(kit, project) {
         keptArea(m, String(place.value("instructions.session") ?? ""), async (v) => (v ? write({ patch: { "instructions.session": v } }) : place.own("instructions.session") ? write({ unset: ["instructions.session"] }) : true),
           { placeholder: "Answer in British English. Run the tests before saying a change is done.", "aria-label": "What every chat is also told", rows: "4", class: "zc-input set-area nset-prose" }),
         { path: "instructions.session", wide: true }),
+    switchRow("instructions.load", "Read instruction files", "Off, the chat's agent works without them: Filament tells none, Claude Code reads none of its CLAUDE.md files, Codex none of the project's AGENTS.md (it still reads ~/.codex/AGENTS.md). A running chat takes it from its next compaction, so its prompt is not written again for it.", true),
     ...(project ? [] : [yourFilesRow()]),
     linesRow("instructions.files", "Project instruction files", "Looked for in the chat's folder and each folder above it, up to the top of the repository; in a folder below it, when the agent first reads or changes a file there. One a line, relative to each folder: a path outside it is refused, and a missing file is skipped.", "AGENTS.md"),
     head("Skills"),

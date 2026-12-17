@@ -647,6 +647,16 @@ export function activeCompactions(records, rewound) {
 }
 
 /**
+ * The compaction a chat stands on: its newest in force (`activeCompactions`), 0 for none. What a chat keeps by it — its
+ * instruction files as its prompt read them, whether it reads them — holds until a newer one.
+ * @param {any} archive @param {string} chain @param {{n: number, at: number}[]} [rewound]  the chat's rewinds, where read already
+ * @returns {number}
+ */
+export function standingHead(archive, chain, rewound = archive.rewoundOf?.(chain) || []) {
+  return Math.max(0, ...activeCompactions(archive.getCompactions(chain), rewound).map((c) => Number(c?.id) || 0));
+}
+
+/**
  * A chat's compactions in force (`activeCompactions`), as the archive keeps them, with the whole summary text (the
  * composer prepends it; a cap would cut the summary) and what came back after it — the files and plan a summary's row
  * carries (HarnessV3-AtHome AH-D9 b) — as the text the head sends. A fold compaction's row has none: it marked turns

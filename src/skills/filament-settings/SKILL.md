@@ -85,7 +85,8 @@ told words, the web and context are each chat's.
 | **Check after each edit** | `loop.verify.afterEdits` | A command run after edits (`npm run lint`) |
 | Instructions › **What every chat is also told** | `instructions.session` | Words added to every chat's instructions |
 | **Your files, read in every chat** | `instructions.userFiles` | Your own CLAUDE.md-like files |
-| **Project instruction files** | `instructions.files` | AGENTS.md, CLAUDE.md, CLAUDE.local.md, `.claude/rules`, `.filament/instructions.md`, in the chat's folder and each above it to the repository's top; a folder stands for every Markdown file in it |
+| **Read instruction files** | `instructions.load` | Off: none read, from a running chat's next compaction |
+| **Project instruction files** | `instructions.files` | AGENTS.md, CLAUDE.md, `.filament/instructions.md`… in the chat's folder and each above; a folder: its Markdown files |
 | **Your skills** | `skills.on` | Opens Library › Skills |
 | **Hooks** | `hooks` | One a line, `post-tool(edit) npm run lint` |
 | **Read web pages**, **Search the web**, **Drive a browser** | `plugins.web.fetch`, `plugins.web.search`, `plugins.browser` | |

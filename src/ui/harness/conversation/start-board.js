@@ -956,16 +956,26 @@ export function createStartBoard(io, o = {}) {
     const ins = d?.instructions || { files: [], missing: [] };
     const part = (d?.parts || []).find((/** @type {any} */ p) => p.id === "instructions")?.tokens || 0;
     const theirs = coder ? ins.theirs || [] : [];
+    // Off (`instructions.load`), Filament tells none and a coding agent starts reading none of its own where its program
+    // can: those it still reads are the ones it has no way to skip (agent/instructions.js `ownReads`).
+    const filesOn = flat("instructions.load") !== false;
+    const loadRow = owned(
+      switchRow(mk, { label: "Read instruction files", sub: mark("instructions.load") || "Off: it works without CLAUDE.md, AGENTS.md and the rest", checked: filesOn, onChange: (on) => choose("instructions.load", on) }),
+      "Read instruction files",
+      ["instructions.load"],
+    );
     const files = [
+      group(mk, loadRow),
+      !filesOn && theirs.length ? note(mk, `${cap(whoIn())} still reads ${theirs.join(", ")} itself: it has no way to start without ${theirs.length === 1 ? "it" : "them"}.`) : null,
       (ins.files || []).length || theirs.length
         ? group(mk,
           // A coding agent reads some itself; Filament gives it the rest in its context (acp-turn.js).
           ...theirs.map((/** @type {string} */ f) => row(mk, { icon: "fileText", label: f, value: `${cap(whoIn())} reads it itself` })),
           ...(ins.files || []).map((/** @type {any} */ f) => row(mk, { icon: "fileText", label: f.file, value: `${f.chars.toLocaleString()} characters${f.truncated ? ", cut" : ""}` })))
-        : note(mk, d?.outside ? "Pick a project to see its instruction files." : loop || coder ? "No instruction file in this folder or above it." : "The loop's instruction files: AGENTS.md, CLAUDE.md and those your settings name."),
+        : note(mk, !filesOn ? "None is read." : d?.outside ? "Pick a project to see its instruction files." : loop || coder ? "No instruction file in this folder or above it." : "The loop's instruction files: AGENTS.md, CLAUDE.md and those your settings name."),
       (ins.missing || []).length ? note(mk, `Looked for, not found: ${ins.missing.join(", ")}`) : null,
       // A folder below the chat's tells its own as the agent works there (the Designer's answer of 10-27).
-      loop ? note(mk, "Folders below: told when the agent first works there.") : null,
+      loop && filesOn ? note(mk, "Folders below: told when the agent first works there.") : null,
       part ? note(mk, coder ? `${tok(part)} tokens in Filament's context for it.` : `${tok(part)} tokens at the end of the agent's own prompt.`) : null,
     ];
     instrHead.replaceChildren(head(mk, { icon: "scrollText", title: "Instructions", sub: "What it must always follow", trailing: tag("instructions") }));
