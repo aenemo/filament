@@ -49,7 +49,7 @@ import { ERRORS_WAIT_MS, LSP, errorsCarded, errorsLedger, errorsOfDiagnostics } 
 import { carriesReply, contextRatio, createBlockWeights, estimateBodyTokens, estimateTokens, everyNamed, namedCopies } from "../../core/tokens.js";
 import { MediaResult, picturesIn } from "../../core/media.js";
 import { detectOverflow } from "../../core/autofit.js";
-import { earlierRounds, opensWithSummary, roundsHead, roundsLead, roundsSummaryOf } from "../sessions/compaction.js";
+import { earlierRounds, opensWithSummary, roundsHead, roundsLead, roundsSummaryOf, thinkingLine } from "../sessions/compaction.js";
 import { blockFiles, filesWorked, foldedLetters, livePlan, loadedSkills, planIn, touchedFiles, unshown } from "../sessions/reattach.js";
 import { canClearResult, clearResults, stripThinking } from "../sessions/shapes.js";
 import { foldLines } from "../../core/fold.js";
@@ -713,6 +713,17 @@ async function loopTurn(a, ctl) {
     if (p.tools === tools) return;
     tools = p.tools;
     offered = callable();
+  };
+  /**
+   * The compaction settings as a round weighs them: the line lowered where the window past it would leave the round's
+   * thinking budget no room (compaction.js `thinkingLine`), its landing with it, so room is made before the thinking
+   * would have to go (#9). The settings themselves where the line holds.
+   */
+  const lineNow = () => {
+    const c = a.compact;
+    if (!c) return null;
+    const usable = thinkingLine(c.usable, c.window, Number(thinkingParam?.budget_tokens) || 0);
+    return usable === c.usable ? c : { ...c, usable, target: Math.floor((c.target * usable) / c.usable) };
   };
   /** @type {import("../../core/task-graph.js").TaskReport | null} */
   let taskReport = null;
@@ -2006,6 +2017,10 @@ async function loopTurn(a, ctl) {
   const pictured = [];
   /** Set once a round's max_tokens was clamped to what remains of the window, so the clamp is said in words once. */
   let capNoted = false;
+  /** Set once the line was lowered for the thinking budget and made room under the line set (`lineNow`), and once a round
+   *  went without thinking, the window leaving its budget no room: each said in words once. */
+  let lowLineSaid = false;
+  let roomlessSaid = false;
   /** The room the round's model call last asked for (`roundCap`): what a reply that stops at max_tokens was cut at. */
   let capAsked = maxTokens;
   /** A reply cut at its ceiling whose round ran nothing (HarnessV3-TaskGraph-v2 TG2-D62): its round and its cut. Another
@@ -3629,8 +3644,9 @@ async function loopTurn(a, ctl) {
   // convention the record's stamp uses), where the number came from, how much of it is usable and what the
   // fixed furniture costs — the ground truth for every "why does the meter say unknown" question a surface may
   // want to answer while the turn runs.
-  if (a.compact)
-    emit({ type: "window", window: a.compact.window || null, source: a.compact.source ?? null, usable: a.compact.usable || null, fixed: a.compact.fixed || 0 });
+  const atStart = lineNow();
+  if (atStart)
+    emit({ type: "window", window: atStart.window || null, source: atStart.source ?? null, usable: atStart.usable || null, fixed: atStart.fixed || 0 });
 
   // Background shells of this agent that exited unseen before the turn began (HarnessV4_Tasks C11): told with its
   // first request, ahead of the message that began it, as a harness session's typed message carries them — the
@@ -3829,13 +3845,18 @@ async function loopTurn(a, ctl) {
     takeProfile();
     // The line as it stands this round, read once: the session's document is resolved for each reading of it. The
     // thinking a switch to another model leaves goes on no wire: the line weighs the conversation as that model is sent it.
-    const comp = a.compact ? { ...a.compact, ...(unbindOwed ? { thinking: /** @type {const} */ ("none") } : {}) } : null;
+    const line = lineNow();
+    const comp = line ? { ...line, ...(unbindOwed ? { thinking: /** @type {const} */ ("none") } : {}) } : null;
     // A switch the turn took runs against the window as it stands now: the turn's live event says it again (as at its start).
     if (comp && took) emit({ type: "window", window: comp.window || null, source: comp.source ?? null, usable: comp.usable || null, fixed: comp.fixed || 0 });
     const convoTokens = comp && (comp.usable > 0 || comp.window > 0) ? measureConvo(comp) : 0;
     const over = (/** @type {number} */ n) => !!comp && ((comp.usable > 0 && n >= comp.usable) || (comp.window > 0 && n > comp.window));
     const compactRan = over(convoTokens);
     if (!compactRan) lineHeld = false;
+    if (comp && compactRan && !lowLineSaid && convoTokens < Number(a.compact?.usable)) {
+      lowLineSaid = true;
+      notes.push(`agent: making room at ≈${convoTokens.toLocaleString()}, under the ${Number(a.compact?.usable).toLocaleString()}-token line: past ${comp.usable.toLocaleString()} the window leaves the ${Number(thinkingParam?.budget_tokens).toLocaleString()}-token thinking budget and the answer no room`);
+    }
     if (comp && compactRan) {
       const plan = linePlan(comp, convoTokens);
       const made = await makeRoom(comp, convoTokens, "line", plan.keep, plan.earlier);
@@ -3984,8 +4005,14 @@ async function loopTurn(a, ctl) {
       const cap = roundCap();
       capAsked = cap;
       // The provider wants the thinking budget under max_tokens: a clamp below the budget drops thinking for the
-      // round rather than send a pair it must refuse.
+      // round rather than send a pair it must refuse. The line makes room before that (`lineNow`); where none could
+      // be made, the record and the notes say the window's why.
       const think = thinkingParam && Number(thinkingParam.budget_tokens) >= cap ? null : thinkingParam;
+      a.promptHistory?.thinkingRoom?.(!!thinkingParam && !think);
+      if (thinkingParam && !think && !roomlessSaid) {
+        roomlessSaid = true;
+        notes.push(`agent: round ${round} goes without thinking: the window leaves ${cap.toLocaleString()} tokens for the reply, under its ${Number(thinkingParam.budget_tokens).toLocaleString()}-token thinking budget`);
+      }
       return call({
         // A model that takes no tools gets no tools field at all (HarnessV4_Tasks E4): some refuse even an empty one.
         body: { model, max_tokens: cap, ...(think ? { thinking: think } : {}), system, messages: convo, ...(tools.length ? { tools } : {}) },
@@ -4179,35 +4206,36 @@ async function loopTurn(a, ctl) {
       // window manager for the conversation: a round the provider refused for size is cleared (old tool
       // results), compacted (the oldest work rounds fold into one summary) and retried once. Only when nothing
       // of the round streamed — a refusal arrives before the first delta — so the transcript stays truthful.
-      if (a.compact && !overflowRetried && thinking === "" && text === "" && detectOverflow(failure)) {
+      const oc = lineNow();
+      if (oc && !overflowRetried && thinking === "" && text === "" && detectOverflow(failure)) {
         overflowRetried = true;
         // A side agent clears no results: it compacts by itself, all of its work in one summary.
-        const cleared = a.compact.self ? { cleared: 0, messages: convo } : clearResults(convo, {
+        const cleared = oc.self ? { cleared: 0, messages: convo } : clearResults(convo, {
           keepRecent: 5, keepFrom: Math.max(workFrom, convo.findLastIndex(m => m.role === "assistant")),
         });
         if (cleared.cleared) {
           const was = convo.slice();
-          rememberCleared(a.compact, was, cleared.messages);
+          rememberCleared(oc, was, cleared.messages);
           convo.splice(0, convo.length, ...cleared.messages);
           toldHere.clear();
           retire(firstChange(was, convo), "cleared");
         }
         // The provider rejected a request our estimate allowed. Check the new size after history
         // gives way so the one retry can keep this turn whole without paying for another summary.
-        const earlier = earlierIsBigger(a.compact);
-        const made = earlier ? await makeRoom(a.compact, measureConvo(a.compact), "overflow", null, true) : "none";
+        const earlier = earlierIsBigger(oc);
+        const made = earlier ? await makeRoom(oc, measureConvo(oc), "overflow", null, true) : "none";
         if (made === "cut") return endCut();
-        const under = made === "compacted" && a.compact.usable > 0 && measureConvo(a.compact) < a.compact.usable;
-        const second = under ? "little" : await foldWork(a.compact, "overflow");
+        const under = made === "compacted" && oc.usable > 0 && measureConvo(oc) < oc.usable;
+        const second = under ? "little" : await foldWork(oc, "overflow");
         if (second === "cut") return endCut();
         const fallback = !under && second !== "compacted"
-          ? await foldWithoutWriter(a.compact, measureConvo(a.compact), earlier || second === "empty", true)
+          ? await foldWithoutWriter(oc, measureConvo(oc), earlier || second === "empty", true)
           : "little";
         if (fallback === "cut") return endCut();
-        const landed = measureConvo(a.compact);
+        const landed = measureConvo(oc);
         const local = fallback === "compacted";
         const folded = second === "compacted" || local;
-        notes.push(`agent: round ${round} was refused for size (${failure.slice(0, 120)}) — retrying once${cleared.cleared ? `, after clearing ${cleared.cleared} old tool result${cleared.cleared === 1 ? "" : "s"}` : ""}${made === "compacted" ? `, after ${earlierWords(a.compact)} gave way` : ""}${local ? ", older rounds folded without a model" : folded ? " and summarizing the oldest rounds into one" : ""} (≈${landed.toLocaleString()} tokens estimated)`);
+        notes.push(`agent: round ${round} was refused for size (${failure.slice(0, 120)}) — retrying once${cleared.cleared ? `, after clearing ${cleared.cleared} old tool result${cleared.cleared === 1 ? "" : "s"}` : ""}${made === "compacted" ? `, after ${earlierWords(oc)} gave way` : ""}${local ? ", older rounds folded without a model" : folded ? " and summarizing the oldest rounds into one" : ""} (≈${landed.toLocaleString()} tokens estimated)`);
         emit({ type: "compaction", round, why: "overflow-refusal", cleared: cleared.cleared, folded, ...(local ? { local } : {}) });
         const ended = await sendAgain();
         if (ended) return ended;

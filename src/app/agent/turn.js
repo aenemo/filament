@@ -1792,7 +1792,7 @@ export function createAgentLoopTurn(deps) {
         head: compactionHead, project: chainMeta.projectChange ?? chainMeta.openingOrigin ?? null, rewound: rewound.length,
         rewind: rewound.reduce((last, row) => Math.max(last, row.at), 0),
         keep: doc?.model?.thinking?.keepInHistory === true,
-        effort: doc?.model?.effort, budget: doc?.model?.thinking?.budget,
+        effort: doc?.model?.effort, budget: doc?.model?.thinking?.budget, maxTokens: doc?.model?.maxTokens,
         results: doc?.context?.results || "keep",
         stubChars: doc?.context?.view?.stubChars ?? 160, foldImages: doc?.context?.view?.foldImages ?? true,
       } : null,
@@ -2562,7 +2562,7 @@ export function createAgentLoopTurn(deps) {
       const fit = { max_tokens: cap, ...(budget ? { thinking: { type: "enabled", budget_tokens: budget } } : {}) };
       lowerOutputTo(fit, cap);
       const next = profileFor(cfgNow, { model: name, system, tools: selected?.tools ?? profile.tools, memoryTools: selected?.memory ?? memoryTools, maxTokens: cap, thinking: fit.thinking || null, window, chatTtl: lifetime(doc, name, cfgNow) });
-      return { next, selected, choice };
+      return { next, selected, choice, doc };
     };
     /**
      * A change of the chat's model or effort the person chose to take while the turn runs (sessions/service.js
@@ -2598,6 +2598,8 @@ export function createAgentLoopTurn(deps) {
           // Taken once the server holds it as what the turn runs on: else it is handed again at the next step.
           if (!switching.switched(s.id)) return null;
           history.effort(next.effort);
+          // Another model takes the chat's thinking budget and max_tokens as they stand now (`profileOn`).
+          if (changed) history.reasoning({ budget: changed.doc?.model?.thinking?.budget, maxTokens: changed.doc?.model?.maxTokens });
           if (changed?.selected) {
             composedChoice = changed.choice;
             prefix = changed.selected;

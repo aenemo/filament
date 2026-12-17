@@ -6,7 +6,7 @@
 import { filamentBlock, inBrief, textOfMessage, withoutArtifactFiles, withoutAskLine } from "../../core/messages.js";
 import { lazy, lazyOver } from "../../core/lazy.js";
 import { cut as cutWords } from "../../core/text.js";
-import { cutWeights, estimateTokens, joinedTokens, textWeight } from "../../core/tokens.js";
+import { cutWeights, estimateTokens, joinedTokens, replyHeadroom, textWeight, THINKING_MIN } from "../../core/tokens.js";
 import { SIDE_LINE_LEAST, SIDE_LINE_MOST } from "../../core/schema.js";
 import { pointedLine, pointerLine } from "../../core/pointer.js";
 import { rawMessages, renderTurn } from "./shapes.js";
@@ -73,6 +73,19 @@ export function usableWindow(window, compaction) {
  */
 export const LINE_MIN = 15;
 export const LINE_MAX = 95;
+
+/**
+ * The line a request that thinks on a budget compacts at (#9): the line set, or lower where past it the window would
+ * leave less than the budget, the reply floor and the fit's headroom. The provider wants the budget under max_tokens,
+ * and a thinking that changes writes the cached conversation again, so room is made rather than the thinking moved.
+ * Never under the lowest line the slider takes.
+ * @param {number} usable  the line set @param {number} window @param {number} budget  the thinking's budget_tokens, 0 for none
+ */
+export function thinkingLine(usable, window, budget) {
+  if (!(budget > 0) || !(window > 0) || !(usable > 0)) return usable;
+  const room = window - budget - THINKING_MIN - replyHeadroom(window);
+  return Math.min(usable, Math.max(Math.floor((window * LINE_MIN) / 100), room));
+}
 
 /**
  * The line's percent of the window as every reader takes it: what the document says, 85 where it says none.

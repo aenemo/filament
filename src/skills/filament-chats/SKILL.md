@@ -214,7 +214,8 @@ run inside the draft.
   **How earlier turns are kept** maps to `context.compaction`. **Your line** (`thresholdPercent`, 85%),
   **Then** (`mode`), **The way** (`method`), **Summaries written by** (`writer`, `model`).
   `context.results` sets tool outputs.
-- Compaction keeps the newest round. A refusal or two failures allow a free fold. `filament chat` shows cost
+- Compaction keeps the newest round. A thinking budget moves it earlier where the reply lacks room.
+  A refusal or two failures allow a free fold. `filament chat` shows cost
   and recall. Without `filament_recall`, replies stay whole. Learning skips declined writers.
 - The ring updates on compaction. `filament chats context <id>` lists count, writer, calls, cost and
   refusals. Add `retry` to clear them. **Same model** excludes side writers.

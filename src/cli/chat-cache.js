@@ -3,7 +3,7 @@ import { CliError } from "./client.js";
 
 const pageSize = 500;
 export const cacheReasons = new Set(["settings", "fork settings", "update", "upgrade", "destination", "remote access", "prefix missing", "history missing", "worker", "archive gap", "archive restored",
-  "results", "view", "media", "project move", "compaction", "undo compaction", "fork", "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "rules", "thinking off", "unexplained"]);
+  "results", "view", "media", "project move", "compaction", "undo compaction", "fork", "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "rules", "thinking off", "window", "unexplained"]);
 const location = /^(?:thinking|tool_choice|output_config\.effort|(?:tools|system|messages|input)(?:\.\d{1,9}(?:\.content\.\d{1,9})?)?)$/;
 
 // Old servers can return unrelated events. Project only counters and known addresses, including for JSON.
@@ -64,6 +64,7 @@ export function cacheLine(e) {
     e.event === "fork settings" ? "The fork reset Parallelize tasks to its inherited setting." :
     e.event === "remote access" ? "Full control changed on the paired machine." :
     e.event === "rules" ? "The operator’s rules changed reasoning or tool choice." :
+    e.event === "window" ? "The window had no room left for this round’s reasoning." :
     e.event === "unexplained" ? "Unexplained change. Please report the round and address." : e.event);
   if (e.changed) parts.push("First change at " + e.changed);
   if (e.removed != null) parts.push(e.removed + (e.removed === 1 ? " reasoning block omitted" : " reasoning blocks omitted"));

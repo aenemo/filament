@@ -4042,8 +4042,9 @@ export function rewriteReasons(part = "") {
     fork: "This fork includes earlier messages outside the original chat’s last request",
     cleared: "Older tool results were cleared", rounds: "Older rounds were compacted",
     rewind: "The conversation was rewound", "undo rewind": "The conversation before the rewind was restored",
-    declined: "The previous reply was declined", effort: "The reasoning effort changed",
+    declined: "The previous reply was declined", effort: "The reasoning effort or its budget changed",
     "thinking off": "This chat’s settings exclude earlier reasoning",
+    window: "The window had no room left for this round’s reasoning",
     unexplained: "Filament couldn’t explain a change" + (part ? " in " + part : "") + ". Please report this change",
   };
 }

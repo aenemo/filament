@@ -14,7 +14,7 @@ import { TURN_BY, byOfTurn } from "../../core/turn-by.js";
 import { AUTHORS, authoredParts } from "../../core/wire/flatten.js";
 import { ADAPTER_VERSION } from "../../core/turn-adapter.js";
 import { breather } from "../../core/breather.js";
-import { POINTER_ACK, SUMMARY_ACK, usableWindow, leadOf, summaryHead, copyWindow, cutTurn, madeDuring, isPointer, headFrom } from "./compaction.js";
+import { POINTER_ACK, SUMMARY_ACK, thinkingLine, usableWindow, leadOf, summaryHead, copyWindow, cutTurn, madeDuring, isPointer, headFrom } from "./compaction.js";
 import { withLettersRecall, withRecall } from "./reattach.js";
 import { boundThought } from "../agent/bindings.js";
 
@@ -157,9 +157,6 @@ export async function compose(args) {
   const results = String(args.results || ctx.results || "keep");
   const window = Number(args.window) > 0 ? Number(args.window) : DEFAULT_WINDOW;
   const comp = ctx.compaction || {};
-  // The one compaction line: your percentage of the real window (compaction.js). The reply's room is not subtracted
-  // here — the max_tokens clamp below guarantees the fit — so the percentage set is the percentage got.
-  const usable = usableWindow(window, comp);
   /** @type {string[]} */
   const notes = [];
 
@@ -185,6 +182,10 @@ export async function compose(args) {
       notes.push(`thinking: the budget ${was} does not leave room under max_tokens ${maxTokens}; clamped to ${thinking}`);
     }
   }
+  // The one compaction line: your percentage of the real window (compaction.js). The reply's room is not subtracted
+  // here — the max_tokens clamp below guarantees the fit — so the percentage set is the percentage got, unless past it
+  // the window would leave a thinking budget no room: room is made before the budget would have to move (#9).
+  const usable = thinkingLine(usableWindow(window, comp), window, thinking ?? 0);
 
   // The head: the newest compaction that still covers the front of the history; turns up to its `to_turn` are gone
   // from the window (the summary stands for them, as the first user message and its acknowledgment), the archive
@@ -413,8 +414,10 @@ export async function compose(args) {
     maxTokens = Math.max(THINKING_MIN, Math.min(maxTokens, shapeRoom - headroom));
     body.max_tokens = maxTokens;
     sentNote(`max_tokens ${was.toLocaleString()} clamped to ${maxTokens.toLocaleString()} — the request is ${whole.toLocaleString()} of the ${window.toLocaleString()}-token window, ${headroom.toLocaleString()} held for what rides after the compose (memory's briefing, blocks and tools) and the estimate's own drift`);
-    // The thinking budget must stay under the clamped max_tokens too, by the rule above.
-    if (thinking != null && thinking >= maxTokens) {
+    // The thinking budget must stay under the clamped max_tokens too, by the rule above. A loop turn's keeps what its
+    // settings say: room never moves it, each round weighs its own and says why where it goes without (loop.js
+    // `callRound`, #9).
+    if (thinking != null && thinking >= maxTokens && !args.native) {
       if (maxTokens <= THINKING_MIN) {
         thinking = null;
         delete body.thinking;

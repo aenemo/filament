@@ -10,7 +10,7 @@ import { bindingRefusal, boundThought, restoreOmissions, unbindAt, unbindThinkin
 
 export const REWRITE_EVENTS = Object.freeze(["settings", "fork settings", "update", "upgrade", "destination", "remote access", "prefix missing", "history missing", "worker",
   "archive gap", "archive restored", "results", "view", "media", "project move", "compaction", "undo compaction", "fork",
-  "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "rules", "thinking off", "unexplained"]);
+  "rewind", "undo rewind", "cleared", "rounds", "declined", "effort", "rules", "thinking off", "window", "unexplained"]);
 
 const digest = (s) => hash("sha256", s, "base64url").slice(0, 24);
 const kinds = new Set(["thinking", "redacted_thinking", "text", "tool_use", "tool_result", "image", "document",
@@ -260,7 +260,10 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, or
   const project = scope && was.scope.project !== scope.project ? "project move" : undefined;
   const rewind = scope && (was.scope.rewound !== scope.rewound || was.scope.rewind !== scope.rewind)
     ? scope.rewound < was.scope.rewound ? "undo rewind" : "rewind" : undefined;
-  const effort = scope && (was.scope.effort !== scope.effort || was.scope.budget !== scope.budget) ? "effort" : undefined;
+  // The reasoning the chat asks for: its level, its budget, and the max_tokens that budget must stay under.
+  const effort = scope && (was.scope.effort !== scope.effort || was.scope.budget !== scope.budget || was.scope.maxTokens !== scope.maxTokens) ? "effort" : undefined;
+  // A round the window left no room for its thinking went without it (loop.js `callRound`), and the next with room takes it back.
+  const room = !!was.roomless !== !!now.roomless ? "window" : undefined;
   const operator = rulesChanged(was, now) ? "rules" : undefined;
   const entry = ruleEntries(was, now);
   if (was.effort && was.effort !== now.effort) changes.push({ at: "output_config.effort", event: route || effort || compact || rewind || operator });
@@ -270,7 +273,7 @@ function compare(was, now, foldedFrom, prefixEvent, turnUser, edits, retired, or
     if (i !== -1) changes.push({ at: key + "." + i, before: kindOf(a[i]), after: kindOf(b[i]), event: route || project || compact || prefixEvent || operator });
   }
   for (const key of ["thinking", "tool_choice"]) {
-    if (was[key] !== now[key]) changes.push({ at: key, event: route || (key === "thinking" && effort) || operator });
+    if (was[key] !== now[key]) changes.push({ at: key, event: route || (key === "thinking" && (effort || room)) || operator });
   }
   const name = messageField(now.wire);
   // Appending new messages is ordinary progress. Replacing or losing a previous one is a change.
@@ -461,6 +464,8 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
   let restoredAt;
   let firstAccepted = false;
   let generation = 0;
+  /** Whether the round about to be sent goes without the thinking the turn asks, its window leaving no room (`thinkingRoom`). */
+  let roomless = false;
   const thread = typeof worker === "object" ? worker : null;
   const stored = !worker && chain && archive?.lastPrompt && archive?.keepPrompt;
   const missed = () => { parent.promptCheckFailed = true; };
@@ -578,6 +583,14 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
     effort(level) {
       if (scope) scope.effort = level;
     },
+    /** The thinking budget and max_tokens a switch at a step brings, as the chat's settings name them. @param {{ budget?: unknown, maxTokens?: unknown }} o */
+    reasoning({ budget, maxTokens }) {
+      if (scope) Object.assign(scope, { budget, maxTokens });
+    },
+    /** Whether the next round goes without the turn's thinking for want of room (loop.js `callRound`). @param {boolean} off */
+    thinkingRoom(off) {
+      roomless = off;
+    },
     /** Only a completed fold can explain changes, and only in the part it replaced. */
     /** Open a new round. Its route may try several destinations before one answers. @returns {InspectPrompt} */
     sending(draft, turnUser = Infinity) {
@@ -604,6 +617,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       for (const [i, event] of edits) if (event === "archive gap" || event === "archive restored") omit(draft.messages, i, event);
       pending = null;
       const mine = ++generation;
+      const withoutThinking = roomless;
       const continued = thread && !firstAccepted && previous;
       let rules;
       let stripSystem = false;
@@ -647,7 +661,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
         try {
           const head = thread ? (previous?.head ?? 0) + Number(rewrites.has("compaction")) : scope?.head ?? (stored ? archive.newestCompactionId(chain, window) : 0);
           const fingerprints = wire === "anthropic" && checked?.json === json ? checked.value : prompt(body, json, wire);
-          const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...(scope && { scope: { ...scope, turnUser, sentUser: sentIndex(turnUser) } }), ...(effortAfter && { effortAfter }), ...(rules && { rules }), ...fingerprints };
+          const now = { id: rec.id, provider: rec.upstream, model: rec.upstreamModel, wire, head, ...(scope && { scope: { ...scope, turnUser, sentUser: sentIndex(turnUser) } }), ...(effortAfter && { effortAfter }), ...(rules && { rules }), ...(withoutThinking && { roomless: true }), ...fingerprints };
           if (scope?.turn && turnUser >= 0) {
             const start = scope.joined ? turnUser + 1 : turnUser;
             const starts = positions.filter(([, at]) => at < start);
