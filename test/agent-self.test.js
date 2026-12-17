@@ -52,6 +52,21 @@ const REFUSED = "error: Filament writes nothing and runs nothing while the agent
 const SUMMARY_OPENS = "[Filament: this conversation has reached its compaction line.";
 
 /**
+ * Whether the bridge offers its agent's summary while the session it holds owes the chat turns it was never told
+ * (`owes`, here a session taken in from elsewhere), and the session as it was after.
+ * @param {any} bridge @param {any} where @param {string} id the session's id (Cursor's agent's)
+ */
+function summarizesOwing(bridge, where, id) {
+  const conv = [...bridge.convs.values()].find((c) => c.sessionId === id || c.agentId === id);
+  conv.partial = true;
+  try {
+    return bridge.summarizes(where);
+  } finally {
+    delete conv.partial;
+  }
+}
+
+/**
  * One turn's request with Filament's standing context, and that context as the agent path lifts it (app/acp-turn.js).
  * @param {string} text @param {boolean} [graph]
  */
@@ -124,6 +139,8 @@ describe("an ACP agent", () => {
     await turn(up, "one");
     const two = await turn(up, "two");
     assert.equal(bridge.summarizes(where), "fork");
+    // (fails before: yes — the lead's X12 B P8: a session that owes the chat turns wrote Filament's summary without them)
+    assert.equal(summarizesOwing(bridge, where, two.sessionId), null, "a session that owes the chat turns writes none");
     const [open] = calls().filter((c) => c.method === "session/new");
     const token = String(open.mcpUrl).split("/").pop();
 
@@ -410,6 +427,8 @@ describe("Codex", () => {
     await turn("one");
     const two = await turn("two");
     assert.equal(bridge.summarizes(where), "fork");
+    // (fails before: yes — the lead's X12 B P8)
+    assert.equal(summarizesOwing(bridge, where, two.sessionId), null, "a thread that owes the chat turns writes none");
     const r = await bridge.summarize({ ...where, instruction: FORK_SUMMARY_INSTRUCTION });
     assert.deepEqual([r.text, r.how, r.usage?.cacheRead], ["<analysis>Going through it.</analysis>\n<summary>The thread heard: one | two</summary>", "fork", 900]);
 
@@ -496,6 +515,8 @@ describe("Cursor's SDK", () => {
     assert.equal(bridge.summarizes(where), null, "no agent to write from");
     const one = await turn("one");
     assert.equal(bridge.summarizes(where), "session");
+    // (fails before: yes — the lead's X12 B P8)
+    assert.equal(summarizesOwing(bridge, where, one.sessionId), null, "an agent that owes the chat turns writes none");
     const r = await bridge.summarize({ ...where, instruction: FORK_SUMMARY_INSTRUCTION });
     assert.deepEqual(r, {
       text: "<analysis>Going through it.</analysis>\n<summary>The agent heard 1 message(s) before this one</summary>",

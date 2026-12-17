@@ -528,6 +528,11 @@ describe("a move to another engine, provider or account while the turn runs", ()
     const notes = (await shim.record(String(all[2].requestIds?.at(-1) || "")))?.changes || [];
     assert.ok(notes.some((/** @type {string} */ n) => n.includes("a summary by the side model, chosen on the switch's card, could not be made")), JSON.stringify(notes));
     assert.ok(notes.some((/** @type {string} */ n) => n.includes("went from Filament's instant fold, as the switch's card recommends")), JSON.stringify(notes));
+    // (fails before: yes — the record kept no word of what carried the move, nor of the summary struck before it)
+    const carriedBy = all[2].meta?.carriedBy;
+    assert.equal(carriedBy?.way, "fold", JSON.stringify(carriedBy));
+    assert.deepEqual(carriedBy.struck.map((/** @type {any} */ s) => [s.way, s.by]), [["side", "a summary by the side model"]]);
+    assert.ok(carriedBy.struck[0].why, "why it was struck");
   });
 
   // (fails before: yes — the agent's turn said nothing of a change it does not take inside a turn: the step was taken,

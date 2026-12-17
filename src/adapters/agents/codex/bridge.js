@@ -1849,13 +1849,14 @@ export class CodexBridge extends TurnBridge {
   /**
    * How Codex can write Filament's summary of a harness chat (HarnessV3-ACP AC5-4): in a fork of the chat's thread, as
    * its app-server holds it open — the thread itself stays as it was, for Undo. Null with no such thread: nothing warm
-   * to write from.
+   * to write from; nor where it holds less than the chat (`owes`): its summary would stand for less, and a switch takes
+   * the next way (the lead's X12 B3).
    * @param {import("../../../core/ports.js").AgentChat} where
    * @returns {"fork" | null}
    */
   summarizes(where) {
     const conv = this.convs.get(this.#chatKey(where));
-    if (!conv || !this.#ownAt(conv, where.upstream) || moveFor(conv, where.base ?? null).move !== "stay") return null;
+    if (!conv || owes(conv) || !this.#ownAt(conv, where.upstream) || moveFor(conv, where.base ?? null).move !== "stay") return null;
     return codexProfile(this.#versionAt(where.upstream)).sessions.fork ? "fork" : null;
   }
   /**

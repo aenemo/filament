@@ -22,7 +22,7 @@ import { redactorOf } from "../../core/redact.js";
 import { AGENT_CACHE_MS, agentCacheClock, cacheClock, cacheLifetime, resumeWords, writtenTtlMs, routeCacheTtl, ttlMsOf } from "./cache-clock.js";
 import { STEERING_HEAD, relayedWords } from "../../core/relay-words.js";
 import { imageBlock } from "../../core/media.js";
-import { AGENT_CARRIES, LOOP_CARRIES, carryOn, handedNote, handedOf, lineRoomBy, movedLine, movedOnLine, switchWords } from "./switch-question.js";
+import { AGENT_CARRIES, LOOP_CARRIES, carryOn, handedNote, handedOf, lineRoomBy, movedLine, movedOnLine, switchWords, wayBy, wayOf } from "./switch-question.js";
 import { askPick, carryPick, chosenKind, roomLastResort, switchPick, transferFits } from "../../core/card-picks.js";
 import { hasOpenTasks } from "../../core/task-graph.js";
 import { createAccountRecovery, filesProblem, recoveryChanged, recoveryLine, workProblem } from "./account-recovery.js";
@@ -571,7 +571,8 @@ export function settingsChangeOfLine(line) {
  * message's card says.
  * @typedef {{ attempted: boolean, current: () => boolean, to: string, stale?: boolean, failure?: string, onAttempt?: () => void }} Transfer
  * @typedef {{ id: number, transfer?: Transfer, sourceTurn?: number, attemptedSend?: boolean, answered?: boolean, sameEngine?: boolean, carrying?: import("../../services/runs.js").SteerMessage[], name: string, side: import("../../core/switch-kind.js").RunsOn, from: string, to: string, carry: string | null, sideModel?: string | null,
- *   at: number, claimed: Promise<void>, settle: () => void, fellThrough: (() => void) | null, chose?: string[], turn?: number, attempted?: boolean }} MoveOwed
+ *   at: number, claimed: Promise<void>, settle: () => void, fellThrough: (() => void) | null, chose?: string[], turn?: number, attempted?: boolean,
+ *   carriedBy?: import("./switch-question.js").CarriedBy }} MoveOwed
  */
 
 /**
@@ -3502,7 +3503,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
      * stopped room Filament was making for it (`stopped`: from there on, room is the card's to make).
      */
     const sent = { asked: /** @type {Set<string>} */ (new Set()), stopped: false, struck: /** @type {Struck[]} */ ([]) };
-    /** @type {{ id: string, account?: string, transfer?: Transfer }} */
+    /** @type {{ id: string, account?: string, transfer?: Transfer, carriedBy?: CarriedBy }} */
     const send = { id: "" };
     let message = input;
     pendingSends.set(id, (pendingSends.get(id) || 0) + 1);
@@ -3521,7 +3522,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           /** @type {any} */
           let next = null;
           try {
-            next = await answerAsked(id, message, e, { ...sent, transfer: send.transfer, chose, res, stop: () => void (sent.stopped = true) });
+            next = await answerAsked(id, message, e, { ...sent, transfer: send.transfer, chose, res, stop: () => void (sent.stopped = true), took: (way) => void (send.carriedBy = { way, struck: [...sent.struck] }) });
           } catch (/** @type {any} */ err) {
             // What the answer reads could not be read (a preview that failed): the card asks, as it would have.
             log("warn", `sessions: chat ${id}: the card its send asked was not answered by Filament (${err?.message || err}): it asks the person`);
@@ -3581,7 +3582,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   /** A send answering its own 409 still owns its place between attempts. @type {Map<string, object>} */
   const sending = new Map();
 
-  /** @typedef {import("./switch-question.js").Struck} Struck */
+  /** @typedef {import("./switch-question.js").Struck} Struck @typedef {import("./switch-question.js").CarriedBy} CarriedBy */
 
   /**
    * The way on from a question the send asked (`refusal` 409 with `switchQuestion`, `resumeQuestion` or
@@ -3599,10 +3600,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * Once the person stopped room it was making for this send (`stopped`), it makes none again: a question that needs room
    * is the card's.
    * @param {string} id @param {any} input  the message as last sent @param {any} e  what the send threw
-   * @param {{ asked: Set<string>, transfer?: Transfer, stopped: boolean, stop: () => void, struck: Struck[], chose: string[], res: import("node:http").ServerResponse | null }} o
+   * `took` hears the way a switch's carry took, for the turn's record.
+   * @param {{ asked: Set<string>, transfer?: Transfer, stopped: boolean, stop: () => void, struck: Struck[], chose: string[], res: import("node:http").ServerResponse | null, took?: (way: string) => void }} o
    * @returns {Promise<any | null>}  the message to send again, or null
    */
-  async function answerAsked(id, input, e, { asked, transfer, stopped, stop, struck, chose, res }) {
+  async function answerAsked(id, input, e, { asked, transfer, stopped, stop, struck, chose, res, took }) {
     const x = e?.status === 409 && e.extra ? e.extra : null;
     const q = x?.switchQuestion || x?.resumeQuestion || null;
     const kind = x?.switchQuestion ? "switch" : x?.resumeQuestion ? String(x.resumeQuestion.why) : x?.needsCompaction ? "size" : null;
@@ -3631,6 +3633,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         },
       });
       if (!went || went === "stopped") return null;
+      took?.(wayOf(went));
       return "carry" in went ? { ...input, carry: went.carry } : { ...input, sendAsIs: true };
     }
     const chain = chainOf(id);
@@ -3730,7 +3733,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * answer where no card asks. `chose`: what Filament chose in a card's place on the way here, said in the turn's notes.
    * @param {string} id @param {any} input @param {import("node:http").IncomingMessage} req
    * @param {import("node:http").ServerResponse} res @param {{ receivedAt?: number, bodyAt?: number, sentAt?: number | null } | null} [arrival]
-   * @param {{ commands?: boolean, unpressed?: string | null, chose?: string[], send?: { id: string, account?: string, transfer?: Transfer } }} [o]
+   * @param {{ commands?: boolean, unpressed?: string | null, chose?: string[], send?: { id: string, account?: string, transfer?: Transfer, carriedBy?: CarriedBy } }} [o]
    */
   async function turnOnce(id, input, req, res, arrival = null, { commands = true, unpressed = null, chose = [], send = { id: "" } } = {}) {
     const clock = turnClock(arrival);
@@ -5423,6 +5426,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         ...(overrules.length ? { overrules: overrules.map((d) => ({ agentId: d.from, exchange: Number(d.exchange) || 0, name: d.description })) } : {}),
         // The send menu's row the message went by while the turn before it ran, as the page said it.
         ...(via ? { via } : {}),
+        // What carried the switch this turn starts the reader's session from, and why each way before it did not (B6).
+        ...(send.carriedBy ? { carriedBy: send.carriedBy } : owedMove?.carriedBy ? { carriedBy: owedMove.carriedBy } : {}),
         composed: {
           form: c.report.form,
           results: c.report.results,
@@ -5808,6 +5813,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     /** @type {Struck[]} */
     const struck = [];
     if (owed.carry != null) {
+      owed.carriedBy = { way: owed.carry, struck };
       if (!firstOf(owed)) return "none";
       const made = await handOver(chain.id, owed);
       if (made === true) return "made";
@@ -5829,9 +5835,13 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     }
     if (!asked) {
       owed.carry = null;
+      owed.carriedBy = { way: "send", struck };
       return "none";
     }
-    const q = struck.length ? { ...asked.question, handoff: null, side: null } : asked.question;
+    const q = asked.question;
+    if (struck.length)
+      for (const way of /** @type {const} */ (["handoff", "side"]))
+        if (q[way] && !struck.some((s) => s.way === way)) struck.push({ way, by: wayBy(way, q), why: "only the summary chosen on the switch's card is made" });
     const went = await carryOn(q, {
       forms: q.loop || q.resumes ? null : asked.forms || null,
       noun: "move",
@@ -5846,6 +5856,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       },
     });
     if (went === "stopped") return "stopped";
+    owed.carriedBy = { way: went ? wayOf(went) : "send", struck };
     if (went && "made" in went) return "made";
     owed.carry = went && "carry" in went ? went.carry : null;
     return "none";

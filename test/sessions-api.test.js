@@ -4159,6 +4159,8 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
       assert.equal(archive.getCompactions(id).length, 1);
       assert.match(JSON.stringify(pipe.calls.at(-1).pre.body), /keep all fixtures intact/);
       assert.match(s.recallFor(id, { turn: 1 }).text, /one/);
+      // (fails before: yes — the turn that starts the reader's session kept no word of what carried the switch)
+      assert.deepEqual(archive.turnBodies(id).at(-1).meta.carriedBy, { way: "side", struck: [] });
     } finally {
       memory.callModel = was;
     }

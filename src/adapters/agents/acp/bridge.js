@@ -4209,14 +4209,15 @@ export class AcpBridge extends TurnBridge {
    * How the agent can write Filament's summary of a harness chat (HarnessV3-ACP AC5-4), from the session the chat holds
    * open in an agent process: a fork of it, where the agent forks a session and can open the fork (`session/resume` or
    * `/load`) — the session itself stays as it was, for Undo — else the session itself. Null with no such session:
-   * nothing warm to write from.
+   * nothing warm to write from; nor where it holds less than the chat (`owes`): its summary would stand for less, and a
+   * switch takes the next way (the lead's X12 B3).
    * @param {import("../../../core/ports.js").AgentChat} where
    * @returns {"fork" | "session" | null}
    */
   summarizes(where) {
     const conv = this.#goesOn(where);
     const can = conv?.opened ? this.#ownCan(conv) : null;
-    if (!conv || !can || moveFor(conv, where.base ?? null).move !== "stay") return null;
+    if (!conv || !can || owes(conv) || moveFor(conv, where.base ?? null).move !== "stay") return null;
     return can.fork && can.reopen ? "fork" : "session";
   }
   /**

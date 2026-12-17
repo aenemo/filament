@@ -226,6 +226,25 @@ export const lineRoomBy = ({ attempted, attended }) => (!attempted ? "method" : 
 /** A way a switch's carry, or a card's answer in its place, could not take, and why. @typedef {{ way: string, by: string, why: string }} Struck */
 
 /**
+ * What carried a switch, on the turn that starts the reader's session (`meta.carriedBy`, the lead's X12 B6): the way
+ * taken, and each way struck before it, with why.
+ * @typedef {{ way: string, struck: Struck[] }} CarriedBy
+ */
+
+/**
+ * The way a `carryOn` answer took: the room made first, the form a coding agent's fresh session carries, or the copy
+ * as it stands (`send`).
+ * @param {{ made: string } | { sent: true } | { carry: string }} went
+ */
+export const wayOf = (went) => ("made" in went ? went.made : "carry" in went ? went.carry : "send");
+
+/**
+ * A way that makes room, as the record and the notes say it: the fold, or the summary of the writer the question names.
+ * @param {string} way @param {any} q
+ */
+export const wayBy = (way, q) => (way === "fold" ? "Filament's instant fold" : `a summary by ${String((way === "handoff" ? q.handoff : q.side)?.by || "the side model")}`);
+
+/**
  * One order for what a chat carries into a reader's session where nobody is asked (the lead's X12 B, B6): the way the
  * switch's card recommends (core/card-picks.js `switchPick`, pressed as `switchWay` maps it), its room made first where
  * it makes room (`make`), struck where it could not be, and the next taken. Each struck way goes in `struck` and is said
@@ -242,8 +261,6 @@ export const lineRoomBy = ({ attempted, attended }) => (!attempted ? "method" : 
  * @returns {Promise<{ made: string } | { sent: true } | { carry: string } | "stopped" | null>}
  */
 export async function carryOn(q, { forms = null, noun, to, struck, chose, said, make, stops = false }) {
-  /** @param {string} way @param {any} ask */
-  const byOf = (way, ask) => (way === "fold" ? "Filament's instant fold" : `a summary by ${String((way === "handoff" ? ask.handoff : ask.side)?.by || "the side model")}`);
   /** @type {any} */
   let ask = q;
   for (const s of struck) ask = { ...ask, [s.way]: null };
@@ -254,7 +271,7 @@ export async function carryOn(q, { forms = null, noun, to, struck, chose, said, 
       return "send" in way ? { sent: true } : { carry: way.carry };
     }
     const room = way.room;
-    const by = byOf(room, ask);
+    const by = wayBy(room, ask);
     const made = await make(room, ask);
     if (made === true) {
       said(`the ${noun} to ${to} went from ${by}`);
@@ -269,8 +286,8 @@ export async function carryOn(q, { forms = null, noun, to, struck, chose, said, 
       const why = stopped ? "Stop was pressed on the way before it" : "a summary was already attempted for this switch";
       for (const other of /** @type {const} */ (["handoff", "side"])) {
         if (other === room || !ask[other]) continue;
-        struck.push({ way: other, by: byOf(other, ask), why });
-        chose.push(`asked: ${byOf(other, ask)} was not made: ${why}`);
+        struck.push({ way: other, by: wayBy(other, ask), why });
+        chose.push(`asked: ${wayBy(other, ask)} was not made: ${why}`);
       }
       ask = { ...ask, handoff: null, side: null };
     }

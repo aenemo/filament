@@ -1792,13 +1792,14 @@ export class CursorSdkBridge extends TurnBridge {
   /**
    * How Cursor can write Filament's summary of a harness chat (HarnessV3-ACP AC5-4): in the chat's agent itself, as
    * Filament holds it or resumes it (`closed`) — the SDK forks none — which stays behind for Undo. Null with no such
-   * agent, or one the chat's next turn leaves (`base`: an undo, or a compaction since, the bug report's L28).
+   * agent, or one the chat's next turn leaves (`base`: an undo, or a compaction since, the bug report's L28), or one
+   * that holds less than the chat (`owes`): its summary would stand for less (the lead's X12 B3).
    * @param {import("../../core/ports.js").AgentChat} where
    * @returns {"session" | null}
    */
   summarizes(where) {
     const conv = this.convs.get(this.#chatKey(where));
-    return conv?.selection && !conv.fresh && moveFor(conv, where.base ?? null).move === "stay" ? "session" : null;
+    return conv?.selection && !owes(conv) && moveFor(conv, where.base ?? null).move === "stay" ? "session" : null;
   }
   /**
    * Whether Cursor's summary resumes the chat's agent first (HarnessV4_Tasks C33): Filament holds none in memory now —
