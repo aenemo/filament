@@ -1,7 +1,7 @@
 // @ts-check
 // Instructions (HarnessV2 §5.6): the project's instruction files (`instructions.files`, relative to the working folder,
-// fenced inside it) and the session's own text (`instructions.session`) as one block at the end of the loop's system
-// prompt. Byte-stable for the same bytes on disk — a file that changes changes the prompt, and the turn's record
+// fenced inside it) and the session's own text (`instructions.session`) as one block at the end of the loop's own
+// prompt, before memory's part. Byte-stable for the same bytes on disk — a file that changes changes the prompt, and the turn's record
 // carries the block's hash so the change is visible. A missing file is skipped and named; a file over the cap is cut
 // with the cut said. Skills (§5.6 too) ride the same block: the catalogue, the same every turn; a skill the message calls rides that message whole (agent/turn.js).
 // As Claude Code reads them (the Designer's answer of 10-27): the person's own files (`instructions.userFiles`, none by

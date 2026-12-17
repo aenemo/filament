@@ -15,6 +15,7 @@ import { COMPACTION_PROMPT_RE, trimPrompt, DIGEST_PROMPT, PROMPT_VERSION } from 
 import { readdirSync, readFileSync } from "node:fs";
 import { systemPromptFor } from "../src/app/agent/prompt.js";
 import { profileFor } from "../src/app/agent/profile.js";
+import { systemText } from "../src/app/agent/system.js";
 import { loopToolArgs } from "../src/app/agent/tools.js";
 import { SKILL_TOOL } from "../src/app/agent/skills.js";
 import { memoryToolDefs, recallToolDef } from "../src/app/memory-tools.js";
@@ -42,7 +43,7 @@ test("the loop prompt, every offered tool, built-in skills and memory instructio
       system, tools, memoryTools, model: "test", maxTokens: 100, thinking: null, window: { tokens: 200000, source: "operator" }, chatTtl: null,
     });
     assert.ok(profile.system);
-    assert.doesNotMatch(profile.system, asksForReasoning);
+    assert.doesNotMatch(systemText(profile.system), asksForReasoning);
     for (const tool of [...profile.tools, ...memoryTools]) assert.doesNotMatch(JSON.stringify(tool), asksForReasoning, tool.name);
   }
   const root = new URL("../src/skills/", import.meta.url);

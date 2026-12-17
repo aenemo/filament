@@ -1,7 +1,8 @@
 // @ts-check
-// The loop's system prompt, assembled in one place (HarnessV3-NewTask NT-D6): the request's own system text (memory's
-// briefing and the goal), the loop's prompt — its sections and the session's Environment (HarnessV3-SystemPrompt) — then the instruction files and
-// the session's text, the skills catalogue and the plugins on (a line each) — a skill the newest message calls as $<name> or /<name> rides that message (turn.js), never this prompt. The loop sends it; the New Task
+// The loop's system prompt, assembled in one place (HarnessV3-NewTask NT-D6): the loop's prompt — its sections and the
+// session's Environment (HarnessV3-SystemPrompt) — then the instruction files and the session's text, the skills
+// catalogue and the plugins on (a line each), and after them the request's own system text (memory's briefing and the
+// goal) as a block of its own (`systemSent`) — a skill the newest message calls as $<name> or /<name> rides that message (turn.js), never this prompt. The loop sends it; the New Task
 // board weighs it before the session exists — one function, so the figure the board shows is the one the loop's first
 // request carries.
 import { parallelSetting } from "../../services/memory/prompt-settings.js";
@@ -61,8 +62,33 @@ ${hooksSaid}`] : [];
   const standingOf = (p) => [p, instr?.text || ""].filter((x) => x && String(x).trim()).join("\n\n");
   const prompt = promptOf(mcp);
   const standing = standingOf(prompt);
+  // Kept as the chat's held prefix keeps it (warm-prefix.js), the separator from the standing prompt at its end.
   const request = requestSystem?.trim() ? requestSystem + (standing ? "\n\n" : "") : "";
-  const text = request + standing;
-  const withoutMcp = mcp.length ? request + standingOf(promptOf([])) : text;
+  const text = systemText(systemSent(request, standing));
+  const withoutMcp = mcp.length ? systemText(systemSent(request, standingOf(promptOf([])))) : text;
   return { skillSet, instr, overlay, parallel, window, trailer, prompt, environment: env, request, standing, text, withoutMcp };
 }
+
+/**
+ * How the loop lays its system out, kept on the chat's held prefix (warm-prefix.js): 1 had memory's part first, in one
+ * text with the standing prompt; 2 sends the standing prompt first and memory's part after it (R2/X13).
+ */
+export const SYSTEM_LAYOUT = 2;
+
+/**
+ * The system a loop turn sends: the standing prompt, then memory's part as a block of its own, opening with the
+ * separator, so a briefing renewed at a compaction leaves the tools and the standing prompt in the provider's cache
+ * (core/shaping.js marks the last block that is not memory's) and a wire that joins the blocks still parts them. With
+ * no memory part, the standing prompt alone, as one text.
+ * @param {string} request  memory's part as `loopSystem` keeps it @param {string} standing
+ * @returns {string | { type: "text", text: string }[]}
+ */
+export function systemSent(request, standing) {
+  const memory = standing && request.endsWith("\n\n") ? request.slice(0, -2) : request;
+  if (!memory.trim()) return standing;
+  if (!standing) return memory;
+  return [{ type: "text", text: standing }, { type: "text", text: "\n\n" + memory }];
+}
+
+/** A system's words, blocks joined as a wire that takes one text joins them. @param {unknown} system */
+export const systemText = (system) => Array.isArray(system) ? system.map((b) => b?.text || "").join("") : String(system ?? "");

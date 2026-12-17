@@ -5242,7 +5242,7 @@ The cards, each with its value at its head's end ("9 tools", "On · 3 memories",
 - **Compaction**: how room is made when the chat is full — **Makes room by** (one summary or an instant fold; a
   coding agent's way in its chat), **The line**, **Summaries written by**, and **Ask before making room**.
 - **Instructions**: the instruction files found in the folder and the defaults that were not found. **Also tell it…**
-  adds text for this task to the end of the system prompt. For a coding agent the card names the files its own program
+  adds text for this task to the end of the agent's own prompt, ahead of memory's briefing. For a coding agent the card names the files its own program
   reads itself ("Claude Code reads it itself") beside those Filament gives it.
 
 The **↺** at the end of Starts from drops everything held for this task. There is no settings form to fill in before you start: the cards hold what matters for a first message,
@@ -9034,6 +9034,15 @@ A fork keeps the reasoning that still matches the original chat’s last request
 or fork before a later summary, the chat and CLI say when the fork had to leave out earlier reasoning.
 If a row says Filament couldn’t explain a change, report the round and the first changed address.
 Keep the prompt, tool output and account details private.
+
+Filament's own loop sends its own prompt first and memory's briefing after it, the system's cache mark on its prompt.
+The request after a compaction reads the tools and that prompt from the provider's cache and writes only the renewed
+briefing, the summary and the new message. To check it on real requests, run `filament chats cache <id> --json` after
+a turn that compacted: the `compaction` row's `cacheRead` should be about the size of the chat's tools and prompt, not
+0. In a copy of the data folder, `requests.jsonl` holds the same counts on each record whose `promptRewrites` name
+`compaction`. A 0 there, on a compaction further from the one before than the cache lifetime while the chat stayed
+busy, means the provider let the prompt's own entry run out under longer reads, and wrote it again as every
+compaction did before. A chat that last sent its briefing first is asked once after the update, as for any update.
 
 When a provider rejects an earlier reasoning signature, the Filament loop makes at most one retry without the
 affected reasoning. The entry shows the first known change, where the refusal occurred and whether the retry

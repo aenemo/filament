@@ -50,6 +50,7 @@ import { goalBlockText, goalDeliveryProblem, goalFitProblem } from "../../servic
 import { loopToolArgs, askOf, shownCommand, shownChange, madeChange } from "../agent/tools.js";
 import { browserOffered } from "../agent/browser-tool.js";
 import { agentPrint, loopPrint, printChanges } from "../agent/prefix.js";
+import { relaidOf } from "../agent/warm-prefix.js";
 import { parallelSetting, promptChoice, promptEdit, writePromptSettings } from "../../services/memory/prompt-settings.js";
 import { markUndoable } from "../agent/subagents.js";
 import { isLetter } from "../agent/envelopes.js";
@@ -2669,9 +2670,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const model = modelNameOf(eff, chain.model);
       return { held, current: previewTools(chain.id, parseAgentModel(model)?.model || model, doc, remoteAccess) };
     };
-    const held = pin && pin.remoteAccess === remoteAccess && pin.head === newest && pin.build === now.build && was?.build === now.build &&
+    // A held prefix whose memory part the loop's system layout moves (system.js `SYSTEM_LAYOUT`): written again once, as an update.
+    const relaid = !!pin && pin.head === newest && relaidOf(archive(), chain.id, pin);
+    const held = pin && pin.remoteAccess === remoteAccess && pin.head === newest && pin.build === now.build && was?.build === now.build && !relaid &&
       !promptEdit(pin, promptChoice(settings.layers.session), lists);
-    const changes = !held && (agent || Number(was?.head ?? 0) === newest) ? printChanges(was, now) : [];
+    const changes = !held && (agent || Number(was?.head ?? 0) === newest) ? printChanges(was, now, { updated: relaid }) : [];
     return { key, now, was, newest, changes, held };
   }
 

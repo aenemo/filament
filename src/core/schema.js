@@ -380,7 +380,7 @@ export const RULES = group(
         "enum",
         "system-and-last-user",
         "Add cache markers when the agent sent none.",
-        "`system` marks the last system block. `system-and-last-user` also marks the last user message, which makes long tool-loop conversations reuse the cached prefix turn after turn, and the user message before the newest reply, where the request before put its mark, so a round of many calls at once still reads that cache past the provider's lookback. `off` never adds markers. Agents that manage caching themselves (Claude Code) are left alone when `respectClient` is on.",
+        "`system` marks the last system block that is not memory's, whose briefing is renewed at a compaction, so the tools and the prompt ahead of it stay cached. `system-and-last-user` also marks the last user message, which makes long tool-loop conversations reuse the cached prefix turn after turn, and the user message before the newest reply, where the request before put its mark, so a round of many calls at once still reads that cache past the provider's lookback. `off` never adds markers. Agents that manage caching themselves (Claude Code) are left alone when `respectClient` is on.",
         { options: ["off", "system", "system-and-last-user"] },
       ),
       respectClient: p(
@@ -399,7 +399,7 @@ export const RULES = group(
       minSystemChars: p(
         "number",
         2000,
-        "Only add a system marker when the system prompt is at least this many characters.",
+        "Only add a system marker when the system prompt up to it is at least this many characters: ahead of memory's block where that part is long enough, else at the end of the system.",
         "Prefixes below the model's minimum cacheable size (1024 to 4096 tokens depending on model) are never cached, so marking them is pointless.",
       ),
     }),

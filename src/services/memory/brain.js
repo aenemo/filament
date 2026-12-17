@@ -850,8 +850,8 @@ export const memoryBlock = (kind, text) => `<${MEMORY_TAG} kind="${kind}">\n${te
 
 // System-prompt placement (stable per chain): replaces an existing block of the same kind where it stands, else
 // appends; with no text, takes it away. A block placed again with the same words leaves every byte where it stood —
-// a loop's tick, whose system holds the request's own (blocks and all) ahead of the loop's prompt, is placed again on
-// each round, and a block moved to the end there began the prompt with "\n" (t419).
+// a loop's tick is placed again on each round (the loop then sends its own system, memory's part after its prompt:
+// agent/system.js `systemSent`), and a block moved to the end there began the prompt with "\n" (t419).
 export function applySystemBlock(format, body, responsesBody, text, kind = "briefing") {
   const k = kind.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`\\n*<${MEMORY_TAG} kind="${k}">[\\s\\S]*?</${MEMORY_TAG}>\\n*`, "g");

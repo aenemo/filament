@@ -8,10 +8,33 @@ import { promptChoice, promptEdit } from "../../services/memory/prompt-settings.
 export { promptChoice };
 import { buildPrint } from "./prefix.js";
 import { PROMPT } from "./prompt.js";
+import { SYSTEM_LAYOUT, systemSent } from "./system.js";
 
 const digest = value => sha256(JSON.stringify(value));
 
-const sentBytes = p => digest([p.request + p.system, [...p.tools, ...p.memory]]);
+// The system as it goes out: a chat with no memory part sends the same bytes in either layout.
+const sentBytes = p => digest([systemSent(p.request, p.system), [...p.tools, ...p.memory]]);
+
+/** Whether a prefix held in a layout before `SYSTEM_LAYOUT` carries memory's part, which the layout moves. @param {any} pin @param {any} held */
+const relaidBy = (pin, held) => !!pin && (pin.layout ?? 1) !== SYSTEM_LAYOUT && !!String(held?.request ?? "").trim();
+
+/** The prefix kept under `hash`, undefined where it is missing or not what was kept. @param {any} archive @param {string} chain @param {string} hash */
+function keptPrefix(archive, chain, hash) {
+  try {
+    const body = archive.readLoopPrefix(chain, hash);
+    if (body && digest(body) === hash) return body;
+  } catch {}
+  return undefined;
+}
+
+/**
+ * Whether a chat's next request writes its history again because its held prefix moves to `SYSTEM_LAYOUT`: what the
+ * card before the person's message weighs (sessions/service.js), as `warmPrefix` does.
+ * @param {any} archive @param {string} chain @param {any} pin
+ */
+export function relaidOf(archive, chain, pin) {
+  return !!pin && (pin.layout ?? 1) !== SYSTEM_LAYOUT && relaidBy(pin, keptPrefix(archive, chain, pin.hash));
+}
 
 const toolNames = list => new Map(list.map(t => [t.name, JSON.stringify(t)]));
 const say = names => names.slice(0, 12).join(", ") + (names.length > 12 ? " and " + (names.length - 12) + " more" : "");
@@ -71,9 +94,19 @@ export function warmPrefix({ archive, chain, choice: snapshot = promptChoice(arc
   const rules = { overlay: digest(system.overlay), parallel: system.parallel, trailer: system.trailer };
   const current = { request: system.request, system: system.standing, tools, memory, names, rules };
   const hash = digest(current);
-  const sent = hash === prior?.hash && prior.sent ? prior.sent : sentBytes(current);
+  const sent = sentBytes(current);
   const sameChoice = isDeepStrictEqual(prior?.choice, choice);
-  let event = !prior ? "" : prior.head !== head ? "compaction" : prior.build !== build ? "update"
+  /** @type {any} */
+  let held;
+  let read = false;
+  // The text the provider saw, read only where the turn would send something else.
+  const heldBody = () => {
+    if (!read) held = keptPrefix(archive, chain, prior.hash);
+    read = true;
+    return held;
+  };
+  let event = !prior ? "" : prior.head !== head ? "compaction"
+    : prior.build !== build || relaidBy(prior, prior.hash === hash ? current : heldBody()) ? "update"
     : prior.remoteAccess !== remoteAccess ? "remote access"
     : prior.context !== context ? "destination"
     : prior.sent !== sent ? promptEdit(prior, choice) : "";
@@ -82,11 +115,7 @@ export function warmPrefix({ archive, chain, choice: snapshot = promptChoice(arc
   let bindings;
   let note = "";
   if (prior && !event && prior.hash !== hash) {
-    let held;
-    try {
-      const body = archive.readLoopPrefix(chain, prior.hash);
-      if (body && digest(body) === prior.hash) held = body;
-    } catch {}
+    heldBody();
     if (held && typeof held.request === "string" && typeof held.system === "string" && Array.isArray(held.tools) && Array.isArray(held.memory) && held.names && held.rules) {
       if (!sameChoice && prior.sent !== sent && promptEdit(prior, choice, () => ({ held: held.tools, current: current.tools }))) {
         event = "settings";
@@ -104,13 +133,16 @@ export function warmPrefix({ archive, chain, choice: snapshot = promptChoice(arc
   return {
     ...selected, bindings, note, notice: note && !event ? { pin: prior.hash, hash } : undefined, event: noChange ? "" : event, held: selected !== current,
     keep(request = selected.request) {
-      if (selected !== current && sameChoice && !prior.written) return true;
+      // A prefix held from a layout before goes out in this one with the same bytes (none of memory's part, or `relaidBy`
+      // made it an update): kept as this layout's, once.
+      const laid = prior?.layout === SYSTEM_LAYOUT;
+      if (selected !== current && sameChoice && !prior.written && laid) return true;
       if (selected === current && prior && !prior.unavailable && !event && prior.hash === hash &&
-          sameChoice && !prior.written && request === current.request) return true;
+          sameChoice && !prior.written && request === current.request && laid) return true;
       const actual = request === current.request ? current : { ...current, request };
       let saved = selected !== current
-        ? { ...prior, choice }
-        : { choice, values, build, context, head, remoteAccess, hash: actual === current ? hash : digest(actual), sent: actual === current ? sent : sentBytes(actual) };
+        ? { ...prior, choice, layout: SYSTEM_LAYOUT }
+        : { choice, values, build, context, head, remoteAccess, hash: actual === current ? hash : digest(actual), sent: actual === current ? sent : sentBytes(actual), layout: SYSTEM_LAYOUT };
       const changed = selected === current && (saved.hash !== prior?.hash || prior?.unavailable);
       try {
         return archive.transaction(() => {

@@ -59,6 +59,36 @@ test("cache markers skip trailing empty text in the system, turn opening and too
   assert.deepEqual(messages[0], user(text("question"), text("")));
 });
 
+// R2/X13: memory's block is renewed at a compaction, so the system's mark goes on the block before it.
+test("the system's mark passes over memory's block to the block before it, and never over a client's own", () => {
+  const model = "claude-opus-4-6";
+  const run = (system, cache = {}) => {
+    const rules = mergeRules({ cache: { ensureBreakpoints: "system-and-last-user", respectClient: true, minSystemChars: 0, ...cache } });
+    return shapeAnthropic({ body: { model, system, max_tokens: 1024, messages: [user(text("question"))] }, upstreamModel: model, rules, requested: parseModelSuffix(model, rules), turnUser: 0 }).body;
+  };
+  const briefing = text('\n\n<filament-memory kind="briefing">\nnotes\n</filament-memory>');
+  const goal = text('<filament-memory kind="goal">\nfinish\n</filament-memory>');
+  // The loop's: its standing prompt, then memory's part, the goal pinned in it.
+  const part = text(briefing.text + "\n\n" + goal.text);
+  assert.deepEqual(run([text("standing"), part]).system, [marked("standing"), part]);
+  // An outside client's array, memory's blocks pushed after it and an empty block between.
+  assert.deepEqual(run([text("client"), text(""), briefing, goal]).system, [marked("client"), text(""), briefing, goal]);
+  // Memory's block alone is the system there is to mark; one text holding memory's words and the client's, whole.
+  assert.deepEqual(run([briefing]).system, [{ ...briefing, cache_control: { type: "ephemeral" } }]);
+  const joined = goal.text + "\n\nclient";
+  assert.deepEqual(run(joined).system, [marked(joined)]);
+  // The mark caches the system up to it: where the part before memory's block is too short to be worth one, the whole
+  // system is marked as long as it is long enough; where it is not, nothing.
+  assert.deepEqual(run([text("standing"), part], { minSystemChars: 20 }).system, [text("standing"), { ...part, cache_control: { type: "ephemeral" } }]);
+  assert.deepEqual(run([text("standing"), part], { minSystemChars: 1000 }).system, [text("standing"), part]);
+  // A client's own marks stay where it put them: untouched, or counted toward the four, never crossed.
+  const theirs = [marked("client"), briefing];
+  assert.deepEqual(run(theirs).system, theirs);
+  const counted = run([text("first"), marked("second"), briefing], { respectClient: false });
+  assert.deepEqual(counted.system, [text("first"), marked("second"), briefing]);
+  assert.ok(promptCache()(counted).marks.length <= 4);
+});
+
 test("four client markers leave no room to add a system marker", () => {
   const messages = [user(marked("one")), agent(marked("two")), user(marked("three")), agent(text()), user(marked("four"))];
   const body = shape(messages, { turnUser: 4 }, { respectClient: false });

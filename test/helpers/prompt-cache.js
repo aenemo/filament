@@ -6,8 +6,12 @@ import assert from "node:assert/strict";
 
 const blocks = v => typeof v === "string" ? [{ type: "text", text: v }] : v || [];
 
-/** @param {(block: any, message: number) => number} [weight] */
-export function promptCache(weight = () => 1) {
+/**
+ * @param {(block: any, message: number) => number} [weight]
+ * @param {{ path?: boolean }} [o]  `path`: a read keeps alive every entry inside the prefix it read, not only the one it
+ *   hit. The provider's documents do not say which it does, so a replay that depends on it runs both.
+ */
+export function promptCache(weight = () => 1, { path = false } = {}) {
   const kept = new Map();
   return function sample(body, time = 0) {
     const sequence = [];
@@ -44,9 +48,9 @@ export function promptCache(weight = () => 1) {
         }
       }
     }
-    if (hit >= 0) {
-      const entry = kept.get(sequence[hit].key);
-      entry.until = time + entry.lifetime;
+    for (let j = path ? 0 : Math.max(hit, 0); j <= hit; j++) {
+      const entry = kept.get(sequence[j].key);
+      if (entry?.until > time) entry.until = time + entry.lifetime;
     }
     const read = sequence[hit]?.tokens || 0;
     let write = 0;

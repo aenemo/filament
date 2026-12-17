@@ -62,6 +62,20 @@ for (const miss of [false, true]) test(miss ? "a partial hit after restart fails
   assert.ok(rows[3].cacheRead > 0);
 });
 
+// (fails before: yes — R2/X13: the renewed briefing led the system, and the request after the fold read nothing)
+test("the probe fails where the request after the fold reads nothing from cache", async () => {
+  const cache = promptCache();
+  let n = 0;
+  await assert.rejects(cacheProbe("claude-sonnet-4-6", async body => {
+    const { read, write } = cache(body);
+    n++;
+    const out = signed(body, n <= 2 ? use("probe" + n, "read", { path: n === 1 ? "three.txt" : "a.txt" }) : text());
+    Object.assign(out.json.usage, { cache_creation_input_tokens: write + (n === 2 ? read : 0), cache_read_input_tokens: n === 2 ? 0 : read });
+    return { status: 200, json: out.json };
+  }, () => {}), /read nothing from cache/);
+  assert.equal(n, 2, "it stops at the request after the fold");
+});
+
 for (const [model, thinking] of [["claude-fable-5-2", "adaptive"], ["claude-sonnet-4-5", "enabled"]]) {
   for (const refuses of [false, true]) test(model + " in-turn retry probe reports " + (refuses ? "a missing thinking refusal" : "acceptance"), async () => {
     const calls = [], rows = [];

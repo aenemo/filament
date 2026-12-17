@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import { promptChoice } from "../src/app/agent/warm-prefix.js";
+import { sha256 } from "../src/core/hash.js";
 import { wireChat, invalidAt, text, use, signed, reply, ticks } from "./helpers/loop-wire.js";
 
 for (const kind of ["ask", "permission"]) for (const active of [false, true])
@@ -684,8 +686,10 @@ for (const mode of ["retry", "fold", "summary", "fold with excluded client", "in
       const boundary = rounds.at(-1);
       if (mode === "deferred briefing") {
         assert.ok(!JSON.stringify(rounds[0].system).includes("filament-memory"));
-        const system = typeof boundary.system === "string" ? boundary.system : boundary.system[0].text;
-        assert.match(system.slice(0, 48), /^<filament-memory kind="briefing">/);
+        // Seated after the standing prompt, in a block of its own, which leaves the standing prompt's mark where it was.
+        assert.equal(boundary.system.length, 2);
+        assert.deepEqual(boundary.system[0], rounds[0].system[0]);
+        assert.match(boundary.system[1].text.slice(0, 48), /^\n\n<filament-memory kind="briefing">/);
       }
       if (mode === "summary tools") {
         assert.ok(summary);
@@ -718,4 +722,50 @@ for (const mode of ["retry", "fold", "summary", "fold with excluded client", "in
       assert.deepEqual(ticks(chat).flatMap(r => r.promptChecks || []).filter(c => c.unexplained), []);
     });
   });
+}
+
+
+const UPDATED = "Filament was updated: what it tells the agent, or its tools, changed";
+// R2/X13: memory's part moved behind the standing prompt. A chat whose last request went out in the layout before
+// (memory's part first, one text) writes its history again once, as an update, asked first, its reasoning bound to the
+// old prompt left out; a chat with no memory part sends the same bytes, and nothing is said.
+for (const briefing of [true, false]) {
+  /** The system as the layout before sent it: memory's part, then the standing prompt, one text. @param {any} body */
+  const asBefore = body => body.system.length === 2 ? { ...body, system: body.system[1].text.slice(2) + "\n\n" + body.system[0].text } : body;
+  test("a chat whose last request went out in the layout before memory's part followed the standing prompt " + (briefing ? "is asked, then written again once as an update" : "with memory off moves nothing"), () => wireChat({
+    strict: true,
+    ...(!briefing && { settings: { memory: { enabled: false } } }),
+    answer: (body, n) => signed(n === 1 ? asBefore(body) : body, text()),
+  }, async chat => {
+    const { archive, id } = chat;
+    const first = await chat.send("one " + "words ".repeat(800));
+    assert.equal(first.system.length, briefing ? 2 : 1, "memory's part rides a block of its own after the standing prompt");
+    assert.ok(first.system[0].cache_control && !first.system[1]?.cache_control, "the standing prompt holds the system's mark");
+    if (briefing) assert.match(first.system[1].text, /^\n\n<filament-memory kind="briefing">/);
+    const pin = archive.getChain(id).meta.loopPrefix;
+    assert.equal(pin.layout, 2);
+    // What the build before kept: its prefix with no layout, the system's bytes as one text, and the request's print.
+    const held = archive.readLoopPrefix(id, pin.hash);
+    const { layout: _, ...before } = pin;
+    archive.mergeMeta(id, { loopPrefix: { ...before, sent: sha256(JSON.stringify([held.request + held.system, [...held.tools, ...held.memory]])) } });
+    const old = JSON.stringify({ type: "text", text: held.request + held.system });
+    const print = archive.lastPrompt(id, "harness");
+    archive.keepPrompt(id, "harness", { ...print, system: { chars: 2 + old.length, blocks: ["system:" + createHash("sha256").update(old).digest("base64url").slice(0, 24)] } });
+    assert.deepEqual((await chat.app.app.sessions.preview(id, {})).current.printChanged, briefing ? [UPDATED] : []);
+    const asked = await chat.app.api(chat.api + "/turns", { method: "POST", body: { stream: false, content: "two" } });
+    if (briefing) {
+      assert.equal(asked.status, 409);
+      const body = await asked.json();
+      const q = body?.errorBody?.resumeQuestion ?? body?.resumeQuestion;
+      assert.deepEqual([q?.why, q?.changes], ["changed", [UPDATED]]);
+      await chat.send("two", { sendAsIs: true });
+    } else assert.equal(asked.status, 200, await asked.text());
+    assert.equal(archive.getChain(id).meta.loopPrefix.layout, 2, "the prefix is kept in the layout it went out in");
+    await chat.send("three");
+    const checks = ticks(chat).flatMap(r => r.promptChecks || []);
+    assert.deepEqual(checks.filter(c => c.unexplained), []);
+    const changes = checks.slice(1).flatMap(c => c.changes);
+    assert.deepEqual([...new Set(changes.filter(c => c.at.startsWith("system")).map(c => c.event))], briefing ? ["update"] : [], JSON.stringify(changes));
+    assert.equal(checks.at(-1).changed, 0, "the message after goes on the cache it wrote");
+  }));
 }

@@ -219,7 +219,7 @@ run inside the draft.
 - The ring updates on compaction. `filament chats context <id>` lists count, writer, calls, cost and
   refusals. Add `retry` to clear them. **Same model** excludes side writers.
 - `filament chats cache <id> --json` lists retries. Sum only `round-cache`. Report `unexplained`.
-  `upgrade` runs once. `rules` marks operator edits.
+  `upgrade` runs once. `rules` marks operator edits. A loop `compaction` row reads its tools and prompt.
 - Calls fit the writer's window, slices fit `rules.trim.maxSliceTokens`. Rows explain fallbacks.
 - Settings › Experimental › **Ask before compacting** offers writers and local folds.
 - **Back after a break** (`context.compaction.resumeQuestion`) asks before a full-price cold read.

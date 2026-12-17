@@ -306,14 +306,45 @@ function dropEffort(body) {
 
 /** Skip trailing empty text without crossing a marker already supplied by the client. @param {any} blocks @param {any} marker */
 function markEnd(blocks, marker) {
-  if (!Array.isArray(blocks)) return null;
+  const i = endOf(blocks, (b) => !b.text);
+  return i < 0 ? null : markAt(blocks, i, marker);
+}
+
+/**
+ * The last block of `blocks` that `skip` passes over to reach — text it skips, unless the client marked it — or -1.
+ * @param {any} blocks @param {(b: any) => boolean} skip
+ */
+function endOf(blocks, skip) {
+  if (!Array.isArray(blocks)) return -1;
   let i = blocks.length - 1;
-  while (blocks[i]?.type === "text" && !blocks[i].text && !blocks[i].cache_control) i--;
+  while (blocks[i]?.type === "text" && !blocks[i].cache_control && skip(blocks[i])) i--;
+  return i;
+}
+
+/** `blocks` with a marker on block `i`, as a copy; null where it holds one already or is thinking. @param {any[]} blocks @param {number} i @param {any} marker */
+function markAt(blocks, i, marker) {
   const b = blocks[i];
   if (!b || typeof b !== "object" || b.cache_control || b.type === "thinking" || b.type === "redacted_thinking") return null;
   const copy = blocks.slice();
   copy[i] = Object.assign(Array.isArray(b) ? [...b] : { ...b }, { cache_control: { ...marker } });
   return copy;
+}
+
+// Memory's own system block (services/memory/brain.js `memoryBlock`): renewed at a compaction, so the system's mark goes
+// on the block before it, and the tools and the prompt ahead stay cached when it moves.
+const MEMORY_BLOCK = /^\s*<filament-memory\b/;
+
+/**
+ * Where the system's marker goes: its last block that is not memory's, past trailing empty text, where the system up to
+ * it is `min` characters or more; else its last block, where the whole is. -1 where neither is worth a mark.
+ * @param {any[]} system @param {number} min
+ */
+function systemMarkAt(system, min) {
+  const long = (/** @type {number} */ i) => i >= 0 && textLength(system.slice(0, i + 1)) >= min;
+  const before = endOf(system, (b) => !b.text || MEMORY_BLOCK.test(b.text));
+  if (long(before)) return before;
+  const end = endOf(system, (b) => !b.text);
+  return long(end) ? end : -1;
 }
 
 function applyCache(body, rules, changes, turnUser, cacheBefore, previousTurn) {
@@ -323,9 +354,10 @@ function applyCache(body, rules, changes, turnUser, cacheBefore, previousTurn) {
   if (existing >= 4 || (rules.cache.respectClient && existing)) return;
   const marker = rules.cache.ttl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
   let added = [];
-  if (body.system && allows(-1) && textLength(body.system) >= (rules.cache.minSystemChars || 0)) {
+  if (body.system && allows(-1)) {
     const system = typeof body.system === "string" ? [{ type: "text", text: body.system }] : body.system;
-    const copy = markEnd(system, marker);
+    const at = systemMarkAt(system, rules.cache.minSystemChars || 0);
+    const copy = at >= 0 ? markAt(system, at, marker) : null;
     if (copy) {
       body.system = copy;
       added.push("system");

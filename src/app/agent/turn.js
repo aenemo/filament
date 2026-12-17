@@ -23,7 +23,7 @@ import { craftAtOf } from "./craft-tool.js";
 import { COME_BACK } from "./come-back.js";
 import { RUN_CHECK } from "./run-check.js";
 import { PROMPT_VERSION } from "./prompt.js";
-import { loopSystem } from "./system.js";
+import { loopSystem, systemSent, systemText } from "./system.js";
 import { warmPrefix } from "./warm-prefix.js";
 import { cacheLifetime, ttlMsOf } from "../sessions/cache-clock.js";
 import { applyPrefix, forkBaseOf, profileFor } from "./profile.js";
@@ -1526,12 +1526,12 @@ export function createAgentLoopTurn(deps) {
       messages = withNote(messages, moved.text);
       said.tail.push(moved.text);
     }
-    // The system text the request carries leads the loop's: memory's briefing and the goal, which memory's prepare
-    // placed there. Each tick's memory pass takes them out and places them again, so what the ticks send holds.
+    // The system text the request carries follows the loop's, a block of its own: memory's briefing and the goal, which
+    // memory's prepare placed there. Each tick's memory pass takes them out and places them again, so what the ticks send holds.
     const sysText = Array.isArray(body.system)
       ? body.system.filter((b) => b?.type === "text").map((b) => b.text).filter(Boolean).join("\n")
       : body.system;
-    // Instructions and skills (§5.6) close the system prompt: the project's files, the session's text, the skills
+    // Instructions and skills (§5.6) close the loop's own prompt: the project's files, the session's text, the skills
     // catalogue and any skill the newest message triggers. The block's hash is on the record, so a file that changed
     // between turns is visible there.
     // A fork's system prompt already carries the main agent's instructions and skills, as they were sent.
@@ -1679,7 +1679,7 @@ export function createAgentLoopTurn(deps) {
     let request = prefix?.request ?? sys.request;
     let standing = prefix?.system ?? sys.standing;
     let read = sys.instr?.read ?? sysInput.instructionsKept;
-    const fullSystem = forked ? forked.system : request + standing;
+    const fullSystem = forked ? forked.system : native ? systemSent(request, standing) : request + standing;
     // Memory appends these to each tick after the loop builds it. The briefing is already in fullSystem.
     let memoryTools = prefix?.memory ?? memoryNow;
     // What the session's MCP servers add to every request — their tools and the prompt's sentence naming them: the
@@ -2019,7 +2019,7 @@ export function createAgentLoopTurn(deps) {
         else delete b.tools;
       }
       let sentOn = cacheTtlMs === profile.cacheTtlMs ? profile : Object.freeze({ ...profile, cacheTtlMs });
-      // On renewal memory prepares only the leading request. A first briefing belongs ahead of the standing instructions.
+      // On renewal memory prepares only its own part, which the standing prompt keeps ahead of it.
       const tick = native && refresh ? { ...b, system: standing && request ? request.slice(0, -2) : request } : b;
       const inspectPrompt = history.sending(b, at);
       // Until its first accepted request the turn's message is the newest and still its opening: what memory places there
@@ -2039,7 +2039,7 @@ export function createAgentLoopTurn(deps) {
         }
         if (native && refresh) {
           request = prepared.system?.trim() ? prepared.system + (standing ? "\n\n" : "") : "";
-          b.system = request + standing;
+          b.system = systemSent(request, standing);
           profile = withPrefix(b.system, sentOn.tools);
           sentOn = Object.freeze({ ...profile, cacheTtlMs });
         }
@@ -2496,7 +2496,7 @@ export function createAgentLoopTurn(deps) {
     let profile = profileFor(cfg, { model, system: fullSystem, tools: shownTools, memoryTools, maxTokens, thinking, window: windowOf, chatTtl: lifetime(doc, model, cfg) });
     const withPrefix = (system, offered) => Object.freeze({
       ...profile, system, tools: offered, memoryTools,
-      fixed: estimateTokens(system) + estimateTokens(JSON.stringify([...offered, ...memoryTools])),
+      fixed: estimateTokens(systemText(system)) + estimateTokens(JSON.stringify([...offered, ...memoryTools])),
     });
     const renewPrefix = () => {
       const head = headNow();
@@ -2510,7 +2510,7 @@ export function createAgentLoopTurn(deps) {
       standing = prefix?.system ?? current.standing;
       bindNames(prefix);
       memoryTools = prefix?.memory ?? memoryNow;
-      profile = withPrefix(request + standing, prefix?.tools ?? tools);
+      profile = withPrefix(systemSent(request, standing), prefix?.tools ?? tools);
     };
     /**
      * The profile the conversation the provider holds was sent with: the newest request's that came back whole, else
@@ -2554,7 +2554,7 @@ export function createAgentLoopTurn(deps) {
       // A step switch applies the chosen window now. Other edits await the next composition.
       const choice = native && composedChoice ? { ...composedChoice, window: archiveOf.chainSettings(instrChain)?.model?.window ?? null } : composedChoice;
       const selected = native ? selectPrefix({ ...current, request }, name, cfgNow, false, archiveOf.metaOf(instrChain, ["loopPrefix"]).loopPrefix, headNow(), choice) : null;
-      const system = (selected?.request ?? request) + (selected?.system ?? current.standing);
+      const system = native ? systemSent(selected?.request ?? request, selected?.system ?? current.standing) : request + current.standing;
       const doc = compSettingsNow();
       const cap = Number(doc?.model?.maxTokens) > 0 ? Math.floor(Number(doc.model.maxTokens)) : outputCeiling(cfgNow, name);
       const budget = Number(doc?.model?.thinking?.budget) >= THINKING_MIN ? Math.floor(Number(doc.model.thinking.budget)) : 0;

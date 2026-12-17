@@ -75,6 +75,7 @@ export async function cacheProbe(model, request, report, { retry = false } = {})
           check(!row.refused, "Provider refused a request");
           check(json?.usage?.cache_read_input_tokens === row.cacheRead && json.usage.cache_creation_input_tokens === row.cacheWrite,
             "Missing or invalid cache counts");
+          check(attempts !== 2 || row.cacheRead > 0, "The request after the fold read nothing from cache: its tools and prompt were written again");
           const calls = json.content.filter(b => b.type === "tool_use");
           if (file) {
             check(calls.length === 1 && calls[0].name === "read" && calls[0].input?.path === file &&
@@ -102,6 +103,8 @@ export async function cacheProbe(model, request, report, { retry = false } = {})
         stage = name;
         await send("read " + name + ".txt");
       }
+      // A memory the fold's renewed briefing carries: the request after it reads the tools and the prompt ahead of it.
+      archive.items.add({ projectId: archive.getChain(id).project_id, kind: "rule", origin: "person", status: "confirmed", text: "Cache probe files are disposable." });
       stage = "wake";
       await send(wake, { sendAsIs: true });
       check(attempts === 3 && foldAt === 1, "Unexpected number or order of requests");

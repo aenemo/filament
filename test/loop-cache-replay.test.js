@@ -13,6 +13,114 @@ import { promptCache } from "./helpers/prompt-cache.js";
 const wakeKey = messageHash({ role: "user", content: [text(LETTER_WAKE_LINE)] });
 const card = { sample: { input: 10, cacheRead: 1, cacheWrite: 12.5 } };
 
+const weigh = ({ cache_control: _, ...block }) => estimateTokens(JSON.stringify(block));
+const isMemory = block => /^\s*<filament-memory\b/.test(block?.text || "");
+/** A request part by part, in the replay's weight: the tools, the standing prompt and memory's part of the system. */
+function partsOf(body) {
+  const system = typeof body.system === "string" ? [text(body.system)] : body.system || [];
+  const sum = list => list.reduce((n, b) => n + weigh(b), 0);
+  return { tools: sum(body.tools || []), standing: sum(system.filter(b => !isMemory(b))), memory: sum(system.filter(isMemory)),
+    memoryText: system.filter(isMemory).map(b => b.text).join("") };
+}
+const seed = (chat, words) => chat.archive.items.add({ projectId: chat.archive.getChain(chat.id).project_id, kind: "rule", origin: "person", status: "confirmed", text: words });
+const big = (root, name) => writeFileSync(join(root, name + ".txt"), Array.from({ length: 2400 }, (_, i) => name + " line " + i + ": some words to read").join("\n"));
+
+test("the request after a compaction reads the tools and the standing prompt, the renewed briefing written after them", async t => {
+  const cache = promptCache(weigh);
+  const rows = [];
+  let file = "";
+  let step = 0;
+  await wireChat({
+    strict: true,
+    settings: { context: { compaction: { method: "summary", instantTokens: 0, writer: "session", mode: "auto", thresholdPercent: 50 } } },
+    configure: cfg => { cfg.upstreams[0].pricing["brain-model"].contextTokens = 81_000; },
+    answer: (body, n) => {
+      const last = body.messages.at(-1).content?.find?.(b => b.type === "tool_result");
+      step++;
+      const summary = file === "three" && step > 1 && !last;
+      rows.push({ file, summary, ...partsOf(body), ...cache(body, n) });
+      if (summary) return reply([text("<summary>\nThese are earlier turns.\n</summary>")]);
+      if (file === "three" && last?.tool_use_id === "r-three") return signed(body, use("post"));
+      return last ? signed(body, text()) : signed(body, use("r-" + file, "read", { path: file + ".txt" }));
+    },
+  }, async chat => {
+    seed(chat, "When reading files use cyan mode for all exports.");
+    for (const name of ["one", "two", "three", "four"]) {
+      if (name === "three") seed(chat, "When reading files use post-fold-omega mode for all exports.");
+      file = name;
+      step = 0;
+      big(chat.root, name);
+      await chat.send("read " + name + ".txt");
+    }
+    assert.equal(chat.archive.getCompactions(chat.id).at(-1).method, "summary");
+    // Between turns: a compaction the next turn finds, its briefing seated afresh.
+    seed(chat, "When reading files use between-turns-zeta mode for all exports.");
+    chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: 4, summaryText: "Earlier work complete", kind: "autofit", method: "summary", window: "harness" });
+    file = "five";
+    step = 0;
+    big(chat.root, "five");
+    const cold = rows.length;
+    await chat.send("read five.txt", { sendAsIs: true });
+    const s = rows.findIndex(r => r.summary);
+    const after = [rows[s + 1], rows[cold]];
+    t.diagnostic(JSON.stringify(rows.map(({ memoryText: _, ...r }) => r)));
+    assert.ok(s > 0 && rows[s].read > 0, "the summary request read the conversation it summarizes");
+    assert.doesNotMatch(rows[s - 1].memoryText, /post-fold-omega/);
+    assert.match(after[0].memoryText, /post-fold-omega/, "the compaction renewed the briefing");
+    for (const r of after) {
+      assert.ok(r.tools > 0 && r.standing > 0 && r.memory > 0, JSON.stringify(r));
+      assert.equal(r.hit, -1, "the read ends at the system's mark");
+      assert.equal(r.read, r.tools + r.standing, "the tools and the standing prompt come from cache");
+    }
+  });
+});
+
+test("two compactions further apart than the cache entry's life: what the second reads hangs on the provider", async t => {
+  const out = {};
+  for (const path of [false, true]) {
+    const cache = promptCache(weigh, { path });
+    const rows = [];
+    let clock = 0;
+    await wireChat({
+      settings: { model: { cacheTtl: "5m" } },
+      answer: body => {
+        const r = { ...partsOf(body), ...cache(body, clock++) };
+        rows.push(r);
+        return body.messages.at(-1).content?.some?.(b => b.type === "tool_result") ? signed(body, text()) : signed(body, use("r" + rows.length));
+      },
+    }, async chat => {
+      const firsts = [];
+      const turn = async (words, extra) => {
+        firsts.push(rows.length);
+        await chat.send(words, extra);
+      };
+      seed(chat, "When reading files use cyan mode for all exports.");
+      for (let i = 0; i < 3; i++) await turn("go on");
+      for (const [n, words] of [[3, "first-fold-omega"], [7, "second-fold-zeta"]]) {
+        seed(chat, `When reading files use ${words} mode for all exports.`);
+        chat.archive.addCompaction(chat.id, { fromTurn: 1, toTurn: n, summaryText: "Earlier work " + n, kind: "autofit", method: "summary", window: "harness" });
+        await turn("go on", { sendAsIs: true });
+        // Turns a third of the entry's life apart: the chat stays warm, the standing prompt is read only inside longer reads.
+        for (let i = 0; i < 3; i++) {
+          clock += 100;
+          await turn("go on");
+        }
+      }
+      out[path ? "path" : "hit"] = { rows, compactions: [rows[firsts[3]], rows[firsts[7]]] };
+    });
+  }
+  t.diagnostic(JSON.stringify(Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.compactions.map(({ memoryText: _, ...r }) => r)]))));
+  for (const { compactions: [first, second] } of Object.values(out)) {
+    assert.equal(first.read, first.tools + first.standing);
+    assert.ok(second.memory > 0 && second.standing === first.standing && second.tools === first.tools);
+  }
+  // A provider that keeps alive what a longer read holds: the second compaction reads them as the first did.
+  assert.equal(out.path.compactions[1].read, out.path.compactions[1].tools + out.path.compactions[1].standing);
+  // One that refreshes only the entry it read: the standing prompt's ran out, and the second writes it again, as every
+  // compaction did before memory's part followed it. The live check (docs/GUIDE.md) says which.
+  assert.equal(out.hit.compactions[1].read, 0);
+});
+
 test("three warm starts read the previous round after repeated wakes and a Reviewer edit", async t => {
   const cache = promptCache(block => estimateTokens(JSON.stringify(block)));
   const refused = [];

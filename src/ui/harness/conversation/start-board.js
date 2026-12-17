@@ -483,7 +483,7 @@ export function createStartBoard(io, o = {}) {
   const compCard = card("compaction");
   const instrCard = card("instructions");
   // The persistent text box: "Also tell it…" writes instructions.session, held; its count is the server's.
-  const extra = /** @type {HTMLTextAreaElement} */ (mk("textarea", { class: "nt-extra", rows: "3", placeholder: "Anything this chat must always follow — it rides the end of the system prompt", "aria-label": "Extra instructions for this chat" }));
+  const extra = /** @type {HTMLTextAreaElement} */ (mk("textarea", { class: "nt-extra", rows: "3", placeholder: "Anything this chat must always follow — it rides the end of the agent's own prompt", "aria-label": "Extra instructions for this chat" }));
   let extraTimer = 0;
   extra.addEventListener("input", () => {
     clearTimeout(extraTimer);
@@ -966,7 +966,7 @@ export function createStartBoard(io, o = {}) {
       (ins.missing || []).length ? note(mk, `Looked for, not found: ${ins.missing.join(", ")}`) : null,
       // A folder below the chat's tells its own as the agent works there (the Designer's answer of 10-27).
       loop ? note(mk, "Folders below: told when the agent first works there.") : null,
-      part ? note(mk, coder ? `${tok(part)} tokens in Filament's context for it.` : `${tok(part)} tokens at the end of the system prompt.`) : null,
+      part ? note(mk, coder ? `${tok(part)} tokens in Filament's context for it.` : `${tok(part)} tokens at the end of the agent's own prompt.`) : null,
     ];
     instrHead.replaceChildren(head(mk, { icon: "scrollText", title: "Instructions", sub: "What it must always follow", trailing: tag("instructions") }));
     extraTitle.replaceChildren(ownTitle("Also tell it…", dropper(["instructions.session"])));

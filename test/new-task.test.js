@@ -248,7 +248,8 @@ describe("which engine a name reaches (NT-D8)", () => {
     assert.match(turn, /const sys = loopSystem\(sysInput\);/, "the loop assembles its prompt through loopSystem");
     assert.match(turn, /let request = prefix\?\.request \?\? sys\.request;/);
     assert.match(turn, /let standing = prefix\?\.system \?\? sys\.standing;/);
-    assert.match(turn, /const fullSystem = forked \? forked\.system : request \+ standing;/);
+    // A chat's own loop lays memory's part after the standing prompt (`systemSent`); a request from outside, as it came.
+    assert.match(turn, /const fullSystem = forked \? forked\.system : native \? systemSent\(request, standing\) : request \+ standing;/);
   });
 });
 

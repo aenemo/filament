@@ -162,12 +162,13 @@ const listed = (names) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} a
 
 /**
  * What changed between the print a chat last sent and the one it would send now, in words — none where they agree.
- * @param {LoopPrint | null | undefined} was @param {LoopPrint} now @returns {string[]}
+ * `updated`: the build moved what the chat sends though its print did not (warm-prefix.js `relaidOf`).
+ * @param {LoopPrint | null | undefined} was @param {LoopPrint} now @param {{ updated?: boolean }} [o] @returns {string[]}
  */
-export function printChanges(was, now) {
+export function printChanges(was, now, { updated = false } = {}) {
   if (!was || was.v !== 1) return [];
   const out = [];
-  if (was.build !== now.build) out.push("Filament was updated: what it tells the agent, or its tools, changed");
+  if (was.build !== now.build || updated) out.push("Filament was updated: what it tells the agent, or its tools, changed");
   const added = Object.keys(now.mcp).filter((n) => !(n in was.mcp));
   const gone = Object.keys(was.mcp).filter((n) => !(n in now.mcp));
   const moved = Object.keys(now.mcp).filter((n) => n in was.mcp && was.mcp[n] !== now.mcp[n]);
