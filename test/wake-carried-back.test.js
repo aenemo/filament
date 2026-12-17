@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT, TEST_ENVIRONMENT } from "./helpers/app.js";
+import { estimateBodyTokens } from "../src/core/tokens.js";
 import { gate, removeDirs, until } from "./helpers/wait.js";
 import * as hands from "../src/adapters/tools/hands.js";
 import * as wakes from "../src/app/sessions/wake.js";
@@ -488,6 +489,45 @@ describe("what a turn told goes back untold", () => {
     assert.deepEqual([registry.envelopes("c").length, registry.queued("c")], [4, 1], "each once");
   });
 
+  // (fails before: yes — the lead's carry budget (lt_bbfca196 1(b)): what a turn's budget left had no mark, no time it
+  // came, and the turn's running inbox took it)
+  test("what a turn's budget leaves is marked owed — exactly it —, kept with when it came across a restart, taken by no running turn, and carried once", () => {
+    const { registry, kept } = registryOf();
+    registry.tell("c", word("[Filament: one]"));
+    registry.tell("c", word("[Filament: two]"));
+    registry.letter("c", { text: "A letter.", from: "chat-b", description: "Chat B", sender: 'the chat "B"', subject: "One" });
+    const [one, two] = registry.peekQueued("c");
+    const [letter] = registry.wakeLetters("c");
+    assert.ok([one, two, letter.delivery].every((d) => Number(d.at) > 0), "each says when it came");
+    registry.ackQueued("c", [one], [], [two, letter.delivery]);
+    assert.deepEqual(kept.saved.map((d) => [d.text, d.owed, Number(d.at) > 0]), [["[Filament: two]", true, true], ["A letter.", true, true]], "kept for a restart");
+    assert.deepEqual(registry.envelopes("c").map((/** @type {any} */ e) => [e.n, e.owed]), [[1, true]], "the letter still sealed, said owed");
+    // A restart: the registry reads what was kept.
+    const after = registryOf({ saved: kept.saved }).registry;
+    const back = after.peekQueued("c");
+    assert.deepEqual(back.map((/** @type {any} */ d) => [d.text, d.owed, d.at]), [["[Filament: two]", true, two.at]], "owed, and when it came");
+    assert.deepEqual([after.reportsDue("c"), after.lettersDue("c"), after.envelopes("c").map((/** @type {any} */ e) => e.owed)], [true, true, [true]], "each still owes its wake");
+    // A turn that carries nothing (a command's, an answer's) runs meanwhile: its inbox takes none of them, sealed or not.
+    after.tell("c", word("[Filament: three, while it runs]"));
+    const door = after.openTurn({ chainId: "c", runId: "turn-1", cwd: tmpdir(), mode: "edit", model: "m", thinking: null, fork: null });
+    assert.deepEqual(door.inbox.take({ end: true }).map((/** @type {any} */ t) => t.text), ["[Filament: three, while it runs]"], "only what came unweighed");
+    door.close();
+    // Nor one whose agent opens no envelopes, which takes every other sealed one whole (EN-D10).
+    const blind = after.openTurn({ chainId: "c", runId: "turn-blind", cwd: tmpdir(), mode: "edit", model: "m", thinking: null, fork: null, opens: () => false });
+    assert.deepEqual(blind.inbox.take({ end: true }), [], "the letter stays sealed for the wake that carries it");
+    blind.close();
+    assert.deepEqual([after.peekQueued("c").map((/** @type {any} */ d) => d.text), after.envelopes("c").length], [["[Filament: two]"], 1]);
+    // The next turn that carries them takes both: the marks go with them, and nothing is carried twice.
+    after.ackQueued("c", after.peekQueued("c"), after.wakeLetters("c").map((/** @type {any} */ l) => l.delivery), []);
+    assert.deepEqual([after.queued("c"), after.envelopes("c").length], [0, 0]);
+    // A turn that owes nothing takes back a mark an earlier turn left: owed is what its own message says.
+    after.tell("c", word("[Filament: four]"));
+    const [four] = after.peekQueued("c");
+    after.ackQueued("c", [], [], [four]);
+    after.ackQueued("c", [], [], []);
+    assert.equal(after.peekQueued("c")[0].owed, undefined);
+  });
+
   // (fails before: yes — the review of 12-16: a chat's letter that came after the wake chose what to carry, before its
   // turn opened, lost its wake there and was only listed sealed; a paused agent could leave it unread for good — and a
   // sub-agent's always did, the lead's of 12-16)
@@ -572,10 +612,11 @@ const wordsOf = (/** @type {any} */ m) => JSON.stringify(m ?? "");
 
 /**
  * A Filament whose chats run its loop on a fake model the test scripts (`brain`), with what waits for a chat and how it
- * stands. `againMs`: the waker's waits, the app's own (1, 5 and 15 minutes) where none is given.
- * @param {{ againMs?: number[] }} [o]
+ * stands. `againMs`: the waker's waits, the app's own (1, 5 and 15 minutes) where none is given. `window`: the model's
+ * window, its own where none is given.
+ * @param {{ againMs?: number[], window?: number }} [o]
  */
-const loopApp = async ({ againMs } = {}) => {
+const loopApp = async ({ againMs, window } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "filament-wake-back-"));
   writeFileSync(join(root, "note.txt"), "a note\n");
   const state = {
@@ -592,26 +633,39 @@ const loopApp = async ({ againMs } = {}) => {
     if (isWakeMessage(lastOf(call))) state.wakes.push({ at: Date.now(), words: wordsOf(lastOf(call)) });
     return state.brain(call);
   });
-  const shim = await startApp({
+  /** @type {NonNullable<Parameters<typeof startApp>[0]>} */
+  const options = {
     memory: true,
+    keep: true,
     environment: (root) => state.environment(root),
     configure: (cfg) => {
-      cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true }];
+      cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, ...(window ? { pricing: { "brain-model": { input: 1, output: 1, contextTokens: window } } } : {}) }];
       cfg.routes = [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
       cfg.memory.autopilot = { enabled: false };
       cfg.agentLoop = { enabled: true, permissions: "edit", roots: [root], readerModel: "" };
     },
     ...(againMs ? { overrides: { wakeAgainMs: againMs } } : {}),
-  });
+  };
+  let shim = await startApp(options);
   const at = (/** @type {string} */ id) => `/api/sessions/${encodeURIComponent(id)}`;
   return {
     state,
     up,
-    shim,
+    get shim() {
+      return shim;
+    },
     root,
-    /** A chat, its sub-agents' settings `subagents` beside Filament's own for the test. @param {Record<string, unknown>} [subagents] */
-    create: async (subagents = {}) => {
-      const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings: { subagents: { worktree: false, ...subagents } } } });
+    /** Filament stopped, and started again on the same data folder. */
+    restart: async () => {
+      await shim.stop();
+      shim = await startApp({ ...options, dataDir: shim.dataDir });
+    },
+    /**
+     * A chat, its sub-agents' settings `subagents` beside Filament's own for the test, and its other settings `settings`.
+     * @param {Record<string, unknown>} [subagents] @param {Record<string, unknown>} [settings]
+     */
+    create: async (subagents = {}, settings = {}) => {
+      const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings: { ...settings, subagents: { worktree: false, ...subagents } } } });
       if (r.status !== 200) assert.fail(`HTTP ${r.status}: ${await r.text()}`);
       return String((await r.json()).id);
     },
@@ -1234,6 +1288,189 @@ describe("a chat on Filament's loop: no letter left unread", () => {
   });
 });
 
+// One budget for what one turn's message carries (carry-budget.js; the lead's lt_bbfca196 1(b)): what waited rides
+// oldest first in half the room under the line, the oldest whole up to what the window holds, room made for it first,
+// else its head and a pointer; the rest waits for the next turn, said in Filament's line, carried exactly once.
+describe("a chat on Filament's loop: what waited rides within one budget", () => {
+  const WINDOW = 100_000;
+  /** @type {Awaited<ReturnType<typeof loopApp>>} */
+  let app;
+  before(async () => {
+    app = await loopApp({ window: WINDOW });
+  });
+  after(() => app.stop());
+  /** Words of about `tokens` tokens, `mark` on each line. @param {string} mark @param {number} tokens */
+  const big = (mark, tokens) => Array.from({ length: Math.ceil(tokens / 11) }, (_, i) => `${mark} line ${i}: ${"abcdefghij".repeat(3)}`).join("\n");
+  /** A report of the task graph's, as it tells the chat. @param {string} mark @param {number} tokens */
+  const reportOf = (mark, tokens) => `[Filament: ${mark} is done]\n${big(mark, tokens)}`;
+  /** A message's text blocks. @param {any} m @returns {string[]} */
+  const textsOf = (m) => (Array.isArray(m?.content) ? m.content : [{ type: "text", text: String(m?.content ?? "") }]).filter((/** @type {any} */ b) => b?.type === "text").map((/** @type {any} */ b) => String(b.text));
+  /** The agent's requests, in order, the newest message of each as its text blocks. */
+  const asked = () => app.up.received.filter((c) => c.kind === "anthropic" && c.body?.tools?.length).map((c) => ({ call: c, texts: textsOf(lastOf(c)) }));
+  /** Which of `marks` a message carries, each by its report's first line. @param {string[]} texts @param {string[]} marks */
+  const carriedIn = (texts, marks) => marks.filter((k) => texts.some((t) => t.startsWith(`[Filament: ${k} is done]`)));
+  /** A report told the chat's agent while no turn runs, waking the chat or not. @param {string} id @param {string} text @param {boolean} wakes */
+  const tell = (id, text, wakes) => /** @type {any} */ (app.shim.app).subagents.tell(id, { text, from: "", description: "the task graph", spends: [], wrote: false, wakes });
+  /**
+   * The model's reply `t`, its provider counting the request as Filament weighs it: the next composition stands on
+   * that count (compose.js `countedHistory`). @param {any} call @param {string} t
+   */
+  const counted = (call, t) => anthropicReply("", { model: "brain-model", stop: "end_turn", blocks: [{ type: "text", text: t }], usage: { input_tokens: estimateBodyTokens(call.body, "request"), output_tokens: 7 } });
+  /** Filament makes room at the line by itself, with no card. */
+  const AUTO = { context: { compaction: { mode: "auto" } } };
+
+  // The loop's request holds about 16,000 tokens before any message, its line at 85,000 of the 100,000 window. A report
+  // here weighs about 19,700: two pass the first message's budget (about 34,000), and each turn's history leaves less.
+
+  // (fails before: yes — one wake carried every report that waited, whatever it weighed)
+  test("three reports past its budget: each wake carries the oldest that fit, says in Filament's line what waits, and the next wake carries it — each once, in order", async () => {
+    const id = await app.create();
+    app.state.brain = (call) => counted(call, "HI");
+    assert.equal((await app.send(id, "hello")).status, 200);
+    app.state.brain = (call) => counted(call, "HANDLED");
+    const from = asked().length;
+    for (const k of ["KA", "KB", "KC"]) tell(id, reportOf(k, 17_000), true);
+    await until(() => (app.wakesOf("KC line 0:").length ? true : null), "the wake that carries the third", { timeoutMs: 30_000 });
+    await app.rests(id);
+    const lasts = asked().slice(from).map((a) => a.texts);
+    assert.equal(lasts.length, 3, "a wake each");
+    assert.deepEqual(lasts.map((t) => carriedIn(t, ["KA", "KB", "KC"])), [["KA"], ["KB"], ["KC"]], "oldest first, each once");
+    assert.equal(lasts[0].at(-2), "[Filament: 2 more reports wait; your next turn carries them.]");
+    assert.equal(lasts[1].at(-2), "[Filament: 1 more report waits; your next turn carries it.]");
+    assert.ok(!lasts[2].some((t) => /more reports? wait/.test(t)), "nothing waits after the last");
+    assert.ok(lasts.every((t) => t.at(-1) === wakes.REPORT_WAKE_LINE), "the wake's own line last");
+    assert.ok(!lasts[2].some((t) => t.includes("more characters of this answer")), "the last rides whole past its budget: the window holds it");
+    assert.equal(await app.queued(id), 0);
+  });
+
+  // (fails before: yes — the same; and nothing said when a report waited past a turn)
+  test("a restart between turns keeps what the budget left: the person's next message carries it, Filament's line ahead of their words, nothing twice", async () => {
+    const id = await app.create();
+    app.state.brain = (call) => counted(call, "HI");
+    for (const k of ["PA", "PB", "PC"]) tell(id, reportOf(k, 17_000), false);
+    const from = asked().length;
+    assert.equal((await app.send(id, "first")).status, 200);
+    assert.equal(await app.queued(id), 2, "two wait");
+    const owedNow = () => /** @type {any} */ (app.shim.app).subagents.peekQueued(id).map((/** @type {any} */ d) => [d.owed, d.at]);
+    const kept = owedNow();
+    assert.ok(kept.every(([owed, at]) => owed === true && at > 0), JSON.stringify(kept));
+    await app.restart();
+    assert.equal(await app.queued(id), 2, "and still wait after the restart");
+    assert.deepEqual(owedNow(), kept, "owed, and when each came, as kept");
+    assert.equal((await app.send(id, "second")).status, 200);
+    assert.equal((await app.send(id, "third")).status, 200);
+    const lasts = asked().slice(from).map((a) => a.texts);
+    assert.deepEqual(lasts.map((t) => carriedIn(t, ["PA", "PB", "PC"])), [["PA"], ["PB"], ["PC"]], "oldest first, each once");
+    assert.deepEqual(lasts.map((t) => t.slice(-2)), [
+      ["[Filament: 2 more reports wait; your next turn carries them.]", "first"],
+      ["[Filament: 1 more report waits; your next turn carries it.]", "second"],
+      [`[Filament: PC is done]\n${big("PC", 17_000)}`, "third"],
+    ]);
+    assert.equal(await app.queued(id), 0);
+  });
+
+  // (fails before: yes — one wake opened every letter that waited, whatever they weighed)
+  test("three letters past its budget: a wake opens the oldest that fit, the rest stay sealed owing their wake, and the next wakes open them — each once", async () => {
+    const id = await app.create();
+    app.state.brain = (call) => counted(call, "HI");
+    assert.equal((await app.send(id, "hello")).status, 200);
+    app.state.brain = (call) => counted(call, "HANDLED");
+    const from = asked().length;
+    for (const k of ["LA", "LB", "LC"]) /** @type {any} */ (app.shim.app).subagents.letter(id, { text: big(k, 17_000), subject: k, from: "chat-b", description: "Chat B", sender: 'the chat "B"' });
+    await until(() => (app.wakesOf("LC line 0:").length ? true : null), "the wake that opens the third", { timeoutMs: 30_000 });
+    await app.rests(id);
+    const lasts = asked().slice(from).map((a) => a.texts);
+    const opened = (/** @type {string[]} */ t, /** @type {string} */ k) => t.some((x) => /^\[Filament: envelope \d+, opened/.test(x) && x.includes(`${k} line 0:`));
+    assert.deepEqual(lasts.map((t) => ["LA", "LB", "LC"].filter((k) => opened(t, k))), [["LA"], ["LB"], ["LC"]], "oldest first, each once");
+    assert.deepEqual(lasts.map((t) => t.slice(-2)), [
+      ["[Filament: 2 more letters wait; your next turn carries them.]", wakes.LETTER_WAKE_LINE],
+      ["[Filament: 1 more letter waits; your next turn carries it.]", wakes.LETTER_WAKE_LINE],
+      [lasts[2].at(-2), wakes.LETTER_WAKE_LINE],
+    ], "said once, in Filament's line: no list of them as sealed, no reminder at the turn's end");
+    assert.ok(opened([lasts[2].at(-2) || ""], "LC"), "nothing waits after the last");
+    assert.equal((await (await app.shim.api(`/api/sessions/${encodeURIComponent(id)}/subagents`)).json()).envelopes.length, 0, "none left sealed");
+  });
+
+  // (fails before: yes — the letters a wake opened went ahead of the queue, whenever each came)
+  test("what came first rides first, a report ahead of a letter after it; Filament's line names each kind that waits", async () => {
+    const id = await app.create();
+    app.state.brain = (call) => counted(call, "HI");
+    assert.equal((await app.send(id, "hello")).status, 200);
+    app.state.brain = (call) => counted(call, "HANDLED");
+    const from = asked().length;
+    tell(id, reportOf("RA", 17_000), false);
+    tell(id, reportOf("RB", 17_000), false);
+    await sleep(20);
+    /** @type {any} */ (app.shim.app).subagents.letter(id, { text: big("LZ", 17_000), subject: "LZ", from: "chat-b", description: "Chat B", sender: 'the chat "B"' });
+    await until(() => (app.wakesOf("LZ line 0:").length ? true : null), "the wake that opens the letter", { timeoutMs: 30_000 });
+    await app.rests(id);
+    const [first] = asked().slice(from).map((a) => a.texts);
+    assert.deepEqual(carriedIn(first, ["RA", "RB"]), ["RA"], "the oldest");
+    assert.ok(!first.some((x) => x.includes("LZ line 0:")), "the letter waits behind the report");
+    assert.equal(first.at(-2), "[Filament: 1 more letter and 1 report wait; your next turn carries them.]");
+  });
+
+  // (fails before: yes — the same: an item the window could not hold went whole, though nothing made room for it)
+  test("a report the window holds only once the history gives way, where no way gives room: its head and Filament's pointer, after the line tried", async () => {
+    const id = await app.create({}, { context: { compaction: { mode: "auto", method: "fold" } } });
+    app.state.brain = (call) => counted(call, "HI");
+    assert.equal((await app.send(id, big("F1", 20_000))).status, 200);
+    assert.equal((await app.send(id, big("F2", 20_000))).status, 200);
+    tell(id, reportOf("NOROOM", 43_000), false);
+    const from = asked().length;
+    assert.equal((await app.send(id, "go")).status, 200);
+    const last = asked().slice(from).at(-1);
+    const carried = last?.texts.find((t) => t.startsWith("[Filament: NOROOM is done]")) || "";
+    assert.match(carried, /\n…\[Filament: [\d,]+ more characters of this answer \([\d,]+ in all\) are kept whole; filament_recall/, "the fold keeps the person's words: no room, so it is paged");
+    assert.ok(wordsOf(last?.call.body.messages).includes("F1 line 500:"), "the history as it stands");
+    assert.equal(await app.queued(id), 0);
+  });
+
+  // (fails before: yes — a report the window could not hold went whole, and the request failed at its provider)
+  test("a report past what the window can hold rides as its head and Filament's pointer to it whole, kept for the chat", async () => {
+    const id = await app.create({}, AUTO);
+    app.state.brain = (call) => counted(call, "HI");
+    const text = reportOf("HUGE", 80_000);
+    tell(id, text, false);
+    const from = asked().length;
+    assert.equal((await app.send(id, "go")).status, 200);
+    const [carried] = asked().slice(from).map((a) => a.texts.find((t) => t.startsWith("[Filament: HUGE is done]")) || "");
+    const pointer = carried.match(/\n…\[Filament: [\d,]+ more characters of this answer \([\d,]+ in all\) are kept whole; filament_recall\(\{ result: "r:([0-9a-f]{8})", from: (\d+) \}\) reads on from here, a part at a time\]$/);
+    assert.ok(pointer, carried.slice(-300));
+    assert.equal(text.slice(0, Number(pointer[2])), carried.slice(0, Number(pointer[2])), "its head, byte for byte");
+    assert.equal(await /** @type {any} */ (app.shim.app).memory.results.get(`chain:${id}`, pointer[1]), text, "kept whole for its pointer");
+    assert.equal(await app.queued(id), 0, "carried, not dropped");
+  });
+
+  // (fails before: yes — the same)
+  test("a report bigger than the room under the line but within the window's room rides whole", async () => {
+    const id = await app.create({}, AUTO);
+    app.state.brain = (call) => counted(call, "HI");
+    tell(id, reportOf("WIDE", 62_000), false);
+    const from = asked().length;
+    assert.equal((await app.send(id, "go")).status, 200);
+    const texts = asked().slice(from).at(-1)?.texts || [];
+    assert.equal(texts.find((t) => t.startsWith("[Filament: WIDE is done]")), reportOf("WIDE", 62_000), "whole");
+    assert.equal(await app.queued(id), 0);
+  });
+
+  // (fails before: yes — the same)
+  test("a report the window holds only once the history gives way: the line makes room first, then it rides whole", async () => {
+    const id = await app.create({}, AUTO);
+    app.state.brain = (call) => counted(call, "HI");
+    assert.equal((await app.send(id, big("H1", 20_000))).status, 200);
+    assert.equal((await app.send(id, big("H2", 20_000))).status, 200);
+    tell(id, reportOf("ROOM", 43_000), false);
+    const from = asked().length;
+    assert.equal((await app.send(id, "go")).status, 200);
+    const last = asked().slice(from).at(-1);
+    assert.equal(last?.texts.find((t) => t.startsWith("[Filament: ROOM is done]")), reportOf("ROOM", 43_000), "whole");
+    assert.equal(last?.texts.at(-1), "go");
+    assert.equal(/** @type {any} */ (app.shim.app).memory.archive.getCompactions(id).length, 1, "room was made first");
+    assert.ok(!wordsOf(last?.call.body.messages).includes("H1 line 500:"), "the history gave way before it went");
+  });
+});
+
 // What the loop itself takes as it builds a turn's first request (agent/turn.js `shellNews`, `fileNews`): the ends that
 // came for its agent since the sessions service told its own, and the files it read that changed since. A first request
 // no reply comes to — a usage wall, a sign-in, a 4xx — told the model nothing: the ends wait again, and no sighting moved.
@@ -1424,6 +1661,27 @@ describe("a chat on a coding agent: a wake's turn that fails", () => {
     const carried = tr.turns.filter((/** @type {any} */ t) => JSON.stringify(t.user).includes("REPORT-ACP") && t.final);
     assert.deepEqual(carried.map((/** @type {any} */ t) => t.woke), [true], "one answered turn of the chat holds the report, Filament's own");
     assert.equal(app.subagents.queued(id), 0, "nothing waits any more");
+  });
+
+  // (fails before: yes — the lead's carry budget (lt_bbfca196 1(b)): one message carried all that waited, whatever it weighed)
+  test("Claude Code: what waits past one message's budget rides the next message, Filament's line ahead of the person's words saying so", async () => {
+    const s = await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "claude/haiku", preset: "plain", settings: { context: { compaction: { thresholdPercent: 10 } } } } });
+    assert.equal(s.status, 200, await s.clone().text());
+    const id = String((await s.json()).id);
+    const app = /** @type {any} */ (shim.app);
+    const big = (/** @type {string} */ k) => `[Filament: ${k} is done]\n${Array.from({ length: 600 }, (_, i) => `${k} line ${i}: ${"abcdefghij".repeat(3)}`).join("\n")}`;
+    for (const k of ["CA", "CB"]) app.subagents.tell(id, { text: big(k), from: "", description: "the task graph", spends: [], wrote: false, wakes: false });
+    const send = (/** @type {string} */ content) => shim.api(`${at(id)}/turns`, { method: "POST", body: { content, stream: false } });
+    const first = await send("first");
+    assert.equal(first.status, 200, await first.clone().text());
+    assert.equal(app.subagents.queued(id), 1, "one waits");
+    const second = await send("second");
+    assert.equal(second.status, 200, await second.clone().text());
+    const textsOf = (/** @type {any} */ t) => (t.user.content || []).filter((/** @type {any} */ b) => b.type === "text").map((/** @type {any} */ b) => String(b.text));
+    const [one, two] = (await transcript(id)).turns.slice(-2).map(textsOf);
+    assert.deepEqual(one.slice(-3), [big("CA"), "[Filament: 1 more report waits; your next turn carries it.]", "first"]);
+    assert.deepEqual(two.slice(-2), [big("CB"), "second"]);
+    assert.equal(app.subagents.queued(id), 0);
   });
 
   // (fails before: no — as on the loop: a turn the person stops stays in the history with what it carried)

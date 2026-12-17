@@ -231,6 +231,10 @@ run inside the draft.
   Restart recovery uses Instant fold if possible, else Send as it is.
 - Filament reuses agent summaries. Handoffs, recovery and wakes try an allowed local fold, then one automatic
   summary pass at most, possibly sliced, never two.
+- What waited (reports, results, a wake's letters) rides the next message oldest first, within half the room under
+  the line. The oldest goes whole where the window holds it, room made first; past the window, its head and a
+  `filament_recall` pointer. The rest waits, kept across a restart: *[Filament: 2 more letters and 1 report wait;
+  your next turn carries them.]*, and a wake follows. Each is carried once.
 - **Compact now…** or `/compaction` opens the card. **Show summary** opens the result. **Undo** until next send.
 - Sub-agents compact at 85%. Handoff shows what fits. After a limit, **Summary by** can use the last
   model or a side model (`context.compaction.model`, else memory's).

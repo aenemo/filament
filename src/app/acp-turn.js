@@ -919,8 +919,9 @@ export function createAcpTurn(deps) {
     }
     // The envelopes still sealed (HarnessV4_Envelopes_Plan case 12, EN-D6): the turn's first prompt carries a line each
     // after the developer's words — none opened for it — where its session was given the envelope tool; its later
-    // prompts go without, as what they carry opens them or says them.
-    const sealedAtStart = launchOffer && memChain && registry && !ownCycle ? registry.envelopes(memChain) : [];
+    // prompts go without, as what they carry opens them or says them. Not those its message said its next turn carries
+    // (`owed`, the carry budget's line).
+    const sealedAtStart = launchOffer && memChain && registry && !ownCycle ? registry.envelopes(memChain).filter((/** @type {any} */ e) => !e.owed) : [];
     // Where it stands on its task graph (HarnessV4_TaskGraphPlus_Plan E41 P1 case 1): the turn's first prompt carries
     // it while the graph has open tasks — its later prompts go without, the words as they stood when the turn opened.
     // Asked for once a turn, here: the turn begun counts on each running task of its own (E41 P2 case 13), kept once the

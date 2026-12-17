@@ -124,9 +124,17 @@ const envelopeOf = (d) => ({
 /**
  * What a waiting message's chat still owes it, kept across a restart: a wake (`wakes`) and the words it says (`about`),
  * the telling of a letter (`fresh`), and none owed to one its provider refused (`refused`) or one settled as its
- * chat's queue was first read under these rules (`settled`). @param {Partial<Delivery>} d
+ * chat's queue was first read under these rules (`settled`); when it came (`at`), which orders what a turn carries, and
+ * whether a turn's carry budget left it for the chat's next turn (`owed`). @param {Partial<Delivery>} d
  */
-const owedOf = (d) => ({ ...(d.wakes ? { wakes: true } : {}), ...(d.about && WORD_ABOUTS.includes(d.about) ? { about: d.about } : {}), ...(d.fresh ? { fresh: true } : {}), ...(d.refused ? { refused: true } : {}), ...(d.settled ? { settled: true } : {}) });
+const owedOf = (d) => ({ ...(d.wakes ? { wakes: true } : {}), ...(d.about && WORD_ABOUTS.includes(d.about) ? { about: d.about } : {}), ...(d.fresh ? { fresh: true } : {}), ...(d.refused ? { refused: true } : {}), ...(d.settled ? { settled: true } : {}), ...(Number(d.at) > 0 ? { at: Number(d.at) } : {}), ...(d.owed ? { owed: true } : {}) });
+/**
+ * What the messages that wake the chat are about, each kind once, in the order they came: "letter" for a letter its
+ * chat takes whole, else a graph's word's `about`, else "report"; none where none of them wakes it.
+ * @param {readonly Delivery[]} items
+ */
+export const kindsDue = (items) =>
+  items.some((d) => d.wakes === true) ? [...new Set(items.filter((d) => d.wakes === true || d.held === true).map((d) => (isLetter(d) ? "letter" : d.about || "report")))] : [];
 /**
  * Whether a sealed letter owes its chat a wake now, which carries it open (`wakeLetters`): one marked so, and neither
  * refused by the provider of a wake that carried it nor settled. @param {Delivery} d
@@ -780,6 +788,9 @@ const stillMarked = (repo, path) => {
  * @property {boolean} [fresh]
  * @property {boolean} [refused]
  * @property {boolean} [settled]
+ * @property {number} [sealedAt]
+ * @property {number} [at]
+ * @property {boolean} [owed]
  */
 /**
  * @typedef {object} HeldReport  a report kept aside for the developer, as the session keeps it: the words the main agent
@@ -1584,6 +1595,9 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  * @property {boolean} [settled]  a letter a queue kept before every turn's end owed a wake (sessions/service.js
  *   `QUEUE_RULES`, 0.9.93's) held sealed owing none, its turn having listed it: days old, maybe, so it wakes nothing
  *   — it stays listed until its agent opens it (`loadSubagentQueue`)
+ * @property {number} [at]  when it came for the chat (ms): a turn carries what waits oldest first (sessions/carry-budget.js)
+ * @property {boolean} [owed]  a turn's carry budget left it for the chat's next turn: a running turn's inbox never takes
+ *   it (`openTurn`, `release`), and its line said it waits
  */
 /**
  * @typedef {object} Launched  what one exchange spent, and the run of the turn that launched it
@@ -1601,7 +1615,7 @@ const heldKept = (v) => (Number(v?.tokens) > 0 ? { held: { tokens: Number(v.toke
  *   a sealed one opened, whose spend its sealing counted
  */
 /**
- * @typedef {{ n: number, from: string, description: string, sender: string, subject: string, via?: "team" | "flow" | "chat" | "steer" | "agent", at?: number, letter?: string, refused?: true, settled?: true }} Envelope
+ * @typedef {{ n: number, from: string, description: string, sender: string, subject: string, via?: "team" | "flow" | "chat" | "steer" | "agent", at?: number, letter?: string, refused?: true, settled?: true, owed?: true }} Envelope
  *   a sealed result, as its line and the list of the sealed ones name it; `via`: a team's, a flow's, another chat's,
  *   the fork's that weighed the person's message, or a sub-agent's letter; `at`: when it was sealed, where known;
  *   `letter`: another chat's letter's id; `refused`: a letter whose wake its provider refused, `settled`: one a queue
@@ -4355,6 +4369,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    */
   const enqueue = (chainId, d, { wait = false } = {}) => {
     const c = chainState(chainId);
+    // When it came, kept however often it is queued again: what a turn carries goes oldest first.
+    if (!(Number(d.at) > 0)) d.at = now();
     if (c.turn && !wait) {
       c.turn.inbox.push(d);
       // A loop waiting on its sub-agents hears this one at once, and whether it is a report, the developer's words to
@@ -4540,7 +4556,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       enqueue(chainId, d);
       return "queue";
     }
-    c.sealed.push({ ...d, envelope: ++c.envelopes, sealedAt: now(), wakes: true, fresh: true });
+    c.sealed.push({ ...d, at: Number(d.at) > 0 ? d.at : now(), envelope: ++c.envelopes, sealedAt: now(), wakes: true, fresh: true });
     persist(chainId);
     envelopesMoved(chainId);
     try {
@@ -4584,6 +4600,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     ...(d.letter ? { letter: d.letter } : {}),
     ...(d.refused ? { refused: /** @type {const} */ (true) } : {}),
     ...(d.settled ? { settled: /** @type {const} */ (true) } : {}),
+    ...(d.owed ? { owed: /** @type {const} */ (true) } : {}),
   });
   /**
    * Who sent a result, in its envelope's words: whose it is to the loop that reads it. @param {Subagent} sa
@@ -7709,8 +7726,10 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
   function release(chainId) {
     const c = chains.get(chainId);
     const live = liveTurnOf(chainId);
-    if (!c || !live || !c.queue.length) return 0;
-    const waiting = c.queue.splice(0);
+    // What a turn's carry budget left owed waits for the chat's next turn, the note's or not.
+    const waiting = c?.queue.filter((d) => !d.owed) || [];
+    if (!c || !live || !waiting.length) return 0;
+    c.queue = c.queue.filter((d) => d.owed);
     live.inbox.push(...waiting);
     for (const w of [...live.wake]) w();
     return waiting.length;
@@ -9720,8 +9739,12 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       /** The model and thinking the turn runs on now: what a launch now runs on. */
       const onNow = () => runsNow?.() || { model, thinking };
       const c = chainState(chainId);
+      // What the turn's carry budget left owed waits for the chat's next turn; the rest is the turn's to take.
+      const owed = c.queue.filter((d) => d.owed);
+      const inbox = c.queue.filter((d) => !d.owed);
+      c.queue = owed;
       /** @type {LiveTurn} */
-      const live = { runId, runs: new Set([...(before?.runs || []), runId]), inbox: c.queue.splice(0), own: new Set(before?.own || []), fork, cache, emit, round, closed: false, stopped: false, halves: [...(before?.halves || [])], wake: new Set(), shown: new Set(), opens: opens || (() => true) };
+      const live = { runId, runs: new Set([...(before?.runs || []), runId]), inbox, own: new Set(before?.own || []), fork, cache, emit, round, closed: false, stopped: false, halves: [...(before?.halves || [])], wake: new Set(), shown: new Set(), opens: opens || (() => true) };
       c.turn = live;
       c.side = side;
       // A turn going on after its pause: its card's clock starts over (held-launch.js `pause`).
@@ -10202,14 +10225,16 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
             // An agent that opens no envelopes takes every one sealed whole, at its turn's end too (EN-D10): a letter
             // sealed while no turn ran, as the chat's last agent opened them, would else wait for it ever after.
             const opening = !sealing && (live.opens() === false || !end || due.some((d) => sealable(d) && !seals(d)));
-            const opened = opening ? pullOut(c.sealed, (d) => !(keeps && isLetter(d))) : [];
+            // Never one the turn's message said its next turn carries (`owed`): its wake opens it then.
+            const opened = opening ? pullOut(c.sealed, (d) => !d.owed && !(keeps && isLetter(d))) : [];
             /** @type {Taken[]} */
             const out = opened.map((d) => ({ ...counted(d, live.runs), opened: true }));
             /** @type {Delivery[]} */
             const sealedNow = [];
-            // A letter sealed while no turn read it, which the turn's start did not list (a pause's resume): said now.
+            // A letter sealed while no turn read it, which the turn's start did not list (a pause's resume): said now —
+            // not one the turn's message said its next turn carries (`owed`).
             for (const d of c.sealed)
-              if (d.fresh) {
+              if (d.fresh && !d.owed) {
                 delete d.fresh;
                 sealedNow.push(d);
                 out.push({ ...counted(d, live.runs), kind: "envelope", envelope: d.envelope, text: "" });
@@ -10503,12 +10528,23 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     /**
      * The turn that carries these messages went out: exactly they leave the queue — one superseded meanwhile (a
      * report replaced its launch notice) is already gone, and whatever arrived since stays for the next turn. `opened`:
-     * the sealed letters its wake carried open (`wakeLetters`), which leave the envelopes the same way.
-     * @param {string} chainId @param {readonly Delivery[]} sent @param {readonly Delivery[]} [opened]
+     * the sealed letters its wake carried open (`wakeLetters`), which leave the envelopes the same way. `owed`: those the
+     * turn's carry budget left for the chat's next turn (sessions/carry-budget.js), which its running turn never takes —
+     * exactly they, as the turn's message says: a mark an earlier turn left on another goes.
+     * @param {string} chainId @param {readonly Delivery[]} sent @param {readonly Delivery[]} [opened] @param {readonly Delivery[]} [owed]
      */
-    ackQueued: (chainId, sent, opened = []) => {
+    ackQueued: (chainId, sent, opened = [], owed = []) => {
       const c = chains.get(chainId);
-      if (!c || (!sent.length && !opened.length)) return;
+      if (!c) return;
+      let marked = false;
+      for (const d of [...c.queue, ...c.sealed]) {
+        const now = owed.includes(d);
+        if (!!d.owed === now) continue;
+        if (now) d.owed = true;
+        else delete d.owed;
+        marked = true;
+      }
+      if (!sent.length && !opened.length && !marked) return;
       c.queue = c.queue.filter((d) => !sent.includes(d));
       const was = c.sealed.length;
       c.sealed = c.sealed.filter((d) => !opened.includes(d));
@@ -10611,10 +10647,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
      * end held for its other workers rides the wake another brings (`held`), so it counts once one wakes.
      * @param {string} chainId @returns {string[]}
      */
-    dueKinds: (chainId) => {
-      const q = chainState(chainId).queue;
-      return q.some((d) => d.wakes === true) ? [...new Set(q.filter((d) => d.wakes === true || d.held === true).map((d) => (isLetter(d) ? "letter" : d.about || "report")))] : [];
-    },
+    dueKinds: (chainId) => kindsDue(chainState(chainId).queue),
     /** How many letters wait whole in the session's queue: the next turn's message carries each open. @param {string} chainId */
     lettersQueued: (chainId) => chainState(chainId).queue.filter(isLetter).length,
     /**

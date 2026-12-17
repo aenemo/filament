@@ -193,11 +193,14 @@ test("the runner's hands: slots under the model's limit, tell into the running t
   assert.equal(registry.slots("c2"), 0, "a model's limit holds across every chat");
   const told = { text: "[Filament: task t1 is done]", from: a.id, description: "t1: Fix the parser", task: "t1", exchange: 0, spends: [{ launchedBy: "turn-1", spentUsd: 0.5, toolCalls: 3, roundIds: ["r1"] }], wrote: true };
   registry.tell("c1", told);
-  assert.deepEqual(registry.peekQueued("c1"), [{ ...told, kind: "task" }], "no turn runs: it waits for the next");
-  assert.deepEqual(saved.at(-1), [{ text: told.text, from: a.id, description: told.description, kind: "task", task: "t1", exchange: 0, wrote: true }]);
+  // When it came (`at`) orders what a turn carries (sessions/carry-budget.js), kept with it.
+  const at = Number(registry.peekQueued("c1")[0]?.at);
+  assert.ok(at > 0, "it says when it came");
+  assert.deepEqual(registry.peekQueued("c1"), [{ ...told, kind: "task", at }], "no turn runs: it waits for the next");
+  assert.deepEqual(saved.at(-1), [{ text: told.text, from: a.id, description: told.description, kind: "task", task: "t1", exchange: 0, wrote: true, at }]);
   const door = openDoor(registry);
   const arrived = door.inbox.arrival();
-  assert.deepEqual(door.inbox.take(), [{ text: told.text, from: a.id, description: told.description, task: "t1", exchange: 0, wrote: true, kind: "task", spentUsd: 0.5, toolCalls: 3, roundIds: ["r1"] }], "the next turn opens with it: the turn that launched the task, whose spend it is");
+  assert.deepEqual(door.inbox.take(), [{ text: told.text, from: a.id, description: told.description, task: "t1", exchange: 0, wrote: true, kind: "task", at, spentUsd: 0.5, toolCalls: 3, roundIds: ["r1"] }], "the next turn opens with it: the turn that launched the task, whose spend it is");
   registry.tell("c1", { ...told, task: "t2", from: b.id });
   await arrived;
   const taken = door.inbox.take();

@@ -3796,8 +3796,9 @@ async function loopTurn(a, ctl) {
   // 11-02, Phase 4): after the message that began the turn, on the model's copy, as the changed files are.
   const openSince = opening && openNews ? openNews() : "";
   // Envelopes still sealed from before (HarnessV4_Envelopes_Plan case 12, EN-D6): the turn opens with the developer's
-  // message, then a line each — none opened for it. They ride the model's copy of that message, as the exits do.
-  const stillSealed = opening && inbox?.sealed ? inbox.sealed() : [];
+  // message, then a line each — none opened for it. They ride the model's copy of that message, as the exits do. Not
+  // those its message said its next turn carries (`owed`, the carry budget's line).
+  const stillSealed = opening && inbox?.sealed ? inbox.sealed().filter((e) => !e.owed) : [];
   // Where the agent stands on its task graph (HarnessV4_TaskGraphPlus_Plan E41 P1, cases 1–2): the turn opens with it
   // after the developer's message — its working memory, never asked for — riding the model's copy, as the envelopes do,
   // never the system prompt: the provider's cache stays as it was (GX-D2).
@@ -4574,11 +4575,12 @@ async function loopTurn(a, ctl) {
           heard = [];
           if (b.stop) return stopped(b.stop);
           if (!reminded && !waited) {
-            const r = sealedReminder(inbox.sealed?.() || []);
+            const list = (inbox.sealed?.() || []).filter((e) => !e.owed);
+            const r = sealedReminder(list);
             if (r) {
               reminded = true;
               content.push({ type: "text", text: r });
-              emit({ type: "envelope-reminder", round, envelopes: (inbox.sealed?.() || []).map((e) => e.n) });
+              emit({ type: "envelope-reminder", round, envelopes: list.map((e) => e.n) });
             }
           }
           convo.push({ role: "assistant", content: keptReply(j.content) });
@@ -4628,7 +4630,7 @@ async function loopTurn(a, ctl) {
       // end is the agent's — a letter wakes the chat with it open once the turn ends, the rest wait for its next turn,
       // which lists them (envelopes.js `sealedReminder`).
       if (inbox && !reminded) {
-        const list = inbox.sealed?.() || [];
+        const list = (inbox.sealed?.() || []).filter((e) => !e.owed);
         const r = sealedReminder(list);
         if (r) {
           reminded = true;

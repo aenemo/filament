@@ -369,7 +369,7 @@ export function createAgentInbox({ door, emit, note, mailbox, reach, handOver = 
     seals: () => opens() && door.inbox.seals?.() !== false,
     remind(sent = null) {
       if (reminded || !opens()) return null;
-      const list = door.inbox.sealed?.() || [];
+      const list = (door.inbox.sealed?.() || []).filter((e) => !e.owed);
       const r = sealedReminder(list);
       if (!r) return null;
       reminded = true;

@@ -5479,6 +5479,15 @@ try it wakes the chat for it no more by itself: what came rides ahead of your ne
 new wakes the chat for, and Filament's log says so. A turn of your own that fails so gives back what it carried too,
 for your next message. A turn you stopped is not sent again.
 
+What waited for a chat — reports, results, the letters a wake opens — rides its next turn's message oldest first,
+within one budget: half the room under the line, weighed as the request will hold it once the line made room. The
+oldest always rides whole where the window can hold it, room made for it first; one past what the window can hold
+rides as its head and Filament's pointer to the rest, which the agent reads on a part at a time (`filament_recall`).
+What does not fit waits for the next turn, kept across a restart, and the message ends with Filament's line on it —
+*[Filament: 2 more letters and 1 report wait; your next turn carries them.]* —; a wake for them follows the turn's
+end. Each is carried once, and never as your words: on Codex the line rides with Filament's reports, beside your
+message. A switch's question weighs your message as it will carry them.
+
 Anything that starts a turn first drops the check-in: the command's end, your message, a report, a letter, a
 come-back. So does your **Stop** of its last command in the status popover: nothing is left to ask about, so the chat
 leaves Now's Working at once. A chat you stopped or archived, one of a project you archived, or one whose question waits for you, is never woken for it; a check-in
@@ -8011,7 +8020,8 @@ with a strong one this way, each in its own chat.
   sealed while the agent waits: while it works, only the agent opens it. A chat never rests on an unread letter: one
   that comes while it rests, or that its agent left sealed as its turn ended — kept, refused, or failed before the model
   answered —, wakes it, and the letter comes open in that wake — its subject and words, then Filament's line to handle
-  it now; several come open together. That holds even if the agent was asked to pause; limits you set on what it may
+  it now; several come open together, as many as one message's budget holds — the rest in the next wake, Filament's
+  line saying how many wait. That holds even if the agent was asked to pause; limits you set on what it may
   do still hold. After your Stop, the chat is woken for it once your next message's turn ends; while the model's
   provider keeps failing, Filament tries three times, then waits for a turn that goes through. One that comes while
   the chat waits on your answer to a question is told at its next step once you answer. One whose wake the model's

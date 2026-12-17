@@ -203,6 +203,23 @@ describe("a turn that would end keeps going for an agent with no Stop hook (s4-t
     assert.ok(notice && notice.indexOf(verdict) >= 0 && notice.indexOf(CHECK_WAKE_LINE) > notice.indexOf(verdict), notice);
   });
 
+  // (fails before: yes — the lead's carry budget (lt_bbfca196 1(b)): one message carried all that waited; and its line is
+  // Filament's own words, which ride Codex's developer items as the reports do, never the person's user input)
+  test("Codex: what waits past one message's budget is said in Filament's line beside the reports, never as the person's words, and the next turn carries it", async () => {
+    const id = await session("plain/gpt-6-astra", { context: { compaction: { thresholdPercent: 10 } } });
+    await ended(id, "start");
+    const big = (/** @type {string} */ k) => `[Filament: ${k} is done]\n${Array.from({ length: 1200 }, (_, i) => `${k} line ${i}: ${"abcdefghij".repeat(3)}`).join("\n")}`;
+    for (const k of ["CA", "CB"]) /** @type {any} */ (shim.app).subagents.tell(id, { text: big(k), from: "", description: "the task graph", spends: [], wrote: false, wakes: false });
+    const from = lines(logs.codex).length;
+    await ended(id, "first");
+    await ended(id, "second");
+    assert.deepEqual(codexPrompts(from), ["first", "second"], "the person's words alone ride the user input");
+    const [one, two] = besideIn(logs.codex).slice(-2);
+    assert.ok(one.includes("CA line 0:") && !one.includes("CB line 0:"), one.slice(0, 200));
+    assert.ok(one.endsWith("[Filament: 1 more report waits; your next turn carries it.]"), one.slice(-200));
+    assert.ok(two.includes("CB line 0:") && !two.includes("more report"), two.slice(-200));
+  });
+
   test("when Codex ends before a replayed notice can wake it, the next sample gets no second notice", async () => {
     const id = await session("plain/gpt-6-astra");
     await ended(id, "begin");

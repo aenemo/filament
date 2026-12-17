@@ -3026,7 +3026,8 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
     const queued = [];
     let delivered = 0;
     const s = createSessions({ ...deps(pipe), config: agentConfig, subagents: /** @type {any} */ ({
-      peekQueued: () => queued, ackQueued: () => delivered++, cacheOf: () => null,
+      // Each turn says what it carried and what it owes; delivered is what left the queue.
+      peekQueued: () => queued, ackQueued: (/** @type {string} */ _id, /** @type {any[]} */ sent, /** @type {any[]} */ opened = []) => void (delivered += sent.length + opened.length), cacheOf: () => null,
     }) });
     const { id } = s.create({ cwd: folder, model: "agent/w-1" });
     const before = summaries.length;
