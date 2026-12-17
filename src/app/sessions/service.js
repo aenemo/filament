@@ -2232,16 +2232,25 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   };
   /** The chats this process has looked at for a mark to adopt (`adoptMarks`), whatever it found. @type {Set<string>} */
   const marksLooked = new Set();
+  /** The chats whose mark waits for a turn that runs (`adoptOwnMark`'s `wait`): the turn's id, looked at again once it ends. @type {Map<string, number>} */
+  const marksWait = new Map();
   /**
    * A chat's mark of its coding agent's own compaction from before Filament's copy followed one that handed no summary
    * over, adopted once (agent-copy.js `adoptOwnMark`; the lead's X12 A9): before anything weighs or shows the copy — the
    * send, the preview and the gauge, the Compact card, the cold and switch questions —, for each takes the copy's start
    * from `compactionsOf`, which asks this first. What was decided is kept in the chat's meta (`ownMarkUpgrade`), as
    * `adoptOpenings` keeps its own, and never weighed again; a chat with no such mark keeps nothing. One that cannot be
-   * read is left for the next start, and the copy stays as it was.
+   * read is left for the next start, and the copy stays as it was. One that waits for a turn that runs keeps nothing,
+   * and is looked at again once that turn has ended (the lead's M6).
    * @param {string} id
    */
   const adoptMarks = (id) => {
+    const open = marksWait.get(id);
+    if (open != null) {
+      if (archive().turnOpen(open)) return;
+      marksWait.delete(id);
+      marksLooked.delete(id);
+    }
     if (marksLooked.has(id)) return;
     marksLooked.add(id);
     try {
@@ -2256,16 +2265,17 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         const rows = compactionsInForce(archive(), chain.id);
         const bases = basesOf(rows, modelTurnsOf(all, bootAt));
         const d = adoptOwnMark({
-          archive: archive(), chainId: chain.id, turns: all, compactions: rows,
+          archive: archive(), chainId: chain.id, turns: all, compactions: rows, bootAt,
           sure: (upstream) => marksSure(findUpstream(config.get(), upstream)),
           moved: (n) => movedSince(chain.meta, n) != null,
           holds: (upstream) => agentSelf?.holds({ upstream, chainId: chain.id, cwd: cwdOf(chain), base: bases.of(upstream) }) ?? null,
           blockAfter: (toTurn, cut) => blockAfterOwn(chain.id, toTurn, cut),
         });
-        if (d) archive().mergeMeta(chain.id, { ownMarkUpgrade: d });
+        if (d && !("wait" in d)) archive().mergeMeta(chain.id, { ownMarkUpgrade: d });
         return d;
       });
-      if (decided) log("info", `sessions: session ${chain.id}: ${decided.adopted ? `Filament's copy now starts where its agent compacted its own context in turn ${decided.turn}` : `the agent's own compaction in turn ${decided.turn} was left as it was: ${decided.why}`}`);
+      if (decided && "wait" in decided) marksWait.set(chain.id, decided.wait);
+      else if (decided) log("info", `sessions: session ${chain.id}: ${decided.adopted ? `Filament's copy now starts where its agent compacted its own context in turn ${decided.turn}` : `the agent's own compaction in turn ${decided.turn} was left as it was: ${decided.why}`}`);
     } catch (/** @type {any} */ e) {
       log("warn", `sessions: session ${id}: the agent's own compaction marks were not read (${e?.message || e}); the copy stays as it was`);
     }

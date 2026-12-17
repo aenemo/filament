@@ -3800,6 +3800,10 @@ export class Archive {
   newestTurnN(chainId, { ended = false } = {}) {
     return Number(this.#q(`SELECT MAX(n) AS n FROM turns WHERE chain_id = ?${ended ? " AND ended_at IS NOT NULL" : ""}`).get(String(chainId))?.n) || 0;
   }
+  /** Whether a turn is there and has not ended, read off its row alone. @param {number} turnId */
+  turnOpen(turnId) {
+    return !!this.#q("SELECT 1 AS x FROM turns WHERE id = ? AND ended_at IS NULL").get(Number(turnId));
+  }
   setParent(chainId, parentId) {
     this.#q("UPDATE chains SET parent_id = ? WHERE id = ?").run(parentId ?? null, chainId);
   }

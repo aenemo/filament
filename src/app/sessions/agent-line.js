@@ -8,7 +8,7 @@
 // asks before it goes on (cache-clock.js).
 import { flattenMessages, isUserTurn } from "../../core/wire/flatten.js";
 import { ofCopyAlone, usableWindow } from "./compaction.js";
-import { refusedTurn } from "./shapes.js";
+import { cutOffBefore, refusedTurn } from "./shapes.js";
 import { agentOwn } from "../../services/token-calib.js";
 
 /**
@@ -175,17 +175,23 @@ export const sessionsSince = (t, compactions) => compactions.filter((c) => Numbe
  * on). `k` names its agent and was not refused; each turn after it the model reads ran on that agent — another agent's
  * own turn reporting back aside —, none was refused (its session went with it), found the session full (the next try
  * let it go) or began a session new to the agent (the share measured at such a start, `facts.context.own`); and nothing
- * was compacted since `k` began: one of Filament's starts a fresh session (AC5-1), and a row of the copy's alone since
- * is a newer word on where the copy starts than `k`'s mark.
- * @param {{ turns: readonly any[], compactions: readonly any[], k: any }} o  `turns`: the chat's every turn, as the
- *   archive keeps them — a try that failed doing nothing too, which the turns the model reads leave out
- * @returns {{ upstream: string } | { why: string }}
+ * was compacted since `k` first began: one of Filament's starts a fresh session (AC5-1), and a row of the copy's alone
+ * since is a newer word on where the copy starts than `k`'s mark. Since its first start, not its last (the lead's H4):
+ * which of `k`'s tries wrote the mark is not kept. A turn from `k` on that runs now — not ended, and not one a restart
+ * cut off (shapes.js `cutOffBefore`) — has said nothing of its session yet: the answer waits for its end (`wait`, its
+ * id; the lead's M6), and nothing is decided meanwhile.
+ * @param {{ turns: readonly any[], compactions: readonly any[], k: any, bootAt: number }} o  `turns`: the chat's every
+ *   turn, as the archive keeps them — a try that failed doing nothing too, which the turns the model reads leave out;
+ *   `bootAt`: when this Filament started
+ * @returns {{ upstream: string } | { why: string } | { wait: number }}
  */
-export function sessionSince({ turns, compactions, k }) {
+export function sessionSince({ turns, compactions, k, bootAt }) {
+  const running = turns.find((t) => t.n >= k.n && t.endedAt == null && !cutOffBefore(t, bootAt));
+  if (running) return { wait: Number(running.turnId) };
   const upstream = upstreamOf(k);
   if (upstream == null) return { why: `turn ${k.n} names no agent it ran on` };
   if (refusedTurn(k)) return { why: `turn ${k.n} was refused` };
-  const since = compactions.filter((c) => Number(c.created_at) > startOf(k));
+  const since = compactions.filter((c) => Number(c.created_at) > Number(k.startedAt));
   if (since.some((c) => !ofCopyAlone(c))) return { why: `Filament compacted the chat since turn ${k.n} began` };
   if (since.length) return { why: `Filament's copy of the chat moved since turn ${k.n} began` };
   for (const t of turns) {

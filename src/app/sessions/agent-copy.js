@@ -134,18 +134,21 @@ export const markUnkept = (turns) => turns.findLast((t) => !t.meta?.command && !
  * compacted (agent-line.js `sessionSince`), the mark is sure to be of a compaction the agent said, in a session that held
  * the whole chat (`sure`: adapters/agents/compactions.js `marksSure`), the chat did not move to another folder since
  * (`moved`: a coding agent's sessions are by folder), and the agent's bridge still holds that session (`holds`: false
- * where its next turn starts a new one, null where nothing can say). In doubt, nothing is adopted.
- * @param {{ archive: any, chainId: string, turns: readonly any[], compactions: readonly any[], sure: (upstream: string) => boolean,
+ * where its next turn starts a new one, null where nothing can say). In doubt, nothing is adopted. While a turn from the
+ * marked one on runs, nothing is decided (`wait`: that turn's id).
+ * @param {{ archive: any, chainId: string, turns: readonly any[], compactions: readonly any[], bootAt: number, sure: (upstream: string) => boolean,
  *   moved: (n: number) => boolean, holds: (upstream: string) => boolean | null, blockAfter?: Parameters<typeof followOwnCompaction>[0]["blockAfter"] }} o
- *   `turns`: the chat's every turn, as the archive keeps them; `compactions`: those in force
- * @returns {{ turn: number, adopted: true, row: number } | { turn: number, adopted: false, why: string } | null}
- *   what was decided, for the chat to keep; null where no such mark stands
+ *   `turns`: the chat's every turn, as the archive keeps them; `compactions`: those in force; `bootAt`: when this
+ *   Filament started
+ * @returns {{ turn: number, adopted: true, row: number } | { turn: number, adopted: false, why: string } | { turn: number, wait: number } | null}
+ *   what was decided, for the chat to keep, or the turn it waits for; null where no such mark stands
  */
-export function adoptOwnMark({ archive, chainId, turns, compactions, sure, moved, holds, blockAfter = null }) {
+export function adoptOwnMark({ archive, chainId, turns, compactions, bootAt, sure, moved, holds, blockAfter = null }) {
   const k = markUnkept(turns);
   if (!k) return null;
   const turn = Number(k.n);
-  const since = sessionSince({ turns, compactions, k });
+  const since = sessionSince({ turns, compactions, k, bootAt });
+  if ("wait" in since) return { turn, wait: since.wait };
   if ("why" in since) return { turn, adopted: false, why: since.why };
   if (!sure(since.upstream))
     return { turn, adopted: false, why: `the mark in turn ${turn} may be of a fall in what the agent held, or of a session that held less than the chat: its records do not say which` };

@@ -121,7 +121,7 @@ function copyOf(id) {
 const wanted = typeof arg("chats") === "string" ? String(arg("chats")).split(",").map((s) => s.trim()).filter(Boolean) : null;
 /** @type {string[]} */
 const ids = wanted || archive.db.prepare("SELECT DISTINCT chain_id AS id FROM turns WHERE json_valid(meta_json) AND json_extract(meta_json, '$.ownCompaction') IS NOT NULL").all().map((/** @type {any} */ r) => String(r.id));
-const tally = { chats: 0, adopted: 0, left: 0, none: 0, decidedBefore: 0 };
+const tally = { chats: 0, adopted: 0, left: 0, none: 0, decidedBefore: 0, waiting: 0 };
 for (const id of ids) {
   const chain = archive.getChain(id);
   if (!chain) {
@@ -140,22 +140,23 @@ for (const id of ids) {
   const rows = compactionsInForce(archive, id);
   const { base, rows: on } = compactionBases(rows, modelTurnsOf(all, Date.now()));
   const decided = adoptOwnMark({
-    archive, chainId: id, turns: all, compactions: rows,
+    archive, chainId: id, turns: all, compactions: rows, bootAt: Date.now(),
     sure: (upstream) => marksSure(findUpstream(cfg, upstream)),
     moved: (n) => movedSince(chain.meta, n) != null,
     holds: (upstream) => agentSelf.holds({ upstream, chainId: id, cwd: cwdOf(chain), base: standsOn(base, on, upstream) }),
   });
-  const after = decided?.adopted ? copyOf(id) : before;
+  const after = decided && "adopted" in decided && decided.adopted ? copyOf(id) : before;
   if (!decided) tally.none++;
+  else if ("wait" in decided) tally.waiting++;
   else if (decided.adopted) tally.adopted++;
   else tally.left++;
   const figures = (/** @type {ReturnType<typeof copyOf>} */ c) => `head ${c.head}, from turn ${c.from}, ${c.turns} turns, ≈${c.tokens.toLocaleString("en-US")} tokens`;
   console.log(`${id}: ${marks} mark${marks === 1 ? "" : "s"} of the agent's own compaction`);
-  console.log(`  decided: ${!decided ? "no mark written before the copy followed one" : decided.adopted ? `adopted turn ${decided.turn}` : `left, turn ${decided.turn}: ${decided.why}`}`);
+  console.log(`  decided: ${!decided ? "no mark written before the copy followed one" : "wait" in decided ? `nothing yet, turn ${decided.turn}: the turn with id ${decided.wait} has not ended` : decided.adopted ? `adopted turn ${decided.turn}` : `left, turn ${decided.turn}: ${decided.why}`}`);
   console.log(`  before:  ${figures(before)}`);
-  if (decided?.adopted) console.log(`  after:   ${figures(after)}`);
+  if (after !== before) console.log(`  after:   ${figures(after)}`);
 }
-console.log(`\n${tally.chats} chat${tally.chats === 1 ? "" : "s"}: ${tally.adopted} adopted, ${tally.left} left as they were, ${tally.none} with no such mark, ${tally.decidedBefore} decided before`);
+console.log(`\n${tally.chats} chat${tally.chats === 1 ? "" : "s"}: ${tally.adopted} adopted, ${tally.left} left as they were, ${tally.none} with no such mark, ${tally.decidedBefore} decided before${tally.waiting ? `, ${tally.waiting} waiting for a turn to end` : ""}`);
 
 archive.close();
 if (arg("keep")) console.log(`scratch copy kept at ${scratch}`);
