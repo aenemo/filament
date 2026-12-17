@@ -14,7 +14,7 @@ import { FIXTURES, FAKE_ACP_AGENT, startApp, fakeUpstream, anthropicReply } from
 import { removeDirs, until } from "./helpers/wait.js";
 import { pointedLine, pointerLeadOf, pointerLine } from "../src/core/pointer.js";
 import { MISSING_SUMMARY, POINTER_ACK, ROUNDS_LINE, SUMMARY_ACK, activeCompactions, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, earlierOf, isPointer, leadOf, ownCompactionMark, ownWriter, sessionsWentOn, summaryStart } from "../src/app/sessions/compaction.js";
-import { adoptOwnMark } from "../src/app/sessions/agent-copy.js";
+import { adoptOwnMark, readThread } from "../src/app/sessions/agent-copy.js";
 import { sessionSince } from "../src/app/sessions/agent-line.js";
 import { summaryEstimate } from "../src/app/sessions/compactor.js";
 import { compactionWords } from "../src/ui/harness/lib/labels.js";
@@ -22,8 +22,12 @@ import { Archive } from "../src/services/memory/archive.js";
 import { createUpdateReader } from "../src/adapters/agents/acp/updates.js";
 import { createAgentRun } from "../src/app/agent-run.js";
 import { conversationKey } from "../src/core/conversation.js";
-import { marksSure } from "../src/adapters/agents/compactions.js";
+import { textOfMessage } from "../src/core/messages.js";
+import { EARLIER_WORDS, marksSure } from "../src/adapters/agents/compactions.js";
 import { blockPlan, reattachBlock, withRecall } from "../src/app/sessions/reattach.js";
+import { rollout, tagged } from "./helpers/codex-rollout.js";
+import { besidePrompt, filamentMessage } from "../src/adapters/agents/context.js";
+import { REFUSED_USER } from "../src/app/sessions/shapes.js";
 
 /** A pointer row: Codex compacted during turn 8 after call c3, turns 1–7 before it. */
 const POINTER = { id: 5, method: "own", kind: "plain", from_turn: 1, to_turn: 7, created_at: 800, text: pointerLine({ by: "Codex", from: 1, to: 7, during: 8, cutKnown: true }), detail: { during: 8, cutAfter: "c3", by: "Codex", how: "agent-own", pointer: true } };
@@ -202,8 +206,8 @@ describe("A10: memory reads the turns a pointer stands for whole", () => {
 });
 
 describe("A9: a mark written before the copy followed it", () => {
-  /** A turn on `up`, its number `n`, begun at `n * 100` and ended 50 after. @param {number} n @param {string} up @param {any} [meta] */
-  const turn = (n, up, meta = {}) => ({ n, turnId: n, startedAt: n * 100, endedAt: n * 100 + 50, meta: { facts: { upstream: up }, ...meta } });
+  /** A finished turn on `up`, its number `n`, begun at `n * 100` and ended 50 after. @param {number} n @param {string} up @param {any} [meta] */
+  const turn = (n, up, meta = {}) => ({ n, turnId: n, startedAt: n * 100, endedAt: n * 100 + 50, finished: true, meta: { facts: { upstream: up }, ...meta } });
   const OLD = { ownCompaction: { by: "Codex", left: "unsaid" } };
   /** An archive that keeps the row a pointer writes. */
   const archiveOf = () => {
@@ -217,11 +221,17 @@ describe("A9: a mark written before the copy followed it", () => {
       addCompaction: (/** @type {string} */ _c, /** @type {any} */ f) => (written.push(f), { id: 9 }),
     };
   };
-  /** @param {any[]} turns @param {{ compactions?: any[], bootAt?: number, sure?: boolean, moved?: boolean, holds?: boolean | null }} [o] */
-  const decide = (turns, { compactions = [], bootAt = 0, sure = true, moved = false, holds = true } = {}) => {
+  /** What Codex's record of a thread that compacted in the marked turn, the chat whole, shows (D1). */
+  const SHOWS = { compacted: true, held: true, turn: true, since: true };
+  /**
+   * @param {any[]} turns
+   * @param {{ compactions?: any[], bootAt?: number, sure?: boolean, moved?: boolean, holds?: boolean | null, thread?: (upstream: string, ask: any) => any }} [o]
+   *   `thread`: what the record of the session shows of what the mark asks (null while it is read), else `SHOWS`
+   */
+  const decide = (turns, { compactions = [], bootAt = 0, sure = true, moved = false, holds = true, thread = () => SHOWS } = {}) => {
     const archive = archiveOf();
     /** @type {any} */
-    const d = adoptOwnMark({ archive, chainId: "c", turns, compactions, bootAt, sure: () => sure, moved: () => moved, holds: () => holds });
+    const d = adoptOwnMark({ archive, chainId: "c", turns, compactions, bootAt, sure: () => sure, moved: () => moved, holds: () => holds, thread });
     return { d, written: archive.written };
   };
   const chat = () => [turn(1, "cx"), turn(2, "cx", OLD), turn(3, "cx"), turn(4, "cx")];
@@ -295,11 +305,326 @@ describe("A9: a mark written before the copy followed it", () => {
   test("M6: while a turn from the marked one on runs, nothing is decided or kept: the answer waits for its end", () => {
     const running = { n: 5, turnId: 5, startedAt: 500, endedAt: null, meta: { running: 500 } };
     assert.deepEqual(decide([...chat(), running]), { d: { turn: 2, wait: 5 }, written: [] });
-    const again = { ...turn(2, "cx", OLD), endedAt: null };
+    const again = { ...turn(2, "cx", OLD), endedAt: null, finished: false };
     assert.deepEqual(decide([turn(1, "cx"), again, turn(3, "cx")]).d, { turn: 2, wait: 2 }, "the marked turn tried again");
     // A restart cut it off: the archive keeps it open, its running mark from before this Filament started.
     assert.deepEqual(decide([...chat(), running], { bootAt: 600 }).d, { turn: 2, adopted: false, why: "turn 5 did not run on the agent that compacted in turn 2" }, "one a restart cut off is no turn that runs");
-    assert.deepEqual(decide([turn(1, "cx"), { ...turn(2, "cx", OLD), endedAt: null }, turn(3, "cx")], { compactions: [{ id: 3, method: "summary", created_at: 250, detail: {} }] }).d, { turn: 2, wait: 2 });
+    assert.deepEqual(decide([turn(1, "cx"), { ...turn(2, "cx", OLD), endedAt: null, finished: false }, turn(3, "cx")], { compactions: [{ id: 3, method: "summary", created_at: 250, detail: {} }] }).d, { turn: 2, wait: 2 });
+  });
+
+  describe("D1: adopted only where Codex's record of the thread shows it compacted in the marked turn, the chat whole", () => {
+    let home = "";
+    before(() => {
+      home = mkdtempSync(join(tmpdir(), "filament-d1-"));
+    });
+    after(() => removeDirs(home));
+    const sessions = () => join(home, "sessions");
+    /** The rollout where Codex keeps it, in its dated folder. @param {ReturnType<typeof rollout>} r */
+    const write = (r) => {
+      const day = join(sessions(), "2026", "09", "02");
+      mkdirSync(day, { recursive: true });
+      writeFileSync(join(day, `rollout-2026-09-02T08-00-00-${r.id}.jsonl`), r.text());
+    };
+    let seq = 0;
+    /** When the chat's newest turn ended: every chat's turns follow it. */
+    let last = 0;
+    /** A thread of Filament's; `fork`: forked from another's lines so far. @param {{ fork?: ReturnType<typeof rollout> }} [o] */
+    const thread = ({ fork } = {}) =>
+      rollout(`0199bbbb-0000-7000-8000-${String(++seq).padStart(12, "0")}`, { originator: "filament", ...(fork ? { fork: { from: fork.id, at: fork.ordinal } } : {}) });
+    /** The person's words in turn `n`. @param {number} n */
+    const words = (n) => `Words of turn ${n}.`;
+    /** Filament's words given beside a turn, as its bridge gives them: a developer item under the prompt's head. @param {ReturnType<typeof rollout>} r @param {string} text @param {boolean} wake */
+    const beside = (r, text, wake) =>
+      r.add("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: besidePrompt(null, [{ id: "filament", text: filamentMessage([text]) }], wake) }] });
+    /**
+     * Turn `n` of the chat, run in the thread `r` (elsewhere where null): begun just before Codex wrote its first line of
+     * it, ended once its task did. `says`: the person's words. `compact`: Codex compacted in it after a call; `first`: as
+     * it began, before the person's words; `mark`: the turn keeps the mark a build before wrote (where Codex compacted in
+     * it, else). `fails`: a first try did some work and failed, and the same words were sent again. `wake`: a wake of
+     * Filament's with these words began it, given beside it, and Codex was woken with "Continue."; `letter`: a letter
+     * delivered ahead of the person's words, given beside them. `steer`: the person's next words, which reached it
+     * before Codex compacted in it. `seed`: writes the history the thread was handed as it began; `sent`: what Codex was
+     * sent as its message, where not the words alone; `content`: the message as the archive keeps it, where not the words.
+     * @param {ReturnType<typeof rollout> | null} r @param {number} n
+     * @param {{ says?: string, compact?: boolean, first?: boolean, mark?: boolean, fails?: boolean, up?: string, wake?: string, letter?: string, steer?: string,
+     *   seed?: ((r: ReturnType<typeof rollout>) => unknown) | null, sent?: string, content?: any[] | null }} [o]
+     */
+    const ran = (r, n, { says = words(n), compact = false, first = false, mark = compact || first, fails = false, up = "cx", wake = "", letter = "", steer = "", seed = null, sent = "", content: blocks = null } = {}) => {
+      const startedAt = Math.max(last, r?.at ?? 0) + 500;
+      const typed = sent || (wake ? "Continue." : says);
+      if (r) {
+        r.when(startedAt + 1);
+        // What the bridge hands the thread goes in before the turn starts: the history, then what goes beside it.
+        seed?.(r);
+        if (wake || letter) beside(r, wake || letter, !!wake);
+        if (fails) r.ask(typed).think("Reading the files first").fail("stream disconnected");
+        if (first) r.compact("", { alone: true });
+        r.ask(typed).think();
+        if (steer) r.add("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: steer }] });
+        if (compact) r.exec(`c${n}`, "ls").out(`c${n}`, "ok").compact("", { alone: false });
+        r.say(`Answer ${n}.`, "final_answer").done();
+      }
+      last = (r ? r.at : startedAt) + 1;
+      const content = blocks ?? (wake ? [{ type: "text", text: wake }] : [...(letter ? [{ type: "text", text: letter }] : []), { type: "text", text: says }]);
+      const by = wake ? { by: "wake" } : letter ? { deliveries: 1 } : {};
+      return { n, turnId: n, startedAt, endedAt: last, finished: true, user: { role: "user", content }, meta: { facts: { upstream: up }, ...by, ...(mark ? OLD : {}) } };
+    };
+    /** Turns of the chat handed to a new thread as its history: each one's words, then its answer. @param {ReturnType<typeof rollout>} r @param {number[]} ns */
+    const seeded = (r, ns) => {
+      for (const n of ns)
+        r.add("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: words(n) }] }).add("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: `Answer ${n}.` }] });
+      return r;
+    };
+    /**
+     * A summary of Filament's handed to a new thread as the head of its history, as the composition writes it: its
+     * own message, Filament's (compaction.js `summaryHead`), then the model's line after it.
+     * @param {ReturnType<typeof rollout>} r @param {any} row
+     */
+    const headed = (r, row) =>
+      r.add("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: filamentMessage([leadOf(row)]) }] }).add("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: SUMMARY_ACK }] });
+    /** A block of Filament's given to a thread, quoting turns of the chat: no turn the thread was given. @param {ReturnType<typeof rollout>} r @param {number[]} ns */
+    const quoted = (r, ns) => r.add("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: `<filament-memory>${ns.map(words).join(" ")}</filament-memory>` }] });
+    /**
+     * The decision on the chat's turns as Filament comes to it: asked for the record of thread `r`, then given what it shows.
+     * @param {any[]} turns @param {ReturnType<typeof rollout>} r @param {{ compactions?: any[], partial?: boolean }} [o]
+     */
+    const proved = async (turns, r, { compactions = [], partial = false } = {}) => {
+      write(r);
+      /** @type {any} */
+      let asked = null;
+      const first = decide(turns, { compactions, thread: (_, ask) => ((asked = ask), null) });
+      assert.deepEqual([first.d?.reads, first.written.length], [true, 0], "nothing is decided or kept while the record is read");
+      const shown = await readThread({ session: r.id, folder: sessions(), partial }, asked);
+      return decide(turns, { compactions, thread: () => shown });
+    };
+    /** Why nothing was adopted: nothing was written. @param {any[]} turns @param {ReturnType<typeof rollout>} r @param {{ compactions?: any[], partial?: boolean }} [o] */
+    const why = async (turns, r, o) => {
+      const { d, written } = await proved(turns, r, o);
+      assert.equal(written.length, 0);
+      return d?.why;
+    };
+
+    // (fails before: yes — the lead's H5: no record of a turn's session was read, so a mark was adopted wherever the turns'
+    // records looked alike, whichever session compacted)
+    test("the thread that ran the chat compacted in the marked turn: adopted — a try sent again, and a turn Codex began by itself, change nothing", async () => {
+      const a = thread();
+      const one = ran(a, 1);
+      a.when(last + 100).say("The background check finished.", "final_answer").done();
+      const own = { ...ran(null, 2), user: { role: "user", content: [{ type: "text", text: "[Codex began this turn by itself]" }] }, meta: { own: { agent: "Codex" }, facts: { upstream: "cx" } } };
+      const chat = [one, own, ran(a, 3, { fails: true }), ran(a, 4, { compact: true }), ran(a, 5)];
+      assert.deepEqual((await proved(chat, a)).d, { turn: 4, adopted: true, row: 9 });
+    });
+
+    // (fails before: no — the reviewer sa_7615f86f's finding 2 on a count of turns: each was left for good)
+    test("a thread given turns of the chat as its history holds them: after a summary of Filament's, after another agent's turns, a compaction as the turn began, a fork", async () => {
+      // Filament summed up turns 1–7; the new thread Codex began at turn 9 was given the copy: the summary, then turn 8.
+      const old = thread();
+      const before = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ran(old, n));
+      const summary = { id: 3, method: "summary", kind: "plain", from_turn: 1, to_turn: 7, created_at: last + 100, text: "Turns 1–7, summed up.", detail: {} };
+      last += 200;
+      const t = seeded(headed(thread(), summary), [8]);
+      assert.deepEqual((await proved([...before, ran(t, 9), ran(t, 10, { compact: true }), ran(t, 11)], t, { compactions: [summary] })).d, { turn: 10, adopted: true, row: 9 });
+      // Turns 1–2 ran on another agent; the thread Codex began at turn 3 was seeded with them from the archive.
+      const s = thread();
+      const theirs = [ran(null, 1, { up: "cc" }), ran(null, 2, { up: "cc" })];
+      s.add("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: `${EARLIER_WORDS}:\n\n### User\n${words(1)}\n\n### Assistant\nAnswer 1.\n\n### User\n${words(2)}\n\n### Assistant\nAnswer 2.` }] });
+      assert.deepEqual((await proved([...theirs, ran(s, 3), ran(s, 4, { compact: true }), ran(s, 5)], s)).d, { turn: 4, adopted: true, row: 9 });
+      // Codex compacted as turn 3 began, before the person's words reached it.
+      const b = thread();
+      assert.deepEqual((await proved([ran(b, 1), ran(b, 2), ran(b, 3, { first: true }), ran(b, 4)], b)).d, { turn: 3, adopted: true, row: 9 });
+      // The chat goes on in a fork of its thread, whose file holds its own lines alone.
+      const from = thread();
+      const two = [ran(from, 1), ran(from, 2)];
+      write(from);
+      const fork = thread({ fork: from });
+      assert.deepEqual((await proved([...two, ran(fork, 3, { compact: true }), ran(fork, 4)], fork)).d, { turn: 3, adopted: true, row: 9 });
+    });
+
+    // (fails before: yes — the reviewer sa_7615f86f's second finding 1: the whole message of a turn was looked for in the
+    // user role, where Codex is given the person's words alone, Filament's beside them; a turn none of the person's words
+    // began was never found, nor one a letter came with)
+    test("a turn Filament began, one a letter came with, and one refused after its work, are found where the bridge gave them", async () => {
+      const a = thread();
+      // Turns 1–2 ran on another agent, which refused turn 2 after it did some work. The thread Codex began at turn 3 was
+      // handed the copy: turn 1's words, and turn 2 as the copy has a refused turn, Filament's line in its place
+      // (the reviewer sa_21c6a6aa's finding 2: its words were asked for, which no Codex thread is given).
+      const one = ran(null, 1, { up: "cc" });
+      const refused = ran(null, 2, { up: "cc" });
+      Object.assign(refused.meta.facts, { stopReason: "refusal" });
+      const copy = (/** @type {ReturnType<typeof rollout>} */ r) =>
+        seeded(r, [1])
+          .add("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: filamentMessage([REFUSED_USER]) }] })
+          .add("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "Filament's line on what it wrote." }] });
+      const chat = [
+        one,
+        { ...refused, work: [{ role: "assistant", content: [{ type: "text", text: "Looking at it." }] }] },
+        ran(a, 3, { wake: tagged("filament-wake", "The background command c3 finished."), seed: copy }),
+        ran(a, 4, { letter: tagged("letter", "From the worker: the build passed.") }),
+        ran(a, 5, { wake: tagged("filament-wake", "The sub-agent sa_5 reported."), compact: true }),
+        ran(a, 6, { letter: tagged("letter", "From the worker: the tests passed.") }),
+        ran(a, 7, { wake: tagged("filament-wake", "The come-back came.") }),
+      ];
+      assert.deepEqual((await proved(chat, a)).d, { turn: 5, adopted: true, row: 9 });
+      // The marked turn is Filament's, and Codex was never woken for it: its words were never given.
+      const w = thread();
+      const unwoken = [ran(w, 1), ran(w, 2, { compact: true, says: "" })];
+      unwoken[1].user.content = [{ type: "text", text: tagged("filament-wake", "Never given.") }];
+      Object.assign(unwoken[1].meta, { by: "wake" });
+      assert.equal(await why([...unwoken, ran(w, 3)], w), "the thread Codex holds now was not given turn 2 as it ran");
+      // The marked turn ran elsewhere, as the thread that holds its words from an earlier turn compacted.
+      const v = thread();
+      const two = [ran(v, 1, { says: "Same words." }), ran(null, 2, { says: "Same words.", mark: true })];
+      v.when(two[1].startedAt + 1).compact("", { alone: true });
+      last = two[1].endedAt = v.at + 1;
+      assert.equal(await why([...two, ran(v, 3, { says: "Same words." })], v), "the thread Codex holds now was not given turn 2 as it ran");
+    });
+
+    // (fails before: yes — the reviewer sa_7615f86f's second finding 2: what came since counted from the compaction on)
+    test("the person's next words, which reached the marked turn before Codex compacted in it, count as given since", async () => {
+      const s = thread();
+      const one = ran(s, 1);
+      const k = ran(s, 2, { compact: true, steer: words(3) });
+      // The archive keeps them as the turn after, begun as the marked turn ran.
+      const steered = { ...ran(null, 3), startedAt: k.startedAt + 2, endedAt: k.endedAt };
+      assert.deepEqual((await proved([one, k, steered, ran(s, 4)], s)).d, { turn: 2, adopted: true, row: 9 });
+      // A marked turn with no words: what came since counts from its compaction on.
+      const e = thread();
+      assert.deepEqual((await proved([ran(e, 1), ran(e, 2, { says: "", compact: true }), ran(e, 3)], e)).d, { turn: 2, adopted: true, row: 9 });
+    });
+
+    // (fails before: yes — the same finding 3: no message of the marked turn's was looked for)
+    test("the marked turn's words are its own message, the last place of them in it: never the history it was handed", async () => {
+      const same = "Same words again.";
+      const history = `${EARLIER_WORDS}:\n\n### User\n${same}\n\n### Assistant\nAnswer 1.`;
+      // Codex began a thread as turn 2 did, seeded with turn 1, whose words were the same.
+      const a = thread();
+      const archived = (/** @type {ReturnType<typeof rollout>} */ r) => r.add("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: history }] });
+      assert.deepEqual((await proved([ran(null, 1, { says: same }), ran(a, 2, { says: same, seed: archived, compact: true }), ran(a, 3)], a)).d, { turn: 2, adopted: true, row: 9 });
+      // Codex refused that history as items: it came in the user role, the marked turn's words after it.
+      const b = thread();
+      const sent = `${history}\n\n---\nLatest user message:\n\n${same}`;
+      assert.deepEqual((await proved([ran(null, 1, { says: same }), ran(b, 2, { says: same, sent, compact: true }), ran(b, 3)], b)).d, { turn: 2, adopted: true, row: 9 });
+      // (fails before: yes — the reviewer sa_21c6a6aa's finding 1) Codex began a thread as turn 3 did, handed the copy,
+      // whose turn 1 holds the marked turn's words.
+      const c = thread();
+      const copied = (/** @type {ReturnType<typeof rollout>} */ r) =>
+        r.add("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Read the parser and continue" }] }).add("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "Answer 1." }] });
+      const read = ran(null, 1, { says: "Read the parser and continue", up: "cc" });
+      assert.deepEqual((await proved([read, ran(c, 2, { says: "continue", seed: copied, compact: true }), ran(c, 3)], c)).d, { turn: 2, adopted: true, row: 9 });
+      // A turn Filament began the same way as one handed over: its words beside it, given last before its task began.
+      const d = thread();
+      const wake = tagged("filament-wake", "The come-back came.");
+      const woke = ran(null, 1, { wake, up: "cc" });
+      const handed = (/** @type {ReturnType<typeof rollout>} */ r) =>
+        r.add("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: filamentMessage([wake]) }] }).add("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "Answer 1." }] });
+      assert.deepEqual((await proved([woke, ran(d, 2, { wake, seed: handed, compact: true }), ran(d, 3)], d)).d, { turn: 2, adopted: true, row: 9 });
+    });
+
+    // (fails before: yes — the reviewer sa_21c6a6aa's finding 3: the copy folds a file as `[document]`, the turn's own
+    // words name it `[file: …]`, and the turn was never found)
+    test("a message's pictures and files aside, its words are found as any reader of the copy words them", async () => {
+      const f = thread();
+      const pdf = [{ type: "document", title: "spec.pdf", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0=" } }, { type: "text", text: "Read this spec." }];
+      const picture = [{ type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0=" } }, { type: "text", text: words(2) }];
+      const folded = (/** @type {ReturnType<typeof rollout>} */ r) =>
+        r.add("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "[document]\nRead this spec." }] }).add("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "Answer 1." }] });
+      const chat = [ran(null, 1, { up: "cc", content: pdf }), ran(f, 2, { content: picture, sent: `[image]\n${words(2)}`, seed: folded, compact: true }), ran(f, 3)];
+      assert.deepEqual((await proved(chat, f)).d, { turn: 2, adopted: true, row: 9 });
+    });
+
+    // (fails before: yes — the reviewer sa_21c6a6aa: a summary Filament wrote for its copy alone moved no session, so a
+    // new thread begun from it was asked for the turns it stands for)
+    test("a thread begun from any summary in force, then given every turn since, held the chat", async () => {
+      const old = thread();
+      const four = [1, 2, 3, 4].map((n) => ran(old, n));
+      const copy = { id: 4, method: "summary", kind: "plain", from_turn: 1, to_turn: 3, created_at: last + 100, text: "Turns 1–3, for the copy alone.", detail: { copy: "line" } };
+      last += 200;
+      const t = thread();
+      assert.deepEqual((await proved([...four, ran(t, 5, { seed: (r) => seeded(headed(r, copy), [4]), compact: true }), ran(t, 6)], t, { compactions: [copy] })).d, { turn: 5, adopted: true, row: 9 });
+    });
+
+    // (fails before: yes — each was adopted on the turns' records alone)
+    test("threads that do not show it: each left, its why kept", async () => {
+      // /resume took in thread B of Codex's own, with turns of its own and a block of Filament's quoting the chat; Codex
+      // compacted in turn 5, which ran in it.
+      const b = rollout(`0199bbbb-0000-7000-8000-${String(++seq).padStart(12, "0")}`);
+      const ab = [ran(null, 1), ran(null, 2), { ...ran(null, 3), meta: { command: true } }];
+      b.when(last - 50_000).ask("A question of B's own.").say("B's own answer.", "final_answer").done();
+      quoted(b, [1, 2]);
+      assert.equal(await why([...ab, ran(b, 4), ran(b, 5, { compact: true })], b), "the thread Codex holds now was not given every turn of the chat before turn 5");
+      // Turn 3's first try overflowed, and its retry went on in a bare new thread C, which compacted in it.
+      const c = thread();
+      assert.equal(await why([ran(null, 1), ran(null, 2), ran(c, 3, { compact: true }), ran(c, 4)], c), "the thread Codex holds now was not given every turn of the chat before turn 3");
+      // The seed was off as thread S began at turn 2, and on since: turn 1 never reached it.
+      const s = thread();
+      assert.equal(await why([ran(null, 1), ran(s, 2), ran(s, 3, { compact: true }), ran(s, 4)], s), "the thread Codex holds now was not given every turn of the chat before turn 3");
+      // A new thread D opened as turn 4's first try failed, and every turn went on in it since: it began after turn 3,
+      // and compacted in turn 5.
+      const d = thread();
+      const three = [ran(null, 1), ran(null, 2), { ...ran(null, 3), meta: { facts: { upstream: "cx" }, ...OLD } }];
+      assert.equal(await why([...three, ran(d, 4, { fails: true }), ran(d, 5, { compact: true, mark: false })], d), "the thread Codex holds now shows no compaction in turn 3");
+      // Thread W compacted in turn 2, not in turn 3, which keeps the mark.
+      const w = thread();
+      assert.equal(await why([ran(w, 1), ran(w, 2, { compact: true, mark: false }), ran(w, 3, { mark: true }), ran(w, 4)], w), "the thread Codex holds now shows no compaction in turn 3");
+      // Thread E compacted in turn 3, but turn 5 went to a fresh session the count of what was sent took for E; what E
+      // holds after turn 4 is a turn Codex began by itself.
+      const e = thread();
+      const chatE = [ran(e, 1), ran(e, 2), ran(e, 3, { compact: true }), ran(e, 4)];
+      e.when(last + 100).say("The background check finished.", "final_answer").done();
+      assert.equal(await why([...chatE, ran(null, 5)], e), "the thread Codex holds now was not given every turn of the chat since turn 3");
+      // A fork holds what its thread G had before the fork alone: G compacted after it, as turn 3 ran in the fork.
+      const g = thread();
+      const g2 = [ran(g, 1), ran(g, 2)];
+      const forked = thread({ fork: g });
+      const k3 = ran(forked, 3, { mark: true });
+      g.when(k3.startedAt + 2).compact("", { alone: true });
+      write(g);
+      assert.equal(await why([...g2, k3, ran(forked, 4)], forked), "the thread Codex holds now shows no compaction in turn 3");
+      // The bridge keeps that the thread holds less than the chat, for good.
+      const p = thread();
+      assert.equal(await why([ran(p, 1), ran(p, 2, { compact: true }), ran(p, 3)], p, { partial: true }), "the thread Codex holds now holds less than the chat");
+      // (fails before: yes — the reviewer sa_7615f86f's second finding 3) Threads given none of the chat before the
+      // marked turn: X holds a word of turn 1's inside a longer one of its own; Y the words of turn 1 in the marked
+      // turn's own message alone; Z, which Codex began as turn 4 did, never the summary of Filament's the chat stood on.
+      const x = thread();
+      x.when(last + 100).ask("Is the logo going well?").say("Yes.", "final_answer").done();
+      assert.equal(await why([ran(null, 1, { says: "go" }), ran(x, 2, { compact: true }), ran(x, 3)], x), "the thread Codex holds now was not given every turn of the chat before turn 2");
+      // Q was given turn 1's words only as Filament's message beside a turn quoted them.
+      const q = thread();
+      const quote = ran(null, 1);
+      beside(q.when(last + 100), `From the worker, on what you asked: ${words(1)}`, false);
+      assert.equal(await why([quote, ran(q, 2, { compact: true }), ran(q, 3)], q), "the thread Codex holds now was not given every turn of the chat before turn 2");
+      // P was given turn 1's words up to its picture alone.
+      const p2 = thread();
+      const parted = [{ type: "text", text: "First part." }, { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0=" } }, { type: "text", text: "Second part." }];
+      const part = ran(null, 1, { content: parted });
+      p2.when(last + 100).ask("First part.").say("Yes.", "final_answer").done();
+      assert.equal(await why([part, ran(p2, 2, { compact: true }), ran(p2, 3)], p2), "the thread Codex holds now was not given every turn of the chat before turn 2");
+      const y = thread();
+      assert.equal(await why([ran(null, 1, { says: "yes" }), ran(y, 2, { says: "yes, build it", compact: true }), ran(y, 3)], y), "the thread Codex holds now was not given every turn of the chat before turn 2");
+      const z = thread();
+      const elsewhere = [ran(null, 1), ran(null, 2), ran(null, 3)];
+      const summary = { id: 3, method: "summary", kind: "plain", from_turn: 1, to_turn: 3, created_at: last + 100, text: "Turns 1–3, summed up.", detail: {} };
+      last += 200;
+      assert.equal(await why([...elsewhere, ran(z, 4, { compact: true }), ran(z, 5)], z, { compactions: [summary] }), "the thread Codex holds now was not given every turn of the chat before turn 4");
+    });
+
+    // (fails before: yes — no record was read; the reviewer sa_21c6a6aa's finding 4: one that could not be read was a
+    // no, kept for good)
+    test("no record to read, or one that cannot be: never a guess, and read again at the next start", async () => {
+      const ask = { from: 0, to: 0, before: [], turn: null, after: [] };
+      assert.deepEqual(await readThread(null, ask), { why: "the agent keeps no record of its session that Filament can read", again: true });
+      const gone = `0199cccc-0000-7000-8000-${"9".repeat(12)}`;
+      assert.deepEqual(await readThread({ session: gone, folder: sessions(), partial: false }, ask), { why: `Codex keeps no record of thread ${gone} under ${sessions()}`, again: true });
+      assert.deepEqual(await readThread({ session: gone, folder: join(home, "nowhere"), partial: false }, ask), { why: `Codex keeps no record of thread ${gone} under ${join(home, "nowhere")}`, again: true });
+      const file = join(home, "a-file");
+      writeFileSync(file, "");
+      const unreadable = /** @type {any} */ (await readThread({ session: gone, folder: file, partial: false }, ask));
+      assert.match(String(unreadable.why), new RegExp(`^Codex's record of thread ${gone} could not be read: `));
+      assert.equal(unreadable.again, true);
+      // Nothing is decided on it, nor kept: the chat keeps no answer, and its next start reads the record again.
+      assert.deepEqual(decide(chat(), { thread: () => unreadable }), { d: { turn: 2, unread: unreadable.why }, written: [] });
+    });
   });
 });
 
@@ -310,8 +635,9 @@ describe("H4: a mark in a turn tried again after Filament compacted the chat", (
   // first try's session was adopted over a summary that started a fresh one, and a pointer was written past it)
   test("is never adopted: since its first try began, Filament compacted the chat; no row is written and the summary stays the head", () => {
     dir = mkdtempSync(join(tmpdir(), "filament-h4-"));
+    let clock = Date.now();
     /** @type {any} */
-    const a = new Archive({ file: join(dir, "archive.db") });
+    const a = new Archive({ file: join(dir, "archive.db"), now: () => (clock += 10) });
     try {
       const chain = a.chainForKey("h:h4", { cwd: dir, client: "harness", model: "cx/gpt" }).id;
       /** @type {number[]} */
@@ -325,10 +651,10 @@ describe("H4: a mark in a turn tried again after Filament compacted the chat", (
       a.mergeTurnMeta(ids[1], { ownCompaction: { by: "Codex", left: "unsaid" } });
       const { id: summary } = a.addCompaction(chain, { fromTurn: 1, toTurn: 1, summaryText: "Turn one, summed up", kind: "plain", window: "harness", method: "summary", detail: {} });
       // Turn 2 tried again after the summary: it last started after it.
-      a.mergeTurnMeta(ids[1], { lastStart: Date.now() + 1000 });
+      a.mergeTurnMeta(ids[1], { lastStart: clock + 1000 });
       const turns = a.turnBodies(chain);
       const rows = compactionsInForce(a, chain);
-      const d = adoptOwnMark({ archive: a, chainId: chain, turns, compactions: rows, bootAt: Date.now(), sure: () => true, moved: () => false, holds: () => true });
+      const d = adoptOwnMark({ archive: a, chainId: chain, turns, compactions: rows, bootAt: clock, sure: () => true, moved: () => false, holds: () => true, thread: () => null });
       assert.deepEqual(d, { turn: 2, adopted: false, why: "Filament compacted the chat since turn 2 began" });
       assert.equal(a.getCompactions(chain).length, 1);
       assert.equal(compactionHead(compactionsInForce(a, chain))?.id, summary);
@@ -878,7 +1204,7 @@ describe("an update over marks written before the copy followed them (A9, I4)", 
   /** @param {any} cfg */
   const configure = (cfg) => {
     cfg.upstreams = [
-      { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: {}, cwdDefault: root, permissions: "allow-all" } },
+      { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { CODEX_HOME: join(root, "codex-home") }, cwdDefault: root, permissions: "allow-all" } },
       { id: "ac", name: "Gemini (agent via ACP)", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: root, permissions: "allow-all", hints: false } },
       { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
     ];
@@ -922,6 +1248,8 @@ describe("an update over marks written before the copy followed them (A9, I4)", 
     const adopted = await open();
     await talk(adopted, ["one", "two", `three ~mcpcall skill ${JSON.stringify({ name: "filament-setup" })}`, "four", "five"]);
     marked(adopted, [2, 3]);
+    // When each of its turns ran, for Codex's record of its thread (D1).
+    const ran = /** @type {any} */ (shim.app.memory.archive).turnBodies(adopted).map((/** @type {any} */ t) => ({ startedAt: Number(t.startedAt), endedAt: Number(t.endedAt), words: textOfMessage(t.user) }));
     const summarized = await open();
     await talk(summarized, ["one", "two", "three", "four ~holds 50000"]);
     marked(summarized, [2]);
@@ -947,6 +1275,19 @@ describe("an update over marks written before the copy followed them (A9, I4)", 
     for (const [k, c] of Object.entries(j.conversations)) if (conversationKey("cx", String(/** @type {any} */ (c).cwd), [], `chain:${gone}`) === k) delete j.conversations[k];
     assert.equal(Object.keys(j.conversations).length, before - 1, "the chat's thread found in the map");
     writeFileSync(state, JSON.stringify(j));
+    // Codex's record of the adopted chat's thread: it was given every turn, compacted in turn 3 after a call, and runs the
+    // turn to come. (fails before: yes — the lead's H5: no record was read)
+    const conv = /** @type {any} */ (Object.entries(j.conversations).find(([k, c]) => conversationKey("cx", String(/** @type {any} */ (c).cwd), [], `chain:${adopted}`) === k)?.[1]);
+    const record = rollout(String(conv.sessionId), { originator: "filament", step: 0 });
+    ran.forEach((t, i) => {
+      record.when(t.startedAt + 1).ask(t.words).think();
+      if (i === 2) record.exec("c3", "ls").out("c3", "ok").compact("", { alone: false });
+      record.say(`answer ${i + 1}`, "final_answer").done();
+    });
+    record.when(ran.at(-1).endedAt + 1000).ask("six").say("Echo: six", "final_answer").done();
+    const day = join(root, "codex-home", "sessions", "2026", "12", "17");
+    mkdirSync(day, { recursive: true });
+    writeFileSync(join(day, `rollout-2026-12-17T08-00-00-${record.id}.jsonl`), record.text());
 
     const archiveFile = join(dataDir, "memory", "archive.db");
     const was = readFileSync(archiveFile);
@@ -971,6 +1312,17 @@ describe("an update over marks written before the copy followed them (A9, I4)", 
       assert.deepEqual([store.getChain(adopted).meta.ownMarkUpgrade, store.getCompactions(adopted).length], [undefined, 0]);
       store.finishTurn(runs, { finalMessage: { role: "assistant", content: [{ type: "text", text: "Echo: six" }] } });
       store.mergeTurnMeta(runs, { facts: { upstream: "cx" } });
+      // The record of its thread is read as the chat is next read, and decided once it lands: its row goes to the page.
+      /** @type {any[]} */
+      const landed = [];
+      const off = shim.app.events.subscribe("*", (/** @type {any} */ p) => void (p?.type === "compaction-landed" && landed.push(p)));
+      try {
+        await json(`${at(adopted)}/compose?dry=1`);
+        await until(() => store.getChain(adopted).meta.ownMarkUpgrade != null, "the record of its thread read");
+      } finally {
+        off();
+      }
+      assert.deepEqual(landed.map((p) => [p.boundary?.type, p.boundary?.id, p.boundary?.afterTurn]), [["compaction", store.getChain(adopted).meta.ownMarkUpgrade.row, 3]]);
       // The model changed before any send: what the gauge shows is the copy from the newest mark, turn 3 whole.
       const set = await shim.api(`${at(adopted)}/settings`, { method: "PATCH", body: { patch: { model: { name: "m-1" } } } });
       assert.equal(set.status, 200, await set.clone().text());

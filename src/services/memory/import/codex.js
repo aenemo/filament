@@ -17,6 +17,7 @@
 // written as what Codex did, in the calls Filament's bridge draws for the same items of a Codex turn it runs
 // (core/codex-items.js), so a chat brought in shows the cards a chat run here shows.
 import { closeSync, openSync, readSync, readdirSync, statSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { commandEnd } from "../../../core/tool-vocab.js";
@@ -723,6 +724,214 @@ async function turnsBefore(file, ordinal) {
   for await (const { line } of readLines(file)) if (line != null) r.push(line);
   return r.s.turns;
 }
+/**
+ * The rollout of a thread under the root, by the id its name ends with: the newest dated folders looked in first, four
+ * levels at most. Null where none is there; a folder that cannot be read is passed over, and its error thrown only where
+ * the rollout is found nowhere else. @param {string} root @param {string} id
+ * @returns {Promise<string | null>}
+ */
+async function rolloutOf(root, id) {
+  const end = `-${id}.jsonl`;
+  /** @type {any} */
+  let failed = null;
+  /** @param {string} dir @param {number} depth @returns {Promise<string | null>} */
+  const walk = async (dir, depth) => {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch (/** @type {any} */ e) {
+      if (e?.code !== "ENOENT") failed ??= e;
+      return null;
+    }
+    const file = entries.find((e) => e.isFile() && e.name.endsWith(end));
+    if (file) return join(dir, file.name);
+    if (depth >= 4) return null;
+    for (const d of entries.filter((e) => e.isDirectory()).sort((a, b) => b.name.localeCompare(a.name))) {
+      const found = await walk(join(dir, d.name), depth + 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  const found = await walk(root, 0);
+  if (!found && failed) throw failed;
+  return found;
+}
+
+/** Words as they are matched: every run of white space one space. @param {string} text */
+const matched = (text) => String(text).replace(/\s+/g, " ").trim();
+/**
+ * A line that stands for a picture or a file in a message, which each reader of it words its own way (`[image]`,
+ * `[file: …]`, `[document]`): none of the person's words.
+ */
+const NOT_WORDS = /^[ \t]*\[(?:image|document|file: [^\]\n]*)\][ \t]*$/m;
+/**
+ * Words as they are looked for: whole, never part of a longer word at either end — where they begin or end with a
+ * letter, a digit or `_`, none may stand next to them. @param {string} words
+ */
+const wordsRe = (words) =>
+  new RegExp(
+    `${/^[\p{L}\p{N}_]/u.test(words) ? "(?<![\\p{L}\\p{N}_])" : ""}${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${/[\p{L}\p{N}_]$/u.test(words) ? "(?![\\p{L}\\p{N}_])" : ""}`,
+    "gu",
+  );
+/** A message's words as they are looked for: the pieces between its pictures and files, in order. @param {string} text */
+const piecesOf = (text) => text.split(NOT_WORDS).map(matched).filter(Boolean).map(wordsRe);
+/**
+ * Where all the pieces stand in a text from `at` on, each whole, in order: the first place or the last, its start and
+ * end. Null where they do not. @param {readonly RegExp[]} pieces @param {string} text @param {number} at @param {boolean} [last]
+ * @returns {{ start: number, end: number } | null}
+ */
+const placeOf = (pieces, text, at, last = false) => {
+  /** @type {{ start: number, end: number } | null} */
+  let place = null;
+  for (let from = at; ; ) {
+    pieces[0].lastIndex = from;
+    const m = pieces[0].exec(text);
+    if (!m) return place;
+    let end = m.index + m[0].length;
+    for (const p of pieces.slice(1)) {
+      p.lastIndex = end;
+      const n = p.exec(text);
+      // Where the rest do not follow this place, they follow no later one.
+      if (!n) return place;
+      end = n.index + n[0].length;
+    }
+    place = { start: m.index, end };
+    if (!last) return place;
+    from = m.index + 1;
+  }
+};
+
+/**
+ * What the copy of a chat says a turn's session was given (`threadShows`): the words of the person's message, which
+ * Codex keeps in the user role; or Filament's own (`filament`) — its message for a turn that began with none of the
+ * person's words, or the summary a thread was begun from —, which goes beside the turn, under its head.
+ * @typedef {{ words: string, filament?: boolean }} ThreadWords
+ */
+
+/**
+ * What Codex's record of a thread shows of a chat around a mark of its own compaction (the lead's X12 D1): whether the
+ * thread compacted between `from` and `to` (the marked turn's run, `compacted`); whether by then and before the marked
+ * turn's words (`turn`) it was given all of one of the ways in `before` in order (`held`); and whether after those words
+ * it was given all of `after` in order (`since`). The marked turn's words count only as its own, given in its run: the
+ * person's as its task's message, Filament's beside it — their newest place before its task began, else in it —, never
+ * the history handed over ahead of them; where it has none, its first such compaction stands for them. A thread is
+ * given the person's words in the user role; the earlier conversation it was seeded with, a developer item that begins
+ * with one of `seeds`; and Filament's own under its head (`message`) in a developer item, or in the user role where
+ * Codex refused that item — never Filament's other blocks, which may quote the chat. Words count whole, in order, a
+ * message's pictures and files aside: one place given holds no two turns' words. A fork first reads what it took from
+ * the thread it was forked from. Read a line at a time. Null where no rollout of the thread is under the root.
+ * @param {string} root  a CODEX_HOME's `sessions` folder @param {string} id  the thread's
+ * @param {{ from: number, to: number, before: readonly (readonly ThreadWords[])[], turn: ThreadWords | null, after: readonly ThreadWords[], seeds: readonly string[], message: string }} o
+ * @returns {Promise<{ compacted: boolean, held: boolean, turn: boolean, since: boolean } | null>}
+ */
+export async function threadShows(root, id, { from, to, before, turn, after, seeds, message }) {
+  const file = await rolloutOf(root, id);
+  if (!file) return null;
+  /** @param {readonly ThreadWords[]} list */
+  const asked = (list) => list.flatMap((w) => {
+    const pieces = piecesOf(String(w.words));
+    return pieces.length ? [{ pieces, filament: !!w.filament }] : [];
+  });
+  const want = { before: before.map(asked), turn: asked(turn ? [turn] : [])[0] ?? null, after: asked(after) };
+  /** Where each kind of item holds which words: Filament's own holds no words of the person's. @param {"user" | "seed" | "filament"} kind @param {{ filament: boolean }} w */
+  const holds = (kind, w) => kind !== "filament" || w.filament;
+  /** How many of each way's words the thread was given, before the marked turn's. */
+  let held = want.before.map(() => 0);
+  let since = 0;
+  /**
+   * Whether the marked turn's words were given as its own, or where it has none, it compacted: the place the turns
+   * before it end and those since begin.
+   */
+  let anchored = false;
+  /** Whether the marked turn's task began in its run. */
+  let started = false;
+  /** Filament's words for the marked turn, given before its task began: what each way held before their newest place. @type {number[] | null} */
+  let pending = null;
+  /** How many of each way's words the thread was given by the newest compaction in the marked turn's run. @type {number[] | null} */
+  let compaction = null;
+  /** In order, from `at` on: how many of `words` from the `i`th on the text holds. @param {any[]} words @param {number} i @param {string} text @param {"user" | "seed" | "filament"} kind @param {number} at */
+  const inOrder = (words, i, text, kind, at) => {
+    for (; i < words.length && holds(kind, words[i]); i++) {
+      const place = placeOf(words[i].pieces, text, at);
+      if (!place) break;
+      at = place.end;
+    }
+    return i;
+  };
+  /** @param {string} text @param {"user" | "seed" | "filament"} kind */
+  const heldBy = (text, kind) => want.before.map((way, i) => inOrder(way, held[i], text, kind, 0));
+  /** @param {string} text @param {"user" | "seed" | "filament"} kind @param {number | null} when */
+  const given = (text, kind, when) => {
+    const t = matched(text);
+    if (!t) return;
+    const own = !!want.turn && !anchored && holds(kind, want.turn) && when != null && when >= from && when <= to && (started || want.turn.filament);
+    const k = own && want.turn ? placeOf(want.turn.pieces, t, 0, true) : null;
+    if (k && !started) {
+      pending = heldBy(t.slice(0, k.start), kind);
+      held = heldBy(t, kind);
+      return;
+    }
+    if (!anchored) held = heldBy(k ? t.slice(0, k.start) : t, kind);
+    if (k) anchored = true;
+    if (anchored) since = inOrder(want.after, since, t, kind, k ? k.end : 0);
+  };
+  const seen = new Set([id]);
+  /** @param {string} path @param {number | null} upTo  the first line number not read: where a fork of it began */
+  const read = async (path, upTo) => {
+    const head = peekCodex(path);
+    if (head.forkedFrom && head.forkedAt != null && !seen.has(head.forkedFrom)) {
+      seen.add(head.forkedFrom);
+      const source = await rolloutOf(root, head.forkedFrom);
+      if (source) await read(source, head.forkedAt);
+    }
+    const numbered = new Set();
+    /** @type {number | null} */
+    let lastAt = null;
+    for await (const { line } of readLines(path)) {
+      const o = line == null ? null : parseJson(line);
+      if (!o || typeof o !== "object") continue;
+      if (typeof o.ordinal === "number") {
+        if ((upTo != null && o.ordinal >= upTo) || numbered.has(o.ordinal)) continue;
+        numbered.add(o.ordinal);
+      }
+      const l = lineOf(o);
+      if (!l) continue;
+      lastAt = l.at ?? lastAt;
+      const inRun = lastAt != null && lastAt >= from && lastAt <= to;
+      if (l.type === "compacted") {
+        if (inRun) {
+          compaction = [...held];
+          if (!want.turn) anchored = true;
+        }
+      } else if (l.type === "event_msg" && l.p?.type === "task_started") {
+        if (inRun && !started) {
+          started = true;
+          if (pending && !anchored) {
+            held = pending;
+            anchored = true;
+          }
+        }
+      } else if (l.type === "response_item" && l.p?.type === "message") {
+        const texts = (Array.isArray(l.p.content) ? l.p.content : typeof l.p.content === "string" ? [{ text: l.p.content }] : []).flatMap((/** @type {any} */ c) => (typeof c?.text === "string" ? [c.text] : []));
+        if (l.p.role === "user") given(texts.filter((x) => !IMAGE_MARK.test(x)).join("\n"), "user", lastAt);
+        else if (l.p.role === "developer") {
+          const text = texts.join("\n");
+          const at = text.indexOf(message);
+          if (seeds.some((w) => text.startsWith(w))) given(text, "seed", lastAt);
+          else if (at >= 0) given(text.slice(at + message.length), "filament", lastAt);
+        }
+      }
+    }
+  };
+  await read(file, null);
+  return {
+    compacted: compaction != null,
+    held: compaction != null && want.before.some((way, i) => /** @type {number[]} */ (compaction)[i] === way.length),
+    turn: !want.turn || anchored,
+    since: since === want.after.length,
+  };
+}
+
 /** How many of a chain's turns stand ahead of its file's own: a fork's, from its source (Filament's fork, or taken from the source's file). @param {any} chain */
 const aheadOf = (chain) => Number(chain?.meta?.fork?.atTurn ?? chain?.meta?.taken) || 0;
 /**

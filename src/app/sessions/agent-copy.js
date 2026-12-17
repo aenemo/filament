@@ -7,10 +7,25 @@
 // model call: the summary as the copy's head, and the turn it fell in from the compaction on (`copyTurns`,
 // compaction.js). Where it hands none over, the copy starts at its cut all the same, with a pointer in the summary's
 // place (the lead's X12 A). The archive keeps every turn whole, for the page, the search and memory.
+import { EARLIER_WORDS } from "../../adapters/agents/compactions.js";
+import { MESSAGE_HEAD } from "../../adapters/agents/context.js";
 import { placeKeptIn } from "../../core/kept-marks.js";
 import { ownCompactionKey } from "../../core/pointer.js";
+import { TURN_BY, byOfTurn } from "../../core/turn-by.js";
+import { authoredParts, stripReminders, textOf } from "../../core/wire/flatten.js";
+import { threadShows } from "../../services/memory/import/codex.js";
 import { ownAfter, sessionSince } from "./agent-line.js";
-import { activeCompactions, compactionHead, headFrom, ofCopyAlone, pointerLine } from "./compaction.js";
+import { activeCompactions, compactionHead, headFrom, ofCopyAlone, pointerLine, windowFrom } from "./compaction.js";
+import { personBlocksOf } from "./compose.js";
+import { modelTurnsOf } from "./shapes.js";
+
+/** @typedef {NonNullable<Awaited<ReturnType<typeof threadShows>>>} ThreadShows */
+/** @typedef {import("../../services/memory/import/codex.js").ThreadWords} ThreadWords */
+/**
+ * What the chat asks of the record of its agent's session about a mark (`threadAsk`): when the marked turn ran, and what
+ * its session must have been given before it, in it and since.
+ * @typedef {{ from: number, to: number, before: ThreadWords[][], turn: ThreadWords | null, after: ThreadWords[] }} ThreadAsk
+ */
 
 /**
  * A coding agent compacted its own context in the middle of a turn and handed its summary over (`compacted`, as the
@@ -127,6 +142,80 @@ const cutUnkept = (mark) => mark?.left === "unsaid" && !mark.inferred && !Object
 export const markUnkept = (turns) => turns.findLast((t) => !t.meta?.command && !t.meta?.rewound && cutUnkept(t.meta?.ownCompaction)) ?? null;
 
 /**
+ * Codex's record of the thread its bridge keeps for a chat, read for a mark (import/codex.js `threadShows`, `adoptOwnMark`):
+ * the earlier conversation a new thread is seeded with is given to it whole, and read as the turns it was given. Why
+ * not where the thread holds less than the chat for good (compactions.js `owes`' `partial`); one that may read another
+ * time (`again`) where the bridge names none, no rollout of it is there, or it cannot be read — never a guess.
+ * @param {{ session: string, folder: string, partial?: boolean } | null} at  where the bridge says the record is
+ *   (agent-self.js `record`) @param {ThreadAsk} ask
+ * @returns {Promise<ThreadShows | { why: string, again?: true }>}
+ */
+export async function readThread(at, ask) {
+  if (!at) return { why: "the agent keeps no record of its session that Filament can read", again: true };
+  if (at.partial) return { why: "the thread Codex holds now holds less than the chat" };
+  try {
+    return (await threadShows(at.folder, at.session, { ...ask, seeds: [EARLIER_WORDS], message: MESSAGE_HEAD })) ?? { why: `Codex keeps no record of thread ${at.session} under ${at.folder}`, again: true };
+  } catch (/** @type {any} */ e) {
+    return { why: `Codex's record of thread ${at.session} could not be read: ${e?.message || e}`, again: true };
+  }
+}
+
+/**
+ * What of a turn its agent's session was given (`ThreadWords`), as the bridge gives the copy (codex/bridge.js
+ * `historyItems`, and its prompt's `authored`; compose.js words it so): the person's words in the user role — theirs
+ * alone where Filament's came with them —, else Filament's own for the turn — a refused turn's line among them.
+ * @param {any} t  the turn as the model reads it (shapes.js `modelTurnsOf`)
+ * @returns {ThreadWords | null}
+ */
+function givenOf(t) {
+  const content = t.user?.content;
+  const refused = !!t.meta?.refused;
+  const parts = authoredParts(content, !TURN_BY[byOfTurn(t)].person || refused, refused ? null : personBlocksOf(t));
+  if (!parts) return { words: stripReminders(textOf(content)).text };
+  if (parts.person) return { words: parts.person };
+  return parts.filament.length ? { words: parts.filament.join("\n\n"), filament: true } : null;
+}
+
+/**
+ * What a mark asks of the record of the session (`ThreadAsk`): the marked turn's run — from its first start to its end,
+ * or to the next turn's start where a restart cut it off —; the ways the session that compacted in it may have held
+ * the chat before it — every turn from the first, or a summary in force a thread was begun from and every turn since
+ * (compaction.js `windowFrom`) —; the marked turn's own words; and each turn since, which it must have run after. Of
+ * the turns the model reads, an agent's own turn was given nothing.
+ * @param {readonly any[]} turns  the chat's every turn, as the archive keeps them @param {readonly any[]} compactions  in force
+ * @param {any} k  the marked turn @param {number} bootAt
+ * @returns {ThreadAsk}
+ */
+export function threadAsk(turns, compactions, k, bootAt) {
+  const n = Number(k.n);
+  const read = modelTurnsOf(/** @type {any[]} */ (turns), bootAt);
+  const given = (/** @type {any[]} */ list) => list.flatMap((t) => (t.meta?.own ? [] : [givenOf(t)].filter((w) => w != null)));
+  const since = (/** @type {number} */ fromN) => given(read.filter((t) => t.n >= fromN && t.n < n));
+  return {
+    from: Number(k.startedAt),
+    to: Number(k.endedAt) || Number(read.find((t) => t.n > n)?.startedAt) || Infinity,
+    before: [since(1), ...compactions.filter((c) => c.text).map((c) => [{ words: String(c.text), filament: true }, ...since(windowFrom(read, c))])],
+    turn: givenOf(k),
+    after: given(read.filter((t) => t.n > n)),
+  };
+}
+
+/**
+ * Why the record of the thread does not show that thread compacted in turn `n` holding the chat whole, or null where
+ * it does (`threadShows`). @param {ThreadShows} shown @param {number} n
+ */
+const unshownWhy = (shown, n) =>
+  !shown.compacted
+    ? `the thread Codex holds now shows no compaction in turn ${n}`
+    : !shown.held
+      ? `the thread Codex holds now was not given every turn of the chat before turn ${n}`
+      : !shown.turn
+        ? `the thread Codex holds now was not given turn ${n} as it ran`
+        : !shown.since
+          ? `the thread Codex holds now was not given every turn of the chat since turn ${n}`
+          : null;
+
+/**
  * The newest mark of a coding agent's own compaction written before Filament's copy followed one that handed no summary
  * over (`cutUnkept`): the copy kept every turn past it whole. Adopted once (the lead's X12 A9) as the pointer that
  * turn's end writes now (`followOwnCompaction`), the turn itself whole — where in it the agent compacted is not known,
@@ -134,16 +223,21 @@ export const markUnkept = (turns) => turns.findLast((t) => !t.meta?.command && !
  * compacted (agent-line.js `sessionSince`), the mark is sure to be of a compaction the agent said, in a session that held
  * the whole chat (`sure`: adapters/agents/compactions.js `marksSure`), the chat did not move to another folder since
  * (`moved`: a coding agent's sessions are by folder), and the agent's bridge still holds that session (`holds`: false
- * where its next turn starts a new one, null where nothing can say). In doubt, nothing is adopted. While a turn from the
- * marked one on runs, nothing is decided (`wait`: that turn's id).
+ * where its next turn starts a new one, null where nothing can say), and the agent's own record of that session shows it
+ * compacted in the marked turn holding the chat whole (`thread`: Codex's rollout, `threadAsk`; the lead's X12 D1) — the
+ * turns' records alone cannot say the session is the one that compacted: no turn names its session. In doubt, nothing
+ * is adopted. While a turn from the marked one on runs, nothing is decided (`wait`: that turn's id), nor while the
+ * record is read (`reads`), nor where it could not be read this time (`unread`: why).
  * @param {{ archive: any, chainId: string, turns: readonly any[], compactions: readonly any[], bootAt: number, sure: (upstream: string) => boolean,
- *   moved: (n: number) => boolean, holds: (upstream: string) => boolean | null, blockAfter?: Parameters<typeof followOwnCompaction>[0]["blockAfter"] }} o
+ *   moved: (n: number) => boolean, holds: (upstream: string) => boolean | null, thread: (upstream: string, ask: ThreadAsk) => ThreadShows | { why: string, again?: true } | null,
+ *   blockAfter?: Parameters<typeof followOwnCompaction>[0]["blockAfter"] }} o
  *   `turns`: the chat's every turn, as the archive keeps them; `compactions`: those in force; `bootAt`: when this
- *   Filament started
- * @returns {{ turn: number, adopted: true, row: number } | { turn: number, adopted: false, why: string } | { turn: number, wait: number } | null}
- *   what was decided, for the chat to keep, or the turn it waits for; null where no such mark stands
+ *   Filament started; `thread`: what the record of the session the bridge keeps shows of what the mark asks
+ *   (`readThread`), why it shows nothing, or null while it is read
+ * @returns {{ turn: number, adopted: true, row: number } | { turn: number, adopted: false, why: string } | { turn: number, wait: number } | { turn: number, reads: true } | { turn: number, unread: string } | null}
+ *   what was decided, for the chat to keep, or what it waits for; null where no such mark stands
  */
-export function adoptOwnMark({ archive, chainId, turns, compactions, bootAt, sure, moved, holds, blockAfter = null }) {
+export function adoptOwnMark({ archive, chainId, turns, compactions, bootAt, sure, moved, holds, thread, blockAfter = null }) {
   const k = markUnkept(turns);
   if (!k) return null;
   const turn = Number(k.n);
@@ -156,6 +250,11 @@ export function adoptOwnMark({ archive, chainId, turns, compactions, bootAt, sur
   const held = holds(since.upstream);
   if (held !== true)
     return { turn, adopted: false, why: held === false ? `the agent no longer holds the session it compacted in turn ${turn}` : `nothing can say whether the agent still holds the session it compacted in turn ${turn}` };
+  const shown = thread(since.upstream, threadAsk(turns, compactions, k, bootAt));
+  if (!shown) return { turn, reads: true };
+  if ("again" in shown) return { turn, unread: shown.why };
+  const why = "why" in shown ? shown.why : unshownWhy(shown, turn);
+  if (why) return { turn, adopted: false, why };
   const mark = k.meta.ownCompaction;
   const row = followOwnCompaction({ archive, chainId, turnId: k.turnId, by: String(mark.by || "The agent"), upstream: since.upstream, model: k.meta?.facts?.model || null, pointer: true, compacted: { summary: "", cutAfter: null }, blockAfter });
   return row ? { turn, adopted: true, row: row.id } : { turn, adopted: false, why: `turn ${turn} is no longer in the archive` };

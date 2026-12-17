@@ -38,6 +38,17 @@ export function createAgentSelf({ config, destination }) {
       return c?.bridge.holds ? c.bridge.holds(c.where) : null;
     },
     /**
+     * Where the agent keeps its own record of the session its bridge keeps for the chat (Codex's rollout: the lead's X12
+     * D1): the session's id, the folder of its files, and whether the session holds less than the chat for good. Null
+     * where it keeps none Filament can read.
+     * @param {AgentSessionRef} o
+     * @returns {{ session: string, folder: string, partial: boolean } | null}
+     */
+    record(o) {
+      const c = chatOf(o);
+      return c?.bridge.record ? c.bridge.record(c.where) : null;
+    },
+    /**
      * Let go of the session the agent's bridge keeps for the chat, as `/new` does (commands/acp.js): the chat's next
      * turn starts a new one from Filament's copy of the chat. After a rewind of turns the session holds (rewind.js).
      * @param {AgentSessionRef} o

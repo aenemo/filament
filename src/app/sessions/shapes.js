@@ -97,7 +97,7 @@ export function sharedTurn(t) {
  * The turn `sharedTurn` made of `t`, for a reader its messages go to as they are (the loop): each message of its work
  * the cut left with nothing gone, and the agent's replies on either side of one joined as the one reply they are to a
  * reader that never heard what came between — so the roles still take turns (`conversationProblem`). `t` itself where
- * nothing was said to the session alone, so a turn without such words goes as it always went.
+ * nothing was said to the session alone: a turn without such words goes whole.
  * @param {TurnBody} t @returns {TurnBody}
  */
 export function sharedLoopTurn(t) {

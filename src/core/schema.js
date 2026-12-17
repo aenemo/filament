@@ -684,7 +684,7 @@ export const ACP = group(
       "string",
       "",
       "The account's own folder: where the agent keeps its login, its settings and its sessions.",
-      "Empty: the agent's usual folder, its Default account — the login its CLI has on this computer. The harness's Settings → Coding agents → Add account makes one for each further account, inside Filament's data folder, and the agent gets it as the variable its CLI reads: `CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex, `GEMINI_HOME` for Antigravity, `GROK_HOME` for Grok Build / Cursor (over a variable of the same name in `env`). Filament never reads inside it. Qoder has no such variable, so it keeps one account; Cursor's SDK route keeps its account as its key.",
+      "Empty: the agent's usual folder, its Default account — the login its CLI has on this computer. The harness's Settings → Coding agents → Add account makes one for each further account, inside Filament's data folder, and the agent gets it as the variable its CLI reads: `CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex, `GEMINI_HOME` for Antigravity, `GROK_HOME` for Grok Build / Cursor (over a variable of the same name in `env`). Filament reads nothing inside it but, for Codex, its `config.toml` and the record of a chat's thread (its rollout under `sessions`), never the login. Qoder has no such variable, so it keeps one account; Cursor's SDK route keeps its account as its key.",
     ),
     account: p(
       "string",

@@ -220,8 +220,10 @@ async function separateFolder(candidate) {
 }
 
 const profileChanged = () => Object.assign(new Error("The Codex profile changed. Reconnect this account before running a worker."), { code: "WORKER_HISTORY_BLOCKED" });
+/** The CODEX_HOME the upstream's process reads: its own, else the person's. @param {any} upstream */
+const codexHomeOf = (upstream) => codexHome(agentLaunchEnv(upstream)) || String(process.env.CODEX_HOME || "").trim() || join(homedir(), ".codex");
 /** The person's own Codex config: its `config.toml`, in the CODEX_HOME the upstream's process reads. @param {any} upstream */
-const codexConfigFile = (upstream) => join(String(agentLaunchEnv(upstream).CODEX_HOME || process.env.CODEX_HOME || "").trim() || join(homedir(), ".codex"), "config.toml");
+const codexConfigFile = (upstream) => join(codexHomeOf(upstream), "config.toml");
 /**
  * The servers of the person's own Codex config (`codexConfigFile`), switched off by name for a thread of another
  * machine's agents' chat (app/acp-turn.js `fenced`): Codex starts them for any thread it opens, and an `enabled` key of
@@ -1833,6 +1835,16 @@ export class CodexBridge extends TurnBridge {
   holds(where) {
     const conv = this.convs.get(this.#chatKey(where));
     return !!conv && !conv.fresh && moveFor(conv, where.base ?? null).move !== "fresh";
+  }
+  /**
+   * Where Codex keeps its own record of the thread a harness chat goes on in (the lead's X12 D1): the thread's id and
+   * the `sessions` folder of the CODEX_HOME its process reads, where its rollout is, and whether the thread holds less
+   * than the chat for good (`partial`, ../compactions.js `owes`). Null where the bridge keeps no thread for the chat.
+   * @param {import("../../../core/ports.js").AgentChat} where
+   */
+  record(where) {
+    const conv = this.convs.get(this.#chatKey(where));
+    return conv && !conv.fresh ? { session: conv.sessionId, folder: join(codexHomeOf(where.upstream), "sessions"), partial: !!conv.partial } : null;
   }
   /**
    * How Codex can write Filament's summary of a harness chat (HarnessV3-ACP AC5-4): in a fork of the chat's thread, as

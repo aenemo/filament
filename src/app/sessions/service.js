@@ -64,7 +64,7 @@ import { projectFolderOf, repositoryFolderOf } from "../../services/project-fold
 import { adoptOpenings, openingsOf, standingOf } from "../agent/openings.js";
 import { compose, DEFAULT_WINDOW, personBlocksOf } from "./compose.js";
 import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, earlierOf, isPointer, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownStill, ownWriter, pendingRow, sessionsWentOn, summaryGone, summaryStart, summaryTranscript, usableWindow, windowFrom } from "./compaction.js";
-import { adoptOwnMark, markUnkept, ownCompactionRow } from "./agent-copy.js";
+import { adoptOwnMark, markUnkept, ownCompactionRow, readThread } from "./agent-copy.js";
 import { ASSUMED_WINDOW, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, sameRouteModel } from "./compactor.js";
 import { afterSummaryCandidates, backAfterSummary, handoverFor } from "./reattach.js";
 import { createBlockWeights, estimateTokens, keepNamed, tailWithinTokens, THINKING_MIN } from "../../core/tokens.js";
@@ -2235,13 +2235,42 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   /** The chats whose mark waits for a turn that runs (`adoptOwnMark`'s `wait`): the turn's id, looked at again once it ends. @type {Map<string, number>} */
   const marksWait = new Map();
   /**
+   * The record of its agent's session read for a chat whose mark waits on it (agent-copy.js `readThread`), by chat:
+   * where it was read and as of which turn, and what it showed — null while it is read.
+   * @type {Map<string, { at: string, record: any }>}
+   */
+  const threadsRead = new Map();
+  /**
+   * The record of the session the agent's bridge keeps for a chat (`adoptOwnMark`'s `thread`), as read so far: null
+   * while it is read, its read begun here where none was for that session as the chat's newest turn and its compactions
+   * in force stand (`asOf`) — one read before a turn ran or ended, or an Undo, asked of the chat as it was; `ask`, what
+   * the mark asks of it, follows from those. Once it lands, the chat's mark is looked at again at once.
+   * @param {string} chainId @param {{ session: string, folder: string, partial: boolean } | null} at @param {string} asOf
+   * @param {import("./agent-copy.js").ThreadAsk} ask
+   */
+  const threadOf = (chainId, at, asOf, ask) => {
+    const key = `${at ? `${at.folder}\n${at.session}` : ""}\n${asOf}`;
+    const had = threadsRead.get(chainId);
+    if (had?.at === key) return had.record;
+    threadsRead.set(chainId, { at: key, record: null });
+    void readThread(at, ask).then((record) => {
+      if (threadsRead.get(chainId)?.at !== key) return;
+      threadsRead.set(chainId, { at: key, record });
+      marksLooked.delete(chainId);
+      adoptMarks(chainId);
+    });
+    return null;
+  };
+  /**
    * A chat's mark of its coding agent's own compaction from before Filament's copy followed one that handed no summary
    * over, adopted once (agent-copy.js `adoptOwnMark`; the lead's X12 A9): before anything weighs or shows the copy — the
    * send, the preview and the gauge, the Compact card, the cold and switch questions —, for each takes the copy's start
    * from `compactionsOf`, which asks this first. What was decided is kept in the chat's meta (`ownMarkUpgrade`), as
    * `adoptOpenings` keeps its own, and never weighed again; a chat with no such mark keeps nothing. One that cannot be
    * read is left for the next start, and the copy stays as it was. One that waits for a turn that runs keeps nothing,
-   * and is looked at again once that turn has ended (the lead's M6).
+   * and is looked at again once that turn has ended (the lead's M6); one that waits for its agent's record of the
+   * session to be read (the lead's D1), once it is (`threadOf`). An adopted row goes to the page as it lands
+   * (`landedBoundary`): the read that showed the chat may have come before it.
    * @param {string} id
    */
   const adoptMarks = (id) => {
@@ -2261,6 +2290,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (!archive().mayHoldUnkeptMark?.(chain.id)) return;
       const all = archive().turnBodies(chain.id);
       if (!markUnkept(all)) return;
+      const last = all.at(-1);
+      const newest = `${last?.turnId}:${last?.endedAt}:${last?.meta?.lastStart}`;
       const decided = archive().transaction(() => {
         const rows = compactionsInForce(archive(), chain.id);
         const bases = basesOf(rows, modelTurnsOf(all, bootAt));
@@ -2269,13 +2300,24 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           sure: (upstream) => marksSure(findUpstream(config.get(), upstream)),
           moved: (n) => movedSince(chain.meta, n) != null,
           holds: (upstream) => agentSelf?.holds({ upstream, chainId: chain.id, cwd: cwdOf(chain), base: bases.of(upstream) }) ?? null,
+          thread: (upstream, ask) => threadOf(chain.id, agentSelf?.record({ upstream, chainId: chain.id, cwd: cwdOf(chain), base: bases.of(upstream) }) ?? null, `${newest}:${rows.map((c) => c.id).join(",")}`, ask),
           blockAfter: (toTurn, cut) => blockAfterOwn(chain.id, toTurn, cut),
         });
-        if (d && !("wait" in d)) archive().mergeMeta(chain.id, { ownMarkUpgrade: d });
+        if (d && "adopted" in d) archive().mergeMeta(chain.id, { ownMarkUpgrade: d });
         return d;
       });
-      if (decided && "wait" in decided) marksWait.set(chain.id, decided.wait);
-      else if (decided) log("info", `sessions: session ${chain.id}: ${decided.adopted ? `Filament's copy now starts where its agent compacted its own context in turn ${decided.turn}` : `the agent's own compaction in turn ${decided.turn} was left as it was: ${decided.why}`}`);
+      if (decided && "wait" in decided) {
+        marksWait.set(chain.id, decided.wait);
+        threadsRead.delete(chain.id);
+      } else if (decided && "unread" in decided) {
+        threadsRead.delete(chain.id);
+        log("info", `sessions: session ${chain.id}: the agent's own compaction in turn ${decided.turn} is left for the next start: ${decided.unread}`);
+      } else if (decided && "adopted" in decided) {
+        threadsRead.delete(chain.id);
+        log("info", `sessions: session ${chain.id}: ${decided.adopted ? `Filament's copy now starts where its agent compacted its own context in turn ${decided.turn}` : `the agent's own compaction in turn ${decided.turn} was left as it was: ${decided.why}`}`);
+        const row = decided.adopted ? archive().getCompactions(chain.id).find((/** @type {any} */ c) => Number(c.id) === decided.row) : null;
+        if (row) landedBoundary(chain.id, compactionBoundary(row, false), null);
+      }
     } catch (/** @type {any} */ e) {
       log("warn", `sessions: session ${id}: the agent's own compaction marks were not read (${e?.message || e}); the copy stays as it was`);
     }
@@ -7143,6 +7185,17 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    */
   const boundaryText = (text) => (text ? { text: String(text).slice(0, 4000) } : {});
 
+  /**
+   * A compaction's row on the transcript, after the turn it ends on — one a coding agent made in the middle of a turn
+   * after that turn: Filament's copy starts inside it. A pointer (`isPointer`) has no summary to count or show: its line
+   * is the row's own words (labels.js). @param {any} c  as the archive keeps it @param {boolean} undoable
+   */
+  const compactionBoundary = (c, undoable) => ({
+    type: "compaction", id: c.id, afterTurn: madeDuring(c) ?? (Number(c.to_turn) || 0), fromTurn: Number(c.from_turn) || 1, toTurn: Number(c.to_turn) || 0, kind: c.kind, method: c.method,
+    chars: c.text && !isPointer(c) ? c.text.length : 0, at: c.created_at, detail: c.detail || null, undoable,
+    ...(isPointer(c) ? {} : boundaryText(c.text)),
+  });
+
   // The feed carries the count before a queued turn can start. Only the session response carries the summary.
   /** @param {string} chainId @param {any} row @param {any} text */
   const landedBoundary = (chainId, row, text) => {
@@ -7616,14 +7669,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     /** @type {any[]} */
     const boundaries = settingsRows(chain.id, all);
     const undoable = undoableCompaction(chain.id);
-    // One a coding agent made in the middle of a turn is drawn after that turn: Filament's copy starts inside it.
-    for (const c of compactions)
-      boundaries.push({
-        type: "compaction", id: c.id, afterTurn: madeDuring(c) ?? (Number(c.to_turn) || 0), fromTurn: Number(c.from_turn) || 1, toTurn: Number(c.to_turn) || 0, kind: c.kind, method: c.method,
-        // A pointer (`isPointer`) has no summary to count or show: its line is the row's own words (labels.js).
-        chars: c.text && !isPointer(c) ? c.text.length : 0, at: c.created_at, detail: c.detail || null, undoable: !!undoable && Number(undoable.id) === Number(c.id),
-        ...(isPointer(c) ? {} : boundaryText(c.text)),
-      });
+    for (const c of compactions) boundaries.push(compactionBoundary(c, !!undoable && Number(undoable.id) === Number(c.id)));
     // The chat's moves to another place (HarnessV4_Git_Plan GW-D77), each after the turn it followed; the newest goes
     // back from its row while no turn has run since (GW-D79).
     const moves = Array.isArray(chain.meta?.moves) ? chain.meta.moves : [];

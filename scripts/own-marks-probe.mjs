@@ -9,10 +9,12 @@
 // refused. The archive and the agents' maps of the sessions they hold are copied to a scratch folder first and opened
 // there, through Filament's own code: the archive, the agents' bridges, and the adoption itself.
 //
-//   node scripts/own-marks-probe.mjs --data-dir <dir> [--chats <id,id,...>] [--scratch <dir>] [--keep]
+//   node scripts/own-marks-probe.mjs --data-dir <dir> [--chats <id,id,...>] [--scratch <dir>] [--codex-home <dir>] [--keep]
 //
 // --chats: only these chats (every chat that has such a mark, else). --scratch: the folder the scratch copy is made in
-// (FILAMENT_TEST_TMP, else the system's temporary folder). --keep: the scratch copy stays, its path said.
+// (FILAMENT_TEST_TMP, else the system's temporary folder). --codex-home: where Codex's records of its threads (its
+// rollouts, which adoption reads) are read from — a copy of a CODEX_HOME —, else the CODEX_HOME each Codex upstream
+// reads; they are only read. --keep: the scratch copy stays, its path said.
 //
 // The copy's size is the turns it starts with on and an estimate of their tokens as the archive keeps them (the head's
 // text with them): one measure before and after, not the composer's figure, which shapes each turn by the chat's form.
@@ -31,7 +33,7 @@ import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
 import { createAgentSelf } from "../src/app/agent-self.js";
-import { adoptOwnMark } from "../src/app/sessions/agent-copy.js";
+import { adoptOwnMark, readThread } from "../src/app/sessions/agent-copy.js";
 import { compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, isPointer } from "../src/app/sessions/compaction.js";
 import { movedSince } from "../src/app/sessions/move.js";
 import { modelTurnsOf } from "../src/app/sessions/shapes.js";
@@ -51,7 +53,9 @@ const arg = (name) => {
   const next = process.argv[at + 1];
   return next != null && !next.startsWith("--") ? next : true;
 };
-for (const needs of ["data-dir", "chats", "scratch"]) if (arg(needs) === true) fail(`--${needs} needs a value after it`);
+for (const needs of ["data-dir", "chats", "scratch", "codex-home"]) if (arg(needs) === true) fail(`--${needs} needs a value after it`);
+/** Where Codex's records of its threads are read from, for every Codex upstream: the CODEX_HOME given, else each one's own. */
+const codexHome = typeof arg("codex-home") === "string" ? resolve(String(arg("codex-home"))) : null;
 
 const dataDir = resolve(resolveDataDir(typeof arg("data-dir") === "string" ? String(arg("data-dir")) : null));
 if (!existsSync(join(dataDir, "config.json"))) fail(`no Filament at ${dataDir} (config.json is not there): pass --data-dir`);
@@ -121,7 +125,7 @@ function copyOf(id) {
 const wanted = typeof arg("chats") === "string" ? String(arg("chats")).split(",").map((s) => s.trim()).filter(Boolean) : null;
 /** @type {string[]} */
 const ids = wanted || archive.db.prepare("SELECT DISTINCT chain_id AS id FROM turns WHERE json_valid(meta_json) AND json_extract(meta_json, '$.ownCompaction') IS NOT NULL").all().map((/** @type {any} */ r) => String(r.id));
-const tally = { chats: 0, adopted: 0, left: 0, none: 0, decidedBefore: 0, waiting: 0 };
+const tally = { chats: 0, adopted: 0, left: 0, none: 0, decidedBefore: 0, waiting: 0, unread: 0 };
 for (const id of ids) {
   const chain = archive.getChain(id);
   if (!chain) {
@@ -139,24 +143,53 @@ for (const id of ids) {
   const before = copyOf(id);
   const rows = compactionsInForce(archive, id);
   const { base, rows: on } = compactionBases(rows, modelTurnsOf(all, Date.now()));
-  const decided = adoptOwnMark({
-    archive, chainId: id, turns: all, compactions: rows, bootAt: Date.now(),
-    sure: (upstream) => marksSure(findUpstream(cfg, upstream)),
-    moved: (n) => movedSince(chain.meta, n) != null,
-    holds: (upstream) => agentSelf.holds({ upstream, chainId: id, cwd: cwdOf(chain), base: standsOn(base, on, upstream) }),
-  });
-  const after = decided && "adopted" in decided && decided.adopted ? copyOf(id) : before;
+  /** @param {string} upstream */
+  const ref = (upstream) => ({ upstream, chainId: id, cwd: cwdOf(chain), base: standsOn(base, on, upstream) });
+  // The agent's record of the session is read as Filament reads it, first asked for, then given.
+  /** @type {Parameters<typeof readThread>} */
+  let asked = [null, { from: 0, to: 0, before: [], turn: null, after: [] }];
+  /** @type {Awaited<ReturnType<typeof readThread>> | null} */
+  let record = null;
+  const decide = () =>
+    adoptOwnMark({
+      archive, chainId: id, turns: all, compactions: rows, bootAt: Date.now(),
+      sure: (upstream) => marksSure(findUpstream(cfg, upstream)),
+      moved: (n) => movedSince(chain.meta, n) != null,
+      holds: (upstream) => agentSelf.holds(ref(upstream)),
+      thread: (upstream, ask) => {
+        const at = agentSelf.record(ref(upstream));
+        asked = [at && codexHome ? { ...at, folder: join(codexHome, "sessions") } : at, ask];
+        return record;
+      },
+    });
+  let decided = decide();
+  if (decided && "reads" in decided) {
+    record = await readThread(...asked);
+    decided = decide();
+  }
+  const adopted = !!decided && "adopted" in decided && decided.adopted;
+  const after = adopted ? copyOf(id) : before;
   if (!decided) tally.none++;
   else if ("wait" in decided) tally.waiting++;
-  else if (decided.adopted) tally.adopted++;
+  else if ("unread" in decided) tally.unread++;
+  else if (adopted) tally.adopted++;
   else tally.left++;
   const figures = (/** @type {ReturnType<typeof copyOf>} */ c) => `head ${c.head}, from turn ${c.from}, ${c.turns} turns, ≈${c.tokens.toLocaleString("en-US")} tokens`;
+  const words = !decided
+    ? "no mark written before the copy followed one"
+    : "wait" in decided
+      ? `nothing yet, turn ${decided.turn}: the turn with id ${decided.wait} has not ended`
+      : "unread" in decided
+        ? `nothing yet, turn ${decided.turn}: ${decided.unread}`
+        : "why" in decided
+          ? `left, turn ${decided.turn}: ${decided.why}`
+          : `adopted turn ${decided.turn}`;
   console.log(`${id}: ${marks} mark${marks === 1 ? "" : "s"} of the agent's own compaction`);
-  console.log(`  decided: ${!decided ? "no mark written before the copy followed one" : "wait" in decided ? `nothing yet, turn ${decided.turn}: the turn with id ${decided.wait} has not ended` : decided.adopted ? `adopted turn ${decided.turn}` : `left, turn ${decided.turn}: ${decided.why}`}`);
+  console.log(`  decided: ${words}`);
   console.log(`  before:  ${figures(before)}`);
   if (after !== before) console.log(`  after:   ${figures(after)}`);
 }
-console.log(`\n${tally.chats} chat${tally.chats === 1 ? "" : "s"}: ${tally.adopted} adopted, ${tally.left} left as they were, ${tally.none} with no such mark, ${tally.decidedBefore} decided before${tally.waiting ? `, ${tally.waiting} waiting for a turn to end` : ""}`);
+console.log(`\n${tally.chats} chat${tally.chats === 1 ? "" : "s"}: ${tally.adopted} adopted, ${tally.left} left as they were, ${tally.none} with no such mark, ${tally.decidedBefore} decided before${tally.waiting ? `, ${tally.waiting} waiting for a turn to end` : ""}${tally.unread ? `, ${tally.unread} whose agent's record could not be read` : ""}`);
 
 archive.close();
 if (arg("keep")) console.log(`scratch copy kept at ${scratch}`);

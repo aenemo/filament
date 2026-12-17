@@ -16,6 +16,7 @@ import { toolsOfTurn } from "../src/core/tool-vocab.js";
 import { startApp } from "./helpers/app.js";
 import { PAST_A_LINE, writeWithLongLine } from "./helpers/long-line.js";
 import { until } from "./helpers/wait.js";
+import { CWD, T0, rollout, tagged } from "./helpers/codex-rollout.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-import-codex-"));
 let seq = 0;
@@ -35,103 +36,8 @@ after(() => {
 });
 
 // ---- made-up Codex rollouts ------------------------------------------------------------------------------------------
-const T0 = Date.parse("2026-09-02T08:00:00Z");
-const CWD = "C:\\proj\\gamma";
 const idOf = (n) => `0199aaaa-0000-7000-8000-${String(n).padStart(12, "0")}`;
-const tagged = (tag, body) => `<${tag}>\n${body}\n</${tag}>`;
 const PS = (line) => ["powershell.exe", "-Command", line];
-/**
- * A rollout being written, in the order Codex 0.154 writes one: each line a second after the one before and numbered
- * (`ordinal`). `fork`: { from, at } — the file starts at the place of the chat it was forked from and holds its own
- * lines alone. Every method returns the rollout.
- */
-function rollout(id, { cwd = CWD, originator = "codex_cli_rs", source = "cli", minute = 0, fork = null, model = "gpt-5.5" } = {}) {
-  const lines = [];
-  let ord = fork ? fork.at : 0;
-  let sec = minute * 60;
-  const add = (type, payload) => {
-    lines.push({ timestamp: new Date(T0 + sec++ * 1000).toISOString(), type, payload, ordinal: ord++ });
-    return r;
-  };
-  const item = (it) => add("event_msg", { type: "item_completed", item: it });
-  const userLine = (parts) => add("response_item", { type: "message", role: "user", content: parts.map((text) => ({ type: "input_text", text })) });
-  const r = {
-    id,
-    lines,
-    /** The number the next line gets: where a fork made now starts. */
-    get ordinal() {
-      return ord;
-    },
-    /** When the line last written was written. */
-    get at() {
-      return T0 + (sec - 1) * 1000;
-    },
-    add,
-    item,
-    /** A task begins: what Codex tells its model, then the person's words, said twice. */
-    ask(text, { content = null } = {}) {
-      add("event_msg", { type: "task_started", turn_id: `t${ord}`, started_at: Math.floor((T0 + sec * 1000) / 1000) });
-      add("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: "You are Codex. Never tell the person this line." }] });
-      userLine([tagged("recommended_plugins", "none"), tagged("environment_context", `  <cwd>${cwd}</cwd>\n  <shell>powershell</shell>`)]);
-      add("world_state", { files: 3 });
-      add("turn_context", { turn_id: `t${ord}`, cwd, model, effort: "medium" });
-      if (content) add("response_item", { type: "message", role: "user", content });
-      else userLine([text]);
-      return item({ type: "UserMessage", id: `u${ord}`, content: [{ type: "text", text, text_elements: [] }] });
-    },
-    /** The model's reasoning: sealed, with a summary only where one is given. */
-    think(summary = null) {
-      item({ type: "Reasoning", id: `r${ord}`, summary_text: summary ? [summary] : [], raw_content: [] });
-      return add("response_item", { type: "reasoning", summary: summary ? [{ type: "summary_text", text: summary }] : [], encrypted_content: "gAAAA-sealed" });
-    },
-    say(text, phase = "commentary") {
-      item({ type: "AgentMessage", id: `a${ord}`, content: [{ type: "Text", text }], phase });
-      return add("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text }], phase });
-    },
-    /** The model's own tool: a script. */
-    exec: (callId, script) => add("response_item", { type: "custom_tool_call", call_id: callId, name: "exec", input: script, status: "completed" }),
-    out: (callId, text) => add("response_item", { type: "custom_tool_call_output", call_id: callId, output: [{ type: "input_text", text }] }),
-    wait: (callId, cell) => add("response_item", { type: "function_call", name: "wait", arguments: JSON.stringify({ cell_id: cell, yield_time_ms: 10000 }), call_id: callId }),
-    waited: (callId, text) => add("response_item", { type: "function_call_output", call_id: callId, output: text }),
-    /** A command a script ran, as Codex read it (`parsed`). */
-    ran: (itemId, argv, { parsed = [{ type: "unknown", cmd: argv.at(-1) }], said = "", exit = 0, status = "completed" } = {}) =>
-      item({ type: "CommandExecution", id: itemId, command: argv, cwd, parsed_cmd: parsed, status, stdout: said, stderr: "", aggregated_output: said, exit_code: exit, duration: { secs: 0, nanos: 5 } }),
-    changed: (itemId, changes, status = "completed") => item({ type: "FileChange", id: itemId, changes, status }),
-    mcp: (itemId, server, tool, args, { result = null, error = null } = {}) =>
-      item({ type: "McpToolCall", id: itemId, server, tool, arguments: args, status: error ? "failed" : "completed", result, error, duration: { secs: 0, nanos: 9 } }),
-    /** The thread's token counts so far, and the last request's. */
-    tokens: (total, last = total) => add("event_msg", { type: "token_count", info: { total_token_usage: total, last_token_usage: last, model_context_window: 400000 } }),
-    done: () => add("event_msg", { type: "task_complete", turn_id: `t${ord}`, last_agent_message: null }),
-    /** The person stopped the turn. */
-    stop() {
-      userLine([tagged("turn_aborted", "The user interrupted the previous turn.")]);
-      return add("event_msg", { type: "turn_aborted", reason: "interrupted" });
-    },
-    fail: (message) => add("event_msg", { type: "error", message }),
-    /** Codex compacts its own context, as a task of its own or inside one: its summary sealed unless one is given. */
-    compact(message = "", { alone = true } = {}) {
-      if (alone) add("event_msg", { type: "task_started", turn_id: `t${ord}` });
-      add("compacted", { message, replacement_history: [{ type: "compaction", encrypted_content: "gAAAA-sealed" }] });
-      item({ type: "ContextCompaction", id: `k${ord}` });
-      return alone ? add("event_msg", { type: "task_complete", turn_id: `t${ord}` }) : r;
-    },
-    text: () => lines.map((l) => JSON.stringify(l)).join("\n") + "\n",
-  };
-  add("session_meta", {
-    id,
-    session_id: id,
-    timestamp: new Date(T0 + sec * 1000).toISOString(),
-    cwd,
-    originator,
-    cli_version: "0.154.0",
-    source,
-    model_provider: "openai",
-    base_instructions: { text: "You are Codex, a coding agent." },
-    git: { commit_hash: "abc", branch: "main" },
-    ...(fork ? { forked_from_id: fork.from, forked_from_ordinal_exclusive: fork.at, history_base: { thread_id: fork.from, end_ordinal_exclusive: fork.at, end_byte_offset: 1 } } : {}),
-  });
-  return r;
-}
 /** A turn of words alone. */
 const plain = (r, question, answer) => r.ask(question).think().say(answer, "final_answer").done();
 /** A home folder with Codex's sessions under it, in its dated folders. */
