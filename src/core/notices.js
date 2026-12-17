@@ -30,6 +30,19 @@ const CONTROLS = /[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}]/gu;
  */
 export const pathWords = (s) => unnoticed(String(s ?? "").replace(CONTROLS, " "));
 
+/** The longest an address is said: one longer is no address anyone types. */
+export const ADDRESS_MOST = 4096;
+
+/**
+ * An address not Filament's — a path, an id, a URL or URI, a branch, a ref, a model's id, a tool's or skill's name —
+ * where Filament's own words name it: whole, as `pathWords` says it, never cut — a cut address names another (the
+ * lead's cut-fields rule). Past ADDRESS_MOST it is not said, and the words say why. @param {unknown} s
+ */
+export const addressWords = (s) => {
+  const v = pathWords(s);
+  return v.length > ADDRESS_MOST ? `(not said: ${v.length.toLocaleString("en-US")} characters, longer than any address)` : v;
+};
+
 /**
  * Words not Filament's — a chat's title, a folder another machine names, its error — inside a notice of Filament's own:
  * on one line, every bracket a parenthesis, so none closes the notice nor opens another. @param {unknown} s

@@ -22,7 +22,7 @@ import { workerSpeed } from "../../core/routing.js";
 import { CliError, EXIT } from "../../services/machines/client.js";
 import { WIRE_KEPT_MS } from "../../services/machines/remotes.js";
 import { clip, headBytes } from "../../core/text.js";
-import { inNotice, unnoticed } from "../../core/notices.js";
+import { addressWords, inNotice, pathWords, unnoticed } from "../../core/notices.js";
 
 /** How long a machine has to say who it is before it counts as not answering: a launch is refused, a list says so. */
 export const ANSWER_MS = 5000;
@@ -281,10 +281,13 @@ const MODELS_SAID = 60;
 export const RUN_EVERYWHERE_LINE = "To run one check on several of them at once (the suite, a build, a screenshot), load the skill run-everywhere with the skill tool first: it says how each run reaches this commit and how to report what passed where.";
 /** A number another machine sends, where it is one. @param {unknown} x */
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
-/** The first `n` of a list another machine sends, as fields, and how many more it named. @param {unknown} list @param {number} n */
-const firstOf = (list, n) => {
+/**
+ * The first `n` of a list another machine sends, each said as a field (`say`), and how many more it named.
+ * @param {unknown} list @param {number} n @param {(x: any) => string} [say]
+ */
+const firstOf = (list, n, say = (x) => fieldThere(x)) => {
   const all = Array.isArray(list) ? list : [];
-  return { said: all.slice(0, n).map((x) => fieldThere(x)), more: Math.max(0, all.length - n) };
+  return { said: all.slice(0, n).map(say), more: Math.max(0, all.length - n) };
 };
 /** A list's words and how many more it left out. @param {{ said: string[], more: number }} l @param {string} sep */
 const andMore = (l, sep) => `${l.said.join(sep)}${l.more ? `${sep}and ${l.more} more` : ""}`;
@@ -320,7 +323,7 @@ const capsWords = (caps) => {
   return [cpus, memory, gpus].filter(Boolean).join(" · ");
 };
 /** A clone as a list of the machines names it. @param {{ path: string, branch: string | null, dirty: boolean | null }} x */
-const cloneWords = (x) => `${fieldThere(x.path)} on ${x.branch ? fieldThere(x.branch) : "a detached HEAD"}${x.dirty === true ? " (uncommitted changes)" : x.dirty === false ? " (clean)" : ""}`;
+const cloneWords = (x) => `${addressWords(x.path)} on ${x.branch ? addressWords(x.branch) : "a detached HEAD"}${x.dirty === true ? " (uncommitted changes)" : x.dirty === false ? " (clean)" : ""}`;
 /**
  * A machine's clones of this chat's project, as a list of the machines says them: null where it did not say.
  * @param {{ path: string, branch: string | null, dirty: boolean | null }[] | null} clones
@@ -613,7 +616,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
       const more = list.length - MODELS_SAID;
       return [
         `Models that answer on ${m.name} (${like ? `${list.length} of ${all.length}, named like "${want.slice(0, 80)}"` : list.length}) — name one as model, with machine "${m.name}":`,
-        ...list.slice(0, MODELS_SAID).map((x) => `- ${fieldThere(x?.id)}${x?.label ? ` (${fieldThere(x.label)})` : ""}`),
+        ...list.slice(0, MODELS_SAID).map((x) => `- ${addressWords(x?.id)}${x?.label ? ` (${fieldThere(x.label)})` : ""}`),
         ...(more > 0 ? [`- and ${more} more, not listed here`] : []),
         ...unnarrowed,
       ].join("\n");
@@ -992,9 +995,9 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
               busy: num(cpu.busyPercent),
               memFree: num(caps?.memory?.freeBytes),
               memTotal: num(caps?.memory?.totalBytes),
-              models: models ? answering(models).slice(0, 300).map((x) => fieldThere(x?.id, 200)) : null,
+              models: models ? answering(models).slice(0, 300).map((x) => pathWords(x?.id)) : null,
               clones: Array.isArray(clones?.clones)
-                ? clones.clones.slice(0, 20).map((/** @type {any} */ x) => ({ path: fieldThere(x?.path, 400), head: /^[0-9a-f]{40,64}$/.test(String(x?.head)) ? String(x.head) : null, branch: x?.branch ? fieldThere(x.branch, 200) : null, dirty: typeof x?.dirty === "boolean" ? x.dirty : null }))
+                ? clones.clones.slice(0, 20).map((/** @type {any} */ x) => ({ path: pathWords(x?.path), head: /^[0-9a-f]{40,64}$/.test(String(x?.head)) ? String(x.head) : null, branch: x?.branch ? pathWords(x.branch) : null, dirty: typeof x?.dirty === "boolean" ? x.dirty : null }))
                 : null,
             });
           } catch (/** @type {any} */ e) {
@@ -1114,7 +1117,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
             (cap.unchanged && commit !== base))) throw backFailed("refused", "The workspace reply belongs to another copy or turn.");
         const turn = member ? { generation: Number(cap.generation) } : {};
         if (!/^[0-9a-f]{40}$/.test(commit)) throw backFailed("refused", `${m.name} named no capture of its copy`);
-        const left = (Array.isArray(cap?.left) ? cap.left : []).slice(0, 200).map((/** @type {any} */ l) => ({ path: fieldThere(l?.path, 300), why: fieldThere(l?.why, 200) }));
+        const left = (Array.isArray(cap?.left) ? cap.left : []).slice(0, 200).map((/** @type {any} */ l) => ({ path: addressWords(l?.path), why: fieldThere(l?.why, 200) }));
         if (cap.unchanged === true) return { ...turn, commit: base, unchanged: true, left };
         // Held here already, said there: one of the commits this side named, else asked again without it where this
         // repository no longer has it.
@@ -1206,7 +1209,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
       if (k) {
         const h = p.here;
         const stood = h ? ` (${onBranch(h.branch)} at ${short(h.head)}${h.dirty ? ", with its uncommitted changes" : ""})` : "";
-        const held = k.left.length ? ` Held back there, so not here: ${andMore(firstOf(k.left.map((l) => `${l.path} (${l.why})`), 8), "; ")}.` : "";
+        const held = k.left.length ? ` Held back there, so not here: ${andMore(firstOf(k.left, 8, (l) => `${addressWords(l.path)} (${fieldThere(l.why)})`), "; ")}.` : "";
         return [
           `${runs}: a copy of ${k.project} made for you, as its folder stands on the machine that launched you${stood} — the files git sees there, new ones included. Its HEAD is that folder as it stood, its history only the copies sent before, not the project's: \`git diff\` shows what you change. What .gitignore leaves out (dependencies, builds) was not sent: install them before you build or test${k.reused ? " — an earlier launch's may be here already" : ""}.${held}`,
           back

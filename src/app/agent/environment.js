@@ -425,6 +425,9 @@ export async function gitFactsOf(root, { run = git, timeoutMs = GIT_TIMEOUT_MS }
   ]);
   if (st.code !== 0) return { repo, error: String(st.error || st.err || `git status exited ${st.code}`).split(/\r?\n/)[0].slice(0, 160) };
   const { branch, files } = parsePorcelainV2(st.out);
+  // A detached HEAD by git's own short form, unique in its repository; its whole id where git gives none. The facts are
+  // captured once for a session, so the form holds for its turns.
+  const short = branch.head || !branch.oid ? null : await run(["rev-parse", "--short", branch.oid], { cwd: repo, env, timeoutMs });
   const shown = files.filter((f) => f.kind !== "ignored");
   const local = String(mains.out || "").split(/\r?\n/).filter(Boolean);
   const main = origin.code === 0 && origin.out ? origin.out.replace(/^origin\//, "") : BASE_NAMES.find((b) => local.includes(b)) || null;
@@ -432,7 +435,7 @@ export async function gitFactsOf(root, { run = git, timeoutMs = GIT_TIMEOUT_MS }
     repo,
     error: null,
     branch: branch.head,
-    head: branch.head ? null : (branch.oid || "").slice(0, 7) || null,
+    head: branch.head ? null : (short?.code === 0 && short.out) || branch.oid || null,
     upstream: branch.upstream,
     ahead: branch.ahead,
     behind: branch.behind,

@@ -98,7 +98,7 @@ import { namesOutside } from "../agent-permits.js";
 import { onEndShown, runOwnCommand, runningShells, stopShell, tellLater } from "../../adapters/tools/hands.js";
 import { SUBJECT_CHARS, envelopeLine, isLetter, openedText, subjectOf } from "./envelopes.js";
 import { ANSWERED_THERE, SEND_COPY, UNREACHABLE_AFTER_MS, UNREACHABLE_AGAIN_MS, createRemoteAgents, fencedThere, sendsKept, unreachableWords, wordsThere } from "./remote-agents.js";
-import { pathWords, unnoticed } from "../../core/notices.js";
+import { addressWords, pathWords, unnoticed } from "../../core/notices.js";
 import { cardWaitMs, unansweredText, unansweredWhy } from "../../core/card-wait.js";
 import { answeredAs } from "../../core/answering-model.js";
 import { countedAs } from "../../services/token-calib.js";
@@ -1903,14 +1903,14 @@ const LEFT_NAMED = 5;
 /**
  * What stayed in a sub-agent's copy on another machine in a sentence: by why, each with how many and their names, the
  * first `LEFT_NAMED` — "a secret's file by its name: 1 (.env.local); larger than 100 MB: 2 (a.bin, b.bin)". Names and
- * reasons as that machine said them (`wordsThere`), never what a file holds.
+ * reasons as that machine said them (`wordsThere`), each name whole (`addressWords`), never what a file holds.
  * @param {readonly { path: string, why: string }[]} left
  */
 export const leftLine = (left) => {
   /** @type {Map<string, string[]>} */
   const by = new Map();
   for (const l of left) by.set(l.why, [...(by.get(l.why) || []), l.path]);
-  return [...by].map(([why, paths]) => `${wordsThere(why, 200)}: ${paths.length} (${paths.slice(0, LEFT_NAMED).map((p) => wordsThere(p, 200)).join(", ")}${paths.length > LEFT_NAMED ? `, and ${paths.length - LEFT_NAMED} more` : ""})`).join("; ");
+  return [...by].map(([why, paths]) => `${wordsThere(why, 200)}: ${paths.length} (${paths.slice(0, LEFT_NAMED).map((p) => addressWords(p)).join(", ")}${paths.length > LEFT_NAMED ? `, and ${paths.length - LEFT_NAMED} more` : ""})`).join("; ");
 };
 /**
  * What a copy with no dependency folder linked into it says of them (the owner's of 11-10: a copy of a worktree with no
@@ -3790,7 +3790,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
    */
   const workText = (sa) => {
     // One on another machine changed that machine's folder alone (the remote-agents plan's s-launch): a folder that
-    // machine may have named, said in its words (`wordsThere`); in a copy made for it, what it changed comes back here
+    // machine may have named, said whole (`addressWords`); in a copy made for it, what it changed comes back here
     // as its work (cp-back), applied as a local one's is but for a rebase, which does not reach that copy.
     if (sa.remote && !sa.remote.cwd) return `\n\nIts copy on ${sa.remote.machine.name} was not made: nothing of it is there.`;
     const tw = sa.work;
@@ -3808,8 +3808,8 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       if (!tw.files.length) return tw.applied.length ? (stays ? `\n\n${stays}` : "") : stays ? `\n\n${at}, and nothing it changed came back here. ${stays}` : `\n\n${at}, and changed nothing.`;
       return `\n\n${at}, and what it changed came back here, not into your folder yet: ${filesLine(tw.files)}. To apply it, call agent with agent_id "${sa.id}" and apply_changes: true — a file you changed meanwhile is merged with yours; where changes overlap, overlap says what happens ("markers" or "mine"), and left out nothing is applied. The developer can apply it too.${stays ? ` ${stays}` : ""}`;
     }
-    if (sa.remote?.copy) return `\n\nIt worked on ${sa.remote.machine.name}, in its own copy of ${wordsThere(sa.remote.copy.project, 120)} there (${wordsThere(sa.remote.cwd, 200)}): what it changed stays in that copy, not in your folder.`;
-    if (sa.remote) return `\n\nIt worked on ${sa.remote.machine.name}, in ${wordsThere(sa.remote.cwd, 200)}: what it changed is there, not in your folder — have it commit its own change alone, on a branch of its own, and push that branch, then fetch it here.`;
+    if (sa.remote?.copy) return `\n\nIt worked on ${sa.remote.machine.name}, in its own copy of ${wordsThere(sa.remote.copy.project, 120)} there (${addressWords(sa.remote.cwd)}): what it changed stays in that copy, not in your folder.`;
+    if (sa.remote) return `\n\nIt worked on ${sa.remote.machine.name}, in ${addressWords(sa.remote.cwd)}: what it changed is there, not in your folder — have it commit its own change alone, on a branch of its own, and push that branch, then fetch it here.`;
     const w = sa.work;
     if (!w) return sa.may === "copy" && !sa.shares && !sa.noCopy ? "\n\nIt ran in its own copy of the project, given back now: nothing it changed there is in your folder, or kept." : "";
     if (w.error) return `\n\nIt worked in its own git worktree, and its work could not be captured (${w.error}); the folder is kept at ${w.set?.root || w.wt?.workdir || "(gone)"}.`;

@@ -12,6 +12,7 @@ import { appToolKept, appToolSchema } from "../../core/app-tools.js";
 import { SPACE_LIMITS, momentWords, writerName } from "../../core/space.js";
 import { MCP_TOOL_PREFIX, toolNameFor } from "../../adapters/tools/mcp-client.js";
 import { FOLDER_SEEN_MAX } from "../../services/source-folder.js";
+import { addressWords } from "../../core/notices.js";
 
 /** How many of a source's rows one read gives, and how many characters of them at most. */
 export const DASHBOARD_ROWS = Object.freeze({ rows: 20, chars: 3000, cell: 120 });
@@ -72,9 +73,13 @@ const no = (error) => ({ ok: false, error });
  */
 export const byNameOf = (at) => (at.name ? `${at.name} (for ${at.nameOf(at.chain)})` : at.nameOf(at.chain));
 
-/** A value of a row's column, as one line of a read gives it. @param {unknown} v */
+/**
+ * A value of a row's column, as one line of a read gives it: a value of one word — a URL, a path, an id — whole
+ * (`addressWords`), words and objects cut at DASHBOARD_ROWS.cell. @param {unknown} v
+ */
 const cell = (v) => {
   const s = (v != null && typeof v === "object" ? JSON.stringify(v) : String(v ?? "")).replace(/\s+/g, " ").trim();
+  if (typeof v !== "object" && !s.includes(" ")) return addressWords(s);
   return s.length > DASHBOARD_ROWS.cell ? `${s.slice(0, DASHBOARD_ROWS.cell - 1)}…` : s;
 };
 /** A row's columns, its key aside: "id 8813 · status failure". @param {Record<string, unknown>} r */

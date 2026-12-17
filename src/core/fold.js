@@ -9,6 +9,7 @@
 // folded turn and the provider's cache of the prefix holds.
 import { sha256 as sha } from "./hash.js";
 import { squash, cut, headChars, tailChars } from "./text.js";
+import { addressWords } from "./notices.js";
 import { textOfMessage } from "./messages.js";
 import { canonicalOf } from "./tool-vocab.js";
 
@@ -16,7 +17,9 @@ import { canonicalOf } from "./tool-vocab.js";
 // 2 (11-06): a tally keeps its sub-agents' reports and names the turn's recall; a line per call is as it was.
 // 3 (11-07): a wait's reports are cut each, a launch's notice and an empty wait keep none; a line per call names the
 // turn's recall too, where the turn's number is known.
-export const VIEW_VERSION = 3;
+// 4 (12-18): a tool's name is said whole, never cut at 60 (the cut-fields rule); only a turn that called a tool named
+// past 60 characters changes.
+export const VIEW_VERSION = 4;
 
 // ---- the stub ---------------------------------------------------------------------------------------------------
 // One line for one tool call. The argument that identifies the call (a path, a command, a pattern) and what came back
@@ -73,7 +76,7 @@ export function resultSummary(text, isError = false, max = 120) {
 }
 const callLabel = (name, input) => {
   const a = argSummary(input);
-  return `⚙ ${String(name || "tool").slice(0, 60)}${a ? ` ${a}` : ""}`;
+  return `⚙ ${addressWords(name || "tool")}${a ? ` ${a}` : ""}`;
 };
 export const stubLine = (name, input, resultText, isError, stubChars = 160) =>
   cut(`${callLabel(name, input)} → ${resultText === undefined ? "(no result)" : resultSummary(resultText, isError)}`, stubChars);
@@ -109,7 +112,7 @@ function callTally() {
   return {
     /** @param {any} name @param {any} input @param {boolean | undefined} isError */
     add(name, input, isError) {
-      const n = String(name || "tool").slice(0, 60);
+      const n = addressWords(name || "tool");
       tools.set(n, (tools.get(n) || 0) + 1);
       calls++;
       if (isError) failed++;
@@ -184,7 +187,7 @@ function reportOf(name, input, r) {
   const who = launch ? squash(args.description || args.subagent_type || "").slice(0, 80) : "";
   // A wait's or an envelope's answer says each message it brought as a `[Filament: …` of its own: each is cut alone.
   const kept = launch ? capped(text) : text.split(/\n\n(?=\[Filament: )/).map(capped).join("\n\n");
-  return `⚙ ${n.slice(0, 60)}${who ? ` (${who})` : ""} ${launch ? "reported" : "brought back"}:\n${kept}`;
+  return `⚙ ${addressWords(n)}${who ? ` (${who})` : ""} ${launch ? "reported" : "brought back"}:\n${kept}`;
 }
 
 // ---- per-format readers -----------------------------------------------------------------------------------------

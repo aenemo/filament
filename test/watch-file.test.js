@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILE_SKIPS, globHead, seenFields, triggerChat, triggerFields, triggerShort, triggerWords, troubleWords, watchEventOf, watchedName, watchedParts, wokeParts } from "../src/core/watchers.js";
+import { FILE_SKIPS, eventIn, globHead, seenFields, triggerChat, triggerFields, triggerShort, triggerWords, troubleWords, watchEventOf, watchedName, watchedParts, wokeParts } from "../src/core/watchers.js";
 import { routineFields, rowWords } from "../src/core/routines.js";
 import { namedText } from "../src/core/space.js";
 import { shortHash } from "../src/core/hash.js";
@@ -140,10 +140,18 @@ describe("a file trigger, read and said (core)", () => {
     const told = fit.split(": ")[1].split(", ").length;
     assert.ok(fit.length <= 300 && told >= 2 && told < 10 && fit.endsWith(` +${10 - told} more`), fit);
     assert.equal(said({ added: ["a\nb.md"] }).summary, "1 file added in docs: a b.md");
-    // A long path is told by its end, where the file's own name is; the folder they are in too.
+    // (fails before: yes — the cut-fields rule, group A 12: a path past 80 characters was told by its end alone) A path
+    // is said whole, its spaces as they are; one the line cannot hold is counted, and a folder it cannot hold is the
+    // watcher's own, which its words name.
     const deep = `${"deep/".repeat(20)}last-name.md`;
-    assert.equal(said({ added: [deep] }).summary, `1 file added in docs: …${deep.slice(-79)}`);
-    assert.equal(said({ added: ["a.md"], where: `C:/work/${"x".repeat(90)}/packages/app` }).summary, `1 file added in …${"x".repeat(66)}/packages/app: a.md`);
+    assert.equal(said({ added: [deep] }).summary, `1 file added in docs: ${deep}`);
+    const where = `C:/work/${"x".repeat(90)}/packages/app`;
+    assert.equal(said({ added: ["a.md"], where }).summary, `1 file added in ${where}: a.md`);
+    assert.equal(said({ added: [`${"deep/".repeat(60)}x.md`] }).summary, "1 file added in docs: +1 more");
+    assert.equal(said({ added: ["a.md"], where: `C:/${"x".repeat(300)}` }).summary, "1 file added in the folder it watches: a.md");
+    const spaced = said({ added: ["My  Projects/a  b.md"] });
+    assert.equal(spaced.summary, "1 file added in docs: My  Projects/a  b.md");
+    assert.equal(eventIn(spaced)?.summary, spaced.summary, "kept as said");
     // Its id is its look's: the same folder, glob and last look are the same event, whatever it names; a later look's is another.
     assert.equal(said({ changed: ["z.md"], away: true }).id, id);
     assert.notEqual(said({ changed: ["a.md"], after: T }).id, id);

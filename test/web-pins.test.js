@@ -117,7 +117,8 @@ describe("a page's libraries from the web, kept as it is published", () => {
     const w = world();
     const r = await w.publish({ title: "Party", html: PAGE });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
-    assert.match(r.ok ? r.text : "", /Kept in this version from the web, so it draws offline: css2\?… \(fonts\.googleapis\.com\), confetti\.browser\.min\.js \(cdn\.jsdelivr\.net\), preact@10\.19\.3 \(esm\.sh\) — 5 files, /);
+    // (fails before: yes — the cut-fields rule, group A 10: each was said as its file and host, "css2?… (fonts.googleapis.com)")
+    assert.ok((r.ok ? r.text : "").includes(`Kept in this version from the web, so it draws offline: ${FONTS_AS_WRITTEN}, ${CONFETTI}, ${PREACT} — 5 files, `), r.ok ? r.text : "");
     assert.match(r.ok ? r.text : "", /^Published Party v1 at http:\/\/party-k3f9\.art\.localhost:20300\/ \(\d+ bytes\)/, "its own files alone are counted");
     assert.ok(w.net.asked.includes("https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap"), "an attribute's &amp; is fetched as &");
     const a = /** @type {any} */ (w.store.get("party-k3f9"));
@@ -173,7 +174,7 @@ describe("a page's libraries from the web, kept as it is published", () => {
     const r = await w.publish({ title: "Party", html });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
     const text = r.ok ? r.text : "";
-    assert.match(text, /Kept in this version from the web, so it draws offline: confetti\.browser\.min\.js \(cdn\.jsdelivr\.net\) — 1 file, /);
+    assert.ok(text.includes(`Kept in this version from the web, so it draws offline: ${CONFETTI} — 1 file, `), text);
     assert.match(text, /Not kept, so they load from the web: https:\/\/cdn\.jsdelivr\.net\/npm\/gone@1\.0\.0\/x\.js \(cdn\.jsdelivr\.net answered 404\), https:\/\/unpkg\.com\/away@1\.0\.0\/x\.js \(it led to elsewhere\.example, which is no library host\)\./);
     const page = w.ask("party-k3f9", "/").text;
     assert.ok(page.includes('src="https://cdn.jsdelivr.net/npm/gone@1.0.0/x.js"') && page.includes('src="https://unpkg.com/away@1.0.0/x.js"'), "those stay as written");

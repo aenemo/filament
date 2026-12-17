@@ -12,6 +12,7 @@ import { ALWAYS_REASON, cardHandedOver, nobodyAnswer } from "../adapters/agents/
 import { LATE_OBJECTION } from "../core/refusal-words.js";
 import { unansweredWhy } from "../core/card-wait.js";
 import { clip } from "../core/text.js";
+import { addressWords } from "../core/notices.js";
 import { WATCHER, guideBlock } from "../core/watchers.js";
 import { cardSkillsText } from "./agent/card-skills.js";
 
@@ -127,17 +128,20 @@ export function workerAsker(registry, host, tell = null) {
     }
     if (a.modeSwitch) return { outcome: "switched" };
     if (a.allow === true) return permission();
-    if (told) tell?.(deniedWords(j.tool, what, a.text), "developer");
+    // Its no names the command as a call's preview cuts it, or each file whole, then how many more.
+    const refused = j.command ? clip(j.command, 160) : [...j.changes.map((c) => addressWords(c.file)), ...(j.changesLeft ? [`${j.changesLeft} more`] : [])].join(", ");
+    if (told) tell?.(deniedWords(j.tool, refused, a.text), "developer");
     return permission(a.text, undefined, told);
   };
 }
 
 /**
  * What a worker's agent is told of a no to a call it asked permission for, whose words it would not hear otherwise.
- * @param {string} tool @param {string} what  the command, or the files it changes @param {string} words
+ * @param {string} tool @param {string} what  the command, as a call's preview says it, or the files it changes, each whole
+ * @param {string} words
  */
 export const deniedWords = (tool, what, words) =>
-  `The developer said no to your ${tool} call${what ? ` (${clip(what, 160)})` : ""}, so it was not run: ${words}`;
+  `The developer said no to your ${tool} call${what ? ` (${what})` : ""}, so it was not run: ${words}`;
 
 /**
  * How a sub-agent's agent turn ended, in the registry's words (`HostFinish`): stopped by whoever stopped it, cut by a

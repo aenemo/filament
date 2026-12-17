@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import { agentHomeVar, agentKey, agentLaunchEnv } from "../../core/catalogues.js";
 import { booksIn, findInLibrary, pagesWords } from "../skill-library.js";
 import { parseSkillFile } from "../../core/skill-file.js";
+import { addressWords } from "../../core/notices.js";
 import { statKey, statStands } from "../../services/kept-reads.js";
 
 // The front matter's reader is core's (an agent's own skills are weighed by it too, s6 g-agy): its importers here keep it.
@@ -23,6 +24,8 @@ export { parseSkillFile };
 
 /** The most skills one chat reads: past them a problem is said. Not a limit of the prompt, whose list costs SKILLS_LIST_BUDGET. */
 export const SKILLS_MAX = 1_000;
+/** The most characters the Agent Skills spec gives a skill's name. A longer one is offered by its whole name, and warned of. */
+export const SKILL_NAME_MOST = 64;
 /** The most characters the list of your skills takes in an agent's instructions, however many are on. */
 export const SKILLS_LIST_BUDGET = 1_500;
 /** The most skills a find across them names: on here, and in the Library but off here. */
@@ -149,7 +152,7 @@ export function readSkill(path, folder, plugin = "", kind = "skill", given = "",
   // Yours go by the name Library › Skills gives them; a command's own name is its file's; a plugin's skill its front
   // matter's, else its folder's.
   const own = String(given || (Array.isArray(meta.name) ? meta.name[0] : meta.name) || (/SKILL\.md$/i.test(path) ? basename(resolve(path, "..")) : basename(path).replace(/\.md$/i, "")) || "skill").trim();
-  const name = (plugin ? `${plugin}:${own.replace(/^.*:/, "")}` : own).slice(0, 64);
+  const name = plugin ? `${plugin}:${own.replace(/^.*:/, "")}` : own;
   const description = String(Array.isArray(meta.description) ? meta.description.join(" ") : meta.description || "").trim().slice(0, 300);
   const triggers = plugin ? [] : (Array.isArray(meta.triggers) ? meta.triggers : typeof meta.triggers === "string" ? meta.triggers.split(",") : []).map((t) => String(t).trim().toLowerCase()).filter((t) => t.length >= 3).slice(0, 32);
   // Keep the enabled chat's original skill line and fingerprint. Lookup uses the current description.
@@ -214,6 +217,8 @@ export function loadSkills(doc) {
       return true;
     }
     seen.add(s.name.toLowerCase());
+    if ((s.plugin ? s.name.slice(s.plugin.length + 1) : s.name).length > SKILL_NAME_MOST)
+      problems.push(`the skill "${s.name}" is named past the ${SKILL_NAME_MOST} characters skill names keep to; it is offered by its whole name`);
     skills.push(s);
     return true;
   };
@@ -654,7 +659,7 @@ export function skillAnswer(skills, input, plugins = null, library = []) {
     own.length + sets.length > NAMES_SAID
       ? "Find one by your words: action find, words, and no name."
       : [own.length ? `The skills are: ${own.map((x) => x.name).join(", ")}.` : "", sets.length ? `The plugins are: ${sets.map((x) => x.name).join(", ")}; load one by its name to see its skills.` : "", library.length ? "Find the Library's others by your words: action find, words, and no name." : ""].filter(Boolean).join(" ");
-  return { ok: false, text: `There is no skill or plugin "${String(input?.name ?? "").slice(0, 64)}". ${names || "No skill is listed here."}` };
+  return { ok: false, text: `There is no skill or plugin "${addressWords(input?.name)}". ${names || "No skill is listed here."}` };
 }
 
 /** A size in words: 512 B, 3.2 KB, 1.4 MB. @param {number} n */

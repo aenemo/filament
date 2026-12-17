@@ -34,6 +34,25 @@ export const possessive = (name) => (/s$/i.test(name) ? `${name}'` : `${name}'s`
 export const truncateMarked = (s, max) =>
   typeof s === "string" && s.length > max ? `${s.slice(0, max)}…[truncated ${s.length - max} chars]` : s;
 
+/**
+ * The items of a capped list, in order, that fit `room` whole (`size` each, characters by default), and how many were
+ * left out: a list is cut between its items, never inside one (the lead's cut-fields rule).
+ * @template T
+ * @param {readonly T[]} items @param {number} room @param {(item: T) => number} [size]
+ * @returns {{ kept: T[], left: number }}
+ */
+export function fitWhole(items, room, size = (item) => String(item).length) {
+  let used = 0;
+  let n = 0;
+  for (const item of items) {
+    const s = size(item);
+    if (used + s > room) break;
+    used += s;
+    n += 1;
+  }
+  return { kept: items.slice(0, n), left: items.length - n };
+}
+
 // Cuts to a byte budget: what one tool result may carry into a model's window is counted in UTF-8 bytes, and a cut
 // never lands inside a character — half a character reads as garbage, and half a surrogate pair is not text at all.
 const UTF8 = new TextEncoder();

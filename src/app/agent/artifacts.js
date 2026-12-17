@@ -13,6 +13,7 @@
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, join, posix } from "node:path";
 import { shelfLines } from "../../services/shelf.js";
+import { addressWords } from "../../core/notices.js";
 import { VISUAL_HOSTS } from "../../core/visual-look.js";
 import { PINNED_TEXT, PINS_FILE, isWebFile, webAddressesIn } from "../../core/web-pins.js";
 import { createWebPins } from "../../services/web-pins.js";
@@ -274,16 +275,6 @@ function keptFromWeb(files, pinned) {
   };
 }
 
-/** An address kept from the web as the agent reads it: its file and host. @param {string} address */
-const webWords = (address) => {
-  try {
-    const u = new URL(address.replace(/&amp;/g, "&"));
-    const last = u.pathname.split("/").filter(Boolean).at(-1) || u.pathname;
-    return `${last}${u.search ? "?…" : ""} (${u.host})`;
-  } catch {
-    return address;
-  }
-};
 /** Some of a list in words, with how many more. @param {string[]} items @param {number} n */
 const someOf = (items, n) => (items.length <= n ? items.join(", ") : `${items.slice(0, n).join(", ")} and ${items.length - n} more`);
 
@@ -395,7 +386,7 @@ function publish(given, at, store, call) {
     page.left.length ? `Left out of ${input.folder}: ${leftWords(page.left)}.` : "",
     page.reads.length ? `It reads Filament's ${readsWords(page.reads)}, and the developer sees on it that it does.` : "",
     web?.kept.length
-      ? `Kept in this version from the web, so it draws offline: ${someOf(web.kept.map(webWords), 4)} — ${web.count} file${web.count === 1 ? "" : "s"}, ${sizeWords(web.bytes)}; its files keep naming them as you wrote them.`
+      ? `Kept in this version from the web, so it draws offline: ${someOf(web.kept.map(addressWords), 4)} — ${web.count} file${web.count === 1 ? "" : "s"}, ${sizeWords(web.bytes)}; its files keep naming them as you wrote them.`
       : "",
     web?.failed.length ? `Not kept, so ${web.failed.length === 1 ? "it loads" : "they load"} from the web: ${someOf(web.failed.map((f) => `${f.address} (${f.why})`), 3)}.` : "",
     web && at.pinned?.late ? `${at.pinned.late} file${at.pinned.late === 1 ? " it names was" : "s it names were"} not fetched in time, so ${at.pinned.late === 1 ? "it loads" : "they load"} from the web.` : "",

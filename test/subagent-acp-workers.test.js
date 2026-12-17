@@ -111,6 +111,12 @@ test("a worker's asker: a permission the switch asks about waits for the develop
   asked.length = 0;
   await ask(fromJudged({ agent: "Fake", tool: "edit", words: "May I edit a.txt?", changes: [change("a.txt"), change("b.txt")], changesLeft: 3 }), "q9", null);
   assert.deepEqual(asked.map((x) => x.q), [{ tool: "edit", args: "a.txt, b.txt, 3 more", question: "May I edit a.txt?" }]);
+  // (fails before: yes — the cut-fields rule, group A 8: the files of a no were cut at 160 characters together)
+  answer = { text: "not those" };
+  told.length = 0;
+  const deep = `src/${"a-very-deep-folder/".repeat(10)}x.ts`;
+  await telling(fromJudged({ agent: "Fake", tool: "edit", words: "May I edit them?", changes: [change(deep), change(`${deep}.map`)], changesLeft: 2 }), "q10", null);
+  assert.deepEqual(told, [[`The developer said no to your edit call (${deep}, ${deep}.map, 2 more), so it was not run: not those`, "developer"]]);
   answer = null;
   // Where nobody can answer — a sub-agent the agent launched — the loop's words refuse it.
   asked.length = 0;

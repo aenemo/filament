@@ -159,6 +159,16 @@ describe("the agent reads the dashboards (cases 8, 9)", () => {
     assert.deepEqual(w.ran, []);
   });
 
+  // (fails before: yes — the cut-fields rule, group A 9: every value was cut at 120 characters, a URL's with it)
+  test("a row's value of one word — a URL, a path, an id — is said whole; words are cut", async () => {
+    const w = worldOf();
+    const url = `https://ci.example.com/${"builds/".repeat(25)}8812`;
+    const message = "word ".repeat(40).trim();
+    w.publish({ ...DEPLOYS, tables: { ...DEPLOYS.tables, deploys: [{ when: "2026-10-24T12:00:00Z", version: url, message }] } });
+    const text = words(await spaceRun(dash({ name: NAME }), w.atOf()));
+    assert.ok(text.includes(`version ${url} · message ${message.slice(0, 119)}…`), text);
+  });
+
   test("a kept one whole, by its name or its title: read first where older than its every; each row with its key and the buttons on it", async () => {
     const w = worldOf();
     w.publish(DEPLOYS);

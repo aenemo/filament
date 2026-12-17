@@ -11,7 +11,7 @@
 import { createRemoteAgents, takes, ANSWER_MS, ANSWERED_THERE, STREAM_IDLE_MS, wordsThere } from "./remote-agents.js";
 import { PERMISSION_MODES } from "./prompt.js";
 import { keepRemoteShell, TIMED_OUT_CEILING_MS } from "../../adapters/tools/hands.js";
-import { unnoticedStream } from "../../core/notices.js";
+import { addressWords, unnoticedStream } from "../../core/notices.js";
 import { durationWords } from "../../core/text.js";
 import { JUDGED_COMMAND_CHARS, fromJudged } from "../../adapters/agents/asks.js";
 import { unansweredText } from "../../core/card-wait.js";
@@ -274,7 +274,8 @@ export function createRemoteCommands({ machines, wait = (ms) => new Promise((r) 
         lapsed ? `Not run on ${name}: ${unansweredText(lapsed).replace(/^Not run: /, "")}` : `Not run on ${name}: the person denied it${words ? ` — "${words}"` : ""}.`;
       /** The exec there, once its stream names it. */
       let id = "";
-      let cwd = wordsThere(p.cwd, CWD_CHARS);
+      // The folder there, whole: its answers, lists and Still open name it (`addressWords`).
+      let cwd = addressWords(p.cwd);
       let mode = "";
       /** That machine's rule that made it ask, as its first event says it. */
       let ruleThere = "";
@@ -420,7 +421,7 @@ export function createRemoteCommands({ machines, wait = (ms) => new Promise((r) 
       const heard = (d) => {
         if (d?.type === "exec") {
           id = String(d.id || "");
-          if (d.cwd) cwd = wordsThere(d.cwd, CWD_CHARS);
+          if (d.cwd) cwd = addressWords(d.cwd);
           mode = String(d.mode || "");
           ruleThere = typeof d.rule === "string" ? d.rule : "";
           if (d.state === "running") begin();

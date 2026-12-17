@@ -1016,7 +1016,8 @@ function alsoOpenSaid(rows, { skip = new Set(), said = new Set() } = {}) {
   if (!fresh.length) return { text: "", named: [], rest: [] };
   const before = live.length - fresh.length;
   const shown = fresh.slice(0, ALSO_MOST);
-  const named = shown.map((r) => `${oneLine(r.short, 160)}${before ? " (new)" : ""}`);
+  // Each row's line as the list says it: its prose is cut where the line is made, its ids and paths never.
+  const named = shown.map((r) => `${r.short}${before ? " (new)" : ""}`);
   const rest = fresh.slice(ALSO_MOST);
   return {
     text: `Also still open, beside your graph: ${named.join("; ")}${rest.length ? `; and ${rest.length} more, which Still open names at your next turn's start` : ""}${before ? `; ${before} as said before` : ""}.`,

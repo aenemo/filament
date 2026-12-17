@@ -15,6 +15,7 @@ import { argvWords } from "./dashboard-sources.js";
 import { shortHash } from "./hash.js";
 import { secretFileOf } from "./secret-files.js";
 import { namedText } from "./space.js";
+import { addressWords } from "./notices.js";
 import { clip } from "./text.js";
 import { FILAMENT, STEERING_HEAD, mixedPrompt, relayHead } from "./relay-words.js";
 
@@ -663,6 +664,8 @@ export const wakesWords = (wakes, madeBy) => (wakes === "chat" ? `wakes ${madeBy
 
 /** @param {unknown} s @param {number} max */
 const line = (s, max) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+/** Words on one line with their spaces as they are — two in a file's name are its own —, at most `max` characters. @param {unknown} s @param {number} max */
+const keptLine = (s, max) => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, " ").trim().slice(0, max);
 
 /** A commit's whole id. @param {unknown} s @returns {s is string} */
 const shaIn = (s) => typeof s === "string" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(s);
@@ -696,7 +699,7 @@ export function eventIn(e) {
   if (!isObj(e) || typeof e.id !== "string" || !e.id || e.id.length > WATCH_LIMITS.ref) return null;
   const kind = /** @type {typeof TRIGGER_KINDS[number]} */ (e.kind);
   if (!TRIGGER_KINDS.includes(kind) || !(typeof e.at === "number" && Number.isFinite(e.at) && e.at > 0)) return null;
-  const summary = line(e.summary, WATCH_LIMITS.summary);
+  const summary = keptLine(e.summary, WATCH_LIMITS.summary);
   if (!summary) return null;
   const of = ofIn(e.of);
   return {
@@ -780,7 +783,7 @@ const shortSha = (sha) => sha.slice(0, 7);
  * @param {Extract<FilamentEvent, { kind: "commit" }>} e
  */
 function commitWords(e) {
-  const branch = line(e.branch, 80);
+  const branch = addressWords(e.branch);
   if (!e.to) return line(`${branch} was deleted; it was at ${shortSha(e.from || "")}`, WATCH_LIMITS.summary);
   if (e.gone) return line(`${branch} moved to ${shortSha(e.to)}; the commit it was at (${shortSha(e.from || "")}) is gone, so what changed is unknown`, WATCH_LIMITS.summary);
   const n = e.added.length + e.more;
@@ -864,17 +867,13 @@ const MOVES = Object.freeze({ added: ["appear", "appeared"], changed: ["change",
 /** @param {readonly (typeof FILE_MOVES[number])[]} on @param {0 | 1} did  1: as what happened */
 const movesWords = (on, did) => listWords(on.map((m) => MOVES[m][did]), "or");
 
-/** A path in an event's line — a file's, the folder they are in —: one line, its end kept where it is long, where the file's own name is. @param {string} path */
-const fileName = (path) => {
-  const l = line(path, Infinity);
-  return l.length > 80 ? `…${l.slice(-79)}` : l;
-};
-
 /**
  * What moved under a file watcher's glob in a line: how many files and how — "3 files changed", "2 added, 1 changed" —,
  * where, that they were written while Filament was not running where so, and their names — added, then changed, then
- * gone —, the first `FILE_LIMITS.names` as many as the line holds, the rest counted. A secret's file by its name
- * (`secretFileOf`) is counted and never named. Names alone: nothing a file holds is read.
+ * gone —, the first `FILE_LIMITS.names` as many as the line holds, the rest counted. Each path is said whole (the cut-fields
+ * rule): a name the line cannot hold is counted, and a folder it cannot hold is "the folder it watches", which the
+ * watcher's own words name. A secret's file by its name (`secretFileOf`) is counted and never named. Names alone: nothing
+ * a file holds is read.
  * @param {Extract<FilamentEvent, { kind: "file" }>} e
  */
 function fileWords(e) {
@@ -883,20 +882,22 @@ function fileWords(e) {
   const kinds = moved.filter(([, names]) => names.length);
   const all = moved.flatMap(([, names]) => names);
   const how = kinds.length > 1 ? kinds.map(([kind, names]) => `${names.length} ${kind}`).join(", ") : `${count(all.length, "file")} ${kinds[0]?.[0] ?? "moved"}`;
-  const where = fileName(e.where);
   const named = all.filter((name) => !secretFileOf(e.where ? `${e.where}/${name}` : name));
   const hidden = all.length - named.length;
   /** What follows the names told: the rest counted, and the files not named. @param {number} told */
-  const rest = (told) => `${named.length > told ? ` +${named.length - told} more` : ""}${hidden ? `${named.length ? " and " : ""}${count(hidden, "file")} not named` : ""}`;
-  let words = `${how} in ${where || "the project's folder"}${e.away ? " while Filament was not running" : ""}: `;
+  const rest = (told) => `${named.length > told ? ` +${named.length - told} more` : ""}${hidden ? `${named.length ? " and" : ""} ${count(hidden, "file")} not named` : ""}`;
+  /** @param {string} where */
+  const head = (where) => `${how} in ${where}${e.away ? " while Filament was not running" : ""}:`;
+  let words = head(addressWords(e.where) || "the project's folder");
+  if ((words + rest(0)).length > WATCH_LIMITS.summary) words = head("the folder it watches");
   let told = 0;
   for (const name of named.slice(0, FILE_LIMITS.names)) {
-    const one = `${told ? ", " : ""}${fileName(name)}`;
+    const one = `${told ? "," : ""} ${addressWords(name)}`;
     if ((words + one + rest(told + 1)).length > WATCH_LIMITS.summary) break;
     words += one;
     told += 1;
   }
-  return line(words + rest(told), WATCH_LIMITS.summary);
+  return words + rest(told);
 }
 
 /**
