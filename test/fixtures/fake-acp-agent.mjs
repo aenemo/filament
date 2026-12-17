@@ -231,7 +231,7 @@ function costSoFar(s, usd) {
 // (`c_step1`, `c_step2`) — the first ends once FAKE_ACP_STEP_GATE exists, the second a moment after. A cancel ends the
 // turn cancelled (once FAKE_ACP_STEP_CANCEL_GATE exists, where it is set), and its session keeps what it did: its next prompt is answered `kept:<steps> heard:<words>`, the
 // words after the prompt's last `---` (where they say `~failkept`, it fails instead). Each prompt spends STEP_USAGE.
-// With `~holds <n>`, its context holds n tokens as it starts (`usage_update`); with `~stepcompact`, it then compacts its
+// With `~stepreads <n>`, the first call's result is n characters. With `~holds <n>`, its context holds n tokens as it starts (`usage_update`); with `~stepcompact`, it then compacts its
 // own context and hands its summary over (`compacting`), its context left at 31,000; a `/compact` the session is asked for
 // after the cancel (FAKE_ACP_OWN_COMPACT) keeps what it did for the prompt that carries it on, as Claude Code compacts
 // a cancelled turn's work in (the parity probe's `lineStep`). With `~stepplan`, the agent moves itself into its plan
@@ -2925,6 +2925,7 @@ async function handle(m) {
     if (/~steps\b/i.test(text)) {
       s.stepping = m.id; s.done = [];
       s.keptCall = /~keptcall (\S+) (\{.*\})/i.exec(text);
+      const firstChars = Number(/~stepreads (\d+)/i.exec(text)?.[1] || 0);
       // Words steered in (FAKE_ACP_STEERING), not read yet.
       let unread = null;
       if (process.env.FAKE_ACP_STEERING) s.onSteer = (words) => void (unread = words);
@@ -2935,7 +2936,8 @@ async function handle(m) {
           if (s.stepping !== m.id) return;
           if (gate && !existsSync(gate)) return void setTimeout(finish, 20);
           s.done.push(`step ${n}`);
-          notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: `c_step${n}`, status: "completed", rawOutput: { output: `step ${n} done` } });
+          const output = n === 1 && firstChars ? "lorem ipsum ".repeat(Math.ceil(firstChars / 12)).slice(0, firstChars) : `step ${n} done`;
+          notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: `c_step${n}`, status: "completed", rawOutput: { output } });
           if (unread != null) {
             raw({ type: "user", parent_tool_use_id: null, isReplay: true, uuid: `steer_${n}`, message: { role: "user", content: [{ type: "text", text: unread }] } });
             unread = null;

@@ -17,6 +17,7 @@ import { movedLine, movedOnLine } from "../src/app/sessions/switch-question.js";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT, TEST_ENVIRONMENT } from "./helpers/app.js";
 import { authoredParts } from "../src/core/wire/flatten.js";
 import { readEvents, removeDirs, until } from "./helpers/wait.js";
+import { estimateBodyTokens } from "../src/core/tokens.js";
 
 const fixtureNode = process.versions.electron ? "node" : process.execPath;
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
@@ -126,6 +127,12 @@ describe("a move to another engine, provider or account while the turn runs", ()
   const words = (m) => (Array.isArray(m?.content) ? m.content.map((/** @type {any} */ b) => b?.text || "").join("") : String(m?.content || ""));
   /** Until the chat has `n` finished turns. @param {string} id @param {number} n */
   const finished = (id, n) => until(() => (turns(id).filter((t) => t.finished).length >= n ? turns(id) : null), `${n} finished turns`, { timeoutMs: 20_000 });
+  /** `count` files of some 3,000 tokens each, which a read returns whole: their names. @param {number} count */
+  const midFiles = (count) => {
+    const names = Array.from({ length: count }, (_, i) => `mid-${i + 1}.txt`);
+    for (const name of names) writeFileSync(join(root, name), Array.from({ length: 300 }, (_, i) => `RESULT-${name} line ${i} some words`).join("\n"));
+    return names;
+  };
 
   // (fails before: yes — a move to another engine waited for the turn's end: the turn ran on brain-model to its end,
   // and nothing went on on ag until the person's next message, whose card asked again)
@@ -420,6 +427,85 @@ describe("a move to another engine, provider or account while the turn runs", ()
     const after = toBrain.at(-1).messages;
     assert.deepEqual([times(after, question), times(after, picture.source.data)], [1, 1]);
     assert.equal(times(after.at(-1), question), 0);
+  });
+
+  // (fails before: yes — the side summary was weighed with the unanswered question's turn in it, though that turn goes on
+  // whole: chosen where only a short turn came before it, it was attempted for a summary of that short turn alone)
+  test("a side summary chosen where only a short turn comes before the unanswered question is not made: the question goes on whole", async () => {
+    rmSync(gate, { force: true });
+    const { at, id } = await newChat("ag/fake-big");
+    const side = await shim.api(`${at}/settings`, { method: "PATCH", body: { patch: { context: { compaction: { model: "brain-side" } } } } });
+    assert.equal(side.status, 200, await side.clone().text());
+    writeFileSync(gate, "");
+    assert.equal((await shim.api(`${at}/turns`, { method: "POST", body: { content: "hi", stream: false } })).status, 200);
+    rmSync(gate, { force: true });
+    brain = (b) => anthropicReply("done on brain-model", { model: b.model });
+    const before = toBrain.length;
+    const sideBefore = up.received.filter((c) => c.body?.model === "brain-side").length;
+    // The question's turn reads 60,000 characters before it moves: a summary of the chat with it would shrink it.
+    const question = "~steps ~stepreads 60000 QUESTION-MARKER: read it all";
+    const going = shim.api(`${at}/turns`, { method: "POST", body: { content: question, stream: false } });
+    try {
+      await until(async () => (await (await shim.api(`${at}/switch`)).json()).switch?.on?.upstream === "ag", "the agent's turn running");
+      await setModel(at, "agent/brain-model");
+      await step(at, "side");
+    } finally {
+      writeFileSync(gate, "");
+    }
+    assert.equal((await going).status, 200);
+    const all = await finished(id, 3);
+    assert.equal(up.received.filter((c) => c.body?.model === "brain-side").length, sideBefore, "no side summary was asked for");
+    assert.deepEqual(all[2].meta?.carriedBy?.struck?.map((/** @type {any} */ s) => [s.way, s.why]), [["side", "no summary by the side model can be made now"]]);
+    const asked = toBrain[before];
+    assert.equal(sentText(asked).split("QUESTION-MARKER").length - 1, 1, "the question reaches the loop once, whole");
+  });
+
+  // (fails before: yes — the turn the move started, at its line in the middle, composed the earlier turns again with the
+  // moved turn's message in its place: the fold kept it, and the model read the question twice)
+  test("a moved question whose turn folds the earlier turns at its line mid-turn reaches the model once", async () => {
+    rmSync(gate, { force: true });
+    const { at, id } = await newChat("agent/brain-model");
+    const percent = 40;
+    const set = await shim.api(`${at}/settings`, { method: "PATCH", body: { patch: { context: { compaction: { method: "fold", mode: "auto", thresholdPercent: percent } } } } });
+    assert.equal(set.status, 200, await set.clone().text());
+    const names = midFiles(40);
+    let n = 0;
+    brain = (b) => {
+      const usage = { input_tokens: estimateBodyTokens(b, "request"), output_tokens: 5 };
+      return ++n <= 4 ? anthropicReply("", { model: b.model, usage, stop: "tool_use", blocks: [toolUse(`e${n}`, "read", { path: names[n - 1] })] })
+        : anthropicReply("done on brain-model", { model: b.model, usage });
+    };
+    assert.equal((await shim.api(`${at}/turns`, { method: "POST", body: { content: "read four files", stream: false } })).status, 200);
+    await setModel(at, "ag/fake-big");
+    // The moved turn's first round reads past its line, so the earlier turns give way before its next request.
+    const line = Math.floor(200000 * percent / 100);
+    let k = 0;
+    brain = (b) => {
+      const tokens = estimateBodyTokens(b, "request");
+      const usage = { input_tokens: tokens, output_tokens: 5 };
+      if (++k > 1) return anthropicReply("done on brain-model", { model: b.model, usage });
+      assert.ok(tokens < line, `the moved turn starts under its line: ${tokens} of ${line}`);
+      const reads = Math.ceil((line - tokens) / 2500) + 1;
+      assert.ok(reads <= names.length - 4, `enough files to pass the line: ${reads}`);
+      return anthropicReply("", { model: b.model, usage, stop: "tool_use", blocks: names.slice(4, 4 + reads).map((p, i) => toolUse(`m${i}`, "read", { path: p })) });
+    };
+    const before = toBrain.length;
+    const going = shim.api(`${at}/turns`, { method: "POST", body: { content: "~steps QUESTION-MARKER: go on from here", stream: false, carry: "plain" } });
+    try {
+      await until(async () => (await (await shim.api(`${at}/switch`)).json()).switch?.on?.upstream === "ag", "the agent's turn running");
+      await setModel(at, "agent/brain-model");
+      await step(at, "send");
+    } finally {
+      writeFileSync(gate, "");
+    }
+    assert.equal((await going).status, 200);
+    await finished(id, 3);
+    const rows = /** @type {any} */ (shim.app.memory.archive).compactionsWithText(id);
+    assert.deepEqual(rows.map((/** @type {any} */ c) => [c.method, c.from_turn, c.to_turn]), [["fold", 1, 2]], "the earlier turns folded");
+    const asked = toBrain.slice(before);
+    assert.equal(asked.length, 2);
+    assert.ok(sentText(asked[0]).includes(`RESULT-${names[0]} line 299`) && !sentText(asked[1]).includes(`RESULT-${names[0]} line 299`), "folded between the moved turn's two requests");
+    assert.deepEqual(asked.map((b) => sentText(b).split("QUESTION-MARKER").length - 1), [1, 1], "the question once, before the fold and after it");
   });
 
   // (fails before: yes — the owner's of 12-07: a side model picked on the card for this once was no answer the switch
