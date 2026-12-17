@@ -8,9 +8,10 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/archive.js";
-import { chatStates, codexChats, codexSource, importCodex, importState, noteEmpty, parseCodexSession, pendingOf, shellWords } from "../src/memory-import.js";
+import { Sink, chatStates, codexChats, codexSource, importCodex, importState, noteEmpty, parseCodexSession, pendingOf, shellWords } from "../src/memory-import.js";
 import { ownTurnText } from "../src/core/messages.js";
 import { pointerLine } from "../src/core/pointer.js";
+import { compactionHead, compactionsInForce } from "../src/app/sessions/compaction.js";
 import { toolsOfTurn } from "../src/core/tool-vocab.js";
 import { startApp } from "./helpers/app.js";
 import { PAST_A_LINE, writeWithLongLine } from "./helpers/long-line.js";
@@ -528,6 +529,112 @@ test("Codex's own compaction: a summary it kept stands for the turns before it; 
   const again = await importCodex({ archive: a, root: h.root });
   assert.deepEqual([again.newTurns, again.compactions], [0, 0]);
   assert.equal(a.getCompactions(c.id).length, 4, "a sealed compaction is recorded once for its place");
+});
+
+/**
+ * A chat as an import before this build left it: the file read whole, and each sealed compaction's row replaced by the
+ * one that import kept (`old`: its words, null for none) — a new id, as the row an earlier read wrote has one of its own.
+ * @param {any} a @param {any} h @param {any} r @param {(row: any) => string | null} old
+ */
+async function readBefore(a, h, r, old) {
+  h.write(r);
+  await importCodex({ archive: a, root: h.root });
+  const c = chainOf(a, r.id);
+  for (const row of a.getCompactions(c.id).filter((x) => x.detail?.pointer)) {
+    a.undoCompaction(c.id, row.id);
+    const { pointer: _pointer, ...detail } = row.detail;
+    const text = old(row);
+    a.addCompaction(c.id, { fromTurn: row.from_turn, toTurn: row.to_turn, summaryText: text, kind: row.kind, method: "own", detail: text == null ? detail : row.detail });
+  }
+  return c;
+}
+/** A chat's compactions as words: where each stands, its text, its detail. @param {any} a @param {any} c */
+const rowsOf = (a, c) => a.getCompactions(c.id).map((x) => [x.id, x.to_turn, x.summary_hash ? said(a, x.summary_hash) : null, x.detail]);
+
+// (fails before: yes — the lead's X12 A M9 and D2: a row was found again by its words, and an import before the pointer
+// (a97f6f363) kept a sealed one with none, so the next read found nothing at its place and wrote a second row for the
+// one compaction; a row of the pointer's older words (before c6d3e7a7f) the same)
+test("a sealed compaction an earlier import kept without the pointer's words becomes the pointer in place on the next read; a chat the person went on with keeps its rows", async () => {
+  const a = openArchive();
+  const h = homeOf("upgrade");
+  const r = rollout(idOf(21));
+  plain(r, "one", "First.");
+  plain(r, "two", "Second.");
+  r.compact(""); // sealed, between two turns: the old import kept no words
+  r.ask("three").compact("", { alone: false }).say("Third.", "final_answer").done(); // sealed before any call: its cut is not known
+  const oldWords = "[Codex compacted its own context during turn 3 and handed Filament no summary: turns 1–2 and the work of turn 3 up to then are not in this copy. Carry on from where the conversation stands.]";
+  const c = await readBefore(a, h, r, (row) => (row.detail.during ? oldWords : null));
+  const [between, inside] = rowsOf(a, c);
+  assert.deepEqual([between.slice(1, 3), inside.slice(1, 3)], [[2, null], [2, oldWords]], "as the earlier imports kept them");
+
+  const again = await importCodex({ archive: a, root: h.root });
+  assert.deepEqual([again.newTurns, again.compactions, again.errors], [0, 0, []], "no compaction is new");
+  assert.deepEqual(
+    rowsOf(a, c),
+    [
+      [between[0], 2, pointerLine({ by: "Codex", from: 1, to: 2 }), { ...SEALED, pointer: true }],
+      [inside[0], 2, pointerLine({ by: "Codex", from: 1, to: 2, during: 3 }), { during: 3, cutAfter: null, ...SEALED, pointer: true }],
+    ],
+    "each row the pointer the import writes now, in place: its id, its place, one row per compaction",
+  );
+  assert.equal((await importCodex({ archive: a, root: h.root })).compactions, 0);
+  assert.equal(a.getCompactions(c.id).length, 2, "read again, nothing more");
+  const pointers = rowsOf(a, c);
+  assert.equal(new Sink(a).compaction(c, { toTurn: 2, text: null, kind: "plain", method: "own", detail: SEALED }), false);
+  assert.deepEqual(rowsOf(a, c), pointers, "a read that keeps no words for a compaction never takes a pointer's away");
+
+  // (fails before: no — it guards the rule: a read between the pointer and this one wrote the pointer beside the row
+  // with no words; the next read makes no second pointer of that row)
+  const d = openArchive();
+  const hd = homeOf("upgrade-twice");
+  const twice = await readBefore(d, hd, r, (row) => (row.detail.during ? said(d, row.summary_hash) : null));
+  d.addCompaction(twice.id, { fromTurn: 1, toTurn: 2, summaryText: pointerLine({ by: "Codex", from: 1, to: 2 }), kind: "plain", method: "own", detail: { ...SEALED, pointer: true } });
+  const both = rowsOf(d, twice);
+  await importCodex({ archive: d, root: hd.root });
+  assert.deepEqual(rowsOf(d, twice), both, "each row as it was");
+
+  // A chat the person went on with here: the import writes nothing into it, its rows as they were.
+  const b = openArchive();
+  const hb = homeOf("upgrade-mine");
+  const mine = await readBefore(b, hb, r, () => null);
+  const kept = rowsOf(b, mine);
+  const t = b.beginTurn(mine.id, { client: "harness", window: "harness", userMessage: { role: "user", content: "mine" } });
+  b.finishTurn(t.turnId, { finalMessage: { role: "assistant", content: [{ type: "text", text: "ok" }] } });
+  await importCodex({ archive: b, root: hb.root });
+  assert.deepEqual(rowsOf(b, chainOf(b, r.id)), kept, "not a row of it changed");
+  assert.deepEqual(b.chainsWithKeyPrefix(`cx:${r.id}`).map((x) => x.key), [`cx:${r.id}`], "and no fork: the file brought nothing past it");
+});
+
+// (fails before: yes — the lead's X12 A M9: two pointers of one turn say the same words, and a row was found again by its
+// words, so the newer, whose cut the agent's context goes on from, was never written: the copy started at the older's)
+test("two compactions at one place are two rows: two sealed in one turn by their cuts, two summaries between two turns by their words; the copy starts at the newer", async () => {
+  const a = openArchive();
+  const h = homeOf("twice");
+  const r = rollout(idOf(22));
+  plain(r, "one", "First.");
+  r.compact(""); // sealed, after turn 1
+  r.ask("two")
+    .exec("c1", "…").ran("i1", PS("ls"), { said: "a" }).out("c1", "Script completed").compact("", { alone: false })
+    .exec("c2", "…").ran("i2", PS("dir"), { said: "b" }).out("c2", "Script completed").compact("", { alone: false })
+    .say("Second.", "final_answer").done();
+  r.compact("Summary: the first.");
+  r.compact("Summary: the second.");
+  plain(r, "three", "Third.");
+  r.compact(""); // sealed, after turn 3: another place than the first sealed one's
+  h.write(r);
+  const first = await importCodex({ archive: a, root: h.root });
+  assert.equal(first.compactions, 6);
+  const c = chainOf(a, idOf(22));
+  assert.deepEqual(
+    a.getCompactions(c.id).map((x) => [x.to_turn, x.detail.during ?? null, x.detail.cutAfter ?? null, x.detail.pointer ?? false]),
+    [[1, null, null, true], [1, 2, "i1", true], [1, 2, "i2", true], [2, null, null, false], [2, null, null, false], [3, null, null, true]],
+  );
+  const inTurn = a.getCompactions(c.id).filter((x) => x.detail.during);
+  assert.equal(compactionHead(inTurn.map((x) => ({ ...x, text: "" })))?.detail.cutAfter, "i2", "of the turn's two, the copy starts at the newer's cut");
+  const summaries = compactionsInForce(a, c.id).filter((x) => !x.detail.pointer);
+  assert.equal(said(a, compactionHead(summaries)?.summary_hash), "Summary: the second.", "of the two summaries, the newer is the head");
+  assert.equal((await importCodex({ archive: a, root: h.root })).compactions, 0, "read again, each is found at its place");
+  assert.equal(a.getCompactions(c.id).length, 6);
 });
 
 // (fails before: yes — importCodex did not exist; the sink could make no fork)

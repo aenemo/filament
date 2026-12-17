@@ -493,3 +493,30 @@ test("a compaction's detail takes figures after the fact: merged over what the r
   assert.equal(a.mergeCompactionDetail(9999, { cost: { paid: 1, list: 1, calls: 1 } }), false, "no such row: nothing is written");
   assert.equal(a.getCompactions(chain.id).length, 2);
 });
+
+// (fails before: yes — the lead's X12 A D2: no archive method gave a row its text, so a sealed compaction an earlier import
+// kept with no words could become the pointer only as a second row)
+test("an agent's own compaction with no summary is made a pointer in place; a summary, a row of Filament's or one that is gone never is", () => {
+  const a = open();
+  const chain = a.chainForKey("point-chain", { cwd: "/p" });
+  const sealed = a.addCompaction(chain.id, { fromTurn: 1, toTurn: 2, summaryText: null, kind: "plain", method: "own", detail: { by: "Codex", exact: true } });
+  const own = a.addCompaction(chain.id, { fromTurn: 1, toTurn: 3, summaryText: "Codex's summary", kind: "plain", method: "own", detail: { by: "Codex" } });
+  const mine = a.addCompaction(chain.id, { fromTurn: 1, toTurn: 4, summaryText: null, kind: "fold", method: "fold" });
+  const created = a.getCompactions(chain.id).map((c) => c.created_at);
+  assert.equal(a.pointCompaction(sealed.id, { summaryText: "[pointer, older words]" }), true);
+  assert.equal(a.getCompactions(chain.id)[0].detail.pointer, true, "the row says it is a pointer");
+  assert.equal(a.pointCompaction(sealed.id, { summaryText: "[pointer, its words now]", detail: { by: "Codex" } }), true, "a pointer takes newer words");
+  assert.equal(a.pointCompaction(own.id, { summaryText: "[pointer]", detail: { pointer: true } }), false, "the agent's own summary is never rewritten");
+  assert.equal(a.pointCompaction(mine.id, { summaryText: "[pointer]", detail: { pointer: true } }), false, "nor a row of Filament's");
+  assert.equal(a.pointCompaction(9999, { summaryText: "[pointer]" }), false, "nor one that is gone");
+  const rows = a.getCompactions(chain.id);
+  assert.deepEqual(
+    rows.map((c) => [c.id, c.to_turn, c.summary_hash ? textOfMessage(a.getMessage(c.summary_hash).message) : null, c.detail, c.created_at]),
+    [
+      [sealed.id, 2, "[pointer, its words now]", { by: "Codex", exact: true, pointer: true }, created[0]],
+      [own.id, 3, "Codex's summary", { by: "Codex" }, created[1]],
+      [mine.id, 4, null, null, created[2]],
+    ],
+    "in place: its id, its place and when it was made; the detail merged over its own",
+  );
+});

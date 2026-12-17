@@ -3450,7 +3450,9 @@ single chat or a folder's. A run shows a bar and can be stopped: what was read s
 and its failures in Filament's shapes, under its project in the sidebar, and you can go on with it on any model. It
 is a chat of the harness's own, as one made here is: it takes your harness settings, and its Context and Compaction
 are the harness's. Where it came from is said once, on the hover of its title in the header. A Sync brings what the
-agent added to a chat you have not gone on with here. A chat you went on with here is never written into: what the
+agent added to a chat you have not gone on with here. Each compaction the agent made is kept once, however often the
+chat is read: one Codex sealed that an earlier import kept without the line that says which turns are not in the copy
+gets that line in its place. A chat you went on with here is never written into: what the
 agent added since comes in as a fork beside it, *title (went on in Claude Code)* or the agent it was, with the turns
 both have and then the agent's; later Syncs write into that fork, and a fork you delete is not made again. A
 turn you stopped before the agent answered keeps the work it had done, and where its answer would be it reads

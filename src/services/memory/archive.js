@@ -5044,6 +5044,24 @@ export class Archive {
     });
   }
   /**
+   * A coding agent's own compaction that handed no summary over, made the pointer `summaryText` says, in place (the
+   * lead's X12 A D2): a row an earlier import of the agent's files kept with no words, or with a pointer's older ones,
+   * takes the line the import writes now, `detail` merged over its own. The row keeps its id, its place and when it was
+   * made. False where the row is gone, is no agent's own, or holds the summary its agent handed over: that is never
+   * rewritten.
+   * @param {number} id @param {{ summaryText: string, detail?: Record<string, any> | null }} o
+   */
+  pointCompaction(id, { summaryText, detail = null }) {
+    return this.#tx(() => {
+      const row = this.#q("SELECT summary_hash, method, detail_json FROM compactions WHERE id = ?").get(Number(id));
+      const was = parseJson(row?.detail_json, null) || {};
+      if (!row || row.method !== "own" || (row.summary_hash != null && was.pointer !== true)) return false;
+      const m = this.putMessage("system", { role: "system", content: String(summaryText) });
+      this.#q("UPDATE compactions SET summary_hash = ?, detail_json = ? WHERE id = ?").run(m.hash, JSON.stringify({ ...was, ...(detail || {}), pointer: true }), Number(id));
+      return true;
+    });
+  }
+  /**
    * Undo a compaction: its row goes, and with a fold compaction the marks that name it — its turns go back to the mark
    * it covered (`under`, a kept turn's earlier rounds folded), else whole, and a summary's turns come back from under
    * it. A mark left under another that names this row goes too. A summary's text stays in the message

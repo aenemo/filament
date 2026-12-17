@@ -10,6 +10,7 @@ import { projectFolderOf } from "../../project-folder.js";
 import { projectIdOf } from "../../../core/project-id.js";
 import { pinHashOf } from "../../../core/fold.js";
 import { sha256 } from "../../../core/hash.js";
+import { ownCompactionKey } from "../../../core/pointer.js";
 import { redactSecrets } from "../../../core/redact.js";
 
 /** @type {(p?: any) => void} */
@@ -612,12 +613,13 @@ export class Sink {
     for (const t of turns) w.put(t);
     return w.end();
   }
-  // A compaction is recorded once per (summary text, kind) on a chain → true when written. `method` and `detail` are
-  // the row's own: "summary" for one whose writer is not known, "own" with `detail.by` (and `during`, `cutAfter`
-  // where it fell inside a turn) for one the agent made of its own context, as Filament keeps one of an agent it runs.
-  // `text` null: the agent kept no summary a reader can open (Codex seals its own); the row says the turns were
-  // compacted and stands for none of them, as Filament keeps one an agent handed no summary of. Such a row is
-  // recorded once per place (`toTurn`).
+  // A compaction is recorded once on a chain → true when written. `method` and `detail` are the row's own: "summary"
+  // for one whose writer is not known, recorded once per (summary text, kind); "own" with `detail.by` (and `during`,
+  // `cutAfter` where it fell inside a turn) for one the agent made of its own context, as Filament keeps one of an
+  // agent it runs, recorded once per compaction (core/pointer.js `ownCompactionKey`). `text` null: the agent kept no
+  // summary a reader can open; the row says the turns were compacted and stands for none of them, recorded once per
+  // place (`toTurn`). One the agent sealed is a pointer (`detail.pointer`: Codex): a row an earlier read kept of it with
+  // no words, or with the pointer's older ones, is made the pointer it is now, in place (archive.js `pointCompaction`).
   /**
    * @param {any} chain
    * @param {{ fromTurn?: number, toTurn?: number | null, text?: string | null, kind?: string, at?: number | null, method?: string, detail?: Record<string, any> | null }} [o]
@@ -632,12 +634,15 @@ export class Sink {
     if (!into) return false;
     chain = into;
     const rows = this.a.getCompactions(chain.id);
-    if (text == null) {
+    const h = text == null ? null : hashOf({ role: "system", content: String(text) });
+    if (method === "own") {
+      const key = ownCompactionKey({ method, to_turn: toTurn, summary_hash: h, detail });
+      const same = rows.filter((/** @type {any} */ c) => ownCompactionKey(c) === key);
+      // A row that says it already is the one: an older read's beside it never becomes a second.
+      if (same.length) return h != null && !same.some((/** @type {any} */ c) => c.summary_hash === h) && this.a.pointCompaction(same[0].id, { summaryText: String(text), detail });
+    } else if (text == null) {
       if (rows.some((/** @type {any} */ c) => c.summary_hash == null && c.method === method && c.kind === kind && Number(c.to_turn) === Number(toTurn))) return false;
-    } else {
-      const h = hashOf({ role: "system", content: String(text) });
-      if (rows.some((/** @type {any} */ c) => c.summary_hash === h && c.kind === kind)) return false;
-    }
+    } else if (rows.some((/** @type {any} */ c) => c.summary_hash === h && c.kind === kind)) return false;
     this.#at(at, () => this.a.addCompaction(chain.id, { fromTurn, toTurn, summaryText: text ?? null, kind, method, detail }));
     this.stats.compactions++;
     return true;
