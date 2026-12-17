@@ -1712,6 +1712,24 @@ test("inspector knobs: sections cover every knob once in §5's order; editors by
   assert.ok(cells[0].pct > 0, "a turn under the summary keeps a visible sliver");
   assert.deepEqual(mapCells({ current: { perTurn: [] } }), []);
   assert.deepEqual(mapCells(null), []);
+  // (fails before: yes — X12 A's M10, L12a: the turns an agent's own compaction left out of the copy were banded as one
+  // summary, and a pointer of turn 1 drew no boundary)
+  const over = mapCells({ current: { perTurn: [{ n: 3, shape: "raw", tokens: 100 }], head: { fromTurn: 2, toTurn: 2, kind: "plain", pointed: { by: "Codex", from: 1, to: 1, during: 2 } }, underSummary: 2 } });
+  assert.deepEqual(over.map((c) => [c.n, c.under, c.gone, c.boundaryBefore]), [[1, true, true, false], [2, true, false, false], [3, false, false, true]]);
+  const first = mapCells({ current: { perTurn: [{ n: 1, shape: "raw", tokens: 100 }], head: { fromTurn: 1, toTurn: 0, kind: "plain", during: 1, pointer: true, by: "Codex" }, underSummary: 0 } });
+  assert.deepEqual(first.map((c) => [c.n, c.boundaryBefore]), [[1, true]]);
+});
+
+// (fails before: yes — X12 A's M10: every pane said a pointer of turn 1 left "turns 1–0" out, said nothing of the work of
+// the turn its cut fell in, and named a summary over a pointer as if it stood for every turn before)
+test("the head in words, one line for every pane: a summary's turns, and what an agent's own compaction left out of the copy", async () => {
+  const { headWords } = await import("../src/ui/lib/settings/knobs.js");
+  const pointed = { by: "Codex", from: 1, to: 7, during: 8 };
+  assert.equal(headWords({ fromTurn: 1, toTurn: 7, kind: "plain", during: 8, pointer: true, by: "Codex", pointed }), "turns 1–7 and the work of turn 8 up to its cut are not in the copy: Codex compacted its own context and handed no summary");
+  assert.equal(headWords({ fromTurn: 1, toTurn: 0, kind: "plain", during: 1, pointer: true, by: "Codex" }), "Codex compacted its own context in turn 1 and handed no summary: the copy holds that turn whole");
+  assert.equal(headWords({ fromTurn: 1, toTurn: 0, kind: "plain", during: 1, pointer: true, by: "Codex", pointed: { by: "Codex", from: 1, to: 0, during: 1 } }), "the work of turn 1 up to its cut is not in the copy: Codex compacted its own context and handed no summary");
+  assert.equal(headWords({ fromTurn: 3, toTurn: 3, kind: "plain" }), "turn 3 travels as one summary");
+  assert.equal(headWords({ fromTurn: 8, toTurn: 11, kind: "autofit", pointed }), "turns 8–11 travel as one summary · turns 1–7 and the work of turn 8 up to its cut are not in the copy: Codex compacted its own context and handed no summary");
 });
 
 // (fails before: yes — a failed turn read "no reply was recorded" after a reload: its failure's words were lost)

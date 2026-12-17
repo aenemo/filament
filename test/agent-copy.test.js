@@ -443,6 +443,13 @@ describe("the row the turn's end writes, with no model call", () => {
     assert.deepEqual([own.row, own.detail.kept, own.asked], [{ id: 41 }, undefined, []], "what it kept was this turn's: nothing earlier is read");
   });
 
+  // (fails before: yes — X12 A's L12f: a summary a rewind took still stood where the copy started)
+  test("a summary a rewind took is no head: the turns before this one from the first", () => {
+    const a = { ...archiveOf([{ id: 3, from_turn: 2, to_turn: 4, created_at: 100, summary_hash: "s", detail: {} }], 9), rewoundOf: () => [{ n: 3, at: 200 }] };
+    followOwnCompaction({ archive: a, chainId: "c1", turnId: 77, by: "Claude Code", compacted });
+    assert.equal(a.added[0].fromTurn, 1);
+  });
+
   test("no summary, or no such turn: no row", () => {
     const a = archiveOf([], 2);
     assert.equal(followOwnCompaction({ archive: a, chainId: "c1", turnId: 77, by: "x", compacted: { ...compacted, summary: "   " } }), null);
@@ -966,7 +973,8 @@ describe("through the app", () => {
     const two = await say(id, "~compact two");
     assert.ok(two.notes.includes("acp: Codex compacted its own context during the turn and handed no summary over: Filament's copy of the chat starts at that point all the same, this turn whole, as it came before any call of the turn; the turns before it are in the archive"), two.notes.join("\n"));
     const copy = (await copyOf(id, "three")).map(shown);
-    assert.deepEqual([copy.length, copy[0].split("|")[0], copy[1], copy[2], copy[4]], [5, "user:[Codex compacted its own context during turn 2 and handed Filament no summary: turn 1 and the work of turn 2 up to then are not in this copy. Carry on from where the conversation stands.]", "assistant:Understood — I continue from where the conversation stands.", "user:~compact two", "user:three"]);
+    // Before any call, its cut names none: the copy keeps turn 2 whole, and the line says only turn 1 is gone (X12 A's L11).
+    assert.deepEqual([copy.length, copy[0].split("|")[0], copy[1], copy[2], copy[4]], [5, "user:[Codex compacted its own context during turn 2 and handed Filament no summary: turn 1 is not in this copy. Carry on from where the conversation stands.]", "assistant:Understood — I continue from where the conversation stands.", "user:~compact two", "user:three"]);
     for (const text of ["three", "four"]) {
       const { notes } = await say(id, text);
       assert.ok(notes.some((n) => /^codex: thread \w+ reused/.test(n)), notes.join("\n"));

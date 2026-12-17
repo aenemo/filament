@@ -9,7 +9,7 @@
 // place (the lead's X12 A). The archive keeps every turn whole, for the page, the search and memory.
 import { placeKeptIn } from "../../core/kept-marks.js";
 import { sessionSince } from "./agent-line.js";
-import { compactionHead, headFrom, pointerLine } from "./compaction.js";
+import { activeCompactions, compactionHead, headFrom, pointerLine } from "./compaction.js";
 
 /**
  * A coding agent compacted its own context in the middle of a turn and handed its summary over (`compacted`, as the
@@ -56,11 +56,10 @@ export function followOwnCompaction({ archive, chainId, turnId, by, upstream = n
 export function ownCompactionRow({ archive, chainId, during, by, upstream = null, model = null, pointer = false, compacted, blockAfter = null }) {
   const summary = String(compacted?.summary || "").trim();
   if ((!summary && !pointer) || !(during >= 1)) return null;
-  // Where the copy started: the head it stood on (a row with a summary; a preview no window adopted, door `now`, is none).
+  // Where the copy started: the head it stood on, of the compactions in force (`activeCompactions`: a preview no window
+  // adopted, door `now`, and a summary a rewind took are none), a row with a summary.
   /** @type {{ [k: string]: any, text: string | null }[]} */
-  const rows = archive
-    .getCompactions(chainId)
-    .filter((/** @type {any} */ c) => c.detail?.door !== "now")
+  const rows = activeCompactions(archive.getCompactions(chainId), archive.rewoundOf?.(chainId) || [])
     .map((/** @type {any} */ c) => ({ ...c, text: c.summary_hash ? "" : null }));
   const head = compactionHead(rows);
   const { before = 0, after = 0, ms = 0 } = compacted;
@@ -77,7 +76,7 @@ export function ownCompactionRow({ archive, chainId, during, by, upstream = null
   const cut = kept ? { during: kept.turn, cutAfter: kept.cutAfter } : { during, cutAfter: compacted.cutAfter ?? null };
   const back = blockAfter ? blockAfter(cut.during - 1, { ...cut, by, ...(summary ? {} : { pointer: true }) }) : null;
   const from = head ? headFrom(head) : 1;
-  const text = summary || pointerLine({ by, from, to: cut.during - 1, during: cut.during });
+  const text = summary || pointerLine({ by, from, to: cut.during - 1, during: cut.during, cutKnown: cut.cutAfter != null });
   const detail = {
     during, cutAfter: compacted.cutAfter ?? null, by, ...(upstream ? { upstream: String(upstream) } : {}), ...(before ? { before } : {}), ...(after ? { after } : {}), exact: true, ...(model ? { model } : {}), how: "agent-own", ...(ms ? { ms } : {}),
     ...(summary ? {} : { pointer: true }),

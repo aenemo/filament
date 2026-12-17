@@ -9023,7 +9023,7 @@ It keeps that count until the next request reports usage. For a coding agent, th
 count when available. It marks Filament's estimate when a new session will start from Filament's copy.
 Run `filament chats context <id>` to check the count after compaction, the next writer and the estimated cost.
 After a coding agent compacted its own context and handed no summary over, it also says where Filament's copy
-starts. Append `retry` to reset the decision without starting a compaction.
+starts, and what is not in it. Append `retry` to reset the decision without starting a compaction.
 
 `filament chats cache <id>` reads the latest turn’s saved events. Each round that reports cache usage shows new
 input, tokens read and tokens written. Some coding agents supply no counts. A busy turn can still add requests.

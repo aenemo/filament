@@ -849,7 +849,7 @@ export async function importCodex({ archive, root = CODEX_ROOT, onProgress = noo
             sink.compaction(chain, {
               fromTurn: 1,
               toTurn,
-              text: pointer ? pointerLine({ by: AGENT, from: 1, to: during != null ? during - 1 : toTurn, during }) : c.text,
+              text: pointer ? pointerLine({ by: AGENT, from: 1, to: during != null ? during - 1 : toTurn, during, cutKnown: during != null && c.cutAfter != null }) : c.text,
               kind: "plain",
               method: "own",
               detail: { ...(during != null ? { during, cutAfter: c.cutAfter } : {}), by: AGENT, exact: true, how: "agent-own", ...(pointer ? { pointer: true } : {}) },

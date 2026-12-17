@@ -8,7 +8,7 @@ import { lazy, lazyOver } from "../../core/lazy.js";
 import { cut as cutWords } from "../../core/text.js";
 import { cutWeights, estimateTokens, joinedTokens, replyHeadroom, textWeight, THINKING_MIN } from "../../core/tokens.js";
 import { SIDE_LINE_LEAST, SIDE_LINE_MOST } from "../../core/schema.js";
-import { pointedLine, pointerLine } from "../../core/pointer.js";
+import { pointedLine, pointerLeadOf, pointerLine } from "../../core/pointer.js";
 import { rawMessages, renderTurn } from "./shapes.js";
 import { SUMMARY_SHAPE, summaryOfReply } from "../../core/summary.js";
 
@@ -504,7 +504,8 @@ function readOut(pieces, cut, leave = "leave" in cut ? cut.leave : 0) {
  * the places Filament puts a summary, each in its own words: its first message, where a give-way leaves its start
  * (`summaryHead`) and where a session's composed history starts — taken only where it opens with exactly the line
  * `summaryLead` writes for the span it names (`summaryLeadOf`), or `leadOf` for a coding agent's own summary
- * (`ownLeadOf`), and said as the compactor says its head (`earlierSummary`, `earlierOwnSummary`); and the message after
+ * (`ownLeadOf`) or its pointer (`pointerLeadOf`), and said as the compactor says its head (`earlierSummary`,
+ * `earlierOwnSummary`, the pointer's line); and the message after
  * the model's line a fold of a turn's rounds leaves (`roundsHead`, `ROUNDS_LINE`), which the loop knows its own fold by
  * (`roundsSummaryOf`), said as the loop's fold says one (`earlierRounds`). The same words anywhere else are a message's
  * like any other. Null where none is.
@@ -516,7 +517,9 @@ function earlierSummaryAt(messages, i, text) {
     const head = summaryLeadOf(text);
     if (head) return earlierSummary(head.fromTurn, head.toTurn, head.text);
     const own = ownLeadOf(text);
-    return own ? earlierOwnSummary(own.who, own.standsFor, own.text) : null;
+    if (own) return earlierOwnSummary(own.who, own.standsFor, own.text);
+    // A pointer is said as the compactor says one (`earlierOf`): its line.
+    return pointerLeadOf(text) ? text : null;
   }
   const line = messages[i - 1];
   const afterFold = line?.role === "assistant" && Array.isArray(line.content) && line.content.length === 1 && line.content[0]?.type === "text" && line.content[0].text === ROUNDS_LINE;
@@ -719,21 +722,68 @@ export const isPointer = (c) => c?.method === "own" && c?.detail?.pointer === tr
 export const headFrom = (head) => Number(head?.detail?.pointed?.from) || Number(head?.from_turn) || 1;
 
 /**
+ * What a pointer stood for, as a summary written over it keeps it (`detail.pointed`): the turns before the turn its cut
+ * fell in, and that turn's work up to the cut where the cut was known (`during`).
+ * @typedef {{ by: string | null, from: number, to: number, during?: number }} Pointed
+ */
+
+/**
+ * Whether a pointer's cut is known (`isPointer`, `cutCall`): the copy leaves the work of the turn its cut fell in out up
+ * to it (`afterOwnCompaction`). Where it is not, the copy keeps that turn whole: nothing is cut on a guess.
+ * @param {{ method?: string | null, detail?: any } | null | undefined} c
+ */
+export const cutKnown = (c) => isPointer(c) && cutTurn(c) != null && cutCall(c) != null;
+
+/**
+ * What a pointer (`isPointer`) leaves out of the copy: the turns from where the copy started up to the turn its cut fell
+ * in, and that turn's work up to the cut where the cut is known (`cutKnown`). Null where it leaves nothing out — one made
+ * in the session's first turn whose cut is not known keeps that turn whole.
+ * @param {{ from_turn?: any, to_turn?: any, detail?: any, method?: string | null }} head
+ * @returns {Pointed | null}
+ */
+export function pointedOf(head) {
+  const at = cutTurn(head);
+  /** @type {Pointed} */
+  const p = { by: head.detail?.by ?? null, from: headFrom(head), to: at != null ? at - 1 : Number(head.to_turn) || 0, ...(at != null && cutKnown(head) ? { during: at } : {}) };
+  return p.to >= p.from || p.during != null ? p : null;
+}
+
+/**
+ * What a summary's row keeps of a pointer under it (`detail.pointed`, `pointedOf`), where that left anything out: a row
+ * written before X12 A's M10 kept "turns 1–0" for a pointer of turn 1 whose cut was not known.
+ * @param {{ detail?: any } | null | undefined} c
+ * @returns {Pointed | null}
+ */
+export const pointedUnder = (c) => {
+  const p = c?.detail?.pointed;
+  return p && (Number(p.to) >= (Number(p.from) || 1) || p.during != null) ? p : null;
+};
+
+/**
  * Where a summary of Filament's written over the copy's head starts, and what a pointer before it stood for (the
- * lead's X12 A11): over a pointer (`isPointer`) it stands for the turns from that pointer's cut on — the turn it was made
- * in, or the one after where it was made between turns — and keeps the pointer's turns (`pointed`), which its lead
- * still says are not in the copy (`pointedLine`); over a summary, from where that one starts, keeping what it kept;
- * with no head, from `first`.
+ * lead's X12 A11): over a pointer (`isPointer`) it stands for the turns from that pointer's cut on — the turn its cut
+ * fell in, or the one after where it was made between turns — and keeps what the pointer left out (`pointedOf`), which
+ * its lead still says is not in the copy (`pointedLine`); over a summary, from where that one starts, keeping what it
+ * kept; with no head, from `first`.
  * @param {{ from_turn?: any, to_turn?: any, detail?: any, method?: string | null } | null | undefined} head @param {number} first
- * @returns {{ fromTurn: number, pointed: { by: string | null, from: number, to: number } | null }}
+ * @returns {{ fromTurn: number, pointed: Pointed | null }}
  */
 export function summaryStart(head, first) {
   if (!head) return { fromTurn: first, pointed: null };
-  if (!isPointer(head)) return { fromTurn: Number(head.from_turn) || 1, pointed: head.detail?.pointed ?? null };
-  const during = madeDuring(head);
-  const to = during != null ? during - 1 : Number(head.to_turn) || 0;
-  return { fromTurn: during ?? to + 1, pointed: { by: head.detail?.by ?? null, from: headFrom(head), to } };
+  if (!isPointer(head)) return { fromTurn: Number(head.from_turn) || 1, pointed: pointedUnder(head) };
+  return { fromTurn: cutTurn(head) ?? (Number(head.to_turn) || 0) + 1, pointed: pointedOf(head) };
 }
+
+/**
+ * A summary not written yet as the copy's head would hold it, for a composition to weigh (`summaryStart`): over a
+ * pointer, with what that pointer left out, which its lead says (`pointedText`).
+ * @param {{ fromTurn: number, pointed: Pointed | null }} start @param {number} toTurn @param {string} text
+ * @param {string | null | undefined} attached @param {string} [kind]
+ * @returns {{ [k: string]: any, from_turn: number, to_turn: number, kind: string, text: string, attached: string | null, detail?: { pointed: Pointed } }}
+ */
+export const pendingRow = (start, toTurn, text, attached, kind = "pending") => ({
+  from_turn: start.fromTurn, to_turn: toTurn, kind, text, attached: attached || null, ...(start.pointed ? { detail: { pointed: start.pointed } } : {}),
+});
 
 /**
  * Whether a compaction is of Filament's copy alone (HarnessV4_Tasks C28, C29): it changed where the copy of a coding
@@ -835,7 +885,10 @@ export function standsFor(c) {
  * @param {{ from_turn?: any, to_turn?: any, text?: string | null, method?: string | null, detail?: any }} head
  */
 export function leadOf(head) {
-  if (isPointer(head)) return pointerLine({ by: head.detail?.by, from: Number(head.from_turn) || 1, to: Number(head.to_turn) || 0, during: madeDuring(head) });
+  if (isPointer(head)) {
+    const at = cutTurn(head);
+    return pointerLine({ by: head.detail?.by, from: headFrom(head), to: at != null ? at - 1 : Number(head.to_turn) || 0, during: at, cutKnown: cutKnown(head) });
+  }
   const who = ownWriter(head);
   if (!who) return summaryLead(Number(head.from_turn) || 1, Number(head.to_turn), pointedText(head));
   const during = madeDuring(head);
@@ -907,6 +960,8 @@ export const SUMMARY_ACK = "Understood — I continue from that summary.";
  * A12): the copy still starts there — never back at an older head —, and the reader is told what is missing.
  */
 export const MISSING_SUMMARY = "[Filament: this summary's text could not be read from the archive; the turns it stood for are not in this copy.]";
+/** Whether a head names a summary the archive no longer holds (`MISSING_SUMMARY`): there is nothing of it to read. @param {{ text?: string | null } | null | undefined} c */
+export const summaryGone = (c) => c?.text === MISSING_SUMMARY;
 /** The same where the head is a pointer (`isPointer`): there is no summary to continue from. */
 export const POINTER_ACK = "Understood — I continue from where the conversation stands.";
 
@@ -915,7 +970,10 @@ export const POINTER_ACK = "Understood — I continue from where the conversatio
  * summary Filament wrote over a pointer head: compactor.js `run`), ahead of it: the reader is told they are still not in
  * the copy. @param {{ text?: string | null, detail?: any }} head
  */
-const pointedText = (head) => (head.detail?.pointed ? `${pointedLine(head.detail.pointed)}\n${String(head.text || "").trim()}` : head.text);
+const pointedText = (head) => {
+  const p = pointedUnder(head);
+  return p ? `${pointedLine(p)}\n${String(head.text || "").trim()}` : head.text;
+};
 
 /** The model's line a fold leaves in place of the rounds it takes (`roundsHead`), ahead of their summary. */
 export const ROUNDS_LINE = "Working on it.";
@@ -964,9 +1022,9 @@ export const ownCompactionMark = (by, pointer = false) =>
  * @returns {T}
  */
 export function afterOwnCompaction(t, head) {
-  const call = cutCall(head);
   // A pointer whose cut is not known keeps its turn whole: nothing is cut on a guess (the lead's X12 A5).
-  if (call == null && isPointer(head)) return t;
+  if (isPointer(head) && !cutKnown(head)) return t;
+  const call = cutCall(head);
   const answers = (/** @type {any} */ m) => m?.role === "user" && Array.isArray(m.content) && m.content.some((/** @type {any} */ b) => b?.type === "tool_result" && String(b.tool_use_id) === call);
   /** @type {any} */
   const listed = t;
@@ -1060,14 +1118,15 @@ export function summaryHead(text, attached = null, ack = SUMMARY_ACK) {
 /**
  * Whether a conversation's first message is a summary's head as `summaryHead` writes it — the compaction's own
  * message, what came back after the summary in it: one whose first block opens with exactly the line a summary is led
- * by (`summaryLeadOf`, or `ownLeadOf` for a coding agent's own). A reader that keeps no compaction row knows the head
- * by these words, at that place alone (`earlierSummaryAt`); the same words in any other message are no head.
+ * by (`summaryLeadOf`, or `ownLeadOf` for a coding agent's own), or is exactly a pointer's line (`pointerLeadOf`). A
+ * reader that keeps no compaction row knows the head by these words, at that place alone (`earlierSummaryAt`); the same
+ * words in any other message are no head.
  * @param {any[]} messages
  */
 export function opensWithSummary(messages) {
   const m = messages[0];
   const first = m?.role === "user" && Array.isArray(m.content) ? m.content[0] : null;
-  return first?.type === "text" && (!!summaryLeadOf(first.text) || !!ownLeadOf(first.text));
+  return first?.type === "text" && (!!summaryLeadOf(first.text) || !!ownLeadOf(first.text) || !!pointerLeadOf(first.text));
 }
 
 /**

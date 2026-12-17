@@ -516,7 +516,7 @@ test("Codex's own compaction: a summary it kept stands for the turns before it; 
     [
       [1, 2, "own", "plain", pointerLine({ by: "Codex", from: 1, to: 2 }), { ...SEALED, pointer: true }],
       [1, 3, "own", "plain", "Summary: the first three answers were given.", SEALED],
-      [1, 3, "own", "plain", pointerLine({ by: "Codex", from: 1, to: 3, during: 4 }), { during: 4, cutAfter: "i1", ...SEALED, pointer: true }],
+      [1, 3, "own", "plain", pointerLine({ by: "Codex", from: 1, to: 3, during: 4, cutKnown: true }), { during: 4, cutAfter: "i1", ...SEALED, pointer: true }],
       [1, 4, "own", "plain", "Summary: mid-turn.", { during: 5, cutAfter: "i2", ...SEALED }],
     ],
     "as Filament keeps a compaction of an agent it runs itself: with the summary, or a pointer where it sealed one (the lead's X12 A)",

@@ -16,7 +16,7 @@ import { CLEARED_TEXT, CUT_OFF_LINE, resultRef } from "../src/app/sessions/shape
 import { recallResult } from "../src/app/sessions/recall.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { SummaryRefusal } from "../src/core/failure.js";
-import { COMPACTION_SYSTEM } from "../src/app/sessions/compaction.js";
+import { COMPACTION_SYSTEM, MISSING_SUMMARY } from "../src/app/sessions/compaction.js";
 import { textOfMessage } from "../src/core/messages.js";
 import { estimateBodyTokens, estimateTokens, replyHeadroom } from "../src/core/tokens.js";
 import { ASSUMED_WINDOW } from "../src/app/sessions/compactor.js";
@@ -1725,6 +1725,23 @@ describe("native sessions: the service", () => {
     assert.ok(!third.includes("WRITTEN INSIDE TURN 4"), "not the later turn's summary");
     assert.match(third, /\[The summary an earlier compaction wrote of turns 1–2\]/);
     assert.ok(third.includes("lineage turn 3"));
+  });
+
+  // (fails before: yes — X12 A's M8: a fork briefed from a summary whose text the archive no longer holds took the line
+  // that says it is missing for its brief)
+  test("a fork's brief from a summary the archive no longer holds: refused with no turn since; with turns since, its writer is told it is missing", async () => {
+    const s = createSessions(deps(fakePipeline()));
+    const { id } = s.create({ cwd: folder, model: "agent/m" });
+    const said = (/** @type {number} */ n) => `gone-summary turn ${n}: ${"a question about the plan. ".repeat(60)}`;
+    for (const n of [1, 2]) await s.turn(id, { content: said(n) }, fakeReq(), new FakeRes());
+    await s.compact(id, { method: "summary" });
+    archive.db.prepare("DELETE FROM messages WHERE hash = ?").run(archive.getCompactions(id).at(-1).summary_hash);
+    await assert.rejects(s.fork(id, { atTurn: 2, strategy: "brief" }), (e) => e.status === 409 && /summary .*could not be read/.test(e.message));
+    await s.turn(id, { content: said(3) }, fakeReq(), new FakeRes());
+    const before = summaries.length;
+    await s.fork(id, { atTurn: 3, strategy: "brief" });
+    const asked = summaries.slice(before).map((a) => String(a.user)).join("\n");
+    assert.ok(asked.includes(MISSING_SUMMARY) && asked.includes("gone-summary turn 3"), asked);
   });
 
   test("no archive (a failed open): every native row says so (503 through the rows)", async () => {

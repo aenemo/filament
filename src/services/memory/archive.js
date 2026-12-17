@@ -5595,6 +5595,8 @@ export class Archive {
     let mode = view,
       from = fromTurn,
       head = null;
+    /** The turns read whole ahead of the head's summary: those a pointer under it left out of that summary. @type {{ from: number, to: number } | null} */
+    let ahead = null;
     if (view === "compact") {
       mode = "chat";
       // The head the session composer sends (`compactionHead` over the rows it reads, app/sessions): the summary that
@@ -5621,10 +5623,16 @@ export class Archive {
         const whole = last >= (Number(comp.c.from_turn) || 1) ? `turns ${comp.c.from_turn}-${last}` : "";
         const part = cut ? `the start of turn ${cut}` : "";
         head = `### Summary of ${[whole, part].filter(Boolean).join(" and ")}\n${textOfMessage(comp.m.message)}`;
+        // A summary of Filament's written over a pointer (`detail.pointed`, app/sessions/compaction.js `summaryStart`)
+        // stands for the turns from the pointer's cut on: those the pointer left out, and the turn its cut fell in, are
+        // read whole ahead of it, as under a pointer.
+        const p = comp.c.detail?.pointed;
+        const upTo = Math.min(Number(p?.during) || Number(p?.to) || 0, toTurn ?? Infinity);
+        if (p && upTo >= Math.max(Number(p.from) || 1, fromTurn ?? 0)) ahead = { from: Math.max(Number(p.from) || 1, fromTurn ?? 0), to: upTo };
         from = Math.max(from ?? 0, cut || (comp.c.to_turn ?? 0) + 1);
       }
     }
-    const turns = this.getTurns(chainId, { from, to: toTurn }).filter((t) => viewed(t) && !apartNs?.has(t.n));
+    const turns = [...(ahead ? this.getTurns(chainId, ahead) : []), ...this.getTurns(chainId, { from, to: toTurn })].filter((t) => viewed(t) && !apartNs?.has(t.n));
     const base = { view, chainId, title: named.title, total: turns.length };
     const shape = (kept, tokens, extra) => ({
       ...base,
@@ -5696,7 +5704,10 @@ export class Archive {
     const dropped = turns.length - kept.length;
     const omitted = dropped ? `(${dropped} earlier turn${dropped === 1 ? "" : "s"} omitted)` : null;
     const texts = kept.map((e) => e.text);
-    const parts = (newestFirst ? [head, ...texts.reverse(), omitted] : [head, omitted, ...texts]).filter(Boolean);
+    // The turns read whole ahead of the summary come before it, in the order they ran.
+    const aheadTo = ahead?.to ?? 0;
+    const before = kept.filter((e) => e.t.n <= aheadTo).length;
+    const parts = (newestFirst ? [head, ...texts.reverse(), omitted] : before ? [omitted, ...texts.slice(0, before), head, ...texts.slice(before)] : [head, omitted, ...texts]).filter(Boolean);
     return shape(kept, tokens, { text: parts.join("\n\n") });
   }
   /**

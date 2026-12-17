@@ -22,7 +22,8 @@ import { runAgentTurn } from "../src/app/agent/loop.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { CODER_TASKS_TOOL, TASKS_TOOL, toolSetFor } from "../src/app/agent/tools.js";
-import { summaryHead, summaryLead } from "../src/app/sessions/compaction.js";
+import { POINTER_ACK, summaryHead, summaryLead } from "../src/app/sessions/compaction.js";
+import { pointerLine } from "../src/core/pointer.js";
 import { backAfterSummary } from "../src/app/sessions/reattach.js";
 import { TASK_ACTIONS, TASK_CALLS, WHERE_ROOM, applyTasks, asMeant, endHeard, graphView, onTaskText, ownWorkText, turnBegun, whereNudges, whereText } from "../src/core/task-graph.js";
 import { cardOf } from "../src/core/tool-vocab.js";
@@ -393,6 +394,10 @@ describe("what lands while a task runs names it (case 7)", () => {
     assert.ok(once.out.notes.includes("agent: where the agent stands on its task graph came back with the summary at the head of this request — not said again with its first request"), once.out.notes.join("\n"));
     const moved = await loopTurn({ messages: [...summaryHead(summaryLead(1, 2, "THE SUMMARY"), "<tasks>\n[Filament: WHERE, as it stood]\n</tasks>"), { role: "user", content: "after" }], graph, script: () => [{ type: "text", text: "Done." }] });
     assert.deepEqual(texts(moved.calls[0].messages.at(-1)), ["after", "[Filament: WHERE]"], "the graph moved since: said");
+    // (fails before: yes — X12 A's L12c: a pointer at the head was read as the person's words, and where it stands was
+    // said again)
+    const pointed = await loopTurn({ messages: [...summaryHead(pointerLine({ by: "Codex", from: 1, to: 2 }), "<tasks>\nThe task graph\n\n[Filament: WHERE, whole]\n</tasks>", POINTER_ACK), { role: "user", content: "after" }], graph, script: () => [{ type: "text", text: "Done." }] });
+    assert.deepEqual(texts(pointed.calls[0].messages.at(-1)), ["after"]);
   });
 
   // (fails before: yes — the parity harness's TS-11: every earlier message was read for where it stands, and the turn

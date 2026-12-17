@@ -12,7 +12,7 @@ import { h, morphChildren } from "../../lib/dom.js";
 import { fmt } from "../../lib/format.js";
 import { api } from "../lib/api.js";
 import { ICONS } from "../lib/icons.js";
-import { mapCells, SHAPE_WORDS, SHAPE_MEANS } from "../../lib/settings/knobs.js";
+import { headWords, mapCells, SHAPE_WORDS, SHAPE_MEANS } from "../../lib/settings/knobs.js";
 import { openDryRun } from "./inspector/inspector.js";
 import { createInspectorCallbacks } from "../context-callbacks.js";
 import { kids, legend, stackBar } from "../widgets/kit.js";
@@ -112,7 +112,8 @@ export function renderNextRequest(body, ctx) {
       legend(h, parts.map((p) => ({ color: p.color, label: p.label, value: fmt.n(p.value) }))),
       c.head || c.recall
         ? h("p", { class: "nr-quiet" }, [
-            c.head ? (c.head.pointer ? `turns ${c.head.fromTurn}–${c.head.toTurn} are not in the copy: the agent compacted them and handed no summary` : `turns ${c.head.fromTurn}–${c.head.toTurn} travel as one summary`) : "",            c.recall ? "the model can pull archived material back (filament_recall)" : "",
+            c.head ? headWords(c.head) : "",
+            c.recall ? "the model can pull archived material back (filament_recall)" : "",
           ].filter(Boolean).join(" · "))
         : null,
     ]));
@@ -234,19 +235,21 @@ export function mapStack(cells, rowsByN, draftTokens) {
         h("span", { class: "ctx-turn-tokens" }, `~${fmt.n(draftTokens)}`),
         h("span", { class: "ctx-turn-shape" }, "your draft"))));
   }
-  /** Turns under a compaction's summary, banded. @type {any[]} */
+  /** Turns under a compaction's summary, banded — those an agent's own compaction left out of the copy, apart. @type {any[]} */
   let under = [];
   const flushUnder = () => {
     if (!under.length) return;
     const from = under[0].n, to = under[under.length - 1].n;
-    stack.append(h("div", { class: "ctx-under", "data-key": `under:${from}`, title: "a compaction wrote these turns as one summary" },
+    const gone = !!under[0].gone;
+    stack.append(h("div", { class: "ctx-under", "data-key": `under:${from}`, title: gone ? "the agent compacted these turns in its own session and handed no summary" : "a compaction wrote these turns as one summary" },
       h("span", { class: "ctx-under-ic", html: ICONS.archive }),
-      h("span", { class: "ctx-under-text" }, from === to ? `turn ${from} travels as one summary` : `turns ${from}–${to} travel as one summary`),
+      h("span", { class: "ctx-under-text" }, gone ? headWords({ toTurn: to, pointer: true, pointed: { by: under[0].by, from, to } }) : headWords({ fromTurn: from, toTurn: to })),
       h("span", { class: "ctx-under-meta" }, `${under.length} turn${under.length === 1 ? "" : "s"}`)));
     under = [];
   };
   for (const c of cells) {
     if (c.boundaryBefore) { flushUnder(); stack.append(h("div", { class: "ctx-boundary", "data-key": `boundary:${c.n}`, title: "a compaction" })); }
+    if (c.under && under.length && !!under[0].gone !== !!c.gone) flushUnder();
     if (c.under) { under.push(c); continue; }
     flushUnder();
     stack.append(turnCard(c, maxTok, rowsByN?.get(c.n) || null));

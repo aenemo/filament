@@ -21,6 +21,7 @@ import { compactionFacts, compactionWords } from "../src/ui/harness/lib/labels.j
 import { joinSlices } from "../src/core/trim.js";
 import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 import { goThrough } from "../src/app/agent/still-open.js";
+import { pointerLine } from "../src/core/pointer.js";
 
 /** A completed turn with one tool round: read a file, answer. `big` pads the result, `finalBig` the answer. */
 const turn = (n, { big = 6000, finalBig = 0, meta = {} } = {}) => ({
@@ -1272,6 +1273,21 @@ test("a written summary's row says what the next request weighs with it, measure
   const agents = await r2.compactor.run({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure, trigger: "manual", method: "summary", held: 15_000 });
   assert.equal(agents.ok, true, agents.error);
   assert.deepEqual([r2.rows[0].detail.before, r2.rows[0].detail.after, r2.rows[0].detail.exact], [15_000, weighed, false]);
+});
+
+// (fails before: yes — X12 A's L12d: over a pointer, the summary as written was weighed without the line that says the
+// pointer's turns are not in the copy, which its lead carries)
+test("over a pointer, the summary as written is weighed with what the pointer stood for, as its lead carries it", async () => {
+  const doc = settingsFor({});
+  const turns = turnsOf(4);
+  const head = { id: 1, method: "own", kind: "plain", from_turn: 1, to_turn: 1, text: pointerLine({ by: "Codex", from: 1, to: 1, during: 2 }), detail: { during: 2, cutAfter: null, by: "Codex", how: "agent-own", pointer: true } };
+  const r = rig({ turns, answer: async () => written });
+  const out = await runWith(r, { doc, turns, compactions: [head], method: "summary" });
+  assert.equal(out.ok, true, out.error);
+  const row = r.rows[0];
+  assert.deepEqual([row.fromTurn, row.detail.pointed], [2, { by: "Codex", from: 1, to: 1 }]);
+  const weighed = (await measureFor(doc, 20000)({ turns, compactions: [head, { from_turn: 2, to_turn: 4, kind: "pending", text: written, attached: row.attached?.text || null, detail: { pointed: row.detail.pointed } }] })).sent;
+  assert.equal(row.detail.after, weighed);
 });
 
 // (fails before: yes — HarnessV4_Tasks C30 item 7: Compact now on a short chat wrote a summary longer than its turns,

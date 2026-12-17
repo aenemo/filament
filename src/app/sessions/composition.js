@@ -19,7 +19,8 @@
  * @property {{ form: string | null, version: number | null, historyTokens: number | null, sentTokens: number | null, totalTurns: number | null, rawTurns: number | null, foldedTurns: number | null, stubs: number | null, underSummary: number | null, composed: boolean } | null} view
  * @property {{ n: number, shape: string, tokens: number | null }[]} shapes  per turn of the history, oldest first (native sessions)
  * @property {{ policy: string | null, deduped: number | null, pointers: number | null }} results  the tool-result policy and what it did
- * @property {{ head: { fromTurn: number, toTurn: number, kind: string | null } | null, cut: { stop: string, outputTokens: number } | null, mode: string | null }} compaction
+ * @property {{ head: { fromTurn: number, toTurn: number, kind: string | null, during?: number, pointer?: true, by?: string, pointed?: import("./compaction.js").Pointed } | null, cut: { stop: string, outputTokens: number } | null, mode: string | null }} compaction
+ *   `head.pointed`: what an agent's own compaction that handed no summary over left out of the copy
  * @property {{ briefing: number, injected: number, tokens: number, items: number, tools: boolean, loaded: boolean, muted: boolean, quiet: boolean, cue: boolean, cuePlaced: boolean, toolRounds: number, toolCalls: number, recalls: number, blocks: { briefing: number, goal: number, turn: number } } | null} memory
  * @property {{ files: string[], triggered: string[], told: { file: string, as: string, how: string }[], hash: string | null, chars: number | null } | null} instructions
  *   `told`: a folder's files told as the agent worked there, with the file it worked on
@@ -59,7 +60,7 @@ export function compositionReport(rec, { chainKind = null } = {}) {
   // The compaction in force is the head the composer found, whichever turn wrote it; the view's `compactions` are only
   // those this turn made (the bug report's P11).
   const headComp = view?.head && typeof view.head === "object" && view.head.toTurn != null
-    ? { fromTurn: int(view.head.fromTurn), toTurn: int(view.head.toTurn), kind: view.head.kind ? String(view.head.kind) : null, ...(view.head.pointer === true ? { pointer: true, by: String(view.head.by || "") } : {}) }
+    ? { fromTurn: int(view.head.fromTurn), toTurn: int(view.head.toTurn), kind: view.head.kind ? String(view.head.kind) : null, ...(int(view.head.during) ? { during: int(view.head.during) } : {}), ...(view.head.pointer === true ? { pointer: /** @type {const} */ (true), by: String(view.head.by || "") } : {}), ...(view.head.pointed && typeof view.head.pointed === "object" ? { pointed: view.head.pointed } : {}) }
     : null;
   return {
     requestId: String(rec.id),

@@ -710,17 +710,21 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
   // (fails before: yes — the copy's start after an agent's own compaction with no summary was said only on the page)
   test("chats context says where the copy starts after a coding agent compacted its own context and handed no summary over", async () => {
     /** @type {any} */
-    const current = { head: { fromTurn: 1, toTurn: 7, kind: "plain", during: 8, pointer: true, by: "Codex" } };
+    const current = { head: { fromTurn: 1, toTurn: 7, kind: "plain", during: 8, pointer: true, by: "Codex", pointed: { by: "Codex", from: 1, to: 7, during: 8 } } };
     const f = await fakeFilament({
       "GET /memory/sessions?client=harness&outside=1&ids=c1": () => ({ sessions: [{ id: "c1" }] }),
       "GET /sessions/c1/compose?dry=1&compaction=1": () => ({ current }),
     });
     try {
       const read = async (/** @type {string[]} */ ...more) => (await run(f.dir, ["chats", "context", "c1", ...more])).out.join(" ");
-      assert.match(await read(), /Filament's copy starts in turn 8: Codex compacted the turns before it in its own session and handed no summary over\./);
+      // (fails before: yes — X12 A's M10: it said nothing of the work of the turn the cut fell in, and of a pointer in turn
+      // 1 whose cut is not known, that "the turns before it" were compacted)
+      assert.match(await read(), /Filament's copy starts in turn 8: Codex compacted its own context and handed no summary over; turns 1–7 and the work of turn 8 up to its cut are not in the copy\./);
       assert.deepEqual(JSON.parse(await read("--json")).head, current.head);
-      current.head = { fromTurn: 1, toTurn: 5, kind: "plain", pointer: true, by: "Codex" };
-      assert.match(await read(), /Filament's copy starts after turn 5: Codex compacted/);
+      current.head = { fromTurn: 1, toTurn: 0, kind: "plain", during: 1, pointer: true, by: "Codex" };
+      assert.match(await read(), /Filament's copy starts in turn 1: Codex compacted its own context and handed no summary over; the copy holds that turn whole\./);
+      current.head = { fromTurn: 1, toTurn: 5, kind: "plain", pointer: true, by: "Codex", pointed: { by: "Codex", from: 1, to: 5 } };
+      assert.match(await read(), /Filament's copy starts after turn 5: Codex compacted its own context and handed no summary over; turns 1–5 are not in the copy\./);
       current.head = { fromTurn: 1, toTurn: 5, kind: "plain" };
       assert.doesNotMatch(await read(), /Filament's copy starts/);
       assert.equal(JSON.parse(await read("--json")).head, undefined, "a summary's head is the composition's to show");

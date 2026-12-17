@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FIXTURES, FAKE_ACP_AGENT, startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
-import { pointedLine, pointerLine } from "../src/core/pointer.js";
+import { pointedLine, pointerLeadOf, pointerLine } from "../src/core/pointer.js";
 import { MISSING_SUMMARY, POINTER_ACK, ROUNDS_LINE, SUMMARY_ACK, activeCompactions, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, earlierOf, isPointer, leadOf, ownCompactionMark, ownWriter, sessionsWentOn, summaryStart } from "../src/app/sessions/compaction.js";
 import { adoptOwnMark } from "../src/app/sessions/agent-copy.js";
 import { sessionSince } from "../src/app/sessions/agent-line.js";
@@ -26,14 +26,22 @@ import { marksSure } from "../src/adapters/agents/compactions.js";
 import { blockPlan, reattachBlock, withRecall } from "../src/app/sessions/reattach.js";
 
 /** A pointer row: Codex compacted during turn 8 after call c3, turns 1–7 before it. */
-const POINTER = { id: 5, method: "own", kind: "plain", from_turn: 1, to_turn: 7, created_at: 800, text: pointerLine({ by: "Codex", from: 1, to: 7, during: 8 }), detail: { during: 8, cutAfter: "c3", by: "Codex", how: "agent-own", pointer: true } };
+const POINTER = { id: 5, method: "own", kind: "plain", from_turn: 1, to_turn: 7, created_at: 800, text: pointerLine({ by: "Codex", from: 1, to: 7, during: 8, cutKnown: true }), detail: { during: 8, cutAfter: "c3", by: "Codex", how: "agent-own", pointer: true } };
 
 describe("the pointer's words and what reads it", () => {
   // (fails before: yes — the line did not exist: an agent's compaction that handed no summary over moved nothing)
   test("the line: which turns are not in the copy, and whose; the mark in the turn; no summary is read into it", () => {
     assert.equal(POINTER.text, "[Codex compacted its own context during turn 8 and handed Filament no summary: turns 1–7 and the work of turn 8 up to then are not in this copy. Carry on from where the conversation stands.]");
-    assert.equal(pointerLine({ by: "Codex", from: 1, to: 0, during: 1 }), "[Codex compacted its own context during turn 1 and handed Filament no summary: the work of turn 1 up to then is not in this copy. Carry on from where the conversation stands.]");
+    assert.equal(pointerLine({ by: "Codex", from: 1, to: 0, during: 1, cutKnown: true }), "[Codex compacted its own context during turn 1 and handed Filament no summary: the work of turn 1 up to then is not in this copy. Carry on from where the conversation stands.]");
     assert.equal(pointerLine({ by: null, from: 3, to: 3 }), "[The agent compacted its own context and handed Filament no summary: turn 3 is not in this copy. Carry on from where the conversation stands.]");
+    // (fails before: yes — X12 A's L11: where the cut is not known the copy keeps its turn whole, and the line said that
+    // turn's work was gone; in turn 1 it said "turns 1–0")
+    const unknown = { ...POINTER, detail: { ...POINTER.detail, cutAfter: null } };
+    assert.equal(leadOf(unknown), "[Codex compacted its own context during turn 8 and handed Filament no summary: turns 1–7 are not in this copy. Carry on from where the conversation stands.]");
+    assert.equal(pointerLine({ by: "Codex", from: 1, to: 0, during: 1 }), "[Codex compacted its own context during turn 1 and handed Filament no summary: nothing of the conversation is missing from this copy. Carry on from where the conversation stands.]", "turn 1, its cut not known: the turn whole");
+    for (const line of [POINTER.text, leadOf(unknown), pointerLine({ by: null, from: 3, to: 3 }), pointerLine({ by: "Codex", from: 1, to: 0, during: 1 })]) assert.ok(pointerLeadOf(line), line);
+    assert.deepEqual(pointerLeadOf(POINTER.text), { by: "Codex", during: 8 });
+    assert.equal(pointerLeadOf(ownCompactionMark("Codex", true)), null, "the mark in a turn leads nothing");
     assert.equal(pointedLine({ by: "Codex", from: 1, to: 7 }), "[Of the turns before it, turns 1–7 are not in this copy: Codex compacted them in its own session and handed Filament no summary.]");
     assert.ok(isPointer(POINTER));
     assert.equal(ownWriter(POINTER), null, "no summary of the agent's: none is said to be one");
@@ -62,13 +70,22 @@ describe("the pointer's words and what reads it", () => {
 
   // (fails before: yes — the lead's X12 A11: a summary written over the copy's head stood for the head's turns too)
   test("A11: a summary of Filament's written over a pointer stands for the turns from its cut on, and keeps the pointer's turns to say", () => {
-    assert.deepEqual(summaryStart(POINTER, 1), { fromTurn: 8, pointed: { by: "Codex", from: 1, to: 7 } });
+    assert.deepEqual(summaryStart(POINTER, 1), { fromTurn: 8, pointed: { by: "Codex", from: 1, to: 7, during: 8 } });
     const between = { ...POINTER, to_turn: 5, detail: { by: "Codex", how: "agent-own", pointer: true } };
     assert.deepEqual(summaryStart(between, 1), { fromTurn: 6, pointed: { by: "Codex", from: 1, to: 5 } });
     const over = { method: "summary", from_turn: 8, to_turn: 11, text: "S", detail: { pointed: { by: "Codex", from: 1, to: 7 } } };
     assert.deepEqual(summaryStart(over, 1), { fromTurn: 8, pointed: { by: "Codex", from: 1, to: 7 } }, "and the next over it keeps it");
     assert.equal(leadOf(over), `[Filament compacted turns 8–11 into the summary below. Carry on from it where the conversation stands, without recapping it.]\n${pointedLine({ by: "Codex", from: 1, to: 7 })}\nS`);
     assert.deepEqual(summaryStart(null, 3), { fromTurn: 3, pointed: null });
+    // (fails before: yes — X12 A's M10: a pointer of turn 1 stood for "turns 1–0", and the cut a pointer knew was dropped:
+    // the summary over it said nothing of the work of the turn up to the cut)
+    const first = { ...POINTER, to_turn: 0, detail: { ...POINTER.detail, during: 1 } };
+    assert.deepEqual(summaryStart(first, 1), { fromTurn: 1, pointed: { by: "Codex", from: 1, to: 0, during: 1 } });
+    assert.deepEqual(summaryStart({ ...first, detail: { ...first.detail, cutAfter: null } }, 1), { fromTurn: 1, pointed: null }, "its cut not known: the turn whole, nothing gone");
+    assert.equal(pointedLine({ by: "Codex", from: 1, to: 7, during: 8 }), "[Before it, turns 1–7 and the work of turn 8 up to then are not in this copy: Codex compacted its own context during turn 8 and handed Filament no summary.]");
+    assert.equal(pointedLine({ by: "Codex", from: 1, to: 0, during: 1 }), "[Before it, the work of turn 1 up to then is not in this copy: Codex compacted its own context during turn 1 and handed Filament no summary.]");
+    const kept = { method: "summary", from_turn: 1, to_turn: 3, text: "S", detail: { pointed: { by: "Codex", from: 1, to: 0 } } };
+    assert.deepEqual([summaryStart(kept, 1).pointed, leadOf(kept).includes("Of the turns")], [null, false], "a row kept before the fix, of a pointer that left nothing out, says nothing of it");
   });
 
   // (fails before: yes — another agent's session was handed the copy as if it held what the pointer took)
@@ -156,6 +173,28 @@ describe("A10: memory reads the turns a pointer stands for whole", () => {
       // The view from the newest compaction on (memory's `compact`): a pointer starts none of it.
       const seen = a.render(chain, { view: "compact", budgetTokens: 100000 });
       assert.deepEqual([seen.from, seen.to, /### Summary/.test(seen.text), seen.text.includes("Echo: one")], [1, 3, false, true], seen.text);
+    } finally {
+      a.close();
+    }
+  });
+
+  // (fails before: yes — X12 A's A10: over a summary of Filament's written over the pointer, the view started after that
+  // summary, and the turns the pointer stood for were read neither whole nor summarized)
+  test("over a summary of Filament's written over it, the turns the pointer stood for are read whole ahead of that summary", () => {
+    /** @type {any} */
+    const a = new Archive({ file: join(dir, "over.db") });
+    try {
+      const chain = a.chainForKey("h:a10-over", { cwd: dir, client: "harness", model: "m-1" }).id;
+      for (const w of ["one", "two", "three", "four"]) {
+        const { turnId } = a.beginTurn(chain, { requestId: `over-${w}`, userMessage: { role: "user", content: [{ type: "text", text: w }] } });
+        a.finishTurn(turnId, { finalMessage: { role: "assistant", content: [{ type: "text", text: `Echo: ${w}` }] } });
+      }
+      a.addCompaction(chain, { fromTurn: 1, toTurn: 2, summaryText: pointerLine({ by: "Codex", from: 1, to: 2, during: 3, cutKnown: true }), kind: "plain", window: "harness", method: "own", detail: { during: 3, cutAfter: "c1", by: "Codex", how: "agent-own", pointer: true } });
+      a.addCompaction(chain, { fromTurn: 3, toTurn: 4, summaryText: "THE SUMMARY", kind: "plain", window: "harness", method: "summary", detail: { pointed: { by: "Codex", from: 1, to: 2, during: 3 } } });
+      const seen = a.render(chain, { view: "compact", budgetTokens: 100000 });
+      const at = (/** @type {string} */ s) => seen.text.indexOf(s);
+      assert.deepEqual([seen.from, seen.to], [1, 3], seen.text);
+      assert.ok(at("Echo: one") >= 0 && at("Echo: three") < at("### Summary") && at("THE SUMMARY") > 0 && at("Echo: four") < 0, seen.text);
     } finally {
       a.close();
     }
@@ -329,6 +368,8 @@ describe("through the app, on Codex", () => {
   const PAD = "and the words around them ".repeat(300).trim();
   const POINTED = "acp: Codex compacted its own context during the turn and handed no summary over: Filament's copy of the chat starts at that point all the same, this turn from there on; the turns before it are in the archive";
   const LEAD_8 = "[Codex compacted its own context during turn 8 and handed Filament no summary: turns 1–7 and the work of turn 8 up to then are not in this copy. Carry on from where the conversation stands.]";
+  /** What a pointer made after a call in turn 3 stands for, as a summary written over it keeps it. */
+  const POINTED_3 = { by: "Codex", from: 1, to: 2, during: 3 };
   /** A chat of twelve turns whose eighth Codex compacted in, after a call, handing no summary over. */
   const twelve = async () => {
     const id = await open("cx/gpt-6-astra");
@@ -362,7 +403,8 @@ describe("through the app, on Codex", () => {
       "user:nine", "assistant:Echo: nine", "user:ten", "assistant:Echo: ten", "user:eleven", "assistant:Echo: eleven", "user:twelve", "assistant:Echo: twelve",
       "user:thirteen",
     ]);
-    assert.deepEqual(pv.current.head, { fromTurn: 1, toTurn: 7, kind: "plain", during: 8, pointer: true, by: "Codex" });
+    // What it left out, for every pane that says it (X12 A's M10): turns 1–7 and turn 8's work up to the cut.
+    assert.deepEqual(pv.current.head, { fromTurn: 1, toTurn: 7, kind: "plain", during: 8, pointer: true, by: "Codex", pointed: { by: "Codex", from: 1, to: 7, during: 8 } });
     for (const form of ["words", "fold", "plain"]) assert.deepEqual(held(pv.forms[form]), [8, 9, 10, 11, 12], form);
     assert.deepEqual([pv.compaction.fromTurn, pv.compaction.turns, pv.compaction.methods.fold.turns], [8, 5, 5], "the plan weighs the copy from the cut");
     // A model change weighed before any send: the switch question's forms are of the same copy.
@@ -409,8 +451,9 @@ describe("through the app, on Codex", () => {
     assert.deepEqual(more, []);
     assert.deepEqual([row.from_turn, row.to_turn, row.detail.during, row.detail.cutAfter, row.detail.pointer], [1, 1, 2, null, true]);
     const copy = (await preview(id, "three")).current.prompt.messages.map(shown);
+    // Its cut names no call: the pointer says only turn 1 is gone (X12 A's L11); the failed turn is no model turn.
     assert.deepEqual(copy.map((m) => m.split("|")[0]), [
-      "user:[Codex compacted its own context during turn 2 and handed Filament no summary: turn 1 and the work of turn 2 up to then are not in this copy. Carry on from where the conversation stands.]",
+      "user:[Codex compacted its own context during turn 2 and handed Filament no summary: turn 1 is not in this copy. Carry on from where the conversation stands.]",
       "assistant:Understood — I continue from where the conversation stands.",
       "user:three",
     ]);
@@ -490,6 +533,9 @@ describe("through the app, on Codex", () => {
       // The loop would read the copy from the running turn's cut: the pointer, then that turn alone.
       assert.deepEqual([w.question.compacted, w.question.pointer, w.question.fold?.turns], [true, true, 1], JSON.stringify(w.question));
       assert.deepEqual(rows(id), [], "nothing written while it runs");
+      // (fails before: yes — X12 A's L12b: the agent's window holds none of the finished turns after its own compaction,
+      // a summary handed over or none, and the window's view still counted one)
+      assert.equal((await shim.app.sessions.windowView(id)).turns, 0);
     } finally {
       assert.equal((await shim.api(`${at(id)}/stop`, { method: "POST", body: {} })).status, 200);
       await going;
@@ -593,12 +639,12 @@ describe("through the app, on Codex", () => {
     const res = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "ours", method: "summary" } });
     const done = await res.json();
     assert.equal(res.status, 200, JSON.stringify(done));
-    assert.deepEqual([done.compaction.fromTurn, done.compaction.toTurn, done.compaction.detail.pointed], [3, 4, { by: "Codex", from: 1, to: 2 }]);
+    assert.deepEqual([done.compaction.fromTurn, done.compaction.toTurn, done.compaction.detail.pointed], [3, 4, POINTED_3]);
     // Its writer read the pointer's line as the copy does, with the answer to it, never a summary's.
     const read = up.received.slice(asked).map((c) => JSON.stringify(c.body?.messages ?? []));
     assert.ok(read.some((m) => m.includes(POINTER_ACK)) && !read.some((m) => m.includes(SUMMARY_ACK)), read.join("\n"));
     const copy = (await preview(id, "five")).current.prompt.messages.map(shown);
-    assert.ok(copy[0].startsWith(`user:[Filament compacted turns 3–4 into the summary below. Carry on from it where the conversation stands, without recapping it.]\n${pointedLine({ by: "Codex", from: 1, to: 2 })}\n`), copy[0]);
+    assert.ok(copy[0].startsWith(`user:[Filament compacted turns 3–4 into the summary below. Carry on from it where the conversation stands, without recapping it.]\n${pointedLine(POINTED_3)}\n`), copy[0]);
   });
 
   // (fails before: yes — reviewer sa_52479cae: /autofit wrote its summary as one of turns 1 on, which only the pointer's
@@ -614,10 +660,30 @@ describe("through the app, on Codex", () => {
       assert.equal(fit.action, "compacted", fit.note);
       assert.doesNotMatch(fit.note, /with the summary of/, "a pointer had no summary to take in");
       const row = rows(id).find((/** @type {any} */ c) => c.kind === "autofit");
-      assert.deepEqual([row.from_turn, row.detail.pointed], [3, { by: "Codex", from: 1, to: 2 }]);
+      assert.deepEqual([row.from_turn, row.detail.pointed], [3, POINTED_3]);
+      // (fails before: yes — X12 A's L12e: the boundary the answer carries was built before the pointer's turns were added)
+      assert.deepEqual(fit.boundary.detail.pointed, POINTED_3);
     } finally {
       await codexAs(null);
     }
+  });
+
+  // (fails before: yes — X12 A's M8: a fork's brief, written over the pointer or kept from a summary written over it, said
+  // it stood for every turn from the first, and its lead never said the pointer's turns were not in it)
+  test("M8: a fork's brief over the pointer, or kept from a summary written over it, stands for the turns from its cut on, and keeps the pointer's turns to say", async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    await say(id, "~compact ~aftercall three");
+    await say(id, `four ${PAD} ~holds 50000`);
+    const briefOf = async () => {
+      const f = await json(`${at(id)}/fork`, { method: "POST", body: { atTurn: 4, strategy: "brief" } });
+      const row = rows(String(f.chainId)).find((/** @type {any} */ c) => c.kind === "brief");
+      return [row.from_turn, row.to_turn, row.detail.how === "kept", row.detail.pointed];
+    };
+    assert.deepEqual(await briefOf(), [3, 4, false, POINTED_3], "written over the pointer");
+    const res = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "ours", method: "summary" } });
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.deepEqual(await briefOf(), [3, 4, true, POINTED_3], "kept from the summary written over it");
   });
 
   // (fails before: yes — a Codex thread was never said to hold less than the chat: with its seed or its catch-up off it

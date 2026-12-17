@@ -478,6 +478,26 @@ describe("the panes that took the inspector's parts", () => {
     body.remove();
   });
 
+  // (fails before: yes — X12 A's M10, L12a: a pointer of turn 1 was said as "turns 1–0" left out of the copy, and the
+  // turns a pointer left out were banded as travelling in one summary)
+  test("Next request says what an agent's own compaction left out of the copy, never as a summary", async () => {
+    const body = /** @type {any} */ (h("div", { class: "pane-body" }));
+    doc.document.body.append(body);
+    serve = (url) => (url.includes("/transcript") ? { turns: [{ n: 1, user: { content: "One" } }, { n: 2, user: { content: "Two" } }] } : undefined);
+    const head = { fromTurn: 1, toTurn: 0, kind: "plain", during: 1, pointer: true, by: "Codex" };
+    renderNextRequest(body, { chat: { chainId: "c-first", turns: [{}, {}] }, preview: async () => ({ current: { ...PREVIEW.current, head, underSummary: 0 } }), draft: () => "", onToast: () => {}, reload: () => {}, coder: () => "" });
+    await until(() => body.querySelector(".nr-quiet") && body.querySelector(".ctx-turn"), "the parts and the turns drawn");
+    assert.equal(body.querySelector("p.nr-quiet").textContent.split(" · ")[0], "Codex compacted its own context in turn 1 and handed no summary: the copy holds that turn whole");
+    body.remove();
+    const gone = /** @type {any} */ (h("div", { class: "pane-body" }));
+    doc.document.body.append(gone);
+    const pointer = { fromTurn: 1, toTurn: 1, kind: "plain", during: 2, pointer: true, by: "Codex", pointed: { by: "Codex", from: 1, to: 1, during: 2 } };
+    renderNextRequest(gone, { chat: { chainId: "c-gone", turns: [{}, {}] }, preview: async () => ({ current: { ...PREVIEW.current, perTurn: [{ n: 2, shape: "raw", tokens: 10000 }], head: pointer, underSummary: 1 } }), draft: () => "", onToast: () => {}, reload: () => {}, coder: () => "" });
+    await until(() => gone.querySelector(".ctx-under"), "the band drawn");
+    assert.equal(gone.querySelector(".ctx-under-text").textContent, "turn 1 is not in the copy: Codex compacted its own context and handed no summary");
+    gone.remove();
+  });
+
   // (fails before: yes — the bug hunt of 10-30, the side panes' Lows: a compose preview that failed left the turns
   // saying "Reading the chat…" for good)
   test("Next request: a preview that failed says the request was not weighed, and the turns why, rather than reading on", async () => {

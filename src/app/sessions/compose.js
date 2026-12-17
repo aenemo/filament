@@ -14,7 +14,7 @@ import { TURN_BY, byOfTurn } from "../../core/turn-by.js";
 import { AUTHORS, authoredParts } from "../../core/wire/flatten.js";
 import { ADAPTER_VERSION } from "../../core/turn-adapter.js";
 import { breather } from "../../core/breather.js";
-import { POINTER_ACK, SUMMARY_ACK, thinkingLine, usableWindow, leadOf, summaryHead, copyWindow, cutTurn, madeDuring, isPointer, headFrom } from "./compaction.js";
+import { POINTER_ACK, SUMMARY_ACK, thinkingLine, usableWindow, leadOf, summaryHead, copyWindow, cutKnown, cutTurn, madeDuring, isPointer, headFrom, pointedOf, pointedUnder } from "./compaction.js";
 import { withLettersRecall, withRecall } from "./reattach.js";
 import { boundThought } from "../agent/bindings.js";
 
@@ -58,7 +58,7 @@ export function personBlocksOf(t) {
  *   sentTokens: number, fixedTokens: number, goalTokens?: number, briefingTokens?: number, earlierTokens: number, totalTurns: number, underSummary: number, foldedTurns: number, rawTurns: number,
  *   authoredMessages?: number, stubs: number, deduped: number, pointers: number, thinkingStripped: number, adapterVersion: number,
  *   factor: number | null, contextRatio?: number, receipt?: import("../../core/tokens.js").ContextReceipt,
- *   head: { fromTurn: number, toTurn: number, kind: string } | null,
+ *   head: { fromTurn: number, toTurn: number, kind: string, during?: number | null, pointer?: boolean, by?: string, pointed?: import("./compaction.js").Pointed | null } | null,
  *   overLine: boolean, needsCompaction: boolean, thinking: number | null,
  *   window: number, usable: number, notes: string[] }} ComposeReport
  * @typedef {{ at: number, turnId: number, n: number, opening?: any, said?: any, joined?: boolean, retyped?: boolean }} Opening
@@ -280,7 +280,7 @@ export async function compose(args) {
   const from = headFrom(head);
   // Continuing the summary's last row does not change the Recall link already sent with it.
   // A pointer whose cut is not known keeps its turn whole: that turn is the window's, not recall's.
-  const to = (head?.id && inWindow[0]?.meta?.afterSummary === head.id) || (pointer && madeDuring(head) != null && head?.detail?.cutAfter != null) ? fromN : fromN - 1;
+  const to = (head?.id && inWindow[0]?.meta?.afterSummary === head.id) || cutKnown(head) ? fromN : fromN - 1;
   const stands = head && to >= from ? { from, to } : null;
   const headMsgs = lead ? summaryHead(lead, withRecall(head?.attached, args.recall === false ? null : stands) || null, pointer ? POINTER_ACK : SUMMARY_ACK) : [];
   for (const m of headMsgs) if (m.role === "user") Object.assign(m, { [AUTHORS]: authoredParts(m.content, true) });
@@ -432,6 +432,7 @@ export async function compose(args) {
   if (thinkingStripped) notes.push(`${thinkingStripped} thinking block${thinkingStripped === 1 ? "" : "s"} of earlier turns left out (model.thinking.keepInHistory is off)`);
 
   const count = (k) => perTurn.filter((p) => p.shape === k).length;
+  const gone = !head ? null : pointer ? pointedOf(head) : pointedUnder(head);
   const authoredMessages = body.messages.filter(m => m[AUTHORS]).length;
   const report = {
     ...(authoredMessages ? { authoredMessages } : {}),
@@ -454,7 +455,9 @@ export async function compose(args) {
     // The calibration factor these numbers carry (null = the plain heuristic): the meter can say which scale it is
     // showing instead of mixing one with the other unlabeled.
     factor: factor ?? null,
-    head: head ? { fromTurn: Number(head.from_turn) || 1, toTurn: Number(head.to_turn), kind: String(head.kind), ...(madeDuring(head) == null ? {} : { during: madeDuring(head) }), ...(pointer ? { pointer: true, by: String(head.detail?.by || "") } : {}) } : null,
+    // What the head left out of the copy, where an agent's own compaction handed no summary over (`pointed`): the
+    // pointer's own, or what one under a summary written over it left out.
+    head: head ? { fromTurn: Number(head.from_turn) || 1, toTurn: Number(head.to_turn), kind: String(head.kind), ...(madeDuring(head) == null ? {} : { during: madeDuring(head) }), ...(pointer ? { pointer: true, by: String(head.detail?.by || "") } : {}), ...(gone ? { pointed: gone } : {}) } : null,
     overLine, needsCompaction, thinking,
     window, usable, notes,
   };

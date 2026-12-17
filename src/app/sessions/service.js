@@ -63,7 +63,7 @@ import { normalizeCwd, projectIdOf, projectNameOf } from "../../core/project-id.
 import { projectFolderOf, repositoryFolderOf } from "../../services/project-folder.js";
 import { adoptOpenings, openingsOf, standingOf } from "../agent/openings.js";
 import { compose, DEFAULT_WINDOW, personBlocksOf } from "./compose.js";
-import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, earlierOf, isPointer, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownWriter, sessionsWentOn, summaryStart, summaryTranscript, usableWindow } from "./compaction.js";
+import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, earlierOf, isPointer, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownWriter, pendingRow, sessionsWentOn, summaryGone, summaryStart, summaryTranscript, usableWindow } from "./compaction.js";
 import { adoptOwnMark, markUnkept, ownCompactionRow } from "./agent-copy.js";
 import { ASSUMED_WINDOW, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, sameRouteModel } from "./compactor.js";
 import { afterSummaryCandidates, backAfterSummary, handoverFor } from "./reattach.js";
@@ -8990,8 +8990,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (heldByOther(chain, within)) throw refusal(409, "a turn started while /autofit summarized; nothing was written — run it again when the turn ends");
       if (askingNow(chain.id)) throw refusal(409, "a question was asked while /autofit summarized; nothing was written — answer it first, then run it again");
       // How long the fit took to write (HarnessV4_Tasks U3-5): every summary of its cut, and their weighing.
-      const detail = { before: nowTokens, after, exact: !folded, model: writer.model, how, ms: Math.max(0, now() - began) };
-      const row = archive().addCompaction(chain.id, { fromTurn, toTurn: upTo, summaryText: text, kind: "autofit", window: "harness", method: "summary", detail: { ...detail, ...(pointed ? { pointed } : {}) }, attached: back.text ? back : null });
+      // The row and the boundary the answer carries say the same: over a pointer, what it left out (`pointed`).
+      const detail = { before: nowTokens, after, exact: !folded, model: writer.model, how, ms: Math.max(0, now() - began), ...(pointed ? { pointed } : {}) };
+      const row = archive().addCompaction(chain.id, { fromTurn, toTurn: upTo, summaryText: text, kind: "autofit", window: "harness", method: "summary", detail, attached: back.text ? back : null });
       stillOpen?.told(chain.id);
       progress.landed(row);
       // The turns it stands for are learned now (HarnessV3-Memory M7-D27), as after every compaction a window adopts.
@@ -9041,7 +9042,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * when to compact, and its own model writes that summary.
    * `once` weighs the plan as a side model chosen for one compaction would make it (`onceDoc`).
    * `pending.pointed`: the turns a pointer before it stood for, which its lead says (compaction.js `summaryStart`).
-   * @param {string} id @param {{ forms?: string[], prompt?: boolean, text?: string, pending?: { fromTurn: number, toTurn: number, text: string, attached?: string | null, pointed?: { by: string | null, from: number, to: number } | null } | null, compaction?: boolean,
+   * @param {string} id @param {{ forms?: string[], prompt?: boolean, text?: string, pending?: { fromTurn: number, toTurn: number, text: string, attached?: string | null, pointed?: import("./compaction.js").Pointed | null } | null, compaction?: boolean,
    *   once?: { model?: string | null, writer?: string | null } | null }} [o]
    */
   async function preview(id, { forms = [], prompt = false, text = "", pending = null, compaction = false, once = null } = {}) {
@@ -9121,7 +9122,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const window = (inner && sessionWindowFor(cfg, inner, eff.model?.window).tokens) || null;
     const all = archive().turnBodies(chain.id);
     const completed = modelTurnsOf(all, bootAt);
-    const compactions = [...compactionsOf(chain.id), ...(pending ? [{ from_turn: pending.fromTurn, to_turn: pending.toTurn, text: pending.text, kind: "autofit", attached: pending.attached ?? null, ...(pending.pointed ? { detail: { pointed: pending.pointed } } : {}) }] : [])];
+    const compactions = [...compactionsOf(chain.id), ...(pending ? [pendingRow({ fromTurn: pending.fromTurn, pointed: pending.pointed ?? null }, pending.toTurn, pending.text, pending.attached, "autofit")] : [])];
     const probe = { role: "user", content: [{ type: "text", text: prompt ? String(text || "") : "" }] };
     // The loop's part, weighed once: the same beside every form's history (LD-D6).
     const fixed = await fixedOf(chain, eff);
@@ -9453,8 +9454,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const head = compactionHead(compactionsOf(chain.id));
     const live = runningView(chain, null, { whole: true });
     const exact = Array.isArray(messages) && messages.length > 0;
-    // Its own compaction in the turn running now left the agent none of the finished turns.
-    const own = !exact && live?.compacted?.own && live.compacted.summary ? live.compacted : null;
+    // Its own compaction in the turn running now left the agent none of the finished turns, a summary handed over or
+    // none; one Filament only inferred from a fall in what it held is no compaction said.
+    const own = !exact && live?.compacted?.own && !live.compacted.inferred ? live.compacted : null;
     let turns = own ? 0 : completed.filter((/** @type {any} */ t) => Number(t.n) > (Number(head?.to_turn) || 0)).length;
     let text = "";
     if (exact) text = messagesTranscript(/** @type {any[]} */ (messages), Infinity);
@@ -9651,7 +9653,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // `brief` needs the lineage summary before the fork exists (a model call that may fail): written first, so a
     // failure leaves no half-made fork behind. It continues from the newest summary the session has of the turns up
     // to the fork point — one a coding agent wrote in the middle of a later turn knows that turn, and is passed over —
-    // and reads the turns since; with none since, that summary is the brief.
+    // and reads the turns since; with none since, that summary is the brief. It stands for what that head's next summary
+    // would (`summaryStart`): over a pointer, the turns from its cut on, keeping what the pointer left out to say.
     let brief = null;
     if (transcriptMode === "brief") {
       const modelName = String(eff.model?.name || chain.model || "").trim();
@@ -9659,17 +9662,21 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const before = compactionsOf(chain.id).filter((c) => Number(c.to_turn) <= n && (madeDuring(c) ?? 0) <= n);
       const turns = adaptForCompose(modelTurns(chain.id).filter((t) => t.n <= n), eff, chain, before);
       const { head, inWindow } = copyWindow(turns, before);
-      // A pointer is no summary (compaction.js `isPointer`): with no turn since it, the copy holds nothing to brief from.
+      // A pointer is no summary (compaction.js `isPointer`), nor is one whose text the archive no longer holds
+      // (`summaryGone`): with no turn since it, the copy holds nothing to brief from.
       if (head && !inWindow.length && isPointer(head))
         throw refusal(409, `${head.detail?.by || "The agent"} compacted its own context and handed Filament no summary, and no turn came since: the copy holds nothing to brief the fork from: fork it As it was, or Folded`);
-      if (head && !inWindow.length) brief = { text: String(head.text), model: head.detail?.model || null, how: "kept" };
+      if (head && !inWindow.length && summaryGone(head))
+        throw refusal(409, "the summary the copy starts from could not be read from the archive, and no turn came since: the copy holds nothing to brief the fork from: fork it As it was, or Folded");
+      const start = summaryStart(head, 1);
+      if (head && !inWindow.length) brief = { text: String(head.text), model: head.detail?.model || null, how: "kept", start };
       else {
         const lead = head ? earlierOf(head) : null;
         const folded = !!agentSessionOf(config.get(), inner);
         const writer = summaryWriter(chain.id, eff, inner, [summaryTranscript(lead, inWindow, folded)]);
         const { text, how } = await compactor.writeSummary({ chain, sessionModel: inner, list: inWindow, lead, pointer: isPointer(head), whole: false, writer, folded });
         if (!text) throw refusal(502, "the summary model returned nothing; the fork was not made");
-        brief = { text, model: writer.model, how };
+        brief = { text, model: writer.model, how, start };
       }
     }
     // The fork is the harness's own chat, keyed as `create` keys one.
@@ -9722,7 +9729,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       }
       if (transcriptMode === "brief" && brief) {
         const toTurn = inherited.length ? inherited[inherited.length - 1].n : n;
-        mark = a.addCompaction(forkId, { fromTurn: 1, toTurn, summaryText: brief.text, kind: "brief", window: "harness", method: "summary", detail: { model: brief.model, how: brief.how } });
+        const { fromTurn, pointed } = brief.start;
+        mark = a.addCompaction(forkId, { fromTurn, toTurn, summaryText: brief.text, kind: "brief", window: "harness", method: "summary", detail: { model: brief.model, how: brief.how, ...(pointed ? { pointed } : {}) } });
         applied.brief = { chars: brief.text.length };
       }
       if (mark) {

@@ -19,6 +19,7 @@ import { Sink } from "../src/services/memory/import/sink.js";
 import { RECALL_AFTER, WAITS_LONG_MS, createStillOpen, goThrough, openList, openWords } from "../src/app/agent/still-open.js";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { CODER_UNPLANNED_LINE } from "../src/app/agent/tools.js";
+import { pointerLine } from "../src/core/pointer.js";
 import { IDLE_AT_END_MARK, idleAtEndLine } from "../src/core/task-graph.js";
 import { capsuleWords, openCounts, stillOpenRows } from "../src/ui/harness/conversation/status-panel.js";
 import { cancelComeBack, comeBackLater, comeBackOf, disposeBackgroundShells, disposeSpills, startCommandShell, stopShell, takeShellExits, tellLater } from "../src/adapters/tools/hands.js";
@@ -404,6 +405,33 @@ test("failures count from the newest summary an agent's session reads, never one
     a.addCompaction(c, { fromTurn: 1, toTurn: 2, summaryText: "COPY", method: "summary", kind: "plain", detail: { copy: "agent", before: 1, after: 1, exact: false } });
     open.of(c);
     assert.deepEqual(s.since, [0, read, read]);
+  } finally {
+    r.close();
+  }
+});
+
+// (fails before: yes — X12 A's M7: an agent's own pointer made in the middle of a turn, which changes Filament's copy
+// alone, moved where failures count from, and so did a summary a rewind took away)
+test("failures count from the newest summary in force an agent's session reads: never an agent's own mid-turn pointer, nor a summary a rewind took", () => {
+  const r = heardRig();
+  const s = r.get();
+  try {
+    const { open, c, a } = r;
+    const turns = [1, 2, 3].map((n) => {
+      const t = a.beginTurn(c, { requestId: `r${n}`, userMessage: { role: "user", content: `step ${n}` } });
+      a.finishTurn(t.turnId, { finalMessage: { role: "assistant", content: `done ${n}` }, requestId: `r${n}` });
+      return t.turnId;
+    });
+    a.addCompaction(c, { fromTurn: 1, toTurn: 1, summaryText: "S", method: "summary" });
+    const read = Number(a.getCompactions(c).at(-1).created_at);
+    a.now = () => read + 10;
+    a.addCompaction(c, { fromTurn: 1, toTurn: 1, summaryText: pointerLine({ by: "Codex", from: 1, to: 1, during: 2 }), kind: "plain", method: "own", detail: { during: 2, cutAfter: null, by: "Codex", how: "agent-own", pointer: true } });
+    open.of(c);
+    a.now = () => read + 20;
+    a.addCompaction(c, { fromTurn: 1, toTurn: 3, summaryText: "LATER", method: "summary" });
+    a.mergeTurnMeta(turns[2], { rewound: { at: read + 30 } });
+    open.of(c);
+    assert.deepEqual(s.since, [read, read]);
   } finally {
     r.close();
   }

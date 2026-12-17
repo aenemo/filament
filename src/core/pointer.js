@@ -8,26 +8,46 @@
 const spanOf = (from, to) => (from === to ? `turn ${from}` : `turns ${from}–${to}`);
 
 /**
- * What a pointer stands for, in words, with the verb that agrees: its turns, and the work of the turn it was made in
- * up to then. @param {number} from @param {number} to @param {number | null} during
+ * What a pointer stands for, in words, with the verb that agrees: its turns, and the work of the turn its cut fell in
+ * up to then (`during`, where that cut is known). Null where it stands for nothing.
+ * @param {number} from @param {number} to @param {number | null} during
  */
 const gonePart = (from, to, during) => {
-  if (during == null) return `${spanOf(from, to)} ${from === to ? "is" : "are"}`;
+  if (during == null) return to >= from ? `${spanOf(from, to)} ${from === to ? "is" : "are"}` : null;
   return to >= from ? `${spanOf(from, to)} and the work of turn ${during} up to then are` : `the work of turn ${during} up to then is`;
 };
 
 /**
  * The line that stands at the copy's start in a summary's place where a coding agent compacted its own context and
- * handed none over: which turns are not in the copy, and whose they are. It names no filament_recall: the composer
- * says that to a reader that has it (app/sessions/reattach.js `withRecall`).
- * @param {{ by?: string | null, from: number, to: number, during?: number | null }} o
+ * handed none over: which turns are not in the copy, and whose they are. The work of the turn it was made in (`during`)
+ * is gone up to the cut only where the cut is known (`cutKnown`): else the copy keeps that turn whole. It names no
+ * filament_recall: the composer says that to a reader that has it (app/sessions/reattach.js `withRecall`).
+ * @param {{ by?: string | null, from: number, to: number, during?: number | null, cutKnown?: boolean }} o
  */
-export const pointerLine = ({ by, from, to, during = null }) =>
-  `[${by || "The agent"} compacted its own context${during == null ? "" : ` during turn ${during}`} and handed Filament no summary: ${gonePart(from, to, during)} not in this copy. Carry on from where the conversation stands.]`;
+export const pointerLine = ({ by, from, to, during = null, cutKnown = false }) => {
+  const gone = gonePart(from, to, cutKnown ? during : null);
+  return `[${by || "The agent"} compacted its own context${during == null ? "" : ` during turn ${during}`} and handed Filament no summary: ${gone ? `${gone} not in this copy` : "nothing of the conversation is missing from this copy"}. Carry on from where the conversation stands.]`;
+};
 
 /**
- * The line a summary of Filament's says after its lead where it was written over a pointer (`pointed`: the turns that
- * pointer stood for, as the summary's row keeps them): those turns are still not in the copy, and whose they are.
- * @param {{ by?: string | null, from: number, to: number }} p
+ * A pointer's line read back (`pointerLine`): who compacted, and the turn it was made in. Null for any other text — the
+ * place a pointer leads a conversation is where a reader that keeps no compaction row knows it by these words.
+ * @param {string | null | undefined} text
+ * @returns {{ by: string, during: number | null } | null}
  */
-export const pointedLine = (p) => `[Of the turns before it, ${gonePart(Number(p.from) || 1, Number(p.to) || 0, null)} not in this copy: ${p.by || "the agent"} compacted them in its own session and handed Filament no summary.]`;
+export const pointerLeadOf = (text) => {
+  const m = /^\[(.+?) compacted its own context(?: during turn (\d+))? and handed Filament no summary: (?:.+ (?:is|are) not in this copy|nothing of the conversation is missing from this copy)\. Carry on from where the conversation stands\.\]$/.exec(String(text ?? ""));
+  return m ? { by: m[1], during: m[2] ? Number(m[2]) : null } : null;
+};
+
+/**
+ * The line a summary of Filament's says after its lead where it was written over a pointer (`pointed`: what that
+ * pointer stood for, as the summary's row keeps it): those turns, and the work of the turn its cut fell in up to then
+ * where the cut was known (`during`), are still not in the copy, and whose they are.
+ * @param {{ by?: string | null, from: number, to: number, during?: number | null }} p
+ */
+export const pointedLine = (p) => {
+  const from = Number(p.from) || 1, to = Number(p.to) || 0;
+  if (p.during == null) return `[Of the turns before it, ${gonePart(from, to, null)} not in this copy: ${p.by || "the agent"} compacted them in its own session and handed Filament no summary.]`;
+  return `[Before it, ${gonePart(from, to, Number(p.during))} not in this copy: ${p.by || "the agent"} compacted its own context during turn ${p.during} and handed Filament no summary.]`;
+};

@@ -391,10 +391,10 @@ export function errorBanner(message, cb = {}) {
  * into the loop, the instant fold Filament can make of its copy first, what it leaves and how many turns it folds.
  * `loop`: the new side is a model Filament calls, which reads the copy as composed (`held` its weight), so the card
  * offers Send as it is and the handoff, `suggested` naming one ("send", "handoff"); `fromAgent` where a coding agent
- * answered last.
+ * answered last. `pointer`: the copy starts where an agent compacted its own context and handed no summary over.
  * @typedef {{ way: "summary" | "self" | "side", by: string, cache: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null }} Handoff
  * @typedef {{ from: { upstream: string, name: string, model: string | null }, to: { upstream: string, name: string, model: string | null },
- *   account: boolean, sameModel: boolean, resumes?: boolean, compacted: boolean, suggested: string, session: string,
+ *   account: boolean, sameModel: boolean, resumes?: boolean, compacted: boolean, pointer?: boolean, suggested: string, session: string,
  *   window: number | null, usable: number | null, maxInput?: number, own: number | null, handoff?: Handoff | null, side?: Handoff | null,
  *   fold?: { after: number, turns: number, instant?: boolean } | null, loop?: boolean,
  *   fromAgent?: boolean, answeredBefore?: boolean, held?: number | null }} SwitchAsk
@@ -1111,7 +1111,7 @@ export function switchChoices(pv, q) {
         {
           id: "send",
           label: "Send as it is",
-          sub: [size, q.compacted ? "the summary, then every turn since, as it stands" : "every turn as it stands"].filter(Boolean).join(" · "),
+          sub: [size, q.pointer ? "every turn since the agent compacted its own context, as it stands" : q.compacted ? "the summary, then every turn since, as it stands" : "every turn as it stands"].filter(Boolean).join(" · "),
           recommended: first === "send",
           disabled: false,
           title: fits ? "" : "The copy does not fit under the line, so room is made before the message goes",

@@ -32,7 +32,7 @@ import { COMPACTION_AGENT_WAYS, COMPACTION_METHODS, COMPACTION_WRITERS, INSTANT_
 import { summaryIdleMs } from "../../core/summary-clock.js";
 import { HISTORY_SHAPE } from "../../core/summary.js";
 import { SummaryRefusal } from "../../core/failure.js";
-import { MISSING_SUMMARY, POINTER_ACK, SUMMARY_ACK, compactionModelOf, compactionHead, headFrom, isPointer, pointerLine, summaryStart, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
+import { POINTER_ACK, SUMMARY_ACK, compactionModelOf, compactionHead, headFrom, isPointer, pendingRow, pointerLine, summaryGone, summaryStart, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
 import { methodName } from "../../core/context-words.js";
 import { compactedShapeOf } from "./shapes.js";
 import { backAfterSummary } from "./reattach.js";
@@ -298,7 +298,7 @@ export function summaryEstimate(transcriptTokens, compactions) {
   const list = compactions || [];
   for (let i = list.length - 1; i >= 0 && past.length < SUMMARY_ESTIMATE_PAST; i--) {
     const c = list[i];
-    const n = c?.text && !isPointer(c) && c.text !== MISSING_SUMMARY ? estimateTokens(String(c.text)) : 0;
+    const n = c?.text && !isPointer(c) && !summaryGone(c) ? estimateTokens(String(c.text)) : 0;
     if (n > 0) past.push(n);
   }
   past.sort((a, b) => a - b);
@@ -632,7 +632,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     // Weighed as `run` writes it: over a pointer, with the line that says its turns are not in the copy (A11).
     const start = summaryStart(head, fromN);
     const summaryAfter = last
-      ? (await measure({ turns, compactions: [...compactions, { from_turn: start.fromTurn, to_turn: last.n, kind: "pending", text: filler(summaryOut), attached: backAfter(last.n).text || null, ...(start.pointed ? { detail: { pointed: start.pointed } } : {}) }] })).sent
+      ? (await measure({ turns, compactions: [...compactions, pendingRow(start, last.n, filler(summaryOut), backAfter(last.n).text)] })).sent
       : cur.sent;
 
     const cache = live ? live.cache : /** @type {CacheState} */ (subagents?.cacheOf?.(chain.id) || null);
@@ -995,7 +995,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     }
     const head = work.head;
     // Over a pointer, the summary stands for the turns from its cut on, and keeps what the pointer stood for (A11).
-    const { fromTurn, pointed } = summaryStart(head, p.fromTurn);
+    const start = summaryStart(head, p.fromTurn);
+    const { fromTurn, pointed } = start;
     const toTurn = list[list.length - 1].n;
     const landing = !!w.text && !signal?.aborted && !skip?.aborted;
     // Read now, not when it was weighed: the summary took its time, and the files are what the disk holds when it lands.
@@ -1007,7 +1008,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     // before the guard is asked, so nothing waits between the guard and the write. A measure that fails keeps the
     // plan's figure, said as the estimate it is.
     const weighed = landing
-      ? await measure({ turns, compactions: [...compactions, { from_turn: fromTurn, to_turn: toTurn, kind: "pending", text: w.text, attached: back?.text || null }] }).then((x) => Number(x.sent) || null, () => null)
+      ? await measure({ turns, compactions: [...compactions, pendingRow(start, toTurn, w.text, back?.text)] }).then((x) => Number(x.sent) || null, () => null)
       : null;
     const stop = blocked();
     if (stop) return { ok: false, method: m, status: 409, error: stop };

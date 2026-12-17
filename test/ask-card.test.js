@@ -979,6 +979,9 @@ describe("the card a switch asks with", () => {
     assert.deepEqual(rowsOf(loop).at(-1), ["fold", "Instant fold first", "≈9,000 tokens after · your words and the answers stay, each tool call one line · no model call", false]);
     assert.equal(loop.ways.at(-1)?.title, "Filament folds its copy, 3 turns to your words, one line per tool call and the reply; then the message goes");
     assert.deepEqual(switchChoices(null, /** @type {any} */ ({ ...LOOP, fold: null })).ways.map((w) => w.id), ["send", "handoff", "side"], "none where a fold frees nothing");
+    // (fails before: yes — X12 A's L12a: after an agent's own compaction that handed no summary over, Send as it is
+    // named a summary there is none of)
+    assert.equal(switchChoices(null, /** @type {any} */ ({ ...LOOP, compacted: true, pointer: true })).ways[0].sub, "≈42,000 tokens · every turn since the agent compacted its own context, as it stands");
     // An agent's card: its Folded form is the fold, and nothing more is listed.
     assert.ok(!switchChoices(SWEEP, /** @type {any} */ ({ ...SWITCH, fold: { after: 1, turns: 1 } })).ways.some((w) => w.label === "Instant fold first"));
 

@@ -203,25 +203,63 @@ export function parseInput(path, k, raw, editor, name = knobWords(path)) {
 }
 
 /**
+ * The compaction head a preview found, as its composer reports it: the turns its summary stands for, and what a coding
+ * agent's own compaction that handed no summary over left out of the copy (`pointed`: its turns, and the work of the
+ * turn its cut fell in up to the cut where that cut is known).
+ * @typedef {{ fromTurn?: number, toTurn: number, kind?: string | null, during?: number, pointer?: boolean, by?: string, pointed?: { by?: string | null, from: number, to: number, during?: number } | null }} HeadReport
+ */
+
+/** A span of turns in words. @param {number} from @param {number} to */
+const turnSpan = (from, to) => (from === to ? `turn ${from}` : `turns ${from}–${to}`);
+
+/**
+ * What an agent's own compaction left out of the copy, in words, with the verb that agrees.
+ * @param {{ by?: string | null, from: number, to: number, during?: number }} p @param {string} [by]
+ */
+const goneWords = (p, by = "") => {
+  const from = Number(p.from) || 1, to = Number(p.to) || 0;
+  const whole = to >= from ? turnSpan(from, to) : "";
+  const part = p.during ? `the work of turn ${p.during} up to its cut` : "";
+  const many = to > from || (!!whole && !!part);
+  return `${[whole, part].filter(Boolean).join(" and ")} ${many ? "are" : "is"} not in the copy: ${p.by || by || "the agent"} compacted its own context and handed no summary`;
+};
+
+/**
+ * The compaction head in words, one line for every pane that says it (the request's explanation, the inspector, Next
+ * request): the turns its summary stands for, and what an agent's own compaction left out of the copy. A pointer that
+ * left nothing out — in the session's first turn, its cut not known — says the copy holds that turn whole.
+ * @param {HeadReport} head
+ */
+export function headWords(head) {
+  const gone = head.pointed ? goneWords(head.pointed, head.by) : "";
+  if (head.pointer) return gone || `${head.by || "the agent"} compacted its own context in turn ${head.during} and handed no summary: the copy holds that turn whole`;
+  const from = Number(head.fromTurn) || 1, to = Number(head.toTurn) || 0;
+  const summary = `${turnSpan(from, to)} ${from === to ? "travels" : "travel"} as one summary`;
+  return gone ? `${summary} · ${gone}` : summary;
+}
+
+/**
  * The context map's cells (§10.3): one per completed turn of the preview, width as its share of the history the
- * model would see (a floor keeps a tiny turn visible), the turns under the compaction summary marked, and the
- * compaction boundaries as positions between cells.
- * @param {{ current?: { perTurn?: { n: number, shape: string, tokens: number, fallback?: string, adapted?: "translated" | "folded" }[], head?: { fromTurn?: number, toTurn: number } | null, underSummary?: number } | null, turns?: number } | null | undefined} preview
+ * model would see (a floor keeps a tiny turn visible), the turns under the compaction summary marked — those an
+ * agent's own compaction left out of the copy as such (`gone`, with whose it was) — and the compaction boundaries as
+ * positions between cells.
+ * @param {{ current?: { perTurn?: { n: number, shape: string, tokens: number, fallback?: string, adapted?: "translated" | "folded" }[], head?: HeadReport | null, underSummary?: number } | null, turns?: number } | null | undefined} preview
  * @param {{ minPct?: number }} [o]
  */
 export function mapCells(preview, { minPct = 1.5 } = {}) {
   const cur = preview?.current || {};
   const per = Array.isArray(cur.perTurn) ? cur.perTurn : [];
   const under = Number(cur.underSummary) || 0;
-  const headTo = cur.head ? Number(cur.head.toTurn) || 0 : 0;
+  const p = cur.head?.pointed || null;
+  const by = String(p?.by || cur.head?.by || "") || null;
   const total = per.reduce((n, t) => n + (Number(t.tokens) || 0), 0) || 1;
-  /** @type {{ n: number, shape: string, tokens: number, fallback: string | null, adapted: "translated" | "folded" | null, pct: number, under: boolean, boundaryBefore: boolean }[]} */
+  /** @type {{ n: number, shape: string, tokens: number, fallback: string | null, adapted: "translated" | "folded" | null, pct: number, under: boolean, gone: boolean, by: string | null, boundaryBefore: boolean }[]} */
   const cells = [];
-  for (let i = 1; i <= under; i++) cells.push({ n: i, shape: "compacted", tokens: 0, fallback: null, adapted: null, pct: minPct, under: true, boundaryBefore: false });
+  for (let i = 1; i <= under; i++) cells.push({ n: i, shape: "compacted", tokens: 0, fallback: null, adapted: null, pct: minPct, under: true, gone: !!p && i >= p.from && i <= p.to, by, boundaryBefore: false });
   per.forEach((t, i) => {
     cells.push({
       n: t.n, shape: t.shape, tokens: Number(t.tokens) || 0, fallback: t.fallback || null, adapted: t.adapted || null,
-      pct: Math.max(minPct, ((Number(t.tokens) || 0) / total) * 100), under: false, boundaryBefore: i === 0 && headTo > 0,
+      pct: Math.max(minPct, ((Number(t.tokens) || 0) / total) * 100), under: false, gone: false, by: null, boundaryBefore: i === 0 && !!cur.head,
     });
   });
   const sum = cells.reduce((n, c) => n + c.pct, 0) || 1;

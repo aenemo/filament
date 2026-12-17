@@ -942,7 +942,11 @@ export const COMMANDS = [
         if (after) r.out(after.tokens
           ? `After compaction, ${after.estimated ? "about " : ""}${after.tokens.toLocaleString("en-US")} tokens.`
           : "After compaction, the coding agent did not report a count.");
-        if (head) r.out(`Filament's copy starts ${head.during != null ? `in turn ${head.during}` : `after turn ${head.toTurn}`}: ${head.by || "the agent"} compacted the turns before it in its own session and handed no summary over.`);
+        // What it left out of the copy (`pointed`): its turns, and the work of the turn its cut fell in up to a known cut.
+        const p = head?.pointed;
+        const gone = p ? [p.to >= p.from ? (p.from === p.to ? `turn ${p.from}` : `turns ${p.from}–${p.to}`) : "", p.during ? `the work of turn ${p.during} up to its cut` : ""].filter(Boolean).join(" and ") : "";
+        const many = !!p && (p.to > p.from || (p.to >= p.from && !!p.during));
+        if (head) r.out(`Filament's copy starts ${head.during != null ? `in turn ${head.during}` : `after turn ${head.toTurn}`}: ${head.by || "the agent"} compacted its own context and handed no summary over; ${gone ? `${gone} ${many ? "are" : "is"} not in the copy` : "the copy holds that turn whole"}.`);
         if (!plan) return void r.out("The coding agent manages this chat's context.");
         const w = plan.writers;
         const summary = plan.methods?.summary;

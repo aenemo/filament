@@ -36,6 +36,7 @@ import { bounds } from "../../core/agent-limits.js";
 import { causeWords, isCauseKind } from "../../core/provider-cause.js";
 import { redactSecrets } from "../../core/redact.js";
 import { TAIL_MOST } from "../../core/task-graph.js";
+import { activeCompactions, ofCopyAlone } from "../sessions/compaction.js";
 import { tookWords } from "./commands.js";
 import { listedLine } from "./envelopes.js";
 
@@ -1035,17 +1036,22 @@ function alsoOpenSaid(rows, { skip = new Set(), said = new Set() } = {}) {
  * (server.js, from the registry and the graph); `more`: what its folder holds (`OpenMore`), read by `refresh` and kept
  * `MORE_KEPT_MS`.
  * @param {{ registry?: OpenRegistry | null,
- *   archive?: () => { metaOf: (chainId: string, keys: readonly string[]) => Record<string, any> | null, mergeMeta: (chainId: string, patch: Record<string, any>) => any, getCompactions: (chainId: string) => any[], hasChain?: (chainId: string) => boolean, chainHead?: (chainId: string) => any, getChain?: (chainId: string) => any } | null,
+ *   archive?: () => { metaOf: (chainId: string, keys: readonly string[]) => Record<string, any> | null, mergeMeta: (chainId: string, patch: Record<string, any>) => any, getCompactions: (chainId: string) => any[], rewoundOf?: (chainId: string) => { n: number, at: number }[], hasChain?: (chainId: string) => boolean, chainHead?: (chainId: string) => any, getChain?: (chainId: string) => any } | null,
  *   tasks?: (chainId: string, agentSession: string) => readonly OwnTask[], theirs?: (chainId: string, agentSession: string | null) => TheirTasks | null,
  *   changes?: (chainId: string) => readonly OpenChange[], more?: ((chainId: string) => Promise<OpenMore | null>) | null, now?: () => number }} o
  */
 export function createStillOpen({ registry = null, archive = () => null, tasks = () => [], theirs = () => null, changes = () => [], more = null, now = Date.now }) {
   /**
-   * The chat's newest summary an agent's session reads, when it was written: a sub-agent that failed before it is in
-   * it. Not one written for Filament's copy alone (compactor.js `copy`), which no agent reads until a fresh session
-   * starts from it. @param {string} chain
+   * The chat's newest summary in force that an agent's session reads, when it was written: a sub-agent that failed
+   * before it is in it. Not one that changed Filament's copy alone (`ofCopyAlone`: the summary written for the copy, or
+   * an agent's own made in the middle of a turn), nor a preview or a summary a rewind took (`activeCompactions`).
+   * @param {string} chain
    */
-  const since = (chain) => Number(archive()?.getCompactions(chain).filter((c) => !c.detail?.copy).at(-1)?.created_at) || 0;
+  const since = (chain) => {
+    const a = archive();
+    if (!a) return 0;
+    return Number(activeCompactions(a.getCompactions(chain), a.rewoundOf?.(chain) || []).filter((c) => !ofCopyAlone(c)).at(-1)?.created_at) || 0;
+  };
   /** @param {string} chain @returns {OpenHeard | null} */
   const heardOf = (chain) => {
     const h = archive()?.metaOf(chain, ["openHeard"])?.openHeard;

@@ -6,7 +6,7 @@
 import { h } from "../../lib/dom.js";
 import { fmt } from "../../lib/format.js";
 import { costWords } from "../../lib/cost.js";
-import { SHAPE_WORDS } from "../../lib/settings/knobs.js";
+import { SHAPE_WORDS, headWords } from "../../lib/settings/knobs.js";
 
 /** A turn's shape in the forms' words ("whole", "partly folded", "folded"), as the Next request pane says it. @param {string} s */
 const shapeWords = (s) => SHAPE_WORDS[s] || s;
@@ -46,6 +46,10 @@ export function renderExplain(report) {
   const v = r.view;
   const shapesByKind = r.shapes.reduce((acc, s) => ((acc[s.shape] = (acc[s.shape] || 0) + 1), acc), /** @type {Record<string, number>} */ ({}));
   const shapeLine = Object.entries(shapesByKind).map(([k, n]) => `${n} ${shapeWords(k)}`).join(" · ");
+  // The turns before the copy's start: those an agent's own compaction left out of it, and the rest under a summary.
+  const p = r.compaction.head?.pointed;
+  const leftOut = p ? Math.max(0, (Number(p.to) || 0) - (Number(p.from) || 1) + 1) : 0;
+  const underSummary = Math.max(0, (Number(v?.underSummary) || 0) - leftOut);
   const request = section("request", [
     kv("model", r.request.model),
     kv("upstream", r.request.upstream && r.request.upstreamModel ? `${r.request.upstream} as ${r.request.upstreamModel}` : r.request.upstream),
@@ -69,7 +73,8 @@ export function renderExplain(report) {
         kv("form", v.form ? `${v.form === "plain" ? "whole" : v.form}${v.composed ? " (composed by Filament)" : ""}` : null),
         kv("history → sent", v.historyTokens != null && v.sentTokens != null ? `${fmt.n(v.historyTokens)} → ${fmt.n(v.sentTokens)} tok${v.historyTokens ? ` (${fmt.pct(v.sentTokens / v.historyTokens)})` : ""}` : null),
         kv("turns", v.totalTurns != null ? `${fmt.n(v.totalTurns)} in history${shapeLine ? ` — ${shapeLine}` : v.foldedTurns ? ` — ${v.foldedTurns} folded` : ""}` : null),
-        kv("under a summary", v.underSummary ? `${v.underSummary} turn${v.underSummary === 1 ? "" : "s"}` : null),
+        kv("under a summary", underSummary ? `${underSummary} turn${underSummary === 1 ? "" : "s"}` : null),
+        kv("not in the copy", leftOut ? `${leftOut} turn${leftOut === 1 ? "" : "s"}, compacted by the agent in its own session` : null),
         kv("results", r.results.policy ? `${r.results.policy}${r.results.deduped ? ` · ${r.results.deduped} deduped` : ""}${r.results.pointers ? ` · ${r.results.pointers} pointers` : ""}` : null),
         kv("stubs", v.stubs ? fmt.n(v.stubs) : null),
       ], shapeStrip(r.shapes))
@@ -94,8 +99,8 @@ export function renderExplain(report) {
       ])
     : null;
   const comp = section("compaction", [
-    kv("in force", r.compaction.head ? (r.compaction.head.pointer ? `turns ${r.compaction.head.fromTurn}–${r.compaction.head.toTurn} are not in the copy: ${r.compaction.head.by || "the agent"} compacted them and handed no summary` : `turns ${r.compaction.head.fromTurn}–${r.compaction.head.toTurn} stand as a ${r.compaction.head.kind || "compaction"} summary`) : null),
-    kv("mode", r.compaction.mode && !r.compaction.head ? r.compaction.mode : null),
+    kv("in force", r.compaction.head ? headWords(r.compaction.head) : null),
+    kv("mode", r.compaction.mode),
     kv("cut", r.compaction.cut ? `the summary stopped at the output cap (${r.compaction.cut.stop}, ${fmt.n(r.compaction.cut.outputTokens)} tok)` : null),
   ]);
   const agent = r.agent
