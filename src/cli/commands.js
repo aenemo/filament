@@ -1316,9 +1316,11 @@ export const COMMANDS = [
             else if (ev?.type === "tool-end" && ev.ok === false) r.err(`  · ${toolLine(toolSummary(ev))}`);
             else if (ev?.type === "compaction" && !ev.own) {
               if (ev.result === "cleared") r.err(`  · Cleared ${ev.cleared} older tool result${ev.cleared === 1 ? "" : "s"}`);
+              else if (ev.result === "held" && ev.instant) r.err("  · Still at the compaction line: Instant fold keeps every text and the newest round whole");
               else if (ev.result === "held") r.err(`  · Still at the compaction line because ${ev.reason || "the newest work"} must stay`);
               else if (ev.error) r.err(`  · Could not compact ${ev.earlier ? "earlier turns" : "older rounds"}. ${ev.error}`);
               else if (ev.earlier && ev.toTurn) r.err(`  · ${ev.method === "fold" ? "Folded" : "Summarized"} turns ${ev.fromTurn}–${ev.toTurn}${ev.together ? ` and ${ev.method === "fold" ? "summarized " : ""}rounds ${ev.fromRound}–${ev.toRound}` : ""}${ev.refusal && ev.earlierBy ? ` by ${ev.earlierBy}` : ""}`);
+              else if (ev.toRound && ev.instant) r.err(`  · Rounds ${ev.fromRound}–${ev.toRound} folded, no model call: ${ev.shortened ? "tool results removed, the oldest text shortened to fit the window" : "tool results removed, text kept whole"}`);
               else if (ev.toRound && ev.method === "fold") {
                 const saved = ev.saved == null ? "" : ev.saved ? " · originals saved" : " · originals not saved";
                 const cost = Number.isFinite(ev.costUsd) ? ` · fold cost $${ev.costUsd}` : "";

@@ -244,7 +244,8 @@ function callsOf(m, format) {
 }
 
 // ---- the fold ---------------------------------------------------------------------------------------------------
-// The loop folds unfinished rounds too. Only a completed turn has a leading user message.
+// The loop folds unfinished rounds too. Only a completed turn has a leading user message. `P.reports`: a line per call,
+// save a sub-agent's report, kept as a tally keeps it (the loop's Instant fold of its rounds).
 export function foldLines(messages, from, to, format, P) {
   const results = collectResults(messages, from, to, format);
   const lines = [];
@@ -274,7 +275,7 @@ export function foldLines(messages, from, to, format, P) {
         } else if (r?.text && P.canStub && !P.canStub(c.name)) {
           const report = reportOf(c.name, c.input, r);
           lines.push(report || `${callLabel(c.name, c.input)}${r.isError ? " (error)" : ""}:\n${capped(r.text)}`);
-        } else lines.push(stubLine(c.name, c.input, r?.text, r?.isError, P.stubChars));
+        } else lines.push((P.reports && reportOf(c.name, c.input, r)) || stubLine(c.name, c.input, r?.text, r?.isError, P.stubChars));
         stubs++;
       }
     } else if (m?.role === "user" && format === "anthropic" && Array.isArray(m.content)) {

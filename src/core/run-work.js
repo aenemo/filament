@@ -490,11 +490,12 @@ export function runningWork(events, { since = 0 } = {}) {
 }
 
 /**
- * @typedef {{ at: number, own: boolean, round: number, fromRound: number, toRound: number, by: string | null, summary: string, summaryCut?: true, cutAfter?: string | null, inferred?: true, partial?: true }} RunCompaction
+ * @typedef {{ at: number, own: boolean, round: number, fromRound: number, toRound: number, by: string | null, summary: string, folded?: true, summaryCut?: true, cutAfter?: string | null, inferred?: true, partial?: true }} RunCompaction
  *   `at`: its event's number; `own`: a coding agent compacted its own context, else Filament's loop folded rounds
  *   `fromRound`–`toRound` of the turn (0 and 0 for an agent's own); `summary`: what the log kept of it, "" for none
- *   (`summaryCut`: cut short); for an agent's own, the call its summary stops after (`cutAfter`), and whether Filament
- *   only inferred it from a drop in what the agent held (`inferred`) or its session held less than the chat (`partial`)
+ *   (`summaryCut`: cut short; `folded`: the loop's fold with no model call, its lines for a summary); for an agent's
+ *   own, the call its summary stops after (`cutAfter`), and whether Filament only inferred it from a drop in what the
+ *   agent held (`inferred`) or its session held less than the chat (`partial`)
  */
 /**
  * The newest compaction a run's log shows that took anything out of the agent's window (the owner's words of 10-19:
@@ -523,6 +524,7 @@ export function newestCompaction(events) {
       toRound: own ? 0 : Number(e.toRound),
       by: e.by ? String(e.by) : null,
       summary: String(e.summary || "").trim(),
+      ...(!own && e.method === "fold" ? { folded: /** @type {const} */ (true) } : {}),
       ...(e.summaryCut ? { summaryCut: /** @type {const} */ (true) } : {}),
       ...(own && "cutAfter" in e ? { cutAfter: e.cutAfter == null ? null : String(e.cutAfter) } : {}),
       ...(own && e.inferred ? { inferred: /** @type {const} */ (true) } : {}),
@@ -540,8 +542,9 @@ export function newestCompaction(events) {
 export function compactionWords(c) {
   const what = c.own
     ? `${c.by || "The agent"} compacted its own context here${c.round ? `, in round ${c.round} of this turn` : ", before this turn's first model call"}: the earlier turns and this turn's work before this point are gone from its window`
+    : c.folded ? `Filament folded this turn's rounds up to round ${c.toRound} here to make room, with no model call: their tool results are gone from the agent's window`
     : `Filament summarized this turn's rounds up to round ${c.toRound} here to make room${c.by ? ` (${c.by} wrote it)` : ""}: they are gone from the agent's window`;
-  return c.summary ? `[${what}, and this summary stands for them:]\n\n${c.summary}` : `[${what}; the run's log kept no summary of them.]`;
+  return c.summary ? `[${what}, and this ${c.folded ? "fold" : "summary"} stands for them:]\n\n${c.summary}` : `[${what}; the run's log kept no summary of them.]`;
 }
 
 /** How much of a lead's newest words its board shows: their end. */

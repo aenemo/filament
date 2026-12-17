@@ -191,7 +191,7 @@ describe("the composer after a stop (source contract: the page boots a DOM at im
   test("Compact in the turn's first moment waits for the run id instead of refusing", () => {
     const app = readFileSync("src/ui/harness/app.js", "utf8");
     const at = app.indexOf("async function compactMidTurn");
-    const block = app.slice(at, at + 2200);
+    const block = app.slice(at, app.indexOf("\n}\n", app.indexOf("async function steerCompact", at)));
     assert.match(block, /for \(let i = 0; i < 30 && live && chat\.live === live && !live\.runId; i\+\+\) await new Promise/);
     assert.match(block, /The turn hasn't opened its run yet — try Compact again in a few seconds/);
     assert.doesNotMatch(block, /compact when it ends/);

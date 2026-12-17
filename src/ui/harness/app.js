@@ -43,7 +43,7 @@ import { keptQueues, keptLostWords } from "./composer/kept-queue.js";
 import { switchAnswer, switchWords } from "./composer/mode.js";
 import { mountWidgets } from "./widgets/host.js";
 import { carryControl } from "./widgets/carry.js";
-import { askChoices, choiceCompaction, sessionKind, compactionParts, isClientView } from "./widgets/compaction.js";
+import { askChoices, choiceCompaction, sessionKind, compactionParts, isClientView, sessionMethod } from "./widgets/compaction.js";
 import { callOf } from "./widgets/cache.js";
 import { rowsAhead } from "./widgets/runs-on.js";
 import { NOT_STARTED } from "./lib/setting-intents.js";
@@ -7187,7 +7187,8 @@ async function compactMidTurn(chat, method) {
 
 /**
  * The `compact` steer into a running turn of Filament's loop (BUG-21): its older rounds fold into one summary at the
- * loop's next step, the newest whole. Each outcome is said in a toast; answers whether the turn took it.
+ * loop's next step, the newest whole — in an Instant-fold chat with no model call (I2 J10). Each outcome is said in a
+ * toast; answers whether the turn took it.
  * @param {any} chat @param {string | null} [method]  a method asked for, which applies between turns only
  * @returns {Promise<boolean>}
  */
@@ -7206,7 +7207,9 @@ async function steerCompact(chat, method = null) {
   if (live && chat.live === live && live.runId) {
     try {
       await api(`/runs/${encodeURIComponent(live.runId)}/steer`, { method: "POST", body: { kind: "compact", text: "", from: "harness" } });
-      toast(`Compacting at the loop's next step — this turn's older rounds fold into one summary, the newest stay whole${method ? " (a method choice applies to a compaction between turns)" : ""}`);
+      const said = sessionMethod(chat.view) === "fold" ? "Folding at the loop's next step: this turn's older rounds fold with no model call, the newest stays whole"
+        : "Compacting at the loop's next step — this turn's older rounds fold into one summary, the newest stay whole";
+      toast(`${said}${method ? " (a method choice applies to a compaction between turns)" : ""}`);
       return true;
     } catch (e) {
       toast(errText(e), "err");

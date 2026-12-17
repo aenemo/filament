@@ -2621,6 +2621,14 @@ export function createAgentLoopTurn(deps) {
     const compact = {
       prior: composed && !resume && !goingOn && !forked ? countedHistory(composed.messages.slice(0, -1), rec.view?.receipt, profile.wireThinking) : null,
       ratio: rec.view?.contextRatio,
+      // The chat's method as it stands each round (I2 J1): an Instant-fold chat folds the turn's rounds with no model call.
+      // Never a side agent's, which compacts by itself (`self`).
+      get method() {
+        return host ? null : compSettingsNow()?.context?.compaction?.method || "summary";
+      },
+      get stubChars() {
+        return compSettingsNow()?.context?.view?.stubChars ?? 160;
+      },
       get usable() {
         const window = profile.window;
         if (!window) return 0;
@@ -2659,6 +2667,7 @@ export function createAgentLoopTurn(deps) {
       // or method. The task graph and the envelopes still sealed are said after it, as for any agent.
       self: !!host,
       keepRounds: resultsOf && resultsKey ? (/** @type {string} */ text) => resultsOf.put(resultsKey, text) : null,
+      readRounds: resultsOf && resultsKey ? async (/** @type {string} */ ref) => (resultsOf.getAsync ? resultsOf.getAsync(resultsKey, ref) : resultsOf.get(resultsKey, ref)) : null,
       blockedWriter: host || !sessionChain ? null : () => {
         const refused = decisions.all();
         return refused.length > 0 && !chooseWriter({
@@ -2753,9 +2762,11 @@ export function createAgentLoopTurn(deps) {
       // Render a letter's recall hint as the composer will for the same reader.
       reattach: (/** @type {{ files: string[], plan: { text: string, status: string }[] | null, graph: string | null, room?: number | null, letters?: { id: string, from: string, subject: string, turn?: number }[], skills?: string[] | null }} */ o) => {
         const open = openNow();
-        openFor?.heard(shellOwner.session, openFor.keys(shellOwner.session));
+        const keys = openFor?.keys(shellOwner.session);
         const turnN = Number(memState?.prep?.turnN) || 0;
-        return reattachBlock({
+        // What it says of what is open is heard once the head that carries it goes in (`heard`), never by a fold not made.
+        const heard = () => openFor?.heard(shellOwner.session, /** @type {any} */ (keys));
+        return { heard, ...reattachBlock({
           ...o,
           ...(host ? { files: [] } : {}),
           letters: !host && turnN > 0 ? (o.letters || []).filter((l) => !open.all.includes(`letter:${l.id}`)).map((l) => ({ ...l, turn: l.turn ?? turnN })) : null,
@@ -2769,7 +2780,7 @@ export function createAgentLoopTurn(deps) {
           open: open.lines,
           dismiss: !!openFor,
           recall: !wordsOnly,
-        });
+        }) };
       },
       // Room in the whole chat (HarnessV4_Tasks C33): the session's own turn has its earlier turns give way by the
       // session's method, a side agent's follow-up its earlier exchanges by itself (`exchangesGiveWay`). A side agent's

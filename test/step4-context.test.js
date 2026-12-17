@@ -94,13 +94,18 @@ describe("Step 4: the owners", () => {
       { role: "assistant", content: [{ type: "text", text: ROUNDS_LINE }] },
       { role: "user", content: [{ type: "text", text: "[Filament compacted rounds 2–5 of this turn into the summary below. Carry on from it where the work stands, without recapping it.]\nthe summary" }] },
     ]);
-    // The lead is made once: the fold weighs the bare head with it (what the fold frees) before the head goes in.
+    // The lead is made once: the fold weighs the bare head with it (what the fold frees) before the head goes in. An
+    // Instant-fold chat's lead is the fold's own (compaction.js `foldLead`, I2).
     const loop = read("src/app/agent/loop.js");
-    assert.ok(loop.includes("const lead = roundsLead(workFirst, toRound, summary);"), "the loop builds its head through the owners");
+    assert.ok(loop.includes('const lead = instant ? instant.whole.text(compactArg.keepRounds ? PENDING_REF : "") : roundsLead(workFirst, toRound, summary);'), "the loop builds its head through the owners");
+    assert.ok(loop.includes("text: (/** @type {string} */ ref) => `${foldLead({ from: workFirst, to, ref: ref || null, held, shortened })}\\n${body}`"), "the fold's lead through its owner");
     // What came back, and since HarnessV4_Envelopes_Plan EN2 the envelopes still sealed after it (envelopes-loop.test.js).
-    const head = loop.indexOf("const head = roundsHead(lead, comesBack || null);");
-    const checked = loop.indexOf("if (draft && !draft.fits(head))", head);
-    assert.ok(head >= 0 && checked > head && loop.indexOf("convo.splice(workFrom, upTo - workFrom, ...head);", checked) > checked, "the head checked with its attachments goes in whole");
+    // An Instant fold weighs its head with the same attachments (`pick`), and puts it in with its pointer once decided.
+    const head = loop.indexOf("let head = roundsHead(lead, comesBack || null);");
+    const checked = loop.indexOf("if (instant ? !made : draft && !draft.fits(head))", head);
+    const pointed = loop.indexOf("head = roundsHead(made.text(ref), comesBack || null);", checked);
+    assert.ok(loop.includes("let made = instant ? instant.pick(comesBack || null) : null;"), "the Instant fold weighs what comes back too");
+    assert.ok(head >= 0 && checked > head && pointed > checked && loop.indexOf("convo.splice(workFrom, upTo - workFrom, ...head);", pointed) > pointed, "the head checked with its attachments goes in whole");
     // Composed as a compaction's checkpoint (checkpoint.js): the block that came back, then the sealed list.
     assert.ok(loop.includes('const comesBack = [back?.text || "", backNow.blocks.find((b) => b.id === "sealed")?.text || ""].filter(Boolean).join("\\n\\n");'), "what came back is the reattached files, plan and graph, then the sealed list");
   });

@@ -2143,11 +2143,14 @@ export function roundCompactionWords(/** @type {any} */ e) {
   }
   if (e.earlier) return `⌁ ${earlierCompactionWords(e)}`;
   if (e.result === "cleared") return `⌁ Cleared ${e.cleared} older tool result${e.cleared === 1 ? "" : "s"}. The newest round stays whole.`;
+  // An Instant-fold chat's turn keeps every text whole: it may run past its line, under the window (I2 J6c).
+  if (e.result === "held" && e.instant) return "⌁ Still at the compaction line: Instant fold keeps every text and the newest round whole. Checking again next round.";
   if (e.result === "held") return `⌁ Still at the compaction line because ${e.reason || "the newest work"} must stay. Checking again next round.`;
   if ((e.result === "empty" || e.result === "refused") && e.error) return `⌁ No summary was written. ${e.error}`;
   if (e.stoodDown) return "⌁ Folding this turn's steps left the chat past its line: the earlier turns hold the rest. Compacting stands down for the rest of this turn — your next message makes room in the whole chat";
   // The loop's own compaction writes one summary of the older rounds: said as a summary, never a fold (U3, UX-4).
-  if (e.why === "overflow-refusal") return `⌁ The provider refused the request's size — ${Number(e.cleared) || 0} older result${Number(e.cleared) === 1 ? "" : "s"} cleared${e.local ? " and older rounds folded without a model" : e.folded ? " and older rounds summarized into one" : ""} before the retry`;
+  if (e.why === "overflow-refusal") return `⌁ The provider refused the request's size — ${Number(e.cleared) || 0} older result${Number(e.cleared) === 1 ? "" : "s"} cleared${e.local ? " and older rounds folded without a model" : e.folded && e.instant ? " and older rounds folded with no model call" : e.folded ? " and older rounds summarized into one" : ""} before the retry`;
+  if (e.manual && e.result === "little" && e.instant) return "⌁ Compact asked — folding this turn's older rounds would free no room yet; nothing was folded";
   if (e.manual && e.result === "little") return "⌁ Compact asked — this turn has too little finished work to summarize yet; nothing was summarized";
   if (e.manual && e.result === "empty") return "⌁ Compact asked — the summarizer came back empty, so nothing was summarized";
   if (e.result === "empty") return "⌁ Compacting at the line — the summarizer came back empty, so nothing was summarized and the turn went on as it was";
@@ -2156,6 +2159,10 @@ export function roundCompactionWords(/** @type {any} */ e) {
   const span = from && to ? (from === to ? `round ${to}` : `rounds ${from}–${to}`) : "the older rounds";
   const figures = Number(e.tokensBefore) > 0 && Number(e.tokensAfter) > 0 ? ` · ${fmt.k(Number(e.tokensBefore))} → ${fmt.k(Number(e.tokensAfter))}` : "";
   const back = backWords(e.attached);
+  if (e.instant) {
+    const how = e.shortened ? "tool results removed, the oldest text shortened to fit the window" : "tool results removed, text kept whole";
+    return `⌁ ${span[0].toUpperCase()}${span.slice(1)} folded · no model call${figures} · ${how}${e.manual ? " · on your request" : ""}${e.saved === false ? " · originals not saved" : ""}${back ? ` · ${back}` : ""}`;
+  }
   if (e.method === "fold") {
     const saved = e.saved == null ? "" : e.saved ? " · originals saved" : " · originals not saved";
     const cost = Number.isFinite(e.costUsd) ? ` · fold cost $${e.costUsd}` : "";
@@ -2170,10 +2177,10 @@ export function roundCompactionWords(/** @type {any} */ e) {
  * written so far, in tokens, where it streams it (`chars`, HarnessV4_Tasks U3-5; an estimate, said as one).
  * `earlier`: the session's earlier turns give way instead (HarnessV4_Tasks C33) — a sub-agent's earlier exchanges
  * (`exchanges`), to a summary its own model writes, which a fresh session of it goes on from (`fresh`).
- * @param {{ own?: boolean, by?: string, chars?: number, method?: string, earlier?: boolean, exchanges?: boolean, fresh?: boolean, together?: boolean }} e
+ * @param {{ own?: boolean, by?: string, chars?: number, method?: string, instant?: boolean, earlier?: boolean, exchanges?: boolean, fresh?: boolean, together?: boolean }} e
  */
 export function roundCompactingWords(e) {
-  if (e.method === "fold" && !e.earlier) return "⌁ Folding older rounds without a model…";
+  if (e.method === "fold" && !e.earlier) return e.instant ? "⌁ Folding this turn's older rounds, no model call…" : "⌁ Folding older rounds without a model…";
   if (e.together) return `⌁ Making room in earlier turns and older rounds of this turn…${Number(e.chars) > 0 ? ` ≈${fmt.n(fmt.tokens(e.chars))} tokens written so far` : ""}`;
   if (e.earlier && e.exchanges && e.fresh) return "⌁ Making room in its conversation: it summarizes its earlier exchanges itself, for a fresh session to go on from…";
   if (e.earlier && e.exchanges) return "⌁ Making room in its conversation: its earlier exchanges give way first, summarized by itself; this exchange's own steps stay whole…";

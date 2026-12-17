@@ -911,6 +911,42 @@ export function roundsSummaryOf(text) {
 }
 
 /**
+ * The lead of the loop's fold of a turn's rounds in an Instant-fold chat (I2 J8), made with no model call: their tool
+ * results removed and every text kept whole — or, to fit the context window, the oldest text shortened (`shortened`).
+ * `ref`: the pointer that brings the rounds from `held` on back whole; rounds before `held` are no longer held, and
+ * without a pointer none is.
+ * @param {{ from: number, to: number, ref: string | null, held?: number, shortened?: boolean }} o
+ */
+export function foldLead({ from, to, ref, held = from, shortened = false }) {
+  const span = spanWords(from, to, "round");
+  const what = shortened
+    ? `${span} of this turn to fit the context window: tool results removed and the oldest text shortened.`
+    : `${span} of this turn: ${from === to ? "its" : "their"} tool results removed, every text kept whole.`;
+  const whole = shortened ? "whole" : "in full";
+  const back = !ref ? " Their originals are not held."
+    : held > from ? ` The originals of ${spanWords(from, held - 1, "round")} are no longer held; filament_recall({ result: "r:${ref}" }) brings back ${spanWords(held, to, "round")} ${whole}.`
+    : ` filament_recall({ result: "r:${ref}" }) brings the rounds back ${whole}.`;
+  return `[Filament folded ${what}${back}]`;
+}
+
+/**
+ * A `foldLead` read back from a head's first line: the span, the pointer and the round it holds from, whether text was
+ * shortened, and the fold's lines after it (`body`). Null for any other text, a writer's summary among them.
+ * @param {string | null | undefined} text
+ * @returns {{ from: number, to: number, ref: string | null, held: number, shortened: boolean, body: string } | null}
+ */
+export function foldLeadOf(text) {
+  const s = String(text ?? "");
+  const line = s.slice(0, s.indexOf("\n") < 0 ? s.length : s.indexOf("\n"));
+  const head = /^\[Filament folded rounds? (\d+)(?:–(\d+))? of this turn( to fit the context window)?: .*\]$/.exec(line);
+  if (!head) return null;
+  const from = Number(head[1]);
+  const ref = /filament_recall\(\{ result: "r:([a-f0-9]{8})" \}\)/.exec(line)?.[1] ?? null;
+  const lost = /The originals of rounds? (?:\d+–)?(\d+) are no longer held/.exec(line);
+  return { from, to: Number(head[2] ?? head[1]), ref, held: lost ? Number(lost[1]) + 1 : from, shortened: !!head[3], body: s.slice(line.length + 1) };
+}
+
+/**
  * An earlier fold's summary (`roundsSummaryOf`) as the transcript a new summary is written from says it: for what it
  * is, without its lead's word to the model that continues. @param {string} text
  */
