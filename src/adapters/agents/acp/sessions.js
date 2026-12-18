@@ -110,7 +110,7 @@ export function forkGiven(opened) {
  * change every chat that holds it.
  * @type {Readonly<Record<string, (v: any) => any>>}
  */
-const SHARED = Object.freeze({ commands: (v) => v, opened: keptOpened, toolsRead: (v) => v });
+const SHARED = Object.freeze({ commands: (v) => v, opened: keptOpened, toolsRead: (v) => v, toolsTaken: (v) => v });
 
 /**
  * A value of those the file keeps once (`SHARED`), frozen through where it stands: a write into any part of it throws
@@ -221,6 +221,8 @@ export function kept(c, share = null) {
     // What the session first read of its tools, each tool's call shape (core/tools-read.js): an agent that keeps them is
     // weighed against it at each turn, after a restart too.
     ...(c.toolsRead && typeof c.toolsRead === "object" ? { toolsRead: c.toolsRead } : {}),
+    // Its tools as they stood when the person chose to go on with what it first read (core/tools-read.js `notTaken`).
+    ...(c.toolsTaken && typeof c.toolsTaken === "object" ? { toolsTaken: c.toolsTaken } : {}),
     steerSaid: c.steerSaid,
     // The chat's mode as the session last heard it, Read-only or none (prompt.js `modeAhead`).
     ...(c.modeSaid ? { modeSaid: c.modeSaid } : {}),
@@ -277,6 +279,16 @@ export function kept(c, share = null) {
  */
 export function keptConversations(j, lacking = () => {}) {
   const conversations = j?.conversations && typeof j.conversations === "object" ? j.conversations : {};
+  const placed = placedIn(j, lacking);
+  return Object.fromEntries(Object.entries(conversations).map(([k, c]) => [k, placed(c)]));
+}
+
+/**
+ * A record of the file (`kept`, `leftKept`) with its shared values in place, read from the file's `shared`; one it names
+ * that the file lacks is read without it, and `lacking` is told. @param {any} j @param {(field: string, key: string) => void} lacking
+ * @returns {(rec: any) => any}
+ */
+function placedIn(j, lacking) {
   const shared = j?.shared && typeof j.shared === "object" ? j.shared : {};
   /** @param {any} rec @returns {any} */
   const placed = (rec) => {
@@ -289,8 +301,25 @@ export function keptConversations(j, lacking = () => {}) {
     if (out.before) out.before = placed(out.before);
     return out;
   };
-  return Object.fromEntries(Object.entries(conversations).map(([k, c]) => [k, placed(c)]));
+  return placed;
 }
+
+/**
+ * A session a chat left for another (`SessionMap`'s `left`) as the file keeps it: its agent, its id, and what it first read
+ * of its tools, shared as a conversation's is. @param {Left} l @param {((field: string, value: object) => string) | null} [share]
+ */
+const leftKept = (l, share = null) => ({
+  upstreamId: l.upstreamId,
+  sessionId: l.sessionId,
+  ...(l.toolsRead && typeof l.toolsRead === "object" ? (share ? { shares: { toolsRead: share("toolsRead", l.toolsRead) } } : { toolsRead: l.toolsRead }) : {}),
+});
+/** How many sessions each chat's record of those it left keeps, the newest. */
+const LEFT_KEPT = 8;
+/**
+ * A session a chat left for another: its tools went stale in it, or a compaction or an undo moved the chat on from it.
+ * `toolsRead`: what it first read of its tools, where that was known.
+ * @typedef {{ upstreamId: string, sessionId: string, toolsRead?: any }} Left
+ */
 
 /** The map's file as this build writes it: its shared values once (`SHARED`). */
 const MAP_VERSION = 2;
@@ -330,6 +359,35 @@ export class SessionMap extends Map {
    * @type {Map<string, any>}
    */
   unshown = new Map();
+  /**
+   * The sessions each chat left for another (`Left`), by the chat, the newest last: a `#id` that names one takes it in
+   * for that chat no more, and one taken in elsewhere is known by what it first read. Kept with the map.
+   * @type {Map<string, Left[]>}
+   */
+  #left = new Map();
+  /**
+   * The chat `key` leaves these sessions for another. @param {string} key
+   * @param {readonly { upstreamId?: any, sessionId?: any, toolsRead?: any }[]} sessions
+   */
+  leave(key, sessions) {
+    const gone = sessions.filter((c) => c?.sessionId).map((c) => ({ upstreamId: String(c.upstreamId ?? ""), sessionId: String(c.sessionId), ...(c.toolsRead ? { toolsRead: c.toolsRead } : {}) }));
+    if (!gone.length) return;
+    const ids = new Set(gone.map((l) => `${l.upstreamId}/${l.sessionId}`));
+    const kept = (this.#left.get(key) || []).filter((l) => !ids.has(`${l.upstreamId}/${l.sessionId}`));
+    this.#left.set(key, [...kept, ...gone].slice(-LEFT_KEPT));
+  }
+  /**
+   * The session of `upstreamId` the chat `key` left that `named` names, by its id or the start of it.
+   * @param {string} key @param {string} upstreamId @param {string} named @returns {Left | null}
+   */
+  leftNamed(key, upstreamId, named) {
+    return (this.#left.get(key) || []).find((l) => l.upstreamId === upstreamId && l.sessionId.startsWith(named)) ?? null;
+  }
+  /** A session of `upstreamId` some chat left, by its id. @param {string} upstreamId @param {string} sessionId @returns {Left | null} */
+  leftAnywhere(upstreamId, sessionId) {
+    for (const list of this.#left.values()) for (const l of list) if (l.upstreamId === upstreamId && l.sessionId === sessionId) return l;
+    return null;
+  }
   /** @param {{ stateFile?: string | null, log?: (level: string, msg: string) => void }} [opts] */
   constructor({ stateFile = null, log = () => {} } = {}) {
     super();
@@ -362,8 +420,12 @@ export class SessionMap extends Map {
       const j = JSON.parse(readFileSync(this.stateFile, "utf8"));
       /** @type {Set<string>} */
       const lacked = new Set();
-      for (const [k, c] of Object.entries(keptConversations(j, (field, key) => lacked.add(`${field} ${key}`)))) this.set(k, { ...c, procKey: null });
+      const lacking = (/** @type {string} */ field, /** @type {string} */ key) => lacked.add(`${field} ${key}`);
+      for (const [k, c] of Object.entries(keptConversations(j, lacking))) this.set(k, { ...c, procKey: null });
       for (const [chain, spent] of Object.entries(j.unshown || {})) this.unshown.set(chain, spent);
+      const placed = placedIn(j, lacking);
+      for (const [k, list] of Object.entries(j.left && typeof j.left === "object" ? j.left : {}))
+        if (Array.isArray(list)) this.#left.set(k, list.map(placed).filter((l) => l && typeof l.sessionId === "string" && typeof l.upstreamId === "string"));
       this.log("debug", `[acp] restored ${this.size} conversation(s)`);
       if (lacked.size)
         this.log("warn", `[acp] the session map in ${this.stateFile} lacks ${lacked.size} value(s) its chats name (${[...lacked].slice(0, 3).join(", ")}): those chats are restored without them`);
@@ -416,10 +478,11 @@ export class SessionMap extends Map {
         return t.key;
       };
       const conversations = [...this].filter(([, c]) => c.sessionPurpose !== "job").map(([k, c]) => `${JSON.stringify(k)}:${JSON.stringify(kept(c, share))}`);
+      const left = this.#left.size ? `,\n"left":${JSON.stringify(Object.fromEntries([...this.#left].map(([k, list]) => [k, list.map((l) => leftKept(l, share))])))}` : "";
+      const unshown = this.unshown.size ? `,\n"unshown":${JSON.stringify(Object.fromEntries(this.unshown))}` : "";
       // Read as one stringify of the whole would read, a value or a record a line.
       const values = [...shared].map(([key, t]) => `${JSON.stringify(key)}:${t}`);
-      const unshown = this.unshown.size ? `,\n"unshown":${JSON.stringify(Object.fromEntries(this.unshown))}` : "";
-      text = `{"version":${MAP_VERSION},\n"shared":{\n${values.join(",\n")}},\n"conversations":{\n${conversations.join(",\n")}}${unshown}}\n`;
+      text = `{"version":${MAP_VERSION},\n"shared":{\n${values.join(",\n")}},\n"conversations":{\n${conversations.join(",\n")}}${left}${unshown}}\n`;
       this.#sharedWritten = shared;
     } catch (/** @type {any} */ e) {
       this.log("warn", `[acp] could not save session map: ${e.message}`);

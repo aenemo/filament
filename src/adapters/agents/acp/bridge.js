@@ -23,7 +23,7 @@ import { pushNote, appendNotes, cwdSourceText } from "../../../core/notes.js";
 import { mainCounted } from "../../../core/answering-model.js";
 import { SETTINGS_UNREAD } from "../../../core/redact.js";
 import { agentArgs, agentFollowsInTurn, agentKey, agentLaunchEnv, agentTitle, agentToolsAnew, catalogueSignIn, confirmedOf, pagesRefused, signInAdvice } from "../../../core/catalogues.js";
-import { movedWords, staleMaking, toolsMoved, withAdded } from "../../../core/tools-read.js";
+import { movedWords, notTaken, staleMaking, toolsMoved, withAdded } from "../../../core/tools-read.js";
 import { accountRecord, agyEveryModel, agyIdentity, claudeExtra, claudeIdentity, claudeUsageExtra, claudeUsageWindows, claudeWindow, mergeWindows, sameIdentity } from "../../../core/agent-limits.js";
 import { classifyFailure, saysSignedOut } from "./failures.js";
 import { SummaryRefusal } from "../../../core/failure.js";
@@ -2249,7 +2249,8 @@ export class AcpBridge extends TurnBridge {
   #opening = new Map();
   /**
    * The session a turn of conversation `convKey` goes on in, as `#establish` opens it, which the turn's process is
-   * chosen for (`getProcess`): the one a `#id` names where it names another than the record the turn keeps — one a
+   * chosen for (`getProcess`): the one a `#id` names where it names another than the record the turn keeps, and none the
+   * chat left (`leftNamed`) — one a
    * conversation here holds, by its id or by the title its agent gave it, else one its agent listed (`#listedBy`), else
    * as named —; else its record's where it stays in it, or the one from before a compaction an undo brought the chat
    * back to; null for a new one: none kept, or one let go of before it opens (after a force stop or a refusal), or one
@@ -2260,7 +2261,7 @@ export class AcpBridge extends TurnBridge {
   #goesOnIn({ convKey, upstream, base, resumeSessionId }) {
     const rec = this.convs.get(convKey);
     const kept = rec && !rec.unended && !rec.refused ? rec : null;
-    if (resumeSessionId && !kept?.sessionId?.startsWith(resumeSessionId)) {
+    if (resumeSessionId && !kept?.sessionId?.startsWith(resumeSessionId) && !this.convs.leftNamed(convKey, upstream.id, resumeSessionId)) {
       const here = new Map([...this.convs.values()].filter((c) => c.upstreamId === upstream.id).map((c) => [c.sessionId, { sessionId: c.sessionId, title: c.title }]));
       return (findSession([...here.values()], resumeSessionId).found ?? findSession(this.#listedBy.get(upstream.id) ?? [], resumeSessionId).found)?.sessionId ?? resumeSessionId;
     }
@@ -2270,13 +2271,15 @@ export class AcpBridge extends TurnBridge {
   }
   /**
    * What a session a `#id` or `/resume` takes in first read of its tools (`firstRead`): as a chat here that holds it,
-   * or held it before a move, keeps that (not known where it kept none); else none of Filament's — the chat's turn opens
-   * it with them.
+   * or held it before a move, keeps that (not known where it kept none), or one that left it (`leftAnywhere`) kept as it
+   * did; else none of Filament's — the chat's turn opens it with them.
    * @param {string} upstreamId @param {string} sessionId
    * @returns {import("../../../core/tools-read.js").ToolsRead | null}
    */
   #takenIn(upstreamId, sessionId) {
     for (const c of this.convs.values()) for (let at = c; at; at = at.before) if (at.upstreamId === upstreamId && at.sessionId === sessionId) return firstRead(at);
+    const left = this.convs.leftAnywhere(upstreamId, sessionId);
+    if (left) return left.toolsRead ?? null;
     return {};
   }
   /**
@@ -4247,7 +4250,7 @@ export class AcpBridge extends TurnBridge {
     const conv = this.holds(where) ? this.#goesOn(where) : null;
     const first = conv && !agentToolsAnew(where.upstream) && moveFor(conv, where.base ?? null).move === "stay" ? firstRead(conv) : null;
     const now = first && conv?.mcpToken ? await this.toolsReadFor(conv.mcpToken, { chain: conv.toolsChain ?? null }).catch(() => null) : null;
-    const moved = now && first ? toolsMoved(first, now.read, now.unknown) : null;
+    const moved = now && first ? notTaken(toolsMoved(first, now.read, now.unknown), conv?.toolsTaken, now.read) : null;
     return moved && staleMaking(moved) ? movedWords(moved) : null;
   }
   /**
@@ -6031,8 +6034,12 @@ export class AcpBridge extends TurnBridge {
     // the current config.
     let offeredNow = false;
     // `claude-code/sonnet#3716601d`: continue a session the agent already has (started in its own terminal, or an
-    // earlier Filament conversation). Looked up with session/list, reopened here; the agent keeps the history.
-    if (resumeSessionId && !(conv && conv.sessionId.startsWith(resumeSessionId))) {
+    // earlier Filament conversation). Looked up with session/list, reopened here; the agent keeps the history. Not one
+    // the chat left for another (`leftNamed`): its tools went stale in it, or a compaction moved the chat on from it —
+    // the chat goes on where it went.
+    const leftOne = resumeSessionId && !(conv && conv.sessionId.startsWith(resumeSessionId)) ? this.convs.leftNamed(convKey, upstream.id, named || resumeSessionId) : null;
+    if (leftOne) notes.push(`acp: "${resumeSessionId}" names session ${leftOne.sessionId.slice(0, 8)}, which this chat left for another: it goes on without it`);
+    if (resumeSessionId && !leftOne && !(conv && conv.sessionId.startsWith(resumeSessionId))) {
       try {
         onEvent({ type: "step", step: "resuming" });
         const list = await proc.request("session/list", {}, 0, signal);
@@ -6051,6 +6058,9 @@ export class AcpBridge extends TurnBridge {
           // Named by words only its agent's list resolves (`#goesOnIn` read them before it was read), the chat's own: it
           // goes on in it where it lives, as with its id.
           notes.push(`acp: "${resumeSessionId}" names this chat's own session ${found.sessionId.slice(0, 8)}: it goes on in it`);
+        } else if (this.convs.leftNamed(convKey, upstream.id, found.sessionId)) {
+          // Named by words only its agent's list resolves: one the chat left, as above.
+          notes.push(`acp: "${resumeSessionId}" names session ${found.sessionId.slice(0, 8)}, which this chat left for another: it goes on without it`);
         } else if (shares && this.#openElsewhere(convKey, upstream.id, found.sessionId, proc)) {
           // Named by words only its agent's list resolves (`#goesOnIn` read them before it was read): the next message
           // reads them from it, and goes on in the session where it is open.
@@ -6096,6 +6106,7 @@ export class AcpBridge extends TurnBridge {
         conv = null;
       } else if (step.gone.length) conv.before = null;
       for (const c of step.gone) this.#leave(c, proc);
+      this.convs.leave(convKey, step.gone.map((c) => ({ upstreamId: c.upstreamId, sessionId: c.sessionId, toolsRead: firstRead(c) })));
     }
     if (conv && !resumed) await home(conv.sessionId);
     // One session lives in one process (`getProcess`): one another conversation opened in another process since this
@@ -6637,7 +6648,7 @@ export class AcpBridge extends TurnBridge {
     let planNotes = [];
     let plan = planned(toolsFlip || chatReopen, planNotes);
     let { servers: mcpServers, read: readNow } = await ready(plan);
-    const moved = priorRead && readNow ? toolsMoved(priorRead, readNow.read, readNow.unknown) : null;
+    const moved = priorRead && readNow ? notTaken(toolsMoved(priorRead, readNow.read, readNow.unknown), prior?.toolsTaken, readNow.read) : null;
     const stale = staysIn && !!readNow && (!moved || staleMaking(moved));
     if (stale && prior && readNow) {
       const title = agentTitle(upstream);
@@ -6649,7 +6660,12 @@ export class AcpBridge extends TurnBridge {
       const answer = toolsStale ? await toolsStale({ moved, write }).catch((/** @type {any} */ e) => ({ goOn: `Filament could not make its copy ready for a fresh session (${String(e?.message || e).slice(0, 200)})` })) : { fresh: true };
       if (!("goOn" in answer)) {
         this.convs.delete(convKey);
-        for (let c = prior; c; c = c.before) this.#leave(c, proc, turn);
+        /** @type {any[]} */
+        const gone = [];
+        for (let c = prior; c; c = c.before) gone.push(c);
+        for (const c of gone) this.#leave(c, proc, turn);
+        // The chat left them: a `#id` that names one takes it in no more, nor this turn's fresh start (`leftNamed`).
+        this.convs.leave(convKey, gone.map((c) => ({ upstreamId: c.upstreamId, sessionId: c.sessionId, toolsRead: firstRead(c) })));
         this.convs.save();
         // The tools planned for the session let go: the fresh one is planned anew, at an address of its own.
         this.pendingMcp.delete(plan.mcpToken);
@@ -6659,8 +6675,9 @@ export class AcpBridge extends TurnBridge {
         if ("body" in answer) return this.#runTurn({ ...again, body: answer.body, headers: answer.headers }, { flat: flattenMessages(format, answer.body), convKey, cwd, turn });
         return this.#runTurn(again, { flat, convKey, cwd, turn });
       }
-      // The person's word takes the tools as they stand: the same change asks nothing again.
-      if (answer.chosen) prior.toolsRead = readNow.read;
+      // The person's word takes the tools as they stand (`toolsTaken`): the same change asks nothing again, and one since,
+      // or one the word did not cover, is weighed against what the session first read, which it holds still.
+      if (answer.chosen) prior.toolsTaken = readNow.read;
       notes.push(`acp: ${title} keeps the tool definitions session ${prior.sessionId.slice(0, 8)} first read, and ${what} since: it goes on in it as it is, as ${answer.goOn}`);
       onEvent({ type: "text", own: true, text: `_filament: ${title} goes on in its session with the tool definitions it first read, though ${what} since: ${answer.goOn}._\n\n` });
     }

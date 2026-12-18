@@ -260,6 +260,24 @@ export function toolsMoved(first, now, unknown = []) {
 }
 
 /**
+ * What moved since a session first read its tools (`moved`) that the person has not taken: `taken` is its tools as they
+ * stood when the person chose to go on with what the session first read (a card's Send as it is), which covers each
+ * tool gone then or read then as it reads now. A tool moved since, or moved then otherwise, is not taken. What the
+ * session holds is what it first read all the same.
+ * @param {ToolsMoved} moved @param {ToolsRead | null | undefined} taken @param {ToolsRead} now @returns {ToolsMoved}
+ */
+export function notTaken(moved, taken, now) {
+  if (!taken) return moved;
+  const then = flat(taken);
+  const is = flat(now);
+  return {
+    gone: moved.gone.filter((k) => then.has(k)),
+    changed: moved.changed.filter((k) => !then.has(k) || stable(then.get(k)) !== stable(is.get(k))),
+    added: moved.added,
+  };
+}
+
+/**
  * What a session that goes on holds of its tools: those it first read as it read them, and those new since as they are
  * now, which it reads as it opens again. @param {ToolsRead} first @param {ToolsRead} now @returns {ToolsRead}
  */

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { callLost, callShape, movedWords, staleMaking, toolsMoved, toolsRead, withAdded } from "../src/core/tools-read.js";
+import { callLost, callShape, movedWords, notTaken, staleMaking, toolsMoved, toolsRead, withAdded } from "../src/core/tools-read.js";
 import { agentToolsAnew } from "../src/core/catalogues.js";
 import { coderAgentToolFor } from "../src/app/agent/tools.js";
 import { SessionMap } from "../src/adapters/agents/acp/sessions.js";
@@ -167,6 +167,19 @@ describe("what a call made the first way relies on", () => {
     assert.equal(lostAs({ ...s, maxLength: 5 }, { anyOf: [{ ...s, maxLength: 5 }, { type: "null" }] }), false, "held to five as it was");
   });
 
+  // (fails before: yes — the P0 review of 12-18, R-9: the person's word was taken as the session's first read)
+  test("what the person took: a tool moved as it stood then is taken; one moved since, or gone since, is not", () => {
+    const tool = (/** @type {string} */ name, /** @type {any} */ props = {}) => ({ name, inputSchema: schema(props) });
+    const first = toolsRead([{ server: "filament", tools: [tool("a", { k: { type: "string", enum: ["x", "y"] } }), tool("b"), tool("c")] }]);
+    const then = toolsRead([{ server: "filament", tools: [tool("a", { k: { type: "string", enum: ["x"] } }), tool("c")] }]);
+    const same = toolsRead([{ server: "filament", tools: [tool("a", { k: { type: "string", enum: ["x"] } })] }]);
+    const since = toolsRead([{ server: "filament", tools: [tool("a", { k: { type: "string", enum: ["x", "z"] } }), tool("c")] }]);
+    assert.deepEqual(notTaken(toolsMoved(first, then), null, then), toolsMoved(first, then), "nothing taken");
+    assert.deepEqual(notTaken(toolsMoved(first, then), then, then), { gone: [], changed: [], added: [] }, "as it stood then");
+    assert.deepEqual(notTaken(toolsMoved(first, same), then, same), { gone: ["filament/c"], changed: [], added: [] }, "c gone since");
+    assert.deepEqual(notTaken(toolsMoved(first, since), then, since), { gone: [], changed: ["filament/a"], added: [] }, "a moved since");
+  });
+
   // (a guard: a read kept before the input's own kind was read is no read of it)
   test("a read kept in another form is none: the call may fail", () => {
     assert.equal(callLost(/** @type {any} */ ({ p: { query: ["string"] }, r: ["query"] }), callShape(base)), true);
@@ -276,13 +289,13 @@ describe("a session whose agent keeps what it first read, at the bridge", () => 
   };
   /**
    * A turn of chat `chat` (the agent's name where none is named), Filament's server given where its graph is on, on
-   * compaction `base`; `resume` the session its `#id` names.
-   * @param {AcpBridge} b @param {any} up @param {string} text @param {{ graph?: boolean, base?: number, chat?: string, resume?: string }} [o]
+   * compaction `base`; `resume` the session its `#id` names; `stale` what the chat says of a session whose tools moved.
+   * @param {AcpBridge} b @param {any} up @param {string} text @param {{ graph?: boolean, base?: number, chat?: string, resume?: string, stale?: any }} [o]
    */
-  const turn = async (b, up, text, { graph = true, base = 0, chat = up.id, resume } = {}) => {
+  const turn = async (b, up, text, { graph = true, base = 0, chat = up.id, resume, stale } = {}) => {
     /** @type {any[]} */
     const events = [];
-    const out = await b.run({ upstream: up, modelId: "fake-a", format: "anthropic", body: { model: "m", max_tokens: 100, messages: [{ role: "user", content: text }] }, headers: { [COMPACTION_HEADER]: String(base) }, conversationId: chat, toolsAt: { chain: chat, turn: "t", graph }, mcpBase: "http://127.0.0.1:9", onEvent: (/** @type {any} */ e) => void events.push(e), ...(resume ? { resumeSessionId: resume } : {}) });
+    const out = await b.run({ upstream: up, modelId: "fake-a", format: "anthropic", body: { model: "m", max_tokens: 100, messages: [{ role: "user", content: text }] }, headers: { [COMPACTION_HEADER]: String(base) }, conversationId: chat, toolsAt: { chain: chat, turn: "t", graph }, mcpBase: "http://127.0.0.1:9", onEvent: (/** @type {any} */ e) => void events.push(e), ...(resume ? { resumeSessionId: resume } : {}), ...(stale ? { toolsStale: stale } : {}) });
     return { notes: /** @type {string[]} */ (out.notes), said: events.filter((e) => e.type === "text" && e.own).map((e) => e.text).join("") };
   };
   const LET_GO = /keeps the tool definitions session \S+ first read, and .* since: the session was let go/;
@@ -413,6 +426,87 @@ describe("a session whose agent keeps what it first read, at the bridge", () => 
       await turn(b, up, "two", { chat: "unknowing", resume: "sess_old2" });
       const after = await turn(b, up, "three", { chat: "unknowing" });
       assert.ok(after.notes.some((n) => LET_GO.test(n) && n.includes("and Filament was updated since")), after.notes.join("\n"));
+    } finally {
+      await b.shutdown();
+    }
+  });
+
+  /** The bridge on `stateFile` started again, its map saved first. @param {AcpBridge} b @param {string} stateFile @param {{ now: any }} served */
+  const restarted = async (b, stateFile, served) => {
+    b.convs.save();
+    await b.convs.finishSaves();
+    await b.shutdown();
+    return bridge(stateFile, served);
+  };
+
+  // (fails before: yes — the P0 review of 12-18, R-9: the person's Send as it is took the tools as they stood for what
+  // the session first read, so a change since that its calls fail against went on unasked)
+  test("Send as it is: the session holds what it first read still; the same change asks nothing again, after a restart too, and one since does", async () => {
+    const up = agent("asis");
+    const stateFile = join(dir, "asis.json");
+    const served = { now: tasks(["a", "b"]) };
+    let b = bridge(stateFile, served);
+    const where = { upstream: up, conversationId: "asis", base: 0 };
+    try {
+      await turn(b, up, "one");
+      served.now = tasks(["a"]);
+      assert.equal(await b.staleTools(where), "Filament's tasks takes its input otherwise");
+      const two = await turn(b, up, "two", { stale: async () => ({ goOn: "you chose Send as it is", chosen: true }) });
+      assert.ok(two.notes.some((n) => /it goes on in it as it is, as you chose Send as it is/.test(n)), two.notes.join("\n"));
+      assert.deepEqual([...b.convs.values()].find((c) => c.upstreamId === "asis")?.toolsRead, tasks(["a", "b"]), "what it first read, which it holds");
+      b = await restarted(b, stateFile, served);
+      assert.equal(await b.staleTools(where), null, "the same change asks nothing again");
+      const three = await turn(b, up, "three");
+      assert.ok(!three.notes.some((n) => LET_GO.test(n)), three.notes.join("\n"));
+      // A change since that its calls fail against, though the tools as taken would take them: `c` new, `b` gone still.
+      served.now = tasks(["a", "c"]);
+      assert.equal(await b.staleTools(where), "Filament's tasks takes its input otherwise");
+      const four = await turn(b, up, "four");
+      assert.ok(four.notes.some((n) => LET_GO.test(n)), four.notes.join("\n"));
+    } finally {
+      await b.shutdown();
+    }
+  });
+
+  // (fails before: yes — the P0 review of 12-18, R-9: a session a `#id` named, let go as its tools went stale, came back
+  // as the turn began again in a fresh one, read as having read none of Filament's tools)
+  test("a session a #id names, let go as its tools went stale: neither the turn's fresh start nor a turn after a restart takes it in again; another chat that does knows what it read", async () => {
+    const up = agent("namedgo", { FAKE_ACP_ALLOW_LOAD: "1" });
+    const stateFile = join(dir, "namedgo.json");
+    const served = { now: tasks(["a", "b"]) };
+    let b = bridge(stateFile, served);
+    const LEFT = '"sess_old1" names session sess_old, which this chat left for another: it goes on without it';
+    try {
+      await turn(b, up, "one", { resume: "sess_old1" });
+      served.now = tasks(["a"]);
+      const two = await turn(b, up, "two", { resume: "sess_old1" });
+      assert.ok(two.notes.some((n) => LET_GO.test(n)) && two.notes.some((n) => n.endsWith(LEFT)), two.notes.join("\n"));
+      b = await restarted(b, stateFile, served);
+      const three = await turn(b, up, "three", { resume: "sess_old1" });
+      assert.ok(three.notes.some((n) => n.endsWith(LEFT)), three.notes.join("\n"));
+      assert.notEqual([...b.convs.values()].find((c) => c.upstreamId === "namedgo")?.sessionId, "sess_old1");
+      const opened = opens("namedgo");
+      assert.equal(opened.filter((m) => m === "session/new").length, 1, opened.join(", "));
+      // Taken in by another chat, it is weighed by what it first read: its tools are stale there too.
+      await turn(b, up, "one", { chat: "other", resume: "sess_old1" });
+      const next = await turn(b, up, "two", { chat: "other" });
+      assert.ok(next.notes.some((n) => LET_GO.test(n) && n.includes("Filament's tasks takes its input otherwise")), next.notes.join("\n"));
+    } finally {
+      await b.shutdown();
+    }
+  });
+
+  // (fails before: yes — the same cause: the turn after a compaction moved the chat on took the session its `#id` named
+  // in again, which holds the chat from before the compaction)
+  test("a session a #id names, which a compaction moved the chat on from: the turn after goes on where the chat went", async () => {
+    const up = agent("namedcompacted", { FAKE_ACP_ALLOW_LOAD: "1" });
+    const b = bridge(join(dir, "namedcompacted.json"), { now: tasks(["a"]) });
+    try {
+      await turn(b, up, "one", { resume: "sess_old1" });
+      await turn(b, up, "two", { resume: "sess_old1", base: 4 });
+      const three = await turn(b, up, "three", { resume: "sess_old1", base: 4 });
+      assert.ok(three.notes.some((n) => n.includes("which this chat left for another")), three.notes.join("\n"));
+      assert.equal(opens("namedcompacted").at(-1), "session/new", opens("namedcompacted").join(", "));
     } finally {
       await b.shutdown();
     }
