@@ -15,7 +15,7 @@ import { TURN_BY, byOfTurn } from "../../core/turn-by.js";
 import { authoredParts, stripReminders, textOf } from "../../core/wire/flatten.js";
 import { threadShows } from "../../services/memory/import/codex.js";
 import { ownAfter, sessionSince } from "./agent-line.js";
-import { activeCompactions, compactionHead, headFrom, ofCopyAlone, pointerLine, windowFrom } from "./compaction.js";
+import { activeCompactions, compactionHead, ofCopyAlone, ownStart, pointerLine, windowFrom } from "./compaction.js";
 import { personBlocksOf } from "./shapes.js";
 import { modelTurnsOf } from "./shapes.js";
 
@@ -101,8 +101,9 @@ export function ownCompactionRow({ archive, chainId, during, by, upstream = null
   // it says its own.
   const cut = kept ? { during: kept.turn, cutAfter: kept.cutAfter } : { during, cutAfter: compacted.cutAfter ?? null };
   const back = blockAfter ? blockAfter(cut.during - 1, { ...cut, by, ...(summary ? {} : { pointer: true }) }) : null;
-  const from = head ? headFrom(head) : 1;
-  const text = summary || pointerLine({ by, from, to: cut.during - 1, during: cut.during, cutKnown: cut.cutAfter != null });
+  // The turns its session held: a thread started from the copy after another's pointer holds that one's line alone.
+  const start = ownStart(head, 1, upstream, session);
+  const text = summary || pointerLine({ by, from: start.pointed?.from ?? start.fromTurn, to: cut.during - 1, during: cut.during, cutKnown: cut.cutAfter != null });
   const next = Number(compacted.next?.held) > 0 ? /** @type {{ held: number, read: number }} */ (compacted.next) : null;
   const about = next ? null : ownAfter({ rows, upstream, said: after, share, bare: !!compacted.bare });
   const figure = next
@@ -113,9 +114,10 @@ export function ownCompactionRow({ archive, chainId, during, by, upstream = null
     ...(summary ? {} : { pointer: true }),
     ...(kept ? { kept: { turn: kept.turn, cutAfter: kept.cutAfter, ...(kept.placed ? {} : { placed: false }) } } : {}),
     ...(compacted.compactionId ? { compactionId: String(compacted.compactionId) } : {}), ...(session ? { session: String(session) } : {}),
+    ...(start.pointed ? { pointed: start.pointed } : {}),
   };
   return {
-    fromTurn: from,
+    fromTurn: start.fromTurn,
     toTurn: during - 1,
     summaryText: text,
     kind: compacted.manual ? "manual" : "plain",

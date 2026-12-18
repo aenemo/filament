@@ -18,7 +18,7 @@ import { flattenMessages } from "../src/core/wire/flatten.js";
 import { CARRY_WORDS } from "../src/core/context-words.js";
 import { CARRY_FORMS, KNOBS, RESULTS_BY_FORM } from "../src/services/session-settings.js";
 import { callsOf, renderTurn, shapeAt } from "../src/app/sessions/shapes.js";
-import { afterOwnCompaction, compactionHead, copyTurns, copyWindow, cutTurn, earlierOf, keptTurn, leadOf, madeDuring, ofCopyAlone, ownCompactionMark, ownWriter, ROUNDS_LINE, sessionsWentOn, standsFor, windowFrom } from "../src/app/sessions/compaction.js";
+import { afterOwnCompaction, compactionHead, copyTurns, copyWindow, cutTurn, earlierOf, heldOf, keptTurn, leadOf, madeDuring, ofCopyAlone, ownCompactionMark, ownWriter, pointedOf, ROUNDS_LINE, sessionsWentOn, standsFor, windowFrom } from "../src/app/sessions/compaction.js";
 import { followOwnCompaction } from "../src/app/sessions/agent-copy.js";
 import { agentHeld, seenBy } from "../src/app/sessions/agent-line.js";
 import { openWords } from "../src/app/agent/still-open.js";
@@ -466,6 +466,32 @@ describe("the row the turn's end writes, with no model call", () => {
     const a = { ...archiveOf([{ id: 3, from_turn: 2, to_turn: 4, created_at: 100, summary_hash: "s", detail: {} }], 9), rewoundOf: () => [{ n: 3, at: 200 }] };
     followOwnCompaction({ archive: a, chainId: "c1", turnId: 77, by: "Claude Code", compacted });
     assert.equal(a.added[0].fromTurn, 1);
+  });
+
+  // (fails before: yes — the P0 review of 12-18, R-1: a session started from the copy after another session's pointer
+  // named the turns that pointer left out as its own, and its summary stood for them with no word they were never in it)
+  test("over a pointer: the session that made it goes on from where that one started; another starts at its cut and keeps what it left out", () => {
+    const pointer = { id: 3, from_turn: 1, to_turn: 4, method: "own", summary_hash: "p", detail: { pointer: true, by: "Codex", upstream: "cx", session: "t-1" } };
+    /** @param {string} session @param {string} summary */
+    const row = (session, summary) => {
+      const a = archiveOf([pointer], 9);
+      followOwnCompaction({ archive: a, chainId: "c1", turnId: 77, by: "Codex", upstream: "cx", session, pointer: !summary, compacted: { summary, cutAfter: "r1" } });
+      return a.added[0];
+    };
+    const same = row("t-1", "");
+    assert.deepEqual([same.fromTurn, same.detail.pointed], [1, undefined]);
+    assert.match(same.summaryText, /: turns 1–8 and the work of turn 9 up to then are not in this copy\./);
+    const fresh = row("t-2", "");
+    assert.deepEqual([fresh.fromTurn, fresh.toTurn, fresh.detail.pointed], [5, 8, { by: "Codex", from: 1, to: 4 }]);
+    assert.equal(fresh.summaryText, same.summaryText, "the copy's line names the same turns as out of it");
+    const freshRow = { from_turn: fresh.fromTurn, to_turn: fresh.toTurn, method: "own", detail: fresh.detail };
+    assert.deepEqual([pointedOf(freshRow), heldOf(freshRow)], [{ by: "Codex", from: 1, to: 8, during: 9 }, { by: "Codex", from: 5, to: 8, during: 9 }], "out of the copy, and what its session holds of that");
+    const handed = row("t-2", "S");
+    assert.deepEqual([handed.fromTurn, handed.detail.pointed], [5, { by: "Codex", from: 1, to: 4 }]);
+    const head = { from_turn: handed.fromTurn, to_turn: handed.toTurn, method: "own", text: "S", detail: handed.detail };
+    const before = "[Of the turns before it, turns 1–4 are not in this copy: Codex compacted them in its own session and handed Filament no summary.]";
+    assert.equal(leadOf(head), `[Codex compacted its own context during turn 9: its summary below stands for turns 5–8 and the work of turn 9 up to then. Carry on from it where the conversation stands, without recapping it.]\n${before}\nS`);
+    assert.equal(earlierOf(head), `[The summary Codex wrote as it compacted its own context: it stands for turns 5–8 and the work of turn 9 up to then]\n${before}\nS`);
   });
 
   test("no summary, or no such turn: no row", () => {

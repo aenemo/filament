@@ -1382,6 +1382,33 @@ describe("through the app, on Codex", () => {
       await askHandoff(true);
     }
   });
+
+  // (fails before: yes — the fresh thread's pointer named turns 1–5 as its own, and its summary stood for them all with
+  // no word that turns 1–2 were never in that thread: the decision of turn 1 was lost — the P0 review of 12-18, R-1)
+  test("pmove 6: a fresh Codex thread that compacts its own way holds only the turns since it started: its summary stands for those, and turns 1–2 are still said to be out of the copy", async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    const first = await ownCompact(id);
+    await say(id, "/new");
+    for (const w of ["three", "four"]) await say(id, `${w} ${PAD}`);
+    const second = await ownCompact(id);
+    assert.notEqual(second.detail.session, first.detail.session);
+    const before = { by: first.detail.by, from: 1, to: 2 };
+    assert.deepEqual([second.from_turn, second.to_turn, second.detail.pointed], [3, 5, before]);
+    const line = shown((await preview(id, "five")).current.prompt.messages[0]);
+    assert.ok(line.startsWith("user:[Codex compacted its own context and handed Filament no summary: turns 1–5 are not in this copy."), line);
+    await pick(id, "m-1");
+    const asked = await send(id, "five");
+    assert.equal(asked.status, 409, asked.text);
+    const q = asked.body.switchQuestion;
+    assert.deepEqual([q.handoff?.holds, q.suggested, q.sealed], [true, "handoff", "turns 1–5 stay sealed in Codex's session and can only be recalled"]);
+    const made = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "self", by: "last" } });
+    const done = await made.json();
+    assert.equal(made.status, 200, JSON.stringify(done));
+    assert.deepEqual([done.compaction.fromTurn, done.compaction.toTurn, done.compaction.detail.pointed], [3, 5, before]);
+    const lead = shown((await preview(id, "five")).current.prompt.messages[0]);
+    assert.ok(lead.startsWith(`${leadOver(3, 5)}\n[Of the turns before it, turns 1–2 are not in this copy: `), lead);
+  });
 });
 
 describe("A6: a session that holds less than the whole chat", () => {

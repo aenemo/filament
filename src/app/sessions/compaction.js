@@ -736,6 +736,20 @@ export function pointedOf(head) {
 }
 
 /**
+ * What of a pointer's turns the session that made it holds (the P0 review of 12-18, R-1): those from where its row
+ * starts (`ownStart`); what was sealed before them in another session (`detail.pointed`) it never held. Null where it
+ * holds none of what the pointer left out (`pointedOf`).
+ * @param {{ from_turn?: any, to_turn?: any, detail?: any, method?: string | null }} head
+ * @returns {Pointed | null}
+ */
+export function heldOf(head) {
+  const p = pointedOf(head);
+  if (!p) return null;
+  const held = { ...p, from: Number(head.from_turn) || 1 };
+  return held.to >= held.from || held.during != null ? held : null;
+}
+
+/**
  * What a summary's row keeps of a pointer under it (`detail.pointed`, `pointedOf`), where that left anything out: a row
  * written before X12 A's M10 kept "turns 1–0" for a pointer of turn 1 whose cut was not known.
  * @param {{ detail?: any } | null | undefined} c
@@ -760,6 +774,32 @@ export function summaryStart(head, first) {
   if (!isPointer(head)) return { fromTurn: Number(head.from_turn) || 1, pointed: pointedUnder(head) };
   return { fromTurn: cutTurn(head) ?? (Number(head.to_turn) || 0) + 1, pointed: pointedOf(head) };
 }
+
+/**
+ * Where a row written over the copy's head by the session that made it, a pointer (`isPointer`), starts: where that
+ * pointer's row starts, keeping what was sealed before it in another session (`heldOf`).
+ * @param {{ from_turn?: any, detail?: any }} head
+ * @returns {{ fromTurn: number, pointed: Pointed | null }}
+ */
+export const heldStart = (head) => ({ fromTurn: Number(head.from_turn) || 1, pointed: pointedUnder(head) });
+
+/**
+ * Where a coding agent's own compaction in `session` starts, and what before it that session never held (the P0 review
+ * of 12-18, R-1): over a pointer that very session made, where that one starts (`heldStart`); over any other head, where
+ * a session started from the copy stands (`summaryStart`) — one seeded after another session's pointer holds its line
+ * alone, and one seeded from a summary holds the summary, not what was sealed before it.
+ * @param {{ from_turn?: any, to_turn?: any, detail?: any, method?: string | null, [k: string]: any } | null | undefined} head @param {number} first
+ * @param {string | null | undefined} upstream @param {string | null | undefined} session  the agent's and its session's, as the compaction names them
+ * @returns {{ fromTurn: number, pointed: Pointed | null }}
+ */
+export const ownStart = (head, first, upstream, session) =>
+  head && isPointer(head) && madeIn(head, upstream, session) ? heldStart(head) : summaryStart(head, first);
+
+/**
+ * Whether a coding agent's own compaction was made in the session named, as its row keeps it (`detail.upstream`,
+ * `detail.session`). @param {{ detail?: any }} c @param {string | null | undefined} upstream @param {string | null | undefined} session
+ */
+export const madeIn = (c, upstream, session) => session != null && c.detail?.session != null && String(c.detail.session) === String(session) && (c.detail?.upstream ?? null) === (upstream ?? null);
 
 /**
  * A summary not written yet as the copy's head would hold it, for a composition to weigh (`summaryStart`): over a
@@ -879,7 +919,7 @@ export function leadOf(head) {
   const who = ownWriter(head);
   if (!who) return summaryLead(Number(head.from_turn) || 1, Number(head.to_turn), pointedText(head));
   const during = madeDuring(head);
-  return `[${who} compacted its own context${during == null ? "" : ` during turn ${during}`}: its summary below stands for ${standsFor(head)}. Carry on from it where the conversation stands, without recapping it.]\n${String(head.text || "").trim()}`;
+  return `[${who} compacted its own context${during == null ? "" : ` during turn ${during}`}: its summary below stands for ${standsFor(head)}. Carry on from it where the conversation stands, without recapping it.]\n${String(pointedText(head) || "").trim()}`;
 }
 
 /**
@@ -967,7 +1007,7 @@ export function earlierOf(head) {
   if (isPointer(head)) return leadOf(head);
   const who = ownWriter(head);
   if (!who) return earlierSummary(Number(head.from_turn) || 1, Number(head.to_turn), pointedText(head));
-  return earlierOwnSummary(who, standsFor(head), head.text);
+  return earlierOwnSummary(who, standsFor(head), pointedText(head));
 }
 
 /**
@@ -990,7 +1030,8 @@ export const POINTER_ACK = "Understood — I continue from where the conversatio
 
 /**
  * A summary's text with the line that says which turns a pointer before it stood for (`pointed`, kept on the row of a
- * summary Filament wrote over a pointer head: compactor.js `run`), ahead of it: the reader is told they are still not in
+ * summary Filament wrote over a pointer head: compactor.js `run`, and of an agent's own over turns sealed in another
+ * session before it: `ownStart`), ahead of it: the reader is told they are still not in
  * the copy. @param {{ text?: string | null, detail?: any }} head
  */
 const pointedText = (head) => {

@@ -32,7 +32,7 @@ import { COMPACTION_AGENT_WAYS, COMPACTION_METHODS, COMPACTION_WRITERS, INSTANT_
 import { summaryIdleMs } from "../../core/summary-clock.js";
 import { HISTORY_SHAPE } from "../../core/summary.js";
 import { SummaryRefusal } from "../../core/failure.js";
-import { POINTER_ACK, SUMMARY_ACK, compactionModelOf, compactionHead, headFrom, isPointer, ownStill, pendingRow, pointerLine, summaryGone, summaryStart, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
+import { POINTER_ACK, SUMMARY_ACK, compactionModelOf, compactionHead, heldStart, isPointer, ownStart, ownStill, pendingRow, pointerLine, summaryGone, summaryStart, copyWindow, earlierOf, earlierSummaries, summarize, summaryOfReply, summaryRequest, readMessages, summaryPieces, transcriptOf, transcriptTokens, transcriptWithin, summaryHead, usableWindow, spanWords, SUMMARY_SHAPE, SUMMARY_ESTIMATE_CEILING } from "./compaction.js";
 import { methodName } from "../../core/context-words.js";
 import { compactedShapeOf } from "./shapes.js";
 import { backAfterSummary } from "./reattach.js";
@@ -656,10 +656,11 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       backAfterSummary({ doc, turns, toTurn, head, root, window: win || ASSUMED_WINDOW, graph: chain?.meta?.graph, kept: chain ? graphKept?.(chain.id) ?? null : null, where: chain && graphWhere ? () => graphWhere(chain.id) : null, open: chain ? stillOpen?.lines(chain.id) ?? null : null, owed: Object.keys(chain?.meta?.letters?.asks || {}) });
     const last = inWindow[inWindow.length - 1];
     // Weighed as `run` writes it: over a pointer, with the line that says its turns are not in the copy (A11) — but by
-    // the session that holds them, from where the pointer starts, through the turns since or none.
+    // the session that holds them, from where the pointer's row starts (what was sealed before it in another session
+    // still said: `heldStart`), through the turns since or none.
     const holds = sealed && isPointer(head);
     const plain = summaryStart(head, fromN);
-    const start = holds ? { fromTurn: headFrom(head), pointed: null } : plain;
+    const start = holds ? heldStart(head) : plain;
     const toN = last ? last.n : holds ? Number(head.to_turn) : null;
     const summaryAfter = toN != null
       ? (await measure({ turns, compactions: [...compactions, pendingRow(start, toN, filler(summaryOut), backAfter(toN).text)] })).sent
@@ -1146,14 +1147,13 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     if (prior)
       return { ok: false, method: "own", status: 409, error: `nothing to compact: the agent compacted its own context after turn ${prior.to_turn}, and no turn has finished since`, covered: true };
     const head = compactionHead(compactions);
-    const fromTurn = head ? headFrom(head) : turns[0].n;
     const toTurn = last.n;
     const keep = ownInstruction(words);
     const kind = KIND_BY_TRIGGER[trigger] || "manual";
     // The skills it has loaded, read before it compacts: a summary it hands over moves the copy's head past them.
     const loaded = skillsLoaded?.(chain.id) ?? [];
     /** The row once written, with what the agent said, and what its session holds after it by the row (`after`, `about`). */
-    const got = { row: /** @type {{ id: number, facts: import("../../core/ports.js").AgentOwnCompaction, kept: { turn: number, placed: boolean } | null, after: number, about: boolean } | null} */ (null) };
+    const got = { row: /** @type {{ id: number, from: number, facts: import("../../core/ports.js").AgentOwnCompaction, kept: { turn: number, placed: boolean } | null, after: number, about: boolean } | null} */ (null) };
     /** @param {import("../../core/ports.js").AgentOwnCompaction} facts */
     const record = (facts) => {
       // `untold`: the agent takes no instructions for it, and what to keep was not passed on. `kept`: the end of a turn
@@ -1165,23 +1165,26 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       // turns it compacted all the same, the line that says so in a summary's place (the lead's X12 A2). One whose
       // session held less than the chat (`owes`) moves nothing: its row keeps no text.
       const pointer = !facts.summary && !facts.owes;
+      // The turns its session held: a thread started from the copy after another's pointer holds that one's line alone.
+      const start = ownStart(head, turns[0].n, upstream, facts.session);
       const about = ownAfter({ rows: compactions, upstream, said: facts.tokensAfter, share, bare: !!facts.bare });
       const detail = {
         ...(facts.tokensBefore ? { before: facts.tokensBefore } : {}), ...(about ? { ...about, exact: false } : { exact: true }), model, ...(by ? { by } : {}), ...(upstream ? { upstream } : {}), how: "agent-own", ms: facts.ms,
         ...(facts.forked ? { forked: true } : {}), ...(keep && !facts.instructed ? { untold: true } : {}), ...(kept ? { kept } : {}), ...(pointer ? { pointer: true } : {}), ...(facts.compactionId ? { compactionId: facts.compactionId } : {}), ...(facts.session ? { session: facts.session } : {}),
+        ...(start.pointed ? { pointed: start.pointed } : {}),
       };
       // One compaction is one row: the chat's row of it already, by the agent's own id for it, stands.
       const key = facts.compactionId ? ownCompactionKey({ method: "own", detail }) : null;
       const same = key ? archive().getCompactions(chain.id).find((/** @type {any} */ c) => ownCompactionKey(c) === key) : null;
       if (same) {
-        got.row = { id: same.id, facts, kept: at ? { turn: at.turn, placed: at.placed } : null, after: Number(same.detail?.after) || 0, about: same.detail?.exact === false };
+        got.row = { id: same.id, from: Number(same.from_turn) || start.fromTurn, facts, kept: at ? { turn: at.turn, placed: at.placed } : null, after: Number(same.detail?.after) || 0, about: same.detail?.exact === false };
         return same.id;
       }
       // As one made in the middle of a turn: the block is of the turns before the one the copy keeps from its cut.
       const back = (facts.summary || pointer) && blockAfter ? blockAfter(kept ? kept.turn - 1 : toTurn, kept ? { during: kept.turn, cutAfter: kept.cutAfter } : pointer ? { pointer: true } : null) : null;
-      const summaryText = facts.summary ? String(facts.summary) : pointer ? pointerLine({ by, from: fromTurn, to: toTurn }) : null;
-      const { id } = archive().addCompaction(chain.id, { fromTurn, toTurn, summaryText, kind, window: "harness", method: "own", detail, attached: back?.text ? back : null });
-      got.row = { id, facts, kept: at ? { turn: at.turn, placed: at.placed } : null, after: about?.after ?? 0, about: !!about };
+      const summaryText = facts.summary ? String(facts.summary) : pointer ? pointerLine({ by, from: start.pointed?.from ?? start.fromTurn, to: toTurn }) : null;
+      const { id } = archive().addCompaction(chain.id, { fromTurn: start.fromTurn, toTurn, summaryText, kind, window: "harness", method: "own", detail, attached: back?.text ? back : null });
+      got.row = { id, from: start.fromTurn, facts, kept: at ? { turn: at.turn, placed: at.placed } : null, after: about?.after ?? 0, about: !!about };
       return id;
     };
     try {
@@ -1196,7 +1199,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       }
     }
     // The agent's bridge lists the compaction (`record`) before it answers.
-    const { id, facts: f, kept: held, after, about } = /** @type {NonNullable<typeof got.row>} */ (got.row);
+    const { id, from: fromTurn, facts: f, kept: held, after, about } = /** @type {NonNullable<typeof got.row>} */ (got.row);
     // Its own summary may have left out what is still open, and nothing after it said it: the next turn's first prompt
     // does — and names the skills it had loaded, kept with the chat until then as a compaction in a turn keeps them.
     stillOpen?.untold(chain.id);
