@@ -11,6 +11,8 @@ import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
 import { openedText } from "../src/app/agent/envelopes.js";
 import { wireChat, text, use, signed, reply, plain, invalidAt, ticks } from "./helpers/loop-wire.js";
 import { gate, until } from "./helpers/wait.js";
+import { anthropicReply } from "./helpers/app.js";
+import { estimateBodyTokens } from "../src/core/tokens.js";
 
 const key = (words) => messageHash({ role: "user", content: [text(words)] });
 const summarize = (archive, id, toTurn) => archive.addCompaction(id, { fromTurn: 1, toTurn, summaryText: "previous work", kind: "autofit", method: "summary", window: "harness" });
@@ -482,3 +484,48 @@ test("a rewind uses the same normalized key as a client's string message", () =>
   assert.doesNotMatch(JSON.stringify(current), /lookup 1/);
   assert.deepEqual((await post(2))[0], current);
 }, true));
+
+// (fails before: yes — the owner's lead chat of 12-16, four times that day: the first tick after a mid-turn compaction
+// placed where the repository stands on its newest tool result, the next request sent that result without it, and
+// 13,072 tokens were written again from there, a reasoning block dropped as "unexplained"). The fold's case; the
+// summary's is loop-room-history's.
+test("where the repository stands, placed on a tool result as a mid-turn compaction renews the briefing, goes out there again", () => {
+  const percent = 25;
+  const line = Math.floor(200_000 * percent / 100);
+  const names = Array.from({ length: 40 }, (_, i) => `mid-${i + 1}.txt`);
+  /** The tool results' turn: 1, or 2 once the second turn starts. */
+  let turn = 1;
+  let round = 0;
+  return wireChat({
+    strict: true,
+    settings: { context: { compaction: { method: "fold", mode: "auto", thresholdPercent: percent } } },
+    answer: (body) => {
+      const tokens = estimateBodyTokens(body, "request");
+      const usage = { input_tokens: tokens, output_tokens: 5 };
+      round++;
+      // The first turn reads four files; the second reads past its line in its first round, then once more, then ends.
+      const reads = turn === 1 ? (round <= 4 ? [names[round - 1]] : [])
+        : round === 1 ? names.slice(4, 4 + Math.ceil((line - tokens) / 2500) + 1) : round === 2 ? [names[39]] : [];
+      return anthropicReply("", { model: "brain-model", usage, stop: reads.length ? "tool_use" : "end_turn",
+        blocks: reads.length ? reads.map((p, i) => use(`t${turn}r${round}c${i}`, "read", { path: p })) : [text("Done.")] });
+    },
+  }, async chat => {
+    for (const name of names) writeFileSync(join(chat.root, name), Array.from({ length: 300 }, (_, i) => `RESULT-${name} line ${i} some words`).join("\n"));
+    const brain = /** @type {any} */ (chat.app.app.memory.brain);
+    brain.buildBriefing = async () => ({ text: "the parser lives in src/parse.js", count: 1, tokens: 10, sources: "test", pairs: [], ids: [], listed: [],
+      repo: "Where things stand (git, read today; ask git for the state now):\n- This folder: REPO-LINE, on main @ abc1234; clean" });
+    await chat.send("read four files");
+    turn = 2;
+    round = 0;
+    const from = chat.rounds.length;
+    await chat.send("read the rest");
+    const rows = chat.archive.compactionsWithText(chat.id);
+    assert.deepEqual(rows.map(c => [c.method, c.to_turn]), [["fold", 1]], "the first turn folded at the second's line");
+    const asked = chat.rounds.slice(from);
+    assert.equal(asked.length, 3, "the second turn's three rounds");
+    // The tick after the compaction: the renewed briefing's repository lines on its newest message, the tool results.
+    const tick = asked[1].messages;
+    assert.ok(tick.at(-1).content.some(b => b.type === "tool_result") && JSON.stringify(tick.at(-1)).includes("REPO-LINE"), JSON.stringify(tick.at(-1)).slice(0, 400));
+    assert.deepEqual(plain(asked[2].messages[tick.length - 1]), plain(tick.at(-1)), "the next request sends that message as it went out");
+  });
+});
