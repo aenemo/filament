@@ -46,7 +46,8 @@ function checkLink(target, path) {
 }
 
 /** Walk without following a junction before asking Git for untracked files on Windows. Prune ignored
- * directories unless the index still tracks files below them. @param {string} cwd @param {AbortSignal | null} signal */
+ * directories unless the index still tracks files below them, and check only the links Git would capture: one it
+ * ignores is never taken. @param {string} cwd @param {AbortSignal | null} signal */
 export async function checkLinks(cwd, signal) {
   const index = await gitBytes(["ls-files", "--cached", "-z"], { cwd, signal });
   if (index.code !== 0) throw new Error("Cannot inspect paths before capture: " + cwd);
@@ -58,19 +59,21 @@ export async function checkLinks(cwd, signal) {
   while (level.length) {
     signal?.throwIfAborted();
     const dirs = [];
+    const links = [];
     for (const dir of level) {
       if (dir && await present(join(cwd, dir, ".git"))) continue;
       for (const e of await readdir(join(cwd, dir), { withFileTypes: true })) {
         if (e.name.toLowerCase() === ".git") continue;
         const path = dir ? dir + "/" + e.name : e.name;
-        if (e.isSymbolicLink()) checkLink(await readlink(join(cwd, path)), path);
+        if (e.isSymbolicLink()) links.push(path);
         else if (e.isDirectory()) dirs.push(path);
       }
     }
-    if (!dirs.length) break;
-    const skip = await gitBytes(["check-ignore", "--stdin", "-z"], { cwd, input: Buffer.from(dirs.join("\0") + "\0"), signal });
+    if (!dirs.length && !links.length) break;
+    const skip = await gitBytes(["check-ignore", "--stdin", "-z"], { cwd, input: Buffer.from([...dirs, ...links].join("\0") + "\0"), signal });
     if (skip.code !== 0 && skip.code !== 1) throw new Error("Cannot inspect ignored paths: " + cwd);
     const ignored = new Set(skip.out.toString("utf8").split("\0"));
+    for (const path of links) if (!ignored.has(path)) checkLink(await readlink(join(cwd, path)), path);
     level = dirs.filter((d) => !ignored.has(d) || tracked.has(d));
   }
 }

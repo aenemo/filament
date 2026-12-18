@@ -323,6 +323,21 @@ test("a junction cannot carry other folders into a builder snapshot", { skip: !h
   assert.equal(readFileSync(join(other, "elsewhere.txt"), "utf8"), "not here");
 });
 
+// (fails before: yes — the range read for 0.9.94: a link git ignores, which no snapshot takes, refused every builder)
+test("a link git ignores lets a builder start, and stays out of its copy", { skip: !hasGit }, async (t) => {
+  const f = await fixture(t);
+  const sets = createWorktreeSets(f.deps);
+  const cache = join(f.parent, "cache");
+  mkdirSync(cache);
+  writeFileSync(join(cache, "dep.txt"), "a dependency");
+  writeFileSync(join(f.client, ".gitignore"), "node_modules\n");
+  symlinkSync(cache, join(f.client, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  const run = await sets.create(await sets.plan(await f.freeze(), { name: "ignored", detached: true }), "worker");
+  assert.equal(existsSync(join(run.members[0].dest, "node_modules", "dep.txt")), false);
+  await sets.discard(run.id);
+  assert.equal(readFileSync(join(cache, "dep.txt"), "utf8"), "a dependency");
+});
+
 test("archive and discard leave every member ready if a file sits between the checkouts", { skip: !hasGit }, async (t) => {
   const f = await fixture(t);
   const sets = createWorktreeSets(f.deps);
