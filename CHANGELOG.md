@@ -3,6 +3,66 @@
 Each release, in plain words: what you can do now, what works better, and what was fixed. The newest comes first.
 Every release's notes on GitHub start with its part of this page.
 
+## 0.9.94
+
+### New
+
+- **Several repositories in one project.** Open the parent folder of, say, a client and a server as one project, even
+  when only the child folders are Git repositories. In **Works in › Repositories…**, pick the ones a task needs, and
+  the chat and its helpers each get isolated copies of all of them, made, synced, applied and archived together.
+  Review changes by repository in **Changes**, or use `filament repositories` from the command line.
+- **Move a chat to another project.** Choose **Move to project…** in a chat's **⋯** menu, or drag it onto a project
+  heading. Filament shows what moves with it (its folder, settings and memories) before it goes, and Undo brings it
+  back.
+- **No Project.** A plain new chat starts in **No Project**, first in the chooser, even while another project's chat
+  is open.
+- **Choose the order of your accounts.** In the model picker or the Library, set which of a coding agent's accounts
+  Filament tries first, and which it may use as backups when one runs out mid-chat. Paid use stays off unless you
+  allow it, for 15 minutes or an hour at a time, and a turn's preview shows the account it will run on.
+- **Flows are now Workflows.** Ask for one with `/workflow` (`/flow` still works). Save a copy of a shipped workflow
+  to change it.
+- **Watch another machine's threads.** A thread started on another of your machines can be watched, and opened to
+  take part, once that machine approves it. **Settings › Remote access › Machine map** shows your machines' links and
+  what each one's agents may reach.
+- **Chat events for other programs.** Grant one chat or project's events to a program you trust, in **Library ›
+  Plugins & Connectors**, by polling, a live stream or a signed webhook.
+- **Read instruction files, or not.** A new switch starts a chat without its project's instruction files (such as
+  CLAUDE.md or AGENTS.md). It's on by default.
+- **Sign in again where you are.** When a connector's sign-in fails, the chat offers to fix it on the spot.
+
+### Better
+
+- **Compaction keeps your prompt cache.** Making room in a long chat no longer rewrites what the agent already read.
+  Filament folds older steps on its own where it can, makes at most one paid summary where it can't, and keeps the
+  chat's instructions and tools cached through it.
+- **Switching agents mid-chat carries everything.** A switch to another agent or model hands over the whole chat, the
+  unanswered message included, with one paid summary at most, and says what it carried.
+- **The context gauge reads the agent's real window.** It counts from the last compaction, an agent's own included,
+  and shows the new figure as soon as a compaction ends.
+- **When Filament's tools change, a coding agent's chat is asked.** A session that keeps the tool definitions it
+  first read is asked before anything changes it, and **Send as it is** keeps it as it is.
+- **The speed pill is steady.** It shows tokens per second averaged over the last minute, counting a coding agent's
+  own model calls.
+- **Chats on Anthropic models keep their prompt cache an hour** between messages by default. Claude Code chats follow
+  Claude Code's own setting.
+- **Tool results keep addresses whole.** A long result is cut between items, never through a path, an id or a link.
+- **New memories reach chats already running,** once each, and every message carries the repository's Git status.
+- **Codex helpers sign in on their own by default,** so their history stays apart from your Recents. Sharing your
+  sign-in is your choice, and the first start of 0.9.94 offers the setup once.
+- Search finds quoted phrases, terminal tabs cycle, and the sidebar folds.
+
+### Fixed
+
+- **Cleanup no longer follows Windows junctions.** Removing a copy or a checkout could empty the real folder behind a
+  junction inside it.
+- **Rewind and Undo put back exactly what changed:** another chat's edits stay out, and renames by case, executable
+  files and hard links are handled.
+- **Stop works the same from every button,** and a retry no longer replays work an interrupted turn already did.
+- **Codex wakes and refused messages no longer lose a turn.**
+- **A side question you stop just ends,** instead of coming back into the message box in red.
+- **An unsent draft stays** when no account is free for Automatic.
+- **An Apply's backup copies of your files are encrypted** like the rest of the archive.
+
 ## 0.9.93
 
 ### New
