@@ -2259,25 +2259,32 @@ export class Archive {
     this.mergeMeta(r.id, { native: true, ...(typeof cwd === "string" && cwd ? { cwd } : {}) });
     return { ...r, ...this.getChain(r.id) };
   }
-  // Body at rest: 12-byte IV + 16-byte GCM tag + ciphertext when a key is set, UTF-8 plaintext otherwise.
-  #seal(text) {
-    const buf = Buffer.from(text, "utf8");
+  // Body at rest: 12-byte IV + 16-byte GCM tag + ciphertext when a key is set, the bytes themselves otherwise.
+  /** @param {Buffer} buf */
+  #sealBytes(buf) {
     if (!this.key) return buf;
     const iv = randomBytes(12);
     const c = createCipheriv("aes-256-gcm", this.key, iv);
     const ct = Buffer.concat([c.update(buf), c.final()]);
     return Buffer.concat([iv, c.getAuthTag(), ct]);
   }
-  #open(blob, hash) {
+  #seal(text) {
+    return this.#sealBytes(Buffer.from(text, "utf8"));
+  }
+  /** @param {any} blob @param {string} what @returns {Buffer} */
+  #openBytes(blob, what) {
     const buf = toBuf(blob);
-    if (!this.key) return buf.toString("utf8");
+    if (!this.key) return buf;
     try {
       const d = createDecipheriv("aes-256-gcm", this.key, buf.subarray(0, 12));
       d.setAuthTag(buf.subarray(12, 28));
-      return Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString("utf8");
+      return Buffer.concat([d.update(buf.subarray(28)), d.final()]);
     } catch {
-      throw new Error(`Archive: could not decrypt message ${hash} (wrong key?)`);
+      throw new Error(`Archive: could not decrypt ${what} (wrong key?)`);
     }
+  }
+  #open(blob, hash) {
+    return this.#openBytes(blob, `message ${hash}`).toString("utf8");
   }
   #fts(chainId, turnId, role, text) {
     if (!(this.index && text && !this.#indexOff(chainId))) return;
@@ -3087,17 +3094,22 @@ export class Archive {
          (json_extract(state_json, '$.phase') = 'ready' AND json_extract(state_json, '$.disposable') = 1))`,
     ).all().map((row) => String(row.id));
   }
-  /** Stored with the set's phase change. Keep the original bytes out of the JSON read by every chat.
-   * @param {string} id @param {readonly {before: Buffer | null}[]} edits */
+  /** Stored with the set's phase change. Keep the original bytes out of the JSON read by every chat, sealed as a
+   * message's body is.
+   * @param {string} id @param {readonly {path: string, before: Buffer | null}[]} edits */
   keepWorktreeEdits(id, edits) {
     this.#q("DELETE FROM worktree_edits WHERE set_id = ?").run(id);
     const add = this.#q("INSERT INTO worktree_edits (set_id, n, detail, original) VALUES (?, ?, ?, ?)");
-    for (const [i, { before, ...detail }] of edits.entries()) add.run(id, i, JSON.stringify(detail), before);
+    for (const [i, { before, ...detail }] of edits.entries())
+      add.run(id, i, JSON.stringify(this.key ? { ...detail, sealed: true } : detail), before && this.#sealBytes(before));
   }
-  /** @param {string} id @param {number} started */
+  /** A record an earlier build kept is unsealed. @param {string} id @param {number} started */
   worktreeEdits(id, started) {
-    return this.#q("SELECT detail, original FROM worktree_edits WHERE set_id = ? AND n < ? ORDER BY n DESC").all(id, started)
-      .map((r) => ({ ...JSON.parse(String(r.detail)), before: r.original == null ? null : Buffer.from(r.original) }));
+    return this.#q("SELECT detail, original FROM worktree_edits WHERE set_id = ? AND n < ? ORDER BY n DESC").all(id, started).map((r) => {
+      const { sealed, ...detail } = JSON.parse(String(r.detail));
+      const before = r.original == null ? null : sealed ? this.#openBytes(r.original, `the original of ${detail.path}`) : toBuf(r.original);
+      return { ...detail, before };
+    });
   }
   /** Retain the slot to distinguish completed restores from missing records after a restart.
    * @param {string} id @param {number} n */

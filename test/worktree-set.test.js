@@ -3,6 +3,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -40,7 +41,9 @@ async function fixture(t) {
   const client = repo(join(home, "client"), "client");
   const server = repo(join(home, "services", "server"), "server");
   const outside = repo(join(parent, "client"), "shared");
-  const archive = new Archive({ file: join(parent, "archive.db") });
+  // Sealed at rest, as an archive is by default.
+  const key = randomBytes(32);
+  const archive = new Archive({ file: join(parent, "archive.db"), key });
   t.after(() => archive.close());
   const config = { get: () => ({ agentLoop: { roots: [parent] } }) };
   const sets = createProjectRepositories({ memory: { archive }, config });
@@ -48,7 +51,7 @@ async function fixture(t) {
   const selected = await sets.save({ cwd: home, revision, folders: [client, server, outside] });
   const freeze = () => sets.freeze(home, selected.revision, selected.members.map((m) => m.id));
   const deps = { config, memory: { archive }, inUse: () => null };
-  return { parent, home, client, server, outside, archive, config, freeze, deps };
+  return { parent, home, client, server, outside, archive, key, config, freeze, deps };
 }
 
 test("the whole plan chooses a common free name and preserves sibling paths without writes", { skip: !hasGit }, async (t) => {
@@ -443,12 +446,12 @@ test("set apply checks the combined result first and refuses changes while check
 });
 
 test("set apply recovers after a process exit and retries only the unresolved files", { skip: !hasGit }, async (t) => {
-  const { parent, archive, config, run, set, deps } = await editedSet(t);
+  const { parent, archive, key, config, run, set, deps } = await editedSet(t);
   const script = join(parent, "apply.mjs");
   writeFileSync(script, `
     import { Archive } from ${JSON.stringify(new URL("../src/services/memory/archive.js", import.meta.url).href)};
     import { createWorktreeSets } from ${JSON.stringify(new URL("../src/app/worktree-sets.js", import.meta.url).href)};
-    const archive = new Archive({ file: ${JSON.stringify(join(parent, "archive.db"))} });
+    const archive = new Archive({ file: ${JSON.stringify(join(parent, "archive.db"))}, key: Buffer.from("${key.toString("hex")}", "hex") });
     const save = archive.keepWorktreeSet.bind(archive);
     archive.keepWorktreeSet = (state, resources) => {
       save(state, resources);
@@ -464,6 +467,9 @@ test("set apply recovers after a process exit and retries only the unresolved fi
   const [a, b] = set.members.map((m) => "from " + m.prefix);
   assert.deepEqual(read(), [a, b, "shared"]);
   assert.deepEqual(archive.interruptedWorktreeSets(), [run.id]);
+  const kept = archive.db.prepare("SELECT original FROM worktree_edits WHERE set_id = ?").all(run.id).map((r) => Buffer.from(/** @type {Uint8Array} */ (r.original)));
+  assert.equal(kept.length, 3);
+  for (const was of ["client", "server", "shared"]) assert.ok(!kept.some((k) => k.includes(was)), `${was} is sealed at rest`);
   writeFileSync(paths[0], "later");
   const same = "from " + set.members[2].prefix;
   writeFileSync(paths[2], same);
@@ -482,6 +488,18 @@ test("set apply recovers after a process exit and retries only the unresolved fi
   assert.deepEqual(read(), ["client", b, "shared"]);
   assert.equal(resumed.read(run.id).phase, "ready");
   assert.deepEqual(archive.worktreeEdits(run.id, 3), []);
+});
+
+test("an apply's originals read back as kept, sealed or kept plain by an earlier build", () => {
+  const archive = new Archive({ file: ":memory:", key: randomBytes(32) });
+  try {
+    const was = Buffer.from("as it was");
+    for (const id of ["now", "earlier"]) archive.keepWorktreeSet({ id, version: 0, phase: "applying" }, []);
+    archive.keepWorktreeEdits("now", [{ path: "a/file.txt", before: was }, { path: "a/new.txt", before: null }]);
+    assert.deepEqual(archive.worktreeEdits("now", 2), [{ path: "a/new.txt", before: null }, { path: "a/file.txt", before: was }]);
+    archive.db.prepare("INSERT INTO worktree_edits (set_id, n, detail, original) VALUES (?, 0, ?, ?)").run("earlier", JSON.stringify({ path: "a/file.txt" }), was);
+    assert.deepEqual(archive.worktreeEdits("earlier", 1), [{ path: "a/file.txt", before: was }]);
+  } finally { archive.close(); }
 });
 
 test("set apply rechecks the destination after recording intent and leaves an intervening edit alone", { skip: !hasGit }, async (t) => {
